@@ -14,9 +14,14 @@ var tagsQueries = map[string]string{
 (start_tag
   (tag_name) @name
   (#match? @name "^h[1-6]$")) @definition.section
+(attribute
+  (attribute_name) @_attr
+  (quoted_attribute_value (attribute_value) @name)
+  (#eq? @_attr "id")) @definition.field
 `,
 	"xml": `
 (element (STag (Name) @name)) @definition.tag
+(element (EmptyElemTag (Name) @name)) @definition.tag
 `,
 	"dtd": `
 (elementdecl (Name) @name) @definition.type
@@ -81,6 +86,7 @@ var tagsQueries = map[string]string{
 (bind (id) @name (params)) @definition.function
 (functioncall (id) @name) @reference.call
 (functioncall (fieldaccess (id) @name .)) @reference.call
+(local_bind (bind . (id) @name)) @definition.variable
 `,
 	"ini": `
 (section (section_name) @name) @definition.section
@@ -165,14 +171,21 @@ var tagsQueries = map[string]string{
 (from_instruction
   (image_spec
     (image_name) @name)) @definition.module
+(from_instruction as: (image_alias) @name) @definition.module
 `,
 	"earthfile": `
 (target (identifier) @name) @definition.function
 (function_command (identifier) @name) @definition.function
 `,
 	"hcl": `
+(block . (identifier) @name . (block_start)) @definition.section
+(block (string_lit (template_literal) @name) . (block_start)) @definition.section
+(block . (identifier) @name . (string_lit) . (block_start)) @definition.section
 (block
-  (identifier) @name) @definition.section
+  .
+  (identifier) @_block
+  (body (attribute (identifier) @name) @definition.variable)
+  (#eq? @_block "locals"))
 `,
 	"cmake": `
 (function_def (function_command (function) (argument_list (argument) @name))) @definition.function
@@ -229,9 +242,9 @@ var tagsQueries = map[string]string{
 `,
 	"powershell": `
 (function_statement (function_name) @name) @definition.function
-(class_statement (type_identifier) @name) @definition.class
-(class_method_definition (function_name) @name) @definition.method
-(enum_statement (type_identifier) @name) @definition.type
+(class_statement . (simple_name) @name) @definition.class
+(class_method_definition (simple_name) @name) @definition.method
+(enum_statement . (simple_name) @name) @definition.type
 (command (command_name) @name) @reference.call
 (invokation_expression (member_name (simple_name) @name)) @reference.call
 `,
@@ -245,6 +258,11 @@ var tagsQueries = map[string]string{
 (ambiguous_function_call_expression function: (function) @name) @reference.call
 (function_call_expression function: (function) @name) @reference.call
 (method_call_expression method: (method) @name) @reference.call
+(class_statement name: (package) @name) @definition.class
+(use_statement
+  module: (package) @_module
+  (list_expression . (autoquoted_bareword) @name)
+  (#eq? @_module "constant")) @definition.constant
 `,
 	"groovy": `
 (function_definition function: (identifier) @name) @definition.function
@@ -263,6 +281,11 @@ var tagsQueries = map[string]string{
 (function_call_expression function: (name) @name) @reference.call
 (member_call_expression name: (name) @name) @reference.call
 (scoped_call_expression name: (name) @name) @reference.call
+(namespace_definition name: (namespace_name) @name) @definition.module
+(const_element (name) @name) @definition.constant
+(enum_case name: (name) @name) @definition.enum_member
+(nullsafe_member_call_expression name: (name) @name) @reference.call
+(object_creation_expression (name) @name) @reference.call
 `,
 	"twig": `
 (macro_statement (method) @name) @definition.function
@@ -289,6 +312,9 @@ var tagsQueries = map[string]string{
 (class_definition (class_binding (class_name) @name)) @definition.class
 (method_definition (method_name) @name) @definition.method
 (application_expression function: (value_path (value_name) @name)) @reference.call
+(module_type_definition (module_type_name) @name) @definition.interface
+(exception_definition (constructor_declaration (constructor_name) @name)) @definition.type
+(external (value_name) @name) @definition.function
 `,
 	"elm": `
 (value_declaration (function_declaration_left (lower_case_identifier) @name)) @definition.function
@@ -319,7 +345,7 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 (list_lit
   .
-  (sym_lit) @name
+  (sym_lit name: (sym_name) @name)
   (#not-match? @name "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns|fn|let|if|do|when|loop|quote|var)$")) @reference.call
 `,
 	"commonlisp": `
@@ -327,7 +353,19 @@ var tagsQueries = map[string]string{
 (list_lit
   .
   (sym_lit) @name
-  (#not-match? @name "^(defun|defmacro|defvar|defparameter|defconstant|let|let\\*|if|cond|progn|lambda|quote|setq)$")) @reference.call
+  (#not-match? @name "^(defun|defmacro|defvar|defparameter|defconstant|defclass|defstruct|define-condition|deftype|let|let\\*|if|cond|progn|lambda|quote|setq)$")) @reference.call
+(list_lit
+  .
+  (sym_lit) @_def
+  .
+  (sym_lit) @name
+  (#match? @_def "^(defvar|defparameter|defconstant)$")) @definition.variable
+(list_lit
+  .
+  (sym_lit) @_def
+  .
+  (sym_lit) @name
+  (#match? @_def "^(defclass|defstruct|define-condition|deftype)$")) @definition.type
 `,
 	"elisp": `
 (function_definition (symbol) @name) @definition.function
@@ -431,6 +469,9 @@ var tagsQueries = map[string]string{
 (service (service_name) @name) @definition.interface
 (rpc (rpc_name) @name) @definition.method
 (field (identifier) @name) @definition.field
+(map_field (identifier) @name) @definition.field
+(oneof (identifier) @name) @definition.field
+(oneof_field (identifier) @name) @definition.field
 `,
 	"smithy": `
 (shape_statement (identifier) @name) @definition.type
@@ -471,10 +512,13 @@ var tagsQueries = map[string]string{
 `,
 	"ql": `
 (classlessPredicate (predicateName) @name) @definition.function
+(memberPredicate (predicateName) @name) @definition.method
 (dataclass (className) @name) @definition.class
 (module (moduleName) @name) @definition.module
 (call_or_unqual_agg_expr (aritylessPredicateExpr (literalId) @name)) @reference.call
 (qualified_expr (qualifiedRhs (predicateName) @name)) @reference.call
+(datatype name: (className) @name) @definition.type
+(datatypeBranch name: (className) @name) @definition.type
 `,
 	"sql": `
 (create_function_statement (identifier) @name) @definition.function
@@ -658,7 +702,13 @@ var tagsQueries = map[string]string{
 (list
   .
   (symbol) @name
-  (#not-match? @name "^(define|define-syntax|lambda|let|let\\*|letrec|if|cond|begin|quote|set!)$")) @reference.call
+  (#not-match? @name "^(define|define-syntax|define-record-type|lambda|let|let\\*|letrec|if|cond|begin|quote|set!)$")) @reference.call
+(list
+  .
+  (symbol) @_def
+  .
+  (symbol) @name
+  (#eq? @_def "define-record-type")) @definition.type
 `,
 	"requirements": `
 (requirement (package) @name) @definition.field

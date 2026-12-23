@@ -4,146 +4,450 @@
 #   grammar.
 # embedded_scripts: the grammar's documents carry inline scripts, so an
 #   outline that finds only markup also runs the regex definition pass.
-# callable: the grammar expresses user-authored callables, so reach analysis
-#   follows its declarations and calls. Omitted means it does not.
 # embedded_elements: elements whose content is parsed as another grammar.
 #   language_attribute names the start-tag attribute that selects a dialect.
+# comments: node kinds that hold only comments. Required for navigation.
+# identifiers: how two spellings compare. family groups grammars whose files
+#   call each other; quotes and prefix are escapes that are not part of a name.
+# callable: the grammar expresses user-authored callables, so reach analysis
+#   follows its declarations and calls. Omitted means it does not.
+#   body: where a declaration's body is; the first path that is present holds.
+#   scopes: node kinds that keep the callables in them apart from callables of
+#     the same name elsewhere, each with the paths that name it. A scope with
+#     none of them is named by its kind. Required; {} where nothing nests.
+#   scope_heads: a scope kind that is a call counts only for these callees.
+#   sections: scopes that also cover what follows them when the given part,
+#     their own body, is absent.
+#   own_scope: parts of a declaration that say which scope it belongs to.
+#   qualified_name: where the declared name is, and the kinds whose leading
+#     parts say the same.
+#   wraps: kinds that complete the header of the declaration they hold.
+#   prefixes: kinds before a declaration that belong to its header.
+#   bindings: statements that give a callable value its name. statement kinds
+#     count as part of one when they hold nothing else.
 #
-# A name the grammar registry does not hold, a repeated name, or an entry
-# with no property is refused at load.
+# A path is steps joined by /. A step is a field, else a node kind; kind[2] is
+# the second child of that kind, a//b the first b within a, prev:: and next::
+# a neighbour, and after:: everything that follows.
+#
+# A name the grammar registry does not hold, a repeated name, an entry with no
+# property, or a missing required one is refused at load.
 grammars:
   - name: apex
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    identifiers: {ignore_case: true}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
   - name: astro
     embedded_scripts: true
   - name: bash
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        function_definition: [name]
   - name: c
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {family: c_cpp}
+    callable:
+      body: [body]
+      scopes:
+        function_definition: [declarator//function_declarator/declarator]
   - name: c_sharp
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {prefix: '@'}
+    callable:
+      body: [body, arrow_expression_clause]
+      scopes:
+        class_declaration: [name, identifier]
+        struct_declaration: [name, identifier]
+        record_declaration: [name, identifier]
+        interface_declaration: [name, identifier]
+        namespace_declaration: [name]
+        method_declaration: [name]
+        constructor_declaration: [name]
+      own_scope: [explicit_interface_specifier]
   - name: cairo
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body, block]
+      scopes:
+        impl_item: [type_identifier]
+        mod_item: [name]
+        trait_item: [name]
   - name: circom
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes: {}
   - name: clojure
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: ['after::vec_lit']
+      scopes:
+        list_lit: ['sym_lit[2]']
+      scope_heads: {at: sym_lit, are: [defn, defn-, defmacro, defmethod]}
   - name: commonlisp
     structural_navigation: true
-    callable: true
+    comments: [comment, block_comment]
+    identifiers: {ignore_case: true}
+    callable:
+      body: ['after::defun_header']
+      scopes:
+        defun: [defun_header/function_name]
   - name: cpp
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {family: c_cpp}
+    callable:
+      body: [body]
+      scopes:
+        class_specifier: [name]
+        struct_specifier: [name]
+        union_specifier: [name]
+        namespace_definition: [name]
+        function_definition: [declarator//function_declarator/declarator]
+      qualified_name: {at: declarator//function_declarator/declarator, are: [qualified_identifier]}
+      wraps: [template_declaration]
   - name: dart
     structural_navigation: true
-    callable: true
+    comments: [comment, documentation_comment]
+    callable:
+      body: ['next::function_body']
+      scopes:
+        class_definition: [name]
+        mixin_declaration: [identifier]
+        enum_declaration: [name]
+        extension_declaration: [name]
+        extension_type_declaration: [name]
+        function_body: ['prev::function_signature/name', 'prev::method_signature//name']
+      wraps: [method_signature]
+      prefixes: [annotation, metadata]
   - name: dockerfile
     structural_navigation: true
+    comments: [comment]
   - name: elixir
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [do_block]
+      scopes:
+        call: [arguments]
+      scope_heads: {at: target, are: [defmodule, defprotocol, defimpl]}
   - name: go
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes: {}
+      own_scope: ['receiver//type_identifier']
   - name: groovy
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        class_definition: [name]
+        juxt_function_call: [function]
   - name: hack
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {ignore_case: true}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        interface_declaration: [name]
+        trait_declaration: [name]
+        namespace_declaration: [name]
+      sections: {namespace_declaration: body}
   - name: hcl
     structural_navigation: true
+    comments: [comment]
   - name: html
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
       - {element: script_element, default_language: javascript, language_attribute: lang}
       - {element: style_element, default_language: css}
+    comments: [comment]
   - name: java
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        interface_declaration: [name]
+        enum_declaration: [name]
+        record_declaration: [name]
+        enum_constant: [name]
+        method_declaration: [name]
+        constructor_declaration: [name]
+        variable_declarator: [name]
+        object_creation_expression: [type]
   - name: javascript
     structural_navigation: true
-    callable: true
+    comments: [comment, html_comment]
+    identifiers: {family: js_ts}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        class: [name]
+        function_declaration: [name]
+        generator_function_declaration: [name]
+        function_expression: [name]
+        method_definition: [name]
+        variable_declarator: [name]
+        pair: [key]
+        assignment_expression: [left]
+        field_definition: [property]
+      prefixes: [decorator]
+      bindings:
+        variable_declarator: {name: name, value: value, callables: [arrow_function, function_expression], kind: function, statement: [lexical_declaration, variable_declaration]}
+        field_definition: {name: property, value: value, callables: [arrow_function, function_expression], kind: method}
   - name: json
     structural_navigation: true
+    comments: [comment]
+    identifiers: {quotes: "\"'"}
   - name: jsonnet
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body, 'after::params']
+      scopes:
+        bind: [function]
+        field: [fieldname]
   - name: julia
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    callable:
+      body: [block, 'after::operator']
+      scopes:
+        module_definition: [name]
+        struct_definition: [type_head]
+        function_definition: ['signature//identifier']
   - name: kotlin
     structural_navigation: true
-    callable: true
+    comments: [line_comment, multiline_comment]
+    identifiers: {quotes: '`'}
+    callable:
+      body: [function_body]
+      scopes:
+        class_declaration: [type_identifier]
+        object_declaration: [type_identifier]
+        companion_object: [type_identifier]
+        enum_entry: [simple_identifier]
+        function_declaration: [simple_identifier]
+      own_scope: ['receiver//type_identifier']
   - name: lua
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        function_declaration: [name]
+        assignment_statement: [variable_list/name]
+      qualified_name: {at: name, are: [dot_index_expression, method_index_expression]}
+      bindings:
+        assignment_statement: {name: variable_list/name, value: expression_list/value, callables: [function_definition], kind: function, statement: [variable_declaration]}
+        field: {name: name, value: value, callables: [function_definition], kind: method}
   - name: move
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    callable:
+      body: [body]
+      scopes:
+        module_declaration: [name]
+        address_block: [address]
   - name: ocaml
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body, let_binding/body]
+      scopes:
+        module_binding: [module_name]
+        class_binding: [class_name]
+        let_binding: [pattern]
   - name: perl
     structural_navigation: true
-    callable: true
+    comments: [comment, pod]
+    callable:
+      body: [body]
+      scopes:
+        package_statement: [name]
+        class_statement: [name]
+        subroutine_declaration_statement: [name]
+      sections: {package_statement: block, class_statement: block}
   - name: php
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {ignore_case: true}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        trait_declaration: [name]
+        enum_declaration: [name]
+        interface_declaration: [name]
+        namespace_definition: [name]
+        function_definition: [name]
+        method_declaration: [name]
+      sections: {namespace_definition: body}
   - name: powershell
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    identifiers: {ignore_case: true}
+    callable:
+      body: [script_block]
+      scopes:
+        class_statement: [simple_name]
+        function_statement: [function_name]
   - name: promql
     structural_navigation: true
+    comments: [comment]
   - name: proto
     structural_navigation: true
+    comments: [comment]
   - name: python
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        class_definition: [name]
+        function_definition: [name]
+      wraps: [decorated_definition]
+      bindings:
+        assignment: {name: left, value: right, callables: [lambda], kind: function}
   - name: ql
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    callable:
+      body: [body]
+      scopes:
+        module: [name]
+        dataclass: [name]
   - name: r
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [rhs/body]
+      scopes:
+        binary_operator: [lhs]
   - name: ruby
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        class: [name]
+        module: [name]
+        method: [name]
+        singleton_method: [name]
+        singleton_class: [value]
+      own_scope: [object]
   - name: rust
     structural_navigation: true
-    callable: true
+    comments: [line_comment, block_comment]
+    callable:
+      body: [body]
+      scopes:
+        impl_item: [trait, type]
+        trait_item: [name]
+        mod_item: [name]
+        function_item: [name]
+      prefixes: [attribute_item]
   - name: scala
     structural_navigation: true
-    callable: true
+    comments: [comment, block_comment]
+    identifiers: {quotes: '`'}
+    callable:
+      body: [body]
+      scopes:
+        class_definition: [name]
+        object_definition: [name]
+        trait_definition: [name]
+        enum_definition: [name]
+        given_definition: [name]
+        package_object: [name]
+        package_clause: [name]
+        function_definition: [name]
+        extension_definition: [parameters]
+      sections: {package_clause: body}
   - name: scheme
     structural_navigation: true
-    callable: true
+    comments: [comment, block_comment]
+    callable:
+      body: ['after::list']
+      scopes:
+        list: [list/symbol]
+      scope_heads: {at: symbol, are: [define]}
   - name: solidity
     structural_navigation: true
-    callable: true
+    comments: [comment]
+    callable:
+      body: [body]
+      scopes:
+        contract_declaration: [name]
+        library_declaration: [name]
+        interface_declaration: [name]
   - name: svelte
     embedded_scripts: true
   - name: swift
     structural_navigation: true
-    callable: true
+    comments: [comment, multiline_comment]
+    identifiers: {quotes: '`'}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        function_declaration: [name]
   - name: typescript
     structural_navigation: true
-    callable: true
+    comments: [comment, html_comment]
+    identifiers: {family: js_ts}
+    callable:
+      body: [body]
+      scopes:
+        class_declaration: [name]
+        class: [name]
+        function_declaration: [name]
+        generator_function_declaration: [name]
+        function_expression: [name]
+        method_definition: [name]
+        variable_declarator: [name]
+        pair: [key]
+        assignment_expression: [left]
+        public_field_definition: [name]
+        abstract_class_declaration: [name]
+        internal_module: [name]
+        module: [name]
+      prefixes: [decorator]
+      bindings:
+        variable_declarator: {name: name, value: value, callables: [arrow_function, function_expression], kind: function, statement: [lexical_declaration, variable_declaration]}
+        public_field_definition: {name: name, value: value, callables: [arrow_function, function_expression], kind: method}
   - name: vue
     structural_navigation: true
     embedded_scripts: true
     embedded_elements:
       - {element: script_element, default_language: javascript, language_attribute: lang}
       - {element: style_element, default_language: css}
+    comments: [comment]
   - name: xml
     structural_navigation: true
+    comments: [Comment]
   - name: yaml
     structural_navigation: true
+    comments: [comment]
+    identifiers: {quotes: "\"'"}

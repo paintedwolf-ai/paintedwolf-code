@@ -193,22 +193,11 @@ func unsafeInlineRune(r rune) bool {
 	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
-// AdvisoryItems is the list an advisory names. Total is the known count and
-// Complete reports whether the producer saw every item.
-type AdvisoryItems struct {
-	Names    []string
-	Total    int
-	Complete bool
-}
-
-// known is the count the list can vouch for.
-func (l AdvisoryItems) known() int { return max(l.Total, len(l.Names)) }
-
 // RenderAdvisoryItems renders summary with up to maxShown whole names and the
 // count of the rest. It never splits a name.
-func RenderAdvisoryItems(ctx context.Context, summary string, list AdvisoryItems, maxShown int) (string, error) {
-	shown := make([]string, 0, len(list.Names))
-	for _, name := range list.Names[:min(len(list.Names), max(maxShown, 0))] {
+func RenderAdvisoryItems(ctx context.Context, summary string, list StatedItems, maxShown int) (string, error) {
+	shown := make([]string, 0, len(list.Items))
+	for _, name := range list.Items[:min(len(list.Items), max(maxShown, 0))] {
 		shown = append(shown, SanitizeInlineDisplayToken(name))
 	}
 	return RenderGuidance(ctx, "advisory/items", map[string]any{
@@ -220,13 +209,13 @@ func RenderAdvisoryItems(ctx context.Context, summary string, list AdvisoryItems
 // AdvisoryDocument is the whole advisory kept for a later read.
 type AdvisoryDocument struct {
 	Code, Tool, Revision, Occurrence, Body string
-	Items                                  AdvisoryItems
+	Items                                  StatedItems
 }
 
 // RenderAdvisoryDocument renders the document stored behind a shortened advisory.
 func RenderAdvisoryDocument(ctx context.Context, doc AdvisoryDocument) (string, error) {
-	items := make([]string, 0, len(doc.Items.Names))
-	for _, name := range doc.Items.Names {
+	items := make([]string, 0, len(doc.Items.Items))
+	for _, name := range doc.Items.Items {
 		items = append(items, SanitizeInlineDisplayToken(name))
 	}
 	return RenderGuidance(ctx, "advisory/document", map[string]any{

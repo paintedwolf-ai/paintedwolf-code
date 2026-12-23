@@ -98,6 +98,16 @@ func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projec
 	return settings.EvaluateWriteRootRuleLayers(layers, root)
 }
 
+// ReadPathRules returns the path rules in force for a project's readers.
+func (r *AuthorityServices) ReadPathRules(ctx context.Context, projectID, projectDir string) settings.ReadPathRules {
+	if r == nil {
+		return settings.ReadPathRules{}
+	}
+	scope, ref := settings.ScopeForProjectRef(settings.ProjectRef{ID: projectID, Dir: projectDir})
+	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
+	return layers.ReadPathRules(!confine.BypassEnabled() && !r.ApprovalsDisabled(projectDir))
+}
+
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {
 	if r == nil || r.gateBuilder == nil {
 		return

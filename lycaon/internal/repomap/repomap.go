@@ -45,11 +45,12 @@ type Diagnostics struct {
 	HintCode    string    `json:"hint_code,omitempty"`
 }
 
-// taggerSlot serializes one grammar tagger.
+// taggerSlot holds one grammar's compiled tags query. A compiled query is never
+// written again, so any number of parses read it at once.
 type taggerSlot struct {
-	err error
-	tg  *gotreesitter.Tagger
-	mu  sync.Mutex
+	once  sync.Once
+	err   error
+	query *gotreesitter.Query
 }
 
 type taggerCache struct {
@@ -57,12 +58,16 @@ type taggerCache struct {
 	by map[string]*taggerSlot
 }
 
+// bundledTaggers compiles each supported grammar's query once for the process.
+var bundledTaggers taggerCache
+
 type tagParseResult struct {
 	tags           []gotreesitter.Tag
 	calls          []CallReference
 	units          []StructuralUnit
 	unitsTruncated bool
 	callables      []CallableFact
+	embedded       *tsparse.Failure
 	noTagger       bool
 	failure        *tsparse.Failure
 }
@@ -78,27 +83,25 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		return markdownTags(src)
 	}
 	slot := c.slot(entry)
-	if slot != nil && slot.err != nil {
+	if slot.err != nil {
 		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Cause: slot.err, Detail: slot.err.Error()}}
 	}
-	if slot == nil || slot.tg == nil {
+	if slot.query == nil {
 		return tagParseResult{noTagger: true}
 	}
-	slot.mu.Lock()
-	defer slot.mu.Unlock()
 	lang := entry.Language()
 	var (
 		calls          []CallReference
 		units          []StructuralUnit
 		unitsTruncated bool
 		callables      []CallableFact
+		embedded       embeddedAnalysis
 	)
-	raw, err := tagWithRecover(slot.tg, func() (*gotreesitter.Tree, error) {
+	raw, err := tagWithRecover(slot.query, func() (*gotreesitter.Tree, error) {
 		return tsparse.Parse(ctx, lang, src, tsparse.Analysis)
 	}, func(tree *gotreesitter.Tree, rawTags []gotreesitter.Tag) {
 		defs := definitionSpans(rawTags)
 		calls = callReferences(entry.Name, lang, tree, src, rawTags, defs)
-		var embedded embeddedAnalysis
 		units, unitsTruncated, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
 		callables = extractCallableFacts(entry.Name, lang, tree, src, defs)
 		if len(embedded.calls) > 0 {
@@ -120,28 +123,28 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		}
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, callables: callables}
+	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, callables: callables, embedded: embedded.failure}
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.by == nil {
 		c.by = make(map[string]*taggerSlot)
 	}
-	if s, ok := c.by[entry.Name]; ok {
-		return s
+	s := c.by[entry.Name]
+	if s == nil {
+		s = &taggerSlot{}
+		c.by[entry.Name] = s
 	}
-	q := grammars.ResolveTagsQuery(entry)
-	if strings.TrimSpace(q) == "" {
-		c.by[entry.Name] = &taggerSlot{}
-		return c.by[entry.Name]
-	}
-	t, err := gotreesitter.NewTagger(entry.Language(), q)
-	if err != nil {
-		c.by[entry.Name] = &taggerSlot{err: err}
-		return c.by[entry.Name]
-	}
-	c.by[entry.Name] = &taggerSlot{tg: t}
-	return c.by[entry.Name]
+	c.mu.Unlock()
+	s.once.Do(func() {
+		if q := grammars.ResolveTagsQuery(entry); strings.TrimSpace(q) != "" {
+			// A panic must not leave a slot that reads as an untagged grammar.
+			s.err = errTaggerUnfinished
+			s.query, s.err = gotreesitter.NewQuery(q, entry.Language())
+		}
+	})
+	return s
 }
+
+var errTaggerUnfinished = errors.New("tags query did not finish compiling")

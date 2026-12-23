@@ -2,14 +2,11 @@ package sourcenav
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
 type turnReadKey struct {
@@ -61,7 +58,6 @@ type PendingNote struct {
 	areaKey        *sessionAreaKey
 	areaToken      uint64
 	deliveredReads []deliveredReadRecord
-	reach          *reachDelivery
 }
 
 // HasNote reports whether a winning navigation note with a nonblank summary was
@@ -70,18 +66,14 @@ func (p PendingNote) HasNote() bool {
 	return strings.TrimSpace(p.Note.Policy) != "" && strings.TrimSpace(p.Note.Summary) != ""
 }
 
-const defaultForegroundMaxParseFiles = 8
-
-// Service evaluates source navigation policies deterministically with
-// bounded foreground work, lock-free parsing/reach/publication, monotonic
-// global generation fencing (zero closed-session retention), per-turn read
-// deduplication, and serialized per-session first-area claims.
+// Service selects source navigation notes. Which
+// note a result gets follows from what was read, written and indexed: sizes and
+// counts bound the work, never elapsed time, so one history has one set of
+// notes on every machine. Parsing, reach and publication run without locks:
+// a generation taken before them tells afterwards whether the session and turn
+// are still the ones the note was made for.
 type Service struct {
-	withDeadline  func(context.Context, time.Time) (context.Context, context.CancelFunc)
 	mu            sync.Mutex
-	captures      *navcapture.CaptureIndex
-	manifests     ManifestProvider
-	publisher     ReachPublisher
 	nextGen       uint64
 	sessionGen    map[string]uint64
 	turnGen       map[string]uint64
@@ -91,27 +83,11 @@ type Service struct {
 	inFlightReads map[turnUnitKey]uint64
 	emittedAreas  map[sessionAreaKey]struct{}
 	inFlightAreas map[sessionAreaKey]uint64
-	activePreps   map[*reachDelivery]struct{}
 }
 
-// NewService constructs a Service bound to optional catalog captures, manifest
-// provider, and progressive reach publisher.
-func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
-	return NewServiceWithForegroundDeadline(captures, manifests, publisher, context.WithDeadline)
-}
-
-// NewServiceWithForegroundDeadline supplies a per-service foreground timer.
-// A controlled timer isolates functional integration tests from instrumentation
-// overhead. NewService always uses the real deadline.
-func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) *Service {
-	if withDeadline == nil {
-		withDeadline = context.WithDeadline
-	}
+// NewService constructs a Service.
+func NewService() *Service {
 	return &Service{
-		withDeadline:  withDeadline,
-		captures:      captures,
-		manifests:     manifests,
-		publisher:     publisher,
 		sessionGen:    make(map[string]uint64),
 		turnGen:       make(map[string]uint64),
 		activeTurn:    make(map[string]string),
@@ -120,7 +96,6 @@ func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifes
 		inFlightReads: make(map[turnUnitKey]uint64),
 		emittedAreas:  make(map[sessionAreaKey]struct{}),
 		inFlightAreas: make(map[sessionAreaKey]uint64),
-		activePreps:   make(map[*reachDelivery]struct{}),
 	}
 }
 
@@ -187,39 +162,9 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return PendingNote{}, false
 	}
 	deliveredReads := collectDeliveredReads(in)
-	budget := in.ForegroundBudget
-	if budget <= 0 || budget > DefaultForegroundBudget {
-		budget = DefaultForegroundBudget
-	}
-	// Account for optional capture work separately from intervening ordinary
-	// tool or settlement time. Exhausted CaptureWorkElapsed or an already-expired
-	// initial CaptureDeadline (with zero recorded work) stops immediately with
-	// no post-deadline evaluation while preserving delivered-line settlement.
-	remaining := budget - in.Observation.CaptureWorkElapsed
-	if remaining <= 0 {
+	available := guidance.AdvisoryDeliveryMetaFromContext(ctx).Budget.RemainingFor(guidance.MaxSourceNavigationNoteBytes, true)
+	if ctx.Err() != nil || available <= 0 {
 		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	now := time.Now()
-	deadline := now.Add(remaining)
-	if in.Observation.CaptureWorkElapsed == 0 && !in.Observation.CaptureDeadline.IsZero() && in.Observation.CaptureDeadline.Before(deadline) {
-		deadline = in.Observation.CaptureDeadline
-	}
-	if !now.Before(deadline) {
-		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	evalCtx, cancel := s.withDeadline(ctx, deadline)
-	defer cancel()
-	available := guidance.AdvisoryDeliveryMetaFromContext(evalCtx).Budget.RemainingFor(MaxNoteBytes, true)
-	if !foregroundActive(evalCtx) || available <= 0 {
-		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	if progress, ok := s.publisher.(progressivePublisher); ok && available == MaxNoteBytes-1 {
-		if progress.CanProgressReach(evalCtx, in) {
-			// Reserve 15 of 25 ms before each cold parse. On the slowest
-			// fixtures allow ~8 ms for parsing, plus the ~7 ms envelope
-			// measured for a warm note including output publication.
-			in.coldParseReserve = DefaultForegroundBudget * 3 / 5
-		}
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
@@ -237,64 +182,37 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		deliveredReads: deliveredReads,
 	}
 
-	publish := func(req navcapture.ReachRequest, list ReachListInput) PublishedReach {
-		pending.reach = s.stageReach(ctx, evalCtx, in, sessGen, req, list)
-		if pending.reach == nil {
-			return PublishedReach{}
-		}
-		return pending.reach.view
-	}
-	discard := func() {
-		if pending.reach != nil {
-			s.settleReach(pending.reach, false)
-			pending.reach = nil
-		}
-	}
-
-	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyWriteCalls) && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, available, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
-			pending.Note = note
-			return s.finalize(ctx, evalCtx, pending)
-		}
-	}
-
-	discard()
-	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyReadContext) && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, available, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
+	// Priority 1: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
+	if ctx.Err() == nil && in.EnabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
+		if cand, ok := evaluateReadContext(ctx, in, available, priorDelivered, claimedReads); ok && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
-					Policy:        PolicyReadContext,
-					Variant:       cand.variant,
-					Summary:       cand.summary,
-					Path:          cand.path,
-					DedupKey:      fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
-					UnitFirstLine: cand.unit.FirstLine,
-					UnitLastLine:  cand.unit.LastLine,
+					Policy:  PolicyReadContext,
+					Variant: cand.variant,
+					Summary: cand.summary,
+					Path:    cand.path,
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
-				return s.finalize(ctx, evalCtx, pending)
+				return s.finalize(ctx, pending)
 			}
 		}
 	}
 
-	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyAreaContext) && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, available, claimedAreas, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
+	// Priority 2: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
+	if ctx.Err() == nil && in.EnabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
+		if note, areaKey, ok := evaluateAreaContext(ctx, in, available, claimedAreas); ok && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
 				pending.areaKey = &areaCopy
 				pending.areaToken = tok
-				return s.finalize(ctx, evalCtx, pending)
+				return s.finalize(ctx, pending)
 			}
 		}
 	}
 
-	discard()
 	if len(deliveredReads) > 0 {
 		return pending, true
 	}
@@ -309,9 +227,6 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool) {
 	if s == nil {
 		return
-	}
-	if pending.reach != nil {
-		defer s.settleReach(pending.reach, noteDelivered)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,6 +276,7 @@ func (s *Service) ClearSession(sessionID string) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.sessionGen, sessionID)
 	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
@@ -374,18 +290,6 @@ func (s *Service) ClearSession(sessionID string) {
 		if k.sessionID == sessionID {
 			delete(s.inFlightAreas, k)
 		}
-	}
-	var revoked []*reachDelivery
-	for delivery := range s.activePreps {
-		if delivery.sessionID == sessionID {
-			delete(s.activePreps, delivery)
-			delivery.cancel()
-			revoked = append(revoked, delivery)
-		}
-	}
-	s.mu.Unlock()
-	for _, d := range revoked {
-		d.withdraw()
 	}
 }
 
@@ -533,21 +437,19 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 	return out
 }
 
-// finalize fences deadline, session, and turn changes that raced publication
-// or a claim. Failed optional work still records any delivered source lines
+// finalize fences cancellation, session, and turn changes that raced
+// publication or a claim. Failed optional work still records any delivered source lines
 // for the still-active turn.
-func (s *Service) finalize(parentCtx, evalCtx context.Context, p PendingNote) (PendingNote, bool) {
+func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, bool) {
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	turnLive := p.turnID == "" || s.turnGen[p.sessionID] == p.turnGen
 	s.mu.Unlock()
-	live := foregroundActive(evalCtx) || (p.reach != nil && foregroundActive(parentCtx))
-	if active && turnLive && live && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
+	if active && turnLive && ctx.Err() == nil {
 		return p, true
 	}
 	s.Settle(p, false, false)
 	p.Note = Note{}
-	p.reach = nil
 	p.areaKey = nil
 	p.readUnit = nil
 	return p, active && turnLive && len(p.deliveredReads) > 0

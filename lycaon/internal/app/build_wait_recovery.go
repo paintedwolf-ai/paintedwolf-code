@@ -11,8 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -23,17 +22,15 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	var outputViews *outputviews.Manager
 	if b.storage.Database != nil && b.storage.Directory != "" {
 		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes)
-		var manifests workspaceManifestProvider
-		if b.sessions != nil && b.sessions.Manager != nil && b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
-			manifests = workspaceManifestProvider{
-				getSession: b.storage.Sessions.Sessions.Get,
-				getRoots:   b.sessions.Manager.Workspace.Roots,
-			}
-		}
-		outputViews.SetReachAuthorizer(manifests.authorizeReach)
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
+				if b.execution.Host != nil && b.execution.Host.Authority != nil {
+					authority := b.execution.Host.Authority
+					b.sessions.Manager.ToolContext.SetWithheldPaths(func(ctx context.Context, projectID, projectDir string) tools.PathWithheld {
+						return authority.ReadPathRules(ctx, projectID, projectDir).Withholds
+					})
+				}
 			}
 			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
@@ -56,18 +53,6 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					CommitAdvisoryEvidence: commitEvidence,
 					ScreenText:             screenText,
 				})
-				if b.sessions.Manager.ToolPolicy != nil {
-					publisher := outputReachPublisher{
-						dataDir:     b.storage.Directory,
-						outputViews: outputViews,
-						screenText:  screenText,
-					}
-					b.sessions.Manager.ToolPolicy.SetSourceNav(sourcenav.NewService(
-						sourcecatalog.Process().Captures,
-						manifests,
-						publisher,
-					))
-				}
 			}
 		}
 		// The process registry is created later by wireRuntimeServices.

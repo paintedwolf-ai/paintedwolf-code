@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -247,7 +246,7 @@ func (m *Service) retainAdvisoryOverflow(
 	if m == nil || m.retention.ScreenText == nil {
 		return advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
 	}
-	list := extractAdvisoryList(decision.Code, decision.Data)
+	list := advisoryItems(decision)
 	fullDetail, renderErr := guidance.RenderAdvisoryDocument(ctx, guidance.AdvisoryDocument{
 		Code: decision.Code.String(), Tool: meta.ToolName, Revision: meta.Revision, Occurrence: meta.OccurrenceKey,
 		Body: fullRender, Items: list,
@@ -365,37 +364,12 @@ func attachAdvisoryRetentionDetails(details map[string]any, ret advisoryRetentio
 	return out
 }
 
-// extractAdvisoryList decodes producer-specific list items, totals, and
-// completeness flags from Decision.Data. It cannot be derived from the OAR
-// policy catalog because each producer names its list, total and
-// completeness facts differently, which requires_facts does not describe.
-func extractAdvisoryList(code policycode.Code, data map[string]any) guidance.AdvisoryItems {
-	if data == nil {
-		return guidance.AdvisoryItems{Complete: true}
-	}
-	switch code {
-	case policycode.GrepStoppedFiles:
-		items := stringSliceFromAny(data["grep_stopped_inputs"])
-		total := intFromAny(data["grep_stopped_count"], len(items))
-		complete := boolFromAny(data["grep_stopped_inputs_complete"]) && len(items) >= total
-		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
-	case policycode.OptionalProtectedReadWithheld:
-		items := stringSliceFromAny(data["paths"])
-		complete := boolFromAny(data["optional_read_paths_complete"])
-		return guidance.AdvisoryItems{Names: items, Total: len(items), Complete: complete}
-	case policycode.SyntaxCheckOverridden:
-		items := stringSliceFromAny(data["paths"])
-		total := intFromAny(data["paths_total"], len(items))
-		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
-		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
-	case policycode.EditorconfigMismatch:
-		items := stringSliceFromAny(data["editorconfig_entries"])
-		total := intFromAny(data["editorconfig_entries_total"], len(items))
-		complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
-		return guidance.AdvisoryItems{Names: items, Total: total, Complete: complete}
-	default:
-		return guidance.AdvisoryItems{Complete: true}
-	}
+// advisoryItems returns the list a warning names. A warning that reads no list
+// is its own text, so that is all of it.
+func advisoryItems(decision *oar.Decision) guidance.StatedItems {
+	list := guidance.StatedList(decision.Data)
+	list.Complete = list.Complete || !decision.ReadsList
+	return list
 }
 
 func renderBoundedAdvisory(
@@ -458,7 +432,7 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	list := extractAdvisoryList(decision.Code, decision.Data)
+	list := advisoryItems(decision)
 	shortWhat := conciseSummaryWhat(decision)
 
 	tryWithPointer := func(ptr string) (string, bool) {
@@ -476,9 +450,9 @@ func renderBoundedAdvisory(
 			}
 		}
 		// Stage 2: Bounded producer list shrink (whole sanitized names only).
-		if len(list.Names) > 0 {
+		if len(list.Items) > 0 {
 			for _, k := range []int{8, 4, 2, 1, 0} {
-				if k > len(list.Names) {
+				if k > len(list.Items) {
 					continue
 				}
 				what, err := guidance.RenderAdvisoryItems(ctx, strings.TrimRight(shortWhat, ". "), list, k)
@@ -566,41 +540,4 @@ func uniqueNonEmpty(values ...string) []string {
 		}
 	}
 	return out
-}
-
-func stringSliceFromAny(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return append([]string(nil), v...)
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func intFromAny(raw any, fallback int) int {
-	switch v := raw.(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	default:
-		return fallback
-	}
-}
-
-func boolFromAny(raw any) bool {
-	if v, ok := raw.(bool); ok {
-		return v
-	}
-	return true
 }

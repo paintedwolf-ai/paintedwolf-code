@@ -165,7 +165,7 @@ func TestAdvisoryItemsShowLeadingNamesAndKnownCounts(t *testing.T) {
 		for _, complete := range []bool{false, true} {
 			for shown := 0; shown <= len(names)+1; shown++ {
 				label := fmt.Sprintf("total %d complete %t shown %d", total, complete, shown)
-				got, err := guidance.RenderAdvisoryItems(t.Context(), "Summary", guidance.AdvisoryItems{Names: names, Total: total, Complete: complete}, shown)
+				got, err := guidance.RenderAdvisoryItems(t.Context(), "Summary", guidance.StatedItems{Items: names, Total: total, Complete: complete}, shown)
 				testutil.FailErr(t, label, err)
 				for i, name := range names {
 					if strings.Contains(got, name) != (i < shown) {

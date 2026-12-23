@@ -52,13 +52,19 @@ func CompleteDeliveredLineInterval(captured []byte, startByte, endByte int64) (f
 		first++
 	}
 	last := endLine
-	if end < len(captured) && captured[end-1] != '\n' && captured[end] != '\n' {
+	if captured[end-1] != '\n' && !endsLine(captured[end:]) {
 		last--
 	}
 	if first < 1 || last < first {
 		return 0, 0, true
 	}
 	return first, last, false
+}
+
+// endsLine reports whether the text after a span starts with the end of the
+// span's last line.
+func endsLine(rest []byte) bool {
+	return len(rest) == 0 || rest[0] == '\n' || bytes.HasPrefix(rest, []byte("\r\n"))
 }
 
 // DetectGeneratedSource checks exact, language-defined generated-code

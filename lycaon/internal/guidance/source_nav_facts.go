@@ -1,6 +1,9 @@
 package guidance
 
-import "time"
+import (
+	"context"
+	"maps"
+)
 
 // SourceNavStructuralUnit mirrors one parsed structural unit carried within a
 // single invocation so capture and post-invoke evaluation do not re-parse the
@@ -19,14 +22,13 @@ type SourceNavStructuralUnit struct {
 // SourceNavParsedUnits binds a successful per-invocation parse to the exact
 // authorized (RootID, ViewID, Path, Revision) identity it came from.
 type SourceNavParsedUnits struct {
-	RootID            string
-	ViewID            string
-	Path              string
-	Revision          string
-	Language          string
-	Units             []SourceNavStructuralUnit
-	UnitsTruncated    bool
-	DeclarationCounts map[string]int
+	RootID         string
+	ViewID         string
+	Path           string
+	Revision       string
+	Language       string
+	Units          []SourceNavStructuralUnit
+	UnitsTruncated bool
 }
 
 // SourceNavReadWindow describes one exact contiguous source slice delivered to
@@ -59,26 +61,32 @@ type SourceNavCommittedWrite struct {
 	AfterBytes     []byte
 }
 
+// SourceNavDirectory lists what one directory shows to the caller who read in
+// it. Counts are meaningful only when Known.
+type SourceNavDirectory struct {
+	Files         int
+	Dirs          int
+	Known         bool
+	Truncated     bool
+	SampleNames   []string
+	NearestGuides []string
+}
+
 // SourceNavAreaRead describes one authorized source read observation used for
 // first-area directory context, including guest-only Python reads.
 type SourceNavAreaRead struct {
-	RootID            string
-	ViewID            string
-	Dir               string
-	Path              string
-	Revision          string
-	FirstLine         int
-	LastLine          int
-	ObservedLines     int
-	Generated         bool
-	DirectFiles       int
-	DirectDirs        int
-	CountsKnown       bool
-	CountsTruncated   bool
-	SampleNames       []string
-	NearestGuides     []string
-	Language          string
-	DeclaredCallables []string
+	RootID        string
+	ViewID        string
+	Dir           string
+	Path          string
+	Revision      string
+	FirstLine     int
+	LastLine      int
+	ObservedLines int
+	Generated     bool
+	// Directory lists Dir under the read's own authority. It runs only for the
+	// one area a note is about.
+	Directory func(context.Context) SourceNavDirectory `json:"-"`
 }
 
 type sourceNavReadCacheKey struct {
@@ -89,6 +97,7 @@ type sourceNavReadCacheKey struct {
 }
 
 type sourceNavReadCacheEntry struct {
+	size        int
 	sourceBytes []byte
 	parsed      *SourceNavParsedUnits
 }
@@ -104,16 +113,7 @@ type SourceNavObservation struct {
 	Reads        []SourceNavReadWindow
 	Writes       []SourceNavCommittedWrite
 	AreaReads    []SourceNavAreaRead
-	// CaptureDeadline records the initial foreground capture deadline; Merge
-	// keeps the earliest non-zero deadline without extending it.
-	CaptureDeadline time.Time
-	// CaptureWorkElapsed tracks actual optional navigation work spent during
-	// capture separately from intervening ordinary tool or settlement time.
-	// Merge keeps the max for empty or identical-invocation merges and sums
-	// across distinct invocations; capture expiry clamps it to the budget so
-	// post-invoke evaluation does not retry after timeout or cancellation.
-	CaptureWorkElapsed time.Duration
-	readCache          map[sourceNavReadCacheKey]sourceNavReadCacheEntry
+	readCache    map[sourceNavReadCacheKey]sourceNavReadCacheEntry
 }
 
 // LookupReadCache returns the invocation-scoped cached source bytes and parsed
@@ -126,9 +126,31 @@ func (o *SourceNavObservation) LookupReadCache(rootID, viewID, path, revision st
 	return entry.sourceBytes, entry.parsed, ok
 }
 
+// ParsedBytes is the amount of source parsed for this invocation so far.
+func (o *SourceNavObservation) ParsedBytes() int {
+	total := 0
+	for _, entry := range o.readCache {
+		total += entry.size
+	}
+	return total
+}
+
+func mergeReadCaches(a, b map[sourceNavReadCacheKey]sourceNavReadCacheEntry) map[sourceNavReadCacheKey]sourceNavReadCacheEntry {
+	if len(a) == 0 {
+		return maps.Clone(b)
+	}
+	out := maps.Clone(a)
+	for key, entry := range b {
+		if existing, ok := out[key]; !ok || existing.parsed == nil {
+			out[key] = entry
+		}
+	}
+	return out
+}
+
 // StoreReadCache records invocation-scoped source bytes and optional parsed
 // units for one exact (rootID, viewID, path, revision) tuple.
-func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision string, sourceBytes []byte, parsed *SourceNavParsedUnits) {
+func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision string, size int, sourceBytes []byte, parsed *SourceNavParsedUnits) {
 	if o == nil {
 		return
 	}
@@ -136,6 +158,7 @@ func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision str
 		o.readCache = make(map[sourceNavReadCacheKey]sourceNavReadCacheEntry)
 	}
 	o.readCache[sourceNavReadCacheKey{rootID: rootID, viewID: viewID, path: path, revision: revision}] = sourceNavReadCacheEntry{
+		size:        size,
 		sourceBytes: sourceBytes,
 		parsed:      parsed,
 	}
@@ -146,50 +169,24 @@ func (o SourceNavObservation) Empty() bool {
 	return len(o.Reads) == 0 && len(o.Writes) == 0 && len(o.AreaReads) == 0
 }
 
-func earlierDeadline(a, b time.Time) time.Time {
-	if a.IsZero() {
-		return b
-	}
-	if b.IsZero() || a.Before(b) {
-		return a
-	}
-	return b
-}
-
-func maxDuration(a, b time.Duration) time.Duration {
-	if b > a {
-		return b
-	}
-	return a
-}
-
 // Merge combines observations from staged tool execution and settlement while
-// preserving invocation-scoped facts without duplicating identical invocation IDs
-// and without dropping or extending an earlier capture deadline or elapsed work.
+// preserving invocation-scoped facts without duplicating identical invocation IDs.
 func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObservation {
-	deadline := earlierDeadline(o.CaptureDeadline, other.CaptureDeadline)
 	if other.Empty() {
-		out := o
-		out.CaptureDeadline = deadline
-		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
-		return out
+		return o
 	}
 	if o.Empty() {
-		out := other
-		out.CaptureDeadline = deadline
-		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
-		return out
+		return other
 	}
 	if o.InvocationID != "" && other.InvocationID != "" && o.InvocationID == other.InvocationID {
 		out := SourceNavObservation{
-			InvocationID:       o.InvocationID,
-			TurnID:             o.TurnID,
-			CallerID:           o.CallerID,
-			Reads:              mergeDistinctReadWindows(o.Reads, other.Reads),
-			Writes:             mergeDistinctCommittedWrites(o.Writes, other.Writes),
-			AreaReads:          mergeDistinctAreaReads(o.AreaReads, other.AreaReads),
-			CaptureDeadline:    deadline,
-			CaptureWorkElapsed: maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed),
+			InvocationID: o.InvocationID,
+			TurnID:       o.TurnID,
+			CallerID:     o.CallerID,
+			Reads:        mergeDistinctReadWindows(o.Reads, other.Reads),
+			Writes:       mergeDistinctCommittedWrites(o.Writes, other.Writes),
+			AreaReads:    mergeDistinctAreaReads(o.AreaReads, other.AreaReads),
+			readCache:    mergeReadCaches(o.readCache, other.readCache),
 		}
 		if out.TurnID == "" {
 			out.TurnID = other.TurnID
@@ -200,14 +197,13 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		return out
 	}
 	out := SourceNavObservation{
-		InvocationID:       o.InvocationID,
-		TurnID:             o.TurnID,
-		CallerID:           o.CallerID,
-		Reads:              append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
-		Writes:             append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
-		AreaReads:          append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
-		CaptureDeadline:    deadline,
-		CaptureWorkElapsed: o.CaptureWorkElapsed + other.CaptureWorkElapsed,
+		InvocationID: o.InvocationID,
+		TurnID:       o.TurnID,
+		CallerID:     o.CallerID,
+		Reads:        append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
+		Writes:       append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
+		AreaReads:    append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
+		readCache:    mergeReadCaches(o.readCache, other.readCache),
 	}
 	if out.InvocationID == "" {
 		out.InvocationID = other.InvocationID
@@ -319,23 +315,8 @@ func mergeAreaReadMetadata(base, extra SourceNavAreaRead) SourceNavAreaRead {
 		base.ObservedLines = extra.ObservedLines
 	}
 	base.Generated = base.Generated || extra.Generated
-	if !base.CountsKnown && extra.CountsKnown {
-		base.CountsKnown = true
-		base.DirectFiles = extra.DirectFiles
-		base.DirectDirs = extra.DirectDirs
-		base.CountsTruncated = extra.CountsTruncated
-	}
-	if len(extra.SampleNames) > len(base.SampleNames) {
-		base.SampleNames = append([]string(nil), extra.SampleNames...)
-	}
-	if len(extra.NearestGuides) > len(base.NearestGuides) {
-		base.NearestGuides = append([]string(nil), extra.NearestGuides...)
-	}
-	if base.Language == "" && extra.Language != "" {
-		base.Language = extra.Language
-	}
-	if len(extra.DeclaredCallables) > len(base.DeclaredCallables) {
-		base.DeclaredCallables = append([]string(nil), extra.DeclaredCallables...)
+	if base.Directory == nil {
+		base.Directory = extra.Directory
 	}
 	return base
 }

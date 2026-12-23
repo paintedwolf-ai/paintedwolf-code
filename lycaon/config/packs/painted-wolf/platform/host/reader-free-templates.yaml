@@ -32,7 +32,6 @@ templates:
   reject/spec-posture-block: structural_guidance
   source-nav/area: structural_guidance
   source-nav/read: structural_guidance
-  source-nav/write: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/source-remove-permanent: structural_guidance
   agents-md: structural_inject

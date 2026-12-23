@@ -54,6 +54,7 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		Code:                    r.Code,
 		Category:                r.Category,
 		Emit:                    r.Emit,
+		ReadsList:               r.ReadsList,
 		Rule:                    r.Qualified(),
 		Data:                    data,
 		OnFire:                  append([]OnFireAction(nil), r.OnFire...),
@@ -78,14 +79,15 @@ func errorBlockDecision(r *Rule, gc *GuardContext, data map[string]any) Decision
 		renderedCopy = RenderRuleCopy(r, facts)
 	}
 	decision := Decision{
-		Effect:   r.Effect,
-		Code:     r.Code,
-		Category: r.Category,
-		Emit:     r.Emit,
-		Rule:     r.Qualified(),
-		Data:     data,
-		OnFire:   append([]OnFireAction(nil), r.OnFire...),
-		Copy:     renderedCopy,
+		Effect:    r.Effect,
+		Code:      r.Code,
+		Category:  r.Category,
+		Emit:      r.Emit,
+		ReadsList: r.ReadsList,
+		Rule:      r.Qualified(),
+		Data:      data,
+		OnFire:    append([]OnFireAction(nil), r.OnFire...),
+		Copy:      renderedCopy,
 	}
 	decision.Code = decision.RaisedCode()
 	return decision

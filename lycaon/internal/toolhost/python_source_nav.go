@@ -20,11 +20,9 @@ import (
 )
 
 // recordPythonSourceNavAreaReads records exact guest-only workspace reads from
-// structured DocumentReadRecords through the shared command area-read
-// capture owner (shared parse pool, content-aware language detection, read
-// cache, foreground budget, and directory metadata policy). It never infers
-// reads from stdout/stderr and rejects unverified, hidden, outside/scratch, or
-// clipped inputs.
+// structured document read records the way a command's reads are recorded. It
+// never infers reads from stdout or stderr, and rejects unverified, hidden,
+// outside, scratch and clipped inputs.
 func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, resp *portablepython.ToolResponse) {
 	if tc.Effects.Out == nil || tc.Host.SourceNavDisabled || resp == nil {
 		return
@@ -57,49 +55,52 @@ func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, r
 		}
 	}
 
+	checked := 0
 	for _, rec := range reads {
-		if ctx.Err() != nil || nav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
+		if ctx.Err() != nil || checked >= sourcenav.MaxInvocationParseBytes {
 			break
 		}
-		recordPythonAreaRead(ctx, tc, rootByID, nav, rec)
+		checked += recordPythonAreaRead(ctx, tc, rootByID, nav, rec)
 	}
 }
 
+// recordPythonAreaRead records the lines of one read and returns how many bytes
+// it read to check them against the revision that Python was given.
 func recordPythonAreaRead(
 	ctx context.Context,
 	tc tools.ToolContext,
 	rootByID map[string]projectroot.RootRef,
 	nav *guidance.SourceNavObservation,
 	rec pythondocuments.DocumentReadRecord,
-) {
+) int {
 	if rec.Target.Namespace != pythonruntime.NamespaceWorkspace {
-		return
+		return 0
 	}
 	if rec.BytesDeliveredToGuest <= 0 || len(rec.DeliveredRanges) == 0 {
-		return
+		return 0
 	}
 	if rec.UnsavedDraft || rec.Revision.Absent || rec.Revision.UnsavedDraft {
-		return
+		return 0
 	}
 	expectedSHA := strings.TrimSpace(rec.Revision.DiskSHA256)
 	if expectedSHA == "" {
-		return
+		return 0
 	}
 	root, ok := rootByID[rec.Target.RootID]
 	if !ok {
-		return
+		return 0
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(rec.Target.RelPath), "/")
 	if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "/../") || hasHiddenPathComponent(rel) {
-		return
+		return 0
 	}
 	rootDir, err := tools.CallerRootDir(tc, root)
 	if err != nil || strings.TrimSpace(rootDir) == "" {
-		return
+		return 0
 	}
 	absPath := filepath.Join(rootDir, filepath.FromSlash(rel))
 	if tc.CheckPathPolicy(ctx, absPath, false) != nil {
-		return
+		return 0
 	}
 
 	viewID := strings.TrimSpace(rec.Target.Branch)
@@ -114,19 +115,14 @@ func recordPythonAreaRead(
 
 	content, verified := readVerifiedWorkspaceBytes(rootDir, rel, expectedSHA)
 	if !verified {
-		return
+		return 0
 	}
 
 	viewRoot := filepath.Clean(rootDir)
 	allowDiskMetadata := viewRoot != "" && (viewID == "primary" || viewRoot != filepath.Clean(root.Path))
-	allowRead := func(checkCtx context.Context, targetAbs string) bool {
-		return tc.CheckPathPolicy(checkCtx, targetAbs, false) == nil
-	}
+	allowRead := tc.NameAuthority(ctx)
 
 	for _, rng := range rec.DeliveredRanges {
-		if nav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
-			break
-		}
 		if rng.Start < 0 || rng.End <= rng.Start || rng.End > int64(len(content)) {
 			continue
 		}
@@ -147,6 +143,7 @@ func recordPythonAreaRead(
 			AllowRead:         allowRead,
 		})
 	}
+	return len(content)
 }
 
 func hasHiddenPathComponent(relSlash string) bool {

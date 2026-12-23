@@ -133,24 +133,8 @@ func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
 		longItems[i] = fmt.Sprintf("pkg/日本語/module_%02d/%s", i, malicious)
 	}
 	longBlob := strings.Repeat("詳細データ/path/segment/", 40)
-	listData := map[policycode.Code]map[string]any{
-		policycode.EditorconfigMismatch: {
-			"editorconfig_entries":          longItems,
-			"editorconfig_entries_total":    len(longItems),
-			"editorconfig_entries_complete": true,
-			"editorconfig_lines":            strings.Join(longItems, "; "),
-		},
-		policycode.GrepStoppedFiles: {
-			"grep_stopped_inputs": longItems,
-			"grep_stopped_count":  len(longItems),
-		},
-		policycode.OptionalProtectedReadWithheld: {
-			"paths": longItems,
-		},
-		policycode.SyntaxCheckOverridden: {
-			"paths": longItems,
-		},
-	}
+	listData := map[string]any{}
+	guidance.StateList(listData, "items", longItems, len(longItems))
 
 	var out []*oar.Decision
 	hasSourceNav := false
@@ -162,11 +146,12 @@ func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
 			hasSourceNav = true
 		}
 		out = append(out, &oar.Decision{
-			Effect:   r.Effect,
-			Code:     r.Code,
-			Category: r.Category,
-			Emit:     r.Emit,
-			Data:     listData[r.Code],
+			Effect:    r.Effect,
+			Code:      r.Code,
+			Category:  r.Category,
+			Emit:      r.Emit,
+			ReadsList: r.ReadsList,
+			Data:      listData,
 			Copy: map[string]string{
 				"message": "Advisory notice for " + r.ID,
 				"what":    "Observed detail: " + strings.Join(longItems, ", ") + " " + longBlob,
@@ -415,10 +400,11 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 		items[i] = fmt.Sprintf("dir/file_%02d_%s.go:%d", i, syntheticTestSecret, i+1)
 	}
 	decision := &oar.Decision{
-		Effect:   oarcore.EffectWarn,
-		Code:     policycode.GrepStoppedFiles,
-		Category: "informational",
-		Data:     map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": 300, "grep_stopped_inputs_complete": false},
+		Effect:    oarcore.EffectWarn,
+		Code:      policycode.GrepStoppedFiles,
+		Category:  "informational",
+		ReadsList: true,
+		Data:      map[string]any{"grep_stopped_inputs": items, guidance.StatedListKey: guidance.ListStatement{Field: "grep_stopped_inputs", Total: 300}},
 		Copy: map[string]string{
 			"message": "grep stopped searching some files",
 			"what":    "grep stopped searching " + strings.Join(items, ", ") + " at that line.",

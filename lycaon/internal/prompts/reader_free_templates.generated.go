@@ -23,7 +23,6 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"scan-guidance-ephemeral":           readerfactspec.ReaderFreeKind("structural_inject"),
 	"source-nav/area":                   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"source-nav/read":                   readerfactspec.ReaderFreeKind("structural_guidance"),
-	"source-nav/write":                  readerfactspec.ReaderFreeKind("structural_guidance"),
 	"synthesis-evidence":                readerfactspec.ReaderFreeKind("structural_inject"),
 	"utility/activity-change-system":    readerfactspec.ReaderFreeKind("utility"),
 	"utility/activity-change-user":      readerfactspec.ReaderFreeKind("utility"),

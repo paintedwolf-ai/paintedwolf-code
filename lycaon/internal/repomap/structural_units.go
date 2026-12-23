@@ -2,10 +2,12 @@ package repomap
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -57,6 +59,8 @@ type embeddedAnalysis struct {
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
+	truncated bool
+	failure   *tsparse.Failure
 }
 
 // extractStructuralUnits walks the parsed CST to emit syntax-verified
@@ -90,13 +94,11 @@ func extractStructuralUnits(
 	emittedDefSpans := make(map[byteSpan]struct{}, len(defs))
 	walkTruncated := false
 	root := tree.RootNode()
+	comments := filekind.CommentKinds(langName)
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
 	walk = func(node *gotreesitter.Node, keyPrefix string) {
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
-			return
-		}
-		if walkTruncated {
 			return
 		}
 		kind := node.Type(lang)
@@ -112,6 +114,10 @@ func extractStructuralUnits(
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
 			embedded.callables = append(embedded.callables, emb.callables...)
+			embedded.truncated = embedded.truncated || emb.truncated
+			if embedded.failure == nil {
+				embedded.failure = emb.failure
+			}
 		}
 
 		nextPrefix := keyPrefix
@@ -142,11 +148,7 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
-			if len(units) >= maxStructuralUnits {
-				walkTruncated = true
-				return
-			}
+		if shouldEmitStructuralUnit(isRoot, comments, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -162,16 +164,20 @@ func extractStructuralUnits(
 					unit.NameLine = firstLine
 				}
 				unit.Named = true
-				emittedDefSpans[span] = struct{}{}
 			}
-			units = append(units, unit)
+			// The limit is on units. Scripts further down still count.
+			if len(units) < maxStructuralUnits {
+				units = append(units, unit)
+				if unit.Named {
+					emittedDefSpans[span] = struct{}{}
+				}
+			} else {
+				walkTruncated = true
+			}
 		}
 
 		for i := 0; i < int(node.NamedChildCount()); i++ {
 			walk(node.NamedChild(i), nextPrefix)
-			if walkTruncated {
-				return
-			}
 		}
 	}
 
@@ -201,25 +207,7 @@ func extractStructuralUnits(
 	units = append(units, embedded.units...)
 
 	normalized, normTruncated := normalizeStructuralUnits(units)
-	return normalized, walkTruncated || normTruncated, embedded
-}
-
-// grammarCommentKinds is the single authoritative set of inert CST comment node
-// kinds across supported tree-sitter grammars. Shebangs and compiler/build
-// directives are intentionally excluded so significant directives are preserved.
-var grammarCommentKinds = map[string]bool{
-	"comment":               true,
-	"line_comment":          true,
-	"block_comment":         true,
-	"doc_comment":           true,
-	"documentation_comment": true,
-	"html_comment":          true,
-	"xml_comment":           true,
-	"multiline_comment":     true,
-	"single_line_comment":   true,
-	"delimited_comment":     true,
-	"block_comment_content": true,
-	"comment_content":       true,
+	return normalized, walkTruncated || normTruncated || embedded.truncated || embedded.failure != nil, embedded
 }
 
 // isSignificantDirective reports whether a comment-shaped token carries an
@@ -234,11 +222,10 @@ func isSignificantDirective(text string) bool {
 		strings.HasPrefix(trimmed, "#pragma")
 }
 
-// isCommentNode classifies inert comment syntax consistently for structural
-// units and callable header/body hashing using the grammar's exact comment node
-// kinds while protecting significant directives (shebangs, compiler/build pragmas).
-func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
-	if node == nil || !grammarCommentKinds[node.Type(lang)] {
+// isCommentNode reports whether node holds only a comment, given the grammar's
+// comment kinds. A shebang or a compiler directive is not one.
+func isCommentNode(comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
+	if node == nil || !slices.Contains(comments, node.Type(lang)) {
 		return false
 	}
 	if len(src) > 0 {
@@ -251,7 +238,7 @@ func isCommentNode(lang *gotreesitter.Language, node *gotreesitter.Node, src []b
 	return true
 }
 
-func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+func shouldEmitStructuralUnit(isRoot bool, comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -265,7 +252,7 @@ func shouldEmitStructuralUnit(isRoot bool, lang *gotreesitter.Language, node *go
 	if namedChildren == 0 || lastLine <= firstLine {
 		return false
 	}
-	if isCommentNode(lang, node, src) {
+	if isCommentNode(comments, lang, node, src) {
 		return false
 	}
 	return true
@@ -424,13 +411,12 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 	baseRow := int(rawNode.StartPoint().Row)
 	baseCol := int(rawNode.StartPoint().Column)
 
-	var cache taggerCache
-	parsed := cache.tag(ctx, *entry, embSrc)
+	parsed := bundledTaggers.tag(ctx, *entry, embSrc)
 	if parsed.failure != nil || parsed.noTagger {
-		return embeddedAnalysis{}
+		return embeddedAnalysis{failure: parsed.failure}
 	}
 
-	var out embeddedAnalysis
+	out := embeddedAnalysis{truncated: parsed.unitsTruncated, failure: parsed.embedded}
 	for _, u := range parsed.units {
 		mapped := u
 		mapped.FirstLine += baseRow

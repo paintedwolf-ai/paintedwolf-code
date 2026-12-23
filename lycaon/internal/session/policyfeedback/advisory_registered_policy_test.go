@@ -2,12 +2,8 @@ package policyfeedback_test
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -125,95 +121,59 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 	}
 }
 
-// For every list-bearing optional warning, list size around the producer cap,
-// name length and rune width, and completeness: a bounded delivery never shows
-// part of a name, and a list without a known total never shows one.
-func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
+// Over every optional policy, with and without a list, and every statement a
+// producer can make about that list: the retained detail is called complete
+// exactly when the policy reads no list or its producer said the list is whole,
+// and a bounded delivery never shows part of an item.
+func TestAdvisoryDetailIsCompleteOnlyWhenItsProducerSaysSo(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-	// knownTotal reports whether the data carries a total apart from the list.
-	type listShape struct {
-		code       policycode.Code
-		data       func(items []string, total int, complete bool) map[string]any
-		knownTotal bool
+	const field = "items"
+	statements := map[string]func(items []string) map[string]any{
+		"none":    func(items []string) map[string]any { return map[string]any{field: items} },
+		"unnamed": func([]string) map[string]any { return nil },
+		"whole": func(items []string) map[string]any {
+			data := map[string]any{}
+			guidance.StateList(data, field, items, len(items))
+			return data
+		},
+		"cut": func(items []string) map[string]any {
+			data := map[string]any{}
+			guidance.StateList(data, field, items, len(items)+777)
+			return data
+		},
+		"uncounted": func(items []string) map[string]any {
+			data := map[string]any{}
+			guidance.StateList(data, field, items, guidance.UnknownListTotal)
+			return data
+		},
 	}
-	shapes := []listShape{
-		{policycode.GrepStoppedFiles, func(items []string, total int, complete bool) map[string]any {
-			return map[string]any{"grep_stopped_inputs": items, "grep_stopped_count": total, "grep_stopped_inputs_complete": complete}
-		}, true},
-		{policycode.SyntaxCheckOverridden, func(items []string, total int, complete bool) map[string]any {
-			return map[string]any{"paths": items, "paths_total": total, "paths_complete": complete}
-		}, true},
-		{policycode.OptionalProtectedReadWithheld, func(items []string, _ int, complete bool) map[string]any {
-			return map[string]any{"paths": items, "optional_read_paths_complete": complete}
-		}, false},
-		{policycode.EditorconfigMismatch, func(items []string, total int, complete bool) map[string]any {
-			return map[string]any{
-				"editorconfig_entries":          items,
-				"editorconfig_entries_total":    total,
-				"editorconfig_entries_complete": complete,
-				"editorconfig_lines":            strings.Join(items, "; "),
-			}
-		}, true},
-	}
-
-	// Verify closure: every case handled by extractAdvisoryList in advisory_bound.go
-	// must be covered here, and every covered code must exist in the stock OAR catalog.
-	fset := token.NewFileSet()
-	boundAST, err := parser.ParseFile(fset, "advisory_bound.go", nil, 0)
-	testutil.FailErr(t, "parse advisory_bound.go", err)
-	switchCases := 0
-	ast.Inspect(boundAST, func(n ast.Node) bool {
-		fn, ok := n.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "extractAdvisoryList" {
-			return true
+	classes := map[bool]int{}
+	for _, rule := range stockPostInvokeWarnRules(t) {
+		if !guidance.IsOptionalPostInvokeWarn(rule.Anchor, string(rule.Effect), rule.Category, rule.Emit) {
+			continue
 		}
-		ast.Inspect(fn.Body, func(inner ast.Node) bool {
-			if cc, ok := inner.(*ast.CaseClause); ok && len(cc.List) > 0 {
-				switchCases += len(cc.List)
-			}
-			return true
-		})
-		return false
-	})
-	if switchCases != len(shapes) {
-		t.Fatalf("extractAdvisoryList has %d code cases, test shapes cover %d; add new list-bearing codes to this invariant", switchCases, len(shapes))
-	}
-	registeredCodes := map[policycode.Code]bool{}
-	for _, r := range stockPostInvokeWarnRules(t) {
-		registeredCodes[r.Code] = true
-	}
-	for _, shape := range shapes {
-		if !registeredCodes[shape.code] {
-			t.Fatalf("advisory list code %q is not registered in the stock tool.post_invoke warn catalog", shape.code)
-		}
-	}
-
-	for _, shape := range shapes {
+		classes[rule.ReadsList]++
 		for _, width := range []string{"x", "界", "a; b, "} {
 			for _, nameRunes := range []int{4, 300} {
 				for _, count := range []int{1, 3, 40, guidance.MaxAdvisoryProducerListItems} {
-					for _, complete := range []bool{true, false} {
-						items := make([]string, count)
-						for i := range items {
-							items[i] = fmt.Sprintf("F%03d_", i) + strings.Repeat(width, nameRunes)
-						}
-						total := count
-						if !complete {
-							total = count + 777
-						}
-						id := fmt.Sprintf("%s-%s-%d-%d-%t", shape.code, width, nameRunes, count, complete)
+					items := make([]string, count)
+					for i := range items {
+						items[i] = fmt.Sprintf("F%03d_", i) + strings.Repeat(width, nameRunes)
+					}
+					for statement, data := range statements {
+						id := fmt.Sprintf("%s-%s-%d-%d-%s", rule.ID, width, nameRunes, count, statement)
 						res := &oar.PipelineResult{Enforced: true, Decision: &oar.Decision{
-							Effect: oarcore.EffectWarn, Code: shape.code, Category: "informational",
-							Data: shape.data(items, total, complete),
-							Copy: map[string]string{"message": "Listed items", "what": "Items: " + strings.Join(items, ", ") + "."},
+							Effect: rule.Effect, Code: rule.Code, Category: rule.Category, Emit: rule.Emit, ReadsList: rule.ReadsList,
+							Data: data(items),
+							Copy: map[string]string{"message": "Listed items", "what": "Items: " + strings.Join(items, ", ") + ".", "why": strings.Repeat("reason ", 100)},
 						}}
 						ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"wait"}, false, nil), guidance.AdvisoryDeliveryMeta{
 							SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-" + id, OccurrenceKey: "occ-" + id,
 							Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 						})
-						got, _ := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", res)
+						got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", res)
 						delta := strings.TrimPrefix(got, "ok")
-						if len(delta) > guidance.OptionalPostInvokeCeiling("") {
+						if len(delta) > guidance.OptionalPostInvokeCeiling(rule.Emit) {
 							t.Fatalf("%s: delivery %d bytes over the ceiling", id, len(delta))
 						}
 						for i, item := range items {
@@ -221,13 +181,20 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 								t.Fatalf("%s: item %d shown in part:\n%s", id, i, delta)
 							}
 						}
-						if !complete && !shape.knownTotal && strings.Contains(delta, strconv.Itoa(total)) {
-							t.Fatalf("%s: incomplete list shows invented total %d:\n%s", id, total, delta)
+						if count*nameRunes > 40*4 {
+							continue // the retention limit can cut the detail as well
+						}
+						complete, stated := facts.FeedbackFor(rule.Code).Details["advisory_detail_complete"].(bool)
+						if want := !rule.ReadsList || statement == "whole"; !stated || complete != want {
+							t.Fatalf("%s: detail complete = %t (stated %t), want %t", id, complete, stated, want)
 						}
 					}
 				}
 			}
 		}
+	}
+	if classes[true] == 0 || classes[false] == 0 {
+		t.Fatalf("optional policies: %d read a list, %d do not; both are required", classes[true], classes[false])
 	}
 }
 
@@ -276,14 +243,11 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 	if len(wantEntries) != 40 {
 		t.Fatalf("producer emitted %d entries, want 40 (2 violations × 20 files)", len(wantEntries))
 	}
-	if entriesTotal, _ := details["editorconfig_entries_total"].(int); entriesTotal != 40 {
-		t.Fatalf("editorconfig_entries_total = %d, want 40", entriesTotal)
+	if stated := guidance.StatedList(details); stated.Total != 40 || !stated.Complete {
+		t.Fatalf("producer stated total %d, complete %t; want 40 and complete", stated.Total, stated.Complete)
 	}
 	if filesTotal, _ := details["editorconfig_files_total"].(int); filesTotal != 20 {
 		t.Fatalf("editorconfig_files_total = %d, want 20", filesTotal)
-	}
-	if entriesComplete, _ := details["editorconfig_entries_complete"].(bool); !entriesComplete {
-		t.Fatalf("editorconfig_entries_complete = %v, want true", entriesComplete)
 	}
 	wantFirstInline := guidance.SanitizeInlineDisplayToken(wantEntries[0])
 	if !strings.HasPrefix(wantFirstInline, "a, b; c.py:") {
@@ -295,10 +259,11 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		res := &oar.PipelineResult{
 			Enforced: true,
 			Decision: &oar.Decision{
-				Effect:   oarcore.EffectWarn,
-				Code:     policycode.EditorconfigMismatch,
-				Category: "informational",
-				Data:     details,
+				Effect:    oarcore.EffectWarn,
+				Code:      policycode.EditorconfigMismatch,
+				Category:  "informational",
+				ReadsList: true,
+				Data:      details,
 				Copy: map[string]string{
 					"message": "Written lines break project EditorConfig rules",
 					"what":    "Lines written to " + details["path"].(string) + " break EditorConfig.",
@@ -329,8 +294,8 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		if complete, _ := fb.Details["advisory_detail_complete"].(bool); !complete {
 			t.Fatalf("%s: expected complete retention, got details=%+v", label, fb.Details)
 		}
-		if gotEntriesTotal, _ := fb.Details["editorconfig_entries_total"].(int); gotEntriesTotal != 40 {
-			t.Fatalf("%s: delivered editorconfig_entries_total = %d, want 40", label, gotEntriesTotal)
+		if stated := guidance.StatedList(fb.Details); stated.Total != 40 || !stated.Complete {
+			t.Fatalf("%s: delivered total %d, complete %t; want 40 and complete", label, stated.Total, stated.Complete)
 		}
 		if gotFilesTotal, _ := fb.Details["editorconfig_files_total"].(int); gotFilesTotal != 20 {
 			t.Fatalf("%s: delivered editorconfig_files_total = %d, want 20", label, gotFilesTotal)
