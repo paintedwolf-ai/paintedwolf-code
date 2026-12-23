@@ -22,7 +22,8 @@ func TestToolIsWriteEnumeratedCatalogOperations(t *testing.T) {
 
 	// Enumerate every declared native tool/operation from the manifest.
 	// tool_is_write must hold for every operation that declares file_change among its
-	// execution_capabilities, a file change of its own or mutates_content, and must be false for all other declared operations.
+	// execution_capabilities, a file change of its own or mutates_content, and must be
+	// false for all other declared operations.
 	fileChangeChecked := 0
 	nonMutatingChecked := 0
 	for name := range cfg.Owner {
