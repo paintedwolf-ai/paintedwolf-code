@@ -17611,7 +17611,16 @@ components:
         unread_message_count:
           type: integer
           minimum: 0
-          description: Worker messages not yet delivered to a coordinator turn.
+          description: Worker messages not yet read by the coordinator.
+        replies_waiting:
+          type: integer
+          minimum: 0
+          description: Open worker reply requests waiting for a coordinator answer.
+        message_history_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
         updated_at:
           x-go-type: string
           type: string
@@ -24774,7 +24783,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
+          description: 'worker: the worker''s state (started, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64
@@ -29453,12 +29462,6 @@ components:
         - worker
         - person
         - host
-    WorkerInstructionStatus:
-      type: string
-      enum:
-        - applied
-        - queued
-        - not_applied
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -29523,7 +29526,8 @@ components:
         - seq
         - sender_role
         - body
-        - delivered
+        - read
+        - read_state
         - created_at
       additionalProperties: false
       properties:
@@ -29535,19 +29539,38 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: '#/components/schemas/WorkerReplyState'
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: '#/components/schemas/WorkerInstructionStatus'
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: '#/components/schemas/WorkerMessageReadState'
+        read_at:
+          x-go-type: string
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: '#/components/schemas/WorkerMessageBlockReason'
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: string
           type: string
@@ -43856,6 +43879,25 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+        - waiting
+        - answered
+        - ended
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+        - read
+        - unread
+        - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+        - screened
     WorkerRosterWorkspaceState:
       type: string
       description: Derived workspace state for this worker.

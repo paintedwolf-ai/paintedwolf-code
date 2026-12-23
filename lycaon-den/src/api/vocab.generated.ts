@@ -299,13 +299,15 @@ import type {
   WorkerBlockerClass,
   WorkerDependencyState,
   WorkerInstructOutcome,
-  WorkerInstructionStatus,
   WorkerMergeStatus,
+  WorkerMessageBlockReason,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
   WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
+  WorkerReplyState,
   WorkerResultDisposition,
   WorkerRosterWorkspaceState,
   WorkerState,
@@ -3106,12 +3108,6 @@ export const WORKER_INSTRUCT_OUTCOME = {
   STARTED: "started",
 } as const satisfies Record<string, WorkerInstructOutcome>;
 
-export const WORKER_INSTRUCTION_STATUS = {
-  APPLIED: "applied",
-  QUEUED: "queued",
-  NOT_APPLIED: "not_applied",
-} as const satisfies Record<string, WorkerInstructionStatus>;
-
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",
   APPLYING: "applying",
@@ -3121,6 +3117,16 @@ export const WORKER_MERGE_STATUS = {
   REJECTED: "rejected",
   ABORTED: "aborted",
 } as const satisfies Record<string, WorkerMergeStatus>;
+
+export const WORKER_MESSAGE_BLOCK_REASON = {
+  SCREENED: "screened",
+} as const satisfies Record<string, WorkerMessageBlockReason>;
+
+export const WORKER_MESSAGE_READ_STATE = {
+  READ: "read",
+  UNREAD: "unread",
+  BLOCKED: "blocked",
+} as const satisfies Record<string, WorkerMessageReadState>;
 
 export const WORKER_MESSAGE_SENDER_ROLE = {
   COORDINATOR: "coordinator",
@@ -3155,6 +3161,12 @@ export const WORKER_PROMOTE_RESOLUTION_ACTION = {
   KEEP_OURS: "keep_ours",
   KEEP_BOTH: "keep_both",
 } as const satisfies Record<string, WorkerPromoteResolutionAction>;
+
+export const WORKER_REPLY_STATE = {
+  WAITING: "waiting",
+  ANSWERED: "answered",
+  ENDED: "ended",
+} as const satisfies Record<string, WorkerReplyState>;
 
 export const WORKER_RESULT_DISPOSITION = {
   UNACCOUNTED: "unaccounted",

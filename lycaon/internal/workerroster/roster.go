@@ -27,24 +27,26 @@ const (
 
 // Row is one worker as the coordinator's request shows it.
 type Row struct {
-	WorkerID           string
-	ChildSessionID     string
-	LatestJobID        string
-	Round              int
-	Name               string
-	Agent              string
-	ScopeMode          string
-	WorkspaceState     api.WorkerRosterWorkspaceState
-	State              workerstate.State
-	Reason             workerstate.Reason
-	StateLabel         string
-	DispositionLabel   string
-	WorkspaceLabel     string
-	UpdatedAt          string
-	ParkedReason       string
-	ParkedUntilAt      string
-	ShelveReason       string
-	UnreadMessageCount int
+	WorkerID               string
+	ChildSessionID         string
+	LatestJobID            string
+	Round                  int
+	Name                   string
+	Agent                  string
+	ScopeMode              string
+	WorkspaceState         api.WorkerRosterWorkspaceState
+	State                  workerstate.State
+	Reason                 workerstate.Reason
+	StateLabel             string
+	DispositionLabel       string
+	WorkspaceLabel         string
+	UpdatedAt              string
+	ParkedReason           string
+	ParkedUntilAt          string
+	ShelveReason           string
+	UnreadMessageCount     int
+	RepliesWaiting         int
+	MessageHistoryRevision int64
 	// About is what the worker is on: its latest instruction, else its brief.
 	About string
 	// Question is the pending decision a worker in asking waits on.
@@ -126,6 +128,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 			About: row.About, Question: row.Question,
 			ParkedReason: row.ParkedReason, ParkedUntilAt: row.ParkedUntilAt,
 			ShelveReason: row.ShelveReason, UnreadMessageCount: row.UnreadMessageCount,
+			RepliesWaiting: row.RepliesWaiting, MessageHistoryRevision: row.MessageHistoryRevision,
 			ReadPaths: row.Read.Shown, ReadOmitted: row.Read.Omitted,
 			ChangedPaths: row.Changed.Shown, ChangedOmitted: row.Changed.Omitted,
 		}
@@ -239,6 +242,16 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		return Row{}, err
 	}
 	row.UnreadMessageCount = unread
+	repliesWaiting, err := s.Reader.Records.RepliesWaitingCount(ctx, actor, w.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	row.RepliesWaiting = repliesWaiting
+	historyRevision, err := s.Reader.Records.MessageHistoryRevision(ctx, actor, w.ID)
+	if err != nil {
+		return Row{}, err
+	}
+	row.MessageHistoryRevision = historyRevision
 	about, err := s.about(ctx, actor, snap)
 	if err != nil {
 		return Row{}, err

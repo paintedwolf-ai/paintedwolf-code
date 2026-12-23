@@ -34,7 +34,7 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	if len(missed) != 1 || missed[0].Body != "check the encoder too" {
 		t.Fatalf("not applied = %+v", missed)
 	}
-	page, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
+	page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
 	testutil.FailErr(t, "page between rounds", err)
 	if len(page.Messages) != 0 {
 		t.Fatalf("stopped worker got a page: %+v", page.Messages)
@@ -46,14 +46,24 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	if start.Ordinal != 2 || start.InstructionSeq != 2 {
 		t.Fatalf("start = %+v", start)
 	}
+	// StartRound records no read; the opening instruction stays outstanding until read.
+	readsBefore, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	testutil.FailErr(t, "reads after start", err)
+	if len(readsBefore) != 0 {
+		t.Fatalf("StartRound recorded reads: %+v", readsBefore)
+	}
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("follow-up"), w.WorkerID, workerrecords.MessageSpec{Body: "keep the old test name"})
 	testutil.FailErr(t, "queue follow-up", err)
-	page, err = f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, workerrecords.MaxPageMessages, workerrecords.MaxHistoryPageBytes)
+	page, err = f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
 	testutil.FailErr(t, "round 2 page", err)
 	if len(page.Messages) != 1 || page.Messages[0].Body != "keep the old test name" || page.Messages[0].RoundOrdinal != 2 {
 		t.Fatalf("round 2 page = %+v", page.Messages)
 	}
-	testutil.FailErr(t, "commit", f.store.CommitPage(t.Context(), child, w.WorkerID, 0, page.ID))
+	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+		{WorkerID: w.WorkerID, Seq: start.InstructionSeq},
+		{WorkerID: w.WorkerID, Seq: page.Messages[0].Seq},
+	}, workerrecords.ReadSourcePresented, "resp-r2")
+	testutil.FailErr(t, "record round 2 reads", err)
 	f.settle(t, "job-2", "")
 	missed, err = f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 2)
 	testutil.FailErr(t, "round 2 not applied", err)
@@ -145,8 +155,8 @@ func TestRoundFrameCarriesTheRoundsStartingPoint(t *testing.T) {
 	if !ok || frame.Ordinal != 2 || !reflect.DeepEqual(frame.Charter, api.WorkerTaskCharter{Goal: "Switch parsers"}) || frame.PriorChange != workerrecords.ChangeRejected || frame.Workspace != workerrecords.WorkspaceReset {
 		t.Fatalf("second frame = %+v ok=%v", frame, ok)
 	}
-	if len(frame.Instructions) != 2 || frame.Instructions[0].Body != "try the other parser" || frame.Instructions[1].Body != "keep the old tests" {
-		t.Fatalf("instructions = %+v", frame.Instructions)
+	if len(frame.Instructions) != 1 || frame.Instructions[0].Body != "try the other parser" {
+		t.Fatalf("instructions = %+v, want only opening instruction", frame.Instructions)
 	}
 	// A settled result stays citable whatever became of its changes.
 	if len(frame.EarlierResults) != 1 || frame.EarlierResults[0] != "result-1" {

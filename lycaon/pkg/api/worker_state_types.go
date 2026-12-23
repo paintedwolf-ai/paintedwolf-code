@@ -53,11 +53,27 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerInstructionStatus describes whether a coordinator instruction reached a round.
-type WorkerInstructionStatus string
+// WorkerMessageReadState describes whether a message's complete body reached its recipient's model.
+type WorkerMessageReadState string
 
 const (
-	WorkerInstructionStatusApplied    WorkerInstructionStatus = "applied"
-	WorkerInstructionStatusQueued     WorkerInstructionStatus = "queued"
-	WorkerInstructionStatusNotApplied WorkerInstructionStatus = "not_applied"
+	WorkerMessageReadStateRead    WorkerMessageReadState = "read"
+	WorkerMessageReadStateUnread  WorkerMessageReadState = "unread"
+	WorkerMessageReadStateBlocked WorkerMessageReadState = "blocked"
+)
+
+// WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
+type WorkerMessageBlockReason string
+
+const (
+	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
+)
+
+// WorkerReplyState describes the lifecycle state of a message's reply request.
+type WorkerReplyState string
+
+const (
+	WorkerReplyStateWaiting  WorkerReplyState = "waiting"
+	WorkerReplyStateAnswered WorkerReplyState = "answered"
+	WorkerReplyStateEnded    WorkerReplyState = "ended"
 )
