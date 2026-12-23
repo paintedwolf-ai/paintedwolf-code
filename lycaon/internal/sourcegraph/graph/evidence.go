@@ -17,8 +17,10 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix       string
-	extIndex     *summaryView
+	prefix   string
+	extIndex *summaryView
+	// room is what its statement had to leave free.
+	room         int64
 	navigation   *callIndex
 	writes       pythonMutations
 	requirements GoRequirements

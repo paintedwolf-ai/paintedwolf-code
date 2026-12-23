@@ -16,7 +16,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	if s.prefixBind != nil {
 		ext = s.prefixBind.index
 	}
-	if navigation == nil && s.live != nil && !s.live.answers(want, prefix, ext) {
+	if navigation == nil && s.live != nil && !s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		// A differently scoped analysis spends the budget differently, so
 		// reusing it would make one statement's rows depend on earlier ones.
 		// Once history or call navigation is pinned, extend monotonically
@@ -45,6 +45,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	a := newAnalysis(make(rows), missing)
 	a.prefix = prefix
 	a.extIndex = ext
+	a.room = relation.Room(ctx)
 	a.files(s.inventory, s.partial)
 	if ext != nil {
 		a.layout = ext.layout
@@ -98,9 +99,9 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 }
 
 // answers reports whether this analysis was built for exactly want's
-// relations over the same files and export-index state.
-func (a *analysis) answers(want demand, prefix string, ext *summaryView) bool {
-	if a.prefix != prefix || a.extIndex != ext {
+// relations over the same files, export-index state and room.
+func (a *analysis) answers(want demand, prefix string, ext *summaryView, room int64) bool {
+	if a.prefix != prefix || a.extIndex != ext || a.room != room {
 		return false
 	}
 	for _, rel := range semantic {
