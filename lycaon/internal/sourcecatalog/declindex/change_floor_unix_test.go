@@ -32,9 +32,13 @@ func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
 			}
 			mgr := newTestManager(t)
 			ext := &testVersionedExtractor{version: "v1"}
+			clock := filepath.Join(dir, "clock")
+			dir = filepath.Join(dir, "tree")
+			testutil.FailErr(t, "create tree", os.Mkdir(dir, 0o700))
 			path := filepath.Join(dir, "a.go")
 			expect := func(want string) {
 				t.Helper()
+				waitForLaterTick(t, path, clock)
 				res, err := mgr.Enumerate(t.Context(), "p|r", Query{ProjectID: "p", RootID: "r", RootPath: dir, Extractor: ext})
 				testutil.FailErr(t, "enumerate", err)
 				names := make([]string, len(res.Rows))
@@ -68,6 +72,23 @@ func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
 			}
 			expect("Delta")
 		})
+	}
+}
+
+// waitForLaterTick returns once a new write would get a later ctime than path
+// has, so that a shared clock tick is not what keeps its row from settling.
+func waitForLaterTick(t *testing.T, path, clock string) {
+	t.Helper()
+	changed := func(name string) int64 {
+		info, err := os.Stat(name)
+		testutil.FailErr(t, "stat", err)
+		return defaultFileStamp(info).Changed
+	}
+	for last := changed(path); t.Context().Err() == nil; {
+		testutil.FailErr(t, "write clock file", os.WriteFile(clock, []byte("x"), 0o600))
+		if changed(clock) > last {
+			return
+		}
 	}
 }
 
