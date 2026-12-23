@@ -325,16 +325,27 @@ class Queue:
     def inherited_admission(self, entry):
         resource_fd = os.environ.get("PW_TEST_RESOURCE_FD", "")
         if resource_fd:
-            try:
-                raw = os.pread(int(resource_fd), 1 << 20, 0)
-                op = json.loads(raw.decode("utf-8").strip())
-            except (OSError, ValueError, json.JSONDecodeError) as error:
-                raise ValueError(f"cannot read parent resource custody: {error}") from error
-            if (not isinstance(op, dict) or op.get("state") != "running"
-                    or op.get("batch") != entry["ticket"]
-                    or not isinstance(op.get("locks"), list)
-                    or type(op.get("workers")) is not int or op["workers"] < 1):
-                raise ValueError("invalid or mismatched parent resource custody")
+            with self.locked():
+                try:
+                    fd = int(resource_fd)
+                    fd_stat = os.fstat(fd)
+                    raw = os.pread(fd, 1 << 20, 0)
+                    op = json.loads(raw.decode("utf-8").strip())
+                except (OSError, ValueError, json.JSONDecodeError) as error:
+                    raise ValueError(f"cannot read parent resource custody: {error}") from error
+                if (not isinstance(op, dict) or op.get("state") != "running"
+                        or op.get("batch") != entry["ticket"]
+                        or not isinstance(op.get("locks"), list)
+                        or type(op.get("workers")) is not int or op["workers"] < 1):
+                    raise ValueError("invalid or mismatched parent resource custody")
+                ticket = op.get("ticket")
+                resource_path = self.root / f"{ticket}.resource" if isinstance(ticket, str) else None
+                try:
+                    live_stat = resource_path.stat() if resource_path is not None else None
+                except OSError:
+                    live_stat = None
+                if live_stat is None or (live_stat.st_dev, live_stat.st_ino) != (fd_stat.st_dev, fd_stat.st_ino):
+                    raise ValueError("parent resource descriptor does not match a live reservation")
             return {
                 "locks": op["locks"],
                 "shared_locks": op.get("shared_locks", []),

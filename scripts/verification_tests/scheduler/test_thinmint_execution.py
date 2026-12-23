@@ -254,15 +254,16 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         self.target_repo = self.root / "target-repo"
         self.target_repo.mkdir()
         self.base_env = {
-            **os.environ,
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("PW_TEST_", "GO_TEST_"))
+            and key not in {"GOMAXPROCS", "GOFLAGS"}
+        }
+        self.base_env.update({
             "PATH": f"{self.bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
             "PW_TEST_EXECUTION_ROOT": str(self.queue_root),
             "PW_TEST_CAPACITY": "12",
             "GOCACHE": str(self.root / "gocache"),
-        }
-        self.base_env.pop("PW_TEST_EXECUTION_TICKET", None)
-        self.base_env.pop("PW_TEST_WORKERS", None)
-        self.base_env.pop("GOFLAGS", None)
+        })
 
         self.fake_go = _write_executable(
             self.bin_dir / "go",
@@ -521,6 +522,54 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             self.assertEqual(by_res[res_a.entry["ticket"]]["requested_max"], 3)
             self.assertEqual(by_res[res_b.entry["ticket"]]["current_grant"], 2)
 
+    def test_batch_status_queued_only_and_mixed_orders(self):
+        queue = execution.Queue(self.queue_root, self.root / "history")
+        spec = plan.catalog()["resources"]["thinmint"]
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "busy", 10, {"kind": "invocation", "state": "running"}) as busy_lease, \
+                resources.Reservation(queue, execution.lock_file, busy_lease.entry["ticket"], "busy",
+                                      {"locks": ["other"], "workers": 10}, 12, order=1) as busy_res, \
+                execution.Lease(queue, "queued-batch", 3, {"kind": "batch", "state": "running"}) as q_lease, \
+                resources.Reservation(queue, execution.lock_file, q_lease.entry["ticket"], "thinmint",
+                                      spec, 12, order=2) as q_res:
+            self.assertTrue(busy_res.try_acquire())
+            self.assertFalse(q_res.try_acquire())
+            status = batch.status_details(queue)
+            entry = next(r for r in status["runs"] if r["ticket"] == q_lease.entry["ticket"])
+            self.assertIsNone(entry["current_grant"])
+            self.assertEqual(entry["requested_max"], 3)
+            self.assertEqual(len(entry["reservations"]), 1)
+            op = entry["reservations"][0]
+            self.assertIsNone(op["current_grant"])
+            self.assertEqual(op["required_workers"], 3)
+            self.assertEqual(op["free_workers"], 2)
+
+        # Mixed batch in both reservation orders: top-level current_grant counts only running width.
+        for queued_first in (True, False):
+            with self.subTest(queued_first=queued_first), \
+                    tempfile.TemporaryDirectory(prefix="tm-mixed-") as tmp, \
+                    patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}):
+                mq = execution.Queue(Path(tmp) / "queue", Path(tmp) / "history")
+                with execution.Lease(mq, "mixed-batch", 5, {"kind": "batch", "state": "running"}) as b_lease, \
+                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-a",
+                                              {"locks": ["a"], "workers": 2}, 12, order=1 if queued_first else 2) as op_a, \
+                        resources.Reservation(mq, execution.lock_file, b_lease.entry["ticket"], "op-b",
+                                              {"locks": ["b"], "workers": 3}, 12, order=2 if queued_first else 1) as op_b:
+                    running_op, queued_op = (op_b, op_a) if queued_first else (op_a, op_b)
+                    # Force queued_op to stay queued via conflicting holder.
+                    with resources.Reservation(mq, execution.lock_file, "blocker", "blocker",
+                                               {"locks": queued_op.entry["locks"], "workers": 1}, 12, order=0) as blk:
+                        self.assertTrue(blk.try_acquire())
+                        self.assertTrue(running_op.try_acquire())
+                        self.assertFalse(queued_op.try_acquire())
+                        status = batch.status_details(mq)
+                        entry = next(r for r in status["runs"] if r["ticket"] == b_lease.entry["ticket"])
+                        self.assertEqual(entry["current_grant"], running_op.entry["workers"])
+                        by_res = {r["ticket"]: r for r in entry["reservations"]}
+                        self.assertEqual(by_res[running_op.entry["ticket"]]["current_grant"], running_op.entry["workers"])
+                        self.assertIsNone(by_res[queued_op.entry["ticket"]]["current_grant"])
+                        self.assertEqual(by_res[queued_op.entry["ticket"]]["blocking_ticket"], blk.entry["ticket"])
+
     def test_leading_hyphen_label_and_nested_inherited_custody_and_peer_isolation(self):
         rec_lead = self.root / "lead.json"
         res = self._run_cli(
@@ -704,6 +753,19 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             )
             self.assertNotEqual(borrow.returncode, 0)
             self.assertIn("go", borrow.stderr)
+
+            # Retained PW_TEST_RESOURCE_FD after release_excess succeeds and respects retained width (2, not 3).
+            go_res.release_excess(2)
+            retained_rec = self.root / "retained.json"
+            retained_ok = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./pkg/a"],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"],
+                     "PW_TEST_RESOURCE_FD": str(go_res.file.fileno()), "TM_RECORD": str(retained_rec)},
+                pass_fds=(go_res.file.fileno(),),
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(retained_ok.returncode, 0, retained_ok.stderr)
+            self.assertEqual(json.loads(retained_rec.read_text())["PW_TEST_WORKERS"], "2")
 
             # Native ordinary nested task under this shared batch still runs without error.
             native_ok = subprocess.run(

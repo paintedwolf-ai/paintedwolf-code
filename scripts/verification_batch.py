@@ -138,8 +138,9 @@ def status_details(queue):
         entry_reservations = reservations_by_batch.get(entry["ticket"], [])
         reservation = entry_reservations[0] if entry_reservations else None
         if entry_reservations:
-            entry["reservations"] = [
-                {
+            res_details = []
+            for op in entry_reservations:
+                op_detail = {
                     "ticket": op["ticket"],
                     "name": op.get("name"),
                     "state": op.get("state"),
@@ -150,18 +151,32 @@ def status_details(queue):
                     "blocked_on": op.get("blocked_on"),
                     **({"lock_source": op["lock_source"]} if op.get("lock_source") is not None else {}),
                 }
-                for op in entry_reservations
-            ]
-        if reservation is not None:
+                if op.get("state") == "queued" and not status["paused"]:
+                    block = explain_block(op, status["operations"])
+                    if block is not None:
+                        op_detail["blocked_on"] = block["reason"]
+                        for key in ("blocking_ticket", "relevant_lock", "lock_source",
+                                    "required_workers", "free_workers", "earlier_operation"):
+                            if block.get(key) is not None:
+                                op_detail[key] = block[key]
+                res_details.append(op_detail)
+            entry["reservations"] = res_details
+            running_ops = [op for op in entry_reservations if op.get("state") == "running"]
+            if entry.get("kind") == "batch":
+                entry["requested_max"] = sum(op.get("requested_max", op.get("workers", 0)) for op in entry_reservations)
+                entry["effective_min"] = sum(minimum(op) for op in entry_reservations)
+                entry["current_grant"] = (sum(op.get("workers", 0) for op in running_ops)
+                                          if running_ops else None)
+        if reservation is not None and entry.get("kind") != "batch":
             if "label" in reservation and "label" not in entry:
                 entry["label"] = reservation["label"]
             entry["requested_max"] = reservation.get("requested_max", reservation.get("workers"))
             entry["effective_min"] = minimum(reservation)
             entry["current_grant"] = (reservation.get("workers")
-                                      if entry["state"] == "running" else None)
+                                      if reservation.get("state") == "running" else None)
             if reservation.get("lock_source") is not None:
                 entry["lock_source"] = reservation["lock_source"]
-        elif entry.get("admission"):
+        elif reservation is None and entry.get("admission"):
             admission = entry["admission"]
             entry["requested_max"] = admission.get("workers", entry.get("workers"))
             entry["effective_min"] = minimum(admission)
