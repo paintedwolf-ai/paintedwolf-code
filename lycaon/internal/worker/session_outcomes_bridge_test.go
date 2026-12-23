@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -175,19 +176,9 @@ func (s *legSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
 	}, true
 }
 
-type legWakeCall struct {
-	legID       string
-	round       int
-	resultID    string
-	legFinished bool
-}
-
 type partWakeBridgeMock struct {
 	mu           sync.Mutex
 	tasks        map[string]workeroutcomes.SummaryInput
-	shouldNudge  bool
-	legWakes     []legWakeCall
-	afterWakes   []string
 	watchWakes   []string
 	projectedJob []string
 }
@@ -208,29 +199,13 @@ func (m *partWakeBridgeMock) ProjectFailure(context.Context, workeroutcomes.Summ
 func (m *partWakeBridgeMock) RecordTerminalProof(context.Context, string, string, string) error {
 	return nil
 }
-func (m *partWakeBridgeMock) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
-}
 func (m *partWakeBridgeMock) Terminal(context.Context, string, string) {}
-func (m *partWakeBridgeMock) AfterTerminal(_ context.Context, _, jobID string, _ anchor.Envelope) {
-	m.mu.Lock()
-	m.afterWakes = append(m.afterWakes, jobID)
-	m.mu.Unlock()
-}
-func (m *partWakeBridgeMock) NudgeLegFinished(_ context.Context, _ string, _ time.Time, legID string, round int, resultID string, legFinished bool) {
-	m.mu.Lock()
-	m.legWakes = append(m.legWakes, legWakeCall{legID: legID, round: round, resultID: resultID, legFinished: legFinished})
-	m.mu.Unlock()
-}
-func (m *partWakeBridgeMock) ShouldNudge(context.Context, string, string, string) bool {
-	return m.shouldNudge
-}
-func (m *partWakeBridgeMock) Arm(context.Context, string, string) {}
+func (m *partWakeBridgeMock) Arm(context.Context, string, string)      {}
 
-func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
+// A part its worker carries on from is projected and told to no watch.
+func TestContinuingPartReachesNoWatch(t *testing.T) {
 	ctx := context.Background()
 	mock := &partWakeBridgeMock{
-		shouldNudge: true,
 		tasks: map[string]workeroutcomes.SummaryInput{
 			"read-part": {
 				ParentSessionID: "parent-1",
@@ -278,15 +253,12 @@ func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
 	}
 	bridge := &SessionOutcomeBridge{
 		Workers: mock,
-		Loop:    mock,
 		Results: mock,
-		State:   mock,
 		Closure: mock,
-		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) bool {
+		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) {
 			mock.mu.Lock()
 			mock.watchWakes = append(mock.watchWakes, jobID)
 			mock.mu.Unlock()
-			return false
 		},
 	}
 
@@ -302,28 +274,17 @@ func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
 	if len(mock.projectedJob) != 3 {
 		t.Fatalf("projected notices = %d, want 3", len(mock.projectedJob))
 	}
-	if len(mock.afterWakes) != 0 || len(mock.legWakes) != 0 || len(mock.watchWakes) != 0 {
-		t.Fatalf("continuing parts caused wakes: after=%v leg=%v watch=%v", mock.afterWakes, mock.legWakes, mock.watchWakes)
+	if len(mock.watchWakes) != 0 {
+		t.Fatalf("continuing parts reached watches: %v", mock.watchWakes)
 	}
 
-	if err := bridge.OnWorkerComplete(ctx, "leg-refused", partResult); err != nil {
-		t.Fatalf("OnWorkerComplete(leg-refused): %v", err)
-	}
-	completeResult := api.WorkerResult{
+	testutil.FailErr(t, "deliver a refused continuation", bridge.OnWorkerComplete(ctx, "leg-refused", partResult))
+	testutil.FailErr(t, "deliver a finished assignment", bridge.OnWorkerComplete(ctx, "leg-complete", api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-	}
-	if err := bridge.OnWorkerComplete(ctx, "leg-complete", completeResult); err != nil {
-		t.Fatalf("OnWorkerComplete(leg-complete): %v", err)
-	}
-	if len(mock.legWakes) != 2 {
-		t.Fatalf("leg wakes = %+v, want 2", mock.legWakes)
-	}
-	if mock.legWakes[0].round != 2 || mock.legWakes[0].resultID != "res-leg-2" || mock.legWakes[0].legFinished {
-		t.Fatalf("first leg wake = %+v, want round=2 result=res-leg-2 legFinished=false", mock.legWakes[0])
-	}
-	if mock.legWakes[1].round != 3 || mock.legWakes[1].resultID != "res-leg-3" || !mock.legWakes[1].legFinished {
-		t.Fatalf("second leg wake = %+v, want round=3 result=res-leg-3 legFinished=true", mock.legWakes[1])
+	}))
+	if want := []string{"leg-refused", "leg-complete"}; !slices.Equal(mock.watchWakes, want) {
+		t.Fatalf("watches were told of %v, want %v", mock.watchWakes, want)
 	}
 }
 
@@ -345,10 +306,6 @@ func (s stubWorkerWatchResultProjection) ProjectFailure(context.Context, workero
 
 func (s stubWorkerWatchResultProjection) RecordTerminalProof(context.Context, string, string, string) error {
 	return nil
-}
-
-func (s stubWorkerWatchResultProjection) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
-	return anchor.Envelope{}
 }
 
 // A job's watches are settled on every outcome except a parked one, and a
@@ -393,28 +350,5 @@ func TestSessionOutcomeBridgeSettlesWatchesOfEveryEndedJob(t *testing.T) {
 				t.Fatalf("delivery error = %v, want %v", err, settleErr)
 			}
 		})
-	}
-}
-
-// A leg is finished only by a result that finished its assignment, not by one the host ended.
-func TestLegNoticeReportsOnlyAFinishedAssignment(t *testing.T) {
-	for _, tc := range []struct {
-		provenance api.WorkerResultProvenance
-		finished   bool
-	}{
-		{api.WorkerResultProvenanceCompleteLeg, true},
-		{api.WorkerResultProvenanceSpendLimit, false},
-		{api.WorkerResultProvenanceReportMissing, false},
-	} {
-		mock := &partWakeBridgeMock{shouldNudge: true, tasks: map[string]workeroutcomes.SummaryInput{
-			"job": {ParentSessionID: "parent-1", JobID: "job", LegID: "leg-1", Round: 1, ResultHandle: "result"},
-		}}
-		bridge := &SessionOutcomeBridge{Workers: mock, Loop: mock, Results: mock, State: mock, Closure: mock}
-		testutil.FailErr(t, "deliver", bridge.OnWorkerComplete(t.Context(), "job", api.WorkerResult{
-			Status: string(api.WorkerSummaryStatusComplete), Provenance: tc.provenance,
-		}))
-		if len(mock.legWakes) != 1 || mock.legWakes[0].legFinished != tc.finished {
-			t.Fatalf("%s: leg notices = %+v, want one with finished=%v", tc.provenance, mock.legWakes, tc.finished)
-		}
 	}
 }

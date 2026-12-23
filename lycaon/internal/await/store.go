@@ -78,14 +78,6 @@ type CalendarSpec struct {
 	Times []string `json:"times"`
 }
 
-// WorkerClaim identifies one worker wake before its result is looked up.
-type WorkerClaim struct {
-	JobID   string
-	Attempt int
-}
-
-type BatchClaims map[WorkerClaim]struct{}
-
 // AllWorkersIdle identifies a whole-set worker resume.
 const AllWorkersIdle = "all_workers_idle"
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // owedLedger stands in for the stored rows: a result stays owed until a turn or
@@ -51,7 +50,7 @@ func (l *owedLedger) finish(t *testing.T, loop *LoopEngine, sessionID string, re
 	l.mu.Lock()
 	l.open[sessionID] = append(l.open[sessionID], result)
 	l.mu.Unlock()
-	testutil.FailErr(t, "ask for the owed turn", loop.Owed.Ask(context.WithoutCancel(t.Context()), sessionID))
+	loop.Owed.Ask(context.WithoutCancel(t.Context()), sessionID)
 }
 
 func finishedWorker(jobID string) OwedResult {

@@ -43,14 +43,30 @@ func (q *Queries) CloseOwedResult(ctx context.Context, arg CloseOwedResultParams
 	return result.RowsAffected()
 }
 
+const latestOwedResultRef = `-- name: LatestOwedResultRef :one
+SELECT closed_ref FROM owed_results
+WHERE session_id = ?1 AND kind = ?2 AND source_id = ?3
+ORDER BY attempt DESC LIMIT 1
+`
+
+type LatestOwedResultRefParams struct {
+	SessionID string `json:"session_id"`
+	Kind      string `json:"kind"`
+	SourceID  string `json:"source_id"`
+}
+
+// The message that showed a source's latest finish; null while it is owed.
+func (q *Queries) LatestOwedResultRef(ctx context.Context, arg LatestOwedResultRefParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, latestOwedResultRef, arg.SessionID, arg.Kind, arg.SourceID)
+	var closed_ref sql.NullString
+	err := row.Scan(&closed_ref)
+	return closed_ref, err
+}
+
 const listOpenOwedResults = `-- name: ListOpenOwedResults :many
 SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at, owed.starts_turn,
        CAST(COALESCE(this_round.worker_id, '') AS TEXT) AS worker_id,
        CAST(COALESCE(this_round.ordinal, 0) AS INTEGER) AS round_ordinal,
-       CAST(EXISTS (
-           SELECT 1 FROM worker_rounds later
-           WHERE later.worker_id = this_round.worker_id AND later.ordinal > this_round.ordinal AND later.settled_at IS NULL
-       ) AS INTEGER) AS worker_carries_on,
        CAST(EXISTS (
            SELECT 1 FROM worker_outcome_deliveries delivery WHERE delivery.worker_job_id = owed.source_id
        ) AS INTEGER) AS outcome_handled
@@ -62,20 +78,19 @@ ORDER BY owed.opened_at, owed.kind, owed.source_id, owed.attempt
 `
 
 type ListOpenOwedResultsRow struct {
-	Kind            string `json:"kind"`
-	SourceID        string `json:"source_id"`
-	Attempt         int64  `json:"attempt"`
-	OpenedAt        string `json:"opened_at"`
-	StartsTurn      int64  `json:"starts_turn"`
-	WorkerID        string `json:"worker_id"`
-	RoundOrdinal    int64  `json:"round_ordinal"`
-	WorkerCarriesOn int64  `json:"worker_carries_on"`
-	OutcomeHandled  int64  `json:"outcome_handled"`
+	Kind           string `json:"kind"`
+	SourceID       string `json:"source_id"`
+	Attempt        int64  `json:"attempt"`
+	OpenedAt       string `json:"opened_at"`
+	StartsTurn     int64  `json:"starts_turn"`
+	WorkerID       string `json:"worker_id"`
+	RoundOrdinal   int64  `json:"round_ordinal"`
+	OutcomeHandled int64  `json:"outcome_handled"`
 }
 
 // An open row with what decides how it is shown and whether it starts a turn:
-// the worker and round it settled, whether a later round of that worker is
-// still at work, and whether the host finished its own steps for it.
+// the worker and round it settled, and whether the host finished its own steps
+// for it.
 func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]ListOpenOwedResultsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOpenOwedResults, sessionID)
 	if err != nil {
@@ -93,7 +108,6 @@ func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]
 			&i.StartsTurn,
 			&i.WorkerID,
 			&i.RoundOrdinal,
-			&i.WorkerCarriesOn,
 			&i.OutcomeHandled,
 		); err != nil {
 			return nil, err

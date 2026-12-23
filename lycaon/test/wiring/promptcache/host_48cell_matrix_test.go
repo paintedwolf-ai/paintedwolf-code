@@ -1579,7 +1579,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			t.Fatalf("%s expected warm prompt-cache reads > 0", cellID)
 		}
 		testutil.FailErr(t, cellID+" worker payloads", verifyWorkerFanoutResults(gotSends, gotPayloads, expectedSendsPerJob, expectedHiddenByJob))
-		checkFanoutPresentations(t, ctx, h.DB, sess.ID, len(expectedHiddenByJob))
+		checkFanoutShown(t, ctx, h.DB, sess.ID, len(expectedHiddenByJob))
 		completedJobs, durableWorkerReads := verifyFanoutCompletions(t, ctx, h, sess.ProjectID, sess.ID, gotBriefs, expectedHiddenByJob)
 
 		manifest := AllowanceManifest{
