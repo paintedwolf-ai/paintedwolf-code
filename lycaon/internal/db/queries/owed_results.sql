@@ -2,8 +2,8 @@
 -- with the message that shows it, each in the same transaction.
 
 -- name: OpenOwedResult :exec
-INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at)
-VALUES (sqlc.arg(session_id), sqlc.arg(kind), sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at))
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
+VALUES (sqlc.arg(session_id), sqlc.arg(kind), sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), sqlc.arg(starts_turn))
 ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
 
 -- name: OpenOwedScanResults :exec

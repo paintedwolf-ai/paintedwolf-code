@@ -10,4 +10,4 @@ invariants:
   fires_in:
   - the first opening after a worker leg finishes
   optional_vars:
-  - earlier_rounds
+  - worker_result

@@ -6943,8 +6943,8 @@ CREATE TABLE owed_results (
     source_id TEXT NOT NULL CHECK (source_id != ''),
     attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     opened_at TEXT NOT NULL,
-    -- 0 for a row an upgrade or a rewind left owed: only a turn that starts for
-    -- another reason shows it.
+    -- 0 for a row an upgrade or a rewind left owed and for a command's end that
+    -- starts no turn: only a turn that starts for another reason shows it.
     starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
     closed_at TEXT,
     closed_by TEXT CHECK (closed_by IN (

@@ -183,17 +183,18 @@ func (q *Queries) ListSessionsOwedTurn(ctx context.Context) ([]string, error) {
 
 const openOwedResult = `-- name: OpenOwedResult :exec
 
-INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING
 `
 
 type OpenOwedResultParams struct {
-	SessionID string `json:"session_id"`
-	Kind      string `json:"kind"`
-	SourceID  string `json:"source_id"`
-	Attempt   int64  `json:"attempt"`
-	OpenedAt  string `json:"opened_at"`
+	SessionID  string `json:"session_id"`
+	Kind       string `json:"kind"`
+	SourceID   string `json:"source_id"`
+	Attempt    int64  `json:"attempt"`
+	OpenedAt   string `json:"opened_at"`
+	StartsTurn int64  `json:"starts_turn"`
 }
 
 // Results a session has not been shown. A row opens with its fact and closes
@@ -205,6 +206,7 @@ func (q *Queries) OpenOwedResult(ctx context.Context, arg OpenOwedResultParams) 
 		arg.SourceID,
 		arg.Attempt,
 		arg.OpenedAt,
+		arg.StartsTurn,
 	)
 	return err
 }

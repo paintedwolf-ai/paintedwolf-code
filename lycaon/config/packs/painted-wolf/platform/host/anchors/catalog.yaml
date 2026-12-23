@@ -51,7 +51,7 @@ anchors:
         batch_phase: { type: string }
         pending_overlays: { type: int }
         partial_workers: { type: int }
-        earlier_rounds: { type: "int[]" }
+        worker_result: { type: object }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -69,7 +69,6 @@ anchors:
         worker_digest: { type: string }
         evidence_digest: { type: string }
         last_worker_decision_request: { type: object }
-        earlier_rounds: { type: "int[]" }
         worker_result: { type: object }
         job_id: { type: string }
         child_session_id: { type: string }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,8 +33,17 @@ type OwedNotice struct {
 	Shown func()
 }
 
+// OwedEntry is one open row an opening describes.
+type OwedEntry struct {
+	owedresults.Row
+	// Standing was read with the row; empty for a row that is no worker result.
+	Standing workerstate.ResultStanding
+	// EarlierRounds are the worker's rounds the same notice accounts for.
+	EarlierRounds []int
+}
+
 // OwedPresenter describes an owed result from the source's own record.
-type OwedPresenter func(ctx context.Context, sessionID string, row owedresults.Row) (OwedNotice, error)
+type OwedPresenter func(ctx context.Context, sessionID string, entry OwedEntry) (OwedNotice, error)
 
 // PresentOwed installs the presenter for a kind. A kind without one stays owed.
 func (m *Service) PresentOwed(kind owedresults.Kind, present OwedPresenter) {
@@ -64,7 +74,7 @@ func (m *Service) OwedRows(ctx context.Context, sessionID string) ([]owedresults
 
 // OwedStandings lists the rows of OwedRows with what each finished worker result
 // among them asks of the session, read from one state of the store.
-func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedresults.Row, map[string]workeroutcomes.ResultStanding, error) {
+func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]owedresults.Row, map[string]workerstate.ResultStanding, error) {
 	if m == nil || m.owed == nil {
 		return nil, nil, nil
 	}
@@ -104,13 +114,12 @@ func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) 
 // owedEntry is one message of an opening: the row it describes and every row
 // it accounts for.
 type owedEntry struct {
-	row     owedresults.Row
-	covers  []owedresults.Occurrence
-	earlier []int64
+	OwedEntry
+	covers []owedresults.Occurrence
 }
 
 // owedEntries gives each worker one entry, for its latest round.
-func owedEntries(rows []owedresults.Row) []owedEntry {
+func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []owedEntry {
 	entries := make([]owedEntry, 0, len(rows))
 	byWorker := map[string]int{}
 	for _, row := range rows {
@@ -119,17 +128,22 @@ func owedEntries(rows []owedresults.Row) []owedEntry {
 			if row.WorkerID != "" {
 				byWorker[row.WorkerID] = len(entries)
 			}
-			entries = append(entries, owedEntry{row: row, covers: []owedresults.Occurrence{row.Occurrence}})
+			entries = append(entries, owedEntry{OwedEntry: OwedEntry{Row: row}, covers: []owedresults.Occurrence{row.Occurrence}})
 			continue
 		}
 		entry := &entries[at]
 		entry.covers = append(entry.covers, row.Occurrence)
 		earlier := row.Round
-		if row.Round >= entry.row.Round {
-			earlier, entry.row = entry.row.Round, row
+		if row.Round >= entry.Round {
+			earlier, entry.Row = entry.Round, row
 		}
-		if earlier != entry.row.Round {
-			entry.earlier = append(entry.earlier, earlier)
+		if earlier != entry.Round {
+			entry.EarlierRounds = append(entry.EarlierRounds, int(earlier))
+		}
+	}
+	for i := range entries {
+		if entries[i].Kind == owedresults.KindWorkerResult {
+			entries[i].Standing = standings[entries[i].SourceID]
 		}
 	}
 	return entries
@@ -141,7 +155,7 @@ var errShownElsewhere = errors.New("an owed result was shown by another message"
 // the rows in the same transaction, except those the opening's own text shows.
 func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
 	for {
-		rows, err := m.OwedRows(ctx, sessionID)
+		rows, standings, err := m.OwedStandings(ctx, sessionID)
 		if err != nil {
 			return err
 		}
@@ -157,7 +171,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 		}
 		// A row another message closed is no longer listed, so each pass has
 		// fewer rows left than the one before.
-		if err := m.appendOwed(ctx, sessionID, owedEntries(rows), live); !errors.Is(err, errShownElsewhere) {
+		if err := m.appendOwed(ctx, sessionID, owedEntries(rows, standings), live); !errors.Is(err, errShownElsewhere) {
 			return err
 		}
 	}
@@ -168,16 +182,9 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 	var shown []func()
 	asked := map[string]bool{}
 	for _, entry := range entries {
-		notice, err := m.presenters[entry.row.Kind](ctx, sessionID, entry.row)
+		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry.OwedEntry)
 		if err != nil {
-			return fmt.Errorf("describe owed %s %s: %w", entry.row.Kind, entry.row.SourceID, err)
-		}
-		if len(entry.earlier) > 0 {
-			vars := map[string]any{"earlier_rounds": entry.earlier}
-			for key, value := range notice.Envelope.Vars {
-				vars[key] = value
-			}
-			notice.Envelope.Vars = vars
+			return fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
 		view := live
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
@@ -185,7 +192,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
 		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
 		if err != nil {
-			return fmt.Errorf("render owed %s %s: %w", entry.row.Kind, entry.row.SourceID, err)
+			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
 		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
 		msg.WorkerID = notice.WorkerJob

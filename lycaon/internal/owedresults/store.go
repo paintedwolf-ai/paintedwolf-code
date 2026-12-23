@@ -49,7 +49,8 @@ type Occurrence struct {
 type Row struct {
 	Occurrence
 	OpenedAt time.Time
-	// StartsTurn is false for a row an upgrade or a rewind left owed.
+	// StartsTurn is false for a row an upgrade or a rewind left owed, and for an
+	// end that waits for the next turn.
 	StartsTurn bool
 	// WorkerID and Round name the round a worker's row settled. Both are zero
 	// for a job that runs no worker round.
@@ -116,20 +117,31 @@ func ShownTx(ctx context.Context, tx *sql.Tx, sessionID string, kind Kind, sourc
 // OpenTx records that the session is owed the occurrence. An occurrence already
 // recorded stays as it is.
 func OpenTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, at time.Time) error {
+	return openTx(ctx, tx, sessionID, occurrence, true, at)
+}
+
+// OpenProcessTx records that the session is owed the end of one attempt of a
+// command, in the transaction that records the end. Recording the same end
+// again changes nothing. An end that starts no turn waits for the next one.
+func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, handle string, attempt int64, startsTurn bool, at time.Time) error {
+	if attempt < 1 {
+		return fmt.Errorf("owed command %s needs its attempt", handle)
+	}
+	return openTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: handle, Attempt: attempt}, startsTurn, at)
+}
+
+func openTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurrence, startsTurn bool, at time.Time) error {
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("owed result needs a session")
 	}
-	return db.New(tx).OpenOwedResult(ctx, db.OpenOwedResultParams{
+	row := db.OpenOwedResultParams{
 		SessionID: sessionID, Kind: string(occurrence.Kind), SourceID: occurrence.SourceID,
 		Attempt: occurrence.Attempt, OpenedAt: timelayout.Format(at),
-	})
-}
-
-// OpenProcessTx records that the session is owed the end of a command run. It is
-// called in the transaction that records the end; recording the end again
-// changes nothing.
-func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, runID string, at time.Time) error {
-	return OpenTx(ctx, tx, sessionID, Occurrence{Kind: KindProcess, SourceID: runID}, at)
+	}
+	if startsTurn {
+		row.StartsTurn = 1
+	}
+	return db.New(tx).OpenOwedResult(ctx, row)
 }
 
 // OpenScanTx records that every session bound to the scan is owed its result.

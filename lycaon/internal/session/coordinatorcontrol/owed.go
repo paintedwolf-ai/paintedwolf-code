@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,7 +88,7 @@ func (o *Owed) questionStands(ctx context.Context, sessionID string, row owedres
 
 // workerStands reads what a finished result does from its standing. A job that
 // runs again has none yet; its next finish asks.
-func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workeroutcomes.ResultStanding) (loopwake.OwedResult, error) {
+func (o *Owed) workerStands(ctx context.Context, sessionID string, row owedresults.Row, standing workerstate.ResultStanding) (loopwake.OwedResult, error) {
 	task, err := o.task(row.SourceID)
 	if err != nil {
 		return loopwake.OwedResult{}, err
@@ -132,34 +133,44 @@ func (o *Owed) scanStands(ctx context.Context, row owedresults.Row) (loopwake.Ow
 	}, nil
 }
 
-func (o *Owed) presentWorker(ctx context.Context, sessionID string, row owedresults.Row) (guidancedelivery.OwedNotice, error) {
-	task, err := o.task(row.SourceID)
+func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	task, err := o.task(entry.SourceID)
 	if err != nil {
 		return guidancedelivery.OwedNotice{}, err
 	}
-	if row.Kind == owedresults.KindWorkerResult && workerLeg(task) {
-		return guidancedelivery.OwedNotice{Anchor: anchor.LegFinished, Envelope: legFinishedEnvelope(task)}, nil
-	}
-	seen, err := o.Results.ObserveCompletion(ctx, sessionID, row.SourceID)
+	seen, err := o.Results.ObserveCompletion(ctx, sessionID, entry.SourceID)
 	if err != nil {
 		return guidancedelivery.OwedNotice{}, err
 	}
-	notice := guidancedelivery.OwedNotice{
-		Anchor: anchor.WorkerTaskFinished, Envelope: o.Results.EnvelopeForTerminal(ctx, sessionID, row.SourceID),
-		WorkerJob: row.SourceID, DecisionPending: seen.Facts.DecisionPending,
-		Worker:      &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision},
-		ActionGroup: workerActionGroup(seen),
-		Shown:           func() { o.Digests.Forget(row.SourceID) },
+	leg := workerLeg(task)
+	finished := seen.Notice
+	if finished == nil && leg {
+		finished = legWithoutRound(task)
 	}
-	notice.Envelope.WorkerAttempt = int(row.Attempt)
-	if seen.HasNotice {
-		notice.Result = seen.Notice
+	notice := guidancedelivery.OwedNotice{Anchor: anchor.WorkerTaskFinished}
+	if finished != nil {
+		finished.Standing, finished.EarlierRounds = entry.Standing, entry.EarlierRounds
+		if entry.Kind == owedresults.KindWorkerQuestion {
+			finished.Standing = workerstate.StandingNeedsCoordinator
+		}
+		notice.Result = finished.Vars()
 	}
+	if entry.Kind == owedresults.KindWorkerResult && leg {
+		notice.Anchor = anchor.LegFinished
+		notice.Envelope = anchor.Envelope{Subject: strings.TrimSpace(task.LegID), CompletedAt: task.CompletedAt}
+		return notice, nil
+	}
+	notice.Envelope = o.Results.EnvelopeForTerminal(ctx, sessionID, entry.SourceID)
+	notice.Envelope.WorkerAttempt = int(entry.Attempt)
+	notice.WorkerJob, notice.DecisionPending = entry.SourceID, seen.Facts.DecisionPending
+	notice.Worker = &kick.WorkerObservation{Attempt: seen.Attempt, Decision: seen.Decision}
+	notice.ActionGroup = workerActionGroup(seen)
+	notice.Shown = func() { o.Digests.Forget(entry.SourceID) }
 	return notice, nil
 }
 
-func (o *Owed) presentScan(ctx context.Context, _ string, row owedresults.Row) (guidancedelivery.OwedNotice, error) {
-	scan, err := o.scan(ctx, row.SourceID)
+func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	scan, err := o.scan(ctx, entry.SourceID)
 	if err != nil {
 		return guidancedelivery.OwedNotice{}, err
 	}
@@ -204,24 +215,16 @@ func workerActionGroup(seen workeroutcomes.CompletionObservation) string {
 	if !seen.Facts.OverlayPending() {
 		return "ordinary"
 	}
-	handle, _ := seen.Notice["result_handle"].(string)
-	return "overlay:" + strings.TrimSpace(handle)
+	if seen.Notice == nil {
+		return "overlay:"
+	}
+	return "overlay:" + seen.Notice.ResultHandle
 }
 
-// legFinishedEnvelope names the leg, its round and result, and whether the
-// assignment is finished. A recall for omitted detail addresses the leg.
-func legFinishedEnvelope(task *api.WorkerTask) anchor.Envelope {
-	id := strings.TrimSpace(task.LegID)
-	vars := map[string]any{"leg_finished": workeroutcomes.TaskResultStanding(task) == workeroutcomes.StandingComplete}
-	if id != "" {
-		vars["leg_id"] = id
+// legWithoutRound describes the leg of a job that runs no worker round.
+func legWithoutRound(task *api.WorkerTask) *anchor.FinishedWorker {
+	return &anchor.FinishedWorker{
+		Round: task.Round, LegID: strings.TrimSpace(task.LegID), LegStatus: api.WorkerTaskLegStatus(*task),
+		ResultHandle: strings.TrimSpace(task.ResultHandle), CompletedAt: task.CompletedAt,
 	}
-	if task.Round > 0 {
-		vars["round"] = task.Round
-	}
-	vars["result_id"] = task.ID
-	if handle := strings.TrimSpace(task.ResultHandle); handle != "" {
-		vars["result_id"] = handle
-	}
-	return anchor.Envelope{Subject: id, CompletedAt: task.CompletedAt, Vars: vars}
 }

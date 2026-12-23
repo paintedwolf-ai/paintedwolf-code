@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -74,7 +75,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	}
 	checkNotice(api.WorkerSummaryStatusNeedsDecision, held)
 	reads := 0
-	results.SetResultNotices(func(ctx context.Context, id string) (map[string]any, int, error) {
+	results.SetResultNotices(func(ctx context.Context, id string) (*anchor.FinishedWorker, int, error) {
 		reads++
 		task, ok := queue.reads.Get(id)
 		if !ok {
@@ -83,7 +84,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 		if reads == 1 {
 			testutil.FailErr(t, "answer decision", resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
 		}
-		return map[string]any{"leg_status": api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
+		return &anchor.FinishedWorker{LegStatus: api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
 	})
 	obs, err := results.ObserveCompletion(ctx, held.ParentSessionID, held.ID)
 	testutil.FailErr(t, "observe resumed job", err)
