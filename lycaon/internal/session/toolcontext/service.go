@@ -35,31 +35,31 @@ type Workers interface {
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore        Sessions
-	transcriptStore     Transcript
-	workspace           *sessionscope.Service
-	limits              *limits.Service
-	profiles            *profiles.Service
-	captures            *checkpointcontrol.Capture
-	execution           *execution.Lifetime
-	projects            Projects
-	workers             Workers
-	loopbackProv        tools.LoopbackEndpointObserver
-	SourceLedger        sourceledger.Recorder
-	outsideReads        sourceledger.ChatFileRecorder
-	history             tools.SourceHistory
-	commands            sourceledger.CommandWindowOpener
-	gitMutations        tools.SourceGitMutations
-	observations        *sourceledger.Inventory
-	sourceMutations     sourceeffect.Journal
-	checkoutUsage       tools.CheckoutUsageRecorder
-	editorDocuments     tools.EditorDocuments
-	CredentialFiles     tools.CredentialFiles
-	repoProvider        repoinfo.Provider
-	recordReaderBinders []func(context.Context, tools.ToolContext, *recordrelations.Readers)
-	rootRecordBinders   []RootRecordReaderBinder
+	sessionStore          Sessions
+	transcriptStore       Transcript
+	workspace             *sessionscope.Service
+	limits                *limits.Service
+	profiles              *profiles.Service
+	captures              *checkpointcontrol.Capture
+	execution             *execution.Lifetime
+	projects              Projects
+	workers               Workers
+	loopbackProv          tools.LoopbackEndpointObserver
+	SourceLedger          sourceledger.Recorder
+	outsideReads          sourceledger.ChatFileRecorder
+	history               tools.SourceHistory
+	commands              sourceledger.CommandWindowOpener
+	gitMutations          tools.SourceGitMutations
+	observations          *sourceledger.Inventory
+	sourceMutations       sourceeffect.Journal
+	checkoutUsage         tools.CheckoutUsageRecorder
+	editorDocuments       tools.EditorDocuments
+	CredentialFiles       tools.CredentialFiles
+	repoProvider          repoinfo.Provider
+	recordReaderBinders   []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	rootRecordBinders     []RootRecordReaderBinder
 	recordReadersForReach func(recordrelations.Reach, *recordrelations.Readers)
-	dataDir             string
+	dataDir               string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
