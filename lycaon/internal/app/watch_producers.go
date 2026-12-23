@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -115,22 +116,13 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		}
 	}
 	if b.workerRuntime != nil && b.workerRuntime.Cancel != nil {
-		b.workerRuntime.Cancel.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) {
-			if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
-				_ = watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
-			}
+		b.workerRuntime.Cancel.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
+			return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 		}
 	}
 	if b.boards != nil && b.boards.WorkerMessages != nil {
-		b.boards.WorkerMessages.CarriedSubscriptions = func(ctx context.Context, childSessionID, jobID string) []string {
-			if strings.TrimSpace(childSessionID) == "" || strings.TrimSpace(jobID) == "" {
-				return nil
-			}
-			handles, err := watchStore.LiveSubscriptionHandles(ctx, watch.JobOwner(childSessionID, jobID))
-			if err != nil {
-				return nil
-			}
-			return handles
+		b.boards.WorkerMessages.CarriedSubscriptions = func(ctx context.Context, childSessionID, jobID string) ([]string, error) {
+			return watchStore.LiveSubscriptionHandles(ctx, watch.JobOwner(childSessionID, jobID))
 		}
 	}
 }
@@ -156,21 +148,8 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	if watchStore == nil {
 		return
 	}
-	bridge.NextRoundJobID = func(ctx context.Context, jobID string) (string, error) {
-		return resolveNextRoundJobID(b, ctx, jobID)
-	}
-	bridge.OnJobContinued = func(ctx context.Context, childSessionID, fromJobID, toJobID string) error {
-		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(fromJobID) != "" && strings.TrimSpace(toJobID) != "" {
-			_, err := watchStore.TransferJobWatches(ctx, childSessionID, fromJobID, toJobID)
-			return err
-		}
-		return nil
-	}
-	bridge.OnJobRetired = func(ctx context.Context, childSessionID, jobID string) error {
-		if strings.TrimSpace(childSessionID) != "" && strings.TrimSpace(jobID) != "" {
-			return watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
-		}
-		return nil
+	bridge.OnJobSettled = func(ctx context.Context, childSessionID, jobID string) error {
+		return settleJobWatches(ctx, b, watchStore, childSessionID, jobID)
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
@@ -214,30 +193,46 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 	return true, ""
 }
 
-func resolveNextRoundJobID(b *serveBuilder, ctx context.Context, jobID string) (string, error) {
-	if b == nil || b.storage.Database == nil || strings.TrimSpace(jobID) == "" {
+// settleJobWatches passes a settled worker job's subscriptions to the round that
+// follows it, and retires them when none does.
+func settleJobWatches(ctx context.Context, b *serveBuilder, watchStore *watch.Store, childSessionID, jobID string) error {
+	if strings.TrimSpace(childSessionID) == "" || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	next, err := followingRoundJobID(ctx, b, jobID)
+	if err != nil {
+		return fmt.Errorf("read the round after %s: %w", jobID, err)
+	}
+	_, err = watchStore.TransferJobWatches(ctx, childSessionID, jobID, next)
+	return err
+}
+
+// followingRoundJobID returns the unsettled round a settled job led to. A round
+// stopped before this job's outcome was delivered is passed over for the one
+// admitted after it.
+func followingRoundJobID(ctx context.Context, b *serveBuilder, jobID string) (string, error) {
+	if b == nil || b.storage.Database == nil {
 		return "", nil
 	}
-	var nextJobID string
-	err := b.storage.Database.QueryRowContext(ctx, `SELECT next_r.job_id
-		FROM worker_rounds cur_r
-		JOIN worker_rounds next_r
-		  ON next_r.worker_id = cur_r.worker_id
-		 AND next_r.ordinal = cur_r.next_round
-		JOIN worker_jobs next_j
-		  ON next_j.id = next_r.job_id
-		WHERE cur_r.job_id = ?
-		  AND cur_r.next_round IS NOT NULL
-		  AND next_j.status NOT IN ('complete', 'failed', 'canceled')
-		  AND next_j.cancel_requested_at IS NULL
-		LIMIT 1`, strings.TrimSpace(jobID)).Scan(&nextJobID)
+	var next string
+	err := b.storage.Database.QueryRowContext(ctx, `WITH RECURSIVE following(worker_id, next_round) AS (
+			SELECT worker_id, next_round FROM worker_rounds WHERE job_id = ?
+			UNION ALL
+			SELECT r.worker_id, r.next_round
+			FROM following f
+			JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+			JOIN worker_jobs j ON j.id = r.job_id
+			WHERE j.status IN ('complete', 'failed', 'canceled')
+		)
+		SELECT r.job_id
+		FROM following f
+		JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+		JOIN worker_jobs j ON j.id = r.job_id
+		WHERE j.status NOT IN ('complete', 'failed', 'canceled')`, strings.TrimSpace(jobID)).Scan(&next)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(nextJobID), nil
+	return next, err
 }
 
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {

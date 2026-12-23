@@ -31,8 +31,9 @@ const (
 
 // Delivery prepares and commits message pages through the worker records.
 type Delivery struct {
-	Records              *workerrecords.Store
-	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
+	Records *workerrecords.Store
+	// CarriedSubscriptions lists the subscriptions a round has running.
+	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) ([]string, error)
 }
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
@@ -159,7 +160,10 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (inject.Wo
 		if jobID == "" {
 			jobID = strings.TrimSpace(frame.JobID)
 		}
-		out.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, jobID)
+		out.CarriedSubscriptions, err = d.CarriedSubscriptions(ctx, sess.ID, jobID)
+		if err != nil {
+			return inject.WorkerRoundFrame{}, false, err
+		}
 	}
 	for _, m := range frame.Instructions {
 		out.Instructions = append(out.Instructions, inject.WorkerMessageLine{Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef})

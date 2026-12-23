@@ -299,128 +299,47 @@ func (s stubWorkerWatchResultProjection) EnvelopeForTerminal(context.Context, st
 	return anchor.Envelope{}
 }
 
-func TestSessionOutcomeBridgePassesWatchesOnWhenNextRoundExists(t *testing.T) {
-	task := workeroutcomes.SummaryInput{
-		JobID:           "job-1",
-		ParentSessionID: "parent-1",
-		ChildSessionID:  "child-1",
+// A job's watches are settled on every outcome except a parked one, and a
+// failure to settle them fails the delivery so it is retried.
+func TestSessionOutcomeBridgeSettlesWatchesOfEveryEndedJob(t *testing.T) {
+	outcomes := map[string]struct {
+		deliver     func(*SessionOutcomeBridge) error
+		wantSettled bool
+	}{
+		"failed": {func(b *SessionOutcomeBridge) error { return b.OnWorkerFailed(t.Context(), "job-1", errors.New("boom")) }, true},
 	}
-
-	var continuedFrom, continuedTo, retiredJob string
-	bridge := &SessionOutcomeBridge{
-		Results: stubWorkerWatchResultProjection{task: task},
-		NextRoundJobID: func(_ context.Context, jobID string) (string, error) {
-			if jobID == "job-1" {
-				return "job-2", nil
+	for _, status := range []api.WorkerSummaryStatus{
+		api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusNeedsDecision,
+	} {
+		outcomes[string(status)] = struct {
+			deliver     func(*SessionOutcomeBridge) error
+			wantSettled bool
+		}{func(b *SessionOutcomeBridge) error {
+			return b.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(status)})
+		}, status != api.WorkerSummaryStatusNeedsDecision}
+	}
+	settleErr := errors.New("watch store unavailable")
+	for name, tc := range outcomes {
+		t.Run(name, func(t *testing.T) {
+			var fault error
+			var settled []string
+			bridge := &SessionOutcomeBridge{
+				Results: stubWorkerWatchResultProjection{task: workeroutcomes.SummaryInput{
+					JobID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+				}},
+				OnJobSettled: func(_ context.Context, childSessionID, jobID string) error {
+					settled = append(settled, childSessionID+"/"+jobID)
+					return fault
+				},
 			}
-			return "", nil
-		},
-		OnJobContinued: func(_ context.Context, _, fromJobID, toJobID string) error {
-			continuedFrom, continuedTo = fromJobID, toJobID
-			return nil
-		},
-		OnJobRetired: func(_ context.Context, _, jobID string) error {
-			retiredJob = jobID
-			return nil
-		},
+			testutil.FailErr(t, "deliver", tc.deliver(bridge))
+			if got := len(settled) == 1 && settled[0] == "child-1/job-1"; got != tc.wantSettled {
+				t.Fatalf("settled = %v, want settled=%v", settled, tc.wantSettled)
+			}
+			fault = settleErr
+			if err := tc.deliver(bridge); tc.wantSettled && !errors.Is(err, settleErr) {
+				t.Fatalf("delivery error = %v, want %v", err, settleErr)
+			}
+		})
 	}
-
-	err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
-	testutil.FailErr(t, "complete job-1 with next round", err)
-	if continuedFrom != "job-1" || continuedTo != "job-2" {
-		t.Fatalf("expected OnJobContinued(job-1 -> job-2), got (%q -> %q)", continuedFrom, continuedTo)
-	}
-	if retiredJob != "" {
-		t.Fatalf("expected OnJobRetired not called when next round exists, got %q", retiredJob)
-	}
-
-	continuedFrom, continuedTo, retiredJob = "", "", ""
-	err = bridge.OnWorkerComplete(t.Context(), "job-2", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
-	testutil.FailErr(t, "complete job-2 without next round", err)
-	if continuedFrom != "" || continuedTo != "" {
-		t.Fatalf("expected OnJobContinued not called without next round, got (%q -> %q)", continuedFrom, continuedTo)
-	}
-	if retiredJob != "job-2" {
-		t.Fatalf("expected OnJobRetired(job-2), got %q", retiredJob)
-	}
-
-	continuedFrom, continuedTo, retiredJob = "", "", ""
-	err = bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("boom"))
-	testutil.FailErr(t, "fail job-1", err)
-	if retiredJob != "job-1" || continuedFrom != "" {
-		t.Fatalf("expected OnJobRetired(job-1) on failure, got retired=%q continued=%q", retiredJob, continuedFrom)
-	}
-
-	continuedFrom, continuedTo, retiredJob = "", "", ""
-	err = bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)})
-	testutil.FailErr(t, "suspend job-1 for decision", err)
-	if retiredJob != "" || continuedFrom != "" {
-		t.Fatalf("expected no watch transition on needs_decision, got retired=%q continued=%q", retiredJob, continuedFrom)
-	}
-}
-
-func TestSessionOutcomeBridgePropagatesWatchHandoverErrors(t *testing.T) {
-	task := workeroutcomes.SummaryInput{
-		JobID:           "job-1",
-		ParentSessionID: "parent-1",
-		ChildSessionID:  "child-1",
-	}
-	readErr := errors.New("next round lookup failed")
-	transferErr := errors.New("watch transfer failed")
-	retireErr := errors.New("watch retire failed")
-
-	t.Run("next round lookup error retires nothing", func(t *testing.T) {
-		var retired bool
-		bridge := &SessionOutcomeBridge{
-			Results: stubWorkerWatchResultProjection{task: task},
-			NextRoundJobID: func(context.Context, string) (string, error) {
-				return "", readErr
-			},
-			OnJobRetired: func(context.Context, string, string) error {
-				retired = true
-				return nil
-			},
-		}
-		err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
-		if !errors.Is(err, readErr) {
-			t.Fatalf("error = %v, want %v", err, readErr)
-		}
-		if retired {
-			t.Fatal("OnJobRetired must not run when NextRoundJobID fails")
-		}
-	})
-
-	t.Run("transfer error fails outcome delivery", func(t *testing.T) {
-		bridge := &SessionOutcomeBridge{
-			Results: stubWorkerWatchResultProjection{task: task},
-			NextRoundJobID: func(context.Context, string) (string, error) {
-				return "job-2", nil
-			},
-			OnJobContinued: func(context.Context, string, string, string) error {
-				return transferErr
-			},
-		}
-		err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusPartial)})
-		if !errors.Is(err, transferErr) {
-			t.Fatalf("error = %v, want %v", err, transferErr)
-		}
-	})
-
-	t.Run("retire error fails outcome delivery on complete and failure", func(t *testing.T) {
-		bridge := &SessionOutcomeBridge{
-			Results: stubWorkerWatchResultProjection{task: task},
-			NextRoundJobID: func(context.Context, string) (string, error) {
-				return "", nil
-			},
-			OnJobRetired: func(context.Context, string, string) error {
-				return retireErr
-			},
-		}
-		if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}); !errors.Is(err, retireErr) {
-			t.Fatalf("OnWorkerComplete error = %v, want %v", err, retireErr)
-		}
-		if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("boom")); !errors.Is(err, retireErr) {
-			t.Fatalf("OnWorkerFailed error = %v, want %v", err, retireErr)
-		}
-	})
 }
