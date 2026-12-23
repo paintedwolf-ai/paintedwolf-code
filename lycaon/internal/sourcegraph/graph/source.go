@@ -185,6 +185,14 @@ func (s *Source) dropUnusedCompact() {
 	}
 }
 
+// matchRoom drops a file index built leaving different room. It kept other
+// files, and what a statement answers must not depend on an earlier one.
+func (s *Source) matchRoom(ctx context.Context) {
+	if s.compact != nil && s.compact.room != relation.Room(ctx) {
+		s.dropUnusedCompact()
+	}
+}
+
 func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
 	ctx, err := s.acquisition(ctx)
 	if err != nil {

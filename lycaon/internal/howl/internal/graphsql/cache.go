@@ -127,13 +127,13 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 	if !ok {
 		return relation.Snapshot{}, nil, graph.ErrLimit
 	}
-	if limited.Trim() {
+	if trimAll(limited) {
 		m.work.Trimmed++
 		snapshot, release, err := m.within(s, limited, load, names, loaded)
 		if !errors.Is(err, graph.ErrLimit) {
 			return snapshot, release, err
 		}
-		limited.Trim()
+		trimAll(limited)
 	}
 	snapshot, err := limited.LoadLimited(m.statement, names)
 	if err != nil {
@@ -145,6 +145,16 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 	m.work.Limited++
 	release, err := m.reserve(m.statement, s, snapshot)
 	return snapshot, release, err
+}
+
+// trimAll releases everything kept for reuse, so what a narrowed statement
+// answers never depends on what earlier ones left behind.
+func trimAll(limited relation.LimitedSource) bool {
+	trimmed := false
+	for limited.Trim() {
+		trimmed = true
+	}
+	return trimmed
 }
 
 // within reloads leaving room for the image. Parsing may use that room, since
@@ -174,7 +184,7 @@ func (m *Module) within(s *scope, limited relation.LimitedSource, load loader, n
 			release, err := s.budget.Reserve(m.statement, s.rootID, need)
 			return snapshot, release, err
 		}
-		limited.Trim()
+		trimAll(limited)
 		room = need
 	}
 	return relation.Snapshot{}, nil, graph.ErrLimit

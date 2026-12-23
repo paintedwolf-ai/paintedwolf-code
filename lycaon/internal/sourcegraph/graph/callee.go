@@ -39,6 +39,8 @@ func (p *calleeProjection) release() {
 }
 
 type summaryView struct {
+	// room is what the statement that built this index had to leave free.
+	room         int64
 	root         string
 	inventory    []File
 	partial      bool
@@ -104,6 +106,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		visible = pv.PathVisible
 	}
 	v := &summaryView{
+		room:        relation.Room(ctx),
 		root:        fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version),
 		inventory:   s.inventory,
 		partial:     s.partial,
@@ -147,6 +150,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 // binding, building it with pass 1 if not yet held. Returns nil when the whole
 // inventory is partial or the index does not fit the budget.
 func (s *Source) prefixExportIndex(ctx context.Context) (*summaryView, error) {
+	s.matchRoom(ctx)
 	if s.compact != nil {
 		if s.partial {
 			return nil, nil
@@ -215,6 +219,7 @@ func (s *Source) canProject(tables []string) bool {
 }
 
 func (s *Source) project(ctx context.Context, tables []string, name string) (relation.Snapshot, error) {
+	s.matchRoom(ctx)
 	if name != "" {
 		if err := s.summaryInventory(ctx, nil); err != nil {
 			return relation.Snapshot{}, err
