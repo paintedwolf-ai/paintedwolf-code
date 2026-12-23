@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,13 +99,13 @@ func databaseRoutes() map[string]func(context.Context, Invocation) error {
 		"temporary": run("CREATE TEMP TABLE held AS SELECT * FROM kept; SELECT * FROM held;"),
 		"attach":    run("ATTACH '" + peerPath + "' AS peer; SELECT * FROM peer.facts; DETACH peer;"),
 		"metadata":  run(".tables\n.schema\n.indexes\nPRAGMA table_info(kept);"),
-		"reader": func(ctx context.Context, in Invocation) error {
+		"reader": func(ctx context.Context, in Invocation) (err error) {
 			in.Args = []string{mainPath}
 			r, err := OpenReader(ctx, in)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = r.Close() }()
+			defer func() { err = cmp.Or(err, r.Close()) }()
 			for _, sql := range []string{"ATTACH DATABASE '" + peerPath + "' AS peer", "SELECT * FROM peer.facts", "SELECT * FROM calls"} {
 				c, err := r.Execute(sql, Parameters{})
 				if err != nil {
