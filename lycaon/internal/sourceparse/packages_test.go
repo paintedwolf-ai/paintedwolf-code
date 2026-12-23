@@ -102,7 +102,7 @@ func linksInto(t *testing.T, from, to relation.Snapshot) []string {
 	for _, c := range records(t, from, "unresolved_calls") {
 		through := by(records(t, from, "imports"), "id", c["import_id"])
 		if c["qualifier"] != nil {
-			through = slices.DeleteFunc(by(records(t, from, "imports"), "path", c["path"]), func(i map[string]any) bool { return i["alias"] != nil })
+			through = slices.DeleteFunc(by(records(t, from, "imports"), "path", c["path"]), func(i map[string]any) bool { return i["local_name"] != nil })
 		}
 		for _, i := range through {
 			for _, r := range by(records(t, from, "packages"), "id", i["package_id"]) {
