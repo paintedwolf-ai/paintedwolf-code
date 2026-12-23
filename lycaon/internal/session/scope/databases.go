@@ -190,7 +190,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		}, nil
 	})
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
-		return nil
+		return nil, workspace.Unreadable(err)
 	}
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
