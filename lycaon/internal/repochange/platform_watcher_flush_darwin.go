@@ -121,19 +121,22 @@ func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
 	var matched []string
 	sawResync := false
 	for _, event := range batch {
-		if token, isSentinel := w.matchSentinelPath(event.Path); isSentinel {
-			if token != "" {
-				matched = append(matched, token)
-			}
-			if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
+		// Loss applies to the whole stream, including private paths. Queue
+		// one invalidation at the first loss, ahead of any released barriers.
+		if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
+			if !sawResync {
+				w.enqueue(fseventsDelivery{resync: true})
 				sawResync = true
 			}
 			continue
 		}
-		if translated := w.translate(event); translated.resync || translated.event.Op != 0 {
-			if translated.resync {
-				sawResync = true
+		if token, isSentinel := w.matchSentinelPath(event.Path); isSentinel {
+			if token != "" {
+				matched = append(matched, token)
 			}
+			continue
+		}
+		if translated := w.translate(event); translated.event.Op != 0 {
 			w.enqueue(translated)
 		}
 	}

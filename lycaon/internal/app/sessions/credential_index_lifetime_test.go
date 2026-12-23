@@ -130,7 +130,10 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	epoch := time.Unix(1700000000, 0)
 	now.Store(epoch.UnixNano())
 	files.index.now = func() time.Time { return time.Unix(0, now.Load()) }
-	files.index.coverage = func(string) repochange.WatchCoverage { return repochange.WatchCoverage{Watching: true} }
+	files.index.register = noNativeCredentialRegistration
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+	}
 
 	armed := make(chan chan time.Time, 8)
 	files.index.after = func(time.Duration) <-chan time.Time {
@@ -292,8 +295,31 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 	if _, err := os.ReadDir(hidden); !errors.Is(err, os.ErrPermission) {
 		t.Skip("test identity can read mode-zero directories")
 	}
-	var scans atomic.Int32
-	files.index.onScan = func(string, string) { scans.Add(1) }
+	healthy := t.TempDir()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	var primaryScans, healthyScans, unexpected atomic.Int32
+	files.index.onScan = func(path, rel string) {
+		switch {
+		case rel != ".":
+			unexpected.Add(1)
+		case path == root:
+			primaryScans.Add(1)
+		case path == healthy:
+			healthyScans.Add(1)
+		default:
+			unexpected.Add(1)
+		}
+	}
+	assertScans := func(primary, other int32) {
+		t.Helper()
+		if primaryScans.Load() != primary || healthyScans.Load() != other || unexpected.Load() != 0 {
+			t.Fatalf("scans primary=%d healthy=%d unexpected=%d, want %d/%d/0", primaryScans.Load(), healthyScans.Load(), unexpected.Load(), primary, other)
+		}
+	}
+	files.index.register = noNativeCredentialRegistration
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
+	}
 	rt := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()
 	calls := 0
@@ -318,19 +344,21 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 			t.Fatal("dependent tool admitted during incomplete coverage")
 		}
 	}
-	if calls != 0 || scans.Load() != 1 {
-		t.Fatalf("incomplete coverage dispatched %d tools, performed %d scans", calls, scans.Load())
+	assertScans(1, 0)
+	if calls != 0 {
+		t.Fatalf("incomplete coverage dispatched %d tools", calls)
 	}
 	testutil.FailErr(t, "seed healthy project", files.queries.CreateProject(t.Context(), db.CreateProjectParams{ID: "healthy", CreatedAt: "2026-01-01", LastOpenedAt: "2026-01-01"}))
-	healthy := t.TempDir()
 	testutil.FailErr(t, "attach healthy project", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{ID: "healthy-root", ProjectID: "healthy", Path: healthy, Label: "healthy", IsPrimary: 1, AddedAt: "2026-01-01", Kind: "attached"}))
 	if _, err := rt.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "healthy", SessionID: "clean"}); err != nil {
 		t.Fatalf("healthy attached project affected: %v", err)
 	}
+	assertScans(1, 1)
 	testutil.FailErr(t, "restore permission", os.Chmod(hidden, 0700))
 	testutil.FailErr(t, "readmit tool", invoke("restored"))
-	if calls != 1 || scans.Load() != 3 || files.CredentialScreeningIssue("proj-1", "r1", root) != "" {
-		t.Fatalf("revalidated state: calls=%d scans=%d", calls, scans.Load())
+	assertScans(2, 1)
+	if calls != 1 || files.CredentialScreeningIssue("proj-1", "r1", root) != "" {
+		t.Fatalf("revalidation did not clear the issue and dispatch exactly once: calls=%d", calls)
 	}
 	if got := files.harvest.FileValues("proj-1"); len(got) != 1 || got[0].Secret() != "sample-restored-3258" {
 		t.Fatalf("restored scope omitted protected evidence")

@@ -79,8 +79,8 @@ func TestWatchOpeningOrdersWalkUnchangedRootOnce(t *testing.T) {
 			// The walk already listed this directory, so only a delta can add the file.
 			added := walked + "/added.py"
 			writeIndexFile(t, root.Path, added, "value = 2\n")
-			repochange.NotifyWorktreeChangesDebounced(t.Context(), root.Path,
-				[]repochange.WorktreeChange{{Path: added, Kind: repochange.WorktreeChangeStructural}}, repochange.SourceMutation)
+			repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root.Path,
+				[]repochange.WorktreeChange{{Path: added, Kind: repochange.WorktreeChangeStructural}}, repochange.SourceMutation, repochange.CauseMutationEvent)
 			deliver()
 			releaseWalk()
 			waitIndex(t, c, root)
