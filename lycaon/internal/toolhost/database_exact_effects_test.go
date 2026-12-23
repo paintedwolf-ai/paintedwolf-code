@@ -20,7 +20,8 @@ import (
 func refusalToken(refusal *command.ProgramRefusal) string {
 	var flags []string
 	for key, value := range refusal.Details {
-		if value == true && strings.HasPrefix(key, "database_") {
+		// Lost state belongs to the script, not to the refused address.
+		if value == true && strings.HasPrefix(key, "database_") && !strings.HasPrefix(key, "database_lost_") {
 			flags = append(flags, key)
 		}
 	}
@@ -66,6 +67,14 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 		{"$db", true},
 		{"$db/nested/peer.db", true},
 		{"$db/djnago.db", false},
+		{"$db/.db", false},
+		{"@db/djnago.db", false},
+		{"@db", true},
+		{"@db/nested/peer.db", true},
+		{"$db/..", true},
+		{"$db/.", true},
+		{"$db/", true},
+		{"file:other.db", true},
 	}
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
 		n.setMode(t, mode)
@@ -81,9 +90,7 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 			calls := map[string]string{
 				"positional": fmt.Sprintf("\"ATTACH DATABASE ? AS p\", (%q,)", address.operand),
 				"named":      fmt.Sprintf("\"ATTACH DATABASE :peer AS p\", {\"peer\": %q}", address.operand),
-			}
-			if address.unmanaged {
-				calls["literal"] = fmt.Sprintf("%q", "ATTACH '"+address.operand+"' AS p")
+				"literal":    fmt.Sprintf("%q", "ATTACH '"+address.operand+"' AS p"),
 			}
 			for route, call := range calls {
 				out, err := n.invokePython(t, map[string]any{"code": fmt.Sprintf(guest, call)})
@@ -131,7 +138,7 @@ func TestDatabaseRefusedAddressKeepsTheCommittedPrefix(t *testing.T) {
 		out := n.refused(t, fmt.Sprintf(`sqlite3 "$db/django.db" "INSERT INTO kept VALUES(1); ATTACH '%s' AS p; INSERT INTO kept VALUES(5)"`, address))
 		facts := out.Refusal.Details
 		reached, _ := facts["database_generation"].(float64)
-		if out.CompletedEffects != 1 || facts["database_commits"] != float64(1) || facts["database_statement"] != float64(2) || reached == 0 || generation != 0 && reached != generation+1 {
+		if out.CompletedEffects != 1 || facts["database_commits"] != float64(1) || facts["database_resume_line"] != float64(1) || !strings.HasPrefix(fmt.Sprint(facts["database_resume_text"]), "ATTACH '") || reached == 0 || generation != 0 && reached != generation+1 {
 			t.Fatalf("%s: prefix %+v %v after generation %v", address, out, facts, generation)
 		}
 		generation = reached

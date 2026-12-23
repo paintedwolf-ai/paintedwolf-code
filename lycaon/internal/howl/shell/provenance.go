@@ -71,7 +71,7 @@ func (p proof) roots(main string) []string {
 	return slices.Sorted(maps.Keys(ids))
 }
 func (s *workspaceStore) authorize(ctx context.Context, p proof) error {
-	return classify(UnknownObject, s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil }))
+	return s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil })
 }
 func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, error) {
 	return s.objectEvidence(ctx, db, name, true)

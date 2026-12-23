@@ -1,0 +1,79 @@
+package sessionadmin
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// refusedDatabase reports an answer about the request itself: no such
+// database, a changed assignment or a change this caller may not make. The
+// route names the field or proposal it concerns.
+func refusedDatabase(err error) bool {
+	switch shell.Kind(err) {
+	case shell.UnknownObject, shell.UnknownName, shell.Stale, shell.Missing, shell.Admission, shell.ReviewDenied,
+		shell.ReadOnly, shell.AttachRefused, shell.Unsupported, shell.Syntax:
+		return !errors.Is(err, workspace.ErrConflict)
+	}
+	return false
+}
+
+// databaseFailure answers every cause that means the same on each database
+// route. It writes nothing for a refusedDatabase error and reports false.
+func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err error) bool {
+	if refusedDatabase(err) {
+		return false
+	}
+	kind := shell.Kind(err)
+	switch {
+	case errors.Is(err, workspace.ErrConflict):
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database operation")
+	case kind == shell.Uncertain || kind == shell.AlreadyPublished:
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the commit is unconfirmed; check this operation's receipt")
+	case kind == shell.Busy:
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseBusy, "another operation is using the database")
+	case kind == shell.BudgetExceeded:
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseLimitReached, "the database operation reached a resource limit")
+	case kind == shell.Recovery:
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseDamaged, "the saved database is damaged or incomplete")
+	case kind == shell.Unreadable:
+		s.responses.Logger.ErrorContext(r.Context(), "database could not be read", "error", err, "path", r.URL.Path, "method", r.Method)
+		s.responses.Unavailable(w, wire.ApiErrorCodeDatabaseUnreadable, "the database could not be read")
+	default:
+		s.responses.InternalError(w, r, err)
+	}
+	return true
+}
+
+// accessChanged answers a request whose caller lost the view it needs. It says
+// nothing about a commit the caller asked about.
+func (s *Lifecycle) accessChanged(w http.ResponseWriter) {
+	s.responses.Fail(w, wire.ApiErrorCodeDatabaseAccessChanged, "this chat's database access changed")
+}
+
+// withoutDatabase reports an answer about the caller's authority: it has no
+// such database, or its assignment or permission changed.
+func withoutDatabase(err error) bool {
+	return errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale)
+}
+
+// gapReason names a failed read of a database the caller may see.
+func gapReason(cause error) wire.DatabaseGapReason {
+	if errors.Is(cause, workspace.ErrMoving) {
+		return wire.DatabaseGapBusy
+	}
+	switch shell.Kind(cause) {
+	case shell.Busy:
+		return wire.DatabaseGapWriting
+	case shell.Stale:
+		return wire.DatabaseGapChanged
+	case shell.Recovery:
+		return wire.DatabaseGapRecovery
+	case shell.BudgetExceeded:
+		return wire.DatabaseGapLimit
+	}
+	return wire.DatabaseGapUnavailable
+}

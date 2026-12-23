@@ -2,8 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"path"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -38,12 +36,9 @@ type WorkspaceUsage struct {
 // name resolves as it does for command. The guest cannot change these bindings
 // by modifying its environment.
 func (d Databases) operand(public string) (string, error) {
-	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
-		return "", shell.ErrUnmanagedOperand
-	}
-	name, ok := strings.CutPrefix(public[1:], d.Namespace+"/")
-	if !ok || path.Base(name) != name || name == "." || name == ".." {
-		return "", shell.ErrUnmanagedOperand
+	name, err := workspace.ManagedName(d.Namespace, public)
+	if err != nil {
+		return "", err
 	}
 	for _, entry := range d.Order {
 		if workspace.Name(entry).Matches(name) {
@@ -61,10 +56,13 @@ type guestBroker struct {
 }
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
-	operand, err := b.access.operand(public)
-	if !readonly || b.access.Validate(ctx) != nil {
+	if !readonly {
 		return nil, errWorkspace
 	}
+	if err := b.access.Validate(ctx); err != nil {
+		return nil, err
+	}
+	operand, err := b.access.operand(public)
 	if err != nil {
 		return nil, err
 	}

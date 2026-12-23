@@ -35,7 +35,7 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		}
 		deps, err := s.objects(ctx, "main", name)
 		if err != nil {
-			if kind == "view" {
+			if kind == "view" && omitted(err) {
 				continue
 			}
 			return err
@@ -45,8 +45,10 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 			deps.merge(live)
 		}
 		sources := deps.ordered()
-		if err := s.authorize(ctx, deps); err != nil {
+		if err := s.authorize(ctx, deps); omitted(err) {
 			continue
+		} else if err != nil {
+			return err
 		}
 		// Reading status does not inherit the partial status it describes.
 		for _, src := range deps {
@@ -80,6 +82,16 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 		}
 	}
 	return rows.Err()
+}
+
+// omitted reports an object the caller cannot use, which a listing leaves
+// out. A failure to find that out is never a shorter listing.
+func omitted(err error) bool {
+	switch Kind(err) {
+	case "", Unreadable, Busy, Recovery, BudgetExceeded, Interrupted:
+		return false
+	}
+	return true
 }
 
 func (s *session) dot(ctx context.Context, line string) error {
@@ -197,13 +209,15 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			}
 			deps, err := s.store.objects(ctx, db, table)
 			if err != nil {
-				if kind == "view" {
+				if kind == "view" && omitted(err) {
 					continue
 				}
 				return err
 			}
-			if err := s.store.authorize(ctx, deps); err != nil {
+			if err := s.store.authorize(ctx, deps); omitted(err) {
 				continue
+			} else if err != nil {
+				return err
 			}
 			combined.merge(deps)
 			if db != "main" && db != "temp" {

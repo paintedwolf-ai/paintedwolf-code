@@ -61,7 +61,10 @@ func (m *Cards) transferInvestigation(ctx context.Context, parentID string, r In
 		return denied, workspace.ErrUnavailable
 	}
 	task, ok, err := m.investigationTasks.ReadTask(ctx, r.JobID)
-	if err != nil || !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
+	if err != nil {
+		return denied, workspace.Unreadable(err)
+	}
+	if !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
 		return denied, workspace.ErrStale
 	}
 	a := workspace.Assignment{From: r.ParentKey, To: r.ChildKey, Input: r.ParentGeneration, Output: r.ChildGeneration, Table: r.Table, As: r.As}

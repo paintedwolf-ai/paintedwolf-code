@@ -113,7 +113,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return err
 	}
 	n, err := r.RowsAffected()
-	if err != nil || n != 1 {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return fail(Stale, "stale generation")
 	}
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs); err != nil {
@@ -135,8 +138,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
+			return nil
 		}
-		return err
+		return commitFailure(err)
 	})
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
@@ -147,6 +151,16 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
+
+// commitFailure separates a commit that did not happen from one whose result
+// is unknown. Only a storage failure can leave the second.
+func commitFailure(err error) error {
+	if storageKind(err) == Unreadable {
+		return classify(Uncertain, err)
+	}
+	return err
+}
+
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
 	if p.Control == "COMMIT" {

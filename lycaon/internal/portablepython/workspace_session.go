@@ -85,10 +85,10 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	req, err := parseWorkspaceFrame(b)
 	var reply workspaceReply
 	var guard *shell.Cursor
-	if err == nil && s.valid() && s.usage.Requests <= 32768 {
-		reply, guard, err = s.handle(req)
-	} else {
+	if err != nil || s.ctx.Err() != nil || s.latch.Stopped() || s.usage.Requests > 32768 {
 		err = errWorkspace
+	} else if err = s.access.Validate(s.ctx); err == nil {
+		reply, guard, err = s.handle(req)
 	}
 	if err != nil {
 		s.usage.Refused++
@@ -110,8 +110,12 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
 	if !s.valid() {
+		// Lost access ends the run. A refusal holds no saved data, so the guest
+		// still learns its cause.
 		s.failed = true
-		return nil, nil
+		if reply.Error == "" || s.ctx.Err() != nil || s.latch.Stopped() {
+			return nil, nil
+		}
 	}
 	s.usage.Bytes += len(data)
 	return data, guard
@@ -135,13 +139,8 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			out.Kind = "dir"
 			return out, nil, nil
 		}
-		if name, ok := strings.CutPrefix(q.Root, prefix+"/"); ok && name != "" && !strings.Contains(name, "/") {
-			for _, existing := range s.access.Order {
-				if workspace.Name(existing).Matches(name) {
-					out.Kind = "file"
-					return out, nil, nil
-				}
-			}
+		if _, err := s.access.operand(q.Root); err == nil {
+			out.Kind = "file"
 		}
 		return out, nil, nil
 	case "protected":

@@ -54,17 +54,21 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	value := tokens[0]
 	var operand string
+	quoted := len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\''
+	literal := func() string { return strings.ReplaceAll(value[1:len(value)-1], "''", "'") }
 	if s.reader != nil {
-		// A guest can only provide a bound operand. Its broker resolves it
-		// against the original invocation frame, never a host path.
+		// A guest's broker resolves every operand, literal or bound, against
+		// the original invocation frame and never as a host path.
 		switch {
+		case quoted && len(s.params.Positional)+len(s.params.Named) == 0:
+			operand = literal()
 		case value == "?" && len(s.params.Positional) == 1 && len(s.params.Named) == 0:
 			operand, _ = s.params.Positional[0].(string)
 		case len(value) > 1 && strings.ContainsAny(value[:1], ":@$") && len(s.params.Named) == 1 && len(s.params.Positional) == 0:
 			operand, _ = s.params.Named[value[1:]].(string)
 		}
-	} else if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
-		operand = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
+	} else if quoted {
+		operand = literal()
 	} else if strings.ContainsAny(value[:1], ":@$") {
 		operand, _ = s.bindings[value].(string)
 	}
@@ -76,7 +80,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		return fail(AttachRefused, "expected managed attachment path")
 	}
 	if err != nil {
-		return bindingFailure(err)
+		return err
 	}
 	if l == nil || l.Close == nil {
 		return fail(Admission, "invalid peer lease")

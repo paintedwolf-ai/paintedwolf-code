@@ -5,21 +5,34 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"io/fs"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-var ErrDatabaseDestinationScope = errors.New("destination outside the current write scope")
+var ErrDatabaseDestinationScope = shell.Classify(shell.Admission, errors.New("destination outside the current write scope"))
 var ErrDatabaseDestinationCapture = errors.New("destination revision unavailable")
+
+// destinationCaptureFailure tells a file that no longer holds reviewable text
+// from one the host could not read.
+func destinationCaptureFailure(err error) error {
+	var rejected *toolrejection.ToolReject
+	if errors.Is(err, fs.ErrNotExist) || errors.As(err, &rejected) {
+		return fmt.Errorf("%w: %w", ErrDatabaseDestinationCapture, workspace.ErrStale)
+	}
+	return fmt.Errorf("%w: %w", ErrDatabaseDestinationCapture, workspace.Unreadable(err))
+}
 
 func (e ExecutionRevisions) DatabaseBases(ctx context.Context, tc tools.ToolContext, entry workspace.Entry, p relation.Preview) ([]string, error) {
 	var bases []string
@@ -50,15 +63,19 @@ func (e ExecutionRevisions) databaseBase(ctx context.Context, tc tools.ToolConte
 				continue
 			}
 			dir, err := tools.CallerRootDir(tc, root)
-			if err == nil {
-				abs = filepath.Join(dir, filepath.FromSlash(h.Path))
+			if err != nil {
+				return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, workspace.Unreadable(err)
 			}
+			abs = filepath.Join(dir, filepath.FromSlash(h.Path))
 		}
 	}
 	if abs == "" {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, workspace.ErrUnavailable
 	}
 	resolved, err := projectpaths.ResolveReview(ctx, e.Boundary, tc, abs)
+	if canceled := ctx.Err(); canceled != nil {
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, canceled
+	}
 	if err != nil || resolved.Root.ID != entry.RootID() {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, workspace.ErrUnavailable
 	}
@@ -67,7 +84,7 @@ func (e ExecutionRevisions) databaseBase(ctx context.Context, tc tools.ToolConte
 	}
 	st, pin, err := captureDestinationRevision(ctx, tc, resolved)
 	if err != nil {
-		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, ErrDatabaseDestinationCapture
+		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, destinationCaptureFailure(err)
 	}
 	if !capturedPin(pin, toolcontract.DestinationRevision) || pin.RootID != entry.RootID() || pin.Path != h.Path || pin.ContentSHA256 != h.Digest || h.Digest == "" {
 		return projectpaths.Resolved{}, sourceview.Text{}, toolcontract.ExecutionRevision{}, workspace.ErrStale

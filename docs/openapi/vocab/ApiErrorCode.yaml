@@ -1530,3 +1530,27 @@ values:
     status: 422
     comment: >-
       standing watch condition, gate, or field failed domain validation
+  - id: database_access_changed
+    status: 409
+    comment: >-
+      The chat's database assignment or permission changed during the request; read it again.
+  - id: database_busy
+    status: 409
+    comment: >-
+      Another operation is using the chat database; nothing was changed.
+  - id: database_limit_reached
+    status: 422
+    comment: >-
+      The chat database operation reached a resource limit; nothing was changed.
+  - id: database_damaged
+    status: 409
+    comment: >-
+      The saved chat database contradicts its own records.
+  - id: database_commit_unconfirmed
+    status: 409
+    comment: >-
+      The commit's outcome is unknown. Check the same operation_id for its receipt.
+  - id: database_unreadable
+    status: 503
+    comment: >-
+      The host could not read the chat database; nothing was changed.

@@ -290,7 +290,7 @@ func (c *Cursor) Guard(copyPage func() error) error {
 		}
 	default:
 	}
-	return classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
+	return c.broker.Guard(c.owner.ctx, c.roots, copyPage)
 }
 func (c *Cursor) Close() error {
 	c.once.Do(func() { close(c.stop) })

@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,6 +16,10 @@ type DatabaseView func(context.Context, *Project) (DatabaseRootView, error)
 // DatabaseRootView may retain actor authority only for one inventory
 // projection. The next capture or guard must resolve that authority anew.
 type DatabaseRootView func(Root) (authority string, visible, readonly bool)
+
+// errNameHistory reports a session whose saved database names cannot be
+// restored. Its databases still exist.
+var errNameHistory = errors.New("session database names are blocked")
 
 type databaseRegistry struct {
 	registry *SQLRegistry
@@ -46,6 +51,15 @@ func (r *SQLRegistry) databaseLabelsLocked(id string) []string {
 	return labels
 }
 
+// project reads the caller's project. Only its absence is an answer.
+func (d *databaseRegistry) project(ctx context.Context) (*Project, error) {
+	p, err := d.registry.Get(ctx, d.scope.Project)
+	if errors.Is(err, ErrNotFound) {
+		return nil, workspace.ErrUnavailable
+	}
+	return p, workspace.Unreadable(err)
+}
+
 // WithInventory shares the registry's actual attachment mutation lock. No
 // admitted callback may wait for a user, open the graph, or write to a pipe.
 func (d *databaseRegistry) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
@@ -55,7 +69,7 @@ func (d *databaseRegistry) WithInventory(ctx context.Context, fn func(workspace.
 	r := d.registry
 	r.rootVarMu.Lock()
 	defer r.rootVarMu.Unlock()
-	p, err := r.Get(ctx, d.scope.Project)
+	p, err := d.project(ctx)
 	if err != nil {
 		return err
 	}
@@ -72,7 +86,7 @@ func (d *databaseRegistry) WithPeer(ctx context.Context, other workspace.Registr
 	r := d.registry
 	r.rootVarMu.Lock()
 	defer r.rootVarMu.Unlock()
-	p, err := r.Get(ctx, d.scope.Project)
+	p, err := d.project(ctx)
 	if err != nil {
 		return err
 	}
@@ -85,13 +99,13 @@ func (d *databaseRegistry) withProject(ctx context.Context, p *Project, fn func(
 	inv := workspace.Inventory{Retired: r.retiredVariablesLocked(d.scope.Project), Scope: d.scope, Generation: int64(p.RootsGeneration)}
 	state := r.databaseHistory[d.scope.Session]
 	if state.Blocked || state.Project != "" && state.Project != p.ID {
-		return workspace.ErrUnavailable
+		return workspace.Unreadable(errNameHistory)
 	}
 	inv.Namespace = r.databaseNamespaces[p.ID][d.scope.Session]
 	inv.Changes = state.Changes
 	view, err := d.view(ctx, p)
 	if err != nil {
-		return err
+		return workspace.Unreadable(err)
 	}
 	if view == nil {
 		return workspace.ErrUnavailable

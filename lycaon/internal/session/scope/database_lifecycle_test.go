@@ -55,7 +55,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 		}
 		return nil
 	}))
-	if _, err := original.Capture(ctx, inventory, scope); !errors.Is(err, workspace.ErrUnavailable) {
+	if _, err := original.Capture(ctx, inventory, scope); err == nil || errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("retired capture: %v", err)
 	}
 	if err := frame.Guard(ctx, []string{key}, func() error { t.Fatal("retired frame published"); return nil }); err == nil {
@@ -95,7 +95,7 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 		t.Fatal("shutdown retained or reacquired views")
 	}
 	for _, d := range dirs {
-		if _, err := d.Capture(ctx, inventory, scope); !errors.Is(err, workspace.ErrUnavailable) {
+		if _, err := d.Capture(ctx, inventory, scope); err == nil || errors.Is(err, workspace.ErrUnavailable) {
 			t.Fatalf("capture after shutdown: %v", err)
 		}
 	}
@@ -122,8 +122,8 @@ func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session
 func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
 	return s.authority, s.err
 }
-func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
-	return "job", 1, api.WorkerStatusRunning, true
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error) {
+	return "job", 1, api.WorkerStatusRunning, nil
 }
 
 func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {

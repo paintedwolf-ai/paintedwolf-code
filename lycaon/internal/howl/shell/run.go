@@ -74,7 +74,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if errors.Is(err, errQuit) {
 		err = nil
 	} else if err != nil {
-		err = &StatementError{Index: max(1, s.statements), Err: err}
+		err = s.stopped(ctx, err)
 	}
 	return s.result, err
 }
@@ -90,7 +90,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
-		return bindingFailure(err)
+		return err
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
@@ -114,6 +114,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		if err != nil {
 			return prepareError(toks, err)
+		}
+		for o := range p.Writes {
+			s.tempDefined = s.tempDefined || p.DDL && o.DB == "temp"
 		}
 		if err := s.bind(p); err != nil {
 			return err

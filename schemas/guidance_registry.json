@@ -449,12 +449,12 @@
     "COMMAND_DATABASE_STATE_UNVERIFIED": {
       "category": "recoverable",
       "emit": "rule:command_database",
-      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}, and its saved state could not be confirmed."
+      "summary": "The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, `{{ paintedwolf.database_text }}`{% endif %}{% endif %}, and its saved state could not be confirmed."
     },
     "COMMAND_DATABASE_STOPPED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}."
+      "summary": "The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, `{{ paintedwolf.database_text }}`{% endif %}{% endif %}."
     },
     "COMMAND_DUPLICATE_RUNNING": {
       "branch_instruction": "Continue the existing command job",

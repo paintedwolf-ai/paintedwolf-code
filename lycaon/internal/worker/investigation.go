@@ -65,13 +65,14 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	defer stop()
 	tx, err := s.db.BeginTx(ownership, nil)
 	if err != nil {
-		return err
+		return assignmentRead(ctx, err)
 	}
 	defer func() { err = errors.Join(err, tx.Rollback()) }()
-	look := s.queries.WithTx(tx)
-	row, err := look.GetLatestWorkerJobByChildSession(ctx, db.NullString(task.ChildSessionID))
-	if err != nil || row.ID != task.ID || !s.validDatabaseJob(row, task.ProjectID, task.ParentSessionID, task.ChildSessionID) ||
-		row.Attempt != int64(task.Attempt) || row.Status != string(task.Status) {
+	row, err := s.databaseJob(ctx, s.queries.WithTx(tx), task.ProjectID, task.ParentSessionID, task.ChildSessionID)
+	if err != nil {
+		return err
+	}
+	if row.ID != task.ID || row.Attempt != int64(task.Attempt) || row.Status != string(task.Status) {
 		return workspace.ErrStale
 	}
 	if result == "" {
@@ -81,7 +82,10 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	} else {
 		var current string
 		err := tx.QueryRowContext(ctx, investigationResult, task.ID, task.Attempt).Scan(&current)
-		if err != nil || result != current || row.Status != string(api.WorkerStatusComplete) {
+		if err != nil {
+			return assignmentRead(ctx, err)
+		}
+		if result != current || row.Status != string(api.WorkerStatusComplete) {
 			return workspace.ErrStale
 		}
 	}
@@ -89,6 +93,19 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 		return ctx.Err()
 	}
 	return publish()
+}
+
+// assignmentRead tells a missing assignment row from a failure to read it. A
+// canceled transaction may surface as a driver error, so the cancellation
+// itself is what the caller sees.
+func assignmentRead(ctx context.Context, err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return workspace.ErrStale
+	}
+	if canceled := ctx.Err(); err != nil && canceled != nil {
+		return canceled
+	}
+	return workspace.Unreadable(err)
 }
 
 // The assignment and successful attempt own settlement. Round cards are
@@ -130,36 +147,52 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 
 // DatabaseAssignment projects only durable identity, without hydrating a
 // task, its evidence, or any result data in the project registry guard.
-func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
+// ErrStale means the child holds no current assignment.
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, err error) {
 	if r == nil || r.store == nil {
-		return "", 0, "", false
+		return "", 0, "", workspace.ErrUnavailable
 	}
-	row, err := r.store.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
-	if err != nil || !r.store.validDatabaseJob(row, project, parent, child) {
-		return "", 0, "", false
+	row, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child)
+	if err != nil {
+		return "", 0, "", err
 	}
-	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true
+	return row.ID, row.Attempt, api.WorkerStatus(row.Status), nil
+}
+
+func (s *SQLStore) databaseJob(ctx context.Context, queries *db.Queries, project, parent, child string) (db.WorkerJobs, error) {
+	row, err := queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
+	if err != nil {
+		return db.WorkerJobs{}, assignmentRead(ctx, err)
+	}
+	valid, err := s.validDatabaseJob(row, project, parent, child)
+	if err != nil {
+		return db.WorkerJobs{}, workspace.Unreadable(err)
+	}
+	if !valid {
+		return db.WorkerJobs{}, workspace.ErrStale
+	}
+	return row, nil
 }
 
 // A parked or held job has no live writer. A settled attempt can only be
 // reviewed as a source, with its result identity checked at handoff.
-func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child string) bool {
+func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child string) (bool, error) {
 	if row.ID == "" || row.Attempt < 1 || row.CancelRequestedAt.Valid || row.ProjectID != project || row.ParentSessionID.String != parent || row.ChildSessionID.String != child || parent == child || child == "" || parent == "" || project == "" {
-		return false
+		return false, nil
 	}
 	switch api.WorkerStatus(row.Status) {
 	case api.WorkerStatusComplete:
-		return true
+		return true, nil
 	case api.WorkerStatusRunning:
 		if row.ClaimToken.String == "" {
-			return false
+			return false, nil
 		}
 		if !row.LeaseExpiresAt.Valid {
-			return true
+			return true, nil
 		}
 		until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
-		return err == nil && s.now().Before(until)
+		return err == nil && s.now().Before(until), err
 	default:
-		return false
+		return false, nil
 	}
 }

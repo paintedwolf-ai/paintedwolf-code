@@ -264,7 +264,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		}
 		steps := (*observations)[0]
 		testutil.FailErr(t, "resolve action", steps.Err)
-		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_statement"], out.CompletedEffects, steps.Calls)
+		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_text"], out.CompletedEffects, steps.Calls)
 		if tc.witness == "" {
 			if len(steps.Calls) != 0 {
 				t.Fatalf("unsafe action %v", steps.Calls)

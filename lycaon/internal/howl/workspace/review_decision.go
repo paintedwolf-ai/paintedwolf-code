@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -26,14 +27,14 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? ORDER BY rowid DESC", r.entry.Key, r.entry.root.Authority)
 		if err != nil {
-			return ErrUnavailable
+			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id, state string
 			var b []byte
-			if rows.Scan(&id, &state, &b) != nil {
-				return ErrUnavailable
+			if err := rows.Scan(&id, &state, &b); err != nil {
+				return err
 			}
 			item, err := r.decode(b, id, state)
 			if err != nil {
@@ -76,6 +77,30 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, 
 // The result reports the number of observed commits and any uncertain effects.
 type Publish func(ctx context.Context, in relation.Intent, preview relation.Preview, bases []string, prepared func([]string) error) (committed int, uncertain bool, err error)
 
+// reviewed reads the exact proposal a person was shown.
+func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, error) {
+	item, err := r.get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Review{}, ErrUnavailable
+	}
+	if err != nil {
+		return Review{}, err
+	}
+	if item.Digest != digest {
+		return Review{}, ErrStale
+	}
+	return item, nil
+}
+
+// failedRead reports a read that gave no answer about the source.
+func failedRead(err error) bool {
+	switch shell.Kind(err) {
+	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
+		return true
+	}
+	return false
+}
+
 func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, publish Publish) (Review, error) {
 	if r.propose == nil || id == "" || digest == "" {
 		return Review{}, ErrUnavailable
@@ -90,9 +115,9 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	}
 	defer r.f.area.directory.deciding.Delete(id)
 	defer r.Close()
-	item, err := r.get(ctx, id)
-	if err != nil || item.Digest != digest {
-		return Review{}, ErrUnavailable
+	item, err := r.reviewed(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
 	}
 	if !apply {
 		if item.State == "canceled" {
@@ -115,6 +140,10 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		return Review{}, ErrStale
 	}
 	fresh, err := r.proposal(ctx, item.Intent)
+	if failedRead(err) {
+		// The source was not seen, so nothing shows that it changed.
+		return Review{}, err
+	}
 	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
 		item.State, item.Reason = "failed", "source_changed"
 		return item, errors.Join(ErrStale, r.save(ctx, item, "ready"))
@@ -153,11 +182,20 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 // Inspect requires both the stored immutable digest and a newly derived,
 // matching resolution. It produces no acceptance or reusable edit authority.
 func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error) {
-	item, err := r.get(ctx, id)
-	if err != nil || item.State != "ready" || item.Digest != digest || digest == "" {
+	if digest == "" {
 		return Review{}, ErrUnavailable
 	}
+	item, err := r.reviewed(ctx, id, digest)
+	if err != nil {
+		return Review{}, err
+	}
+	if item.State != "ready" {
+		return Review{}, ErrStale
+	}
 	current, err := r.proposal(ctx, item.Intent)
+	if failedRead(err) {
+		return Review{}, err
+	}
 	if err != nil || current.State != "ready" || current.Digest != digest {
 		return Review{}, ErrStale
 	}

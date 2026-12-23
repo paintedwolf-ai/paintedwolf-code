@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -63,55 +64,65 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 	return row, nil
 }
 
+// listDatabasePlans returns every plan it could read. With an error the
+// returned plans remain valid, and others are missing.
 func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entry, row wire.SessionDatabase, budget projectpaths.DatabaseBudget) ([]wire.DatabasePlan, error) {
 	var plans []wire.DatabasePlan
+	var unread error
 	if !row.ReadOnly {
 		pending, err := f.PendingWrites(ctx, e, row.Generation, budget)
-		if err != nil {
-			return nil, err
-		}
+		unread = err
 		for _, challenge := range pending {
 			plans = append(plans, writePlan(challenge, "approval"))
 		}
 	}
 	reviews, err := f.Reviews(e.Key, budget, nil)
 	if err != nil {
-		return nil, err
+		return plans, errors.Join(unread, err)
 	}
 	defer reviews.Close()
 	items, err := reviews.List(ctx)
 	if err != nil {
-		return nil, err
+		return plans, errors.Join(unread, err)
 	}
 	for _, item := range items {
 		plans = append(plans, databasePlan(item))
 	}
-	return plans, nil
+	return plans, unread
 }
+
+// openDatabases captures the caller's current view.
+type openDatabases func() (*workspace.Frame, error)
 
 // databaseGap explains a failed read to a caller who may still see the entry.
-// A caller who no longer may see it learns nothing. An error means the host
-// could not decide which of the two applies.
-func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cause error) (reason wire.DatabaseGapReason, visible bool, err error) {
+// The entry was renamed or its access changed when only a new capture can tell,
+// so the gap names the entry as it is now. A caller who no longer may see it
+// learns nothing. An error means the host could not decide which applies.
+func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cause error, open openDatabases) (now workspace.Entry, reason wire.DatabaseGapReason, visible bool, err error) {
 	switch access := f.Authorize(ctx, e.Key); {
-	case errors.Is(access, workspace.ErrUnavailable) || errors.Is(access, workspace.ErrStale):
-		return "", false, nil
-	case errors.Is(access, workspace.ErrBusy):
-		return wire.DatabaseGapBusy, true, nil
-	case access != nil:
-		return "", false, access
+	case access == nil:
+		return e, gapReason(cause), true, ctx.Err()
+	case errors.Is(access, workspace.ErrMoving):
+		return e, wire.DatabaseGapBusy, true, nil
+	case !withoutDatabase(access):
+		return e, "", false, access
 	}
-	switch shell.Kind(cause) {
-	case shell.Recovery, shell.Uncertain:
-		return wire.DatabaseGapRecovery, true, nil
-	case shell.BudgetExceeded:
-		return wire.DatabaseGapLimit, true, nil
-	default:
-		return wire.DatabaseGapUnavailable, true, nil
+	current, err := open()
+	if withoutDatabase(err) {
+		return e, "", false, nil
 	}
+	if err != nil {
+		return e, "", false, err
+	}
+	for _, now := range current.Entries() {
+		if now.RootID() == e.RootID() {
+			return now, wire.DatabaseGapChanged, true, nil
+		}
+	}
+	return e, "", false, nil
 }
 
-func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.DatabaseBudget) (wire.SessionDatabases, error) {
+func listDatabases(ctx context.Context, f *workspace.Frame, open openDatabases, budget projectpaths.DatabaseBudget) (wire.SessionDatabases, error) {
 	type read struct {
 		row            wire.SessionDatabase
 		failed, noPlan error
@@ -140,12 +151,12 @@ func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.
 		if cause == nil {
 			continue
 		}
-		reason, visible, err := databaseGap(ctx, f, e, cause)
+		now, reason, visible, err := databaseGap(ctx, f, e, cause, open)
 		if err != nil {
 			return wire.SessionDatabases{}, err
 		}
 		if visible {
-			out.Coverage.Gaps = append(out.Coverage.Gaps, wire.DatabaseGap{RootID: e.RootID(), Label: e.Label, Name: e.Name, Scope: scope, Reason: reason})
+			out.Coverage.Gaps = append(out.Coverage.Gaps, wire.DatabaseGap{RootID: now.RootID(), Label: now.Label, Name: now.Name, Scope: scope, Reason: reason})
 		}
 	}
 	return out, ctx.Err()
@@ -158,13 +169,14 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	w.Header().Set("Cache-Control", "no-store")
-	f, err := s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile)
-	if err != nil {
-		s.responses.InternalError(w, r, err)
+	open := func() (*workspace.Frame, error) { return s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile) }
+	f, err := open()
+	if errors.Is(err, workspace.ErrUnavailable) {
+		httpio.WriteJSON(w, http.StatusOK, wire.SessionDatabases{})
 		return
 	}
-	if f == nil {
-		httpio.WriteJSON(w, http.StatusOK, wire.SessionDatabases{})
+	if err != nil {
+		s.failDatabaseList(w, r, err)
 		return
 	}
 	budget, err := databaseBudget()
@@ -172,12 +184,18 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	out, err := listDatabases(ctx, f, budget)
+	out, err := listDatabases(ctx, f, open, budget)
 	if err != nil {
-		s.responses.InternalError(w, r, err)
+		s.failDatabaseList(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
+}
+
+func (s *Lifecycle) failDatabaseList(w http.ResponseWriter, r *http.Request, err error) {
+	if !s.databaseFailure(w, r, err) {
+		s.accessChanged(w)
+	}
 }
 
 func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +215,9 @@ func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.R
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	out, err := s.reviewSessionDatabase(ctx, sess, profile, req)
 	if err != nil {
+		if s.databaseFailure(w, r, err) {
+			return
+		}
 		s.responses.Fail(w, wire.ApiErrorCodeNotFound, "proposal unavailable or changed")
 		return
 	}
@@ -233,9 +254,19 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, workspace.ErrUnavailable
 	}
 	tc, err := s.Sessions.ToolContext.Build(ctx, sess, profile, inject.Machine{ProfileID: profile})
-	f := tc.Host.Databases
-	if err != nil || f == nil || tc.Source.ReadOnly || tc.Source.AskMode {
+	if err != nil {
+		return out, workspace.Unreadable(err)
+	}
+	if tc.Source.ReadOnly || tc.Source.AskMode {
 		return out, workspace.ErrUnavailable
+	}
+	f := tc.Host.Databases
+	if f == nil {
+		// The tool context omits databases it cannot open. Say why.
+		if f, err = s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile); err != nil {
+			return out, err
+		}
+		tc.Host.Databases = f
 	}
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	budget, err := databaseBudget()
@@ -266,7 +297,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		prepare := runner.Preparation
 		history, err := prepare.History.Load(ctx, sess)
 		if err != nil {
-			return out, workspace.ErrUnavailable
+			return out, workspace.Unreadable(err)
 		}
 		tc.Turn.TurnSurfaceID = prepare.Surface(ctx, sess, profile, prepare.History.ApplyView(ctx, sess, history))
 	}
@@ -334,36 +365,8 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 			out.Changes = append(out.Changes, c.Preview)
 		}
 	default:
-		enter := func(dir string, paths []string) (func(), bool) {
-			runner := s.Sessions.Runner
-			if runner == nil {
-				return nil, false
-			}
-			unlock, ok := runner.Execution.TryIdleMutation(sess.ID)
-			if !ok {
-				return nil, false
-			}
-			current, err := s.SessionStore.Get(ctx, sess.ID)
-			if err != nil || current == nil || current.ProjectID != sess.ProjectID || current.Mode == wire.SessionModeAsk || current.ParentSessionID != "" || current.OwnerPersonID != sess.OwnerPersonID {
-				unlock()
-				return nil, false
-			}
-			actor, err := s.Sessions.Profiles.PromptToolProfile(ctx, current)
-			recorder, ok := tc.Source.MutationRecorder.(*checkpointcontrol.Capture)
-			if err != nil || actor != profile || !ok || recorder == nil {
-				unlock()
-				return nil, false
-			}
-			anchors := runner.History.DatabaseCommandAnchors(ctx, sess.ID, actor, origin)
-			// Resolving the active checkpoint root may validate a bound Git worktree.
-			store, err := recorder.ForSession(ctx, sess.ID)
-			if err != nil || store == nil || len(anchors) == 0 || f.Guard(ctx, []string{entry.Key}, func() error {
-				return recorder.Capture.CaptureReviewed(ctx, store, sess.ID, anchors, entry.RootID(), dir, paths)
-			}) != nil {
-				unlock()
-				return nil, false
-			}
-			return unlock, true
+		enter := func(dir string, paths []string) (func(), error) {
+			return s.enterDatabaseReview(ctx, sess, profile, tc, origin, f, entry, dir, paths)
 		}
 		item, err := reviews.Decide(ctx, req.ProposalID, req.Digest, req.Action == "apply", revisions.PublishDatabaseChanges(tc, entry, enter))
 		if err != nil && item.State != "partial" && item.State != "failed" {
@@ -372,4 +375,53 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		out.Plan = databasePlan(item)
 	}
 	return out, f.Guard(ctx, []string{entry.Key}, func() error { return nil })
+}
+
+// enterDatabaseReview holds the chat's source gate while a person's approved
+// changes are published, and records the files they replace.
+func (s *Lifecycle) enterDatabaseReview(ctx context.Context, sess *wire.Session, profile string, tc tools.ToolContext, origin relation.Origin, f *workspace.Frame, entry workspace.Entry, dir string, paths []string) (_ func(), err error) {
+	runner := s.Sessions.Runner
+	recorder, ok := tc.Source.MutationRecorder.(*checkpointcontrol.Capture)
+	if runner == nil || !ok || recorder == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	unlock, ok := runner.Execution.TryIdleMutation(sess.ID)
+	if !ok {
+		return nil, workspace.ErrBusy
+	}
+	defer func() {
+		if err != nil {
+			unlock()
+		}
+	}()
+	current, err := s.SessionStore.Get(ctx, sess.ID)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
+	if current == nil || current.ProjectID != sess.ProjectID || current.Mode == wire.SessionModeAsk || current.ParentSessionID != "" || current.OwnerPersonID != sess.OwnerPersonID {
+		return nil, workspace.ErrStale
+	}
+	actor, err := s.Sessions.Profiles.PromptToolProfile(ctx, current)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
+	anchors := runner.History.DatabaseCommandAnchors(ctx, sess.ID, actor, origin)
+	if actor != profile || len(anchors) == 0 {
+		return nil, workspace.ErrStale
+	}
+	// Resolving the active checkpoint root may validate a bound Git worktree.
+	store, err := recorder.ForSession(ctx, sess.ID)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
+	if store == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	err = f.Guard(ctx, []string{entry.Key}, func() error {
+		return workspace.Unreadable(recorder.Capture.CaptureReviewed(ctx, store, sess.ID, anchors, entry.RootID(), dir, paths))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return unlock, nil
 }

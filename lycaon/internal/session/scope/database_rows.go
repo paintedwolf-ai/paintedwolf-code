@@ -14,9 +14,10 @@ import (
 )
 
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
-// superseded child bindings must never fall back to a coordinator scope.
+// superseded child bindings must never fall back to a coordinator scope. They
+// are workspace.ErrStale; any other error is a failure to read the queue.
 type DatabaseWorkers interface {
-	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool)
+	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -45,7 +46,10 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 		return databaseAssignment{}, err
 	}
 	mode, err := root.WithModeIntent(nil)
-	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
+	if err != nil {
+		return databaseAssignment{}, err
+	}
+	if sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
 		return databaseAssignment{}, workspace.ErrStale
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
@@ -58,9 +62,9 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, workspace.ErrUnavailable
 	}
-	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
-	if !ok {
-		return databaseAssignment{}, workspace.ErrStale
+	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if err != nil {
+		return databaseAssignment{}, err
 	}
 	if job := workercontext.Job(ctx); job != "" && job != id {
 		return databaseAssignment{}, workspace.ErrStale

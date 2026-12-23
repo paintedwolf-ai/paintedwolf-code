@@ -22,8 +22,8 @@ const (
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
 	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
 	var statement *shell.StatementError
-	if errors.As(err, &statement) && statement.Index > 0 {
-		data["database_statement"] = int64(statement.Index)
+	if errors.As(err, &statement) {
+		stoppedAt(data, statement, reason)
 	}
 	if result.UnresolvedCalls > 0 {
 		data["database_unresolved_calls"] = result.UnresolvedCalls
@@ -52,6 +52,11 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = DatabaseStateUnverifiedCode
 	case shell.AlreadyPublished:
 		data["database_replay"] = true
+	case shell.Unreadable:
+		data["database_unreadable"] = true
+		code = DatabaseStateUnverifiedCode
+	case shell.Busy:
+		data["database_busy"] = true
 	case shell.Stale, shell.Missing:
 		data["database_stale"] = true
 		code = DatabaseStateUnverifiedCode
@@ -70,6 +75,33 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_interrupted"] = true
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// stoppedAt quotes the script back to its author. A place to continue from is
+// exact, so an uncertain commit and a replayed operation have none.
+func stoppedAt(data map[string]any, statement *shell.StatementError, reason shell.ErrorKind) {
+	if at := statement.At; at.Line > 0 {
+		data["database_line"], data["database_text"] = int64(at.Line), at.Text
+	}
+	resume := statement.Resume
+	if resume == nil || reason == shell.Uncertain || reason == shell.AlreadyPublished {
+		return
+	}
+	data["database_resume_line"], data["database_resume_text"] = int64(resume.Line), resume.Text
+	if resume.Repeat > 0 {
+		data["database_resume_repeat"] = int64(resume.Repeat)
+	}
+	for fact, set := range map[string]bool{
+		"database_resume_saved":     resume.Saved,
+		"database_lost_attachments": resume.Lost.Attachments,
+		"database_lost_temporary":   resume.Lost.TempTables,
+		"database_lost_parameters":  resume.Lost.Parameters,
+		"database_lost_rowid":       resume.Lost.InsertedRow,
+	} {
+		if set {
+			data[fact] = true
+		}
+	}
 }
 
 // noteLimitedFiles records the files a completed invocation left out at the

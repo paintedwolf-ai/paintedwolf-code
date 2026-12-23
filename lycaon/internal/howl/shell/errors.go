@@ -35,6 +35,8 @@ const (
 	Admission        ErrorKind = "admission"
 	Execution        ErrorKind = "execution"
 	Uncertain        ErrorKind = "uncertain"
+	Unreadable       ErrorKind = "unreadable"
+	Busy             ErrorKind = "busy"
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
@@ -49,18 +51,13 @@ var ErrUnknownName = errors.New("no database with that name in this view")
 // it can never accept.
 var ErrUnmanagedOperand = fmt.Errorf("%w: not a session database address", ErrUnknownName)
 
-// bindingFailure classifies a broker or lease error. An error without a kind
-// of its own means the binding could not be verified, however it was reached.
-func bindingFailure(err error) error {
-	if err != nil && Kind(err) == Execution {
-		return classify(Stale, err)
-	}
-	return err
-}
-
+// StatementError locates a failed statement in the submitted script. Resume is
+// nil when nothing came before it.
 type StatementError struct {
-	Index int
-	Err   error
+	Index  int
+	At     Position
+	Resume *Resume
+	Err    error
 }
 
 func (e *StatementError) Error() string { return string(Kind(e.Err)) }
@@ -79,8 +76,24 @@ func classify(kind ErrorKind, err error) error {
 	}
 	return &failure{kind, err}
 }
+
+// Classify gives a broker or lease error its kind where it is decided.
+func Classify(kind ErrorKind, err error) error { return classify(kind, err) }
+
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
+
+// Decided reports whether an error already carries a meaning, rather than a
+// raw storage diagnostic that only the operation that met it can classify.
+func Decided(err error) bool { return decidedKind(err) != "" }
+
 func Kind(err error) ErrorKind {
+	if kind := decidedKind(err); kind != "" || err == nil {
+		return kind
+	}
+	return storageKind(err)
+}
+
+func decidedKind(err error) ErrorKind {
 	if err == nil {
 		return ""
 	}
@@ -104,6 +117,12 @@ func Kind(err error) ErrorKind {
 	if errors.As(err, &wrapped) {
 		return wrapped.kind
 	}
+	return ""
+}
+
+// storageKind reads a raw diagnostic from a database the lease admitted. One
+// failed read is not evidence of damage or of an uncertain commit.
+func storageKind(err error) ErrorKind {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Missing
 	}
@@ -119,14 +138,16 @@ func Kind(err error) ErrorKind {
 			return ReadOnly
 		case lib.SQLITE_NOTADB, lib.SQLITE_CORRUPT:
 			return Recovery
-		case lib.SQLITE_BUSY, lib.SQLITE_LOCKED, lib.SQLITE_SCHEMA:
+		case lib.SQLITE_BUSY, lib.SQLITE_LOCKED:
+			return Busy
+		case lib.SQLITE_SCHEMA:
 			return Stale
 		case lib.SQLITE_INTERRUPT:
 			return Interrupted
 		case lib.SQLITE_FULL, lib.SQLITE_TOOBIG, lib.SQLITE_NOMEM:
 			return BudgetExceeded
-		case lib.SQLITE_IOERR:
-			return Uncertain
+		case lib.SQLITE_IOERR, lib.SQLITE_CANTOPEN:
+			return Unreadable
 		}
 	}
 	return Execution
