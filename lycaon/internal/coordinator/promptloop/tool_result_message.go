@@ -269,7 +269,7 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 			"spill_bytes", out.SpillBytes,
 			"spill_path", out.SpillPath)
 	}
-	view, viewUnavailableReason := l.publishOutputViewForSpill(ctx, tool, sess, meta, overlayPromote, maxBytes, &out)
+	view, viewUnavailableReason := l.publishOutputViewForSpill(ctx, tool, sess, meta, overlayPromote, out)
 	return l.formatSpillProjection(ctx, out, view, viewUnavailableReason, durableContent, screened, overlayPromote, maxBytes, maxSpillBytes)
 }
 
@@ -279,8 +279,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 	sess *api.Session,
 	meta toolOutputFitMeta,
 	overlayPromote bool,
-	maxBytes int,
-	out *tooloutput.WireSpillOutcome,
+	out tooloutput.WireSpillOutcome,
 ) (*outputviews.View, string) {
 	if out.SpillPath == "" || l.Deps.OutputViews == nil || sess == nil || strings.TrimSpace(meta.sessionOutputDir) == "" {
 		return nil, ""
@@ -316,21 +315,23 @@ func (l *toolInvocations) publishOutputViewForSpill(
 			"error", viewErr)
 		return nil, reason
 	}
-	if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
-		injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
-			OutputPath:     published.OutputPath,
-			Representation: string(published.Representation),
-			Complete:       published.Complete,
-			RetainedBytes:  published.RetainedBytes,
-			OriginalBytes:  published.OriginalBytes,
-		})
-		if maxBytes <= 0 || len(injected) <= maxBytes {
-			out.Preview = injected
-		} else if fitted, ok := tooloutput.FitWireJSON(injected, maxBytes); ok {
-			out.Preview = fitted
-		}
-	}
 	return &published, ""
+}
+
+// outputViewPreview adds the retained view's facts to a structured preview.
+// It reports false when they cannot fit with the preview.
+func outputViewPreview(preview string, view outputviews.View, maxBytes int) (string, bool) {
+	injected := tooloutput.InjectOutputView(preview, tooloutput.OutputViewMetadata{
+		OutputPath:     view.OutputPath,
+		Representation: string(view.Representation),
+		Complete:       view.Complete,
+		RetainedBytes:  view.RetainedBytes,
+		OriginalBytes:  view.OriginalBytes,
+	})
+	if maxBytes <= 0 || len(injected) <= maxBytes {
+		return injected, true
+	}
+	return tooloutput.FitWireJSON(injected, maxBytes)
 }
 
 func (l *toolInvocations) formatSpillProjection(
@@ -360,12 +361,26 @@ func (l *toolInvocations) formatSpillProjection(
 		spillCapped:      out.SpillCapped,
 		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
 	}
-	fitted, banner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes)
-	if room := l.evidenceBannerRoom(ctx, hintCode.String(), hintVars, banner, out.SpillCapped); room > 0 && room < maxBytes && len(fitted)+room > maxBytes {
-		reserved, reservedBanner := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes-room)
-		if reserved != "" && reservedBanner == banner {
-			fitted = reserved
+	fit := func(preview string) (string, string) {
+		fitted, banner := fitTruncatedToolOutputWithBanner(preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes)
+		if room := l.evidenceBannerRoom(ctx, hintCode.String(), hintVars, banner, out.SpillCapped); room > 0 && room < maxBytes && len(fitted)+room > maxBytes {
+			reserved, reservedBanner := fitTruncatedToolOutputWithBanner(preview, durableContent, hintCode.String(), hint, compactFacts, maxBytes-room)
+			if reserved != "" && reservedBanner == banner {
+				return reserved, banner
+			}
 		}
+		return fitted, banner
+	}
+	var fitted, banner string
+	if view != nil && !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
+		if preview, ok := outputViewPreview(out.Preview, *view, maxBytes); ok {
+			fitted, banner = fit(preview)
+		}
+	}
+	// Under a small limit the output matters more than the view's facts, and
+	// the banner names the retained copy.
+	if fitted == "" {
+		fitted, banner = fit(out.Preview)
 	}
 	if fitted == "" {
 		data := tooloutput.TooLargeRejectData(out.OriginalBytes, maxBytes, "structured_json_cannot_fit_cap")
