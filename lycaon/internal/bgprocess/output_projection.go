@@ -38,6 +38,8 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
+	// A window that cannot be screened is never shown, so it need not be kept.
+	defer proc.buffer.markScreened(next)
 	head := chunks[0].Cursor
 	r.jobs.mu.Lock()
 	projector := r.projector
@@ -137,10 +139,7 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	if !silent {
 		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	}
-	if r.publish == nil {
-		return
-	}
-	if silent {
+	if silent || r.publish == nil {
 		// Screen before eviction to retain masked ranges that cross writes.
 		if proc.buffer.Overflowing() {
 			proc.publishMu.Lock()

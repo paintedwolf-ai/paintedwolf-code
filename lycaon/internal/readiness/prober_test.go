@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -205,10 +207,18 @@ func TestProbesBelongToTheirSubscriptions(t *testing.T) {
 func TestProbeCadenceStaysWithinFreshness(t *testing.T) {
 	for _, freshness := range []time.Duration{MinInterval, time.Second, MaxInterval} {
 		synctest.Test(t, func(t *testing.T) {
-			var at []time.Time
+			var (
+				mu sync.Mutex
+				at []time.Time
+			)
 			answer := Result{Verdict: Observed, Ready: true, Status: 200}
 			prober := NewProber(t.Context(), func(Subscription) Probe {
-				return checkFunc(func() Result { at = append(at, time.Now()); return answer })
+				return checkFunc(func() Result {
+					mu.Lock()
+					defer mu.Unlock()
+					at = append(at, time.Now())
+					return answer
+				})
 			}, func(Authority) {})
 			defer prober.Close()
 			lease, err := prober.Acquire(Subscription{
@@ -219,19 +229,24 @@ func TestProbeCadenceStaysWithinFreshness(t *testing.T) {
 			}
 			time.Sleep(20 * time.Second)
 			synctest.Wait()
-			for i := 1; i < len(at); i++ {
-				if gap := at[i].Sub(at[i-1]); gap < MinInterval || gap > freshness {
+			mu.Lock()
+			probed := slices.Clone(at)
+			mu.Unlock()
+			for i := 1; i < len(probed); i++ {
+				if gap := probed[i].Sub(probed[i-1]); gap < MinInterval || gap > freshness {
 					t.Fatalf("freshness %s: probes %s apart", freshness, gap)
 				}
 			}
-			if len(at) < int(20*time.Second/freshness) {
-				t.Fatalf("freshness %s: %d probes in 20 s", freshness, len(at))
+			if len(probed) < int(20*time.Second/freshness) {
+				t.Fatalf("freshness %s: %d probes in 20 s", freshness, len(probed))
 			}
 			before, complete := lease.Observation()
 			if !complete || !before.Ready {
 				t.Fatalf("observation = %+v, %v", before, complete)
 			}
+			mu.Lock()
 			answer = Result{Verdict: Unknown}
+			mu.Unlock()
 			time.Sleep(5 * time.Second)
 			synctest.Wait()
 			after, complete := lease.Observation()

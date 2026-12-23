@@ -33,10 +33,14 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
-	sequence   *outputSequence
-	mono       func() time.Duration
-	activity   OutputActivity
-	notices    []*writeNotice
+	// screened is the end of the last window screening saw. A session's buffer
+	// keeps everything until screening has seen it.
+	screened int64
+	session  bool
+	sequence *outputSequence
+	mono     func() time.Duration
+	activity OutputActivity
+	notices  []*writeNotice
 	// partial holds the incomplete last character of each writer.
 	partial map[outputWriter]string
 }
@@ -50,11 +54,11 @@ func NewRingBuffer(maxBytes int) *RingBuffer {
 	if maxBytes <= 0 {
 		maxBytes = DefaultRingBufferBytes
 	}
-	return newSessionBuffer(maxBytes, &outputSequence{}, monotonic)
+	return &RingBuffer{maxBytes: maxBytes, sequence: &outputSequence{}, mono: monotonic, partial: map[outputWriter]string{}}
 }
 
 func newSessionBuffer(maxBytes int, sequence *outputSequence, mono func() time.Duration) *RingBuffer {
-	return &RingBuffer{maxBytes: maxBytes, sequence: sequence, mono: mono, partial: map[outputWriter]string{}}
+	return &RingBuffer{maxBytes: maxBytes, sequence: sequence, mono: mono, partial: map[outputWriter]string{}, session: true}
 }
 
 // Append records process-origin output for stream and returns the chunk start cursor.
@@ -110,8 +114,11 @@ func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
 	if text == "" {
 		return b.nextCursor
 	}
-	// Eviction waits for this write so screening sees boundary-spanning values.
-	b.evictLocked()
+	// Dropping the start of a protected value that no window contained whole
+	// would leave its end unrecognizable.
+	if !b.session || b.screened >= b.nextCursor {
+		b.evictLocked()
+	}
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
 	b.sequence.last++
@@ -155,6 +162,12 @@ func (b *RingBuffer) Overflowing() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.totalBytes > b.maxBytes
+}
+
+func (b *RingBuffer) markScreened(through int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.screened = max(b.screened, through)
 }
 
 func (b *RingBuffer) evictLocked() {
