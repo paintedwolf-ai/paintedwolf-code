@@ -24,6 +24,7 @@ func (v *summaryView) recordOmission(ctx context.Context, s *Source, o omission)
 type pass1Stream struct {
 	s       *Source
 	v       *summaryView
+	files   []File
 	defs    *pass1DefCollector
 	pending []pendingSummary
 	scratch int64
@@ -163,7 +164,7 @@ func (p *pass1Stream) run(ctx context.Context) error {
 		}
 	}()
 
-	for ord, f := range s.inventory {
+	for ord, f := range p.files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
