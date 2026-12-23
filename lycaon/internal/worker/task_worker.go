@@ -203,7 +203,7 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
 		if workerrecords.AdmissionRefused(err) {
-			err = errors.Join(err, deps.Queue.WithdrawUnadmitted(context.WithoutCancel(ctx), task.ID))
+			err = errors.Join(err, deps.Queue.Cancel(context.WithoutCancel(ctx), task.ID, nil))
 		}
 		return "", err
 	}

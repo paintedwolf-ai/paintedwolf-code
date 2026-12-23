@@ -44,7 +44,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 		Reader:     workerops.Reader{Records: records, Jobs: q, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
-		Withdraw:   q.WithdrawUnadmitted,
+		Cancel:     q.Cancel,
 		Agents:     func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, q, records, svc, coord, child, w.WorkerID
