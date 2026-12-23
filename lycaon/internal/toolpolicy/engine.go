@@ -1,7 +1,6 @@
 package toolpolicy
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -249,15 +248,8 @@ func (e *engine) LaunchWriteRules(ctx context.Context, sess *api.Session, initia
 		return confine.WriteRules{Folders: err.Error()}
 	}
 	_, outcome, err := e.reachedEffectOutcome(ctx, sess, toolcontract.ReachedEffect{InitiatingTool: initiatingTool, Effects: mutation})
-	switch {
-	case err != nil:
-		// Rules nobody can read refuse the write, as they do for a file tool.
-		return confine.WriteRules{Folders: err.Error()}
-	case outcome != nil && !outcome.Allowed:
-		return confine.WriteRules{Folders: cmp.Or(outcome.Message, outcome.Code.String())}
-	default:
-		return confine.WriteRules{}
-	}
+	return rules.LaunchWriteRulesOf(outcome, err)
+
 }
 
 func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {

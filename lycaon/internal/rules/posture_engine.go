@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -8,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,6 +145,32 @@ func (e *PostureRuleEngine) EvaluateProjectOverlay(ctx context.Context, eval Eva
 		eval.Ctx = ctx
 	}
 	return e.Overlay.Evaluate(e.Registry, eval)
+}
+
+// LaunchWriteRules answers for a program the host starts for a project outside
+// any session. Conditions that read a session see none.
+func (e *PostureRuleEngine) LaunchWriteRules(ctx context.Context, projectID string, roots []string) confine.WriteRules {
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if err != nil {
+		return confine.WriteRules{Folders: err.Error()}
+	}
+	eval := NewEvalContext(nil, "", nil, "", "", "")
+	eval.ProjectID, eval.OverlayRootPaths = projectID, roots
+	eval.ReachedEffect = &toolcontract.ReachedEffect{Effects: mutation}
+	return LaunchWriteRulesOf(e.EvaluateProjectOverlay(ctx, eval))
+}
+
+// LaunchWriteRulesOf turns the rules' answer about one write into what a
+// started program may not change. Rules nobody can read refuse the write.
+func LaunchWriteRulesOf(outcome *RuleOutcome, err error) confine.WriteRules {
+	switch {
+	case err != nil:
+		return confine.WriteRules{Folders: err.Error()}
+	case outcome != nil && !outcome.Allowed:
+		return confine.WriteRules{Folders: cmp.Or(outcome.Message, outcome.Code.String())}
+	default:
+		return confine.WriteRules{}
+	}
 }
 
 func (e *PostureRuleEngine) rulesForPaths(paths []string) ([]RuleEntry, error) {

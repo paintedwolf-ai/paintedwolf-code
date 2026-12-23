@@ -79,6 +79,9 @@ func (w WriteRules) Admits(next WriteRules) bool {
 	if w.Folders != "" {
 		return true
 	}
+	if next.Asked != "" && w.Asked == "" {
+		return false
+	}
 	covered := func(pattern string) bool {
 		return slices.Contains(w.Refused, pattern) || slices.Contains(w.Reviewed, pattern)
 	}

@@ -55,7 +55,7 @@ else:
 `
 	spawn, err := prepareStdioCommand(t.Context(), "linux-boundary-fixture", python, []string{"-I", "-c", script, guard, filepath.Join(root, "allowed.txt")}, stdioEnv{
 		base: []string{"PATH=" + os.Getenv("PATH")},
-	}, []string{root})
+	}, []string{root}, confine.WriteRules{})
 	testutil.FailErr(t, "prepare confined MCP fixture", err)
 	defer spawn.cleanup()
 	defer spawn.releaseEgress()
@@ -118,7 +118,7 @@ func verifyMCPAdmissionWithoutLandlock(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
 	spawn, err := prepareStdioCommand(t.Context(), "fixture-refused", sh, []string{"-c", "echo ran > \"$1\"", "sh", marker}, stdioEnv{
 		base: []string{"PATH=" + os.Getenv("PATH")},
-	}, []string{root})
+	}, []string{root}, confine.WriteRules{})
 	var unavailable *linuxsandbox.Unavailability
 	if !errors.Is(err, confine.ErrNotConfined) || !errors.As(err, &unavailable) || unavailable.Code != linuxsandbox.UnavailableLandlock {
 		t.Fatalf("prepareStdioCommand error = %v, want ErrNotConfined wrapping UnavailableLandlock", err)
@@ -133,7 +133,7 @@ func verifyMCPAdmissionWithoutLandlock(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX", "off")
 	spawn, err = prepareStdioCommand(t.Context(), "fixture-allowed", sh, []string{"-c", "echo ran > \"$1\"", "sh", marker}, stdioEnv{
 		base: []string{"PATH=" + os.Getenv("PATH")},
-	}, []string{root})
+	}, []string{root}, confine.WriteRules{})
 	testutil.FailErr(t, "prepare allowed MCP spawn", err)
 	defer spawn.cleanup()
 	defer spawn.releaseEgress()

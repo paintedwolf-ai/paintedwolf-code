@@ -87,6 +87,9 @@ type SpawnFacts struct {
 	Network func() []EgressHost
 	// Action is the spawned action's lease; nil for an unbound spawn.
 	Action *ActionLease
+	// RulesHold reports whether what the process may change is still within the
+	// current rules; nil for a process no write rule governs.
+	RulesHold func() bool
 }
 
 // MediatedNetwork returns an isolated snapshot of attributed destinations.

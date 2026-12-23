@@ -30,7 +30,7 @@ func TestPrepareStdioCommandRefusesUnsafeProjectRoot(t *testing.T) {
 	} {
 		t.Run(root.name, func(t *testing.T) {
 			spawn, err := prepareStdioCommand(
-				context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, []string{root.path},
+				context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, []string{root.path}, confine.WriteRules{},
 			)
 			var refusal *confine.WriteRootRefusalError
 			if !errors.As(err, &refusal) || refusal.Code != root.code || refusal.Path != root.path {
@@ -46,7 +46,7 @@ func TestPrepareStdioCommandRefusesUnsafeProjectRoot(t *testing.T) {
 func TestPrepareStdioCommandConfinedWhenAvailable(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	root := t.TempDir()
-	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", []string{"hi"}, stdioEnv{base: []string{"PATH=/usr/bin"}}, []string{root})
+	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", []string{"hi"}, stdioEnv{base: []string{"PATH=/usr/bin"}}, []string{root}, confine.WriteRules{})
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()
 	defer spawn.releaseEgress()
@@ -94,7 +94,7 @@ func TestPrepareStdioCommandHandsTheServerNoCredential(t *testing.T) {
 	t.Cleanup(func() { bindEgress = restore })
 
 	root := t.TempDir()
-	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, []string{root})
+	spawn, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, []string{root}, confine.WriteRules{})
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()
 
@@ -113,7 +113,7 @@ func TestPrepareStdioCommandHandsTheServerNoCredential(t *testing.T) {
 
 func TestPrepareStdioCommandRequiresRootsWhenAvailable(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
-	_, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, nil)
+	_, err := prepareStdioCommand(context.Background(), "fixture", "/bin/echo", nil, stdioEnv{}, nil, confine.WriteRules{})
 	if err == nil {
 		t.Fatal("expected error when roots empty")
 	}

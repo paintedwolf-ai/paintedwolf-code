@@ -142,7 +142,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
 			ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 		}
-		facts := confine.SpawnFacts{Report: report, Network: egressLease.ObservedHosts, Action: egressLease}
+		facts := confine.SpawnFacts{Report: report, Network: egressLease.ObservedHosts, Action: egressLease, RulesHold: tools.RulesHold(tctx, confinement)}
 		if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 			egressLease.Close(ctx)
 			return "", toolrejection.HeldHandOffReject("terminal_open", err)

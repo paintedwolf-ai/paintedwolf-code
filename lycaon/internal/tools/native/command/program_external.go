@@ -79,7 +79,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
 	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
-	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report}
+	stage := bgprocess.ProgramStage{Boundary: boundary, Report: report, RulesHold: tools.RulesHold(tctx, bound.confinement)}
 	if bound.lease != nil {
 		stage.Lease = bound.lease
 	}

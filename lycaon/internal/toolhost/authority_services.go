@@ -58,6 +58,15 @@ func (r *AuthorityServices) ApprovalGateSealed() bool {
 	return r != nil && (r.gateBuilder == nil || r.gateHandle.Sealed())
 }
 
+// LaunchWriteRules is what the approval rules say about writes by a program
+// the host starts for a project outside any call.
+func (r *AuthorityServices) LaunchWriteRules(ctx context.Context, projectID, projectDir string) confine.WriteRules {
+	if r == nil || r.gateHandle == nil {
+		return confine.WriteRules{}
+	}
+	return r.gateHandle.LaunchWriteRules(ctx, projectID, projectDir)
+}
+
 func (r *AuthorityServices) SetEgressDetectionSource(src confine.EgressDetectionSource) {
 	if r == nil {
 		return

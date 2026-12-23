@@ -12,6 +12,8 @@ type ProgramStage struct {
 	Boundary confine.Boundary
 	Report   confine.Report
 	Lease    StageLease
+	// RulesHold is SpawnFacts.RulesHold for the stage.
+	RulesHold func() bool
 }
 
 // StageLease is what a program job reads from a running stage's action lease.
@@ -58,10 +60,15 @@ func (proc *Process) seed(history ProgramHistory) {
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live       []StageLease
+	live       []liveStage
 	settled    confine.SandboxRefusals
 	network    []confine.EgressHost
 	transports []confine.GitTransportObservation
+}
+
+type liveStage struct {
+	StageLease
+	rulesHold func() bool
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -181,7 +188,7 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 	if !proc.boundary.Applied && stage.Boundary.Applied {
 		proc.boundary, proc.facts.Report = stage.Boundary, stage.Report
 	}
-	proc.program.live = append(proc.program.live, stage.Lease)
+	proc.program.live = append(proc.program.live, liveStage{StageLease: stage.Lease, rulesHold: stage.RulesHold})
 	r.jobs.mu.Unlock()
 	stage.Lease.OnRefusal(func() { r.Output.refusalObserved(ctx, proc) })
 	// Refusals can arrive before the subscription.
@@ -191,7 +198,7 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
 		r.jobs.mu.Lock()
 		defer r.jobs.mu.Unlock()
-		i := slices.Index(proc.program.live, stage.Lease)
+		i := slices.IndexFunc(proc.program.live, func(live liveStage) bool { return live.StageLease == stage.Lease })
 		if i < 0 {
 			return
 		}

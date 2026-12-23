@@ -36,6 +36,8 @@ type ConnectOpts struct {
 	ExtraEnv []string
 	// Roots advertise the MCP roots capability and confine local stdio processes.
 	Roots []string
+	// WriteRules narrow what a local stdio process may change below Roots.
+	WriteRules confine.WriteRules
 	// Lifetime bounds a local stdio process. Nil leaves Close as the bound.
 	Lifetime context.Context
 	// OnToolListChanged fires when the server sends notifications/tools/list_changed.
@@ -123,7 +125,7 @@ func (c SDKConnector) connectStdio(ctx context.Context, entry MCPProviderEntry, 
 	if lifetime == nil {
 		lifetime = context.Background()
 	}
-	spawn, err := prepareStdioCommand(lifetime, entry.ID, bin, args, spawnEnvFor(entry.Env, opts.ExtraEnv), opts.Roots) //nolint:contextcheck // lifetime is the server-lifetime root, not the connect ctx
+	spawn, err := prepareStdioCommand(lifetime, entry.ID, bin, args, spawnEnvFor(entry.Env, opts.ExtraEnv), opts.Roots, opts.WriteRules) //nolint:contextcheck // lifetime is the server-lifetime root, not the connect ctx
 	if err != nil {
 		return nil, fmt.Errorf("mcp provider %q: %w", entry.ID, err)
 	}
@@ -158,13 +160,17 @@ func prepareStdioCommand(
 	providerID, bin string,
 	args []string,
 	env stdioEnv,
-	roots []string,
+	roots []string, rules confine.WriteRules,
 ) (stdioSpawn, error) {
 	noop := func() {}
 	if err := confine.ValidateAttachedWriteRoots(cleanRootPaths(roots)); err != nil {
 		return stdioSpawn{}, fmt.Errorf("validate stdio MCP roots: %w", err)
 	}
-	conf, ok := stdioConfinement(roots)
+	request := hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: cleanRootPaths(roots), WriteRules: rules})
+	if rule := request.Unenforceable(); rule != "" {
+		return stdioSpawn{}, fmt.Errorf("a rule refuses writes this server could make and no sandbox can hold it: %s", rule)
+	}
+	conf, ok := stdioConfinement(request)
 	if ok {
 		releaseEgress, err := bindStdioEgress(lifetime, providerID, conf)
 		if err != nil {
@@ -217,19 +223,15 @@ func bindStdioEgress(ctx context.Context, providerID string, conf *confine.Confi
 }
 
 // stdioConfinement confines local MCP whenever the host boundary is available.
-func stdioConfinement(roots []string) (*confine.Confinement, bool) {
-	clean := cleanRootPaths(roots)
-	if confine.ValidateAttachedWriteRoots(clean) != nil {
-		return nil, false
-	}
-	if confine.BypassEnabled() || confine.SandboxDisabled() || !confine.Available() || len(clean) == 0 {
+func stdioConfinement(request confine.Request) (*confine.Confinement, bool) {
+	if confine.BypassEnabled() || confine.SandboxDisabled() || !confine.Available() || len(request.Roots) == 0 {
 		return nil, false
 	}
 	// Preserve the configured network posture.
-	if c, ok := confine.DefaultConfinement(hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: clean})); ok && c != nil {
+	if c, ok := confine.DefaultConfinement(request); ok && c != nil {
 		return c, true
 	}
-	c := &confine.Confinement{Roots: clean, Network: confine.NetworkDeny}
+	c := &confine.Confinement{Roots: request.Roots, WriteRules: request.WriteRules, Network: confine.NetworkDeny}
 	return c, true
 }
 

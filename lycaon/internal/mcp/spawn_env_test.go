@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -78,7 +79,7 @@ func TestPrepareStdioCommandDropsAmbientCredentials(t *testing.T) {
 	exportAmbientCredentials(t)
 	spawn, err := prepareStdioCommand(
 		context.Background(), "fixture", "/bin/echo", nil,
-		spawnEnvFor(nil, nil), []string{t.TempDir()},
+		spawnEnvFor(nil, nil), []string{t.TempDir()}, confine.WriteRules{},
 	)
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()
@@ -90,7 +91,7 @@ func TestPrepareStdioCommandKeepsOperatorDeclaredEnv(t *testing.T) {
 	exportAmbientCredentials(t)
 	spawn, err := prepareStdioCommand(
 		context.Background(), "fixture", "/bin/echo", nil,
-		spawnEnvFor(map[string]string{"NPM_TOKEN": "declared-for-this-server"}, nil), []string{t.TempDir()},
+		spawnEnvFor(map[string]string{"NPM_TOKEN": "declared-for-this-server"}, nil), []string{t.TempDir()}, confine.WriteRules{},
 	)
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()
@@ -109,7 +110,7 @@ func TestPrepareStdioCommandDeliversHostMintedToken(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX", "off")
 	spawn, err := prepareStdioCommand(
 		context.Background(), "fixture", "/bin/echo", nil,
-		spawnEnvFor(nil, []string{"LYCAON_API_TOKEN=self-token"}), []string{t.TempDir()},
+		spawnEnvFor(nil, []string{"LYCAON_API_TOKEN=self-token"}), []string{t.TempDir()}, confine.WriteRules{},
 	)
 	testutil.FailErr(t, "prepare", err)
 	defer spawn.cleanup()

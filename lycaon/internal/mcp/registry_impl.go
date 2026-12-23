@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -180,6 +181,16 @@ func (r *ConnectionPool) SetAPIAccess(token string) {
 func (r *ConnectionPool) SetDeviceProbeRoots(fn func() []string) {
 	r.mu.Lock()
 	r.deviceProbeRootsFn = fn
+	r.mu.Unlock()
+}
+
+// ProjectWriteRules answers what a project's rules keep a local server from changing.
+type ProjectWriteRules func(ctx context.Context, projectID, projectDir string, roots []string) confine.WriteRules
+
+// SetProjectWriteRules installs the rules every local server starts under.
+func (r *ConnectionPool) SetProjectWriteRules(fn ProjectWriteRules) {
+	r.mu.Lock()
+	r.projectWriteRules = fn
 	r.mu.Unlock()
 }
 

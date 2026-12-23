@@ -89,6 +89,16 @@ func LaunchWriteRules(tctx ToolContext) confine.WriteRules {
 	return out
 }
 
+// RulesHold compares what a started process may change with the rules as they
+// are when it is asked.
+func RulesHold(tctx ToolContext, started *confine.Confinement) func() bool {
+	var held confine.WriteRules
+	if started != nil {
+		held = started.WriteRules
+	}
+	return func() bool { return held.Admits(LaunchWriteRules(tctx)) }
+}
+
 type SessionListenGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)
 type SessionLoopbackGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)
 

@@ -33,6 +33,8 @@ const (
 	TerminationAppQuit         TerminationReason = "app_quit"
 	TerminationWorkerCompleted TerminationReason = "worker_completed"
 	TerminationWorkerCancelled TerminationReason = "worker_canceled"
+	// TerminationRuleChanged ends a program that could still change what a new rule protects.
+	TerminationRuleChanged TerminationReason = "rule_changed"
 )
 
 // IsStopped reports whether termination was requested rather than reached by process exit or timeout.

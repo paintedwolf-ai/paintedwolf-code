@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -216,6 +217,35 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 	}
 	if cancel != nil {
 		cancel()
+	}
+}
+
+// stopOverruled stops every background program whose write access the current
+// rules no longer allow. The sweep loop calls it, so it never joins that loop.
+func (r *ProcessLifecycle) stopOverruled() {
+	type candidate struct {
+		proc  *Process
+		holds []func() bool
+	}
+	var candidates []candidate
+	r.jobs.mu.Lock()
+	for _, processes := range r.jobs.sessions {
+		for _, proc := range processes {
+			if !proc.running || proc.silent {
+				continue
+			}
+			holds := []func() bool{proc.facts.RulesHold}
+			for _, stage := range proc.program.live {
+				holds = append(holds, stage.rulesHold)
+			}
+			candidates = append(candidates, candidate{proc: proc, holds: holds})
+		}
+	}
+	r.jobs.mu.Unlock()
+	for _, c := range candidates {
+		if slices.ContainsFunc(c.holds, func(hold func() bool) bool { return hold != nil && !hold() }) {
+			r.killProcess(c.proc, TerminationRuleChanged)
+		}
 	}
 }
 
