@@ -409,10 +409,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
-		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode.IsZero() {
-			evaluated.Stop.Result.StopCode = policycode.ToolOwnerFailed
-			err = toolrejection.OwnerFailure(run.tool, run.tool, errors.New("the host could not complete command evaluation"))
-		}
+		err = nameOwnerStop(run.tool, &evaluated, err)
 		return evaluatedResult(evaluated), err
 	})
 	e.park.settle()
@@ -426,11 +423,6 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		invocationErr := e.invokeSettlement(ctx)
-		if invocationErr != nil {
-			// After a background job the call has already answered, so this is
-			// the only report.
-			slog.WarnContext(ctx, "work left for the end of the command failed", "error", invocationErr)
-		}
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		settled <- errors.Join(invocationErr, err)
 		delayed.onAfterJobs(ctx, settlement, err)
@@ -504,11 +496,26 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	return settlement, nil
 }
 
+// nameOwnerStop gives a host failure that carries no code of its own one.
+func nameOwnerStop(tool string, evaluated *commandprogram.ProgramOutcome, err error) error {
+	if err == nil || evaluated.Stop == nil || evaluated.Stop.Kind != commandprogram.StopOwner || !evaluated.Stop.Result.StopCode.IsZero() {
+		return err
+	}
+	evaluated.Stop.Result.StopCode = policycode.ToolOwnerFailed
+	return toolrejection.OwnerFailure(tool, tool, errors.New("the host could not complete command evaluation"))
+}
+
+// invokeSettlement does the work left for the end of the call. After a
+// background job the call has already answered, so the log is the only report.
 func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
 	if e.settleInvocation == nil {
 		return nil
 	}
-	return e.settleInvocation(context.WithoutCancel(ctx))
+	err := e.settleInvocation(context.WithoutCancel(ctx))
+	if err != nil {
+		slog.WarnContext(ctx, "work left for the end of the command failed", "error", err)
+	}
+	return err
 }
 
 func settleEvalErr(evalErr, settleErr error) error {

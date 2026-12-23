@@ -73,7 +73,7 @@ func (r *Reader) available() error {
 	if r.s == nil || r.active != nil {
 		return fail(Admission, "reader unavailable")
 	}
-	if err := r.s.usable(); err != nil {
+	if err := r.s.store.usable(); err != nil {
 		return &diagnostic{err}
 	}
 	return nil

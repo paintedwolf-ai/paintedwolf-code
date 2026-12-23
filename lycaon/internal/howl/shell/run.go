@@ -174,7 +174,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			clear(s.store.evaluated)
 			return s.executeAttach(ctx, d.attach)
 		case stmtMetadata:
-			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+			return s.store.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		}
 		p, err := s.compile(text, toks)
 		if err != nil {
@@ -222,7 +222,7 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		// Any write may add temp pages: its own, or the evidence the
 		// host records for it.
 		clear(s.store.evaluated)
-		return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
+		return s.store.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
 	}
 	return s.evaluate(ctx, p)
 }

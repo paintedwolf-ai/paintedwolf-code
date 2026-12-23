@@ -495,3 +495,25 @@ func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, co
 	}
 	return cs.checkFrozenHostRequest(frozen, isMintedID, extraNonPersistable)
 }
+
+// checkRequest refuses to write what must not be saved into a column that
+// keeps it.
+func (cs *CopyState) checkRequest(p *admit.Plan, sources []string) error {
+	if !cs.HasNonPersistable() && len(sources) == 0 {
+		return nil
+	}
+	if ref, ok := cs.Refused(); ok {
+		return classify(RecordsCopyRefused, ref)
+	}
+	for o, cols := range p.RequestWriteCols {
+		for col := range cols {
+			if LookupWritableColumn(o.Name, col).Domain != CopyDomainProtected {
+				continue
+			}
+			if err := cs.CheckWrite(o.Name, sources); err != nil {
+				return classify(RecordsCopyRefused, err)
+			}
+		}
+	}
+	return nil
+}

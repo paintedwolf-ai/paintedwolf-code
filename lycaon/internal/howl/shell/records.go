@@ -59,6 +59,70 @@ func (r *RecordRequests) End(ctx context.Context) ([]recordcommits.Record, error
 	return records, recordFailure(err)
 }
 
+// bind makes the invocation's record relations writable on this
+// connection and returns them with the names it reserves.
+func (r *RecordRequests) bind(records *recordsql.Module, main *Lease, readonly bool) (map[string]recordrelations.WriteSpec, map[string]bool) {
+	if r == nil {
+		return nil, nil
+	}
+	host := r.host
+	writable := make(map[string]recordrelations.WriteSpec, len(host.WritableRecords))
+	reserved := make(map[string]bool, len(host.ReservedRequestNames)+len(host.WritableRecords))
+	for k, spec := range host.WritableRecords {
+		folded := admit.Fold(k)
+		reserved[folded] = true
+		if readonly {
+			continue
+		}
+		c := spec.Canonicalize()
+		if c.Relation == "" {
+			c.Relation = recordrelations.Name(folded)
+		}
+		writable[folded] = c
+	}
+	for _, name := range host.ReservedRequestNames {
+		reserved[admit.Fold(name)] = true
+	}
+	if main.Records && !readonly && len(writable) > 0 {
+		records.BindWriteSpecs("main", writable)
+	}
+	if host.IDMinter != nil {
+		records.SetIDMinter(host.IDMinter)
+	}
+	return writable, reserved
+}
+
+// approved returns a transaction's requests once they are approved.
+func (r *RecordRequests) approved(ctx context.Context, operationID string, requests []recordrelations.WriteRequest) ([]recordrelations.WriteRequest, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	if r == nil {
+		return nil, fail(Admission, "record services unavailable")
+	}
+	if operationID == "" {
+		return nil, fail(Admission, "a record write requires operation identity")
+	}
+	if r.host.Approve == nil {
+		return requests, nil
+	}
+	shown := make([]recordrelations.WriteRequest, len(requests))
+	for i, request := range requests {
+		shown[i] = request.Clone()
+	}
+	err := r.host.Approve(ctx, shown)
+	switch {
+	case err == nil:
+		return requests, nil
+	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
+		return nil, classify(ReviewDenied, err)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return nil, err
+	default:
+		return nil, classify(Admission, err)
+	}
+}
+
 // recordFailure gives a store error the kind the host reports.
 func recordFailure(err error) error {
 	var missing *recordcommits.ServiceError
@@ -80,39 +144,6 @@ func recordFailure(err error) error {
 	}
 }
 
-// bindRecords makes the invocation's record relations writable on this
-// connection and returns them with the names it reserves.
-func (s *session) bindRecords(main *Lease, readonly bool) (map[string]recordrelations.WriteSpec, map[string]bool) {
-	if s.store.in.Records == nil {
-		return nil, nil
-	}
-	host := s.store.in.Records.host
-	writable := make(map[string]recordrelations.WriteSpec, len(host.WritableRecords))
-	reserved := make(map[string]bool, len(host.ReservedRequestNames)+len(host.WritableRecords))
-	for k, spec := range host.WritableRecords {
-		folded := admit.Fold(k)
-		reserved[folded] = true
-		if readonly {
-			continue
-		}
-		c := spec.Canonicalize()
-		if c.Relation == "" {
-			c.Relation = recordrelations.Name(folded)
-		}
-		writable[folded] = c
-	}
-	for _, name := range host.ReservedRequestNames {
-		reserved[admit.Fold(name)] = true
-	}
-	if main.Records && !readonly && len(writable) > 0 {
-		s.records.BindWriteSpecs("main", writable)
-	}
-	if host.IDMinter != nil {
-		s.records.SetIDMinter(host.IDMinter)
-	}
-	return writable, reserved
-}
-
 // beginRequests checks the saved-copy rule and marks the point a failed
 // statement returns to.
 func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
@@ -120,7 +151,7 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 		return nil
 	}
 	sources := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
-	if err := s.checkRequestCopy(p, sources); err != nil {
+	if err := s.copyState.checkRequest(p, sources); err != nil {
 		return err
 	}
 	written := map[string]map[string]bool{}
@@ -132,26 +163,6 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, s.store.in.IsMintedID, sources)
 	})
 	s.records.BeginStatementWrite()
-	return nil
-}
-
-func (s *session) checkRequestCopy(p *admit.Plan, sources []string) error {
-	if !s.copyState.HasNonPersistable() && len(sources) == 0 {
-		return nil
-	}
-	if ref, ok := s.copyState.Refused(); ok {
-		return classify(RecordsCopyRefused, ref)
-	}
-	for o, cols := range p.RequestWriteCols {
-		for col := range cols {
-			if LookupWritableColumn(o.Name, col).Domain != CopyDomainProtected {
-				continue
-			}
-			if err := s.copyState.CheckWrite(o.Name, sources); err != nil {
-				return classify(RecordsCopyRefused, err)
-			}
-		}
-	}
 	return nil
 }
 
@@ -174,54 +185,22 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 	return failed
 }
 
-// approveRequests returns the transaction's requests once they are approved.
-func (s *session) approveRequests(ctx context.Context) ([]recordrelations.WriteRequest, error) {
-	requests := s.records.StagedRequests()
-	if len(requests) == 0 {
-		return nil, nil
-	}
-	if s.store.in.Records == nil {
-		return nil, fail(Admission, "record services unavailable")
-	}
-	host := s.store.in.Records.host
-	if s.store.in.OperationID == "" {
-		return nil, fail(Admission, "a record write requires operation identity")
-	}
-	if host.Approve == nil {
-		return requests, nil
-	}
-	shown := make([]recordrelations.WriteRequest, len(requests))
-	for i, r := range requests {
-		shown[i] = r.Clone()
-	}
-	err := host.Approve(ctx, shown)
-	switch {
-	case err == nil:
-		return requests, nil
-	case errors.Is(err, ErrReviewDenied), Kind(err) == ReviewDenied:
-		return nil, classify(ReviewDenied, err)
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return nil, err
-	default:
-		return nil, classify(Admission, err)
-	}
-}
-
 // commitRequests applies the requests of a transaction that changed no root.
 // SQLite has committed first, because a deferred constraint on a TEMP table can
 // still refuse the transaction.
-func (s *session) commitRequests(ctx context.Context, requests []recordrelations.WriteRequest) error {
-	if len(requests) == 0 {
-		return nil
-	}
-	return s.keepRecord(s.store.in.Records.call.Commit(ctx, s.store.in.OperationID, requests))
-}
-
-func (s *session) prepareRequests(ctx context.Context, generation int64, requests []recordrelations.WriteRequest) (*recordcommits.Pending, error) {
+func (s *workspaceStore) commitRequests(ctx context.Context, requests []recordrelations.WriteRequest) (*recordcommits.Record, error) {
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	pending, err := s.store.in.Records.call.Prepare(ctx, s.store.in.OperationID, s.store.leases["main"].RootID, generation, requests)
+	record, err := s.in.Records.call.Commit(ctx, s.in.OperationID, requests)
+	return &record, err
+}
+
+func (s *workspaceStore) prepareRequests(ctx context.Context, generation int64, requests []recordrelations.WriteRequest) (*recordcommits.Pending, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	pending, err := s.in.Records.call.Prepare(ctx, s.in.OperationID, s.leases["main"].RootID, generation, requests)
 	if errors.Is(err, recordcommits.ErrUncertain) {
 		s.unsettled = err
 	}
@@ -229,11 +208,12 @@ func (s *session) prepareRequests(ctx context.Context, generation int64, request
 }
 
 // finishRequests settles the requests of a root commit while the writer lease
-// is still held. published is the root commit's own error. When it failed, the
-// open transaction is rolled back and the root's history decides.
-func (s *session) finishRequests(ctx context.Context, pending *recordcommits.Pending, committed bool, generation int64) error {
+// is still held. When the root did not commit, the open transaction is rolled
+// back and the root's history decides. It returns no record when the root kept
+// nothing.
+func (s *workspaceStore) finishRequests(ctx context.Context, pending *recordcommits.Pending, committed bool, generation int64) (*recordcommits.Record, error) {
 	if pending == nil {
-		return nil
+		return nil, nil
 	}
 	verdict := recordcommits.RootCommitted
 	if !committed {
@@ -241,7 +221,7 @@ func (s *session) finishRequests(ctx context.Context, pending *recordcommits.Pen
 		verdict = recordcommits.RootUnknown
 		if s.endTransaction(ctx) == nil {
 			// The answer stays unknown when the root cannot be read.
-			verdict, _ = rootVerdict(ctx, s.store.c, s.store.in.OperationID, generation)
+			verdict, _ = rootVerdict(ctx, s.c, s.in.OperationID, generation)
 		}
 	}
 	record, err := pending.Finish(ctx, verdict)
@@ -251,16 +231,17 @@ func (s *session) finishRequests(ctx context.Context, pending *recordcommits.Pen
 		s.unsettled = err
 	}
 	if verdict == recordcommits.RootUntouched {
-		return recordFailure(err)
+		return nil, err
 	}
-	return s.keepRecord(record, err)
+	return &record, err
 }
 
-func (s *session) keepRecord(record recordcommits.Record, err error) error {
-	if err != nil {
+// keepRecord reports a settled record in the result.
+func (s *session) keepRecord(record *recordcommits.Record, err error) error {
+	if err != nil || record == nil {
 		return recordFailure(err)
 	}
-	s.result.Records = append(s.result.Records, record)
+	s.result.Records = append(s.result.Records, *record)
 	return recordFailure(record.Err())
 }
 

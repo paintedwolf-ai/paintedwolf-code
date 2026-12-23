@@ -38,6 +38,8 @@ type workspaceStore struct {
 	// between statements.
 	tempGrowth func()
 	tempKept   int64
+	// unsettled is why the last transaction's end is not known.
+	unsettled error
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -62,8 +64,6 @@ type session struct {
 	release                      func()
 	inStep                       bool
 	pendingRollback              bool
-	// unsettled is why the last transaction's end is not known.
-	unsettled error
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -163,7 +163,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
-	writableRecords, reservedNames := s.bindRecords(main, readonly)
+	writableRecords, reservedNames := s.store.in.Records.bind(s.records, main, readonly)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true

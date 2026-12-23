@@ -86,7 +86,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			} else if b.onStmt == nil {
-				if err := s.usable(); err != nil {
+				if err := s.store.usable(); err != nil {
 					return err
 				}
 				if err := s.dot(ctx, line); err != nil {
@@ -151,7 +151,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 	return nil
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
-	if err := s.usable(); err != nil {
+	if err := s.store.usable(); err != nil {
 		return err
 	}
 	text := b.text.String()
