@@ -322,22 +322,16 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	// Preserve the actual admission decision on this operation. A later
-	// rejection from an invoked owner cannot make this assertion.
-	rejectPolicy := func(rej *toolrejection.ToolReject) error {
-		rej.BeforeEffect = true
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, rej)
-	}
 	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
 		return nil, err
 	}
-	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-		return nil, rejectPolicy(&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable})
+	changesFiles := tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange)
+	needsGate := len(tc.Files.PolicyWriteGrants) != 0 || changesFiles && decision.RequiresApproval
+	needsCheckpoint := needsGate || decision.RequiresApproval && !toolcontract.IsClass(tool, toolcontract.ClassProcessControl)
+	if needsGate && e.Approvals.approvalGate == nil || needsCheckpoint && e.Approvals.checkpointMgr == nil {
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, BeforeEffect: true})
 	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
-		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-			return nil, rejectPolicy(&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable})
-		}
+	if changesFiles {
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
 		} else if !boundaryApprovalSatisfied {
@@ -356,9 +350,6 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	for decision.RequiresApproval {
-		if e.Approvals.checkpointMgr == nil {
-			return nil, rejectPolicy(&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable})
-		}
 		reviewedApproval := decision.Approval
 		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
 		if err != nil {
