@@ -36,6 +36,7 @@ type SymbolExecutor struct {
 	legBudget     SymbolLegBudget
 	beforeRetain  func()                   // nil in production; test hook between outline extraction and retention
 	onRevalidated func(files int, b int64) // nil in production; test observer for bounded revalidation work
+	onSliceDone   func(projectID string)   // nil in production; test observer for one project's part of a leg ending
 }
 
 // NewSymbolExecutor returns the symbol leg over the project registry.
@@ -105,6 +106,9 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 			defer wg.Done()
 			defer func() { <-sem }()
 			results[i] = e.searchProjectSlice(legCtx, leg.Symbol, filter, p, allocation, deferCompletedReset)
+			if e.onSliceDone != nil {
+				e.onSliceDone(p.id)
+			}
 		}()
 	}
 	wg.Wait()

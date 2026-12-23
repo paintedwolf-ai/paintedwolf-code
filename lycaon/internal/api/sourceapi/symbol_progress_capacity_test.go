@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -24,6 +25,7 @@ func TestSymbolFederationDoesNotCycleBeyondRetainedProjectCapacity(t *testing.T)
 	projects := []*project.Project{first}
 	for range symbolProgressLimit {
 		root := t.TempDir()
+		repochangetest.ControlStream(t, root)
 		for i := range 49 {
 			testutil.FailErr(t, "write project declaration", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 		}
@@ -102,6 +104,7 @@ func TestSymbolActiveCacheCapacityDoesNotAdvertiseLostProgress(t *testing.T) {
 func TestSymbolFederationConvergesWhenProjectsAreOutOfPhase(t *testing.T) {
 	e, _, leg := symbolProgressFixture(t, 49)
 	secondRoot := t.TempDir()
+	repochangetest.ControlStream(t, secondRoot)
 	for i := range 49 {
 		testutil.FailErr(t, "write second project declaration", os.WriteFile(filepath.Join(secondRoot, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 	}
@@ -167,6 +170,7 @@ func TestSymbolFederationConvergesWhenProjectsAreOutOfPhase(t *testing.T) {
 func attachSymbolTestProject(t *testing.T, registry project.Registry, fileCount int) *project.Project {
 	t.Helper()
 	root := t.TempDir()
+	repochangetest.ControlStream(t, root)
 	for i := range fileCount {
 		testutil.FailErr(t, "write project declaration",
 			os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
@@ -178,6 +182,25 @@ func attachSymbolTestProject(t *testing.T, registry project.Registry, fileCount 
 	return p
 }
 
+// watchDiscoveryStart reports whether the project's next search calls the
+// entry's current discovery. A reset entry searches with a new one, so missed
+// closes when that search ends first.
+func watchDiscoveryStart(e *SymbolExecutor, entry *symbolProgressEntry, projectID string) (started chan struct{}, missed chan error) {
+	started, missed = make(chan struct{}), make(chan error)
+	var first sync.Once
+	discover := entry.discovery
+	entry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		first.Do(func() { close(started) })
+		return discover(ctx, query)
+	}
+	e.onSliceDone = func(id string) {
+		if id == projectID {
+			first.Do(func() { close(missed) })
+		}
+	}
+	return started, missed
+}
+
 func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 	e, first, leg := symbolProgressFixture(t, 1)
 	second := attachSymbolTestProject(t, e.registry, 1)
@@ -185,12 +208,7 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 
 	firstEntry, releaseFirst, err := e.progress.acquire(t.Context(), first, leg, []string{first.Roots[0].ID}, true)
 	testutil.FailErr(t, "acquire first progress", err)
-	firstDiscovered := make(chan struct{})
-	realFirst := firstEntry.discovery
-	firstEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
-		close(firstDiscovered)
-		return realFirst(ctx, query)
-	}
+	firstDiscovered, firstMissed := watchDiscoveryStart(e, firstEntry, first.ID)
 	releaseFirst()
 
 	secondEntry, releaseSecondEntry, err := e.progress.acquire(t.Context(), second, leg, []string{second.Roots[0].ID}, true)
@@ -235,6 +253,7 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 	go func() {
 		defer close(joined)
 		report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+		e.onSliceDone(first.ID) // the leg may end before it reaches a project
 		done <- runOutcome{report: report, err: runErr}
 		settled <- runErr
 		close(settled)
@@ -253,7 +272,7 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 	}()
 
 	testutil.FailErr(t, "first project enters discovery",
-		testutil.WaitForStart(t, "first project enters discovery", firstDiscovered, settled))
+		testutil.WaitForStart(t, "first project enters discovery", firstDiscovered, firstMissed))
 	testutil.FailErr(t, "second project enters discovery",
 		testutil.WaitForStart(t, "second project enters discovery", secondInDiscovery, settled))
 	// Claim firstEntry's gate after first finishes and hold it across leg
@@ -299,15 +318,7 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 
 			firstEntry, releaseFirst, err := e.progress.acquire(t.Context(), first, leg1, []string{first.Roots[0].ID}, true)
 			testutil.FailErr(t, "acquire first progress", err)
-			firstDiscovered := make(chan struct{})
-			var firstCalls atomic.Int32
-			realFirst := firstEntry.discovery
-			firstEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
-				if firstCalls.Add(1) == 1 {
-					close(firstDiscovered)
-				}
-				return realFirst(ctx, query)
-			}
+			firstDiscovered, firstMissed := watchDiscoveryStart(e, firstEntry, first.ID)
 			releaseFirst()
 
 			secondEntry, releaseSecondEntry, err := e.progress.acquire(t.Context(), second, leg1, []string{second.Roots[0].ID}, true)
@@ -337,6 +348,7 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 			go func() {
 				defer close(leg1Joined)
 				report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg1})
+				e.onSliceDone(first.ID) // the leg may end before it reaches a project
 				leg1Done <- runOutcome{report: report, err: runErr}
 				leg1Settled <- runErr
 				close(leg1Settled)
@@ -354,7 +366,7 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 			}
 
 			testutil.FailErr(t, "leg1 first project enters discovery",
-				testutil.WaitForStart(t, "leg1 first project enters discovery", firstDiscovered, leg1Settled))
+				testutil.WaitForStart(t, "leg1 first project enters discovery", firstDiscovered, firstMissed))
 			testutil.FailErr(t, "leg1 second project enters discovery",
 				testutil.WaitForStart(t, "leg1 second project enters discovery", secondInDiscovery, leg1Settled))
 
