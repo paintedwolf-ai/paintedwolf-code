@@ -155,7 +155,7 @@ var (
 func Process() *Catalog {
 	processOnce.Do(func() {
 		process = New()
-		process.Trees.watch = repochange.EnsureRoot
+		process.Trees.watch = repochange.EnsureAttachedRoot
 		repochange.RegisterObserver(process.observeRepoChange)
 	})
 	return process
