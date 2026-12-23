@@ -2,8 +2,6 @@ package repochange
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -11,8 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// An initializing binding holds concurrent binders, credential registration
-// and coverage resyncs until its opening reservation completes, and pins the
+// An initializing binding holds concurrent binders and
+// coverage resyncs until its opening reservation completes, and pins the
 // exact reserved epoch rather than a later CurrentEpoch sample.
 func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing.T) {
 	root := t.TempDir()
@@ -40,19 +38,11 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	if cov := reg.Coverage(root); cov.Complete || cov.Opened.Value != 0 {
 		t.Fatalf("coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
-	if cov := reg.CredentialCoverage(root); cov.Complete {
-		t.Fatalf("credential coverage before reservation = %+v, want incomplete", cov)
-	}
 
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
 		reg.Ensure(t.Context(), root)
-	}()
-
-	credDone := make(chan func(), 1)
-	go func() {
-		credDone <- reg.RegisterCredentialRoot(t.Context(), root)
 	}()
 
 	resyncDone := make(chan struct{})
@@ -72,8 +62,6 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 		t.Fatal("concurrent Ensure returned before opening reservation completed")
 	case <-resyncDone:
 		t.Fatal("concurrent NotifyCoverageResync returned before opening reservation completed")
-	case <-credDone:
-		t.Fatal("concurrent RegisterCredentialRoot returned before opening reservation completed")
 	default:
 	}
 
@@ -81,8 +69,6 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	testutil.AwaitClosed(t, "first Ensure completed", firstDone)
 	testutil.AwaitClosed(t, "second Ensure completed", secondDone)
 	testutil.AwaitClosed(t, "NotifyCoverageResync completed", resyncDone)
-	unreg := testutil.Receive(t, "concurrent RegisterCredentialRoot", credDone)
-	t.Cleanup(unreg)
 
 	// The opening stays pinned across later publications.
 	Notify(t.Context(), Event{ProjectDir: root, Kind: WorktreeChanged, Paths: []string{"later.txt"}})
@@ -258,9 +244,9 @@ func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 	})
 }
 
-// Startup waits cannot deadlock the observer that closes the initial
-// publication, and SettleStatus succeeds while initial publication is pending.
-func TestStartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
+// An observer may ask for coverage while it holds the first publication, and a
+// settle that starts meanwhile finishes.
+func TestFirstPublicationObserverMayReadCoverage(t *testing.T) {
 	root := t.TempDir()
 	reg := newWatcherRegistry()
 	reg.debounce = newDebouncer(time.Hour)
@@ -273,97 +259,22 @@ func TestStartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 		if ev.ProjectDir == wantDir && ev.ProducerCause == CauseOpeningBind {
 			once.Do(func() {
-				// Observer queries coverage while holding initial publication open.
 				_ = reg.Coverage(root)
-				_ = reg.CredentialCoverage(root)
 				close(observerEntered)
 				<-releaseObserver
 			})
 		}
 	}))
-
-	unreg := reg.RegisterCredentialRoot(t.Context(), root)
-	t.Cleanup(unreg)
-
-	cov := reg.CredentialCoverage(root)
-	if !cov.Starting || cov.Ready == nil {
-		t.Fatalf("expected Starting with non-nil Ready while initial publication is debounced, got %+v", cov)
+	reg.Ensure(t.Context(), root)
+	if cov := reg.Coverage(root); !cov.Watching || cov.Complete {
+		t.Fatalf("coverage before the first publication = %+v, want an incomplete watch", cov)
 	}
-
-	// SettleStatus must not deadlock on w.syncCh while initial publication is pending.
 	settled := make(chan SettleStatus, 1)
-	go func() {
-		settled <- reg.SettleStatus(t.Context(), root, 5*time.Second)
-	}()
-
-	testutil.AwaitClosed(t, "initial opening observer entered", observerEntered)
+	go func() { settled <- reg.SettleStatus(t.Context(), root, 5*time.Second) }()
+	testutil.AwaitClosed(t, "first publication observer entered", observerEntered)
 	close(releaseObserver)
-
-	status := testutil.Receive(t, "SettleStatus during startup", settled)
-	if status != SettleQuiet && status != SettleUnproven {
+	if status := testutil.Receive(t, "settle during startup", settled); status != SettleQuiet && status != SettleUnproven {
 		t.Fatalf("SettleStatus = %v, want SettleQuiet or SettleUnproven", status)
 	}
-	testutil.AwaitClosed(t, "watcher startup Ready closed", cov.Ready)
-	if after := reg.CredentialCoverage(root); !after.Complete {
-		t.Fatalf("credential coverage after startup = %+v, want Complete", after)
-	}
-}
-
-// A consumer unable to register fails closed (never Complete or
-// StableIncomplete), and replacement/removal/shutdown release subscriptions.
-func TestUnregisteredRootFailsClosedAndLifecycleReleasesSubscriptions(t *testing.T) {
-	root := t.TempDir()
-	reg := newWatcherRegistry()
-	t.Cleanup(reg.CloseAll)
-
-	unreg := reg.RegisterCredentialRoot(t.Context(), root)
-	testutil.WaitFor(t, "initial credential coverage complete", func() bool {
-		return reg.CredentialCoverage(root).Complete
-	})
-	firstCov := reg.CredentialCoverage(root)
-
-	// Simulate root watch missing from watched map (unable to register root).
-	reg.mu.Lock()
-	w := reg.byDir[canonicalDir(root)]
-	reg.mu.Unlock()
-	w.mu.Lock()
-	savedCost := w.watched[w.root]
-	delete(w.watched, w.root)
-	w.mu.Unlock()
-
-	missingCov := reg.CredentialCoverage(root)
-	if missingCov.Complete || missingCov.StableIncomplete {
-		t.Fatalf("coverage with unregistered root = %+v, want neither complete nor stable incomplete", missingCov)
-	}
-
-	w.mu.Lock()
-	w.watched[w.root] = savedCost
-	w.mu.Unlock()
-
-	// Replace watch at same path -> new incarnation.
-	reg.CloseRoot(root)
-	reg.Ensure(t.Context(), root)
-	testutil.WaitFor(t, "replaced watcher complete", func() bool {
-		return reg.CredentialCoverage(root).Complete
-	})
-	replacedCov := reg.CredentialCoverage(root)
-	if replacedCov.Incarnation == firstCov.Incarnation {
-		t.Fatalf("replaced watcher kept incarnation %d, want new incarnation", replacedCov.Incarnation)
-	}
-
-	// Unregister releases credential subscription cleanly.
-	unreg()
-	if after := reg.CredentialCoverage(root); after.Registered || after.Complete {
-		t.Fatalf("after unregister coverage = %+v, want Registered=false Complete=false", after)
-	}
-
-	// Closed registry refuses new registrations and reports unavailable coverage.
-	reg.CloseAll()
-	subDir := filepath.Join(root, "sub")
-	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o755))
-	noop := reg.RegisterCredentialRoot(t.Context(), subDir)
-	noop()
-	if closedCov := reg.CredentialCoverage(subDir); closedCov.Watching || closedCov.Complete || closedCov.StableIncomplete {
-		t.Fatalf("closed registry coverage = %+v, want Watching=false Complete=false StableIncomplete=false", closedCov)
-	}
+	testutil.WaitFor(t, "coverage complete after startup", func() bool { return reg.Coverage(root).Complete })
 }

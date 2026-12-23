@@ -3,7 +3,6 @@ package repochangetest
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -56,11 +55,6 @@ func (s *controlledStream) Add(path string) error {
 	}
 	s.watched[filepath.Clean(path)] = struct{}{}
 	return nil
-}
-
-// Controlled streams have no kernel binding to replace.
-func (s *controlledStream) AddAnchored(path string, _ *os.File) (bool, error) {
-	return false, s.Add(path)
 }
 
 func (s *controlledStream) Remove(path string) error {

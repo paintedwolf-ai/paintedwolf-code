@@ -5,12 +5,10 @@ package repochange
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 
@@ -70,28 +68,13 @@ func newBackendStream() (backendStream, error) {
 }
 
 func (s *inotifyStream) Add(path string) (uint64, error) {
-	return s.addWatch(path, filepath.Clean(path), nil)
-}
-
-// AddAt installs an inotify watch directly on the open directory descriptor via
-// /proc/self/fd/<fd> while recording logicalPath for root-relative event names.
-func (s *inotifyStream) AddAt(logicalPath string, dir *os.File) (uint64, error) {
-	if dir == nil {
-		return 0, unix.EBADF
-	}
-	fdPath := fmt.Sprintf("/proc/self/fd/%d", dir.Fd())
-	return s.addWatch(logicalPath, fdPath, dir)
-}
-
-func (s *inotifyStream) addWatch(logicalPath, watchTarget string, keepAlive *os.File) (uint64, error) {
-	path := filepath.Clean(logicalPath)
+	path = filepath.Clean(path)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return 0, fsnotify.ErrClosed
 	}
-	wd, err := unix.InotifyAddWatch(s.fd, watchTarget, inotifyWatchMask)
-	runtime.KeepAlive(keepAlive)
+	wd, err := unix.InotifyAddWatch(s.fd, path, inotifyWatchMask)
 	if err != nil {
 		return 0, err
 	}
