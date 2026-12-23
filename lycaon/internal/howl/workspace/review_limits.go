@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,7 +19,10 @@ const (
 
 func reviewUsage(ctx context.Context, tx *sql.Tx, exclude string) (count, size, hunks int, err error) {
 	err = tx.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(length(payload)),0),coalesce(sum(hunks),0) FROM reviews WHERE plan<>?", exclude).Scan(&count, &size, &hunks)
-	if err != nil || count < 0 || size < 0 || hunks < 0 || count > maxReviews || size > maxReviewBytes || hunks > maxReviewRows {
+	if err != nil {
+		return 0, 0, 0, cmp.Or(ctx.Err(), ErrUnavailable)
+	}
+	if count < 0 || size < 0 || hunks < 0 || count > maxReviews || size > maxReviewBytes || hunks > maxReviewRows {
 		err = shell.ErrQuota
 	}
 	return
