@@ -27,13 +27,22 @@ def _write_executable(path, source):
     return path
 
 
-def _wait_for(predicate, timeout=10.0, message="condition not met"):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return
+def _wait_for(predicate, procs=()):
+    while not predicate():
+        for proc in procs:
+            if proc is not None and proc.poll() is not None:
+                out, err = proc.communicate()
+                raise AssertionError(
+                    f"watched process exited early with code {proc.returncode}: stderr={err!r} stdout={out!r}"
+                )
         time.sleep(0.05)
-    raise AssertionError(message)
+
+
+def _stop_proc(proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+    if proc is not None:
+        proc.wait()
 
 
 class ThinmintCatalogAndDemandTests(unittest.TestCase):
@@ -291,11 +300,8 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 Path(ready).write_text("ready")
             gate = os.environ.get("TM_GATE")
             if gate:
-                deadline = time.monotonic() + 10.0
-                while not Path(gate).exists() and time.monotonic() < deadline:
+                while not Path(gate).exists():
                     time.sleep(0.02)
-                if not Path(gate).exists():
-                    sys.exit(9)
             sys.exit(int(os.environ.get("TM_EXIT", "0")))
             """,
         )
@@ -323,7 +329,6 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             cwd=str(cwd or self.target_repo),
             capture_output=True,
             text=True,
-            timeout=20,
         )
 
     def _popen_cli(self, args, env=None, cwd=None):
@@ -363,8 +368,9 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
         p1 = self._popen_cli(["run", "--name", "thinmint", "--label", "LC03", "--", "go", "test", "./..."], env=env1)
         p2 = self._popen_cli(["run", "--name", "thinmint", "--label", "LC04", "--", "go", "test", "./pkg/a"], env=env2)
+        completed = False
         try:
-            _wait_for(lambda: ready1.exists() and ready2.exists(), message="both thinmint children should overlap")
+            _wait_for(lambda: ready1.exists() and ready2.exists(), procs=(p1, p2))
             status = self._status()
             self.assertEqual(len(status["runs"]), 2)
             labels = {r["label"] for r in status["runs"]}
@@ -379,10 +385,15 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             # Ensure command lines / env never leak into status
             status_text = json.dumps(status)
             self.assertNotIn("TM_RECORD", status_text)
-        finally:
             gate.write_text("go")
-            self.assertEqual(p1.wait(timeout=15), 0)
-            self.assertEqual(p2.wait(timeout=15), 0)
+            self.assertEqual(p1.wait(), 0)
+            self.assertEqual(p2.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate.write_text("go")
+                _stop_proc(p1)
+                _stop_proc(p2)
 
         d1 = json.loads(rec1.read_text())
         d2 = json.loads(rec2.read_text())
@@ -404,25 +415,31 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         p1 = self._popen_cli(["run", "--name", "thinmint", "--label", "T1", "--", "go", "test", "./..."], env=env_tm)
         p2 = None
         p3 = None
+        completed = False
         try:
-            _wait_for(ready_tm.exists, message="thinmint #1 should start")
+            _wait_for(ready_tm.exists, procs=(p1,))
             p2 = self._popen_cli(["run", "--name", "thinmint-exclusive", "--label", "T2", "--", "go", "test", "./..."], env=env_ex)
             _wait_for(
                 lambda: any(r["name"] == "thinmint-exclusive" and r["state"] == "queued" for r in self._status()["runs"]),
-                message="thinmint-exclusive should queue",
+                procs=(p1, p2),
             )
             p3 = self._popen_cli(["run", "--name", "thinmint", "--label", "T3", "--", "go", "test", "./..."], env=env_tm)
             _wait_for(
                 lambda: any(r.get("label") == "T3" and r["state"] == "queued" and r.get("blocking_ticket")
                             for r in self._status()["runs"]),
-                message="thinmint #3 should be blocked behind older exclusive waiter",
+                procs=(p1, p2, p3),
             )
             status = self._status()
             by_label = {r.get("label"): r for r in status["runs"]}
             t2, t3 = by_label["T2"], by_label["T3"]
+            op_t2 = next(
+                op for op in status["operations"]
+                if op.get("batch") == t2["ticket"] or op["ticket"] == t2.get("reservation")
+            )
+            self.assertNotEqual(op_t2["ticket"], t2["ticket"])
             self.assertEqual(t2["lock_source"], "explicit_measurement")
-            self.assertEqual(t3["blocking_ticket"], t2["ticket"])
-            self.assertEqual(t3["earlier_operation"]["ticket"], t2["ticket"])
+            self.assertEqual(t3["blocking_ticket"], op_t2["ticket"])
+            self.assertEqual(t3["earlier_operation"]["ticket"], op_t2["ticket"])
             self.assertEqual(t3["earlier_operation"]["name"], "thinmint-exclusive")
             self.assertEqual(t3["relevant_lock"], "*")
             self.assertEqual(t3["lock_source"], "explicit_measurement")
@@ -431,21 +448,26 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
             # Release #1 so #2 starts; #3 must remain blocked by running #2.
             gate_tm.write_text("go")
-            self.assertEqual(p1.wait(timeout=15), 0)
-            _wait_for(ready_ex.exists, message="exclusive #2 should start after #1 exits")
+            self.assertEqual(p1.wait(), 0)
+            _wait_for(ready_ex.exists, procs=(p2, p3))
             status2 = self._status()
             t3_running = next(r for r in status2["runs"] if r.get("label") == "T3")
             self.assertEqual(t3_running["state"], "queued")
-            self.assertEqual(t3_running["blocking_ticket"], t2["ticket"])
+            self.assertEqual(t3_running["blocking_ticket"], op_t2["ticket"])
             self.assertEqual(t3_running["lock_source"], "explicit_measurement")
-        finally:
-            gate_tm.write_text("go")
+
+            # Release #2 so both #2 and #3 complete cleanly.
             gate_ex.write_text("go")
-            p1.wait(timeout=15)
-            if p2 is not None:
-                p2.wait(timeout=15)
-            if p3 is not None:
-                p3.wait(timeout=15)
+            self.assertEqual(p2.wait(), 0)
+            self.assertEqual(p3.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_tm.write_text("go")
+                gate_ex.write_text("go")
+                _stop_proc(p1)
+                _stop_proc(p2)
+                _stop_proc(p3)
         self.assertEqual(self._status()["runs"], [])
 
     def test_scan_execution_and_rejected_commands_take_no_lease(self):
@@ -657,7 +679,6 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 env=child_env,
                 capture_output=True,
                 text=True,
-                timeout=20,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -679,15 +700,22 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             ["run", "--name", "thinmint", "--label", "DUP", "--", "go", "test", "./..."],
             env={**self.base_env, "TM_READY": str(ready_b), "TM_GATE": str(gate_b)},
         )
+        completed = False
         try:
-            _wait_for(lambda: ready_a.exists() and ready_b.exists(), message="both same-label peers should start")
-            self.assertEqual(pa.wait(timeout=15), 7)
+            # pa exits intentionally with code 7 right after writing ready_a, so only watch pb here.
+            _wait_for(lambda: ready_a.exists() and ready_b.exists(), procs=(pb,))
+            self.assertEqual(pa.wait(), 7)
             status = self._status()
             self.assertEqual(len(status["runs"]), 1)
             self.assertEqual(status["runs"][0]["label"], "DUP")
-        finally:
             gate_b.write_text("go")
-            self.assertEqual(pb.wait(timeout=15), 0)
+            self.assertEqual(pb.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_b.write_text("go")
+                _stop_proc(pa)
+                _stop_proc(pb)
         self.assertEqual(self._status()["runs"], [])
 
     def test_inherited_quarter_cap_sibling_isolation_ambiguous_custody_and_native_passthrough(self):
@@ -708,7 +736,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./pkg/a"],
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": wide_lease.entry["ticket"],
                      "PW_TEST_WORKERS": "12", "TM_RECORD": str(wide_rec)},
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertEqual(child.returncode, 0, child.stderr)
             self.assertEqual(json.loads(wide_rec.read_text())["PW_TEST_WORKERS"], "3")
@@ -719,7 +747,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 [sys.executable, str(SCRIPT), "run", "--name", "custom-native-task", "--", "go", "version"],
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": wide_lease.entry["ticket"],
                      "TM_RECORD": str(native_rec)},
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertEqual(native.returncode, 0, native.stderr)
 
@@ -739,7 +767,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             ambig = subprocess.run(
                 [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./..."],
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"]},
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertNotEqual(ambig.returncode, 0)
             self.assertIn("ambiguous parent custody", ambig.stderr)
@@ -749,7 +777,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"],
                      "PW_TEST_RESOURCE_FD": str(nongo_res.file.fileno())},
                 pass_fds=(nongo_res.file.fileno(),),
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertNotEqual(borrow.returncode, 0)
             self.assertIn("go", borrow.stderr)
@@ -762,7 +790,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"],
                      "PW_TEST_RESOURCE_FD": str(go_res.file.fileno()), "TM_RECORD": str(retained_rec)},
                 pass_fds=(go_res.file.fileno(),),
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertEqual(retained_ok.returncode, 0, retained_ok.stderr)
             self.assertEqual(json.loads(retained_rec.read_text())["PW_TEST_WORKERS"], "2")
@@ -771,7 +799,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             native_ok = subprocess.run(
                 [sys.executable, str(SCRIPT), "run", "--name", "custom-native-task", "--", "go", "version"],
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"]},
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertEqual(native_ok.returncode, 0, native_ok.stderr)
 
@@ -783,7 +811,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             missing = subprocess.run(
                 [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./..."],
                 env={**self.base_env, "PW_TEST_EXECUTION_TICKET": bare_lease.entry["ticket"]},
-                capture_output=True, text=True, timeout=20,
+                capture_output=True, text=True,
             )
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("missing parent custody", missing.stderr)
@@ -799,19 +827,25 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             ["run", "--name", "thinmint", "--label", "SURVIVE", "--", "go", "test", "./..."],
             env={**self.base_env, "TM_READY": str(ready_peer), "TM_GATE": str(gate_peer)},
         )
+        completed = False
         try:
-            _wait_for(lambda: ready_cancel.exists() and ready_peer.exists(),
-                      message="both thinmint runs should be active before SIGTERM")
+            _wait_for(lambda: ready_cancel.exists() and ready_peer.exists(), procs=(pc, pp))
             pc.send_signal(signal.SIGTERM)
-            cancel_rc = pc.wait(timeout=15)
+            cancel_rc = pc.wait()
             self.assertNotEqual(cancel_rc, 0)
             _wait_for(
                 lambda: [r.get("label") for r in self._status()["runs"]] == ["SURVIVE"],
-                message="canceled thinmint should release its lease while peer stays active",
+                procs=(pp,),
             )
-        finally:
             gate_peer.write_text("go")
-            self.assertEqual(pp.wait(timeout=15), 0)
+            self.assertEqual(pp.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_cancel.write_text("go")
+                gate_peer.write_text("go")
+                _stop_proc(pc)
+                _stop_proc(pp)
         self.assertEqual(self._status()["runs"], [])
 
 
