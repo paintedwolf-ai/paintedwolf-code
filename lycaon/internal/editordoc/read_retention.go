@@ -18,11 +18,11 @@ const readDocumentCount = 64
 
 // trimReadDocuments evicts clean, unjoined documents past the read budget, least
 // recently opened first; joined documents keep their identities for disconnected replicas.
-func (e agentEditPlanner) trimReadDocuments(ctx context.Context, keep string) error {
+func (e editPlanner) trimReadDocuments(ctx context.Context, keep string) error {
 	return e.evictReadDocuments(ctx, keep, "")
 }
 
-func (e agentEditPlanner) releaseClosedOutsideDocuments(ctx context.Context, projectID string) error {
+func (e editPlanner) releaseClosedOutsideDocuments(ctx context.Context, projectID string) error {
 	return e.evictReadDocuments(ctx, "", projectID)
 }
 
@@ -31,7 +31,7 @@ type readDocumentVictim struct {
 	outside       bool
 }
 
-func (e agentEditPlanner) evictReadDocuments(ctx context.Context, keep, outsideProject string) error {
+func (e editPlanner) evictReadDocuments(ctx context.Context, keep, outsideProject string) error {
 	s := e.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
@@ -91,7 +91,7 @@ func (e agentEditPlanner) evictReadDocuments(ctx context.Context, keep, outsideP
 	return nil
 }
 
-func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocumentVictim) error {
+func (e editPlanner) evictReadDocument(ctx context.Context, victim readDocumentVictim) error {
 	s := e.s
 	err := s.store.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM source_text_contributions WHERE document_id=?`, victim.id); err != nil {

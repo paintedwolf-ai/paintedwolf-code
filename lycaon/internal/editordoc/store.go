@@ -186,12 +186,12 @@ func (s *Store) InsertMutationTx(ctx context.Context, tx *sql.Tx, m *Mutation) e
 }
 
 func (s *Store) insertMutation(ctx context.Context, x execer, m *Mutation) error {
-	_, err := x.ExecContext(ctx, `INSERT INTO editor_mutations (id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, response_json, created_at, updated_at, draft_revision, eol, origin, person_id, tool_call_id, tool_name, checkpoint, before_checkpoint, client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := x.ExecContext(ctx, `INSERT INTO editor_mutations (id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, response_json, created_at, updated_at, draft_revision, eol, origin, person_id, tool_call_id, tool_name, checkpoint, before_checkpoint, client_id, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.InputDigest, m.DocumentID, m.ProjectID, m.BranchID, m.FileID, m.RootID, m.Path,
 		m.ExpectedSHA256, m.AfterSHA256, m.Encoding, s.text(ctx, &m.ID, "mutation_content", &m.Content), s.bytes(ctx, &m.ID, nil, "mutation_before_bytes", &m.BeforeBytes),
 		s.bytes(ctx, &m.ID, nil, "mutation_after_bytes", &m.AfterBytes), m.Status, m.SessionID, m.Turn, m.Error, s.text(ctx, &m.ID, "mutation_response_json", &m.ResponseJSON),
 		m.CreatedAt.Format(time.RFC3339Nano), m.UpdatedAt.Format(time.RFC3339Nano), m.DraftRevision, m.EOL,
-		string(m.Origin), nullableString(m.PersonID), m.ToolCallID, m.ToolName, s.bytes(ctx, &m.ID, nil, "mutation_checkpoint", &m.Checkpoint), s.bytes(ctx, &m.ID, nil, "mutation_before_checkpoint", &m.BeforeCheckpoint), m.ClientID)
+		string(m.Origin), nullableString(m.PersonID), m.ToolCallID, m.ToolName, s.bytes(ctx, &m.ID, nil, "mutation_checkpoint", &m.Checkpoint), s.bytes(ctx, &m.ID, nil, "mutation_before_checkpoint", &m.BeforeCheckpoint), m.ClientID, m.BatchID)
 	return err
 }
 
@@ -199,14 +199,14 @@ func (s *Store) Mutation(ctx context.Context, id string) (*Mutation, error) {
 	return s.scanMutation(ctx, s.db.QueryRowContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE id=?`, id))
 }
 
-const mutationColumns = `id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, COALESCE(response_json, ''), created_at, updated_at, draft_revision, eol, origin, COALESCE(person_id, ''), tool_call_id, tool_name, checkpoint, before_checkpoint, replay_compacted, client_id`
+const mutationColumns = `id, input_digest, document_id, project_id, branch_id, file_id, root_id, path, expected_sha256, after_sha256, encoding, content, before_bytes, after_bytes, status, session_id, turn, error, COALESCE(response_json, ''), created_at, updated_at, draft_revision, eol, origin, COALESCE(person_id, ''), tool_call_id, tool_name, checkpoint, before_checkpoint, replay_compacted, client_id, batch_id`
 
 type rowScanner interface{ Scan(...any) error }
 
 func (s *Store) scanMutation(ctx context.Context, row rowScanner) (*Mutation, error) {
 	var m Mutation
 	var created, updated, origin string
-	err := row.Scan(&m.ID, &m.InputDigest, &m.DocumentID, &m.ProjectID, &m.BranchID, &m.FileID, &m.RootID, &m.Path, &m.ExpectedSHA256, &m.AfterSHA256, &m.Encoding, s.text(ctx, &m.ID, "mutation_content", &m.Content), s.bytes(ctx, &m.ID, nil, "mutation_before_bytes", &m.BeforeBytes), s.bytes(ctx, &m.ID, nil, "mutation_after_bytes", &m.AfterBytes), &m.Status, &m.SessionID, &m.Turn, &m.Error, s.text(ctx, &m.ID, "mutation_response_json", &m.ResponseJSON), &created, &updated, &m.DraftRevision, &m.EOL, &origin, &m.PersonID, &m.ToolCallID, &m.ToolName, s.bytes(ctx, &m.ID, nil, "mutation_checkpoint", &m.Checkpoint), s.bytes(ctx, &m.ID, nil, "mutation_before_checkpoint", &m.BeforeCheckpoint), &m.ReplayCompacted, &m.ClientID)
+	err := row.Scan(&m.ID, &m.InputDigest, &m.DocumentID, &m.ProjectID, &m.BranchID, &m.FileID, &m.RootID, &m.Path, &m.ExpectedSHA256, &m.AfterSHA256, &m.Encoding, s.text(ctx, &m.ID, "mutation_content", &m.Content), s.bytes(ctx, &m.ID, nil, "mutation_before_bytes", &m.BeforeBytes), s.bytes(ctx, &m.ID, nil, "mutation_after_bytes", &m.AfterBytes), &m.Status, &m.SessionID, &m.Turn, &m.Error, s.text(ctx, &m.ID, "mutation_response_json", &m.ResponseJSON), &created, &updated, &m.DraftRevision, &m.EOL, &origin, &m.PersonID, &m.ToolCallID, &m.ToolName, s.bytes(ctx, &m.ID, nil, "mutation_checkpoint", &m.Checkpoint), s.bytes(ctx, &m.ID, nil, "mutation_before_checkpoint", &m.BeforeCheckpoint), &m.ReplayCompacted, &m.ClientID, &m.BatchID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

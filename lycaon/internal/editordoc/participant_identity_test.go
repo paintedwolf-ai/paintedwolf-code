@@ -15,7 +15,7 @@ func TestAgentParticipantClocksRemainBoundedByChats(t *testing.T) {
 		edit := agentEdit(doc, fmt.Sprintf("revision %d\n", i))
 		edit.SessionID = fmt.Sprintf("chat-%d", i%2)
 		edit.ToolCallID = fmt.Sprintf("call-%d", i)
-		result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+		result, err := f.service.ApplyEdit(t.Context(), edit)
 		testutil.FailErr(t, "apply chat operation", err)
 		if !result.Saved || result.Document.Draft != edit.Content {
 			t.Fatal("reused participant lost text")
@@ -33,7 +33,7 @@ func TestAgentParticipantClocksRemainBoundedByChats(t *testing.T) {
 func TestPersonReplicaCannotClaimAnAgentIdentity(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	doc := f.open(t, "a.txt")
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(doc, "agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(doc, "agent\n"))
 	testutil.FailErr(t, "accept agent edit", err)
 	var agentID uint32
 	testutil.FailErr(t, "read agent participant", f.store.db.QueryRowContext(t.Context(), `SELECT replica_id FROM editor_replicas WHERE document_id=? AND role='agent'`, doc.ID).Scan(&agentID))

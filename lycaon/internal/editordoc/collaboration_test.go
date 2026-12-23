@@ -143,7 +143,7 @@ func TestAgentAnchorsFollowNonOverlappingPeerEdits(t *testing.T) {
 	testutil.FailErr(t, "pin agent read", err)
 	_, err = f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "prefix\none\ntwo\nthree\n", EOL: "lf", MixedEOL: false})
 	testutil.FailErr(t, "type before agent range", err)
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(pinned, "one\nTWO\nthree\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(pinned, "one\nTWO\nthree\n"))
 	testutil.FailErr(t, "apply anchored agent edit", err)
 	if result.Document.Draft != "prefix\none\nTWO\nthree\n" {
 		t.Fatalf("anchored result = %q", result.Document.Draft)
@@ -157,7 +157,7 @@ func TestAgentAnchorsRejectChangedSourceLine(t *testing.T) {
 	testutil.FailErr(t, "pin agent read", err)
 	_, err = f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "const fooBaz = 1;\n", EOL: "lf"})
 	testutil.FailErr(t, "rename identifier", err)
-	_, err = f.service.ApplyAgentEdit(t.Context(), agentEdit(pinned, "const fetchBar = 1;\n"))
+	_, err = f.service.ApplyEdit(t.Context(), agentEdit(pinned, "const fetchBar = 1;\n"))
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("stale source line accepted: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestAgentChangeCanBeSelectivelyUndoneAfterRestart(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "A B"})
 	d := f.open(t, "a.txt")
 	in := agentEdit(d, "A agentB")
-	result, err := f.service.ApplyAgentEdit(t.Context(), in)
+	result, err := f.service.ApplyEdit(t.Context(), in)
 	testutil.FailErr(t, "apply agent contribution", err)
 	peer, joined := replicaForTest(t, f.externalFixture, result.Document, "window")
 	pending := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 4, Insert: "mine"})
@@ -282,7 +282,7 @@ func TestAgentRetryAfterRestartDoesNotReapplyOrOverwritePeerText(t *testing.T) {
 				_, err = f.service.ObserveDisk(t.Context(), f.project, d.ID, "window")
 				testutil.FailErr(t, "observe outside text", err)
 			}
-			accepted, err := f.service.ApplyAgentEdit(t.Context(), in)
+			accepted, err := f.service.ApplyEdit(t.Context(), in)
 			testutil.FailErr(t, "accept agent edit", err)
 			peer, joined := replicaForTest(t, f.externalFixture, accepted.Document, "window")
 			update := peerEdit(t, peer, joined, "window", documentcore.Edit{Index: 0, Insert: "mine "})
@@ -291,13 +291,13 @@ func TestAgentRetryAfterRestartDoesNotReapplyOrOverwritePeerText(t *testing.T) {
 			testutil.FailErr(t, "close document service", f.service.Close(t.Context()))
 			f.service = New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project})
 			closeServiceAtCleanup(t, f.service)
-			replay, err := f.service.ApplyAgentEdit(t.Context(), in)
+			replay, err := f.service.ApplyEdit(t.Context(), in)
 			testutil.FailErr(t, "retry accepted edit after restart", err)
 			if replay.Document.Revision != current.Document.Revision || replay.Document.Draft != current.Document.Draft || replay.Saved != accepted.Saved || replay.HeldVersionID != accepted.HeldVersionID {
 				t.Fatalf("retry changed accepted result: %+v / %+v", accepted, replay)
 			}
 			in.Content = "different"
-			_, err = f.service.ApplyAgentEdit(t.Context(), in)
+			_, err = f.service.ApplyEdit(t.Context(), in)
 			if !errors.Is(err, ErrOperationConflict) {
 				t.Fatalf("different retry = %v", err)
 			}

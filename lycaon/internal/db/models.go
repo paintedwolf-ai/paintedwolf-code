@@ -530,6 +530,7 @@ type EditorMutations struct {
 	PersonID         sql.NullString `json:"person_id"`
 	ToolCallID       string         `json:"tool_call_id"`
 	ToolName         string         `json:"tool_name"`
+	BatchID          string         `json:"batch_id"`
 }
 
 type EditorReplicaHeads struct {

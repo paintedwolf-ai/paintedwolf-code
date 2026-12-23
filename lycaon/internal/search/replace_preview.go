@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 type replaceFileOutcome struct {
@@ -118,12 +119,13 @@ type replacePreviewPage struct {
 
 func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req ReplacePreviewRequest, paths pathGlobFilter, excludes dependencyDirs, matcher replaceMatcher, prefilter codePrefilter, fileRoom, hunkRoom int) (replacePreviewPage, error) {
 	defer func() { _ = gen.reader.Close() }()
-	result := replacePreviewPage{}
-	err := visitCodePages(ctx, gen, paths, excludes, func(_ []sourcecatalog.Entry, page []codeFile) bool {
-		jobs := page[:0]
-		for _, file := range page {
-			if replacementPathAllowed(req.Query, file.rel) {
-				jobs = append(jobs, file)
+	unsaved := req.Drafts.unsavedText(ctx, gen, paths, excludes, replaceReadMaxBytes, 0)
+	result := replacePreviewPage{skipped: len(unsaved.omitted)}
+	add := func(candidates []codeScanJob) bool {
+		jobs := candidates[:0]
+		for _, job := range candidates {
+			if replacementPathAllowed(req.Query, job.file.rel) {
+				jobs = append(jobs, job)
 			}
 		}
 		part := previewReplaceFiles(ctx, jobs, matcher, prefilter, req.Replacement, fileRoom, hunkRoom)
@@ -135,13 +137,25 @@ func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req Repla
 		}
 		result.truncated = part.truncated || fileRoom <= 0 || hunkRoom <= 0
 		return !result.truncated
+	}
+	err := visitCodePages(ctx, gen, paths, excludes, func(_ []sourcecatalog.Entry, page []codeFile) bool {
+		jobs := make([]codeScanJob, 0, len(page))
+		for _, file := range page {
+			if text, omitted := unsaved.at(file.rel); !omitted {
+				jobs = append(jobs, codeScanJob{file: file, draft: text})
+			}
+		}
+		return add(jobs)
 	})
+	if extra := unsaved.unlisted(gen); err == nil && !result.truncated && len(extra) > 0 {
+		add(extra)
+	}
 	return result, err
 }
 
 func previewReplaceFiles(
 	ctx context.Context,
-	files []codeFile,
+	files []codeScanJob,
 	matcher replaceMatcher,
 	prefilter codePrefilter,
 	replacement string,
@@ -233,19 +247,25 @@ func previewReplaceFiles(
 }
 
 func previewOneReplaceFile(ctx context.Context,
-	file codeFile,
+	job codeScanJob,
 	seq int,
 	matcher replaceMatcher,
 	prefilter codePrefilter,
 	replacement string,
 ) replaceFileOutcome {
 	out := replaceFileOutcome{seq: seq}
-	doc, status := openCodeDocument(file.abs, replaceReadMaxBytes)
-	if status != codeOpenOK {
-		out.skipped = status != codeOpenBinary
-		return out
+	file := job.file
+	text, sha256 := "", ""
+	if job.draft != nil {
+		text, sha256 = *job.draft, textfile.SHA256([]byte(*job.draft))
+	} else {
+		doc, status := openCodeDocument(file.abs, replaceReadMaxBytes)
+		if status != codeOpenOK {
+			out.skipped = status != codeOpenBinary
+			return out
+		}
+		text, sha256 = doc.Text(), doc.RawSHA256()
 	}
-	text := doc.Text()
 	if prefilter.active() && !prefilter.matches([]byte(text)) {
 		return out
 	}
@@ -257,7 +277,7 @@ func previewOneReplaceFile(ctx context.Context,
 	out.preview = &ReplaceFilePreview{
 		RootID: file.rootID,
 		Path:   file.rel,
-		SHA256: doc.RawSHA256(),
+		SHA256: sha256,
 		Hunks:  hunks,
 	}
 	return out

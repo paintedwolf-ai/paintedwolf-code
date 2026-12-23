@@ -14,7 +14,7 @@ import (
 func TestChatComparisonKeepsOtherChatsAndHumanEditsDistinct(t *testing.T) {
 	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "base\n"})
 	document := f.open(t, "a.txt")
-	first, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "first\nbase\n"))
+	first, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "first\nbase\n"))
 	testutil.FailErr(t, "publish first chat", err)
 	typed, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{
 		DocumentCommand: DocumentCommand{ClientID: "window", SessionID: "human-chat", Turn: 3,
@@ -23,7 +23,7 @@ func TestChatComparisonKeepsOtherChatsAndHumanEditsDistinct(t *testing.T) {
 	testutil.FailErr(t, "type inside first chat's change", err)
 	input := agentEdit(typed, "first typed\nbase\nsecond 🐺\n")
 	input.SessionID, input.ToolCallID = "chat-2", "call-2"
-	second, err := f.service.ApplyAgentEdit(t.Context(), input)
+	second, err := f.service.ApplyEdit(t.Context(), input)
 	testutil.FailErr(t, "publish second chat with human typing", err)
 	for _, sessionID := range []string{"chat-1", "chat-2"} {
 		comparison, err := ledger.Comparisons.CompareScope(t.Context(), f.project.ID, sourcebranch.Trunk,
@@ -62,7 +62,7 @@ func TestChatComparisonKeepsOtherChatsAndHumanEditsDistinct(t *testing.T) {
 func TestSavedLineKeepsAllContributingChats(t *testing.T) {
 	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "heading 🐺\r\nbase\r\n"})
 	document := f.open(t, "a.txt")
-	first, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "heading 🐺\nbase first\n"))
+	first, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "heading 🐺\nbase first\n"))
 	testutil.FailErr(t, "publish first author", err)
 	typed, err := f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{
 		DocumentCommand: DocumentCommand{ClientID: "window", SessionID: "human-chat", Turn: 3,
@@ -71,7 +71,7 @@ func TestSavedLineKeepsAllContributingChats(t *testing.T) {
 	testutil.FailErr(t, "type on shared line", err)
 	input := agentEdit(typed, "heading 🐺\nbase first typed second\n")
 	input.SessionID, input.ToolCallID = "chat-2", "call-2"
-	_, err = f.service.ApplyAgentEdit(t.Context(), input)
+	_, err = f.service.ApplyEdit(t.Context(), input)
 	testutil.FailErr(t, "publish mixed authors", err)
 	attribution, err := ledger.History.QueryAttribution(t.Context(), f.project.ID, sourcebranch.Trunk, f.rootID, "a.txt")
 	testutil.FailErr(t, "query saved authors", err)
@@ -102,7 +102,7 @@ func TestSavedLineKeepsAllContributingChats(t *testing.T) {
 func TestSavedLineListsEachAuthorOnce(t *testing.T) {
 	f, ledger := newLedgerAgentFixture(t, map[string]string{"a.txt": "intro\nTyped by the owner.\n"})
 	document := f.open(t, "a.txt")
-	_, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "intro\nEdited by the agent.\n"))
+	_, err := f.service.ApplyEdit(t.Context(), agentEdit(document, "intro\nEdited by the agent.\n"))
 	testutil.FailErr(t, "publish interleaved edit", err)
 	attribution, err := ledger.History.QueryAttribution(t.Context(), f.project.ID, sourcebranch.Trunk, f.rootID, "a.txt")
 	testutil.FailErr(t, "query saved authors", err)
@@ -128,7 +128,7 @@ func TestOpeningSharedDocumentInheritsRecordedAuthorship(t *testing.T) {
 		After: []byte("prior agent\n")})
 	testutil.FailErr(t, "record pre-document agent write", err)
 	document := f.open(t, "a.txt")
-	_, err = f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "prior agent\nnew agent\n"))
+	_, err = f.service.ApplyEdit(t.Context(), agentEdit(document, "prior agent\nnew agent\n"))
 	testutil.FailErr(t, "publish shared document", err)
 	attribution, err := ledger.History.QueryAttribution(t.Context(), f.project.ID, sourcebranch.Trunk, f.rootID, "a.txt")
 	testutil.FailErr(t, "read inherited authorship", err)
@@ -151,7 +151,7 @@ func TestComparisonAcrossSnapshotHistoryKeepsMixedPublicationAuthors(t *testing.
 		DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision},
 		Content:         "base typed\n", EOL: "lf"})
 	testutil.FailErr(t, "type human text", err)
-	_, err = f.service.ApplyAgentEdit(t.Context(), agentEdit(typed, "base typed agent\n"))
+	_, err = f.service.ApplyEdit(t.Context(), agentEdit(typed, "base typed agent\n"))
 	testutil.FailErr(t, "publish mixed authors", err)
 	comparison, err := ledger.Comparisons.CompareScope(t.Context(), f.project.ID, sourcebranch.Trunk,
 		sourceledger.Baseline{}, document.FileID, sourceledger.ScopeComparisonOptions{UnmarkUserEdits: true})

@@ -22,7 +22,7 @@ VALUES ('chat-1','opening',4), ('chat-1','later-opening',5)`)
 		t.Fatalf("expected a retained edit, got %+v", held)
 	}
 	other := agentEdit(f.open(t, "b.txt"), "ordinary saved edit\n")
-	saved, err := f.service.ApplyAgentEdit(ctx, other)
+	saved, err := f.service.ApplyEdit(ctx, other)
 	testutil.FailErr(t, "publish the other edit", err)
 	if !saved.Saved {
 		t.Fatal("ordinary edit did not publish")
@@ -55,7 +55,7 @@ VALUES ('chat-1','opening',4), ('chat-1','later-opening',5)`)
 
 	next := agentEdit(held.Document, "another held edit\n")
 	next.Turn = 5
-	replacement, err := f.service.ApplyAgentEdit(ctx, next)
+	replacement, err := f.service.ApplyEdit(ctx, next)
 	testutil.FailErr(t, "accept the replacement held edit", err)
 	if replacement.HeldVersionID == "" || replacement.HeldVersionID == held.HeldVersionID {
 		t.Fatalf("replacement did not update the live held version: %+v", replacement)

@@ -255,7 +255,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 			t.Fatalf("AgentReadBase unexpected: basis=%+v err=%v", basis, err)
 		}
 		proposed := "line1_header\nline2_EDITED\nline3_middle\nline4_footer\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: proposed, OperationID: uuid.NewString(),
 			SessionID: "chat-e01", Turn: 1, ToolCallID: "call-e01-full", ToolName: "edit",
@@ -347,7 +347,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 		}
 		// Tool 1 in response 2 writes the file; response advances its own frozen basis.
 		firstWrite := "line1_header\nline2_step1\nline3_middle\nline4_footer\n"
-		res1, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res1, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: firstWrite, OperationID: uuid.NewString(),
 			SessionID: "chat-e01", Turn: 2, ToolCallID: "call-w1", ToolName: "edit",
@@ -364,7 +364,7 @@ func TestWEATB05_E01_ReadBasisMatrix(t *testing.T) {
 			t.Fatalf("second edit in same response after own write failed: err=%v", err)
 		}
 		secondWrite := "line1_header\nline2_step2\nline3_middle\nline4_footer\n"
-		res2, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res2, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis2.ID, ExpectedRevision: basis2.Revision,
 			Content: secondWrite, OperationID: uuid.NewString(),
 			SessionID: "chat-e01", Turn: 2, ToolCallID: "call-w2", ToolName: "edit",
@@ -410,7 +410,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("AgentReadBase: basis=%+v err=%v", basis, err)
 		}
 		agentProposed := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT_EDIT\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: agentProposed, OperationID: uuid.NewString(),
 			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-rebase", ToolName: "edit",
@@ -463,7 +463,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("AgentReadBase: %v", err)
 		}
 		agentConflict := "L1_alpha\nL2_beta\nL3_AGENT_CONFLICT\nL4_delta\nL5_epsilon\n"
-		if _, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		if _, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: agentConflict, OperationID: uuid.NewString(),
 			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-overlap", ToolName: "edit",
@@ -521,7 +521,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("AgentReadBase: %v", err)
 		}
 		agentDraft := "L1_alpha\nL2_beta\nL3_gamma\nL4_AGENT\nL5_epsilon\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: agentDraft, OperationID: uuid.NewString(),
 			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-w2", ToolName: "edit",
@@ -550,7 +550,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("ReplaceSnapshot: %v", err)
 		}
 		agentProposed := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: agentProposed, OperationID: uuid.NewString(),
 			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-withdraw", ToolName: "edit",
@@ -606,7 +606,7 @@ func TestWEATB05_E02_RebaseOverlapRetryAndEviction(t *testing.T) {
 			t.Fatalf("AgentReadBase: %v", err)
 		}
 		agentText := "L1_alpha\nL2_beta\nL3_gamma\nL4_delta\nL5_AGENT_AFTER_EXT\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: basis.ID, ExpectedRevision: basis.Revision,
 			Content: agentText, OperationID: uuid.NewString(),
 			SessionID: "chat-e02", Turn: 1, ToolCallID: "call-e02-ext", ToolName: "edit",
@@ -682,7 +682,7 @@ func TestWEATB05_E03_OpenDocumentAndOutsideChanges(t *testing.T) {
 			t.Fatalf("expected document to be marked Diverged on unimportable bytes")
 		}
 		// Agent edit on diverged document is held in document, NOT written to disk.
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: observed.ID, ExpectedRevision: observed.Revision,
 			Content: "agent_held\n", OperationID: uuid.NewString(),
 			SessionID: "chat-e03", Turn: 1, ToolCallID: "call-e03-held", ToolName: "edit",
@@ -747,7 +747,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("OpenText crlf_bom: ok=%v err=%v", ok, err)
 		}
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: "first\nSECOND\nthird\n", OperationID: uuid.NewString(),
 			SessionID: "chat-e08", Turn: 1, ToolCallID: "call-e08-bom", ToolName: "edit",
@@ -772,7 +772,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("OpenText utf16: ok=%v err=%v", ok, err)
 		}
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: "alpha\nBETA\ngamma\n", OperationID: uuid.NewString(),
 			SessionID: "chat-e08", Turn: 1, ToolCallID: "call-e08-u16", ToolName: "edit",
@@ -834,7 +834,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 			t.Fatalf("OpenText long.txt: ok=%v err=%v", ok, err)
 		}
 		want := longLine + "\nshort_EDITED\n" + longLine + "\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: want, OperationID: uuid.NewString(),
 			SessionID: "chat-e08", Turn: 1, ToolCallID: "call-e08-long", ToolName: "edit",
@@ -874,7 +874,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 			t.Fatalf("OpenText config.env: ok=%v err=%v", ok, err)
 		}
 		want := "HEADER=v2\n" + secretLine + "FOOTER=end\n"
-		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: want, OperationID: uuid.NewString(),
 			SessionID: "chat-e08", Turn: 1, ToolCallID: "call-e08-canary", ToolName: "edit",
@@ -1059,12 +1059,12 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 			t.Fatalf("OpenText: ok=%v err=%v", ok, err)
 		}
 		opID := uuid.NewString()
-		edit := editordoc.AgentEdit{
+		edit := editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: "end\n", OperationID: opID,
 			SessionID: "chat-e10", Turn: 1, ToolCallID: "call-e10-idem", ToolName: "edit",
 		}
-		res1, err := h.service.ApplyAgentEdit(ctx, edit)
+		res1, err := h.service.ApplyEdit(ctx, edit)
 		if err != nil || !res1.Saved {
 			t.Fatalf("first ApplyAgentEdit: res=%+v err=%v", res1, err)
 		}
@@ -1074,7 +1074,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		_ = h.service.Close(context.Background())
 		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project})
 		h.service = restarted
-		res2, err := restarted.ApplyAgentEdit(ctx, edit)
+		res2, err := restarted.ApplyEdit(ctx, edit)
 		if err != nil {
 			t.Fatalf("replayed ApplyAgentEdit returned error: %v", err)
 		}
@@ -1097,7 +1097,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("OpenText: ok=%v err=%v", ok, err)
 		}
-		res1, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res1, err := h.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
 			Content: "b\n", OperationID: uuid.NewString(),
 			SessionID: "chat-e10", Turn: 1, ToolCallID: "call-e10-ev1", ToolName: "edit",
@@ -1123,7 +1123,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 			t.Fatalf("reopened document inconsistent after restart: %+v ok=%v err=%v", reopened, ok, err)
 		}
 		restarted.RememberAgentRead(h.projectID, "chat-e10", reopened.ID, reopened.Revision)
-		res2, err := restarted.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		res2, err := restarted.ApplyEdit(ctx, editordoc.DocumentEdit{
 			ProjectID: h.projectID, DocumentID: reopened.ID, ExpectedRevision: reopened.Revision,
 			Content: "c\n", OperationID: uuid.NewString(),
 			SessionID: "chat-e10", Turn: 2, ToolCallID: "call-e10-ev2", ToolName: "edit",

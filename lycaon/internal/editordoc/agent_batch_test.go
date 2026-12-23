@@ -17,7 +17,7 @@ func TestAgentBatchRejectsInvalidSecondAnchorBeforeAnyAcceptance(t *testing.T) {
 	_, err = f.service.ReplaceSnapshot(t.Context(), b.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: b.Revision}, Content: "peer", EOL: "lf", MixedEOL: false})
 	testutil.FailErr(t, "move second anchor", err)
 	*f.changes = nil
-	_, err = f.service.ApplyAgentEdits(t.Context(), []AgentEdit{agentEdit(a, "a agent"), agentEdit(b, "replacement")})
+	_, err = f.service.ApplyEdits(t.Context(), []DocumentEdit{agentEdit(a, "a agent"), agentEdit(b, "replacement")})
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("batch error = %v", err)
 	}
@@ -33,9 +33,9 @@ func TestAgentBatchRollsBackAllHeadsAndReloadsSpeculation(t *testing.T) {
 	a, b := f.open(t, "a.txt"), f.open(t, "b.txt")
 	_, err := f.store.db.ExecContext(t.Context(), `CREATE TRIGGER reject_second_editor_head BEFORE UPDATE ON editor_documents WHEN NEW.path='b.txt' BEGIN SELECT RAISE(ABORT, 'injected second-head failure'); END`)
 	testutil.FailErr(t, "inject second head failure", err)
-	inputs := []AgentEdit{agentEdit(a, "a agent"), agentEdit(b, "b agent")}
+	inputs := []DocumentEdit{agentEdit(a, "a agent"), agentEdit(b, "b agent")}
 	*f.changes = nil
-	_, err = f.service.ApplyAgentEdits(t.Context(), inputs)
+	_, err = f.service.ApplyEdits(t.Context(), inputs)
 	if err == nil {
 		t.Fatal("batch ignored second-head failure")
 	}
@@ -53,7 +53,7 @@ func TestAgentBatchRollsBackAllHeadsAndReloadsSpeculation(t *testing.T) {
 	}
 	_, err = f.store.db.ExecContext(t.Context(), `DROP TRIGGER reject_second_editor_head`)
 	testutil.FailErr(t, "remove injected failure", err)
-	results, err := f.service.ApplyAgentEdits(t.Context(), inputs)
+	results, err := f.service.ApplyEdits(t.Context(), inputs)
 	testutil.FailErr(t, "retry complete batch", err)
 	for i, result := range results {
 		if !result.Saved || result.Document.Draft != inputs[i].Content {
@@ -65,7 +65,7 @@ func TestAgentBatchRollsBackAllHeadsAndReloadsSpeculation(t *testing.T) {
 func TestAgentBatchPublishesOnlyAfterBothHeadsCommitAndReplaysAfterRestart(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"a.txt": "a", "b.txt": "b"})
 	a, b := f.open(t, "a.txt"), f.open(t, "b.txt")
-	inputs := []AgentEdit{agentEdit(a, "a agent"), agentEdit(b, "b agent")}
+	inputs := []DocumentEdit{agentEdit(a, "a agent"), agentEdit(b, "b agent")}
 	seen := 0
 	f.service.SetOnChange(func(ctx context.Context, change Change) {
 		if !change.ContentChanged {
@@ -80,7 +80,7 @@ func TestAgentBatchPublishesOnlyAfterBothHeadsCommitAndReplaysAfterRestart(t *te
 			}
 		}
 	})
-	results, err := f.service.ApplyAgentEdits(t.Context(), inputs)
+	results, err := f.service.ApplyEdits(t.Context(), inputs)
 	testutil.FailErr(t, "accept batch", err)
 	if seen != 2 {
 		t.Fatalf("accepted events = %d", seen)
@@ -88,7 +88,7 @@ func TestAgentBatchPublishesOnlyAfterBothHeadsCommitAndReplaysAfterRestart(t *te
 	testutil.FailErr(t, "close first service", f.service.Close(t.Context()))
 	restarted := New(f.store, f.recorder, f.recorder.History, fixedRoots{p: f.project})
 	closeServiceAtCleanup(t, restarted)
-	replayed, err := restarted.ApplyAgentEdits(t.Context(), inputs)
+	replayed, err := restarted.ApplyEdits(t.Context(), inputs)
 	testutil.FailErr(t, "replay batch", err)
 	for i, result := range replayed {
 		if !result.Saved || result.Document.Revision != results[i].Document.Revision || result.Document.Draft != inputs[i].Content {

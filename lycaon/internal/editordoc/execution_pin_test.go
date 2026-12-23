@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func pinnedEdit(document *Document, content string) AgentEdit {
+func pinnedEdit(document *Document, content string) DocumentEdit {
 	in := agentEdit(document, content)
 	in.ToolName = "write"
 	in.Pin = &ExecutionPin{Revision: document.Revision, DiskSHA256: document.BaseSHA256, Absent: document.Absent}
@@ -21,7 +21,7 @@ func pinnedEdit(document *Document, content string) AgentEdit {
 func TestPinnedEditPublishesWithoutAgentReadAtCapturedRevision(t *testing.T) {
 	f := newAgentFixture(t, map[string]string{"config.json": "{\"a\":1}\n"})
 	document := f.open(t, "config.json")
-	result, err := f.service.ApplyAgentEdit(t.Context(), pinnedEdit(document, "{\"a\":2}\n"))
+	result, err := f.service.ApplyEdit(t.Context(), pinnedEdit(document, "{\"a\":2}\n"))
 	testutil.FailErr(t, "apply pinned edit", err)
 	if !result.Saved || f.disk(t, "config.json") != "{\"a\":2}\n" {
 		t.Fatalf("result=%+v disk=%q", result, f.disk(t, "config.json"))
@@ -42,13 +42,13 @@ func TestPinnedEditMergesTypingAfterCapture(t *testing.T) {
 	edit := pinnedEdit(captured, "ONE\ntwo\nthree\n")
 	_, err = f.service.ReplaceSnapshot(t.Context(), document.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: document.Revision}, Content: "one\ntwo\nthree\nhuman\n", EOL: "lf"})
 	testutil.FailErr(t, "type after capture", err)
-	previews, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit})
+	previews, err := f.service.PreviewAgentEdits(t.Context(), []DocumentEdit{edit})
 	testutil.FailErr(t, "preview anchored edit", err)
 	if previews[0].After != "ONE\ntwo\nthree\nhuman\n" {
 		t.Fatalf("preview = %q", previews[0].After)
 	}
 	edit.ReviewedRevision = previews[0].Before.Revision
-	result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+	result, err := f.service.ApplyEdit(t.Context(), edit)
 	testutil.FailErr(t, "apply anchored edit", err)
 	if !result.Saved || f.disk(t, "a.txt") != "ONE\ntwo\nthree\nhuman\n" {
 		t.Fatalf("result=%+v disk=%q", result, f.disk(t, "a.txt"))
@@ -74,9 +74,9 @@ func TestPinnedEditConflictsWhenTheFileChangedOutside(t *testing.T) {
 			for _, step := range []string{"preview", "apply"} {
 				var conflict *ExecutionConflict
 				if step == "preview" {
-					_, err = f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit})
+					_, err = f.service.PreviewAgentEdits(t.Context(), []DocumentEdit{edit})
 				} else {
-					_, err = f.service.ApplyAgentEdit(t.Context(), edit)
+					_, err = f.service.ApplyEdit(t.Context(), edit)
 				}
 				if !errors.As(err, &conflict) || conflict.Pinned != *edit.Pin || conflict.Path != "a.txt" || conflict.Current == conflict.Pinned {
 					t.Fatalf("%s: err=%v", step, err)
@@ -99,12 +99,12 @@ func TestPinnedEditRefusesReviewBehindItsCapture(t *testing.T) {
 	document := f.typeDraft(t, f.open(t, "a.txt"), "typed\n")
 	edit := pinnedEdit(document, "next\n")
 	edit.ReviewedRevision = document.Revision - 1
-	if _, err := f.service.ApplyAgentEdit(t.Context(), edit); !errors.Is(err, ErrOperationConflict) {
+	if _, err := f.service.ApplyEdit(t.Context(), edit); !errors.Is(err, ErrOperationConflict) {
 		t.Fatalf("err=%v", err)
 	}
 	edit = pinnedEdit(document, "next\n")
 	edit.ExpectedRevision = document.Revision - 1
-	if _, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit}); !errors.Is(err, ErrOperationConflict) {
+	if _, err := f.service.PreviewAgentEdits(t.Context(), []DocumentEdit{edit}); !errors.Is(err, ErrOperationConflict) {
 		t.Fatalf("pinned edit anchored at another revision: %v", err)
 	}
 	if f.disk(t, "a.txt") != "base\n" {
@@ -128,7 +128,7 @@ func TestPublishAgentEditsSavesHeldAgentDraftWithoutTouchingHumanDraft(t *testin
 	testutil.FailErr(t, "human types", err)
 	testutil.FailErr(t, "lock directory", os.Chmod(dir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	result, err := f.service.ApplyAgentEdit(t.Context(), pinnedEdit(document, "accepted\n"))
+	result, err := f.service.ApplyEdit(t.Context(), pinnedEdit(document, "accepted\n"))
 	testutil.FailErr(t, "accept pinned edit", err)
 	if result.Saved || result.PublicationError == nil || result.HeldVersionID == "" || result.Document.Draft != "accepted\n" {
 		t.Fatalf("result=%+v", result)
@@ -163,7 +163,7 @@ func TestPublishAgentEditsPreservesMixedAndOtherSessionDrafts(t *testing.T) {
 			if scenario == "another session" {
 				edit.SessionID = "chat-2"
 			}
-			applied, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			applied, err := f.service.ApplyEdit(t.Context(), edit)
 			testutil.FailErr(t, "accept held agent edit", err)
 			if applied.Saved || applied.HeldVersionID == "" {
 				t.Fatalf("held edit=%+v", applied)

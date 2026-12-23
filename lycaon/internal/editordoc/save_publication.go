@@ -205,7 +205,7 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 		DraftRevision: d.Revision, EOL: d.EOL, Checkpoint: checkpoint, BeforeCheckpoint: head.PublishedCheckpoint,
 		BeforeBytes: before, AfterBytes: after, Status: MutationPrepared,
 		SessionID: actor.SessionID, Turn: actor.Turn, CreatedAt: now, UpdatedAt: now,
-		Origin: actor.Origin, PersonID: actor.PersonID, ToolCallID: actor.ToolCallID, ToolName: actor.ToolName}
+		Origin: actor.Origin, PersonID: actor.PersonID, ToolCallID: actor.ToolCallID, ToolName: actor.ToolName, BatchID: actor.BatchID}
 	return m, nil
 }
 
@@ -338,7 +338,7 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 		TextAfter:      textAfter,
 		ProjectID:      m.ProjectID, BranchID: d.BranchID, FileID: d.FileID,
 		Op: op, Origin: m.Origin, PersonID: m.PersonID,
-		SessionID: m.SessionID, Turn: m.Turn, OperationID: m.ID,
+		SessionID: m.SessionID, Turn: m.Turn, OperationID: m.ID, BatchID: m.BatchID,
 		ToolCallID: m.ToolCallID, ToolName: m.ToolName,
 		AfterSHA256: m.AfterSHA256, After: m.AfterBytes, AfterSize: int64(len(m.AfterBytes))}
 	if m.Creates() {

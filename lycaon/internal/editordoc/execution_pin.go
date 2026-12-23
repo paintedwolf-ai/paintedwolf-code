@@ -44,7 +44,7 @@ func (e *ExecutionConflict) Unwrap() error { return ErrExecutionConflict }
 // outside the document is. The caller holds the document lock, so acceptance
 // follows this check without another writer in between; save publication
 // still compares the disk bytes again.
-func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in AgentEdit) error {
+func (s *Service) admitExecutionPin(ctx context.Context, d *Document, in DocumentEdit) error {
 	if in.Pin == nil {
 		return nil
 	}

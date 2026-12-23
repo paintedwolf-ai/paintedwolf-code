@@ -171,7 +171,7 @@ func TestSaveReservationBehindTheSavedBaseIsStaleNotDiverged(t *testing.T) {
 	pinned, err := f.service.PinSave(t.Context(), f.project.ID, d.ID, "window", uuid.NewString())
 	testutil.FailErr(t, "reserve the save", err)
 	// An agent lands and saves before the person's save publishes.
-	landed, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(typed, "agent\nbase\nmine\n"))
+	landed, err := f.service.ApplyEdit(t.Context(), agentEdit(typed, "agent\nbase\nmine\n"))
 	testutil.FailErr(t, "agent edit", err)
 	if !landed.Saved {
 		t.Fatalf("agent edit did not save: %+v", landed)
@@ -196,7 +196,7 @@ func TestAgentInsertionBetweenLinesKeepsTypingOnTheNeighbouringLine(t *testing.T
 	testutil.FailErr(t, "agent read", err)
 	_, err = f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision}, Content: "ab\nb\n", EOL: "lf"})
 	testutil.FailErr(t, "type on the first line", err)
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(read, "a\nc\nb\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(read, "a\nc\nb\n"))
 	testutil.FailErr(t, "insert a line between", err)
 	if result.Document.Draft != "ab\nc\nb\n" {
 		t.Fatalf("insertion moved the person's typing: %q", result.Document.Draft)

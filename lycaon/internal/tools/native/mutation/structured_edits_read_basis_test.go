@@ -107,9 +107,9 @@ func (a testEditorAdapter) AgentReadBase(ctx context.Context, projectID, session
 }
 
 func (a testEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
-	in := make([]editordoc.AgentEdit, len(edits))
+	in := make([]editordoc.DocumentEdit, len(edits))
 	for i, e := range edits {
-		in[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, OperationID: e.OperationID}
+		in[i] = editordoc.DocumentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, OperationID: e.OperationID}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, in)
 	if err != nil {
@@ -133,7 +133,7 @@ func (a testEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID stri
 }
 
 func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	res, err := a.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+	res, err := a.service.ApplyEdit(ctx, editordoc.DocumentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
 		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName,

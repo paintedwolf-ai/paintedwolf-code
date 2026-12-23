@@ -37,7 +37,7 @@ func (f agentFixture) releaseDirectory(t *testing.T, path string) {
 func (f agentFixture) heldAgentEdit(t *testing.T, d *Document, path, content string) *Document {
 	t.Helper()
 	f.holdDirectory(t, path)
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(d, content))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(d, content))
 	testutil.FailErr(t, "accept agent edit", err)
 	if result.Saved || result.PublicationError == nil || result.HeldVersionID == "" {
 		t.Fatalf("agent edit was not held: %+v", result)

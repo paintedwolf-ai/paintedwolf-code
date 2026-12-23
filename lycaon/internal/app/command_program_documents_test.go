@@ -105,7 +105,7 @@ func TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads(t *testing.T)
 	dir := filepath.Join(f.Dir, "pkg")
 	testutil.FailErr(t, "hold publication", os.Chmod(dir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-	applied, err := service.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: accepted, OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "edit-call", ToolName: "edit"})
+	applied, err := service.ApplyEdit(t.Context(), editordoc.DocumentEdit{ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, Content: accepted, OperationID: uuid.NewString(), SessionID: f.Session, ToolCallID: "edit-call", ToolName: "edit"})
 	testutil.FailErr(t, "accept unsaved agent edit", err)
 	if applied.Saved || applied.PublicationError == nil {
 		t.Fatalf("edit=%+v", applied)

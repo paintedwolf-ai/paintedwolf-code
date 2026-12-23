@@ -66,6 +66,7 @@ type ReplacePreviewRequest struct {
 	Flags               MatchFlags
 	Roots               []CodeRoot
 	ExcludeDirs         []string
+	Drafts              CodeDraftProvider
 }
 
 // lineIndex maps content byte offsets to 1-based line numbers.

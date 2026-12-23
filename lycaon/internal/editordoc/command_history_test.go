@@ -13,7 +13,7 @@ func TestCommandHistorySeparatesPeerContextAndSurvivesReceiptReplay(t *testing.T
 	f := newAgentFixture(t, map[string]string{"a.txt": "AB"})
 	d := f.open(t, "a.txt")
 	in := agentEdit(d, "AagentB")
-	agent, err := f.service.ApplyAgentEdit(t.Context(), in)
+	agent, err := f.service.ApplyEdit(t.Context(), in)
 	testutil.FailErr(t, "apply agent contribution", err)
 	window, joined := replicaForTest(t, f.externalFixture, agent.Document, "window")
 	peer, other := replicaForTest(t, f.externalFixture, agent.Document, "peer")

@@ -40,7 +40,7 @@ func TestPhysicalWorkspacesNeverShareDocumentsOrPublicationTargets(t *testing.T)
 		t.Fatalf("cross-workspace observation error = %v", err)
 	}
 	f.service.roots = fixedRoots{p: other}
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(separate, "other draft\nagent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(separate, "other draft\nagent\n"))
 	testutil.FailErr(t, "publish agent edit in addressed workspace", err)
 	if !result.Saved || f.disk(t, "a.txt") != "base tree\n" {
 		t.Fatal("agent publication changed the base tree")
@@ -87,7 +87,7 @@ func TestAgentReadStartsCollaborationForClosedText(t *testing.T) {
 	if !ok || doc.ID == "" {
 		t.Fatal("closed editable text bypassed collaboration")
 	}
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(doc, "agent\n"))
+	result, err := f.service.ApplyEdit(t.Context(), agentEdit(doc, "agent\n"))
 	testutil.FailErr(t, "edit closed text", err)
 	opened := f.open(t, "a.txt")
 	if opened.ID != doc.ID || !result.Saved || opened.Draft != "agent\n" {

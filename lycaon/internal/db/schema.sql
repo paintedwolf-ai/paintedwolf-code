@@ -657,7 +657,9 @@ CREATE TABLE IF NOT EXISTS editor_mutations (
     )),
     person_id TEXT REFERENCES people(id) CHECK ((origin = 'user') = (person_id IS NOT NULL)),
     tool_call_id TEXT NOT NULL DEFAULT '',
-    tool_name TEXT NOT NULL DEFAULT ''
+    tool_name TEXT NOT NULL DEFAULT '',
+    -- The action that saved several files together.
+    batch_id TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_editor_mutations_replay_cleanup ON editor_mutations(created_at)

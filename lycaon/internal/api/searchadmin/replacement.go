@@ -1,7 +1,6 @@
 package searchadmin
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -51,6 +50,7 @@ func (s *Handler) HandlePreviewSearchReplacement(w http.ResponseWriter, r *http.
 		Flags:               compileCtx.Flags,
 		Roots:               roots,
 		ExcludeDirs:         append([]string(nil), plan.Code.LineExcludeDirs...),
+		Drafts:              s.authorizedCodeDrafts(r),
 	})
 	if err != nil {
 		s.writeSearchError(w, r, err)
@@ -127,35 +127,10 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 			RootID: f.RootID, Path: f.Path, SHA256: f.SHA256, HunkIndexes: f.Hunks,
 		})
 	}
-	sessionID, turn := s.chatAffiliation(r)
-	response, err := s.sourceMutations.BatchWrite(r.Context(), operationID.String(), p, projectsource.SourceBatchWriteRequest{
-		Input: req, SessionID: sessionID, Turn: turn,
-		Prepare: func() (projectsource.SourceBatchWritePlan, error) {
-			plan, planErr := search.PlanReplace(search.ReplacePlanRequest{
-				Query: plan.Code.Query, Replacement: req.Replacement, Flags: compileCtx.Flags,
-				Store: projectReplaceStore{project: p}, Files: files,
-			})
-			if planErr != nil {
-				return projectsource.SourceBatchWritePlan{}, planErr
-			}
-			writes := make([]projectsource.SourceWriteRequest, 0, len(plan.Writes))
-			for _, write := range plan.Writes {
-				writes = append(writes, projectsource.SourceWriteRequest{
-					RootID: write.RootID, Path: write.Path, Content: write.Content,
-					Encoding: write.Encoding, BaseSHA256: write.BaseSHA256,
-				})
-			}
-			out := make([]wire.SearchReplaceFileOutcome, 0, len(plan.Files))
-			for _, file := range plan.Files {
-				out = append(out, wire.SearchReplaceFileOutcome{
-					RootID: file.RootID, Path: file.Path, Applied: file.Applied, Skipped: file.Skipped,
-					Reason: file.Reason, Matches: file.Matches,
-				})
-			}
-			encoded, marshalErr := json.Marshal(wire.SearchReplaceApplyResponse{Files: out, BatchID: operationID.String()})
-			return projectsource.SourceBatchWritePlan{Writes: writes, Response: encoded}, marshalErr
-		},
-	})
+	replacement := replacementRun{handler: s, project: p, operationID: operationID, input: req, files: files,
+		query: plan.Code.Query, flags: compileCtx.Flags}
+	replacement.sessionID, replacement.turn = s.chatAffiliation(r)
+	result, err := replacement.apply(r.Context())
 	if err != nil {
 		if s.writeSearchQueryError(w, err) {
 			return
@@ -166,11 +141,6 @@ func (s *Handler) HandleApplySearchReplacement(w http.ResponseWriter, r *http.Re
 			s.writeSourceError(w, r, err)
 			return
 		}
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	var result wire.SearchReplaceApplyResponse
-	if err := json.Unmarshal(response, &result); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
