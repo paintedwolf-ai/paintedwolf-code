@@ -70,6 +70,12 @@ SELECT CAST(EXISTS (
   WHERE binding.session_id = sqlc.arg(session_id)
 ) AS INTEGER) AS owed;
 
+-- name: FullPassAwaitsScan :one
+SELECT CAST(EXISTS (
+  SELECT 1 FROM scan_series
+  WHERE desired_pass_id = sqlc.arg(pass_id) OR dispatch_pass_id = sqlc.arg(pass_id)
+) AS INTEGER) AS awaits;
+
 -- name: FullPassOwedForPath :one
 SELECT CAST(EXISTS (
   SELECT 1 FROM scan_series
