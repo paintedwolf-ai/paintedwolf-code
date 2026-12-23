@@ -5,8 +5,12 @@ package hostprocess
 import (
 	"maps"
 	"net/netip"
+	"os"
 	"slices"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,5 +147,24 @@ func TestCaptureReadsTheRunningHost(t *testing.T) {
 		if j < 0 || !sameCaptured(*got.Listeners[j].Holder, want, tc.launch) {
 			t.Fatalf("listener %d of process %d is missing", tc.port, tc.pid)
 		}
+	}
+}
+
+// A process's CPU time is what the kernel charged it, in real time units.
+func TestCPUTimeMatchesTheKernelsCharge(t *testing.T) {
+	charged := func() time.Duration {
+		var usage unix.Rusage
+		testutil.FailErr(t, "read resource usage", unix.Getrusage(unix.RUSAGE_SELF, &usage))
+		return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
+	}
+	// Linux counts in ticks of 10 ms for user and system time each.
+	const rounding = 20 * time.Millisecond
+	for charged() < 10*rounding {
+	}
+	before := charged()
+	process, err := inspect(os.Getpid())
+	testutil.FailErr(t, "inspect", err)
+	if got, after := process.Stats.CPUTime, charged(); got < before-rounding || got > after+rounding {
+		t.Fatalf("CPU time %s, charged between %s and %s", got, before, after)
 	}
 }

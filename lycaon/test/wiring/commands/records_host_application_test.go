@@ -100,7 +100,8 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 			tool = "python"
 		}
 		if i == 2 {
-			wantPorts, wantControl = []string{own, other}, []string{"granted|once"}
+			// The recommended option approves the chat.
+			wantPorts, wantControl = []string{own, other}, []string{"granted|chat"}
 		}
 		var stdout string
 		if tool == "command" {
@@ -108,7 +109,9 @@ FROM listening_ports l JOIN processes p ON p.pid = l.pid AND p.incarnation = l.i
 			if !ok || result.Refusal != nil {
 				t.Fatalf("read %d did not run: %+v", i, result)
 			}
-			if result.Status != 0 {
+			// The approved read covers the whole host, which may withhold other
+			// users' sockets; the session's own view is always complete.
+			if result.Status != 0 && (i != 2 || result.Status != 3) {
 				t.Errorf("read %d status %d: stdout %q, stderr %q", i, result.Status, result.Stdout, result.Stderr)
 			}
 			stdout = result.Stdout
