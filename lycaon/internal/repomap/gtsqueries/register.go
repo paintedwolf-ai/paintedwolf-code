@@ -5,18 +5,31 @@ import (
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/grammars"
-
-	"github.com/lycaon/lycaon/internal/helperprocess"
 )
 
 func init() {
-	if !helperprocess.Entry(os.Args) {
+	if !isHelperProcess(os.Args) {
 		registerAll()
 	}
 }
 
-func registerAll() {
+func isHelperProcess(args []string) bool {
+	return len(args) > 1 && (args[1] == "__command-supervisor" || args[1] == "__confine-exec" || args[1] == "__broker-relay" || args[1] == "--create-performer")
+}
+
+func allCuratedQueries() map[string]string {
+	merged := make(map[string]string, len(tagsQueries)+len(generalTagsQueries))
 	for name, query := range tagsQueries {
+		merged[name] = query
+	}
+	for name, query := range generalTagsQueries {
+		merged[name] = query
+	}
+	return merged
+}
+
+func registerAll() {
+	for name, query := range allCuratedQueries() {
 		registerTagsQuery(name, query)
 	}
 }

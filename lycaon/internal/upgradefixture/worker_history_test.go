@@ -28,16 +28,17 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	sessions := store.NewSQL(database)
 	parent, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{WorkspaceRootID: attached.Roots[0].ID}, attached.ID)
 	testutil.FailErr(t, "create fixture session", err)
-	queue := worker.NewSQLServices(database, 2).Queue
+	services := worker.NewSQLServices(database, 2)
+	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetProjectStore(projects)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
-	prepared, err := harnessfixture.Prepare(t.Context(), queue, queue.Branches, sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
+	prepared, err := harnessfixture.Prepare(t.Context(), queue, services.Tasks, queue.Branches, sessions.Sessions, parent, attached.Roots[0], sessions.Transcript, harnessfixture.Setup{
 		Overlays: []harnessfixture.Overlay{{Label: "Retained history", Files: map[string]string{"README.md": "changed\n", "new.txt": "new\n"}}},
 	}, nil)
 	testutil.FailErr(t, "complete fixture worker", err)
 	evidence := WorkerEvidence{JobID: prepared.Overlays[0].JobID, ParentSessionID: parent.ID, ChildSessionID: prepared.Overlays[0].ChildSessionID, Baseline: map[string]string{"README.md": digest([]byte("base\n"))}, Overlay: map[string]string{"README.md": digest([]byte("changed\n")), "new.txt": digest([]byte("new\n"))}}
-	task, ok := queue.Get(evidence.JobID)
+	task, ok := services.Tasks.Get(evidence.JobID)
 	if !ok {
 		t.Fatal("completed worker missing")
 	}

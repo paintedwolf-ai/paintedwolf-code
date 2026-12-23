@@ -127,6 +127,7 @@ type Invocation struct {
 	StopLatch      *StopLatch
 	ExtraSysMounts map[string]experimentalsys.FS
 	HTTPBridgePath string
+	DatabaseNamespace string
 }
 
 // Validate checks that exactly one execution mode is configured with its

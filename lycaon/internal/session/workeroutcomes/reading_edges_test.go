@@ -120,8 +120,8 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
-		Ledger:               f.queue,
-		BoundedLedger:        f.queue.ParentReads,
+		Ledger:               f.tasks,
+		BoundedLedger:        f.tasks.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -278,7 +278,7 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 
 	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
 	rBefore := f.read(t)
-	occBefore, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	occBefore, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.tasks, f.projectID, f.parentID)
 	testutil.FailErr(t, "ParentSessionRuntimeOccupied before", err)
 	if !rBefore.RuntimeOccupied() || !occBefore {
 		t.Fatal("undelivered needs_decision must keep RuntimeOccupied=true")
@@ -290,7 +290,7 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	// After delivery: runtime is no longer occupied, but WholeSetWait still interrupts for the decision.
 	testutil.FailErr(t, "deliver decision", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	rAfter := f.read(t)
-	occAfter, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	occAfter, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.tasks, f.projectID, f.parentID)
 	testutil.FailErr(t, "ParentSessionRuntimeOccupied after", err)
 	if rAfter.RuntimeOccupied() || occAfter {
 		t.Fatal("delivered needs_decision is a task obligation, not runtime occupancy")

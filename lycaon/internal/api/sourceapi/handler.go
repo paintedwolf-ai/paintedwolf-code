@@ -74,7 +74,7 @@ type Deps struct {
 	// SourceMutations applies source writes.
 	SourceMutations  *projectsource.SourceMutationService
 	VisualStore      visual.Store
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	WorkerWorkspaces *workerworkspace.Service
 	AttachmentStore  func(context.Context, string) (blobstore.Store, bool)
 	TryRunPromotion  func(context.Context, string)
@@ -143,7 +143,7 @@ type History struct {
 	SourceLedger      *sourceledger.Store
 	VisualStore       visual.Store
 	Watch             *Watch
-	Workers           worker.WorkerQueue
+	Tasks             worker.WorkerTasks
 	Workspace         *Workspace
 	// Briefings serves stored step briefings beside a Walk page.
 	Briefings *briefinghost.Host
@@ -244,7 +244,7 @@ type Workspace struct {
 	ScratchFolders   *scratch.Folders
 	SourceLedger     *sourceledger.Store
 	Watch            *Watch
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	WorkerWorkspaces *workerworkspace.Service
 	responses        *httpio.Responder
 }
@@ -270,7 +270,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 		httpio.Required{Name: "SessionStore", Present: deps.SessionStore != nil},
 		httpio.Required{Name: "SourceLedger", Present: deps.SourceLedger != nil},
 		httpio.Required{Name: "SourceMutations", Present: deps.SourceMutations != nil},
-		httpio.Required{Name: "Workers", Present: deps.Workers != nil},
+		httpio.Required{Name: "Tasks", Present: deps.Tasks != nil},
 		httpio.Required{Name: "Branches", Present: deps.Branches != nil},
 	)
 	hub := deps.Events
@@ -286,14 +286,14 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Analysis = &Analysis{ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, responses: responses, sourceIndexes: projectsource.NewSourceIndexCache(sourcecatalog.Process()), warmupPolls: warmupPolls}
 	h.ComparisonViews = &ComparisonViews{ManagedSecrets: deps.ManagedSecrets, SecretSpans: deps.SecretSpans, background: background, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Comparisons = &Comparisons{EditorDocuments: deps.EditorDocuments, Git: deps.Git, ManagedSecrets: deps.ManagedSecrets, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, SourceLedger: deps.SourceLedger, responses: responses, sourceReaders: sourceReaders}
-	h.History = &History{AttachmentStore: deps.AttachmentStore, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, AttachmentBlobs: deps.SessionStore.Attachments, SourceLedger: deps.SourceLedger, VisualStore: deps.VisualStore, Workers: deps.Workers, Briefings: deps.Briefings.Host, responses: responses}
+	h.History = &History{AttachmentStore: deps.AttachmentStore, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, TranscriptQueries: deps.SessionStore.Transcript, AttachmentBlobs: deps.SessionStore.Attachments, SourceLedger: deps.SourceLedger, VisualStore: deps.VisualStore, Tasks: deps.Tasks, Briefings: deps.Briefings.Host, responses: responses}
 	h.Mutations = &Mutations{EditorDocuments: deps.EditorDocuments, FileOperations: deps.FileOperations, Git: deps.Git, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, SourceMutations: deps.SourceMutations, background: background, operations: operations, responses: responses}
 	h.Presentation = &Presentation{responses: responses}
 	h.Review = &Review{Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, ArrivalAnchorTimeBound: arrivalAnchorTimeBound, responses: responses}
 	h.Trees = &Trees{ProjectRegistry: deps.ProjectRegistry, SourceLedger: deps.SourceLedger, background: background, responses: responses, sourceViews: sourceViews}
 	h.Views = &Views{Events: deps.Events, ProjectRegistry: deps.ProjectRegistry, SessionQueries: deps.SessionStore.Sessions, background: background, responses: responses, sourceReaders: sourceReaders, sourceViews: sourceViews}
 	h.Watch = &Watch{CatalogSnapshot: deps.CatalogSnapshot, EditorDocuments: deps.EditorDocuments, Git: deps.Git, ProjectRegistry: deps.ProjectRegistry, ScanCadence: deps.ScanCadence, SourceInventory: deps.SourceInventory, WatchNeedsSeed: deps.WatchNeedsSeed, StartCredentialIndex: deps.StartCredentialIndex, background: background, responses: responses, sourceWatchJobs: make(map[string]*sourceWatchJob)}
-	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Workers: deps.Workers, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses}
+	h.Workspace = &Workspace{Branches: deps.Branches, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, ProjectRegistry: deps.ProjectRegistry, SecretSpans: deps.SecretSpans, SessionQueries: deps.SessionStore.Sessions, ScratchFolders: deps.ScratchFolders, SourceLedger: deps.SourceLedger, Tasks: deps.Tasks, WorkerWorkspaces: deps.WorkerWorkspaces, responses: responses}
 	h.Analysis.Workspace = h.Workspace
 	h.ComparisonViews.Comparisons = h.Comparisons
 	h.ComparisonViews.Views = h.Views

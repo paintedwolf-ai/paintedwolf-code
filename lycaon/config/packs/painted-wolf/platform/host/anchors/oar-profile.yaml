@@ -602,6 +602,84 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.database_admission
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_commits
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_discovery
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_execution
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_generation
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_interrupted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_invalid
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_kind
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_partial
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_readonly
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_recovery
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_replay
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_review
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_stale
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_statement
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_uncertain
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_unknown_name
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_unresolved_calls
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limited_files
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limited_prefix
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.program_effects_final
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.program_completed_effects
+   type: int
+   diagnostic: true
+ - name: paintedwolf.program_uncertain_effects
+   type: int
+   diagnostic: true
  - name: paintedwolf.native_command
    type: string
    diagnostic: true

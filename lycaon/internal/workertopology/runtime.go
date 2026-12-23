@@ -19,6 +19,7 @@ import (
 type Runtime struct {
 	Records *workerrecords.Store
 	Queue   worker.WorkerQueue
+	Tasks   worker.WorkerTasks
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch
@@ -28,10 +29,11 @@ type Runtime struct {
 }
 
 // New constructs a durable worker-backed topology runtime.
-func New(records *workerrecords.Store, queue worker.WorkerQueue) *Runtime {
+func New(records *workerrecords.Store, queue worker.WorkerQueue, tasks worker.WorkerTasks) *Runtime {
 	return &Runtime{
 		Records:       records,
 		Queue:         queue,
+		Tasks:         tasks,
 		batches:       make(map[string]*orchestration.TopologyBatch),
 		units:         make(map[string][]orchestration.TopologyUnit),
 		bySession:     make(map[string]string),

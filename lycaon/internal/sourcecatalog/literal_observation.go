@@ -87,6 +87,11 @@ func (c *LiteralSearch) CanPruneBytes(rootPath string, req litprefilter.Requirem
 	return !cached.rawBloom.admitsRequirement(req)
 }
 
+// CanPrunePath adapts CanPruneBytes for callers that pass a root-relative path.
+func (c *LiteralSearch) CanPrunePath(rootPath string, req litprefilter.Requirement, relPath string, version fspath.FileObservation) bool {
+	return c.CanPruneBytes(rootPath, req, Entry{Path: relPath}, version)
+}
+
 // Wrap prepares filters from captured bytes without publishing them.
 func (r *ContentRead) Wrap(ctx context.Context, reader io.Reader) io.Reader {
 	if r == nil {

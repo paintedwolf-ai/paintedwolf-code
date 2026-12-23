@@ -153,7 +153,7 @@ func (r *implementLifecycleRun) awaitPendingWorker(t *testing.T, done ...string)
 	var pending []wire.WorkerTask
 	testutil.WaitFor(t, "one new worker task is pending", func() bool {
 		var err error
-		pending, err = r.h.Workers.Queue.ListBySession(context.Background(), r.sess.ProjectID, r.sess.ID, wire.WorkerStatusPending)
+		pending, err = r.h.Workers.Tasks.ListBySession(context.Background(), r.sess.ProjectID, r.sess.ID, wire.WorkerStatusPending)
 		return err == nil && len(pending) == 1 && !slices.Contains(done, pending[0].ID)
 	})
 	return pending[0]
@@ -188,7 +188,7 @@ func TestImplementLifecycleWaitsForWorkerNotifications(t *testing.T) {
 		return false
 	})
 
-	all, err := r.h.Workers.Queue.ListBySession(ctx, r.sess.ProjectID, r.sess.ID)
+	all, err := r.h.Workers.Tasks.ListBySession(ctx, r.sess.ProjectID, r.sess.ID)
 	testutil.FailErr(t, "list session workers", err)
 	if len(all) != 1 || all[0].ID != job.ID || all[0].Status != wire.WorkerStatusPending {
 		t.Fatalf("session workers = %+v, want only the pending %s", all, job.ID)
@@ -214,7 +214,7 @@ func TestImplementLifecycleSmokePathsForward(t *testing.T) {
 	var pending []wire.WorkerTask
 	testutil.WaitFor(t, "the worker task is pending", func() bool {
 		var err error
-		pending, err = h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+		pending, err = h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 		return err == nil && len(pending) == 1
 	})
 	if len(pending) != 1 {
@@ -230,10 +230,10 @@ func TestImplementLifecycleSmokePathsForward(t *testing.T) {
 	// Complete repair and wait for closeout.
 	stage2Start := time.Now()
 	testutil.WaitFor(t, "a worker task is pending", func() bool {
-		tasks, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+		tasks, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 		return err == nil && len(tasks) >= 1
 	})
-	pending2, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+	pending2, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 	testutil.FailErr(t, "ListBySession follow-up pending", err)
 	if len(pending2) != 1 {
 		t.Fatalf("follow-up pending jobs = %d want 1", len(pending2))
@@ -315,7 +315,7 @@ func TestImplementLifecycleConsumesEachWorkerOutcomeOnce(t *testing.T) {
 	completeWorkerWrite(t, r.h, r.sess, second, r.dir, "w2", "package main\n", "Resolved TODO in main.go")
 	r.awaitIdle(t)
 
-	all, err := r.h.Workers.Queue.ListBySession(ctx, r.sess.ProjectID, r.sess.ID)
+	all, err := r.h.Workers.Tasks.ListBySession(ctx, r.sess.ProjectID, r.sess.ID)
 	testutil.FailErr(t, "list session workers", err)
 	if len(all) != 2 {
 		t.Fatalf("session workers = %+v, want the two dispatched tasks", all)

@@ -168,6 +168,11 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
+	if status.Complete && !w.store.root.OnDemand &&
+		w.store.stores.defaultDeclarationExtractor() != nil &&
+		w.store.stores.isRootAttached(ctx, w.store.root.watchRoot()) {
+		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	}
 	return nil
 }
 

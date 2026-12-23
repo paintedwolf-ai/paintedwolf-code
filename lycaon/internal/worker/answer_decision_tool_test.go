@@ -17,6 +17,7 @@ import (
 
 type answerStubQueue struct {
 	WorkerQueue
+	WorkerTasks
 	task *api.WorkerTask
 }
 
@@ -62,6 +63,7 @@ func answerDecisionService(t *testing.T, q *answerStubQueue, decisions sessionde
 	resolver := &answerStubResolver{decisions: decisions}
 	return &AnswerDecisionService{
 		Queue:     q,
+		Tasks:     q,
 		Decisions: decisions,
 		Resolver:  resolver,
 		Shown:     &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}},

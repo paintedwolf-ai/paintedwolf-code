@@ -273,7 +273,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 		return Prepared{}, err
 	}
 	review := bound.Review(reviewID)
-	review.PathTargets = gitPathTargets(bound, parsed, operation, paths.Cwd().Abs)
+	review.PathTargets = gitPathTargets(bound, parsed, operation, paths)
 	return Prepared{
 		Command:       spec.Name,
 		Operation:     o.ops[spec.Name],

@@ -26,7 +26,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", p.ID)
 	queue := newTestQueueOnDatabase(database, 1)
 	queue.Branches.SetProjectStore(projects)
-	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(queue.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
+	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(queue.store.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 	id, err := queue.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: p.ID, ParentSessionID: "parent", WorkspaceRootID: p.Roots[0].ID, WorkspacePath: canonical,
 		AgentType: "implementer", Prompt: "choose", Brief: "choose",
@@ -38,9 +38,9 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	claimed, err := queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim worker branch", err)
 	testutil.FailErr(t, "edit decision branch", os.WriteFile(filepath.Join(claimed.WorkspaceRoot, "main.go"), []byte("package undecided\n"), 0o644))
-	testdbseed.InsertSession(t, queue.db, "child", p.ID)
+	testdbseed.InsertSession(t, queue.store.db, "child", p.ID)
 	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), id, "child"))
-	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(queue.db).Put(t.Context(), api.WorkerDecisionRequest{
+	testutil.FailErr(t, "request decision", sessiondecisions.NewSQL(queue.store.db).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child", WorkerID: id, Question: "Choose the implementation", Options: []string{"A", "B"},
 	}))
 	won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: "needs_decision"})
@@ -48,7 +48,7 @@ func TestDecisionBranchStaysAttachedButCannotBePromoted(t *testing.T) {
 	if !won {
 		t.Fatal("decision turn completion lost its worker claim")
 	}
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok || task == nil {
 		t.Fatal("decision worker missing")
 	}
