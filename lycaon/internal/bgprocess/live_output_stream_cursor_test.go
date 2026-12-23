@@ -17,8 +17,6 @@ import (
 )
 
 func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
-	t.Parallel()
-
 	// Real catalog detector with narrow overlap (96 bytes) so we exercise:
 	// - non-secret output with NO newline advancing past the detector's overlap bound,
 	// - split catalog secret (zero harvested needles) with zero unsafe intermediate publication,
@@ -151,8 +149,6 @@ func TestLiveOutputCatalogSecretSplitAndCursorLeafCompleteness(t *testing.T) {
 }
 
 func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing.T) {
-	t.Parallel()
-
 	const overlap = 96
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher bundled", err)
@@ -247,8 +243,6 @@ func TestLiveOutputInteriorLiteralRuleAcrossJobAndTerminalGenerations(t *testing
 }
 
 func TestLiveOutputOverlappingCandidatesAndDefaultCatalogBehavior(t *testing.T) {
-	t.Parallel()
-
 	ctx := t.Context()
 
 	// 1. Overlapping registered outer secret containing a separately recognized

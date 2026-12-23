@@ -327,9 +327,7 @@ func TestFetchURLImageSaveAsReturnsExplicitExportFailureWithoutLosingVisual(t *t
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	reg := tools.NewDefaultRegistry()
-	crawler := NewCrawler(func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
-		return loopbackOnlyExchange(ctx, req)
-	})
+	crawler := NewCrawler(loopbackOnlyExchange)
 	crawler.interval = 0
 	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
 		Crawler:     crawler,

@@ -112,6 +112,17 @@ type LiveRetainedBytesProvider interface {
 	SessionRetainedBytes(ctx context.Context, sessionID string) int64
 }
 
+// liveSessionBudget subtracts durably retained bytes, when known, so live views
+// contend fairly with ordinary result views.
+func liveSessionBudget(ctx context.Context, sink LiveOutputSink, sessionID string) int64 {
+	limit := sink.MaxSessionBytes()
+	provider, ok := sink.(LiveRetainedBytesProvider)
+	if limit <= 0 || !ok {
+		return limit
+	}
+	return max(0, limit-max(0, provider.SessionRetainedBytes(ctx, sessionID)))
+}
+
 // liveOutputState coordinates coalesced publication without ever inverting
 // lock order with processTable.mu:
 //   - closed / finalized are lock-free atomics used to fence writes after disposal.
@@ -549,21 +560,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	// Atomically reserve peak aggregate session byte budget BEFORE writing any
 	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
 	// shrinks are not released until rename commits, and partial failures retain
-	// exact per-leaf disk charges. Subtract durably retained session_output_views
-	// bytes when available so live views contend fairly with ordinary result views.
-	effectiveMax := sink.MaxSessionBytes()
-	if effectiveMax > 0 {
-		if provider, ok := sink.(LiveRetainedBytesProvider); ok {
-			retained := provider.SessionRetainedBytes(ctx, proc.SessionID)
-			if retained > 0 {
-				effectiveMax -= retained
-				if effectiveMax < 0 {
-					effectiveMax = 0
-				}
-			}
-		}
-	}
-	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, effectiveMax)
+	// exact per-leaf disk charges.
+	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, liveSessionBudget(ctx, sink, proc.SessionID))
 	defer r.finishLiveBudgetReservation(proc.SessionID, proc.Handle)
 
 	if hook := st.testBeforeWriteHook; hook != nil {

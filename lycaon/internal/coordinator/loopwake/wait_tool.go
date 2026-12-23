@@ -213,13 +213,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		leaseID := lease.ID
 		retStatus = "parked"
 		retLeaseID = leaseID
-		if deps.Store != nil {
-			monitorCtx := deps.RuntimeContext
-			if monitorCtx == nil {
-				monitorCtx = context.Background()
-			}
-			startConditionMonitor(monitorCtx, loop, deps.Store, lease) //nolint:contextcheck // Monitor follows application lifetime.
-		}
+		monitorParkedWait(loop, deps, lease) //nolint:contextcheck // Monitor follows application lifetime.
 		result := WaitToolResult{
 			Status: "parked", LeaseID: leaseID, Reason: reason, UntilComplete: request.UntilComplete,
 			Resumed: resumed, Conditions: conditions,
@@ -236,6 +230,17 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		}
 		return string(out), nil
 	})
+}
+
+func monitorParkedWait(loop *WaitSubscriptions, deps WaitToolDeps, lease awaitstore.Lease) {
+	if deps.Store == nil {
+		return
+	}
+	ctx := deps.RuntimeContext
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	startConditionMonitor(ctx, loop, deps.Store, lease)
 }
 
 func waitRequestReject(err error) error {

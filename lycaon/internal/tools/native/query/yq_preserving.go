@@ -531,6 +531,7 @@ func checkUnsupportedCandidateMetadata(format, displayPath string, base, cand *y
 				return err
 			}
 		}
+	case yqlib.ScalarNode, yqlib.AliasNode:
 	}
 	return nil
 }
@@ -570,6 +571,7 @@ func checkJSONKeyOrderLoss(displayPath string, doc *nativejq.PreservingDocument,
 				return err
 			}
 		}
+	case yqlib.ScalarNode, yqlib.AliasNode:
 	}
 	return nil
 }

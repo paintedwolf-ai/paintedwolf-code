@@ -124,6 +124,7 @@ func secretChannelsForReach(reach toolreach.Request) SecretUsageChannels {
 			}
 		case toolcontract.SecretSurfaceFile, toolcontract.SecretSurfaceHTTPRequest, toolcontract.SecretSurfaceMCP:
 			channels.ArgumentTools = append(channels.ArgumentTools, name)
+		case toolcontract.SecretSurfaceNone:
 		}
 	}
 	return channels

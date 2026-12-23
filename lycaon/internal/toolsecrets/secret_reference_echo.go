@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -20,48 +21,49 @@ func ReferenceEchoesInError(secrets *secretcap.Resolution, err error) error {
 	if err == nil || secrets == nil {
 		return err
 	}
-	return scrubErrorTree(secrets, err)
+	_, scrubbed := scrubErrorTree(secrets, err)
+	return scrubbed
 }
 
-func scrubErrorTree(secrets *secretcap.Resolution, err error) error {
+// scrubErrorTree reports whether it replaced err. Errors are never compared:
+// a joined error may hold a type that cannot be.
+func scrubErrorTree(secrets *secretcap.Resolution, err error) (replaced bool, scrubbed error) {
 	if err == nil {
-		return nil
+		return false, nil
 	}
-	if reject, ok := err.(*toolrejection.ToolReject); ok && reject != nil {
-		scrubToolReject(secrets, reject)
-		return reject
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		children := joined.Unwrap()
-		scrubbed := make([]error, len(children))
+	switch typed := err.(type) { //nolint:errorlint // Each node of the tree is visited by its own type.
+	case *toolrejection.ToolReject:
+		scrubToolReject(secrets, typed)
+		return false, err
+	case interface{ Unwrap() []error }:
+		children := slices.Clone(typed.Unwrap())
 		changed := false
 		for i, child := range children {
-			sc := scrubErrorTree(secrets, child)
-			if sc != child {
-				changed = true
-			}
-			scrubbed[i] = sc
+			childReplaced, scrubbedChild := scrubErrorTree(secrets, child)
+			changed = changed || childReplaced
+			children[i] = scrubbedChild
 		}
 		if changed {
-			return errors.Join(scrubbed...)
+			return true, errors.Join(children...)
 		}
-		if text := secrets.ReferenceEchoes(err.Error()); text != err.Error() {
-			return scrubbedLeafError{text: text, sentinel: err}
-		}
-		return err
+		return scrubErrorLeaf(secrets, err)
 	}
-	if inner := errors.Unwrap(err); inner != nil {
-		scrubbedInner := scrubErrorTree(secrets, inner)
-		rewritten := secrets.ReferenceEchoes(err.Error())
-		if scrubbedInner != inner || rewritten != err.Error() {
-			return echoRewrittenError{text: rewritten, err: scrubbedInner}
-		}
-		return err
+	inner := errors.Unwrap(err)
+	if inner == nil {
+		return scrubErrorLeaf(secrets, err)
 	}
+	innerReplaced, scrubbedInner := scrubErrorTree(secrets, inner)
+	if text := secrets.ReferenceEchoes(err.Error()); innerReplaced || text != err.Error() {
+		return true, echoRewrittenError{text: text, err: scrubbedInner}
+	}
+	return false, err
+}
+
+func scrubErrorLeaf(secrets *secretcap.Resolution, err error) (replaced bool, scrubbed error) {
 	if text := secrets.ReferenceEchoes(err.Error()); text != err.Error() {
-		return scrubbedLeafError{text: text, sentinel: err}
+		return true, scrubbedLeafError{text: text, sentinel: err}
 	}
-	return err
+	return false, err
 }
 
 func scrubToolReject(secrets *secretcap.Resolution, reject *toolrejection.ToolReject) {

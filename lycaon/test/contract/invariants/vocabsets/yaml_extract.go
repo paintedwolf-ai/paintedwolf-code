@@ -111,7 +111,7 @@ var scenarioCall = regexp.MustCompile(`^/x-paintedwolf-scenarios/[0-9]+/vars/([a
 // NextStep.Program and Probe are rendered word by word and dispatched in
 // order. A key with the same spelling in another schema is not evidence.
 func yamlOrder(rel, location string) string {
-	if m := scenarioCall.FindStringSubmatch(location); m != nil && oarcopy.IsExecutable(m[1]) {
+	if m := scenarioCall.FindStringSubmatch(location); len(m) > 1 && oarcopy.IsExecutable(m[1]) {
 		return "ordered words of an example call"
 	}
 	match, _ := path.Match("lycaon/config/packs/*/*/host/next-steps/*.yaml", rel)

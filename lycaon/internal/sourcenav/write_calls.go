@@ -353,6 +353,7 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 		return navcapture.FileCapture{}, ctx.Err()
 	}
 	if out.Failure != nil {
+		//nolint:nilerr // The capture records the parse failure.
 		return navcapture.FileCapture{
 			Language:        out.Language,
 			ParseFailed:     true,

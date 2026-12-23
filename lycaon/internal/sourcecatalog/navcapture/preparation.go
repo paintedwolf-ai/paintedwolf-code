@@ -158,8 +158,10 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		done:           make(chan struct{}),
 	}
 
+	// The count outlives the subscribing call.
+	countCtx := context.WithoutCancel(ctx)
 	sub.eligible = sync.OnceValue(func() int {
-		return countRemainingEligible(context.Background(), sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
+		return countRemainingEligible(countCtx, sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
 	})
 	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
 	sub.req.ExcludedDeclarations = nil

@@ -40,7 +40,7 @@ func GuidanceEmissionOf(r *Run) *GuidanceEmission {
 	}
 	return RunPart(r, "guidance emission", func(r *Run) (*GuidanceEmission, error) {
 		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}, Banners: hintsites.New()}
-		for _, unit := range r.Corpus.Tree("lycaon/config/packs", ".md") {
+		for _, unit := range r.Tree("lycaon/config/packs", ".md") {
 			out.Banners.Template(unit.Rel, []byte(unit.Text()))
 		}
 		for _, f := range g.Files() {

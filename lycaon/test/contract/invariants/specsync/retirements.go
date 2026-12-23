@@ -60,7 +60,7 @@ func checkGeneratedNativeToolContracts(ctx context.Context, moduleRoot string, p
 	cmd.Dir = moduleRoot
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("codegen-native-tool-contracts --check failed: %v\n%s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("codegen-native-tool-contracts --check failed: %w\n%s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

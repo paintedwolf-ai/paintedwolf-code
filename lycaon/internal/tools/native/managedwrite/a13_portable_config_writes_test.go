@@ -686,6 +686,14 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 		})
 	}
 
+}
+
+// TestA13ProfileDeniesReachOnlyTheirOwnWrites covers mixed grants and the two
+// policy compositions that decide a deny.
+func TestA13ProfileDeniesReachOnlyTheirOwnWrites(t *testing.T) {
+	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "all effects", err)
+
 	// Mixed grants: denying replace_lines blocks sed while allowing yq and reads;
 	// denying jq_edit blocks yq while allowing sed and reads.
 	t.Run("mixed_grants_deny_replace_lines_allows_yq_and_read", func(t *testing.T) {

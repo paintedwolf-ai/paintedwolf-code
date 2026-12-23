@@ -51,6 +51,7 @@ func (s *verifyOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, i
 	return rec, ok, nil
 }
 
+//nolint:funlen // One execution ledger spans refusal, run, replay, and late failure.
 func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
 	scratchDir := t.TempDir()

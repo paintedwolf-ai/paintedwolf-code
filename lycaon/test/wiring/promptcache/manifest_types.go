@@ -90,13 +90,6 @@ type rawFileBriefingConfig struct {
 	} `yaml:"generation"`
 }
 
-type rawSummarizeConfig struct {
-	Pack struct {
-		InputBudgetTokens int `yaml:"input_budget_tokens"`
-		WireBudgetTokens  int `yaml:"wire_budget_tokens"`
-	} `yaml:"pack"`
-}
-
 // LoadConfigBudgetSnapshot decodes and validates the shipped YAML budget sources directly.
 func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 	pbBytes, err := config.Read(config.Rel("packs/painted-wolf/platform/host/prompt-budgets.yaml"))

@@ -18,7 +18,7 @@ func StatFingerprintFromInfo(info os.FileInfo) (StatFingerprint, bool) {
 		return StatFingerprint{}, false
 	}
 	return StatFingerprint{
-		Dev:       uint64(st.Dev),
+		Dev:       uint64(st.Dev), //nolint:gosec // An opaque device identity, compared only with itself.
 		Ino:       uint64(st.Ino),
 		Size:      info.Size(),
 		Mode:      info.Mode().Perm(),

@@ -43,6 +43,37 @@ func assertErrorTreeContainsNoSecret(t *testing.T, err error, secret string) {
 	}
 }
 
+// errorList cannot be compared, so an identity check on it would panic.
+type errorList []error
+
+func (l errorList) Error() string { return errors.Join(l...).Error() }
+
+func TestReferenceEchoesInErrorAcceptsUncomparableErrors(t *testing.T) {
+	const secretValue = "pw_synth_witness_beta"
+	fx := testsecret.New(t, "proj-1", "root-1", "sess-1")
+	token := fx.Put(t, "synthetic_witness", secretValue, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	res, err := fx.Service.Resolve(t.Context(), map[string]any{"op": token}, secretcap.ResolveContext{
+		ProjectID: "proj-1", ChatSessionID: "root-1", SessionID: "sess-1", ToolName: "yq", ToolCallID: "call-1",
+	})
+	if err != nil {
+		t.Fatalf("resolve synthetic secret: %v", err)
+	}
+	defer res.Finish(context.Background())
+
+	cause := errors.New("disk full")
+	for name, wrap := range map[string]func(error) error{
+		"joined":  func(err error) error { return errors.Join(err, cause) },
+		"wrapped": func(err error) error { return fmt.Errorf("publish: %w", err) },
+	} {
+		clean := wrap(errorList{cause})
+		if got := ReferenceEchoesInError(res, clean).Error(); got != clean.Error() {
+			t.Errorf("%s: clean error changed to %q", name, got)
+		}
+		echoed := ReferenceEchoesInError(res, wrap(errorList{errors.New("near " + secretValue)}))
+		assertErrorTreeContainsNoSecret(t, echoed, secretValue)
+	}
+}
+
 func TestReferenceEchoesInErrorScrubsTypedWrappingAndFailsClosed(t *testing.T) {
 	const (
 		secretValue   = "pw_synth_witness_alpha"

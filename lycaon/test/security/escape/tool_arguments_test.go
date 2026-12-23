@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -541,12 +540,4 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			}
 		})
 	}
-}
-
-func recordSummaries(recs []evidence.Record) []string {
-	out := make([]string, 0, len(recs))
-	for _, r := range recs {
-		out = append(out, r.Summary+" "+r.Path)
-	}
-	return out
 }

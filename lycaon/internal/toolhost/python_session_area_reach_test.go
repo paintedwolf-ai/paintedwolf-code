@@ -21,8 +21,6 @@ import (
 // across mounted areas, absent mounts, withheld output views, and restricted
 // workspace ReadGlobs.
 func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing.T) {
-	t.Parallel()
-
 	ctx := t.Context()
 	workspace := t.TempDir()
 	outDir := t.TempDir()

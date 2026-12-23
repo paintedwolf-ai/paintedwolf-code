@@ -274,38 +274,55 @@ func TestEditorSourceWriteRefusalsDiscardChainThroughDelivery(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// End-to-end refusal through landText when editor holds an unsaved draft.
-	t.Run("landText_unsaved_editor_discards_chain", func(t *testing.T) {
-		out := &tools.ToolInvocationOut{}
-		out.RecordSourceWrite("prior-inv", guidance.SourceNavCommittedWrite{
-			RootID: "r1", ViewID: "primary", Path: "pkg/prior.go",
-			BeforeRevision: beforeSHA, AfterRevision: afterSHA,
-			BeforeBytes: []byte(beforeText), AfterBytes: []byte(afterText),
-		})
-		docs := &fakeEditorDocuments{
-			unsaved: true,
-			docs:    map[string]*tools.EditorDocumentText{"r1/pkg/target.go": &baseBefore},
-		}
-		tctx := tools.ToolContext{
-			Identity:   tools.InvocationIdentity{ProjectID: "proj-unsaved", SessionID: "sess-unsaved", ToolCallID: "call-unsaved"},
-			Invocation: tools.Invocation{ID: "inv-unsaved"},
-			Source: tools.InvocationSource{
-				Roots:               []projectroot.RootRef{rootRef},
-				ActiveRootID:        "r1",
-				SourceWorkspaceKind: api.SourceWorkspaceKindProject,
-				EditorDocuments:     docs,
-			},
-			Effects: tools.InvocationEffects{Out: out},
-		}
-		st := sourceview.Text{Content: beforeText, Editor: &baseBefore}
-		landed, err := landEditedText(t.Context(), tctx, "write", resolved, st, editorTextProposal{Authored: afterText, Reviewed: afterText})
-		testutil.FailErr(t, "landEditedText unsaved", err)
-		if landed.saved {
-			t.Fatal("expected unsaved editor landing")
-		}
-		if got := len(out.Facts.SourceNav.Writes); got != 0 {
-			t.Fatalf("unsaved editor landing failed to discard write chain: got %d", got)
-		}
+// An editor holding an unsaved draft discards the chain through landEditedText.
+func TestUnsavedEditorLandingDiscardsWriteChain(t *testing.T) {
+	beforeText := "package pkg\nfunc Alpha() int { return 1 }\n"
+	afterText := "package pkg\nfunc Alpha(n int) int { return n }\n"
+	beforeSHA := textfile.SHA256([]byte(beforeText))
+	afterSHA := textfile.SHA256([]byte(afterText))
+	rootDir := t.TempDir()
+	rootRef := projectroot.RootRef{ID: "r1", Path: rootDir, IsPrimary: true}
+	resolved := projectpaths.Resolved{
+		Root:        rootRef,
+		ScopeRel:    "pkg/target.go",
+		Abs:         filepath.Join(rootDir, "pkg/target.go"),
+		DisplayPath: "pkg/target.go",
+	}
+
+	baseBefore := tools.EditorDocumentText{
+		ID: "doc-1", RootID: "r1", Path: "pkg/target.go",
+		Revision: 1, Text: beforeText, SHA256: beforeSHA, BaseSHA256: beforeSHA,
+	}
+	out := &tools.ToolInvocationOut{}
+	out.RecordSourceWrite("prior-inv", guidance.SourceNavCommittedWrite{
+		RootID: "r1", ViewID: "primary", Path: "pkg/prior.go",
+		BeforeRevision: beforeSHA, AfterRevision: afterSHA,
+		BeforeBytes: []byte(beforeText), AfterBytes: []byte(afterText),
 	})
+	docs := &fakeEditorDocuments{
+		unsaved: true,
+		docs:    map[string]*tools.EditorDocumentText{"r1/pkg/target.go": &baseBefore},
+	}
+	tctx := tools.ToolContext{
+		Identity:   tools.InvocationIdentity{ProjectID: "proj-unsaved", SessionID: "sess-unsaved", ToolCallID: "call-unsaved"},
+		Invocation: tools.Invocation{ID: "inv-unsaved"},
+		Source: tools.InvocationSource{
+			Roots:               []projectroot.RootRef{rootRef},
+			ActiveRootID:        "r1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			EditorDocuments:     docs,
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	st := sourceview.Text{Content: beforeText, Editor: &baseBefore}
+	landed, err := landEditedText(t.Context(), tctx, "write", resolved, st, editorTextProposal{Authored: afterText, Reviewed: afterText})
+	testutil.FailErr(t, "landEditedText unsaved", err)
+	if landed.saved {
+		t.Fatal("expected unsaved editor landing")
+	}
+	if got := len(out.Facts.SourceNav.Writes); got != 0 {
+		t.Fatalf("unsaved editor landing failed to discard write chain: got %d", got)
+	}
 }
