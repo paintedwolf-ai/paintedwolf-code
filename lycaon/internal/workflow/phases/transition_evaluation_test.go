@@ -353,13 +353,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 	testutil.FailErr(t, "create session", err)
 	run := &api.WorkflowRun{
 		ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: route.manifest.ID, WorkflowVersion: c.version,
-		CurrentPhase: route.phase.ID, Status: c.status,
-	}
-	if c.status.IsTerminal() {
-		run.CompletedAt = new(time.Now().UTC())
-	}
-	if c.status == api.WorkflowRunStatusFailed {
-		run.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode}
+		CurrentPhase: route.phase.ID, Status: api.WorkflowRunStatusRunning,
 	}
 	if route.child {
 		parent := &api.WorkflowRun{
@@ -370,13 +364,22 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 		run.ParentRunID = &parent.ID
 	}
 	testutil.FailErr(t, "create run", h.mgr.Store.State.CreateState(ctx, run, h.dir, c.vars))
+	stored, _ := h.stored(t, run.ID)
+	if c.status != stored.Status {
+		stored.Status = c.status
+		if c.status.IsTerminal() {
+			stored.CompletedAt = new(time.Now().UTC())
+		}
+		if c.status == api.WorkflowRunStatusFailed {
+			stored.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode}
+		}
+		testutil.FailErr(t, "set run status", h.mgr.Store.State.Update(ctx, stored))
+	}
 	h.reads.err = c.sessionErr
 	h.runs.manifestErr, h.runs.varsErr, h.runs.childErr = c.manifestErr, c.varsErr, c.childErr
 	if c.childOpen {
 		h.runs.child = &api.WorkflowRun{ID: uuid.NewString(), ParentRunID: &run.ID, Status: api.WorkflowRunStatusRunning}
 	}
-	stored, err := h.mgr.Store.Runs.Get(ctx, run.ID)
-	testutil.FailErr(t, "read run", err)
 	return stored
 }
 
