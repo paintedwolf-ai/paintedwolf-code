@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/git"
@@ -18,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/hostrelations"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -71,7 +74,31 @@ func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, reade
 	hostrelations.Bind(readers, &hostrelations.Source{
 		SessionID: tctx.Identity.SessionID, External: tctx.ObservesHostProcesses(),
 		Capture: hostprocess.CaptureHost, Runs: r.jobs.RunsByLineage, Host: hostos.Host{},
+		Roots: func(ctx context.Context) ([]confine.SandboxRoot, bool) {
+			return r.host.Executor.Boundary.SandboxRoots(ctx, tctx)
+		},
+		Grants: func(ctx context.Context) ([]capabilitygrants.Standing, error) {
+			_, reach, err := r.hostResources(ctx, tctx)
+			if err != nil {
+				return nil, err
+			}
+			return r.host.Executor.Process.CapabilityStandings(ctx, tctx, reach.Offered)
+		},
+		Resources: func(ctx context.Context) (hostresources.Snapshot, error) {
+			snapshot, _, err := r.hostResources(ctx, tctx)
+			return snapshot, err
+		},
 	})
+}
+
+// hostResources reads the snapshot and reach the session's own prompt states.
+func (r recordReaders) hostResources(ctx context.Context, tctx tools.ToolContext) (hostresources.Snapshot, hostresources.Reach, error) {
+	sess, err := r.sessions.Manager.Store.Sessions.Get(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return hostresources.Snapshot{}, hostresources.Reach{}, err
+	}
+	snapshot, reach := r.sessions.Manager.Profiles.HostResources(ctx, sess, tctx.ProfileID())
+	return snapshot, reach, nil
 }
 
 // bindGit attaches one visible root's Git history and status, read from

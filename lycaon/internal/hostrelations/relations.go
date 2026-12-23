@@ -7,8 +7,11 @@ import (
 	"math"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
@@ -23,10 +26,38 @@ type Source struct {
 	// Runs maps each launch of the session to its recorded run.
 	Runs func(session string) map[string]string
 	Host Machine
+	// Roots lists what the sandbox opens; false when it has no boundary.
+	Roots func(ctx context.Context) ([]confine.SandboxRoot, bool)
+	// Grants reports the session's standing on each capability.
+	Grants func(ctx context.Context) ([]capabilitygrants.Standing, error)
+	// Resources is the host-resource snapshot of the session.
+	Resources func(ctx context.Context) (hostresources.Snapshot, error)
 
+	host      perStatement[snapshot]
+	roots     perStatement[sandbox]
+	grants    perStatement[[]capabilitygrants.Standing]
+	resources perStatement[hostresources.Snapshot]
+}
+
+// perStatement holds one observation for as long as its statement runs.
+type perStatement[T any] struct {
 	mu        sync.Mutex
 	statement *recordrelations.StatementScope
-	held      snapshot
+	value     T
+}
+
+func (p *perStatement[T]) read(ctx context.Context, observe func(context.Context) (T, error)) (T, error) {
+	scope := recordrelations.StatementScopeFrom(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if scope != nil && scope == p.statement {
+		return p.value, nil
+	}
+	value, err := observe(ctx)
+	if err == nil {
+		p.statement, p.value = scope, value
+	}
+	return value, err
 }
 
 // Machine is what the platform reports about itself.
@@ -48,24 +79,22 @@ func Bind(readers *recordrelations.Readers, s *Source) {
 	readers.Processes = s.processes
 	readers.ListeningPorts = s.listeningPorts
 	readers.SystemInfo = s.systemInfo
+	readers.SandboxRoots = s.sandboxRoots
+	readers.Grants = s.capabilityGrants
+	readers.HostResources = s.hostResources
 }
 
 // snapshot returns the statement's one capture, so its relations agree.
 func (s *Source) snapshot(ctx context.Context) (snapshot, error) {
-	scope := recordrelations.StatementScopeFrom(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if scope != nil && scope == s.statement {
-		return s.held, nil
-	}
-	capture, err := s.Capture(ctx, s.SessionID)
-	if err != nil {
-		return snapshot{}, err
-	}
-	// A run is recorded before its process starts, so every captured launch
-	// already has its record.
-	s.statement, s.held = scope, snapshot{Capture: capture, runs: s.Runs(s.SessionID)}
-	return s.held, nil
+	return s.host.read(ctx, func(ctx context.Context) (snapshot, error) {
+		capture, err := s.Capture(ctx, s.SessionID)
+		if err != nil {
+			return snapshot{}, err
+		}
+		// A run is recorded before its process starts, so every captured
+		// launch already has its record.
+		return snapshot{Capture: capture, runs: s.Runs(s.SessionID)}, nil
+	})
 }
 
 func (c snapshot) run(p hostprocess.CapturedProcess) *string {

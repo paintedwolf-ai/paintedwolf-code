@@ -110,7 +110,7 @@ CREATE TABLE records.review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, pu
 CREATE TABLE records.scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER, PRIMARY KEY(pass_id,severity));
 CREATE TABLE records.host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
 CREATE TABLE records.sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
-CREATE TABLE records.grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
+CREATE TABLE records.grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER);
 CREATE TABLE records.processes(pid INTEGER NOT NULL, incarnation TEXT NOT NULL, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT, cpu_ms INTEGER, resident_bytes INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY(pid,incarnation));
 CREATE TABLE records.listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, incarnation TEXT, owned INTEGER, job_id TEXT, captured_at TEXT NOT NULL, PRIMARY KEY(port,protocol,address,pid));
 CREATE TABLE records.system_info(os TEXT NOT NULL, arch TEXT, os_version TEXT, cpu_count INTEGER, memory_bytes INTEGER);

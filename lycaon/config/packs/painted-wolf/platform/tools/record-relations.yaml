@@ -649,7 +649,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: host_snapshot
     reader: none
   grants:
     database: records
