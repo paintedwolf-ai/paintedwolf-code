@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createSessionsClient } from "../../api/http-capabilities/sessions.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import type { InvestigationTransfer } from "../../api/types.ts";
+import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
 
 afterEach(cleanup);
 
@@ -105,5 +108,65 @@ describe("worker investigations", () => {
     flush();
     await screen.findByRole("button", { name: /Review worker/ });
     expect(screen.queryByRole("button", { name: /Check previous/ })).toBeNull();
+  });
+
+  // Every way the host can answer a copy, and whether a later check may
+  // still find it saved.
+  const answers = [
+    { answer: "a refused field", error: new LycaonApiError("", 400, "invalid_request", { details: { field: "destination" } }), settled: true, checkSettled: true },
+    { answer: "a reused operation", error: new LycaonApiError("", 409, "idempotency_conflict"), settled: true, checkSettled: true },
+    { answer: "a busy database", error: new LycaonApiError("", 409, "database_busy"), settled: true, checkSettled: false },
+    { answer: "an unreadable database", error: new LycaonApiError("", 503, "database_unreadable"), settled: true, checkSettled: false },
+    { answer: "changed access", error: new LycaonApiError("", 409, "database_access_changed"), settled: true, checkSettled: false },
+    { answer: "an unconfirmed commit", error: new LycaonApiError("", 409, "database_commit_unconfirmed"), settled: false, checkSettled: false },
+    { answer: "a host fault", error: new LycaonApiError("", 500, "internal_error"), settled: false, checkSettled: false },
+    { answer: "no reply", error: new Error("reply lost"), settled: false, checkSettled: false },
+  ];
+
+  function mount(transfer: (request: InvestigationTransfer) => Promise<{ generation: number; partial: boolean }>) {
+    Element.prototype.scrollIntoView = vi.fn();
+    const pending = new InvestigationReceipts();
+    const client = stubClient({
+      listSessionInvestigations: async () => ({ offers: [{
+        adopt: true, owner: "a".repeat(64), digest: "d".repeat(64), table: "tasks", worker: "Worker", partial: false,
+        source_generation: 1, destination_generation: 3,
+      }], coverage: { gaps: [] } }),
+      transferSessionInvestigation: async (_session, request) => transfer(request),
+    });
+    render(() => <InvestigationActions pending={pending} client={client} projectId="p" sessionId="s" rootId="r" name="src.db" generation={3} />);
+    flush();
+    return pending.for(client);
+  }
+
+  async function copy() {
+    fireEvent.click(screen.getByRole("button", { name: "Review worker tables" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Worker table" }));
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: /tasks/ }));
+    flush();
+    fireEvent.click(screen.getByRole("button", { name: "Create table" }));
+  }
+
+  it.each(answers)("after $answer to a copy, keeps the choice exactly when nothing was saved", async ({ error, settled }) => {
+    const sent: InvestigationTransfer[] = [];
+    const pending = mount(async (request) => { sent.push(request); throw error; });
+    await copy();
+    await vi.waitFor(() => expect(screen.getByRole("status").textContent).not.toBe(""));
+    expect(pending.size).toBe(settled ? 0 : 1);
+    expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!settled);
+    fireEvent.click(screen.getByRole("button", { name: settled ? "Create table" : "Check copy receipt" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.action).toBe(settled ? "copy" : "check");
+    expect(sent[1]?.operation_id === sent[0]?.operation_id).toBe(!settled);
+  });
+
+  it.each(answers)("after $answer to a receipt check, forgets the copy only when it is settled", async ({ error, checkSettled }) => {
+    let calls = 0;
+    const pending = mount(async () => { throw calls++ ? error : new Error("reply lost"); });
+    await copy();
+    fireEvent.click(await screen.findByRole("button", { name: "Check copy receipt" }));
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await vi.waitFor(() => expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!checkSettled));
+    expect(pending.size).toBe(checkSettled ? 0 : 1);
   });
 });

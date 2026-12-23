@@ -7,6 +7,7 @@ import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
+import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
 
 type Props = { client: LycaonClient; sessionId: string; row: SessionDatabase };
 type Pending = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult };
@@ -64,8 +65,8 @@ export function DatabaseArchiveActions(props: Props) {
       current();
       if (result.generation !== row.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
       setPending({ request, result });
-    } catch {
-      setStatus("Review unavailable. Check the table name, file and database generation.");
+    } catch (error) {
+      setStatus(databaseFailureCopy(error, "Review unavailable. Check the table name, file and database generation."));
     } finally {
       setBusy(false);
     }
@@ -104,9 +105,16 @@ export function DatabaseArchiveActions(props: Props) {
         reset();
         setStatus(`Committed at generation ${receipt.generation}. Refresh to see current tables.`);
       }
-    } catch {
-      if (request.action !== "export") setUncertain(true);
-      setStatus(request.action === "export" ? "Export not confirmed." : "Commit unconfirmed. Check the receipt before starting another operation.");
+    } catch (error) {
+      if (request.action === "export") {
+        setStatus(databaseFailureCopy(error, "Export not confirmed."));
+      } else if (nothingSaved(error, checking)) {
+        reset();
+        setStatus(checking ? "Nothing was saved." : databaseFailureCopy(error, "The database changed after this review. Review it again before continuing."));
+      } else {
+        setUncertain(true);
+        setStatus(databaseFailureCopy(error, "Commit unconfirmed. Check the receipt before starting another operation."));
+      }
     } finally {
       setBusy(false);
     }

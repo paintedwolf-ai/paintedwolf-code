@@ -3,6 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 
 afterEach(cleanup);
@@ -73,6 +74,19 @@ it("checks an uncertain restore without a second destructive approval", async ()
   await click("Check transfer receipt");
   await waitFor(() => expect(review).toHaveBeenCalledTimes(3));
   expect(review.mock.calls[2]?.[1]).toEqual({ ...review.mock.calls[1]?.[1], mode: "check" });
+});
+
+it.each([
+  { answer: "refused", error: new LycaonApiError("", 400, "invalid_request"), saved: false },
+  { answer: "unconfirmed", error: new LycaonApiError("", 409, "database_commit_unconfirmed"), saved: undefined },
+])("asks for a receipt check only when a restore has no known result ($answer)", async ({ error, saved }) => {
+  const review = mount();
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  review.mockRejectedValueOnce(error);
+  await click("Approve restore");
+  await screen.findByRole("button", { name: saved === undefined ? "Check transfer receipt" : "Review recovery" });
+  expect(screen.queryByRole("button", { name: "Approve restore" })).toBeNull();
 });
 
 it("opens the hidden browser picker and reviews selected bytes before import", async () => {
