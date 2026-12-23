@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -95,6 +96,8 @@ type Catalog struct {
 	onJoinWait  func()
 	Literals    *LiteralSearch
 	Captures    *navcapture.CaptureIndex
+	// Syntax holds parsed files by content, for every reader of every project.
+	Syntax *graph.Cache
 }
 
 type scopeRegistration struct {
@@ -145,6 +148,7 @@ func New() *Catalog {
 		byteBudget:  defaultByteBudget,
 		now:         time.Now, build: buildSnapshot,
 		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
+		Syntax:   newSyntaxCache(),
 	}
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}

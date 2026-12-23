@@ -142,7 +142,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 			inputs[ord].reason = "oversized"
 			continue
 		}
-		e, err := s.cache.get(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, s.parser, s.view, s.transient)
+		e, err := s.cache.get(ctx, key{s.version, f}, s.parser, s.view, s.transient)
 		switch {
 		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
 			inputs[ord].reason = "parse_error"

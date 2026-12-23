@@ -66,39 +66,67 @@ func (p *countedParser) Parse(ctx context.Context, _ File, b []byte) (Syntax, er
 	return Syntax{Nodes: []Node{{Kind: "module", Line: 1, Column: 1, End: len(b), Parent: -1}}}, nil
 }
 
-func TestScopeCacheReusesBytesAcrossRevisionsOnlyWithinAuthority(t *testing.T) {
+// Whoever caused a parse, every reader that lists the same bytes is served by
+// it, and a reader is refused only by its own view.
+func TestOneParsePerContentServesEveryReader(t *testing.T) {
 	c := NewCacheWithBudget(nil)
 	p := &countedParser{}
-	v := fixture(map[string]string{"a.py": "one"})
-	load := func() {
+	readers := map[string]*lease{}
+	for _, name := range []string{"person", "agent", "another chat"} {
+		v := fixture(map[string]string{"a.py": "one"})
+		v.id = Identity{RootID: name, Label: name, SnapshotID: name, Visibility: name}
+		readers[name] = v
+	}
+	load := func(name string) error {
 		t.Helper()
+		v := readers[name]
 		files, _ := v.Files(t.Context())
-		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
-		got, err := c.get(t.Context(), k, p, v, c.memory.external)
+		got, err := c.get(t.Context(), key{p.Version(), files[0]}, p, v, nil)
 		if got != nil {
 			defer c.unpin(got)
+			if got.data.text != v.data["a.py"] {
+				t.Fatalf("%s read %q", name, got.data.text)
+			}
 		}
-		if err != nil || got.data.text != v.data["a.py"] {
-			t.Fatalf("wrong source: %v, %+v", err, got)
+		return err
+	}
+	for name := range readers {
+		if err := load(name); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p.calls.Load() != 1 {
+			t.Fatalf("%s parsed the same bytes again", name)
 		}
 	}
-	load()
-	v.id.SnapshotID = "two"
-	load()
-	if v.reads.Load() != 1 || p.calls.Load() != 1 {
-		t.Fatalf("warm parse: %+v", c.Stats())
+	readers["agent"].data["a.py"] = "two"
+	if err := load("agent"); err != nil || p.calls.Load() != 2 {
+		t.Fatalf("changed bytes were not parsed: %v", err)
 	}
-	v.data["a.py"] = "two"
-	load()
-	v.id.Visibility = "worker"
-	load()
-	v.id.RootID = "other"
-	load()
-	c.Revoke("other")
-	v.id.RootID = "another"
-	load()
-	if p.calls.Load() != 5 || c.Stats().Evicted != 1 {
-		t.Fatalf("wrong invalidation: %+v", c.Stats())
+	if err := load("person"); err != nil || p.calls.Load() != 2 {
+		t.Fatalf("one reader's change cost another its parse: %v", err)
+	}
+	readers["person"].revoked.Store(true)
+	before := c.Stats()
+	if err := load("person"); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("a hit was served without permission: %v", err)
+	}
+	if c.Stats() != before {
+		t.Fatal("a refused reader touched the cache")
+	}
+}
+
+// What one reader works with, or what the cache keeps, never refuses another.
+func TestReadersDoNotShareWorkingMemory(t *testing.T) {
+	c := NewCacheWithBudget(nil)
+	for _, root := range []string{"a", "b", "c", "d", "e"} {
+		release, err := c.reserveTransient(t.Context(), root, MaxRootBytes, nil)
+		if err != nil {
+			t.Fatalf("%s refused by the others: %v", root, err)
+		}
+		defer release()
+		if _, err := c.reserveTransient(t.Context(), root, 1, nil); !errors.Is(err, ErrLimit) {
+			t.Fatalf("%s exceeded its own bound: %v", root, err)
+		}
 	}
 }
 
@@ -108,7 +136,7 @@ func TestConcurrentParseHasIndependentCancellation(t *testing.T) {
 		p := &countedParser{gate: make(chan struct{})}
 		v := fixture(map[string]string{"a.py": "one"})
 		files, _ := v.Files(t.Context())
-		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+		k := key{p.Version(), files[0]}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var first, second error
@@ -186,12 +214,12 @@ func TestRevocationBeforeAndAfterParseDoesNotRepopulate(t *testing.T) {
 				}
 				c := NewCacheWithBudget(b)
 				files, _ := v.Files(t.Context())
-				k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+				k := key{p.Version(), files[0]}
 				var got *entry
 				var err error
 				go func() { got, err = c.get(t.Context(), k, p, v, c.memory.external) }()
 				synctest.Wait()
-				c.Revoke(k.root)
+				_ = c.Close()
 				close(gate)
 				synctest.Wait()
 				if got != nil || !errors.Is(err, ErrRevoked) {
@@ -211,7 +239,7 @@ func TestPinnedUnitChargeOutlivesEviction(t *testing.T) {
 	p := &countedParser{}
 	v := fixture(map[string]string{"a.py": "src"})
 	files, _ := v.Files(t.Context())
-	k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+	k := key{p.Version(), files[0]}
 	e, err := c.get(t.Context(), k, p, v, c.memory.external)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -220,7 +248,7 @@ func TestPinnedUnitChargeOutlivesEviction(t *testing.T) {
 	if got, err := c.get(t.Context(), k, p, v, c.memory.external); got != nil || !errors.Is(err, ErrRevoked) {
 		t.Fatalf("cache ignored lease: %v", err)
 	}
-	c.Revoke(k.root)
+	_ = c.Close()
 	if b.bytes.Load() != e.data.bytes() {
 		t.Fatalf("pinned charge %d want %d", b.bytes.Load(), e.data.bytes())
 	}
@@ -249,7 +277,7 @@ func TestSourceBudgetEndsBeforeSharedSyntax(t *testing.T) {
 			t.Fatal("invocation leaked into session")
 		}
 	}
-	cache.Revoke(v.id.RootID)
+	_ = cache.Close()
 	if p.calls.Load() != 1 || retained.bytes.Load() != 0 || cache.Stats().Bytes != 0 {
 		t.Fatalf("wrong cache lifetime: %+v", cache.Stats())
 	}
@@ -421,7 +449,7 @@ func TestCanceledParseOwnerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
 				defer cancel()
 				p := &retiringParser{owner: ctx, failure: tc.failure}
 				files, _ := leader.Files(t.Context())
-				k := key{leader.id.RootID, leader.id.Visibility, p.Version(), files[0]}
+				k := key{p.Version(), files[0]}
 				var first, second error
 				go func() { _, first = c.get(ctx, k, p, leader, nil) }()
 				synctest.Wait()

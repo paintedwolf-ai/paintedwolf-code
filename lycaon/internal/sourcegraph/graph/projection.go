@@ -28,14 +28,14 @@ func (c *Cache) BeginProjection(ctx context.Context, rootID string, size int64, 
 	if size < 0 || size > MaxFileBytes {
 		return nil, nil, ErrLimit
 	}
-	if !c.available(rootID) {
+	if !c.available() {
 		return nil, nil, ErrRevoked
 	}
 	a, free, err := c.reserveProjection(ctx, rootID, size, budget, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !c.available(rootID) {
+	if !c.available() {
 		free()
 		return nil, nil, ErrRevoked
 	}
@@ -43,10 +43,10 @@ func (c *Cache) BeginProjection(ctx context.Context, rootID string, size int64, 
 	return context.WithValue(ctx, navigationKey{}, l), sync.OnceFunc(l.close), nil
 }
 
-func (c *Cache) available(root string) bool {
+func (c *Cache) available() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.closed && !c.retired[root]
+	return !c.closed
 }
 
 func (l *navigationLease) close() {
@@ -87,13 +87,13 @@ func ProjectCapture(ctx context.Context, file File, src []byte, project func(con
 		}
 	}()
 	sum := sha256.Sum256(src)
-	if hex.EncodeToString(sum[:]) != file.Digest || !l.arena.cache.available(l.arena.root) {
+	if hex.EncodeToString(sum[:]) != file.Digest || !l.arena.cache.available() {
 		return ErrRevoked
 	}
 	if err := project(context.WithValue(ctx, projectionKey{}, l.arena)); err != nil {
 		return err
 	}
-	if !l.arena.cache.available(l.arena.root) {
+	if !l.arena.cache.available() {
 		return ErrRevoked
 	}
 	return ctx.Err()

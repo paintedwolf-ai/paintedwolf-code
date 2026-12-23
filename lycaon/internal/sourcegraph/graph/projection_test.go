@@ -48,7 +48,7 @@ func TestProjectionReservationOwnsCaptureLifetime(t *testing.T) {
 				case "cancel":
 					cancel()
 				case "revoke":
-					c.Revoke("root")
+					_ = c.Close()
 				case "growth":
 					return AdmitSyntax(ctx, nodeBatch+1)
 				default:

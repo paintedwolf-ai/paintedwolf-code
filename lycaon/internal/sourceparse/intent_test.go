@@ -42,7 +42,7 @@ func selectedPreview(t *testing.T, w workspace, request string) relation.Preview
 	q := &previewQueue{}
 	c := &command{p: New()}
 	c.cache = graph.NewCacheWithBudget(c)
-	defer c.cache.Revoke(frame.Entries()[0].Key)
+	defer c.cache.Close()
 	broker, err := frame.StoredBroker("/db", true, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
 		q.source = graph.NewSourceWithBudget(c.cache, leased{w, key, 1}, c.p, c)
 		return q.source, q.source, nil

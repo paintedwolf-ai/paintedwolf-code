@@ -61,7 +61,7 @@ func TestDraftPromotionKeepsGraphFactsAndRetiresTheDraftName(t *testing.T) {
 	if c.p.ParseCount() != parses {
 		t.Fatal("a refused name parsed source")
 	}
-	c.cache.Revoke(draft.Key)
+	testutil.FailErr(t, "close cache", c.cache.Close())
 	if b := c.bytes.Load() + retained.bytes.Load(); b != 0 {
 		t.Fatalf("%d charged bytes after revocation", b)
 	}

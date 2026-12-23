@@ -362,7 +362,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
+		k := key{s.version, ef.file}
 		e, err := s.readSummaryPass(ctx, k, v.layout, true)
 		if err != nil {
 			if errors.Is(err, ErrSourceChanged) {
