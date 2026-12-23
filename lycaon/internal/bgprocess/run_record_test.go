@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -27,6 +29,9 @@ const (
 	// overrunScript outlives the limit startRun gives it. Programs have no limit,
 	// and both pipeline modes share one, so only background jobs run it.
 	overrunScript = "exec sleep 61"
+	lastSecret    = "private-last-line-value-4182"
+	lastLines     = "first\nprivate-last-line"
+	printScript   = "printf 'first\\nprivate-last-line'"
 )
 
 // runLedger records what a registry commits and what was visible at that moment.
@@ -39,6 +44,9 @@ type runLedger struct {
 	early     []string
 	completed []bool
 	refuse    error
+	onEnd     func(processruns.Start)
+	// notices names what announced an ended job.
+	notices []string
 }
 
 func (l *runLedger) Start(ctx context.Context, start processruns.Start) (processruns.Run, error) {
@@ -65,6 +73,9 @@ func (l *runLedger) Running(_ context.Context, run processruns.Run) error {
 func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.End) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.onEnd != nil {
+		l.onEnd(l.starts[len(l.starts)-1])
+	}
 	l.ends = append(l.ends, end)
 	return true, nil
 }
@@ -73,6 +84,13 @@ func (l *runLedger) complete(context.Context, bgprocess.Completion) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.completed = append(l.completed, len(l.ends) == 1)
+	l.notices = append(l.notices, "completion")
+}
+
+func (l *runLedger) notice(source string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.notices = append(l.notices, source)
 }
 
 func newRunLedger(t *testing.T) (*runLedger, *bgprocess.Registry) {
@@ -81,7 +99,24 @@ func newRunLedger(t *testing.T) (*runLedger, *bgprocess.Registry) {
 		t.Skip("unix command fixtures")
 	}
 	ledger := &runLedger{}
-	ledger.registry = newTestRegistry(t, bgprocess.DefaultConfig(), bgprocess.Hooks{Complete: ledger.complete, Runs: ledger})
+	ledger.registry = newTestRegistry(t, bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Complete: ledger.complete, Runs: ledger,
+		Publish: func(_ context.Context, _, _ string, event api.BackgroundProcessEvent) {
+			if event.Stream == "exit" {
+				ledger.notice("exit event")
+			}
+		},
+		PublishProject: func(_ context.Context, event api.ProjectBackgroundEvent) {
+			if !event.Running {
+				ledger.notice("project event")
+			}
+		},
+	})
+	ledger.registry.Output.SetWatchOutputHook(t.Context(), func(ctx context.Context, sessionID, handle string) {
+		if state, err := ledger.registry.Output.InspectProcessOutput(ctx, sessionID, handle, 0); err == nil && state.HasExit {
+			ledger.notice("output watch")
+		}
+	})
 	return ledger, ledger.registry
 }
 
@@ -89,9 +124,12 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 	t.Helper()
 	if launch == "program" {
 		return registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-			SessionID: runSession, CommandLine: script,
-			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			SessionID: runSession, ProjectID: "project", CommandLine: script,
+			Run: func(ctx context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 				switch script {
+				case printScript:
+					_, err := io.WriteString(stdout, lastLines)
+					return bgprocess.ProgramJobResult{}, err
 				case "exit 0":
 					return bgprocess.ProgramJobResult{}, nil
 				case "exit 3", "kill -KILL $$":
@@ -107,7 +145,7 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 		limit = 5 * time.Second
 	}
 	return registry.StartPipeline(t.Context(), bgprocess.PipelineSpec{
-		Timeout: limit, SessionID: runSession, Mode: bgprocess.JobMode(launch), Runner: hostcmd.NewRunner(),
+		Timeout: limit, SessionID: runSession, ProjectID: "project", Mode: bgprocess.JobMode(launch), Runner: hostcmd.NewRunner(),
 		Request: hostcmd.Request{
 			Launch: exec.HostLaunch("run record test"), ProjectDir: t.TempDir(), BeforeStart: prepare,
 			Stages: []exec.Stage{{Name: "/bin/sh", Args: []string{"-c", script}}},
@@ -188,6 +226,55 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 	}
 }
 
+// A reader that finds a job ended has all of its output, even where it ends in
+// the start of a protected value, and nothing announces the end before a reader
+// can find it.
+func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
+	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
+		t.Run(launch, func(t *testing.T) {
+			ledger, registry := newRunLedger(t)
+			registry.Output.SetCaptureProjector(captureprojection.New(protecting(lastSecret), nil))
+			var output strings.Builder
+			var delivered int64
+			var early []string
+			ledger.onEnd = func(start processruns.Start) {
+				early = slices.Clone(ledger.notices)
+				read, err := registry.Output.ReadRawOutput(start.SessionID, start.Handle, 0)
+				if err != nil {
+					t.Errorf("read output at the end: %v", err)
+				}
+				for _, chunk := range read.Output.Chunks {
+					output.WriteString(chunk.Text)
+				}
+				rows, err := registry.Output.Rows(t.Context(), start.SessionID, start.Handle)
+				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
+					t.Errorf("output rows at the end = %+v, %v", rows, err)
+				}
+				for _, row := range rows.Rows {
+					delivered = row.EndOffset
+				}
+			}
+			handle, err := startRun(t, registry, launch, printScript, nil)
+			testutil.FailErr(t, "start job", err)
+			_, _, err = registry.Lifecycle.Wait(t.Context(), runSession, handle)
+			testutil.FailErr(t, "await job", err)
+			// An awaited job announces its end only once it is shown.
+			testutil.FailErr(t, "show job", registry.Output.Promote(t.Context(), runSession, handle))
+
+			ledger.mu.Lock()
+			defer ledger.mu.Unlock()
+			if output.String() != lastLines || delivered != int64(len(lastLines)) || len(early) != 0 || len(ledger.ends) != 1 {
+				t.Fatalf("at the end: output %q, rows through %d, announced by %v, %d terminal records", output.String(), delivered, early, len(ledger.ends))
+			}
+			for _, source := range []string{"completion", "exit event", "project event", "output watch"} {
+				if !slices.Contains(ledger.notices, source) {
+					t.Errorf("no %s after the end in %v", source, ledger.notices)
+				}
+			}
+		})
+	}
+}
+
 // A start that fails after its record ends that record with a typed reason, and
 // a start that cannot be recorded returns no handle.
 func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
@@ -230,15 +317,20 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 	}
 }
 
-// A run that ends by itself records what its exit status leaves out: the stop
-// policy's code before the error's own kind, and the screened error text.
-func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
-	const secret = "private-failure-value-7315"
+func protecting(secret string) *secretmatch.Matcher {
 	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
 			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}
 	})
+	return matcher
+}
+
+// A run that ends by itself records what its exit status leaves out: the stop
+// policy's code before the error's own kind, and the screened error text.
+func TestEndedRunsRecordWhatTheirExitStatusLeavesOut(t *testing.T) {
+	const secret = "private-failure-value-7315"
+	matcher := protecting(secret)
 	for _, failure := range []struct {
 		err  error
 		want processruns.Reason
