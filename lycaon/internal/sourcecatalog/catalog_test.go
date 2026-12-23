@@ -488,7 +488,7 @@ func buildForCaller(t *testing.T, catalog *Catalog, key string, root Root) weak.
 	t.Helper()
 	host := &callerHost{services: []string{"closed host"}}
 	ctx := context.WithValue(t.Context(), callerValueKey{}, host)
-	if claim := catalog.claim(ctx, key, "p1", []Root{root}, rebuildAlways); !claim.build {
+	if claim := catalog.claim(ctx, key, "p1", []Root{root}, rebuildAlways); claim.context == nil {
 		t.Fatal("a cold record did not start a build")
 	}
 	catalog.publish(key, Snapshot{Roots: []Root{root}}, nil)
