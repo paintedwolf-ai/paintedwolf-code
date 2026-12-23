@@ -34,6 +34,7 @@ type Relation struct {
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	Evidence            Evidence
+	ReadColumns         ReadColumns
 	Untrusted           []string
 	Persistable         bool
 	Completeness        Completeness

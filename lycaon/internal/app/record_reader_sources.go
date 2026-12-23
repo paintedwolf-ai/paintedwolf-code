@@ -104,6 +104,14 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 }
 
+func (s appWorkerRosterSource) MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error) {
+	if s.records == nil || strings.TrimSpace(workerID) == "" || s.rootSession == "" {
+		return nil, nil
+	}
+	actor := workerrecords.Actor{SessionID: s.rootSession, Role: workerrecords.RoleCoordinator, PrincipalID: s.rootSession}
+	return s.records.Messages.MessageStates(ctx, actor, workerID)
+}
+
 func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil

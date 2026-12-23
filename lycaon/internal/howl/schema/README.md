@@ -456,13 +456,13 @@ CREATE TABLE held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, s
 ## records.workers
 
 ```sql
-CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, workspace_state TEXT, about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, replies_waiting INTEGER NOT NULL, results_ahead INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, ended_at TEXT);
 ```
 
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, reply_state TEXT, unread INTEGER NOT NULL, read_at TEXT, read_state TEXT NOT NULL, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports

@@ -53,7 +53,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 		if e.Evidence.Kind != NoEvidence && !vocab.EvidenceKinds[e.Evidence.Kind] {
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
-		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
+		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence, ReadColumns: e.ReadColumns,
 			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires}
 		for _, col := range t.Columns {
 			if col.Hidden {
@@ -66,7 +66,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			r.Columns = append(r.Columns, col.Name)
 		}
 		all := append(slices.Clone(r.Columns), r.Arguments...)
-		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.Untrusted)
+		named := slices.Concat(e.Evidence.Identity, e.Evidence.Content, e.ReadColumns.Identity, e.ReadColumns.Content, e.Untrusted)
 		for _, q := range e.Requires {
 			named = append(named, q.Column)
 		}
@@ -80,7 +80,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 				errs = append(errs, fmt.Errorf("record relation %s names undeclared column %s", name, col))
 			}
 		}
-		for _, col := range slices.Concat(e.Evidence.Content, e.Untrusted) {
+		for _, col := range slices.Concat(e.Evidence.Content, e.ReadColumns.Content, e.Untrusted) {
 			if slices.Contains(r.Arguments, col) {
 				errs = append(errs, fmt.Errorf("record relation %s: argument %s cannot carry content", name, col))
 			}

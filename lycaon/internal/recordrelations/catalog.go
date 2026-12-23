@@ -87,6 +87,16 @@ type Evidence struct {
 	Content  []string `yaml:"content,omitempty"`
 }
 
+// ReadColumns declares the columns whose complete delivery is their
+// recipient's read of the row's message. It grounds no citation.
+type ReadColumns struct {
+	Identity []string `yaml:"identity"`
+	Content  []string `yaml:"content"`
+}
+
+// Declared reports whether the relation records reads.
+func (r ReadColumns) Declared() bool { return len(r.Content) > 0 }
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -159,6 +169,7 @@ type Entry struct {
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	Evidence            Evidence            `yaml:"evidence"`
+	ReadColumns         ReadColumns         `yaml:"read_columns,omitempty"`
 	Untrusted           []string            `yaml:"untrusted"`
 	Persistable         *bool               `yaml:"persistable"`
 	Completeness        Completeness        `yaml:"completeness"`
@@ -255,6 +266,12 @@ func (e Entry) validate() error {
 		return errors.New("evidence kind none declares no identity or content")
 	case e.Evidence.Kind != NoEvidence && (len(e.Evidence.Identity) == 0 || len(e.Evidence.Content) == 0):
 		return errors.New("evidence needs identity and content columns")
+	}
+	if (len(e.ReadColumns.Identity) > 0) != (len(e.ReadColumns.Content) > 0) {
+		return errors.New("read_columns needs identity and content columns")
+	}
+	if e.ReadColumns.Declared() && e.Evidence.Kind != NoEvidence {
+		return errors.New("a relation declares evidence or read_columns, not both")
 	}
 	for _, r := range e.Requires {
 		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {

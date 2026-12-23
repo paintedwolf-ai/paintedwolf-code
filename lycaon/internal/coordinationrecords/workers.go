@@ -79,6 +79,13 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			continue
 		}
 		rec := recByID[wid]
+		unread := int64(bw.UnreadMessageCount)
+		if d.IsWorker {
+			// The board counts the coordinator's unread messages.
+			if unread, err = d.unreadForReader(ctx, wid); err != nil {
+				return nil, err
+			}
+		}
 		role := "worker"
 		if strings.TrimSpace(bw.AgentType) != "" {
 			role = strings.TrimSpace(bw.AgentType)
@@ -117,7 +124,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			LatestTaskId:   strPtr(bw.LatestJobID),
 			ChildSessionId: strPtr(bw.ChildSessionID),
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
-			UnreadMessages: int64(bw.UnreadMessageCount),
+			UnreadMessages: unread,
+			RepliesWaiting: int64(bw.RepliesWaiting),
+			ResultsAhead:   rec.ResultsAhead,
 			AttentionRank:  AttentionRank(string(bw.State)),
 			StartedAt:      startedAt,
 			UpdatedAt:      updatedAt,
@@ -128,6 +137,35 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
 	return out, nil
+}
+
+// readerRole is the side of a worker's messages this invocation reads as.
+func (d Deps) readerRole() workerrecords.Role {
+	if d.IsWorker {
+		return workerrecords.RoleWorker
+	}
+	return workerrecords.RoleCoordinator
+}
+
+// unreadBy reports whether m is outstanding for this invocation's reader.
+func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
+	return m.RecipientRole == d.readerRole() && state.Read == workerrecords.ReadStateUnread
+}
+
+func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
+	_, msgs, err := d.Workers.WorkerRounds(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	states, err := d.Workers.MessageStates(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, m := range msgs {
+		n += boolInt64(d.unreadBy(m, states[m.Seq]))
+	}
+	return n, nil
 }
 
 // readWorkerRounds reads round messages without accounting for any pending result.
@@ -154,12 +192,25 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		if err != nil {
 			return nil, err
 		}
+		// Loaded after the messages, so every message listed has a state.
+		states, err := d.Workers.MessageStates(ctx, w.ID)
+		if err != nil {
+			return nil, err
+		}
 		roundByOrd := make(map[int64]workerrecords.Round, len(rounds))
 		for _, r := range rounds {
 			roundByOrd[r.Ordinal] = r
 		}
 		for _, m := range msgs {
 			r := roundByOrd[m.RoundOrdinal]
+			state := states[m.Seq]
+			var openedRound, nextRound *int64
+			if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
+				openedRound = int64Ptr(state.OpenedRound)
+			}
+			if r.NextRound != 0 {
+				nextRound = int64Ptr(r.NextRound)
+			}
 			var replyTo *string
 			if len(m.ReplyTo) > 0 {
 				targets, err := json.Marshal(m.ReplyTo)
@@ -182,6 +233,13 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 				NeedsReply:   boolInt64(m.NeedsReply),
 				ReplyTo:      replyTo,
 				ReplyState:   strPtr(string(m.ReplyState)),
+				Unread:       boolInt64(d.unreadBy(m, state)),
+				ReadAt:       strPtr(state.ReadAt),
+				ReadState:    string(state.Read),
+				OpenedRound:  openedRound,
+				StartedBy:    strPtr(string(r.StartedBy)),
+				NextRound:    nextRound,
+				NextRefused:  strPtr(string(r.NextRefused)),
 				ResultHandle: strPtr(r.ResultID),
 				CreatedAt:    m.CreatedAt,
 				RowUntrusted: m.Body != "",
