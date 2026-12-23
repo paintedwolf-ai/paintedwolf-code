@@ -1,6 +1,7 @@
 package bloblifecycle
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -90,5 +91,39 @@ func TestRemoveTreeRejectsSymlinkParentAndToleratesMissing(t *testing.T) {
 	testutil.FailErr(t, "write file root", os.WriteFile(notDirRoot, []byte("x"), 0o600))
 	if err := RemoveTree(notDirRoot, filepath.Join(notDirRoot, "child")); err == nil {
 		t.Fatal("RemoveTree accepted regular file as data root")
+	}
+}
+
+func TestRemoveTreeCleansIndependentSafeSiblingsWhenOneEntryFails(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "drafts", "proj-1.paintedwolf-promote-removal")
+	blocked := filepath.Join(target, "01-blocked", "locked.txt")
+	siblingFile := filepath.Join(target, "02-safe.txt")
+	siblingDirFile := filepath.Join(target, "03-safe-dir", "nested.txt")
+	for _, path := range []string{blocked, siblingFile, siblingDirFile} {
+		testutil.FailErr(t, "mkdir "+path, os.MkdirAll(filepath.Dir(path), 0o700))
+		testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte("x"), 0o600))
+	}
+	errInjected := errors.New("entry locked")
+	err := RemoveTreeWithHook(root, target, func(path string) error {
+		switch path {
+		case blocked:
+			return errInjected
+		case siblingFile:
+			// An entry that vanishes meanwhile must not hide the failure above.
+			return os.Remove(path)
+		}
+		return nil
+	})
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("RemoveTreeWithHook error = %v want %v", err, errInjected)
+	}
+	if _, statErr := os.Lstat(blocked); statErr != nil {
+		t.Fatalf("blocked entry should remain: %v", statErr)
+	}
+	for _, safe := range []string{siblingFile, filepath.Dir(siblingDirFile)} {
+		if _, statErr := os.Lstat(safe); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("independent safe sibling %s survived: %v", safe, statErr)
+		}
 	}
 }
