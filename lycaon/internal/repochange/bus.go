@@ -142,21 +142,20 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	}
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
-		ev.Changes = normalizeWorktreeChanges(dir, ev.Paths, ev.Changes)
-		ev.Paths = pathsFromChanges(ev.Changes)
-	}
-	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
-		changes := ev.Changes[:0]
-		for _, change := range ev.Changes {
-			if !privateWatcherNotice(dir, change.Path) {
-				changes = append(changes, change)
+		reported := normalizeWorktreeChanges(dir, ev.Paths, ev.Changes, ev.Source)
+		if len(reported) > 0 {
+			ev.Source = ""
+		}
+		ev.Changes = make([]WorktreeChange, 0, len(reported))
+		for _, change := range reported {
+			if change.Source != SourceWatcher || !privateWatcherNotice(dir, change.Path) {
+				ev.Changes = append(ev.Changes, change)
 			}
 		}
-		if len(changes) == 0 {
+		if len(reported) > 0 && len(ev.Changes) == 0 {
 			return
 		}
-		ev.Changes = changes
-		ev.Paths = pathsFromChanges(changes)
+		ev.Paths = pathsFromChanges(ev.Changes)
 	}
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
