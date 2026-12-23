@@ -87,7 +87,7 @@ func (r externalReconciler) observeExternalDocument(ctx context.Context, p *proj
 func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *project.Project, d *Document, observerClientID string) error {
 	s := r.s
 	release, err := s.reserveDocumentSource(ctx, p, d)
-	if errors.Is(err, projectsource.ErrSourceBusy) {
+	if sourceTaken(err) {
 		return nil
 	}
 	if err != nil {

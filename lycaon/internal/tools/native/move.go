@@ -136,7 +136,7 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				continue
 			}
 			if _, err := (&DeleteTool{Boundary: t.Boundary}).Delete(ctx, DeleteInput{
-				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories,
+				Memory: in.Memory, Paths: []string{pair.From}, Recursive: in.Directories, movedTo: dstResolved.Abs,
 			}, tctx); err != nil {
 				result.DestinationCopied = append(result.DestinationCopied, FilePair{From: fromSlash, To: toSlash})
 				return result, fmt.Errorf("move %s -> %s after copy: %w", pair.From, pair.To, err)
