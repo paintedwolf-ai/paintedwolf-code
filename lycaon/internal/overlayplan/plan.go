@@ -105,6 +105,8 @@ type Entry struct {
 	// current is a result no later one carries, from a worker that takes more
 	// work, and finished one whose round completed.
 	current, finished bool
+	// whole reports that the host stored the full list of Paths, each with its root.
+	whole bool
 }
 
 // Plan orders the landing of the results whose changes have not landed.
@@ -112,6 +114,9 @@ type Plan struct {
 	Entries  []Entry
 	Shared   []SharedPath
 	Sequence []string
+	// Partial are the results whose list of files may lack some or name some
+	// under no root, so Shared and Sequence may miss an overlap.
+	Partial []string
 }
 
 // Build plans the landing of every unlanded result, named by handle. Landing a
@@ -158,9 +163,10 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		named := src.Results[task.ID]
 		entry := Entry{
 			JobID: task.ID, Handle: named.Handle, Worker: named.Worker, AgentType: strings.TrimSpace(task.AgentType),
-			Paths: src.paths(task), finished: task.Status == api.WorkerStatusComplete,
-			current: latest[named.WorkerID].Handle == named.Handle && named.Refused != ReasonWorkerClosed,
+			finished: task.Status == api.WorkerStatusComplete,
+			current:  latest[named.WorkerID].Handle == named.Handle && named.Refused != ReasonWorkerClosed,
 		}
+		entry.Paths, entry.whole = src.paths(task)
 		line := expand(task, src.Lookup, src.Accepts)
 		bases[named.Handle] = carriers(line.unlanded, named.Handle)
 		entry.After = slices.Clone(bases[named.Handle])
@@ -191,6 +197,9 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		plan.Entries = append(plan.Entries, entry)
 	}
 	plan.Shared = sharedPaths(plan.listed(func(e Entry) bool { return e.current }))
+	for _, e := range plan.listed(func(e Entry) bool { return e.current && !e.whole }) {
+		plan.Partial = append(plan.Partial, e.Handle)
+	}
 	withholdOnBases(plan.Entries, bases)
 	plan.Sequence = place(plan.Entries, bases, plan.Shared)
 	return plan
@@ -277,7 +286,9 @@ func (src Sources) preview(e *Entry) PreviewSnapshot {
 	return snap
 }
 
-func (src Sources) paths(task api.WorkerTask) []Path {
+// paths lists what a result changes. whole reports that the host stored the
+// list and every path in it has a root.
+func (src Sources) paths(task api.WorkerTask) (paths []Path, whole bool) {
 	var roots []projectroot.RootRef
 	if src.Roots != nil {
 		roots = src.Roots(task)
@@ -289,7 +300,7 @@ func (src Sources) paths(task api.WorkerTask) []Path {
 				stored[i].Display = projectroot.BaselineDisplayPath(roots, p.RootID, p.Rel)
 			}
 			slices.SortFunc(stored, comparePaths)
-			return stored
+			return stored, !slices.ContainsFunc(stored, func(p Path) bool { return p.RootID == "" })
 		}
 	}
 	raw := task.TouchedPaths
@@ -297,9 +308,9 @@ func (src Sources) paths(task api.WorkerTask) []Path {
 		raw = task.Result.ChangeReport.ChangedPaths
 	}
 	if len(raw) == 0 {
-		return nil
+		return nil, false
 	}
-	return ResolvePaths(roots, raw)
+	return ResolvePaths(roots, raw), false
 }
 
 // ResolvePaths identifies display paths by root. A path no root resolves keeps

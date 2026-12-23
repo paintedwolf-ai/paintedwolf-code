@@ -318,7 +318,7 @@ relations:
     evidence: { kind: none }
     untrusted: [worker_id, path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   shared_findings:
     database: records
@@ -834,7 +834,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   overlay_overlaps:
     database: records
@@ -843,7 +843,7 @@ relations:
     evidence: { kind: none }
     untrusted: [path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none
   overlay_conflicts:
     database: records
@@ -852,5 +852,5 @@ relations:
     evidence: { kind: none }
     untrusted: [path]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     reader: none

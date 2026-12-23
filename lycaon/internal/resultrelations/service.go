@@ -65,25 +65,42 @@ func Bind(readers *recordrelations.Readers, src Sources, top recordrelations.Top
 	readers.OverlayOverlaps = bound(r, reader.overlayOverlaps)
 	readers.PromotionOrder = bound(r, reader.promotionOrder)
 	readers.OverlayConflicts = bound(r, reader.overlayConflicts)
-	readers.Workspaces = bound(r, reader.workspaces)
-	readers.WorkspaceOrigins = bound(r, reader.workspaceOrigins)
-	readers.IncludedResults = bound(r, reader.includedResults)
+	readers.Workspaces = bound(r, whole(reader.workspaces))
+	readers.WorkspaceOrigins = bound(r, whole(reader.workspaceOrigins))
+	readers.IncludedResults = bound(r, whole(reader.includedResults))
 }
 
-func bound[Row any](r reader, read func(reader, context.Context, recordrelations.Request) ([]Row, error)) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
-	return recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]Row, error) {
+// read answers one statement from a reader, with what it could not list.
+type read[Row any] func(reader, context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)
+
+// whole is a read that lists every row or fails.
+func whole[Row any](from func(reader, context.Context, recordrelations.Request) ([]Row, error)) read[Row] {
+	return func(r reader, ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
+		rows, err := from(r, ctx, req)
+		return rows, nil, err
+	}
+}
+
+func bound[Row any](r reader, from read[Row]) func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]Row, []recordrelations.Incomplete, error) {
 		if r.session == "" {
-			return nil, nil
+			return nil, nil, nil
 		}
 		tx, release, err := r.src.Snapshot(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("read results: %w", err)
+			return nil, nil, fmt.Errorf("read results: %w", err)
 		}
 		defer release()
 		at := r
 		at.tx, at.tasks = tx, r.src.Tasks(tx)
-		return read(at, ctx, req)
-	})
+		return from(at, ctx, req)
+	}
+}
+
+// unlisted marks results whose stored list of files the host does not have in
+// full. The subject names a result the actor may see, or is empty.
+func unlisted(subject string, count int) recordrelations.Incomplete {
+	return recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory, Subject: subject, Count: int64(count)}
 }
 
 // reader is one actor's view: a coordinator's workers, or a worker's own

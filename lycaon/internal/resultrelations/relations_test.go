@@ -218,10 +218,20 @@ func (h *host) readers(sessionID string) recordrelations.Readers {
 	return readers
 }
 
+func listed[Row any](t *testing.T, read func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)) ([]Row, []recordrelations.Incomplete) {
+	t.Helper()
+	out, gaps, err := read(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read relation", err)
+	return out, gaps
+}
+
+// rows reads a relation that lists everything.
 func rows[Row any](t *testing.T, read func(context.Context, recordrelations.Request) ([]Row, []recordrelations.Incomplete, error)) []Row {
 	t.Helper()
-	out, _, err := read(t.Context(), recordrelations.Request{})
-	testutil.FailErr(t, "read relation", err)
+	out, gaps := listed(t, read)
+	if len(gaps) != 0 {
+		t.Fatalf("the relation misses %+v", gaps)
+	}
 	return out
 }
 
@@ -432,7 +442,8 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 }
 
 // A result whose stored changes are gone still names what its worker
-// reported, and says the list may be short.
+// reported, and says the list may be short. A path that fits no root is no
+// file the reader can find, so it has no row.
 func TestReportedPathsAreIncomplete(t *testing.T) {
 	h := newHost(t)
 	w := h.hire(t, "one")
@@ -441,11 +452,40 @@ func TestReportedPathsAreIncomplete(t *testing.T) {
 	h.finish(t, w)
 	reported := *w.task
 	reported.WorkspaceRoot, reported.WorkspaceOverlayPath = "", ""
-	reported.Result = &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"@root-b/main.go"}}}
+	reported.Result = &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"@root-b/main.go", "@elsewhere/lost.go"}}}
 	h.source.Tasks = func(*sql.Tx) resultrelations.Tasks { return oneTask{h.services.Tasks, &reported} }
-	got := rows(t, h.readers(coordinator).OverlayPaths)
-	if len(got) != 1 || got[0].RootId != "root-b" || got[0].Path != "main.go" || got[0].ChangeKind != string(session.ChangeUnknown) || got[0].Complete != 0 {
-		t.Fatalf("reported paths = %+v", got)
+	got, gaps := listed(t, h.readers(coordinator).OverlayPaths)
+	if len(got) != 1 || len(gaps) != 1 || got[0].RootId != "root-b" || got[0].Path != "main.go" || got[0].ChangeKind != string(session.ChangeUnknown) || got[0].Complete != 0 {
+		t.Fatalf("reported paths = %+v, missing %+v", got, gaps)
+	}
+	judged, gaps := listed(t, h.readers(coordinator).OverlayConflicts)
+	if len(judged) != 1 || len(gaps) != 1 || judged[0].RootId != "root-b" || gaps[0].Subject != h.handle(t, w) {
+		t.Fatalf("conflicts of reported paths = %+v, missing %+v", judged, gaps)
+	}
+}
+
+// adrift plans from stored lists that name a file under no root.
+type adrift struct{ resultrelations.Promotion }
+
+func (a adrift) PlanSources() promotionstate.PlanSources {
+	from := a.Promotion.PlanSources()
+	from.Stored = func(context.Context, *api.WorkerTask) ([]overlayplan.Path, bool, error) {
+		return []overlayplan.Path{{RootID: "root-a", Rel: "main.go"}, {Rel: "lost.go"}}, true, nil
+	}
+	return from
+}
+
+func TestAnOverlapNamesItsRoot(t *testing.T) {
+	h := newHost(t)
+	for _, w := range []*hired{h.hire(t, "one"), h.hire(t, "two")} {
+		h.start(t, w, nil)
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+	}
+	h.source.Promotion = adrift{h.source.Promotion}
+	shared, gaps := listed(t, h.readers(coordinator).OverlayOverlaps)
+	if len(shared) != 1 || shared[0].RootId != "root-a" || len(gaps) != 2 {
+		t.Fatalf("results that share a file under no root read %+v, missing %+v", shared, gaps)
 	}
 }
 

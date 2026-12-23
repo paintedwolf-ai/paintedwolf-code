@@ -239,3 +239,47 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
 	}
 }
+
+// Every relation that places a file under a root shows it only to a reader of
+// that root. A place without a root is nobody's, and a row about no place stays.
+func TestAPlaceIsReadOnlyThroughItsRoot(t *testing.T) {
+	cat, err := recordrelations.Load()
+	if err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	own := map[string]any{"session_id": "s", "leg_id": "l", "worker_id": "w", "sandbox_id": "b", "assignment_id": "a"}
+	reach := recordrelations.Reach{Topology: recordrelations.Topology{
+		SessionID: "s", LegID: "l", WorkerID: "w", SandboxID: "b", IsWorker: true,
+		ReviewAssignments: map[string]bool{"a": true}, VisibleRoots: map[string]bool{"seen": true},
+	}}
+	placed := 0
+	for name, rel := range cat.Relations {
+		root, path := slices.Index(rel.Columns, "root_id"), slices.Index(rel.Columns, "path")
+		if root < 0 || path < 0 {
+			continue
+		}
+		placed++
+		for _, tc := range []struct {
+			root, path any
+			want       bool
+		}{
+			{"seen", "a.go", true},
+			{"hidden", "a.go", false},
+			{"", "a.go", false},
+			{nil, "a.go", false},
+			{nil, nil, true},
+		} {
+			row := make([]any, len(rel.Columns))
+			for i, column := range rel.Columns {
+				row[i] = own[column]
+			}
+			row[root], row[path] = tc.root, tc.path
+			if got := len(reach.FilterRows(name, [][]any{row}, "")) == 1; got != tc.want {
+				t.Errorf("%s shows root %v path %v: %v, want %v", name, tc.root, tc.path, got, tc.want)
+			}
+		}
+	}
+	if placed == 0 {
+		t.Fatal("no relation places a file under a root")
+	}
+}

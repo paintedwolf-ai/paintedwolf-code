@@ -304,8 +304,8 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 	if out, _, err := readers.OverlayPaths(t.Context(), recordrelations.Request{}); err == nil {
 		t.Fatalf("unreadable results change %+v", out)
 	}
-	if out, _, err := readers.OverlayOverlaps(t.Context(), recordrelations.Request{}); err == nil {
-		t.Fatalf("unreadable results share %+v", out)
+	if _, gaps := listed(t, readers.OverlayOverlaps); len(gaps) != 1 || gaps[0].Subject != h.handle(t, one) {
+		t.Fatalf("overlaps with an unreadable result miss %+v", gaps)
 	}
 	if out, _, err := readers.OverlayConflicts(t.Context(), recordrelations.Request{}); err == nil {
 		t.Fatalf("unreadable results conflict on %+v", out)
@@ -314,6 +314,32 @@ func TestAnUnreadableResultIsNotAnEmptyOne(t *testing.T) {
 	testutil.FailErr(t, "restore stored results", os.Rename(store+".away", store))
 	if shared := rows(t, readers.OverlayOverlaps); len(shared) != 1 || shared[0].OverlayCount != 2 {
 		t.Fatalf("results that can be read again share %+v", shared)
+	}
+}
+
+// A result the host cannot read leaves the overlaps it does know, and says that
+// more may exist. A worker is never told whose result that is.
+func TestOverlapsSurviveAnotherUnreadableResult(t *testing.T) {
+	h := newHost(t)
+	one, two, broken := h.hire(t, "one"), h.hire(t, "two"), h.hire(t, "broken")
+	for _, w := range []*hired{one, two, broken} {
+		h.start(t, w, nil)
+		write(t, h.edit(t, w, "root-a", "main.go"), "package main // "+w.session+"\n")
+		h.finish(t, w)
+	}
+	store := session.CheckpointStoreDirForTask(broken.task)
+	testutil.FailErr(t, "lose a stored result", os.Rename(store, store+".away"))
+	for reader, subject := range map[string]string{coordinator: h.handle(t, broken), one.session: "", broken.session: h.handle(t, broken)} {
+		shared, gaps := listed(t, h.readers(reader).OverlayOverlaps)
+		if _, order := listed(t, h.readers(reader).PromotionOrder); !slices.Equal(order, gaps) {
+			t.Errorf("%s reads an order that misses %+v and overlaps that miss %+v", reader, order, gaps)
+		}
+		if len(gaps) != 1 || gaps[0].Subject != subject || gaps[0].Count != 1 {
+			t.Errorf("%s reads overlaps that miss %+v, want %q", reader, gaps, subject)
+		}
+		if known := reader != broken.session; known != (len(shared) == 1) || known && shared[0].OverlayCount != 2 {
+			t.Errorf("%s reads overlaps %+v", reader, shared)
+		}
 	}
 }
 
