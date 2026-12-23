@@ -587,7 +587,7 @@ func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBloc
 		releaseScopes := catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: triggerHold})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+			_, invErr := catalog.Observe(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			invErrCh <- invErr
 		}()
 		testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)

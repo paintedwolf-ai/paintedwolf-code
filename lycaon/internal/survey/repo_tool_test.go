@@ -69,7 +69,7 @@ func surveyRepoFixture(t *testing.T) (dir string, tool *survey.RepoTool) {
 		Caps:          survey.DefaultCaps(),
 		SourceCatalog: sourcecatalog.New(),
 	}
-	_, err := tool.SourceCatalog.Snapshot(context.Background(), "", []sourcecatalog.Root{{ID: "r1", Path: dir}})
+	_, err := tool.SourceCatalog.Observe(context.Background(), "", []sourcecatalog.Root{{ID: "r1", Path: dir}})
 	testutil.FailErr(t, "warm source catalog", err)
 	return dir, tool
 }
@@ -98,7 +98,7 @@ func TestSurveyRepoLayoutUsesQualifiedSecondaryRoot(t *testing.T) {
 	testutil.FailErr(t, "write secondary marker", os.WriteFile(filepath.Join(secondary, "secondary.go"), []byte("package secondary\n"), 0o644))
 	catalog := sourcecatalog.New()
 	roots := []sourcecatalog.Root{{ID: "primary", Path: primary}, {ID: "secondary", Path: secondary}}
-	_, err := catalog.Snapshot(context.Background(), "project", roots)
+	_, err := catalog.Observe(context.Background(), "project", roots)
 	testutil.FailErr(t, "warm multi-root source catalog", err)
 	tool := &survey.RepoTool{
 		Boundary: surveyRepoBoundary(t), BaseCatalog: loadBundledCatalog(t),
