@@ -144,7 +144,6 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Publication.Projector = manager.Presentation
 	manager.Reports.Coverage = manager.Coverage
 	manager.Reports.Verdicts = manager.Verdicts
-	manager.Obligations.Gates = gates
 
 	store.Transactions.SetSessionPersistence(sessions.Sessions, sessions.Transcript)
 
@@ -180,7 +179,6 @@ func (m *RunManager) SetConditionRegistry(reg *conditions.ConditionRegistry) {
 		gates := RegistryGateEvaluator{Registry: reg, Sessions: m.Policy.Sessions}
 		m.Phases.Gates = gates
 		m.Policy.Gates = gates
-		m.Obligations.Gates = m.Phases.Gates
 	}
 }
 

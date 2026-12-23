@@ -61,15 +61,11 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	if !bound {
 		return run, nil
 	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, runID)
-	if err != nil {
-		return nil, err
+	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx)})
+	if check, refused := evaluation.refusal(); refused && check.ofPhaseGates() {
+		return run, nil
 	}
-	okGate, _, err := m.gateEvaluator().PhaseGateMet(ctx, manifest, run, vars)
-	if err != nil || !okGate {
-		return run, nil //nolint:nilerr // gate failure is not fatal for topology host advance hook
-	}
-	return m.Advance(ctx, runID)
+	return m.advance(ctx, runID, TransitionActorHost)
 }
 
 // SyncHumanApproval records approval evidence and advances satisfied gates.

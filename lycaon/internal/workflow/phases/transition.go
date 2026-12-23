@@ -2,13 +2,13 @@ package phases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,58 +45,26 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if err != nil {
 		return nil, err
 	}
-	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
-		return nil, err
+	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{
+		ExpectedRevision: runstate.ExpectedRevision(ctx), EdgeID: transitionID, Actor: actor, AskRound: inAskRound(ctx),
+	})
+	if check, refused := evaluation.refusal(); refused {
+		if errors.Is(check.refusal, runstate.ErrTransitionUnknown) || errors.Is(check.refusal, runstate.ErrTransitionNotArmed) {
+			return nil, fmt.Errorf("%w: %q", check.refusal, transitionID)
+		}
+		return nil, check.refusal
 	}
-	if run.Status.IsTerminal() || run.Status != api.WorkflowRunStatusRunning {
-		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
-	}
-	manifest, err := m.Resolver.ForRun(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	cur, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok {
-		return nil, fmt.Errorf("%w: current phase %q", runstate.ErrTransitionUnknown, run.CurrentPhase)
-	}
-	edge, ok := cur.TransitionByID(transitionID)
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", runstate.ErrTransitionUnknown, transitionID)
-	}
-	if !workflowdef.TransitionActorAllowed(edge, actor) {
-		return nil, fmt.Errorf("%w: %s on %q", runstate.ErrTransitionActorDenied, actor, transitionID)
-	}
-	if err := m.checkAskPhase(ctx, run, manifest, edge.To); err != nil {
-		return nil, err
-	}
-
-	vars, err := m.Runs.GetScaffoldVars(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-	if scaffoldvars.HasPendingUserInput(vars) {
-		return nil, runstate.ErrTransitionPendingInput
-	}
-	armed, err := m.ChoiceTransitionArmed(ctx, run, manifest, edge, vars)
-	if err != nil {
-		return nil, err
-	}
-	if !armed {
-		return nil, fmt.Errorf("%w: %q", runstate.ErrTransitionNotArmed, transitionID)
-	}
-	target, ok := manifest.PhaseByID(edge.To)
-	if !ok {
-		return nil, fmt.Errorf("%w: target %q", runstate.ErrTransitionUnknown, edge.To)
-	}
+	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.Basis.Target
+	target, _ := manifest.PhaseByID(next)
 
 	prevPhase := run.CurrentPhase
 	projectDir := m.Resolver.ProjectDirForRun(ctx, run)
 
 	// Target proofs start empty.
 	vars = clearChoiceEntryProofs(vars, target)
-	run.CurrentPhase = edge.To
+	run.CurrentPhase = next
 	vars, err = ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: edge.To,
+		Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
 		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry, ChoiceEntry: true,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
@@ -133,14 +101,14 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if runstate.RunHasBlueprint(run) {
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
-	if def, ok := manifest.PhaseByID(edge.To); ok && !terminalSink {
+	if def, ok := manifest.PhaseByID(next); ok && !terminalSink {
 		m.Entries.Trigger(ctx, run, projectDir, def)
 		rc := &RunContext{
 			SessionID:       run.SessionID,
 			RunID:           run.ID,
 			WorkflowID:      run.WorkflowID,
 			WorkflowVersion: run.WorkflowVersion,
-			Phase:           edge.To,
+			Phase:           next,
 			PreviousPhase:   prevPhase,
 		}
 		if m.PhaseEnterHook != nil {

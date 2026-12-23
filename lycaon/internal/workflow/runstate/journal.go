@@ -125,7 +125,7 @@ func (m *Journal) Replay(ctx context.Context, runID, kind string, payload any) (
 			return replayed, ok, replayErr
 		}
 	}
-	expected, _ := ctx.Value(expectedRevisionContextKey{}).(int64)
+	expected := ExpectedRevision(ctx)
 	if expected <= 0 {
 		return nil, false, nil
 	}
@@ -242,8 +242,19 @@ func WithoutExpectedRevision(ctx context.Context) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
 }
 
-func VerifyExpectedRevision(ctx context.Context, run *api.WorkflowRun) error {
+// ExpectedRevision is the run revision the command acted on, zero when unbound.
+func ExpectedRevision(ctx context.Context) int64 {
 	expected, _ := ctx.Value(expectedRevisionContextKey{}).(int64)
+	return expected
+}
+
+func VerifyExpectedRevision(ctx context.Context, run *api.WorkflowRun) error {
+	return VerifyRevision(run, ExpectedRevision(ctx))
+}
+
+// VerifyRevision reports a conflict unless run is at expected; a non-positive
+// expectation accepts any revision.
+func VerifyRevision(run *api.WorkflowRun, expected int64) error {
 	if expected <= 0 || run == nil || run.Revision == expected {
 		return nil
 	}

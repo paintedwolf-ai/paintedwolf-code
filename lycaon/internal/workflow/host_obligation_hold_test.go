@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,8 +92,8 @@ func TestHostObligationHeldWhileTopologyPhaseIsRunning(t *testing.T) {
 	if !held {
 		t.Fatal("an incomplete topology-bound phase must hold the coordinator")
 	}
-	if kinds := mgr.Obligations.HostObligationHoldKinds(ctx, "sess-1"); len(kinds) != 1 || kinds[0] != topologyHostHoldKind {
-		t.Fatalf("hold kinds = %#v want [%s]", kinds, topologyHostHoldKind)
+	if kinds := mgr.Obligations.HostObligationHoldKinds(ctx, "sess-1"); len(kinds) != 1 || kinds[0] != workflowphases.TopologyObligation {
+		t.Fatalf("hold kinds = %#v want [%s]", kinds, workflowphases.TopologyObligation)
 	}
 
 	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races"} {
