@@ -51,7 +51,6 @@ type Service struct {
 	waits        Waits
 	nudges       Nudges
 	watches      *watch.Store
-	askOwed      func(ctx context.Context, sessionID string)
 	database     db.Handle
 	Runs         *processruns.Store
 }
@@ -72,9 +71,6 @@ func (s *Service) screenRunCommand(ctx context.Context, start processruns.Start)
 
 func (s *Service) SetLoop(waits Waits, nudges Nudges) { s.waits, s.nudges = waits, nudges }
 func (s *Service) SetWatches(watches *watch.Store)    { s.watches = watches }
-
-// SetOwed installs what starts a turn for a session that is owed one.
-func (s *Service) SetOwed(ask func(ctx context.Context, sessionID string)) { s.askOwed = ask }
 
 // LedgerJobs returns the session's running commands, those whose exit it has
 // not been shown, and any watch on them.

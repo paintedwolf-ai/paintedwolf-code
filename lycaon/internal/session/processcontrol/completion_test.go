@@ -32,9 +32,7 @@ type completionFixture struct {
 	wakes     []anchor.ID
 	emitted   []anchor.ID
 	envelopes []anchor.Envelope
-	// asked counts how often a finished command asked for its owed turn.
-	asked   int
-	waiting bool
+	waiting   bool
 	// watched is a command the parked wait watches rather than names.
 	watched string
 }
@@ -69,9 +67,7 @@ func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
 	t.Helper()
 	database := testdbfixture.Open(t, "process-completions.db")
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
-	service := New(database, f, f, f, f)
-	service.SetOwed(func(context.Context, string) { f.asked++ })
-	return service
+	return New(database, f, f, f, f)
 }
 
 func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) {
@@ -88,13 +84,13 @@ func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) 
 		!strings.Contains(report, "program_stop_code=COMMAND_OPTION_UNSUPPORTED") {
 		t.Fatalf("retained report=%q found=%v", report, ok)
 	}
-	if len(f.wakes) != 1 || f.asked != 1 {
-		t.Fatalf("wake=%v asked=%d", f.wakes, f.asked)
+	if len(f.wakes) != 1 {
+		t.Fatalf("wake=%v", f.wakes)
 	}
 	f.waiting = false
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "another", OriginTool: "command", FinishedAt: now})
-	if f.asked != 2 || len(f.wakes) != 1 || len(f.emitted) != 0 {
-		t.Fatalf("unsubscribed completion wake=%v asked=%d emit=%v", f.wakes, f.asked, f.emitted)
+	if len(f.wakes) != 1 || len(f.emitted) != 0 {
+		t.Fatalf("unsubscribed completion wake=%v emit=%v", f.wakes, f.emitted)
 	}
 	service.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{SessionID: "session", Handle: "handle", OriginTool: "command", StartedAt: now, Unshown: 2})
 	if len(f.emitted) != 1 {
@@ -230,7 +226,7 @@ func TestWatchedProcessRefusalWakesTheWaitButItsExitDoesNot(t *testing.T) {
 	}
 }
 
-// Only an end that its session outlives is reported and asks for a turn.
+// Only an end that its session outlives is reported, and it wakes nobody who does not wait.
 func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
 	for reason, outlived := range map[bgprocess.TerminationReason]bool{
 		bgprocess.TerminationChatDeleted:     false,
@@ -252,8 +248,8 @@ func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
 				SessionID: "session", Handle: "handle", OriginTool: "command", TerminationReason: reason, FinishedAt: time.Now(),
 			})
 			_, reported := service.Report("session", "handle")
-			if reported != outlived || (f.asked == 1) != outlived || len(f.emitted)+len(f.wakes) != 0 {
-				t.Fatalf("reported=%t asked=%d emitted=%v wakes=%v", reported, f.asked, f.emitted, f.wakes)
+			if reported != outlived || len(f.emitted)+len(f.wakes) != 0 {
+				t.Fatalf("reported=%t emitted=%v wakes=%v", reported, f.emitted, f.wakes)
 			}
 		})
 	}

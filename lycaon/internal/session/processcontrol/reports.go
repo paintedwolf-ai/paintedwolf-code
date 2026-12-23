@@ -30,48 +30,65 @@ func (m *Service) recordReport(ctx context.Context, sessionID string, attempt in
 	return err
 }
 
-// EndedReport describes one ended attempt of a command: its stored report, or
-// its run record when the app closed before the report was written. Interrupted
-// reports a command that the app's own end cut short.
-func (m *Service) EndedReport(ctx context.Context, sessionID, handle string, attempt int) (report string, interrupted bool, err error) {
-	run, err := processruns.ReadEnded(ctx, m.database, handle, attempt)
-	if err != nil {
-		return "", false, err
-	}
-	interrupted = run.SubState == processruns.SubStateLost || run.Reason == processruns.ReasonAppQuit
-	err = m.database.QueryRowContext(ctx, `
-		SELECT digest FROM command_completions WHERE session_id = ? AND handle = ? AND attempt = ?
-	`, sessionID, handle, attempt).Scan(&report)
-	if errors.Is(err, sql.ErrNoRows) {
-		return endedRunDigest(handle, run), interrupted, nil
-	}
-	return report, interrupted, err
+// EndedCommand describes one ended attempt of a command.
+type EndedCommand struct {
+	// Report is the stored report, or the run's record when the app closed
+	// before a report was written. Line says only how the command ended.
+	Report, Line string
+	// Interrupted reports a command that the app's own end cut short.
+	Interrupted bool
 }
 
-func endedRunDigest(handle string, run processruns.EndedAttempt) string {
-	digest := fmt.Sprintf("handle=%s mode=%s state=%s outcome=%s", handle, run.Mode, run.SubState, run.Outcome)
+// EndedCommand reads what one ended attempt reports.
+func (m *Service) EndedCommand(ctx context.Context, sessionID, handle string, attempt int) (EndedCommand, error) {
+	run, err := processruns.ReadEnded(ctx, m.database, handle, attempt)
+	if err != nil {
+		return EndedCommand{}, err
+	}
+	ended := EndedCommand{
+		Line:        endedRunLine(handle, run) + commandLine(run.Command, 120),
+		Interrupted: run.SubState == processruns.SubStateLost || run.Reason == processruns.ReasonAppQuit,
+	}
+	err = m.database.QueryRowContext(ctx, `
+		SELECT digest FROM command_completions WHERE session_id = ? AND handle = ? AND attempt = ?
+	`, sessionID, handle, attempt).Scan(&ended.Report)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return EndedCommand{}, err
+	}
+	if ended.Report == "" {
+		ended.Report = endedRunLine(handle, run) + commandLine(run.Command, maxReportedCommandBytes)
+		if run.Failure != "" {
+			ended.Report += "\nfailure=" + truncateUTF8Head(run.Failure, maxReportedCommandBytes)
+		}
+	}
+	return ended, nil
+}
+
+func commandLine(command string, maxBytes int) string {
+	if command == "" {
+		return ""
+	}
+	return "\ncommand=" + truncateUTF8Head(command, maxBytes)
+}
+
+func endedRunLine(handle string, run processruns.EndedAttempt) string {
+	line := fmt.Sprintf("handle=%s mode=%s state=%s outcome=%s", handle, run.Mode, run.SubState, run.Outcome)
 	if run.Reason != "" {
-		digest += " reason=" + string(run.Reason)
+		line += " reason=" + string(run.Reason)
 	}
 	if run.ExitCode != nil {
-		digest += fmt.Sprintf(" exit_code=%d", *run.ExitCode)
+		line += fmt.Sprintf(" exit_code=%d", *run.ExitCode)
 	}
 	if run.Signal != "" {
-		digest += " signal=" + run.Signal
+		line += " signal=" + run.Signal
 	}
 	if run.Refusals > 0 {
-		digest += fmt.Sprintf(" sandbox_refusals=%d", run.Refusals)
+		line += fmt.Sprintf(" sandbox_refusals=%d", run.Refusals)
 	}
 	if run.SubState != processruns.SubStateLost {
-		digest += " finished_at=" + run.At.UTC().Format(time.RFC3339Nano)
+		line += " finished_at=" + run.At.UTC().Format(time.RFC3339Nano)
 	}
-	if run.Command != "" {
-		digest += "\ncommand=" + truncateUTF8Head(run.Command, maxReportedCommandBytes)
-	}
-	if run.Failure != "" {
-		digest += "\nfailure=" + truncateUTF8Head(run.Failure, maxReportedCommandBytes)
-	}
-	return digest
+	return line
 }
 
 // ProcessCompletion reads what the current attempt of a session's handle

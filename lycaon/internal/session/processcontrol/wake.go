@@ -107,10 +107,6 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		Code:         completion.ProgramStop.Code,
 		Report:       digest,
 	}
-	// The end is owed whether or not its report could be stored.
-	if m.askOwed != nil && (sess == nil || !sess.IsWorkerChild()) {
-		defer m.askOwed(context.WithoutCancel(ctx), completion.SessionID)
-	}
 	if err := m.recordReport(ctx, completion.SessionID, completion.Attempt, fact, completion.FinishedAt, publishedAt); err != nil {
 		return
 	}

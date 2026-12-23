@@ -13,7 +13,7 @@ import (
 // now.
 type OwedResult struct {
 	Wake anchor.ID
-	// Subject is the scan, command or worker job that finished.
+	// Subject is the scan or worker job that finished.
 	Subject string
 	Env     anchor.Envelope
 	// EndsWait lets the result end a wait on its kind of work.
@@ -23,7 +23,7 @@ type OwedResult struct {
 }
 
 func (r OwedResult) jobID() string {
-	if r.Wake == anchor.ScanFinished || r.Wake == anchor.ProcessFinished {
+	if r.Wake == anchor.ScanFinished {
 		return ""
 	}
 	return r.Subject

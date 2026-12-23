@@ -21,6 +21,9 @@ import (
 type OwedNotice struct {
 	Anchor   anchor.ID
 	Envelope anchor.Envelope
+	// Shortened is the envelope with a text shorter by excess bytes, as far as
+	// the notice can leave something out; nil when it cannot.
+	Shortened func(excess int) anchor.Envelope
 	// WorkerJob, Result, Worker and DecisionPending are the round's live state.
 	WorkerJob       string
 	Result          map[string]any
@@ -182,6 +185,13 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 }
 
 func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) error {
+	limit := 0
+	if m.messageLimit != nil {
+		var err error
+		if limit, err = m.messageLimit(ctx, sessionID); err != nil {
+			return fmt.Errorf("read message limit: %w", err)
+		}
+	}
 	msgs := make([]api.Message, 0, len(entries))
 	var shown []func()
 	asked := map[string]bool{}
@@ -195,6 +205,9 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
 		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
+		if excess := len(rendered.Text) - limit; err == nil && limit > 0 && excess > 0 && notice.Shortened != nil {
+			rendered, err = m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Shortened(excess), view)
+		}
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}

@@ -81,6 +81,7 @@ type Service struct {
 	owed            *sql.DB
 	presenters      map[owedresults.Kind]OwedPresenter
 	canResumeWait   func(sessionID string) bool
+	messageLimit    func(ctx context.Context, sessionID string) (int, error)
 }
 
 func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Transcript, state CycleState, rounds RoundNotices, closure Closure) *Service {
@@ -100,6 +101,11 @@ func (m *Service) SetRejectFormatter(formatter *guidance.StaticRejectFormatter) 
 	m.rejectFmt = formatter
 }
 func (m *Service) SetRenderer(renderer *oar.Renderer) { m.renderer = renderer }
+
+// SetMessageLimit sets how long a notice that can leave something out may be.
+func (m *Service) SetMessageLimit(limit func(ctx context.Context, sessionID string) (int, error)) {
+	m.messageLimit = limit
+}
 func (m *Service) SetCanResumeWait(fn func(sessionID string) bool) {
 	if m != nil {
 		m.canResumeWait = fn

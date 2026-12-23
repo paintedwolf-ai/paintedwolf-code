@@ -239,10 +239,9 @@ func waitForOwedShown(t *testing.T, h *Harness, sessionID string) {
 	WaitForSessionIdleGate(t, h, t.Context(), sessionID)
 }
 
-// continueOwed waits until a restarted session was shown what it is owed. A
+// continueOwed waits until the session was shown what it is owed. A
 // person's turn that ended before the model answered waits for the person, and
-// so does everything after it and a command that the restart lost; the person
-// then goes on.
+// so does everything after it and the end of a command; the person then goes on.
 func continueOwed(t *testing.T, h *Harness, sessionID string) {
 	t.Helper()
 	var stopped int
@@ -251,11 +250,10 @@ func continueOwed(t *testing.T, h *Harness, sessionID string) {
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
 			 WHERE head.session_id = ? AND turn.origin = 'user' AND turn.status = 'interrupted'`, sessionID).Scan(&stopped))
-		var lost int
-		testutil.FailErr(t, "count lost commands", h.DB.QueryRowContext(t.Context(),
-			`SELECT count(*) FROM owed_results owed JOIN process_runs run ON run.handle = owed.source_id AND run.attempt = owed.attempt
-			 WHERE owed.session_id = ? AND owed.kind = 'process' AND owed.closed_at IS NULL AND run.sub_state = 'lost'`, sessionID).Scan(&lost))
-		stopped += lost
+		var ended int
+		testutil.FailErr(t, "count ended commands", h.DB.QueryRowContext(t.Context(),
+			`SELECT count(*) FROM owed_results WHERE session_id = ? AND kind = 'process' AND closed_at IS NULL`, sessionID).Scan(&ended))
+		stopped += ended
 		return all > 0 && (open == 0 || stopped > 0)
 	})
 	if stopped > 0 {

@@ -284,7 +284,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 
 // endCommand records a command of the session that ended for reason, and
 // reports it as the running host does.
-func endCommand(t *testing.T, mgr *session.Host, sessionID, handle, command string, reason bgprocess.TerminationReason) {
+func endCommand(t *testing.T, mgr *session.Host, sessionID, handle, command, tail string, reason bgprocess.TerminationReason) {
 	t.Helper()
 	at := time.Now().UTC()
 	run, err := mgr.Processes.Runs.Start(t.Context(), processruns.Start{
@@ -297,7 +297,7 @@ func endCommand(t *testing.T, mgr *session.Host, sessionID, handle, command stri
 	testutil.FailErr(t, "record end", err)
 	mgr.Processes.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID: sessionID, Handle: handle, Attempt: run.Attempt, OriginTool: "command", TerminationReason: reason,
-		ExitCode: -1, FinishedAt: at, Stages: []hostcmd.StageResult{{Command: command}},
+		ExitCode: -1, FinishedAt: at, Tail: tail, Stages: []hostcmd.StageResult{{Command: command}},
 	})
 }
 
@@ -320,8 +320,8 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 			testutil.FailErr(t, "create session", err)
 
 			mgr.Coordinator.Guidance.Emit(ctx, sess.ID, anchor.ComposeDone, anchor.Envelope{})
-			endCommand(t, mgr, sess.ID, "bg-1", "npm run dev", bgprocess.TerminationStoppedByUser)
-			endCommand(t, mgr, sess.ID, "bg-2", "tail -f app.log", bgprocess.TerminationAppQuit)
+			endCommand(t, mgr, sess.ID, "bg-1", "npm run dev", "", bgprocess.TerminationStoppedByUser)
+			endCommand(t, mgr, sess.ID, "bg-2", "tail -f app.log", "", bgprocess.TerminationAppQuit)
 			earlier := processruns.New(st.DB(), "earlier-boot", func(_ context.Context, start processruns.Start) string { return start.Command })
 			_, err = earlier.Start(ctx, processruns.Start{
 				Handle: "bg-3", SessionID: sess.ID, Mode: "background", Command: "python3 -m http.server", StartedAt: time.Now(), Running: true, Backgrounded: true,
@@ -364,6 +364,49 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 			}
 			if owed, err := owedresults.Open(ctx, st.DB(), sess.ID); err != nil || len(owed) != 0 {
 				t.Fatalf("still owed after the report: %+v, %v", owed, err)
+			}
+		})
+	}
+}
+
+// However many commands ended with however much output, one message names each
+// of them, and it is no longer than the model may read at once unless the names
+// alone are.
+func TestEndedCommandsLeaveOutOutputThatDoesNotFit(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	const limit = 12_000
+	for _, commands := range []int{1, 3, 20} {
+		t.Run(fmt.Sprintf("%d commands", commands), func(t *testing.T) {
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+			limits := settings.DefaultSessionLimits()
+			limits.MaxToolResultBytes = limit
+			mgr := session.NewHost(st, session.Models{Client: rec, Limits: limits}, toolstest.NewRegistry())
+			oartest.InstallCloseoutPolicy(t, mgr)
+			wirePromptTestManager(t, mgr)
+			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			const line = "one line of output\n"
+			for i := range commands {
+				endCommand(t, mgr, sess.ID, fmt.Sprintf("bg-%d", i), "make", strings.Repeat(line, 200), bgprocess.TerminationStoppedByUser)
+			}
+			_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "status")
+			testutil.FailErr(t, "prompt", err)
+			var report string
+			for _, msg := range rec.LastRequest().Messages {
+				if strings.Contains(msg.Content, "handle=bg-0") {
+					report = msg.Content
+				}
+			}
+			for i := range commands {
+				if !strings.Contains(report, fmt.Sprintf("handle=bg-%d ", i)) {
+					t.Fatalf("the message does not name bg-%d:\n%s", i, report)
+				}
+			}
+			if len(report) > limit || !strings.Contains(report, line) {
+				t.Fatalf("%d commands are told in %d bytes, want at most %d with the output that fits", commands, len(report), limit)
 			}
 		})
 	}

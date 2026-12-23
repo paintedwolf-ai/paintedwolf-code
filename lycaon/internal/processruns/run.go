@@ -103,17 +103,16 @@ type End struct {
 	Returned bool
 }
 
-// owes reports whether the session that started a backgrounded run is owed this
-// end, and whether it starts a turn. An end a person or the host brought about
-// waits for the next turn.
-func (e End) owes() (owed, startsTurn bool) {
+// owed reports whether the session that started a backgrounded run is owed this
+// end.
+func (e End) owed() bool {
 	switch {
 	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded:
-		return false, false
+		return false
 	case e.Reason == ReasonStoppedByAgent:
-		return e.UnshownRefusals > 0, false
+		return e.UnshownRefusals > 0
 	}
-	return true, e.SubState == SubStateExited || e.Reason == ReasonTimedOut
+	return true
 }
 
 // Exited ends a run that finished on its own.

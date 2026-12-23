@@ -1,8 +1,10 @@
 package coordinatorcontrol
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -11,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,7 +30,7 @@ type Owed struct {
 	Task func(jobID string) (*api.WorkerTask, bool)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
 	// Command describes one ended attempt of a command.
-	Command func(ctx context.Context, sessionID, handle string, attempt int) (report string, interrupted bool, err error)
+	Command func(ctx context.Context, sessionID, handle string, attempt int) (processcontrol.EndedCommand, error)
 }
 
 // Bind installs the presenters of the kinds this service describes.
@@ -66,8 +69,8 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row)
 		case owedresults.KindProcess:
-			// The end itself wakes a wait that names the command.
-			result = loopwake.OwedResult{Wake: anchor.ProcessFinished, Subject: row.SourceID, StartsTurn: row.StartsTurn}
+			// Its end wakes only a wait that names it, and starts no turn.
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -186,21 +189,43 @@ func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guid
 	if o.Command == nil {
 		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: commands unavailable", entry.SourceID)
 	}
-	reports, interrupted := make([]string, 0, len(entry.Covers)), 0
+	commands, interrupted := make([]processcontrol.EndedCommand, 0, len(entry.Covers)), 0
 	for _, ended := range entry.Covers {
-		report, cut, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
+		command, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
 		if err != nil {
 			return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: %w", ended.SourceID, err)
 		}
-		if cut {
+		if command.Interrupted {
 			interrupted++
 		}
-		reports = append(reports, report)
+		commands = append(commands, command)
 	}
-	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: anchor.Envelope{
-		Subject: entry.SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"),
-		Vars: map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(entry.Covers)},
-	}}, nil
+	envelope := func(excess int) anchor.Envelope {
+		return anchor.Envelope{
+			Subject: entry.SourceID, CommandCompletionDigest: strings.Join(commandReports(commands, excess), "\n\n"),
+			Vars: map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(commands)},
+		}
+	}
+	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: envelope(0), Shortened: envelope}, nil
+}
+
+// commandReports gives every command its report. The longest reports become a
+// line until the text is shorter by excess.
+func commandReports(commands []processcontrol.EndedCommand, excess int) []string {
+	saved := func(i int) int { return len(commands[i].Report) - len(commands[i].Line) }
+	reports, longest := make([]string, len(commands)), make([]int, len(commands))
+	for i := range commands {
+		reports[i], longest[i] = commands[i].Report, i
+	}
+	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(saved(b), saved(a)) })
+	for _, i := range longest {
+		if excess <= 0 || saved(i) <= 0 {
+			break
+		}
+		reports[i] = commands[i].Line
+		excess -= saved(i)
+	}
+	return reports
 }
 
 func (o *Owed) task(jobID string) (*api.WorkerTask, error) {

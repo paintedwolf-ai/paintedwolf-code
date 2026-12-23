@@ -58,7 +58,7 @@ func TestAWatchedCommandsEndIsShownOnce(t *testing.T) {
 				})
 				testutil.FailErr(t, "register watch", err)
 				inTx(func(tx *sql.Tx) error {
-					return owedresults.OpenProcessTx(ctx, tx, owner.SessionID, handle, 1, true, now)
+					return owedresults.OpenProcessTx(ctx, tx, owner.SessionID, handle, 1, now)
 				})
 				_, err = store.RecordProcessDone(context.WithoutCancel(ctx), owner.SessionID, ProcessCompletionFact{
 					Handle: handle, OccurrenceID: "end", Outcome: awaitstore.OutcomeFailed, Report: "exit_code=1",

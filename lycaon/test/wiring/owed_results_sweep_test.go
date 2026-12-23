@@ -172,7 +172,11 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 		})
 		model.turn.Open()
 	}
-	waitForOwedShown(t, h, session)
+	if scenario.state == owedWaiting {
+		waitForOwedShown(t, h, session)
+	} else {
+		continueOwed(t, h, session)
+	}
 	tracer.armed.Store(false)
 	os.Exit(finishedExit)
 }
