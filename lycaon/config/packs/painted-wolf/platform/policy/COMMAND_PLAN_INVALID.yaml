@@ -49,12 +49,12 @@ x-paintedwolf-scenarios:
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
-  - id: name-reserved
+  - id: operation-denied
     vars:
       tool: python
       database_statement: 1
       database_relation: plan
-      plan_reason: name_reserved
+      plan_reason: operation_denied
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
