@@ -53,8 +53,8 @@ func RequirementStatePrecedence() []RequirementState {
 }
 
 // MapWorkerStatus delegates to the shared catalog mapping in questionledgers.
-func MapWorkerStatus(status string) (TaskMapping, error) {
-	return questionledgers.MapWorkerStatus(status)
+func MapWorkerStatus(jobStatus api.WorkerStatus, resultStatus string) (TaskMapping, error) {
+	return questionledgers.MapWorkerStatus(jobStatus, resultStatus)
 }
 
 // MapScanStatus delegates to the shared catalog mapping in questionledgers.

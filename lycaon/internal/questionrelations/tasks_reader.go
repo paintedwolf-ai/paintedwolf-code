@@ -64,7 +64,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(results))
 	for _, r := range results {
-		mapped, err := MapWorkerStatus(r.SummaryStatus)
+		mapped, err := MapWorkerStatus(r.JobStatus, r.ResultStatus)
 		if err != nil {
 			return nil, fmt.Errorf("map worker status for job %s: %w", r.JobID, err)
 		}

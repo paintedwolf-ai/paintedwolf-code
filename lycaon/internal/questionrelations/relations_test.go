@@ -53,29 +53,27 @@ func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 	}
 }
 
-func TestKindMappingsExhaustiveInjectiveAndRejectUnknown(t *testing.T) {
-	seenWorker := map[string]string{}
-	for _, st := range api.AllWorkerSummaryStatusValues() {
-		mapped, err := questionrelations.MapWorkerStatus(string(st))
-		if err != nil {
-			t.Fatalf("unmapped WorkerSummaryStatus %q: %v", st, err)
+func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
+	for _, job := range api.AllWorkerStatusValues() {
+		results := []string{""}
+		for _, result := range api.AllWorkerSummaryStatusValues() {
+			results = append(results, string(result))
 		}
-		pair := string(mapped.State) + ":" + mapped.SubState
-		if prev, dup := seenWorker[pair]; dup {
-			t.Fatalf("worker (state, sub_state) collision %q for %q and %q", pair, prev, st)
-		}
-		seenWorker[pair] = string(st)
-		if mapped.State == questionrelations.TaskDone && mapped.Outcome == "" {
-			t.Fatalf("terminal worker status %q has empty outcome", st)
-		}
-		if mapped.State != questionrelations.TaskDone && mapped.Outcome != "" {
-			t.Fatalf("non-terminal worker status %q has outcome %q", st, mapped.Outcome)
+		for _, result := range results {
+			mapped, err := questionrelations.MapWorkerStatus(job, result)
+			testutil.FailErr(t, string(job)+"/"+result, err)
+			if (mapped.State == questionrelations.TaskDone) != job.IsTerminal() || (mapped.Outcome != "") != job.IsTerminal() {
+				t.Fatalf("job %q with result %q = %+v", job, result, mapped)
+			}
+			if job.IsTerminal() && result != "" && mapped.SubState != result {
+				t.Fatalf("job %q hides its declared result %q behind %q", job, result, mapped.SubState)
+			}
 		}
 	}
 	// Control: empty and unknown statuses must be refused (never invented).
-	for _, bad := range []string{"", "unknown_status"} {
-		if _, err := questionrelations.MapWorkerStatus(bad); err == nil {
-			t.Fatalf("MapWorkerStatus(%q) succeeded, want error", bad)
+	for _, bad := range [][2]string{{"", ""}, {"unknown_status", ""}, {"complete", "unknown_status"}} {
+		if _, err := questionrelations.MapWorkerStatus(api.WorkerStatus(bad[0]), bad[1]); err == nil {
+			t.Fatalf("MapWorkerStatus(%q, %q) succeeded, want error", bad[0], bad[1])
 		}
 	}
 

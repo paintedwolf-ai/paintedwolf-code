@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, jobID, resultID, summaryStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
+// appendWorkerCompletionEventsTx records that a job finished, in the transaction
+// that finished it, with what its result declared.
+func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, jobID, resultID string, jobStatus api.WorkerStatus, resultStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
 	subject, err := qtx.GetWorkerCompletionSubject(ctx, jobID)
 	if err != nil {
 		return err
@@ -21,14 +23,12 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		return nil
 	}
 
-	mapped, err := questionledgers.MapWorkerStatus(summaryStatus)
+	mapped, err := questionledgers.MapWorkerStatus(jobStatus, resultStatus)
 	if err != nil {
 		return fmt.Errorf("worker completion event for job %s: %w", jobID, err)
 	}
-	// Non-terminal summary statuses (such as "held" or "open") do not emit a
-	// terminal worker_finished event or seal the task's settled_seq watermark.
-	if mapped.State != questionledgers.TaskDone || mapped.Outcome == "" {
-		return nil
+	if mapped.State != questionledgers.TaskDone {
+		return fmt.Errorf("worker completion event for job %s: status %q is not final", jobID, jobStatus)
 	}
 
 	now := time.Now().UTC()
@@ -43,7 +43,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sq
 		return err
 	}
 
-	if hasOverlay && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
+	if hasOverlay && strings.TrimSpace(resultStatus) == string(api.WorkerSummaryStatusComplete) {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "result_published",
 			TaskID:         jobID,

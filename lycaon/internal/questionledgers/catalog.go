@@ -104,34 +104,50 @@ type TaskMapping struct {
 	Outcome  TaskOutcome
 }
 
-// MapWorkerStatus is the single catalog-backed mapping from worker job/summary
-// status to (state, sub_state, outcome), shared by both event writers and
-// computed relation readers. Empty or unknown statuses are refused.
-func MapWorkerStatus(status string) (TaskMapping, error) {
-	switch strings.TrimSpace(status) {
-	case "pending":
-		return TaskMapping{State: TaskQueued, SubState: "pending"}, nil
-	case string(api.WorkerSummaryStatusOpen):
-		return TaskMapping{State: TaskQueued, SubState: "open"}, nil
-	case "running":
-		return TaskMapping{State: TaskRunning, SubState: "running"}, nil
-	case "waiting":
-		return TaskMapping{State: TaskWaiting, SubState: "waiting"}, nil
-	case string(api.WorkerSummaryStatusHeld):
-		return TaskMapping{State: TaskWaiting, SubState: "held"}, nil
-	case string(api.WorkerSummaryStatusNeedsDecision):
-		return TaskMapping{State: TaskWaiting, SubState: "parked"}, nil
-	case string(api.WorkerSummaryStatusComplete), "completed":
-		return TaskMapping{State: TaskDone, SubState: "complete", Outcome: OutcomeSucceeded}, nil
-	case string(api.WorkerSummaryStatusPartial):
-		return TaskMapping{State: TaskDone, SubState: "partial", Outcome: OutcomePartial}, nil
-	case string(api.WorkerSummaryStatusFailed):
-		return TaskMapping{State: TaskDone, SubState: "failed", Outcome: OutcomeFailed}, nil
-	case string(api.WorkerSummaryStatusCanceled):
-		return TaskMapping{State: TaskDone, SubState: "canceled", Outcome: OutcomeCanceled}, nil
+// MapWorkerStatus is the one mapping from a worker job to its task row, used by
+// the relation and by the worker_finished event. The job's status decides the
+// state. resultStatus, empty when the job recorded no result, decides the
+// sub_state and outcome of a finished job. An unknown status is refused.
+func MapWorkerStatus(jobStatus api.WorkerStatus, resultStatus string) (TaskMapping, error) {
+	resultStatus = strings.TrimSpace(resultStatus)
+	switch jobStatus {
+	case api.WorkerStatusPending:
+		return TaskMapping{State: TaskQueued, SubState: string(jobStatus)}, nil
+	case api.WorkerStatusRunning:
+		return TaskMapping{State: TaskRunning, SubState: string(jobStatus)}, nil
+	case api.WorkerStatusWaiting, api.WorkerStatusHeld:
+		if resultStatus == string(api.WorkerSummaryStatusNeedsDecision) {
+			return TaskMapping{State: TaskWaiting, SubState: "parked"}, nil
+		}
+		return TaskMapping{State: TaskWaiting, SubState: string(jobStatus)}, nil
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		if resultStatus == "" {
+			resultStatus = string(jobStatus)
+		}
+		outcome, ok := finishedWorkerOutcome(api.WorkerSummaryStatus(resultStatus))
+		if !ok {
+			return TaskMapping{}, fmt.Errorf("questionledgers: unknown worker result status %q", resultStatus)
+		}
+		return TaskMapping{State: TaskDone, SubState: resultStatus, Outcome: outcome}, nil
 	default:
-		return TaskMapping{}, fmt.Errorf("questionledgers: unknown worker status %q", status)
+		return TaskMapping{}, fmt.Errorf("questionledgers: unknown worker status %q", jobStatus)
 	}
+}
+
+// finishedWorkerOutcome names what a finished job achieved. Open work succeeded
+// and awaits its changes; held or undecided work ended without finishing.
+func finishedWorkerOutcome(status api.WorkerSummaryStatus) (TaskOutcome, bool) {
+	switch status {
+	case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusOpen:
+		return OutcomeSucceeded, true
+	case api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusNeedsDecision:
+		return OutcomePartial, true
+	case api.WorkerSummaryStatusFailed:
+		return OutcomeFailed, true
+	case api.WorkerSummaryStatusCanceled:
+		return OutcomeCanceled, true
+	}
+	return "", false
 }
 
 // MapScanStatus is the single catalog-backed mapping from api.CodeScanStatus to
@@ -187,10 +203,10 @@ func MapPromotionState(mergeStatus, changeState string) (RequirementState, strin
 type EventAudience string
 
 const (
-	AudienceWorkerJob        EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
+	AudienceWorkerJob         EventAudience = "worker_job"         // parent_session_id + child_session_id of worker_jobs(task_id)
 	AudienceWorkerCoordinator EventAudience = "worker_coordinator" // parent_session_id only of worker_jobs(task_id)
-	AudienceScanSession      EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
-	AudienceOwnedSession     EventAudience = "owned_session"      // explicit SessionID verified against sessions(id)
+	AudienceScanSession       EventAudience = "scan_session"       // session_id(s) in session_scan_bindings(task_id)
+	AudienceOwnedSession      EventAudience = "owned_session"      // explicit SessionID verified against sessions(id)
 )
 
 // EventKindSpec declares the closed shape, permission kind, and authoritative

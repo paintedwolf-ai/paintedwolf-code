@@ -95,7 +95,7 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if strings.TrimSpace(keptCheckpoint) != "" {
 		cancelMergeStatus = api.WorkerMergeStatusPending
 	}
-	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, string(api.WorkerSummaryStatusCanceled), false, cancelMergeStatus); err != nil {
+	if err := appendWorkerCompletionEventsTx(ctx, q, tx, id, resultID, api.WorkerStatusCanceled, result.Status, false, cancelMergeStatus); err != nil {
 		return false, err
 	}
 	if _, err := q.CancelWorkerWaitLeases(ctx, db.CancelWorkerWaitLeasesParams{

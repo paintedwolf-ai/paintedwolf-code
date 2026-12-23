@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerResultRow is the internal host-shaped projection of a worker job's
@@ -20,7 +22,8 @@ type WorkerResultRow struct {
 	ParentSessionID string
 	ChildSessionID  string
 	Round           int64
-	SummaryStatus   string
+	JobStatus       api.WorkerStatus
+	ResultStatus    string // the status the result declares; empty without one
 	ResultID        string
 	HasOverlay      bool
 	ResultRef       string // worker_results.id when workspace_overlay_id is non-NULL; empty otherwise
@@ -43,14 +46,12 @@ const workerResultSelect = `
 		COALESCE(j.parent_session_id, ''),
 		COALESCE(j.child_session_id, ''),
 		COALESCE(rd.ordinal, 1),
+		j.status,
 		COALESCE(
 			NULLIF(json_extract(CASE WHEN json_valid(r.result_json) THEN r.result_json ELSE '{}' END, '$.status'), ''),
 			NULLIF(json_extract(CASE WHEN json_valid(j.result_json) THEN j.result_json ELSE '{}' END, '$.status'), ''),
-			CASE j.status
-				WHEN 'completed' THEN 'complete'
-				ELSE j.status
-			END
-		) AS summary_status,
+			''
+		) AS result_status,
 		COALESCE(r.id, ''),
 		CASE WHEN j.workspace_overlay_id IS NOT NULL AND j.workspace_overlay_id != '' THEN 1 ELSE 0 END AS has_overlay,
 		CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
@@ -111,7 +112,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			&row.ParentSessionID,
 			&row.ChildSessionID,
 			&row.Round,
-			&row.SummaryStatus,
+			&row.JobStatus,
+			&row.ResultStatus,
 			&row.ResultID,
 			&hasOverlay,
 			&accounted,
