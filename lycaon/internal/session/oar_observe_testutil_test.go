@@ -298,8 +298,27 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
 		since := api.UserIntentBoundary(history)
 
-		blocks := workeroutcomes.OpenWorkerEnvelopeSince(history, since)
-		finishedLeg := surface.TerminalWorkerCompletionMessage(msg)
+		fact := workeroutcomes.WorkerRoundFact{
+			WorkerRecordID: "w-" + state,
+			JobID:          "job-" + state,
+			Round:          1,
+			Settled:        state != "needs_decision" && state != "held",
+			JobStatus:      api.WorkerStatusComplete,
+			Result:         &api.WorkerResult{Status: state},
+		}
+		switch state {
+		case "open":
+			fact.CheckpointID = "cp-open"
+		case "needs_decision", "held":
+			fact.JobStatus = api.WorkerStatusHeld
+		case "failed":
+			fact.JobStatus = api.WorkerStatusFailed
+		case "canceled":
+			fact.JobStatus = api.WorkerStatusCanceled
+		}
+		outcomes := workeroutcomes.DeriveWorkerOutcomes([]workeroutcomes.WorkerRoundFact{fact})
+		blocks := len(outcomes) == 1 && (outcomes[0].HasUnsettledRound || outcomes[0].HasOpenChanges)
+		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

@@ -93,6 +93,9 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	if blocked {
 		out.Blocked = true
 		out.Envelope = env
+		// Delivery rules limit worker content, never host settlement facts.
+		out.Envelope.NextRound = env.NextRound
+		out.Envelope.NextRefused = env.NextRefused
 		out.Envelope.State = string(api.WorkerSummaryStatusPartial)
 		out.Envelope.HintCode = res.Decision.Code
 		out.Envelope.Summary = text

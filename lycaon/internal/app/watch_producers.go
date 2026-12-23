@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -196,32 +197,35 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	snap.OverlayPromotePending = overlay
 
 	if b.storage.Database != nil {
-		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
+		rows, err := workeroutcomes.QuerySessionWorkerRoundRows(ctx, b.storage.Database, sessionID)
 		if err == nil {
-			snap.HasWorkerCycle = len(jobs) > 0
-			for _, j := range jobs {
-				_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
-				if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, j.child); dErr == nil && ok && dec.WorkerID == j.id {
+			snap.HasWorkerCycle = len(rows) > 0
+			rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(rows))
+			for _, row := range rows {
+				fact := row.Fact
+				workerName := strings.TrimSpace(fact.WorkerHandle)
+				if workerName == "" {
+					_, workerName = resolveWorkerParentAndName(b, ctx, fact.JobID, row.ChildSessionID)
+					fact.WorkerHandle = workerName
+				}
+				if row.ChildSessionID != "" && b.sessions != nil && b.sessions.Decisions != nil {
+					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, row.ChildSessionID); dErr == nil && ok && dec.WorkerID == fact.JobID {
 						snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
 							WorkerHandle: workerName,
-							JobID:        j.id,
+							JobID:        fact.JobID,
 							Request:      dec,
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
-					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
-						WorkerHandle: workerName,
-						JobID:        j.id,
-						Status:       st,
-					})
-				}
+				rounds = append(rounds, fact)
+			}
+			for _, settled := range workeroutcomes.LatestSettledWorkerRounds(rounds) {
+				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+					WorkerHandle: settled.WorkerHandle,
+					JobID:        settled.JobID,
+					Status:       string(settled.Status),
+					Summary:      settled.Summary,
+				})
 			}
 		}
 	}
@@ -246,31 +250,6 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 		}
 	}
 	return snap, nil
-}
-
-type coordinatorWorkerJobRow struct {
-	id, child, status string
-}
-
-func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
-		sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var jobs []coordinatorWorkerJobRow
-	for rows.Next() {
-		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err == nil {
-			jobs = append(jobs, r)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return jobs, nil
 }
 
 func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID string) (allIdle, overlayPending bool) {

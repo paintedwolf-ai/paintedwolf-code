@@ -59,6 +59,7 @@ type State struct {
 	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
+	workerRounds    WorkerRoundsReader
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -75,6 +76,20 @@ func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = coun
 // SetDeliveredWorkerIDs sets how delivered worker result job IDs are listed.
 func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs = list }
 
+// SetWorkerRounds sets the worker-records reader for per-worker coordinator need,
+// open changes, and completion state.
+func (m *State) SetWorkerRounds(read WorkerRoundsReader) { m.workerRounds = read }
+
+// WorkerRounds loads the session's worker round facts from the worker records
+// store when wired.
+func (m *State) WorkerRounds(ctx context.Context, sessionID string) ([]WorkerRoundFact, bool, error) {
+	if m == nil || m.workerRounds == nil {
+		return nil, false, nil
+	}
+	rounds, err := m.workerRounds(ctx, strings.TrimSpace(sessionID))
+	return rounds, true, err
+}
+
 type StatePorts struct {
 	Workers         CycleLedger
 	SessionStore    StateSessions
@@ -84,10 +99,11 @@ type StatePorts struct {
 	Verification    VerificationFacts
 	Workspace       WorkspacePath
 	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
+	WorkerRounds    WorkerRoundsReader
 }
 
 func NewState(ports StatePorts) *State {
-	return &State{workers: ports.Workers, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges, workerRounds: ports.WorkerRounds}
 }
 func (m *State) SetWorkers(workers CycleLedger)      { m.workers = workers }
 func (m *State) SetWorkflows(workflows WorkflowVars) { m.workflows = workflows }
@@ -186,6 +202,9 @@ func ParentSessionWorkerCycleIdle(
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
+// A result wakes the coordinator when the worker needs the coordinator or the
+// assignment is complete, for read and write workers alike, regardless of what
+// other workers are doing.
 func (m *State) ShouldNudge(
 	ctx context.Context,
 	parentID, projectID, completingJobID string,
@@ -195,9 +214,8 @@ func (m *State) ShouldNudge(
 	}
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
-		if task, ok := m.workers.Get(completingJobID); ok && task.EffectiveScope().IsWrite() {
-			idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, completingJobID)
-			return err == nil && idle
+		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
+			return TaskResultStanding(task).StartsCoordinatorTurn()
 		}
 		return true
 	}
@@ -206,6 +224,53 @@ func (m *State) ShouldNudge(
 	}
 	idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, "")
 	return err == nil && idle
+}
+
+// HasWakeablePendingOverlay reports whether any worker with no round running or
+// queued has open changes waiting to land, including changes from an earlier
+// part once the worker has stopped or finished.
+func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil {
+		return false
+	}
+	if m.workerRounds != nil {
+		rounds, err := m.workerRounds(ctx, sess.ID)
+		if err == nil {
+			return HasOpenChangesOnSettledWorkers(rounds)
+		}
+	}
+	return m.hasWakeablePendingOverlayFromLedger(ctx, sess)
+}
+
+func (m *State) hasWakeablePendingOverlayFromLedger(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil || m.workers == nil {
+		return false
+	}
+	pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID)
+	if err != nil || len(pending) == 0 {
+		return false
+	}
+	activeWorkers := make(map[string]struct{})
+	if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
+		for i := range active {
+			if wid := strings.TrimSpace(active[i].WorkerRecordID); wid != "" {
+				activeWorkers[wid] = struct{}{}
+			}
+		}
+	}
+	for i := range pending {
+		wid := strings.TrimSpace(pending[i].WorkerRecordID)
+		if wid != "" {
+			if _, running := activeWorkers[wid]; running {
+				continue
+			}
+			return true
+		}
+		if TaskResultStanding(&pending[i]).StartsCoordinatorTurn() {
+			return true
+		}
+	}
+	return false
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.
@@ -363,6 +428,22 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 	}
 	state.ProgressOpenCount = progressSnapshot.OpenStepCount()
 	state.ProgressMissing = progressSnapshot.Missing()
+	var rounds []WorkerRoundFact
+	hasRounds := false
+	if m.workerRounds != nil {
+		if loaded, err := m.workerRounds(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("worker rounds read failed", "session_id", sess.ID, "err", err)
+		} else {
+			rounds = loaded
+			hasRounds = true
+		}
+	}
+	if hasRounds {
+		state.HasWakeablePendingOverlay = HasOpenChangesOnSettledWorkers(rounds)
+		state.WorkersNeedingCoordinatorNames = WorkersNeedingCoordinatorNames(rounds)
+	} else {
+		state.HasWakeablePendingOverlay = m.hasWakeablePendingOverlayFromLedger(ctx, sess)
+	}
 	if m.sessionStore != nil && m.transcriptStore != nil {
 		msgs, err := m.transcriptStore.GetMessages(ctx, sess.ID)
 		if err == nil {
@@ -375,8 +456,8 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 			if m.verification != nil && m.workspace != nil {
 				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
 			}
-			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
-			state.OpenRepairSinceUserIntent = OpenRepairSinceUserIntent(msgs, verifyRepair)
+			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
+			state.OpenRepairSinceUserIntent = OpenRepair(rounds, verifyRepair)
 			since := api.UserIntentBoundary(msgs)
 			state.ProgressGatedToolAttemptedSinceIntent = progress.ProgressGatedToolAttemptedSinceBoundary(msgs, since)
 		}

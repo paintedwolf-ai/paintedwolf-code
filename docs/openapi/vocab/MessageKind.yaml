@@ -87,6 +87,10 @@ values:
     comment: "tags a coordinator's brief or instruction applied to a worker round."
     model_history: included
     den_presentation: user
+  - id: worker_continuation
+    comment: "tags the host's continuation entry that opens a worker round admitted at settlement."
+    model_history: included
+    den_presentation: hidden
   - id: worker_decision_answer
     comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
     model_history: included

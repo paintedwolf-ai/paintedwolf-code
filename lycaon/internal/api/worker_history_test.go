@@ -182,26 +182,18 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "create worker", err)
 
-	enqueueTask := func(jobID string, status wire.WorkerStatus) {
+	enqueueTask := func(jobID string) {
 		t.Helper()
-		var res *wire.WorkerResult
-		if status == wire.WorkerStatusComplete {
-			res = &wire.WorkerResult{
-				Status:           "complete",
-				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
-			}
-		}
 		_, err := env.queue.Enqueue(ctx, wire.WorkerTask{
 			ID:              jobID,
 			ProjectID:       env.projectID,
 			ParentSessionID: env.sessionID,
 			ChildSessionID:  env.childID,
 			AgentType:       "implementer",
-			Status:          status,
+			Status:          wire.WorkerStatusRunning,
 			ExecutionTarget: wire.ExecutionTargetLocal,
 			Prompt:          "work " + jobID,
 			Brief:           "Fix retry backoff",
-			Result:          res,
 		})
 		testutil.FailErr(t, "enqueue "+jobID, err)
 	}
@@ -209,7 +201,11 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	settleRound := func(jobID, resultID, checkpointID string) {
 		t.Helper()
 		now := timelayout.Format(time.Now().UTC())
-		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+		result, err := json.Marshal(wire.WorkerResult{Status: "complete", CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"}})
+		testutil.FailErr(t, "encode result "+resultID, err)
+		_, err = env.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(result), now, jobID)
+		testutil.FailErr(t, "finish job "+jobID, err)
+		_, err = env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
 		testutil.FailErr(t, "insert result "+resultID, err)
 		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 			SettledAt:    db.NullString(now),
@@ -221,7 +217,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 
 	job1 := uuid.NewString()
 	res1 := uuid.NewString()
-	enqueueTask(job1, wire.WorkerStatusComplete)
+	enqueueTask(job1)
 	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "admit-1"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job1,
 		ExecutionTarget: "local",
@@ -236,9 +232,10 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 
 	job2 := uuid.NewString()
 	res2 := uuid.NewString()
-	enqueueTask(job2, wire.WorkerStatusComplete)
-	started2, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundStart{
+	enqueueTask(job2)
+	started2, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job2,
+		StartedBy:       wire.WorkerRoundStartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Add jitter to the retry timer",
 	})
@@ -250,9 +247,10 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	settleRound(job2, res2, "")
 
 	job3 := uuid.NewString()
-	enqueueTask(job3, wire.WorkerStatusRunning)
-	started3, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundStart{
+	enqueueTask(job3)
+	started3, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job3,
+		StartedBy:       wire.WorkerRoundStartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
 		Goal:            "Fix retry backoff and its zero-duration floor",
@@ -359,12 +357,12 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	for _, task := range []wire.WorkerTask{
 		{
 			ID: job1, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
-			SourceToolCallID: "call-r1", AgentType: "implementer", Status: wire.WorkerStatusComplete,
+			SourceToolCallID: "call-r1", AgentType: "implementer", Status: wire.WorkerStatusRunning,
 			Prompt: "round 1", Brief: "Audit imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base,
 		},
 		{
 			ID: job2, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
-			AgentType: "implementer", Status: wire.WorkerStatusComplete,
+			AgentType: "implementer", Status: wire.WorkerStatusRunning,
 			Prompt: "round 2", Brief: "Audit imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base.Add(time.Second),
 		},
 		{
@@ -386,7 +384,9 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		t.Helper()
 		now := timelayout.Format(time.Now().UTC())
 		resID := uuid.NewString()
-		_, err := env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, now)
+		_, err := env.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, jobID)
+		testutil.FailErr(t, "finish job "+jobID, err)
+		_, err = env.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resID, jobID, now)
 		testutil.FailErr(t, "insert result "+resID, err)
 		_, err = db.New(env.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 			SettledAt: db.NullString(now),
@@ -400,8 +400,8 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	})
 	testutil.FailErr(t, "admit round 1", err)
 	settleRound(job1)
-	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundStart{
-		JobID: job2, ExecutionTarget: "local", Instruction: "Second pass",
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job2, StartedBy: wire.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "Second pass",
 	})
 	testutil.FailErr(t, "start round 2", err)
 	settleRound(job2)

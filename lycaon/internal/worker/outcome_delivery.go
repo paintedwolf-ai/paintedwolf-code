@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,9 +59,21 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
+	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	if task.NextRound == 0 && result.NextRound > 0 {
+		task.NextRound = result.NextRound
+	}
+	if task.NextRefused == "" && result.NextRefused != "" {
+		task.NextRefused = result.NextRefused
+	}
+	task.Provenance = result.Provenance
+	standing := task.Standing(status)
 	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil {
+	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
 		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
+	}
+	if !standing.StartsCoordinatorTurn() {
+		return errors.Join(errs...)
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
 		b.scheduleParentWake(ctx, task, jobID, status)
@@ -131,11 +144,27 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
+	standing := task.Standing(status)
+	if !standing.StartsCoordinatorTurn() {
+		return
+	}
 	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
-		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+		resultID := strings.TrimSpace(task.ResultHandle)
+		if resultID == "" {
+			resultID = strings.TrimSpace(jobID)
+		}
+		b.Loop.NudgeLegFinished(
+			ctx,
+			parentID,
+			time.Now().UTC(),
+			task.LegID,
+			task.Round,
+			resultID,
+			standing == workeroutcomes.StandingComplete,
+		)
 		return
 	}
 	if !api.WorkerResultStatusReactable(status) {
@@ -157,7 +186,7 @@ type WorkerTerminalEvents interface {
 	AfterTerminal(context.Context, string, string, anchor.Envelope)
 }
 type WorkerLegWakes interface {
-	NudgeLegFinished(context.Context, string, time.Time, string)
+	NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool)
 }
 
 type WorkerCycleWakeState interface {
@@ -206,6 +235,27 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 	return result
 }
 
+// outcomeAlreadyDelivered re-checks under the parent outcome lock whether
+// jobID's outcome was already acknowledged by a concurrent delivery path.
+func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, jobID string) (bool, error) {
+	if q == nil {
+		return false, nil
+	}
+	if sq, ok := q.(*SQLQueue); ok && sq != nil && sq.store != nil {
+		return sq.store.HasOutcomeDelivery(ctx, jobID)
+	}
+	pending, err := q.ListPendingOutcomes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i := range pending {
+		if pending[i].ID == jobID {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // deliverOutcome projects and acknowledges a committed outcome.
 func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -219,6 +269,13 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
+	}
+	delivered, err := outcomeAlreadyDelivered(ctx, p.Queue, task.ID)
+	if err != nil {
+		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
+	}
+	if delivered {
+		return nil
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:

@@ -20,7 +20,7 @@ func TestFormatOverlayPromoteHostContentPrefix(t *testing.T) {
 		Mode:         "merge",
 		Status:       api.WorkerMergeStatusMerged,
 	}
-	content, err := formatOverlayPromoteHostContent(context.Background(), "job-a", out, nil)
+	content, err := formatOverlayPromoteHostContent(context.Background(), "job-a", out, "", false, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestFormatOverlayPromoteHostContentRejectPayload(t *testing.T) {
 		ResultHandle: "result-conflict",
 		Conflicts:    []api.WorkerMergeConflict{{Path: "a.go"}},
 	}
-	content, err := formatOverlayPromoteHostContent(context.Background(), "job-conflict", out,
+	content, err := formatOverlayPromoteHostContent(context.Background(), "job-conflict", out, "", false,
 		errors.New("Rejected: overlay\nCode: OVERLAY_PROMOTE_CONFLICT"))
 	if err == nil {
 		t.Fatal("expected error")
@@ -52,7 +52,7 @@ func TestFormatOverlayPromoteHostContentRejectPayload(t *testing.T) {
 }
 
 func TestFormatOverlayPromoteHostContentEmptyPayloadOnBareReject(t *testing.T) {
-	content, err := formatOverlayPromoteHostContent(context.Background(), "", api.WorkerMergeResult{},
+	content, err := formatOverlayPromoteHostContent(context.Background(), "", api.WorkerMergeResult{}, "", false,
 		errors.New("Rejected: missing\nCode: OVERLAY_PROMOTE_NOT_FOUND"))
 	if err == nil {
 		t.Fatal("expected error")
@@ -77,7 +77,7 @@ func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
 		}},
 	}
 
-	withoutReach, err := formatOverlayPromoteHostContent(context.Background(), "result-a", out, nil)
+	withoutReach, err := formatOverlayPromoteHostContent(context.Background(), "result-a", out, "", false, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent without reach: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestFormatOverlayPromoteHostContentRecipientAuthority(t *testing.T) {
 	}
 
 	admittedCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "preview_overlay"))
-	withPreview, err := formatOverlayPromoteHostContent(admittedCtx, "result-a", out, nil)
+	withPreview, err := formatOverlayPromoteHostContent(admittedCtx, "result-a", out, "", false, nil)
 	if err != nil {
 		t.Fatalf("formatOverlayPromoteHostContent with preview reach: %v", err)
 	}

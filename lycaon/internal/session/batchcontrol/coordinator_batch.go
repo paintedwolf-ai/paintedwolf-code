@@ -80,7 +80,11 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	if msgErr != nil {
 		return
 	}
-	if len(surface.PartialWorkerSummaryJobIDs(msgs)) > 0 {
+	rounds, hasRounds, roundsErr := m.state.WorkerRounds(ctx, sessionID)
+	if roundsErr != nil {
+		return
+	}
+	if len(workeroutcomes.WorkersNeedingCoordinator(rounds)) > 0 {
 		return
 	}
 	if state.WorkersInFlight > 0 {
@@ -91,7 +95,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		progressSnapshot, _ = m.progress.Snapshot(ctx, sessiontree.RootID(ctx, m.sessionStore, sess.ID))
 	}
 	verifyRequired, verifyPassed, _, verifyUnverified := m.verification.WorkflowGateState(ctx, sess, msgs)
-	if !workeroutcomes.BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
+	if !workeroutcomes.BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified) {
 		return
 	}
 
@@ -100,7 +104,8 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 		return
 	}
-	if surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs)) {
+	if (hasRounds && workeroutcomes.HasSettledWorkerCompletion(rounds)) ||
+		(!hasRounds && surface.TerminalWorkerCompletionSince(msgs, api.UserIntentBoundary(msgs))) {
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 	}
 }

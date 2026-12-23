@@ -186,23 +186,24 @@ func pendingMergeHistory() []api.Message {
 	}}
 }
 
-func TestPartialWorkerSummaryJobIDs(t *testing.T) {
-	history := []api.Message{{
-		Role:          api.MessageRoleAssistant,
-		Content:       `<task job_id="j-partial" agent_type="implementer" state="partial"><summary>trimmed</summary></task>`,
-		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-partial", Status: "partial"},
-	}}
-	ids := surface.PartialWorkerSummaryJobIDs(history)
-	if len(ids) != 1 || ids[0] != "j-partial" {
-		t.Fatalf("ids = %v want [j-partial]", ids)
+func TestTerminalWorkerCompletionSinceSkipsContinuingParts(t *testing.T) {
+	history := []api.Message{
+		{Role: api.MessageRoleUser, Content: "dispatch fixes"},
+		{
+			Role:          api.MessageRoleAssistant,
+			Content:       `<task worker="impl" agent_type="implementer" state="partial" next_round="2"><summary>part 1</summary></task>`,
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-part", WorkerRecordID: "w-1", Round: 1, NextRound: 2, Status: api.WorkerSummaryStatusPartial},
+		},
 	}
-
+	if surface.TerminalWorkerCompletionSince(history, 1) {
+		t.Fatal("continuing part with next_round must not count as terminal worker completion")
+	}
 	history = append(history, api.Message{
 		Role:          api.MessageRoleAssistant,
-		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-partial", Status: api.WorkerSummaryStatusComplete},
+		WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j-done", WorkerRecordID: "w-1", Round: 2, Status: api.WorkerSummaryStatusComplete},
 	})
-	if ids := surface.PartialWorkerSummaryJobIDs(history); len(ids) != 0 {
-		t.Fatalf("superseded partial summary ids = %v, want []", ids)
+	if !surface.TerminalWorkerCompletionSince(history, 1) {
+		t.Fatal("complete summary must count as terminal worker completion")
 	}
 }
 

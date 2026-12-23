@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -17,7 +18,7 @@ func HostWakeActionableFromHistory(
 	if state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
-	if len(state.PendingOverlayIDs) > 0 {
+	if hasWakeablePendingOverlay(history, state) {
 		return true
 	}
 	// needs_decision stays actionable while sibling workers are in flight.
@@ -33,6 +34,62 @@ func HostWakeActionableFromHistory(
 		return false
 	}
 	return true
+}
+
+// hasWakeablePendingOverlay reports whether any pending overlay belongs to a
+// worker that has no round running or queued. Earlier unlanded parts count once
+// their worker finishes or stops.
+func hasWakeablePendingOverlay(history []api.Message, state surface.ImplementSessionState) bool {
+	if state.HasWakeablePendingOverlay {
+		return true
+	}
+	if len(state.PendingOverlayIDs) == 0 {
+		return false
+	}
+	if state.WorkersInFlight == 0 {
+		return true
+	}
+	latestByWorker := make(map[string]*api.WorkerSummaryMeta)
+	for i := range history {
+		ws := history[i].WorkerSummary
+		if ws == nil {
+			continue
+		}
+		key := strings.TrimSpace(ws.WorkerRecordID)
+		if key == "" {
+			key = strings.TrimSpace(ws.WorkerID)
+		}
+		if key == "" {
+			continue
+		}
+		prev := latestByWorker[key]
+		if prev == nil || ws.Round >= prev.Round {
+			latestByWorker[key] = ws
+		}
+	}
+	continuingJobs := make(map[string]struct{})
+	for i := range history {
+		ws := history[i].WorkerSummary
+		if ws == nil {
+			continue
+		}
+		key := strings.TrimSpace(ws.WorkerRecordID)
+		if key == "" {
+			key = strings.TrimSpace(ws.WorkerID)
+		}
+		latest := latestByWorker[key]
+		if latest != nil && latest.NextRound > 0 && latest.NextRefused == "" {
+			if id := strings.TrimSpace(ws.WorkerID); id != "" {
+				continuingJobs[id] = struct{}{}
+			}
+		}
+	}
+	for _, id := range state.PendingOverlayIDs {
+		if _, isRunning := continuingJobs[strings.TrimSpace(id)]; !isRunning {
+			return true
+		}
+	}
+	return false
 }
 
 func historyHasNeedsDecision(history []api.Message) bool {
@@ -153,7 +210,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			return ""
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
-		if len(state.PendingOverlayIDs) > 0 || historyHasNeedsDecision(msgs) {
+		if hasWakeablePendingOverlay(msgs, state) || historyHasNeedsDecision(msgs) {
 			return ""
 		}
 		return api.WakeReasonNonActionable

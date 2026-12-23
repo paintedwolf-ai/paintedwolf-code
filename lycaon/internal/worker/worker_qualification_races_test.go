@@ -313,6 +313,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !ok || names1.Handle == "" {
 		t.Fatalf("missing result handle for job 1: %+v", names1)
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// promote_overlay enters first and pauses inside idle lane refresh;
 	// concurrent instruct_worker waits on the worker lock and runs on generation 2.
@@ -425,6 +426,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
@@ -447,6 +449,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 2 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
 	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
@@ -465,6 +468,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 3 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
@@ -538,6 +542,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	if !won {
 		t.Fatal("complete lost claim")
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// Inject workspace preparation failure during promote_overlay's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.

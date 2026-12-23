@@ -68,7 +68,10 @@ type ImplementSessionState struct {
 	PendingOverlayIDs []string
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
-	WorkersInFlight     int
+	// HasWakeablePendingOverlay is true when a worker with no round running or
+	// queued has open changes waiting to land (including earlier parts).
+	HasWakeablePendingOverlay bool
+	WorkersInFlight           int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
@@ -84,6 +87,9 @@ type ImplementSessionState struct {
 	BatchReadyForSynthesis bool
 	// OpenRepairSinceUserIntent is true when a failed or partial worker leg needs repair.
 	OpenRepairSinceUserIntent bool
+	// WorkersNeedingCoordinatorNames lists the names of workers that currently
+	// need the coordinator (derived from worker records, decision 064).
+	WorkersNeedingCoordinatorNames []string
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -123,19 +129,28 @@ func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
 }
 
-// TerminalWorkerCompletionMessage reports assistant envelopes for complete or partial workers.
-func TerminalWorkerCompletionMessage(msg api.Message) bool {
-	if msg.WorkerSummary == nil {
+// settledNonContinuingSummary reports whether msg is a settled worker summary
+// that is not a continuing part (partial with an admitted next_round).
+func settledNonContinuingSummary(msg api.Message) bool {
+	meta := msg.WorkerSummary
+	if meta == nil {
 		return false
 	}
-	return msg.WorkerSummary.Status == api.WorkerSummaryStatusComplete ||
-		msg.WorkerSummary.Status == api.WorkerSummaryStatusPartial
+	switch meta.Status {
+	case api.WorkerSummaryStatusComplete:
+		return true
+	case api.WorkerSummaryStatusPartial:
+		return meta.NextRound <= 0 || meta.NextRefused != ""
+	default:
+		return false
+	}
 }
 
-// LatestTerminalWorkerAgentType returns agent_type from the newest terminal worker envelope.
+// LatestTerminalWorkerAgentType returns agent_type from the newest settled
+// non-continuing worker summary.
 func LatestTerminalWorkerAgentType(history []api.Message) string {
 	for i := len(history) - 1; i >= 0; i-- {
-		if !TerminalWorkerCompletionMessage(history[i]) {
+		if !settledNonContinuingSummary(history[i]) {
 			continue
 		}
 		if agentType := strings.TrimSpace(history[i].WorkerSummary.AgentType); agentType != "" {
@@ -146,36 +161,13 @@ func LatestTerminalWorkerAgentType(history []api.Message) string {
 	return ""
 }
 
-// TerminalWorkerCompletionSince finds a terminal worker envelope after sinceIdx.
+// TerminalWorkerCompletionSince finds a settled non-continuing worker summary
+// after sinceIdx.
 func TerminalWorkerCompletionSince(history []api.Message, sinceIdx int) bool {
 	for i := sinceIdx; i < len(history); i++ {
-		if TerminalWorkerCompletionMessage(history[i]) {
+		if settledNonContinuingSummary(history[i]) {
 			return true
 		}
 	}
 	return false
-}
-
-// PartialWorkerSummaryJobIDs returns job ids whose latest structured summary is partial.
-func PartialWorkerSummaryJobIDs(history []api.Message) []string {
-	var ids []string
-	seen := map[string]struct{}{}
-	for i := len(history) - 1; i >= 0; i-- {
-		meta := history[i].WorkerSummary
-		if meta == nil {
-			continue
-		}
-		id := strings.TrimSpace(meta.WorkerID)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		if meta.Status == api.WorkerSummaryStatusPartial {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }

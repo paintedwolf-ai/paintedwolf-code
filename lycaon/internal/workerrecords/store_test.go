@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func wantErr(t *testing.T, label string, err, want error) {
@@ -167,6 +168,28 @@ func TestCrossSessionDenial(t *testing.T) {
 	other := f.createWorker(t, "create-peer", workerrecords.WorkerSpec{Name: "peer"})
 	_, err = f.store.AppendMessage(t.Context(), child, op("c-peer"), other.WorkerID, workerrecords.MessageSpec{Body: "hello peer"})
 	wantErr(t, "addressing a peer", err, workerrecords.ErrWorkerNotFound)
+}
+
+// A round cannot begin on a job that already ended or is being stopped, and the worker can
+// still take another round afterwards.
+func TestNoRoundBeginsOnAnEndedJob(t *testing.T) {
+	f := newFixture(t)
+	w := f.createWorker(t, "create", workerrecords.WorkerSpec{Name: "fixer"})
+	admit := func(jobID string) error {
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("admit-"+jobID), w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		return err
+	}
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		f.insertJob(t, string(status), coordSession, "", string(status))
+		wantErr(t, "a round on a "+string(status)+" job", admit(string(status)), workerrecords.ErrJobEnded)
+	}
+	f.insertJob(t, "stopping", coordSession, "", string(api.WorkerStatusHeld))
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = 'stopping'`, stamp())
+	testutil.FailErr(t, "request the stop", err)
+	wantErr(t, "a round on a job being stopped", admit("stopping"), workerrecords.ErrJobEnded)
+
+	f.insertJob(t, "next", coordSession, "", string(api.WorkerStatusHeld))
+	testutil.FailErr(t, "admit the next round", admit("next"))
 }
 
 func TestRoundsAdmitOneUnsettledRound(t *testing.T) {

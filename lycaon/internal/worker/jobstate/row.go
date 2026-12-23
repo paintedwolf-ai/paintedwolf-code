@@ -119,6 +119,17 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		if (round.NextRound.Valid && round.NextRound.Int64 > 0) || round.NextRefused != "" {
+			if task.Result == nil {
+				task.Result = &api.WorkerResult{}
+			}
+			if round.NextRound.Valid && round.NextRound.Int64 > 0 {
+				task.Result.NextRound = int(round.NextRound.Int64)
+			}
+			if round.NextRefused != "" {
+				task.Result.NextRefused = api.WorkerRoundNextRefused(round.NextRefused)
+			}
+		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
 			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID, round.AccountedAt))

@@ -20,6 +20,8 @@ type WorkerCompletionEnvelope struct {
 	State           string
 	MergeStatus     string
 	HintCode        string
+	NextRound       int
+	NextRefused     string
 	Summary         string
 	Body            string
 	Digest          string
@@ -50,6 +52,8 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 		State:               state,
 		MergeStatus:         strings.TrimSpace(env.MergeStatus),
 		HintCode:            strings.TrimSpace(env.HintCode),
+		NextRound:           env.NextRound,
+		NextRefused:         strings.TrimSpace(env.NextRefused),
 		Summary:             summary,
 		TaskResult:          parentTaskResult(summary, env.Body, !env.Report.Empty()),
 		Digest:              parentDigest(env.Digest, reportJSON != "" || decisionJSON != ""),
@@ -111,6 +115,8 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		State:       parsedEnvelopeState(doc.State),
 		MergeStatus: strings.TrimSpace(doc.MergeStatus),
 		HintCode:    strings.TrimSpace(doc.HintCode),
+		NextRound:   doc.NextRound,
+		NextRefused: strings.TrimSpace(doc.NextRefused),
 		Summary:     strings.TrimSpace(doc.Summary),
 		Body:        strings.TrimSpace(doc.TaskResult),
 		Digest:      strings.TrimSpace(doc.Digest),

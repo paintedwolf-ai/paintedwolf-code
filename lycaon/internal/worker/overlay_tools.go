@@ -75,15 +75,18 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		}
 		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
 		out.ResultHandle = resultHandle
+		var stoppedWorker string
+		var stoppedWithWorkLeft bool
 		if err == nil {
 			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)
+			stoppedWorker, stoppedWithWorkLeft, _ = deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
 		}
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.JobID)
 			tctx.Effects.Out.Completion = overlayCompletion("overlay_promotion", out, "promoted")
 			tctx.Effects.Out.OverlayPromotion = out.OverlayPromotion
 		}
-		return formatOverlayPromoteHostContent(ctx, handle, out, err)
+		return formatOverlayPromoteHostContent(ctx, handle, out, stoppedWorker, stoppedWithWorkLeft, err)
 	}); err != nil {
 		return err
 	}
@@ -112,6 +115,12 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		}
 		out.Later = overlayHandles(ctx, deps.Merge.Names, out.Later)
 		out.Orphaned = overlayHandles(ctx, deps.Merge.Names, out.Orphaned)
+		if err == nil {
+			if workerName, stopped, _ := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle); stopped {
+				out.Worker = workerName
+				out.WorkerStoppedWithWorkLeft = true
+			}
+		}
 		return formatOverlayRejectHostContent(ctx, handle, out, err)
 	}); err != nil {
 		return err
@@ -272,7 +281,7 @@ func intArg(raw any) int {
 	}
 }
 
-func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out api.WorkerMergeResult, runErr error) (string, error) {
+func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out api.WorkerMergeResult, stoppedWorker string, stoppedWithWorkLeft bool, runErr error) (string, error) {
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() {
 		reach = toolreach.Offered(nil)
@@ -287,6 +296,10 @@ func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out 
 			return "", runErr
 		}
 		return "", projErr
+	}
+	if stoppedWithWorkLeft {
+		projected.Worker = stoppedWorker
+		projected.WorkerStoppedWithWorkLeft = true
 	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayPromoteEventPrefix, projected, banners)
 	if err != nil {
