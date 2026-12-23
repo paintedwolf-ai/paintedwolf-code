@@ -135,6 +135,39 @@ func TestProjectWatchIgnoresHostMutationEvent(t *testing.T) {
 	}
 }
 
+// An outside edit can share a burst with a host write, in either order.
+func TestProjectWatchPublishesOutsideEditBesideHostWrite(t *testing.T) {
+	const outside, host = "outside.go", "host.go"
+	for _, order := range [][]string{{outside, host}, {host, outside}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			cap := &capturePub{}
+			t.Cleanup(Bind(cap))
+			root := t.TempDir()
+			w := &projectWatch{callbacks: &workscope.Group{}, projectID: "project-mixed-burst", roots: []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}}
+			w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
+			t.Cleanup(repochange.RegisterObserver(w.observe))
+			// Nothing is due within the test, so both reports share one burst.
+			deliverBurst := repochange.UseDebounce(t.Context(), time.Hour)
+			for _, name := range order {
+				path := filepath.Join(root, name)
+				testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte("package p"), 0o644))
+				source := repochange.SourceWatcher
+				if name == host {
+					NoteHostWrite(path)
+					source = repochange.SourceMutation
+				}
+				repochange.NotifyWorktreeDebounced(t.Context(), root, []string{name}, source)
+			}
+			deliverBurst()
+			w.changes.close(t.Context())
+			published := cap.events()
+			if len(published) != 1 || published[0].Path != outside {
+				t.Fatalf("published %+v, want only %s", published, outside)
+			}
+		})
+	}
+}
+
 func TestProjectWatchFiltersHostWriteAtFlush(t *testing.T) {
 	cap := &capturePub{}
 	t.Cleanup(Bind(cap))

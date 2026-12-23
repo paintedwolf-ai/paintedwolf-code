@@ -254,8 +254,9 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		}
 		ent.epoch = epoch
 	}
-	// Prefer mutation over watcher when a burst mixes sources.
-	if source == SourceMutation || ent.source == "" {
+	// A burst holding any watcher report may name outside edits, which only
+	// watcher events publish. Readers recognize the host's own writes by content.
+	if source == SourceWatcher || ent.source == "" {
 		ent.source = source
 	}
 	for _, change := range normalized {

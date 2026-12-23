@@ -32,8 +32,8 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 	if n.Load() != 1 {
 		t.Fatalf("expected 1 coalesced Notify, got %d", n.Load())
 	}
-	if lastSrc != SourceMutation {
-		t.Fatalf("expected mutation preference, got %q", lastSrc)
+	if lastSrc != SourceWatcher {
+		t.Fatalf("a burst with a watcher report has source %q", lastSrc)
 	}
 	got := map[string]bool{}
 	for _, p := range lastPaths {
