@@ -1,7 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import type { DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
@@ -23,7 +23,7 @@ const preview: DatabaseReviewResult = { plan, changes: [{
 function mount(read: () => Promise<DatabaseReviewResult>) {
   const [revision, setRevision] = createSignal("initial");
   const review = vi.fn(read);
-  const list = vi.fn(async () => ({ entries: [row] }));
+  const list = vi.fn(async () => ({ entries: [row], gaps: [] as DatabaseGap[] }));
   const client = stubClient({ listSessionDatabases: list, reviewSessionDatabase: review });
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision={revision()} review />);
   fireEvent.click(screen.getByRole("button", { name: "Database reviews" }));
@@ -52,7 +52,7 @@ it("drops an obsolete inspect response across a root or policy transition", asyn
   const request = new Promise<DatabaseReviewResult>((accept) => { resolve = accept; });
   const { setRevision, review, list } = mount(() => request);
   await click("Review source changes");
-  list.mockResolvedValueOnce({ entries: [] });
+  list.mockResolvedValueOnce({ entries: [], gaps: [] });
   setRevision("hidden");
   flush();
   resolve(preview);
@@ -65,7 +65,7 @@ it("drops an obsolete inspect response across a root or policy transition", asyn
 it.each([["Authorize one retry", "authorize"], ["Decline", "decline"]])("binds %s to the displayed SQL challenge", async (button, action) => {
   const sql = { ...plan, operation: "SQL", state: "approval", reason: "DROP TABLE secret_sql :secret_binding", files: 0, generation: row.generation, parameter_count: 1, impacts: [{ table: "work", effect: "drop table", existing_rows: 6 }] };
   const review = vi.fn(async () => ({ plan: { ...sql, state: "settled" }, changes: [] }));
-  const list = vi.fn(async () => ({ entries: [{ ...row, plans: [sql] }] }));
+  const list = vi.fn(async () => ({ entries: [{ ...row, plans: [sql] }], gaps: [] }));
   const client = stubClient({ listSessionDatabases: list, reviewSessionDatabase: review });
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
   await click("Database reviews");
@@ -83,10 +83,10 @@ it.each([["Authorize one retry", "authorize"], ["Decline", "decline"]])("binds %
 it("announces changes from the active database owner and prioritizes lost access", async () => {
   const announce = vi.fn();
   onTestFinished(installLiveRegionBridge(document.body, announce));
-  const list = vi.fn(async () => ({ entries: [row] }));
+  const list = vi.fn(async () => ({ entries: [row], gaps: [] as DatabaseGap[] }));
   const client = stubClient({
     listSessionDatabases: list,
-    listSessionInvestigations: async () => ({ offers: [] }),
+    listSessionInvestigations: async () => ({ offers: [], gaps: [] }),
     reviewSessionDatabaseArchive: async () => { throw new Error("changed"); },
   });
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="active" review={false} />);
@@ -108,4 +108,25 @@ it("announces changes from the active database owner and prioritizes lost access
   const alert = await screen.findByRole("alert");
   await waitFor(() => expect(announce).toHaveBeenCalledWith(alert.textContent, "assertive"));
   expect(screen.queryByText(row.name)).toBeNull();
+});
+
+it.each<DatabaseGapReason>(["recovery", "limit", "busy", "unavailable"])("shows databases it could not read beside the ones it could (%s)", async (reason) => {
+  const gap = { root_id: crypto.randomUUID(), name: "other.db", label: "Other", scope: "database", reason } as const;
+  const workerGap = { worker: "Mapper", reason };
+  const list = vi.fn(async () => ({ entries: [row], gaps: [gap] as DatabaseGap[] }));
+  const client = stubClient({
+    listSessionDatabases: list,
+    listSessionInvestigations: async () => ({ offers: [], gaps: [workerGap] }),
+  });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review={false} />);
+  await click("Databases");
+  await screen.findByText(gap.name);
+  expect(screen.getByText(row.name)).toBeTruthy();
+  await click("Review worker tables");
+  await screen.findByText(workerGap.worker);
+  list.mockResolvedValueOnce({ entries: [], gaps: [gap] });
+  await click("Refresh");
+  await waitFor(() => expect(screen.queryByText(row.name)).toBeNull());
+  expect(screen.getByText(gap.name)).toBeTruthy();
+  expect(screen.queryByText("No available databases")).toBeNull();
 });
