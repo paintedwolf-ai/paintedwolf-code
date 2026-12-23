@@ -179,7 +179,8 @@ func RemoveDraftScratch(dataDir, projectID string) error {
 }
 
 // ReconcileHostStorage removes project and draft trees whose project IDs no
-// longer exist in the durable registry.
+// longer exist in the durable registry. Draft promotion removal paths for live
+// projects are preserved so promotion recovery owns any removal conflict.
 func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -187,23 +188,38 @@ func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (i
 	}
 	var removed int
 	var errs []error
-	for _, root := range []string{
-		filepath.Join(dataDir, HostProjectsDirName),
-		enginepaths.DraftsRootUnder(dataDir),
-	} {
-		entries, err := os.ReadDir(root)
+	roots := []struct {
+		path   string
+		isLive func(string) bool
+	}{
+		{
+			path: filepath.Join(dataDir, HostProjectsDirName),
+			isLive: func(name string) bool {
+				_, live := liveProjectIDs[name]
+				return live
+			},
+		},
+		{
+			path: enginepaths.DraftsRootUnder(dataDir),
+			isLive: func(name string) bool {
+				return isLiveDraftEntry(name, liveProjectIDs)
+			},
+		},
+	}
+	for _, root := range roots {
+		entries, err := os.ReadDir(root.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("read %s: %w", root, err))
+			errs = append(errs, fmt.Errorf("read %s: %w", root.path, err))
 			continue
 		}
 		for _, entry := range entries {
-			if _, live := liveProjectIDs[entry.Name()]; live {
+			if root.isLive(entry.Name()) {
 				continue
 			}
-			path := filepath.Join(root, entry.Name())
+			path := filepath.Join(root.path, entry.Name())
 			if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
 				errs = append(errs, fmt.Errorf("remove orphan %s: %w", path, err))
 				continue
@@ -212,4 +228,15 @@ func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (i
 		}
 	}
 	return removed, errors.Join(errs...)
+}
+
+func isLiveDraftEntry(name string, liveProjectIDs map[string]struct{}) bool {
+	if _, live := liveProjectIDs[name]; live {
+		return true
+	}
+	if base, ok := strings.CutSuffix(name, promotedDraftRemovalSuffix); ok && base != "" {
+		_, live := liveProjectIDs[base]
+		return live
+	}
+	return false
 }
