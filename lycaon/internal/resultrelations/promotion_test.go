@@ -96,6 +96,8 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 	for name, tc := range map[string]struct {
 		// arrange returns the result asked about and what holds it back.
 		arrange    func(t *testing.T, h *host) (handle, blockedBy string)
+		// settled reports a result with nothing left to land, which has no row.
+		settled    bool
 		promotable bool
 		reason     overlayplan.Reason
 	}{
@@ -114,7 +116,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h.round(t, w, nil, h.fail)
 			return h.handle(t, w), ""
 		}},
-		"kept from a stopped round": {promotable: true, reason: overlayplan.ReasonUnfinished, arrange: func(t *testing.T, h *host) (string, string) {
+		"stopped, which keeps nothing to land": {settled: true, arrange: func(t *testing.T, h *host) (string, string) {
 			w := h.hire(t, "one")
 			h.round(t, w, nil, h.stop)
 			return h.handle(t, w), ""
@@ -175,14 +177,14 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 			h := newHost(t)
 			handle, blockedBy := tc.arrange(t, h)
 			row, ok := h.order(t)[handle]
-			if !ok {
-				t.Fatalf("%s is missing from %+v", handle, h.order(t))
+			if ok == tc.settled {
+				t.Fatalf("%s has a row: %v, in %+v", handle, ok, h.order(t))
 			}
 			want := "[]"
 			if blockedBy != "" {
 				want = `["` + blockedBy + `"]`
 			}
-			if (row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != (tc.reason == "") || text(row.BlockedBy) != want {
+			if ok && ((row.Promotable == 1) != tc.promotable || text(row.Reason) != string(tc.reason) || (row.Position != nil) != (tc.reason == "") || text(row.BlockedBy) != want) {
 				t.Fatalf("%s reads promotable=%d position=%v reason=%q blocked_by=%s, want %v, %q, %s",
 					handle, row.Promotable, row.Position, text(row.Reason), text(row.BlockedBy), tc.promotable, tc.reason, want)
 			}
@@ -296,7 +298,7 @@ func TestAPreviewNeverPutsAResultBeforeWhatItCarries(t *testing.T) {
 	}
 	edit(base, nil, "base")
 	edit(child, base, "child")
-	edit(child, nil, "child again")
+	edit(child, base, "child again")
 	out, err := h.merge.PreviewForSession(t.Context(), coordinator, child.task.ID, "", nil)
 	testutil.FailErr(t, "preview", err)
 	row := h.order(t)[h.handle(t, child)]
