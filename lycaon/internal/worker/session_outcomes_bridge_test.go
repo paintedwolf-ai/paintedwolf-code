@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -425,5 +426,74 @@ func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
 	}
 	if mock.legWakes[1].round != 3 || mock.legWakes[1].resultID != "res-leg-3" || !mock.legWakes[1].legFinished {
 		t.Fatalf("second leg wake = %+v, want round=3 result=res-leg-3 legFinished=true", mock.legWakes[1])
+	}
+}
+
+type stubWorkerWatchResultProjection struct {
+	task workeroutcomes.SummaryInput
+}
+
+func (s stubWorkerWatchResultProjection) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+	return s.task, true
+}
+
+func (s stubWorkerWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
+	return r.Status, nil
+}
+
+func (s stubWorkerWatchResultProjection) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+	return nil
+}
+
+func (s stubWorkerWatchResultProjection) RecordTerminalProof(context.Context, string, string, string) error {
+	return nil
+}
+
+func (s stubWorkerWatchResultProjection) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+	return anchor.Envelope{}
+}
+
+// A job's watches are settled on every outcome except a parked one, and a
+// failure to settle them fails the delivery so it is retried.
+func TestSessionOutcomeBridgeSettlesWatchesOfEveryEndedJob(t *testing.T) {
+	outcomes := map[string]struct {
+		deliver     func(*SessionOutcomeBridge) error
+		wantSettled bool
+	}{
+		"failed": {func(b *SessionOutcomeBridge) error { return b.OnWorkerFailed(t.Context(), "job-1", errors.New("boom")) }, true},
+	}
+	for _, status := range []api.WorkerSummaryStatus{
+		api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusNeedsDecision,
+	} {
+		outcomes[string(status)] = struct {
+			deliver     func(*SessionOutcomeBridge) error
+			wantSettled bool
+		}{func(b *SessionOutcomeBridge) error {
+			return b.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(status)})
+		}, status != api.WorkerSummaryStatusNeedsDecision}
+	}
+	settleErr := errors.New("watch store unavailable")
+	for name, tc := range outcomes {
+		t.Run(name, func(t *testing.T) {
+			var fault error
+			var settled []string
+			bridge := &SessionOutcomeBridge{
+				Results: stubWorkerWatchResultProjection{task: workeroutcomes.SummaryInput{
+					JobID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+				}},
+				OnJobSettled: func(_ context.Context, childSessionID, jobID string) error {
+					settled = append(settled, childSessionID+"/"+jobID)
+					return fault
+				},
+			}
+			testutil.FailErr(t, "deliver", tc.deliver(bridge))
+			if got := len(settled) == 1 && settled[0] == "child-1/job-1"; got != tc.wantSettled {
+				t.Fatalf("settled = %v, want settled=%v", settled, tc.wantSettled)
+			}
+			fault = settleErr
+			if err := tc.deliver(bridge); tc.wantSettled && !errors.Is(err, settleErr) {
+				t.Fatalf("delivery error = %v, want %v", err, settleErr)
+			}
+		})
 	}
 }

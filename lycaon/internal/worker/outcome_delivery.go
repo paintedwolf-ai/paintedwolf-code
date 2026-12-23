@@ -21,7 +21,7 @@ type SessionOutcomeBridge struct {
 	State                 WorkerCycleWakeState
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
-	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
+	OnJobSettled          func(ctx context.Context, childSessionID, jobID string) error
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
 
@@ -56,8 +56,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if api.WorkerSummaryStatus(status) != api.WorkerSummaryStatusNeedsDecision && b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	if api.WorkerSummaryStatus(status) != api.WorkerSummaryStatusNeedsDecision && b.OnJobSettled != nil {
+		if err := b.OnJobSettled(ctx, task.ChildSessionID, jobID); err != nil {
+			return fmt.Errorf("settle worker watches for %s: %w", jobID, err)
+		}
 	}
 	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
 	if task.NextRound == 0 && result.NextRound > 0 {
@@ -110,8 +112,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	if b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	if b.OnJobSettled != nil {
+		if settleErr := b.OnJobSettled(ctx, task.ChildSessionID, jobID); settleErr != nil {
+			return fmt.Errorf("settle worker watches for %s: %w", jobID, settleErr)
+		}
 	}
 	// Explicit cancellation does not wake the coordinator.
 	if !errors.Is(err, context.Canceled) {

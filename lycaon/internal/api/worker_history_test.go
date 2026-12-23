@@ -578,7 +578,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	// 1. Round 1 starts with instruction seq 1.
 	job1 := uuid.NewString()
 	enqueue(job1, wire.WorkerStatusRunning)
-	r1, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "i13-r1"}, created.WorkerID, workerrecords.RoundStart{
+	r1, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "i13-r1"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID: job1, ExecutionTarget: "local", Instruction: "First instruction",
 	})
 	testutil.FailErr(t, "start round 1", err)
@@ -626,7 +626,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	settle(job1)
 	job2 := uuid.NewString()
 	enqueue(job2, wire.WorkerStatusRunning)
-	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "i13-r2"}, created.WorkerID, workerrecords.RoundStart{
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "i13-r2"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID: job2, ExecutionTarget: "local", Instruction: "Round 2 instruction",
 	})
 	testutil.FailErr(t, "start round 2", err)

@@ -73,7 +73,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 
 	// Starting round 2 and answering q3 via AppendMessage closes q3 after the stop.
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundStart{
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-2"), w.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-2", ExecutionTarget: "local", Instruction: "resume work",
 	})
 	testutil.FailErr(t, "start round 2", err)
@@ -419,7 +419,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						roundNum++
 						jobID := fmt.Sprintf("job-%d", roundNum)
 						f.insertJob(t, jobID, coordSession, "child-1", "pending")
-						rec, err := f.store.StartRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundStart{
+						rec, err := f.store.AdmitRound(t.Context(), f.coord, nextOp(), w.WorkerID, workerrecords.RoundSpec{
 							JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("c-round-%d", step),
 						})
 						testutil.FailErr(t, "start round", err)

@@ -690,6 +690,7 @@ anchors:
         results_ahead: { type: int, required: true }
         unhandled_results: { type: int, required: true }
         next_result_reaches_limit: { type: bool, required: true }
+        carried_subscriptions: { type: "string[]" }
 
   - id: inject.worker_continuation
     title: Worker continuation entry

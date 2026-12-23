@@ -122,8 +122,9 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		indexKnob("started_by", []string{"started_by"}, startedLabels),
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
-		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, roundLabels),
+		indexKnob("round", []string{"round", "workspace", "prior_change", "earlier_results"}, roundLabels),
 		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
+		indexKnob("carried_subscriptions", []string{"carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-round", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -147,6 +148,12 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			}
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
+			}
+			switch knobValue[int](knobs, set, "carried_subscriptions") {
+			case 1:
+				frame.CarriedSubscriptions = []string{"watch-1"}
+			case 2:
+				frame.CarriedSubscriptions = []string{"watch-1", "watch-2"}
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
 			return workerRender(block.Header, wr), nil

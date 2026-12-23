@@ -27,6 +27,8 @@ type WorkerRoundFrame struct {
 	PriorLegStatus   string
 	ResultsAhead     int64
 	UnhandledResults int64
+	// CarriedSubscriptions are the subscriptions the round has running.
+	CarriedSubscriptions []string
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
@@ -47,11 +49,18 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if unhandled < 0 {
 		unhandled = 0
 	}
+	var carried []string
+	for _, handle := range frame.CarriedSubscriptions {
+		if s := strings.TrimSpace(handle); s != "" {
+			carried = append(carried, s)
+		}
+	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
 		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
 		"results_ahead": resultsAhead, "unhandled_results": unhandled,
 		"next_result_reaches_limit": unhandled >= resultsAhead,
+		"carried_subscriptions":     carried,
 	})
 	if err != nil || strings.TrimSpace(header) == "" {
 		return WorkerMessagesBlock{}

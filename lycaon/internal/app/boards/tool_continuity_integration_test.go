@@ -549,10 +549,10 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
 		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
 		testutil.FailErr(t, "read operation "+opID, err)
-		if !ok || kind != "start_round" {
-			t.Fatalf("operation %s = (ok=%v, kind=%q), want start_round", opID, ok, kind)
+		if !ok || kind != "admit_round" {
+			t.Fatalf("operation %s = (ok=%v, kind=%q), want admit_round", opID, ok, kind)
 		}
-		var receipt workerrecords.RoundStartReceipt
+		var receipt workerrecords.RoundReceipt
 		testutil.FailErr(t, "decode receipt", json.Unmarshal(raw, &receipt))
 		if receipt.Ordinal != 2 || receipt.JobID == "" || seenJobs[receipt.JobID] {
 			t.Fatalf("unexpected round start receipt for %s: %+v", opID, receipt)

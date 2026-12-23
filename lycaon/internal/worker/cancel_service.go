@@ -39,7 +39,7 @@ type CancelService struct {
 	Reject        *guidance.StaticRejectFormatter
 	// Results names the worker and result a refused job belongs to.
 	Names        JobNamer
-	OnJobRetired func(ctx context.Context, childSessionID, jobID string)
+	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 }
 
 // CancelJob is a person's stop from the worker pane: it fences at once with
@@ -242,8 +242,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
-	if s.OnJobRetired != nil {
-		s.OnJobRetired(settleCtx, task.ChildSessionID, jobID)
+	if s.OnJobSettled != nil {
+		// Delivering the canceled outcome repeats this and retries a failure.
+		if err := s.OnJobSettled(settleCtx, task.ChildSessionID, jobID); err != nil {
+			slog.WarnContext(settleCtx, "settle canceled worker watches", "component", "worker", "job_id", jobID, "err", err)
+		}
 	}
 	if s.Cancellations != nil && sessionID != "" {
 		if err := s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
