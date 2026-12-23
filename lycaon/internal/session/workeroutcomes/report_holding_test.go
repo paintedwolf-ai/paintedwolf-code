@@ -86,7 +86,7 @@ func (f *lifecycleFixture) assertDerivationAgrees(t *testing.T, workerID string,
 	if outcome.NeedsCoordinator && !slices.Contains(worker.UnaccountedJobs, outcome.JobID) {
 		t.Errorf("%s needs the coordinator but does not hold the report: %v", outcome.JobID, worker.UnaccountedJobs)
 	}
-	if finished := !open && worker.OutcomeStatus == "complete"; (outcome.Standing == workeroutcomes.StandingComplete) != finished {
+	if finished := !open && worker.OutcomeStatus == "complete"; (outcome.Standing == workerstate.StandingComplete) != finished {
 		t.Errorf("derived standing = %q, reading %s with outcome %q", outcome.Standing, worker.State, worker.OutcomeStatus)
 	}
 }
