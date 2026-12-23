@@ -6097,7 +6097,13 @@ export interface components {
             destination_generation: number;
             partial: boolean;
         };
+        /** @description A worker of this chat whose tables could not be read, reported on the page that reaches it. */
+        InvestigationGap: {
+            worker: string;
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
         InvestigationOptions: {
+            gaps: components["schemas"]["InvestigationGap"][];
             next_cursor?: string;
             offers: components["schemas"]["InvestigationOffer"][];
         };
@@ -9462,8 +9468,22 @@ export interface components {
             session_ids: string[];
         };
         SessionDatabases: {
+            gaps: components["schemas"]["DatabaseGap"][];
             entries: components["schemas"]["SessionDatabase"][];
         };
+        /** @description A database this caller may see that the list could not read in full. Databases the caller may not see are never reported. */
+        DatabaseGap: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            scope: components["schemas"]["DatabaseGapScope"];
+            reason: components["schemas"]["DatabaseGapReason"];
+        };
+        /** @enum {string} */
+        DatabaseGapReason: "recovery" | "limit" | "busy" | "unavailable";
+        /** @enum {string} */
+        DatabaseGapScope: "database" | "plans";
         SessionDatabase: {
             /** Format: uuid */
             root_id: string;
@@ -34353,6 +34373,7 @@ export interface operations {
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
 export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationGap = components["schemas"]["InvestigationGap"];
 export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
 export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
 export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
@@ -34658,6 +34679,9 @@ export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetec
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
 export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type DatabaseGap = components["schemas"]["DatabaseGap"];
+export type DatabaseGapReason = components["schemas"]["DatabaseGapReason"];
+export type DatabaseGapScope = components["schemas"]["DatabaseGapScope"];
 export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];

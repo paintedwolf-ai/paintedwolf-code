@@ -16772,13 +16772,31 @@ components:
           format: int64
         partial:
           type: boolean
+    InvestigationGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A worker of this chat whose tables could not be read, reported on the page that reaches it.
+      required:
+        - worker
+        - reason
+      properties:
+        worker:
+          type: string
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
     InvestigationOptions:
       type: object
       x-go-generate: true
       additionalProperties: false
       required:
         - offers
+        - gaps
       properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvestigationGap'
         next_cursor:
           type: string
         offers:
@@ -25057,11 +25075,52 @@ components:
       additionalProperties: false
       required:
         - entries
+        - gaps
       properties:
+        gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseGap'
         entries:
           type: array
           items:
             $ref: '#/components/schemas/SessionDatabase'
+    DatabaseGap:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      description: A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+      required:
+        - root_id
+        - label
+        - name
+        - scope
+        - reason
+      properties:
+        root_id:
+          type: string
+          format: uuid
+          x-go-name: RootID
+        label:
+          type: string
+        name:
+          type: string
+        scope:
+          $ref: '#/components/schemas/DatabaseGapScope'
+        reason:
+          $ref: '#/components/schemas/DatabaseGapReason'
+    DatabaseGapReason:
+      type: string
+      enum:
+        - recovery
+        - limit
+        - busy
+        - unavailable
+    DatabaseGapScope:
+      type: string
+      enum:
+        - database
+        - plans
     SessionDatabase:
       type: object
       x-go-generate: true
