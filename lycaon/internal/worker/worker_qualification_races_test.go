@@ -174,6 +174,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    queue.ReleaseAdmitted,
+		Withdraw:   func(ctx context.Context, jobID string) error { return queue.Cancel(ctx, jobID, nil) },
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()

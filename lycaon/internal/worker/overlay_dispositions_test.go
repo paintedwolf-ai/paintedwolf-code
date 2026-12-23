@@ -361,6 +361,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Withdraw:   func(ctx context.Context, jobID string) error { return f.svcs.Queue.Cancel(ctx, jobID, nil) },
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()

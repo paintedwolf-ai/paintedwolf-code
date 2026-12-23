@@ -45,6 +45,7 @@ type fixture struct {
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
+	withdrawn      []string
 	observedRounds map[string]int64
 }
 
@@ -68,6 +69,10 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Release: func(_ context.Context, jobID string) error {
 			f.released = append(f.released, jobID)
+			return nil
+		},
+		Withdraw: func(_ context.Context, jobID string) error {
+			f.withdrawn = append(f.withdrawn, jobID)
 			return nil
 		},
 		Agents: func(agent string) (bool, bool) {
