@@ -42,12 +42,12 @@ func (h *history) lineage() *resultlineage.Lineage {
 	for _, job := range h.order {
 		results = append(results, h.results[job].result)
 	}
-	return resultlineage.New(results, func(id string) ([]string, error) {
+	return resultlineage.New(results, func(id string) (resultlineage.Checkpoint, error) {
 		p, ok := h.stored[id]
 		if !ok {
-			return nil, fmt.Errorf("no checkpoint %s", id)
+			return resultlineage.Checkpoint{}, fmt.Errorf("no checkpoint %s", id)
 		}
-		return p.parents, nil
+		return resultlineage.Checkpoint{Parents: p.parents}, nil
 	})
 }
 
@@ -87,7 +87,7 @@ func (h *history) nextStart(worker int) (string, bool) {
 	case api.WorkerMergeStatusMerged:
 		return "", true
 	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
-		start, err := h.lineage().RestartPoint(last.result.JobID)
+		start, err := h.lineage().BuildOn(last.result.JobID)
 		if err != nil {
 			h.t.Fatal(err)
 		}
@@ -187,7 +187,11 @@ func (h *history) land(job string, interrupt bool) {
 
 func (h *history) reject(job string) {
 	h.t.Helper()
-	carriers, unread := h.lineage().CarriedBy(job)
+	found, unread := h.lineage().CarriedBy(job)
+	var carriers []string
+	for _, r := range found {
+		carriers = append(carriers, r.JobID)
+	}
 	var want []string
 	for _, id := range h.order {
 		if r := h.results[id]; id != job && r.holds[job] && r.result.Status.IsInFlight() {
@@ -267,12 +271,12 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 		{JobID: "a", CheckpointID: "cp-a", Status: api.WorkerMergeStatusPending},
 		{JobID: "b", CheckpointID: "cp-b", Status: api.WorkerMergeStatusPending},
 		{JobID: "c", StartsFrom: []string{"cp-a"}},
-	}, func(id string) ([]string, error) {
+	}, func(id string) (resultlineage.Checkpoint, error) {
 		parents, ok := stored[id]
 		if !ok {
-			return nil, fmt.Errorf("no checkpoint %s", id)
+			return resultlineage.Checkpoint{}, fmt.Errorf("no checkpoint %s", id)
 		}
-		return parents, nil
+		return resultlineage.Checkpoint{Parents: parents}, nil
 	})
 	for _, job := range []string{"a", "c"} {
 		line, err := lineage.Of(job)
@@ -283,7 +287,7 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 	if line, err := lineage.Of("b"); err == nil {
 		t.Errorf("an unreadable start answered %+v", line)
 	}
-	if carriers, unread := lineage.CarriedBy("a"); !slices.Equal(carriers, []string{"c"}) || !slices.Equal(unread, []string{"b"}) {
+	if carriers, unread := lineage.CarriedBy("a"); len(carriers) != 1 || carriers[0].JobID != "c" || !slices.Equal(unread, []string{"b"}) {
 		t.Errorf("carried by %v, unread %v", carriers, unread)
 	}
 }
