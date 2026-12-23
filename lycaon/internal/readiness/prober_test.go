@@ -18,7 +18,6 @@ type scriptedNetwork struct {
 	random  *rand.Rand
 	leases  map[Subscription]int
 	answers map[Subscription]Result
-	running map[Subscription]int
 	total   int
 	checks  int
 	gate    chan struct{}
