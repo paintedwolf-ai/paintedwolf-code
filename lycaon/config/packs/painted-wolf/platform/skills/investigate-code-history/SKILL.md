@@ -20,4 +20,4 @@ metadata:
 
 {% if can_git_read %}Tracked removals and renames{% if profile_command_mutation %} through `git rm` and `git mv`{% endif %} appear in source history as well as in Git staging. {% endif %}For a live deletion or move, {% if profile_has_source_history %}inspect source history before looking for a commit.{% else %}report what the change removed so a reader with the ledger or Git metadata can confirm it.{% endif %}
 
-See [history routing](references/history-routing.md) for tool selection and common attribution traps.
+See [history routing](references/history-routing.md) for tool selection and common attribution traps.{% if can_run.sqlite3 and can_git_read %} See [churn and structure](references/churn-and-structure.md) to compare how often files changed with what calls into them.{% endif %}
