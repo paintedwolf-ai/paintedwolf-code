@@ -133,8 +133,8 @@ func (c *TreeStores) peerIndexStores(exclude *indexStore) []*indexStore {
 	defer c.mu.Unlock()
 	peers := make([]*indexStore, 0, len(c.trees))
 	for _, store := range c.trees {
-		if idx, ok := store.(*indexStore); ok && idx != nil && idx != exclude {
-			peers = append(peers, idx)
+		if store != exclude {
+			peers = append(peers, store)
 		}
 	}
 	return peers

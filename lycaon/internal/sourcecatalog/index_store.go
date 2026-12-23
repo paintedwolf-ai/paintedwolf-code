@@ -119,20 +119,7 @@ func (s *indexStore) walkPolicy() walkPolicy {
 	return s.policy
 }
 
-func (s *indexStore) schema() string { return indexSchema }
-
-// Frontier batches are readable before discovery completes.
-func (s *indexStore) partial() bool { return true }
-
 func (s *indexStore) workKey() string { return s.projectID + ":" + s.root.ID + ":index" }
-
-func (s *indexStore) contentBuilds() []*contentBuild {
-	out := make([]*contentBuild, 0, len(s.content))
-	for _, build := range s.content {
-		out = append(out, build)
-	}
-	return out
-}
 
 // Search enrichment excludes VCS metadata independently of structural discovery.
 func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
@@ -198,7 +185,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 			return nil, err
 		}
 	}
-	return admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
+	return c.admitStore(ctx, func(createdDir string) (*indexStore, storeAdmission, error) {
 		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir)
 	})
 }
@@ -211,9 +198,9 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	workcount.LockCounted(ctx, &c.mu)
 	defer c.mu.Unlock()
 	if c.trees == nil {
-		c.trees = make(map[string]projectionStore)
+		c.trees = make(map[string]*indexStore)
 	}
-	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
+	if found := c.trees[key]; found != nil {
 		found.lastUsed = time.Now()
 		return found, storeAdmission{}, nil
 	}
@@ -257,7 +244,7 @@ type storeAdmission struct {
 
 // admitStore admits a store under the tree locks and does every file call
 // and wait the admission needs with them released.
-func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir string) (*S, storeAdmission, error)) (*S, error) {
+func (c *TreeStores) admitStore(ctx context.Context, admit func(createdDir string) (*indexStore, storeAdmission, error)) (*indexStore, error) {
 	createdDir := ""
 	for {
 		workcount.RLockCounted(ctx, &c.treeLifecycle)
@@ -313,7 +300,7 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 	if err != nil {
 		return TreeStatus{}, err
 	}
-	return openStore(ctx, s, 0, c.broker)
+	return openStore(ctx, s, 0)
 }
 
 // RootFiles is what a root's index knows about its file population.
@@ -351,7 +338,7 @@ func (c *TreeStores) OpenIndex(ctx context.Context, projectID string, root Root,
 	if err != nil {
 		return nil, TreeStatus{}, err
 	}
-	status, err := openStore(ctx, s, wait, c.broker)
+	status, err := openStore(ctx, s, wait)
 	if err != nil || status.State != StateReady {
 		return nil, status, err
 	}

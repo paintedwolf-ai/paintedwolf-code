@@ -60,22 +60,21 @@ type SurveyBoundary struct {
 	Entries int
 }
 
-// WalkBudget shares entry accounting across traversal implementations.
-type WalkBudget struct {
+// walkBudget accounts for the entries of one traversal.
+type walkBudget struct {
 	limits   SurveyBudgets
 	observed int
 	// subtree holds the entries observed below each open ancestor, root first.
 	subtree []int
 }
 
-// NewWalkBudget starts accounting for one traversal.
-func NewWalkBudget(limits SurveyBudgets) *WalkBudget {
-	return &WalkBudget{limits: limits}
+func newWalkBudget(limits SurveyBudgets) *walkBudget {
+	return &walkBudget{limits: limits}
 }
 
 // ListingLimit is how many entries a listing may read before a directory is
 // known to exceed DirectoryEntries: the cap plus one. Zero means unbounded.
-func (b *WalkBudget) ListingLimit() int {
+func (b *walkBudget) ListingLimit() int {
 	if b == nil || b.limits.DirectoryEntries <= 0 {
 		return 0
 	}
@@ -83,7 +82,7 @@ func (b *WalkBudget) ListingLimit() int {
 }
 
 // Observed reports the entries the traversal has read so far.
-func (b *WalkBudget) Observed() int {
+func (b *walkBudget) Observed() int {
 	if b == nil {
 		return 0
 	}
@@ -92,7 +91,7 @@ func (b *WalkBudget) Observed() int {
 
 // EnterDir opens one directory for accounting. Depth is the number of open
 // ancestors after the call; the root is depth 1.
-func (b *WalkBudget) EnterDir() int {
+func (b *walkBudget) EnterDir() int {
 	if b == nil {
 		return 0
 	}
@@ -102,7 +101,7 @@ func (b *WalkBudget) EnterDir() int {
 
 // LeaveDir closes the deepest open directory and returns the entries observed
 // below it.
-func (b *WalkBudget) LeaveDir() int {
+func (b *walkBudget) LeaveDir() int {
 	if b == nil || len(b.subtree) == 0 {
 		return 0
 	}
@@ -112,7 +111,7 @@ func (b *WalkBudget) LeaveDir() int {
 }
 
 // SubtreeObserved reports the entries observed below the deepest open directory.
-func (b *WalkBudget) SubtreeObserved() int {
+func (b *walkBudget) SubtreeObserved() int {
 	if b == nil || len(b.subtree) == 0 {
 		return 0
 	}
@@ -122,7 +121,7 @@ func (b *WalkBudget) SubtreeObserved() int {
 // Charge counts entries against the walk and each open directory.
 // It returns 0 for an exhausted walk, the shallowest exceeded subtree depth,
 // or -1 while all budgets hold.
-func (b *WalkBudget) Charge(n int) (int, BoundaryReason) {
+func (b *walkBudget) Charge(n int) (int, BoundaryReason) {
 	if b == nil || n <= 0 {
 		return -1, ""
 	}
@@ -142,9 +141,4 @@ func (b *WalkBudget) Charge(n int) (int, BoundaryReason) {
 		}
 	}
 	return -1, ""
-}
-
-// Exhausted reports whether the walk budget has been spent.
-func (b *WalkBudget) Exhausted() bool {
-	return b != nil && b.limits.WalkEntries > 0 && b.observed > b.limits.WalkEntries
 }

@@ -399,29 +399,7 @@ func (c *Catalog) Observe(ctx context.Context, projectID string, roots []Root) (
 	if servable && current.State == StateReady {
 		return current, nil
 	}
-	out := c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
-	return out.snapshot, out.err
-}
-
-// ObserveWithin serves the last complete generation, waiting at most grace for
-// the build replacing an unservable one; the bool reports whether it is current.
-// The build outlives the wait. With no complete generation, the error wraps
-// the expired wait or unresolved refresh failure.
-func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
-	current, _, servable := c.currentGeneration(ctx, projectID, roots)
-	if servable && current.State == StateReady {
-		return current, true, nil
-	}
-	joinCtx, cancel := context.WithTimeout(ctx, grace)
-	defer cancel()
-	out := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
-	if out.err != nil {
-		if out.allUnresolved && out.allReady && out.snapshot.State == StateReady {
-			return out.snapshot, false, nil
-		}
-		return out.snapshot, false, out.err
-	}
-	return out.snapshot, joinCtx.Err() == nil, nil
+	return c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
 }
 
 // reconcileRequest names a root whose generation needs another pass; full

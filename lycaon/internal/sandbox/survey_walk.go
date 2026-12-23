@@ -10,7 +10,6 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -52,10 +51,6 @@ type SurveyOptions struct {
 	MaxDepth int
 	// A false Admit result skips the entry and any descendants.
 	Admit func(rel, abs string, isDir bool) bool
-	// PruneNestedVCS skips descendants containing a .git entry.
-	PruneNestedVCS bool
-	// OnNestedRepoPruned receives each pruned repository root once.
-	OnNestedRepoPruned func(abs string)
 	// Budgets bound what the walk reads. Zero fields are unbounded.
 	Budgets SurveyBudgets
 	// OnReadError precedes OnBoundary for failed directory reads.
@@ -131,7 +126,7 @@ func SurveyWalk(ctx context.Context, root string, opts SurveyOptions, visit func
 	if opts.Stream && opts.Budgets.Bounded() {
 		return os.ErrInvalid
 	}
-	w := &surveyWalker{ctx: ctx, opts: opts, visit: visit, budget: NewWalkBudget(opts.Budgets)}
+	w := &surveyWalker{ctx: ctx, opts: opts, visit: visit, budget: newWalkBudget(opts.Budgets)}
 	if _, err := os.Lstat(root); err != nil {
 		return err
 	}
@@ -154,7 +149,7 @@ type surveyWalker struct {
 	ctx    context.Context
 	opts   SurveyOptions
 	visit  func(SurveyEntry) (SurveyAction, error)
-	budget *WalkBudget
+	budget *walkBudget
 }
 
 // subtreeCut unwinds the recursion to the ancestor whose cap fell.
@@ -210,12 +205,6 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
 			if surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs) {
-				continue
-			}
-			if w.opts.PruneNestedVCS && gitrepo.IsRoot(childAbs) {
-				if w.opts.OnNestedRepoPruned != nil {
-					w.opts.OnNestedRepoPruned(childAbs)
-				}
 				continue
 			}
 			if !w.opts.IncludeHidden && IsHiddenName(name) {

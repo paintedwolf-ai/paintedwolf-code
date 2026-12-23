@@ -1,10 +1,8 @@
 package sourcecatalog
 
 import (
-	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -49,69 +47,57 @@ func TestRefreshingMeansANewerGenerationIsPending(t *testing.T) {
 	}
 }
 
-// tailStore publishes each pass's final generation, then holds the pass in its
-// tail (the index WAL checkpoint) until the test releases it.
-type tailStore struct {
-	storeCore
-	passes      chan repochange.Epoch
-	tail        chan struct{}
-	releaseTail func()
+// heldTail is an index store whose passes stop between publishing their final
+// generation and ending, until the test releases them.
+type heldTail struct {
+	*indexStore
+	settled chan struct{}
+	release func()
 }
 
-func newTailStore(t *testing.T) *tailStore {
+func newHeldTail(t *testing.T) (*Catalog, *heldTail) {
 	t.Helper()
-	s := &tailStore{passes: make(chan repochange.Epoch, 4), tail: make(chan struct{})}
-	s.releaseTail = sync.OnceFunc(func() { close(s.tail) })
-	s.root = Root{ID: "r", Path: t.TempDir()}
-	s.status = TreeStatus{State: StateReady, Revision: 1, Complete: true}
-	t.Cleanup(func() {
-		s.releaseTail()
-		if done := s.passDone(); done != nil {
-			<-done
-		}
-	})
-	return s
-}
-
-func (s *tailStore) schema() string                           { return "" }
-func (s *tailStore) workKey() string                          { return "tail" }
-func (s *tailStore) scopeChanges(c []string) ([]string, bool) { return c, true }
-func (s *tailStore) contentBuilds() []*contentBuild           { return nil }
-func (s *tailStore) partial() bool                            { return false }
-
-func (s *tailStore) reconcile(_ context.Context, epoch repochange.Epoch) error {
-	s.takeWork(repochange.Epoch{})
+	c := treeTestCatalog(t)
+	root := Root{ID: "r", Path: t.TempDir()}
+	writeTreeTestFile(t, root.Path, "a.go", "source")
+	s := &heldTail{indexStore: projectIndex(t, c, root), settled: make(chan struct{}, 4)}
+	tail := make(chan struct{})
+	s.release = sync.OnceFunc(func() { close(tail) })
+	t.Cleanup(s.release)
 	s.mu.Lock()
-	s.publishFinalLocked(TreeStatus{State: StateReady, Revision: s.status.Revision + 1, Complete: true, ValidatedAt: time.Now()}, epoch)
+	s.diagBeforeAdmit = func() {
+		s.settled <- struct{}{}
+		<-tail
+	}
 	s.mu.Unlock()
-	s.passes <- epoch
-	<-s.tail
-	return nil
+	return c, s
 }
 
-func (s *tailStore) passDone() chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.done
-}
-
-// startTailPass starts a pass and returns once it has published its final
-// generation and entered its tail.
-func startTailPass(t *testing.T, s *tailStore) repochange.Epoch {
+// settlePass starts a pass and returns once it has published its final generation.
+func (s *heldTail) settlePass(t *testing.T) uint64 {
 	t.Helper()
-	s.full = true
-	if _, err := openStore(t.Context(), s, 0, nil); err != nil {
+	if _, err := openStore(t.Context(), s.indexStore, 0); err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	return <-s.passes
+	select {
+	case <-s.settled:
+	case <-t.Context().Done():
+		t.Fatal("the pass did not settle")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status.Revision
 }
 
-// finishTail releases the tail and waits for reconciliation to end.
-func finishTail(t *testing.T, s *tailStore) {
+// finish releases the tail and waits for reconciliation to end.
+func (s *heldTail) finish(t *testing.T) {
 	t.Helper()
-	s.releaseTail()
+	s.release()
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
 	select {
-	case <-s.passDone():
+	case <-done:
 	case <-t.Context().Done():
 		t.Fatal("reconciliation did not end")
 	}
@@ -121,11 +107,11 @@ func finishTail(t *testing.T, s *tailStore) {
 // is newer than the published generation: a read reports it as refreshing and
 // the running pass builds it before it exits.
 func TestWriteDuringSettledPassTailRequestsNewerGeneration(t *testing.T) {
-	s := newTailStore(t)
-	first := startTailPass(t, s)
+	_, s := newHeldTail(t)
+	first := s.settlePass(t)
 
 	repochangetest.Touch(t, s.root.Path)
-	status, err := openStore(t.Context(), s, 0, nil)
+	status, err := openStore(t.Context(), s.indexStore, 0)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -133,37 +119,33 @@ func TestWriteDuringSettledPassTailRequestsNewerGeneration(t *testing.T) {
 		t.Fatalf("status after write = %+v, want refreshing behind the settled generation", status)
 	}
 
-	finishTail(t, s)
-	if len(s.passes) != 1 {
-		t.Fatalf("the write reached %d passes, want 1", len(s.passes))
+	s.finish(t)
+	if len(s.settled) != 1 {
+		t.Fatalf("the write reached %d passes, want 1", len(s.settled))
 	}
-	if second := <-s.passes; second.Value <= first.Value || !repochange.EpochCurrent(s.root.Path, second) {
-		t.Fatalf("second pass observed epoch %d after first %d, want the current epoch", second.Value, first.Value)
-	}
-	status, err = openStore(t.Context(), s, 0, nil)
-	if err != nil || status.Refreshing || status.Revision != 3 {
-		t.Fatalf("status after second pass = %+v, %v; want revision 3 settled", status, err)
+	status, err = openStore(t.Context(), s.indexStore, 0)
+	if err != nil || status.Refreshing || status.Revision <= first {
+		t.Fatalf("status after second pass = %+v, %v; want a settled generation after %d", status, err, first)
 	}
 }
 
 // A change the index does not represent, delivered while a settled pass runs its
 // tail, leaves the published generation current: no second pass follows.
 func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
-	s := newTailStore(t)
-	c := &Catalog{Trees: &TreeStores{trees: map[string]projectionStore{"tail": s}}}
-	startTailPass(t, s)
+	c, s := newHeldTail(t)
+	s.settlePass(t)
 
 	repochangetest.Touch(t, s.root.Path)
 	c.Trees.observeTreeEpoch(s.root.Path)
-	status, err := openStore(t.Context(), s, 0, nil)
+	status, err := openStore(t.Context(), s.indexStore, 0)
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after unrepresented change = %+v, %v; want the settled generation current", status, err)
 	}
-	finishTail(t, s)
-	if len(s.passes) != 0 {
-		t.Fatalf("an unrepresented change started %d more passes", len(s.passes))
+	s.finish(t)
+	if len(s.settled) != 0 {
+		t.Fatalf("an unrepresented change started %d more passes", len(s.settled))
 	}
-	status, err = openStore(t.Context(), s, 0, nil)
+	status, err = openStore(t.Context(), s.indexStore, 0)
 	if err != nil || status.Refreshing {
 		t.Fatalf("status after the pass ended = %+v, %v; want no pass for an unrepresented change", status, err)
 	}

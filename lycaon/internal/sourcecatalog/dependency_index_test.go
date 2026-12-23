@@ -1,12 +1,9 @@
 package sourcecatalog
 
 import (
-	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -51,39 +48,5 @@ func TestDependencyIndexIsFreshPrivateAndRemovedOnClose(t *testing.T) {
 	}
 	if paths := indexedPaths(t, eager, FileScope{}); slices.Contains(paths, "node_modules/pkg/later.go") {
 		t.Fatalf("dependency request modified eager index: %v", paths)
-	}
-}
-
-func TestDependencySummaryIsFreshScopedAndRemovedOnClose(t *testing.T) {
-	catalog, root := indexFixture(t)
-	catalog.SetScopes(testScopes{plane: sourcescope.Plane{BoundaryDirectories: []string{"node_modules"}}})
-	writeIndexFile(t, root.Path, "node_modules/pkg/first.go", "package dependency")
-	writeIndexFile(t, root.Path, "private/hidden.go", "package private")
-	scope := TreeScope{Key: "dependencies-only", Filter: func(rel string, _ bool) bool {
-		return rel == "." || rel == "node_modules" || strings.HasPrefix(rel, "node_modules/")
-	}}
-	reader, _, err := catalog.Trees.OpenDependencySummary(t.Context(), "p", root, scope)
-	testutil.FailErr(t, "open dependency summary", err)
-	node, err := reader.Node(t.Context(), "node_modules/pkg/first.go")
-	testutil.FailErr(t, "read dependency declaration", err)
-	if node.Path != "node_modules/pkg/first.go" {
-		t.Fatalf("dependency node = %+v", node)
-	}
-	if _, err := reader.Node(t.Context(), "private/hidden.go"); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("private summary ignored read scope: %v", err)
-	}
-	var sequence int
-	var name, database string
-	testutil.FailErr(t, "read private database location", reader.tx.QueryRowContext(t.Context(), "PRAGMA database_list").Scan(&sequence, &name, &database))
-	testutil.FailErr(t, "close private summary", reader.Close())
-	if _, err := os.Stat(filepath.Dir(database)); !os.IsNotExist(err) {
-		t.Fatalf("private summary survives close: %v", err)
-	}
-	writeIndexFile(t, root.Path, "node_modules/pkg/later.go", "package later")
-	next, _, err := catalog.Trees.OpenDependencySummary(t.Context(), "p", root, scope)
-	testutil.FailErr(t, "open fresh dependency summary", err)
-	defer func() { testutil.FailErr(t, "close fresh summary", next.Close()) }()
-	if _, err := next.Node(t.Context(), "node_modules/pkg/later.go"); err != nil {
-		t.Fatalf("summary reused stale dependency data: %v", err)
 	}
 }

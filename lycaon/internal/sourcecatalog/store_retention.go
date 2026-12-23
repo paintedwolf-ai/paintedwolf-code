@@ -53,10 +53,8 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	c.mu.Lock()
 	open := make(map[string]struct{}, len(c.trees))
 	for _, s := range c.trees {
-		open[s.core().file] = struct{}{}
-		if index, ok := s.(*indexStore); ok {
-			open[index.structureFile] = struct{}{}
-		}
+		open[s.file] = struct{}{}
+		open[s.structureFile] = struct{}{}
 	}
 	c.mu.Unlock()
 	gate.files = map[string]bool{}
@@ -169,9 +167,9 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	cleanupCtx := context.WithoutCancel(ctx)
 	c.mu.Lock()
 	for _, store := range c.trees {
-		store.core().mu.Lock()
-		store.core().retired = true
-		store.core().mu.Unlock()
+		store.mu.Lock()
+		store.retired = true
+		store.mu.Unlock()
 	}
 	c.mu.Unlock()
 	if err := c.Drain(ctx); err != nil {
@@ -224,51 +222,23 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 
 	var pending []<-chan struct{}
 	var files []string
-	var retiredStores []projectionStore
+	var retiredStores []*indexStore
 	var closes deferredCloses
 	c.mu.Lock()
 	for key, store := range c.trees {
-		core := store.core()
-		if filepath.Clean(core.root.Path) != rootPath || (projectID != "" && core.projectID != projectID) {
+		if filepath.Clean(store.root.Path) != rootPath || (projectID != "" && store.projectID != projectID) {
 			continue
 		}
-		core.mu.Lock()
-		core.retired = true
-		if index, ok := store.(*indexStore); ok {
-			if index.inventory.cancel != nil {
-				index.inventory.cancel()
-				pending = append(pending, index.inventory.done)
-			}
-			pending = append(pending, index.observations.CancelAll()...)
-			if done := index.checkpoint.Drain(); done != nil {
-				pending = append(pending, done)
-			}
-			if index.diagCancel != nil {
-				index.diagCancel()
-				pending = append(pending, index.diagDone)
-			}
-			index.pins.drained = true
-			closes = append(closes, index.detachStructuresLocked(true))
-			if idle := index.navigation.Drain(); idle != nil {
-				pending = append(pending, idle)
-			}
-			if projectID == "" {
-				files = append(files, index.structureFile)
-			}
-		}
-		if core.building {
-			core.cancel()
-			pending = append(pending, core.done)
-		}
-		for _, build := range store.contentBuilds() {
-			build.cancel()
-			pending = append(pending, build.done)
-		}
+		store.mu.Lock()
+		store.retired = true
+		stopped, release := store.stopLocked()
+		pending = append(pending, stopped...)
+		closes = append(closes, release)
 		if projectID == "" {
-			files = append(files, core.file)
+			files = append(files, store.structureFile, store.file)
 		}
 		retiredStores = append(retiredStores, store)
-		core.mu.Unlock()
+		store.mu.Unlock()
 		if projectID == "" {
 			delete(c.trees, key)
 		}
@@ -280,7 +250,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 type rootRetirement struct {
 	pending []<-chan struct{}
 	files   []string
-	stores  []projectionStore
+	stores  []*indexStore
 	// closes release structures taken under the tree locks.
 	closes deferredCloses
 }
@@ -301,7 +271,7 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	}
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
-	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
+	releaseWriters := lockIndexWriters(context.WithoutCancel(ctx), r.stores)
 	defer releaseWriters()
 	if cancelErr != nil {
 		return cancelErr
@@ -317,22 +287,18 @@ func (r rootRetirement) finish(ctx context.Context) error {
 
 func (c *TreeStores) lockTreeWriters(ctx context.Context) func() {
 	c.mu.Lock()
-	stores := make([]projectionStore, 0, len(c.trees))
+	stores := make([]*indexStore, 0, len(c.trees))
 	for _, store := range c.trees {
 		stores = append(stores, store)
 	}
 	c.mu.Unlock()
-	return lockProjectionWriters(ctx, stores)
+	return lockIndexWriters(ctx, stores)
 }
 
-func lockProjectionWriters(ctx context.Context, stores []projectionStore) func() {
+func lockIndexWriters(ctx context.Context, stores []*indexStore) func() {
 	var releases []func()
 	for _, store := range stores {
-		index, ok := store.(*indexStore)
-		if !ok {
-			continue
-		}
-		release, err := index.writer.Lock(ctx)
+		release, err := store.writer.Lock(ctx)
 		if err == nil {
 			releases = append(releases, release)
 		}
@@ -396,7 +362,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, s := range c.trees {
-		core := s.core()
+		core := &s.storeCore
 		if core.projectID != projectID {
 			continue
 		}
@@ -426,11 +392,11 @@ func (c *TreeStores) evictTreeStores(keep string) func() {
 	}
 	// Last use is protected by the tree-store map lock.
 	sort.Slice(candidates, func(i, j int) bool {
-		return c.trees[candidates[i]].core().lastUsed.Before(c.trees[candidates[j]].core().lastUsed)
+		return c.trees[candidates[i]].lastUsed.Before(c.trees[candidates[j]].lastUsed)
 	})
 	for _, key := range candidates {
 		store := c.trees[key]
-		core := store.core()
+		core := &store.storeCore
 		// Loading a store may perform disk I/O under its lock. Eviction must
 		// never hold up unrelated roots while that store is busy.
 		if !core.mu.TryLock() {
@@ -479,6 +445,40 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	return c.Literals.cache.join(ctx)
 }
 
+// stopLocked cancels the store's work. The channels close as that work ends;
+// the returned release closes its structures after the caller unlocks.
+func (s *indexStore) stopLocked() ([]<-chan struct{}, func()) {
+	var pending []<-chan struct{}
+	if s.inventory.cancel != nil {
+		s.inventory.cancel()
+		pending = append(pending, s.inventory.done)
+	}
+	pending = append(pending, s.observations.CancelAll()...)
+	if done := s.checkpoint.Drain(); done != nil {
+		pending = append(pending, done)
+	}
+	if s.diagCancel != nil {
+		s.diagCancel()
+		pending = append(pending, s.diagDone)
+	}
+	s.pins.drained = true
+	release := s.detachStructuresLocked(true)
+	if idle := s.navigation.Drain(); idle != nil {
+		pending = append(pending, idle)
+	}
+	if s.building {
+		s.cancel()
+		pending = append(pending, s.done)
+	}
+	for _, build := range s.content {
+		build.cancel()
+		pending = append(pending, build.done)
+	}
+	return pending, release
+}
+
+// Drain cancels catalog discovery, checkpoints, and content indexing and joins
+// their workers. Existing generation pins remain readable until released.
 func (c *TreeStores) Drain(ctx context.Context) error {
 	if c == nil {
 		return nil
@@ -487,36 +487,11 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, s := range c.trees {
-		core := s.core()
-		core.mu.Lock()
-		if index, ok := s.(*indexStore); ok {
-			if index.inventory.cancel != nil {
-				index.inventory.cancel()
-				pending = append(pending, index.inventory.done)
-			}
-			pending = append(pending, index.observations.CancelAll()...)
-			if done := index.checkpoint.Drain(); done != nil {
-				pending = append(pending, done)
-			}
-			if index.diagCancel != nil {
-				index.diagCancel()
-				pending = append(pending, index.diagDone)
-			}
-			index.pins.drained = true
-			closes = append(closes, index.detachStructuresLocked(true))
-			if idle := index.navigation.Drain(); idle != nil {
-				pending = append(pending, idle)
-			}
-		}
-		if core.building {
-			core.cancel()
-			pending = append(pending, core.done)
-		}
-		for _, build := range s.contentBuilds() {
-			build.cancel()
-			pending = append(pending, build.done)
-		}
-		core.mu.Unlock()
+		s.mu.Lock()
+		stopped, release := s.stopLocked()
+		pending = append(pending, stopped...)
+		closes = append(closes, release)
+		s.mu.Unlock()
 	}
 	c.mu.Unlock()
 	closes.run()
@@ -533,7 +508,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
 type TreeStores struct {
 	mu            treeMutex
-	trees         map[string]projectionStore
+	trees         map[string]*indexStore
 	limit         int
 	treeDir       string
 	treeLifecycle treeRWMutex

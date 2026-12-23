@@ -228,23 +228,3 @@ func (c *TreeStores) OpenDependencyIndex(ctx context.Context, projectID string, 
 func (c *Catalog) BoundaryPath(ctx context.Context, root, rel string, isDir bool) string {
 	return c.Trees.policyFor(ctx, root).boundaryPath(rel, isDir)
 }
-
-// ObserveDependencyScope walks an explicitly named lazy subtree afresh without retaining it.
-func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapshot, error) {
-	roots, err := cleanRoots([]Root{root})
-	if err != nil {
-		return Snapshot{}, err
-	}
-	root = roots[0]
-	within := root.Path
-	if root.Within != "" {
-		within = root.Within
-	}
-	base, err := filepath.Rel(within, root.Path)
-	if err != nil || base == ".." || hasParentPrefix(base) {
-		return Snapshot{}, os.ErrPermission
-	}
-	policy := c.Trees.policyFor(ctx, within).under(filepath.ToSlash(base))
-	policy.includeDependencies = true
-	return buildSnapshot(ctx, roots, policy)
-}

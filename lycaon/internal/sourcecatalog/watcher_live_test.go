@@ -82,7 +82,7 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	observation.Commit()
 	observation.Close()
 	require := litprefilter.AnyOf("OmegaNeedle")
-	if pruned := catalog.Literals.CanPrune(root, require, entry); pruned != (version.Known && version.Links == 1) {
+	if pruned := catalog.Literals.CanPruneBytes(root, require, entry, version); pruned != (version.Known && version.Links == 1) {
 		t.Fatalf("initial pruning=%t for version=%+v", pruned, version)
 	}
 	writeLiteralFixture(t, root, "source.txt", "OmegaNeedle")
@@ -90,6 +90,6 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 	testutil.WaitFor(t, "the catalog holds the changed content as a candidate", func() bool {
 		current, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
 		testutil.FailErr(t, "refresh catalog", err)
-		return len(current.Entries) == 1 && !catalog.Literals.CanPrune(root, require, current.Entries[0])
+		return len(current.Entries) == 1 && !catalog.Literals.CanPruneBytes(root, require, current.Entries[0], catalog.Literals.cache.versionOf(root, current.Entries[0]))
 	})
 }
