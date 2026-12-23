@@ -15,7 +15,7 @@ import (
 func TestConfinementReadsAreScreenedDistinctAndComplete(t *testing.T) {
 	r := NewRegistry(DefaultConfig(), Hooks{})
 	r.Output.SetCaptureProjector(projectionProjector())
-	history := ProgramHistory{Boundary: confine.Boundary{Applied: true}, Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
+	history := ProgramHistory{Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Settled: confine.SandboxRefusals{Witness: confine.WitnessKernel}}
 	attempts, refused := 0, 0
 	for _, host := range []string{"a.example", projectionSecret + ".example"} {
 		for _, path := range []string{"/", "/" + projectionSecret} {

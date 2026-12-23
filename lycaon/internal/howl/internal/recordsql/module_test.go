@@ -360,8 +360,10 @@ func TestLowerBoundsReachTheReader(t *testing.T) {
 		return rows, nil, nil
 	}}
 	m, c := openRecordsWithReaders(t, readers)
+	m.Begin(t.Context())
 	_, err := c.ExecContext(t.Context(), "CREATE TEMP TABLE plain AS SELECT * FROM output")
 	testutil.FailErr(t, "copy rows", err)
+	m.End()
 	count := func(relation, where string) (n int) {
 		t.Helper()
 		m.Begin(t.Context())
