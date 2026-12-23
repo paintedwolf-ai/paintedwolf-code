@@ -90,7 +90,7 @@ func TestBindResolverTakesNoNarrative(t *testing.T) {
 	}
 }
 
-// MC-INV-06: publication decides from the parse and the ledger. The note's text reaches
+// Publication decides from the parse and the ledger. The note's text reaches
 // the audit only through the parser and the bare-JSON check, so no prose can steer it.
 func TestMidTurnAuditReadsTextOnlyThroughTheParser(t *testing.T) {
 	fset := token.NewFileSet()

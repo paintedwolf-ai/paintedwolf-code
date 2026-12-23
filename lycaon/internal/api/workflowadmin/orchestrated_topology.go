@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -69,12 +70,12 @@ func (s *Topology) RecoverOrchestratedTopologies(ctx context.Context) error {
 	if s.Orchestrator == nil {
 		return nil
 	}
-	runs, err := s.Runs.Runs.ListRunning(ctx)
-	if err != nil {
-		return fmt.Errorf("list running workflow topologies: %w", err)
+	runs, listErr := s.Runs.Runs.ListRunning(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fmt.Errorf("list running workflow topologies: %w", fault)
 	}
 	for i := range runs {
 		s.StartOrchestratedTopologyForRun(ctx, runs[i].SessionID, &runs[i])
 	}
-	return nil
+	return listErr
 }

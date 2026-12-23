@@ -172,7 +172,7 @@ func (m *Manager) EndLive(ctx context.Context, job bgprocess.LiveFiles, reason s
 	if len(kept) > 0 {
 		delete(space.running, job.HostID)
 		status := kept[0]
-		if status.Placement != PlacementPresent || m.verifyCanonicalResultView(status, job.OutputDir, false) {
+		if status.Placement != PlacementPresent || m.intact(status, job.OutputDir, false) {
 			return nil
 		}
 		// The rows were committed before the status file was replaced.

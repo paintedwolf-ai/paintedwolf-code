@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -121,14 +122,16 @@ func (r *SQLRegistry) ListPromotions(ctx context.Context) ([]Promotion, error) {
 		return nil, err
 	}
 	out := make([]Promotion, 0, len(rows))
+	unreadable := bootrecovery.Items{Kind: "project"}
 	for _, row := range rows {
 		promotion, parseErr := promotionFromRow(row)
 		if parseErr != nil {
-			return nil, parseErr
+			unreadable.Fail(row.ProjectID, parseErr)
+			continue
 		}
 		out = append(out, *promotion)
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 func (r *SQLRegistry) AdvancePromotion(

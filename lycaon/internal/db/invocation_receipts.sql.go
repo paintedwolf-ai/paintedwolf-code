@@ -395,11 +395,16 @@ WHERE receipt.session_id = ?
         AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
-LIMIT 256
+LIMIT ?
 `
 
-func (q *Queries) ListSessionSettledInvocationReceiptsWithoutResult(ctx context.Context, sessionID string) ([]InvocationReceipts, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionSettledInvocationReceiptsWithoutResult, sessionID)
+type ListSessionSettledInvocationReceiptsWithoutResultParams struct {
+	SessionID string `json:"session_id"`
+	Limit     int64  `json:"limit"`
+}
+
+func (q *Queries) ListSessionSettledInvocationReceiptsWithoutResult(ctx context.Context, arg ListSessionSettledInvocationReceiptsWithoutResultParams) ([]InvocationReceipts, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionSettledInvocationReceiptsWithoutResult, arg.SessionID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -488,11 +493,11 @@ WHERE receipt.status IN (
         AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
-LIMIT 256
+LIMIT ?
 `
 
-func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context) ([]InvocationReceipts, error) {
-	rows, err := q.db.QueryContext(ctx, listSettledInvocationReceiptsWithoutResult)
+func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context, limit int64) ([]InvocationReceipts, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledInvocationReceiptsWithoutResult, limit)
 	if err != nil {
 		return nil, err
 	}

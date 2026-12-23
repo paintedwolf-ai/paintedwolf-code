@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -109,21 +110,19 @@ func (t *sqlTurns) LatestTurnClock(ctx context.Context, sessionID string) (TurnC
 func (t *sqlTurns) SettleAbandonedTurnClocks(ctx context.Context) (int, error) {
 	s := t.core
 	settled := 0
-	for {
-		rows, err := s.queries.ListRunningTurnClocks(ctx)
-		if err != nil {
-			return settled, err
-		}
-		for _, row := range rows {
+	err := bootrecovery.Drain(ctx, "turn clock", abandonedTurnClockPageSize,
+		func(ctx context.Context, limit int) ([]db.TurnClocks, error) {
+			return s.queries.ListRunningTurnClocks(ctx, int64(limit))
+		},
+		func(row db.TurnClocks) string { return row.OpeningMessageID },
+		func(ctx context.Context, row db.TurnClocks) error {
 			if err := settleAbandonedTurnClock(ctx, s, row); err != nil {
-				return settled, err
+				return err
 			}
 			settled++
-		}
-		if len(rows) < abandonedTurnClockPageSize {
-			return settled, nil
-		}
-	}
+			return nil
+		})
+	return settled, err
 }
 
 // LatestTurnProgress is when any of the session's turns last did durable work.

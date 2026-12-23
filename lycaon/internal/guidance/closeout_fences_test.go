@@ -21,7 +21,7 @@ func TestReadCloseoutReportFencePlacement(t *testing.T) {
 		{"report phase", "Done [read#2].\n\n" + fence, "Done.", true, true},
 		{"report phase in whole-response wrapper", "````markdown\nDone [read#2].\n\n" + fence + "\n````", "Done.", true, true},
 		{"tilde wrapper", "~~~md\nDone [read#2].\n\n" + fence + "\n~~~", "Done.", true, true},
-		{"AC-CLO-15 ordinary turn keeps the example", "Done [read#2].\n\n" + fence, "Done. " + strings.ReplaceAll(fence, "\n", " "), false, false},
+		{"ordinary turn keeps the example", "Done [read#2].\n\n" + fence, "Done. " + strings.ReplaceAll(fence, "\n", " "), false, false},
 		{"earlier fence is an example", "Shape:\n\n" + fence + "\n\nUse it.", "Shape: " + strings.ReplaceAll(fence, "\n", " ") + " Use it.", true, false},
 		{"other info string", "Done.\n\n```js\n{\"headline\":\"Done\"}\n```", "Done. ```js {\"headline\":\"Done\"} ```", true, false},
 		{"unclosed fence stays literal", "Done.\n\n```json\n{\"headline\":\"Done\"}", "Done. ```json {\"headline\":\"Done\"}", true, false},
@@ -42,7 +42,7 @@ func TestReadCloseoutReportFencePlacement(t *testing.T) {
 	}
 }
 
-// AC-CLO-13: a fence is one document type, and retired members are refused by name.
+// A fence is one document type, and retired members are refused by name.
 func TestReadCloseoutReportRefusesRetiredFenceMembers(t *testing.T) {
 	content := "Answer.\n\n```json\n" + `{
 		"synthesis": "Answer again.",

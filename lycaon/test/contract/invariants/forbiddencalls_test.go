@@ -580,22 +580,27 @@ func TestProducerConsumersConstantPurpose(t *testing.T) {
 	}
 }
 
-func TestEnvelopeOnlyToolsRejectNativeToolkitPathEscapeReject(t *testing.T) {
+func TestNativeProgramsTakeTheirBoundsFromTheHost(t *testing.T) {
 	t.Parallel()
-	rule := invariantstest.Rule(t, forbiddencalls.Family, "envelope-only-tools-use-safecmd")
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "native-programs-take-their-bounds-from-the-host")
 	base := map[string]string{
 		"lycaon/internal/tools/safecmd/safecmd.go":        "package safecmd\n",
 		"lycaon/internal/tools/native/toolkit/toolkit.go": "package toolkit\n\nfunc PathEscapeReject() {}\n",
-		"lycaon/internal/tools/native/jq/decode.go":       "package jq\n",
+		"lycaon/internal/tools/native/search/owners.go":   "package search\n\ntype Owners struct{}\n",
+		"lycaon/internal/tools/native/jq/limits.go":       "package jq\n\nimport _ \"github.com/lycaon/lycaon/internal/tools/safecmd\"\n",
 	}
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
-
-	violating := invariantstest.With(base, map[string]string{
-		"lycaon/internal/tools/native/jq/decode.go": "package jq\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc decode() { toolkit.PathEscapeReject() }\n",
-	})
-	res := invariants.Evaluate(invariantstest.Fixture(t, violating), rule)
-	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/tools/native/jq/decode.go", 5, "")
+	const escapes = "\n\nimport \"github.com/lycaon/lycaon/internal/tools/native/toolkit\"\n\nfunc open() { toolkit.PathEscapeReject() }\n"
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(base, map[string]string{
+		"lycaon/internal/tools/native/other/open.go": "package other" + escapes,
+	})), rule), invariantstest.Passes, 0)
+	for _, pkg := range []string{"search", "jq"} {
+		file := "internal/tools/native/" + pkg + "/open.go"
+		res := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(base, map[string]string{
+			"lycaon/" + file: "package " + pkg + escapes,
+		})), rule)
+		invariantstest.Expect(t, res, invariantstest.Violates, 1)
+		invariantstest.ExpectSite(t, res.Violations, file, 5, "")
+	}
 }
 
 func TestExtensionHandlersRejectEffectiveCatalogWithOmitted(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
@@ -241,14 +242,16 @@ func (s *SQLStore) ListPending(ctx context.Context) ([]StoredCheckpoint, error) 
 		return nil, fmt.Errorf("list pending checkpoints: %w", err)
 	}
 	out := make([]StoredCheckpoint, 0, len(rows))
+	unreadable := bootrecovery.Items{Kind: "approval"}
 	for _, stored := range rows {
 		row, err := checkpointFromRow(db.GetCheckpointRow(stored))
 		if err != nil {
-			return nil, err
+			unreadable.Fail(stored.ID, err)
+			continue
 		}
 		out = append(out, *row)
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 // OldestPendingBySession reads the oldest checkpoint in each session's scope,

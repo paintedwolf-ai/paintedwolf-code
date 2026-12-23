@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -22,7 +23,7 @@ import (
 
 // buildPythonRoots constructs HostRootConfigs and host-spelled RootSpecs from
 // the caller's immutable PythonLayout.
-func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, layout projectpaths.PythonLayout) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
+func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, layout projectpaths.PythonLayout, outputReject *toolrejection.ToolReject) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
 	roots := make([]pythondocuments.HostRootConfig, 0, len(layout.Usable))
 	specs := make([]pythondocuments.RootSpec, 0, len(layout.Usable))
 	for _, entry := range layout.Usable {
@@ -38,6 +39,9 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		}
 		if entry.Kind == projectpaths.PythonMountOutput {
 			cfg.AdmitPath = func(readCtx context.Context, rel string, write, _ bool) error {
+				if outputReject != nil {
+					return outputReject
+				}
 				if write {
 					return nil
 				}

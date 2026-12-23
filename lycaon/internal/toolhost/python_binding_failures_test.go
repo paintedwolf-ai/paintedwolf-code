@@ -154,7 +154,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if roUnresolved || roEffects.Allows(pyEffectMutation) {
 		t.Fatalf("readonly_profile = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
 	}
-	roPolicy := buildPythonSessionPolicy(roTC, "python", false, roUnresolved, nil)
+	roPolicy := buildPythonSessionPolicy(roTC, "python", false, roUnresolved, nil, nil)
 	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
 		Family:    pythonruntime.EffectFilesystemMetadata,
 		Operation: "stat",
@@ -172,7 +172,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if !unkUnresolved || unkEffects.Allows(pyEffectMutation) {
 		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
 	}
-	unkPolicy := buildPythonSessionPolicy(unkTC, "python", false, unkUnresolved, nil)
+	unkPolicy := buildPythonSessionPolicy(unkTC, "python", false, unkUnresolved, nil, nil)
 	for _, tcCase := range []struct {
 		name   string
 		family pythonruntime.EffectFamily

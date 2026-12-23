@@ -2,11 +2,13 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -24,44 +26,31 @@ func (m *Recovery) RecoverOrphanedTurns(ctx context.Context) error {
 	if m == nil || (m.sessionStore == nil) {
 		return nil
 	}
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
-		return err
+	repairErr := m.transcript.RepairPendingOutputs(ctx)
+	if _, fault := bootrecovery.SplitItems(repairErr); fault != nil {
+		return fault
 	}
-	recovering, err := m.turnStore.RecoverTurns(ctx)
-	if err != nil {
-		return err
+	recovering, turnErr := m.turnStore.RecoverTurns(ctx)
+	if _, fault := bootrecovery.SplitItems(turnErr); fault != nil {
+		return errors.Join(repairErr, fault)
 	}
-	if err := m.withdrawUnsettledDrafts(ctx, recovering); err != nil {
-		return err
+	draftErr := m.withdrawUnsettledDrafts(ctx, recovering)
+	_, clockErr := m.turnStore.SettleAbandonedTurnClocks(ctx)
+	settled := errors.Join(repairErr, turnErr, draftErr, clockErr)
+	if _, fault := bootrecovery.SplitItems(settled); fault != nil {
+		return settled
 	}
-	if _, err := m.turnStore.SettleAbandonedTurnClocks(ctx); err != nil {
-		return err
-	}
-	for {
-		sessionIDs, err := m.sessionStore.ListBusySessionIDs(ctx, sessionRecoveryPageSize)
-		if err != nil {
-			return err
-		}
-		for _, sessionID := range sessionIDs {
-			if err := m.idleInterruptedSession(ctx, sessionID); err != nil {
-				return err
-			}
-		}
-		if len(sessionIDs) < sessionRecoveryPageSize {
-			return nil
-		}
-	}
+	return errors.Join(settled, bootrecovery.Drain(ctx, "session", sessionRecoveryPageSize, m.sessionStore.ListBusySessionIDs,
+		func(id string) string { return id }, m.idleInterruptedSession))
 }
 
 // withdrawUnsettledDrafts is idempotent, so a session with several
 // recovering turns is simply visited again.
 func (m *Recovery) withdrawUnsettledDrafts(ctx context.Context, recovering []store.Turn) error {
-	for _, turn := range recovering {
-		if err := m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "session", recovering, func(turn store.Turn) string { return turn.SessionID },
+		func(ctx context.Context, turn store.Turn) error {
+			return m.transcript.WithdrawUnsettledDrafts(ctx, turn.SessionID)
+		})
 }
 
 // RecoverOrphanedTurnsForSession repairs projections and fences one session after a panic.
@@ -71,9 +60,14 @@ func (m *Recovery) RecoverOrphanedTurnsForSession(ctx context.Context, sessionID
 		return nil
 	}
 	// Global repair visits only unacknowledged projections.
-	if err := m.transcript.RepairPendingOutputs(ctx); err != nil {
-		return err
+	repairErr := m.transcript.RepairPendingOutputs(ctx)
+	if _, fault := bootrecovery.SplitItems(repairErr); fault != nil {
+		return fault
 	}
+	return errors.Join(repairErr, m.fenceSession(ctx, sessionID))
+}
+
+func (m *Recovery) fenceSession(ctx context.Context, sessionID string) error {
 	recovering, err := m.turnStore.RecoverTurnsForSession(ctx, sessionID)
 	if err != nil {
 		return err
@@ -126,34 +120,17 @@ func (m *Recovery) ReconcileToolResults(ctx context.Context, sessionID string) e
 	if !ok {
 		return nil
 	}
-	return m.recoverUnansweredPages(ctx, func(ctx context.Context) ([]invocation.UnansweredReceipt, error) {
-		return lister.ListSettledWithoutResultForSession(ctx, sessionID)
+	return m.recoverUnansweredPages(ctx, func(ctx context.Context, limit int) ([]invocation.UnansweredReceipt, error) {
+		return lister.ListSettledWithoutResultForSession(ctx, sessionID, limit)
 	})
 }
 
-func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context.Context) ([]invocation.UnansweredReceipt, error)) error {
-	for {
-		pending, err := list(ctx)
-		if err != nil {
-			return err
-		}
-		bySession := make(map[string][]api.Message)
-		order := make([]string, 0)
-		for _, item := range pending {
-			if _, seen := bySession[item.SessionID]; !seen {
-				order = append(order, item.SessionID)
-			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
-		}
-		for _, sessionID := range order {
-			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
-				return err
-			}
-		}
-		if len(pending) < sessionRecoveryPageSize {
-			return nil
-		}
-	}
+func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context.Context, int) ([]invocation.UnansweredReceipt, error)) error {
+	return bootrecovery.Drain(ctx, "tool result", sessionRecoveryPageSize, list,
+		func(item invocation.UnansweredReceipt) string { return item.Receipt.ID },
+		func(ctx context.Context, item invocation.UnansweredReceipt) error {
+			return m.transcript.AppendPlain(ctx, item.SessionID, m.unansweredToolMessage(ctx, item))
+		})
 }
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted

@@ -155,7 +155,7 @@ func TestResolveRuleEmittedValuesHandlesNextStepsAndDocumentCopy(t *testing.T) {
 		t.Fatalf("resolved next_steps = %#v, want [%s] at [4:%d]", got, stepCall.String(), 4+len(stepCall.String()))
 	}
 
-	// Item 44: raw Published and typed-fact overwrites cannot confer executable
+	// Raw Published and typed-fact overwrites cannot confer executable
 	// provenance even when ObservationData or reject data carries a matching sealed call.
 	sealed := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
 	gcPublished := NewGuardContext()

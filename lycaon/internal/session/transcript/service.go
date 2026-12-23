@@ -43,7 +43,7 @@ type Transcript interface {
 }
 
 type Turns interface {
-	ListPendingModelOutputProjections(ctx context.Context) ([]store.PendingModelOutputProjection, error)
+	ListPendingModelOutputProjections(ctx context.Context, limit int) ([]store.PendingModelOutputProjection, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
 	ListUnsettledLiveDrafts(ctx context.Context, sessionID string) ([]string, error)
 	MarkModelOutputProjected(ctx context.Context, outputID string) error

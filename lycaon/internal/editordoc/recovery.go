@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -17,11 +18,11 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	s := c.s
 	s.ops.Lock()
 	defer s.ops.Unlock()
-	mutations, err := s.store.PendingMutations(ctx)
-	if err != nil {
-		return err
+	mutations, listErr := s.store.PendingMutations(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
-	var failures []error
+	saves := bootrecovery.Items{Kind: "editor save"}
 	for _, mutation := range mutations {
 		p, err := s.projectBranch(ctx, mutation.ProjectID, mutation.BranchID)
 		if err != nil {
@@ -33,11 +34,11 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 					}
 				}
 			}
-			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
+			saves.Fail(mutation.ID, err)
 			continue
 		}
 		if err := s.recoverMutation(ctx, p, mutation); err != nil && !errors.Is(err, ErrRecoveryUnavailable) {
-			failures = append(failures, fmt.Errorf("editor save %s: %w", mutation.ID, err))
+			saves.Fail(mutation.ID, err)
 		}
 	}
 	if _, err := s.store.db.ExecContext(ctx, `DELETE FROM editor_retargets WHERE NOT EXISTS(SELECT 1 FROM source_mutations m WHERE m.id=editor_retargets.source_operation_id)`); err != nil {
@@ -45,14 +46,10 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	}
 	retargets, err := s.pendingRetargets(ctx)
 	if err != nil {
-		return errors.Join(append(failures, err)...)
+		return errors.Join(listErr, saves.Err(), err)
 	}
-	for _, id := range retargets {
-		if err := s.reconcileRetargetLocked(ctx, id); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
+	return errors.Join(listErr, saves.Err(),
+		bootrecovery.Each(ctx, "editor retarget", retargets, func(id string) string { return id }, s.reconcileRetargetLocked))
 }
 
 func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, mutation *Mutation) error {

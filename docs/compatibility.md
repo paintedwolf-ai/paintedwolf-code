@@ -134,7 +134,7 @@ Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/p
 
 Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
-`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory with host facts `python_outside_attempts`, `python_outside_paths_display`, `python_folders_display`, and `python_outside_read_route` (`command|read|attach`; OAR derives `python_outside_route_command` and `python_outside_route_read`). See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
+`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory with host facts `python_outside_attempts`, `python_outside_paths_display`, `python_folders_display`, and `python_outside_read_route` (`command|attach`; OAR derives `python_outside_route_command`). See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;

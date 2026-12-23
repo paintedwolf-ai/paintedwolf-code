@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -90,6 +91,7 @@ func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	var out []journalRow
+	unreadable := bootrecovery.Items{Kind: "extension operation"}
 	for rows.Next() {
 		var row journalRow
 		var planJSON string
@@ -97,11 +99,12 @@ func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(planJSON), &row.Op); err != nil {
-			return nil, fmt.Errorf("extension op %s plan: %w", row.ID, err)
+			unreadable.Fail(row.ID, fmt.Errorf("decode plan: %w", err))
+			continue
 		}
 		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, errors.Join(unreadable.Err(), rows.Err())
 }
 
 // Recover settles interrupted operations before mutations are served.
@@ -109,17 +112,12 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 	if j == nil || j.db == nil {
 		return nil
 	}
-	rows, err := j.pending(ctx)
-	if err != nil {
-		return err
+	rows, listErr := j.pending(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
-	var recoveryErr error
-	for _, row := range rows {
-		if err := j.resume(ctx, row, publisher, events); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover extension op %s: %w", row.ID, err))
-		}
-	}
-	return recoveryErr
+	return errors.Join(listErr, bootrecovery.Each(ctx, "extension operation", rows, func(row journalRow) string { return row.ID },
+		func(ctx context.Context, row journalRow) error { return j.resume(ctx, row, publisher, events) }))
 }
 
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {

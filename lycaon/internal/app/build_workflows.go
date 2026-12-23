@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -96,11 +98,11 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 			return scanning.ReconcileTerminals(ctx, b.scanning.Store, scanID, b.workflows.Manager.Obligations.RecordObligationTerminal)
 		},
 		BindMovedFiles: func(ctx context.Context, completed api.CodeScan) error {
-			runs, lErr := b.workflows.Store.Runs.ListRunning(ctx)
-			if lErr != nil {
-				return lErr
+			runs, listErr := b.workflows.Store.Runs.ListRunning(ctx)
+			if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+				return fault
 			}
-			return scanning.BindMovedFiles(ctx, b.scanning.Store, runs, completed)
+			return errors.Join(listErr, scanning.BindMovedFiles(ctx, b.scanning.Store, runs, completed))
 		},
 	})
 	if err != nil {

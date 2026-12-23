@@ -63,7 +63,7 @@ func TestReadCloseoutReportIgnoresVacuousUnmappedMembers(t *testing.T) {
 	}
 }
 
-// AC-CLO-12: findings keep their schema, and every typed where entry is validated
+// Findings keep their schema, and every typed where entry is validated
 // with its field path.
 func TestReadCloseoutReportKeepsFindingWhereAssociation(t *testing.T) {
 	t.Parallel()

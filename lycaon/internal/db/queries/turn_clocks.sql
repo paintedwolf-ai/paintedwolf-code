@@ -40,7 +40,7 @@ SELECT opening_message_id, session_id, active_ms, work_ms, running_at, settled_a
 FROM turn_clocks
 WHERE running_at IS NOT NULL
 ORDER BY running_at, opening_message_id
-LIMIT 256;
+LIMIT ?;
 
 -- name: GetLatestTurnProgressForSession :one
 SELECT CAST(COALESCE(MAX(progressed_at), '') AS TEXT) AS progressed_at

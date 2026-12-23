@@ -98,7 +98,7 @@ FROM model_outputs output
 LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
 WHERE projection.model_output_id IS NULL
 ORDER BY output.settled_at, output.id
-LIMIT 256;
+LIMIT ?;
 
 -- A live draft without a settled model output holds no response.
 -- name: ListUnsettledLiveDrafts :many

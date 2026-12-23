@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -117,11 +118,11 @@ func (s *Promotion) PromotionEngine() *project.PromotionEngine {
 // per-project step failure or recoverable busy/contention state stays confined
 // to its project and does not stop boot; structural store failures propagate.
 func (s *Promotion) RecoverPromotions(ctx context.Context) error {
-	promotions, err := s.Registry.ListPromotions(ctx)
-	if err != nil {
-		return err
+	promotions, listErr := s.Registry.ListPromotions(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
-	var recoveryErr error
+	recovery := bootrecovery.Items{Kind: "project"}
 	for _, promotion := range promotions {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
 		if runErr != nil {
@@ -136,18 +137,13 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 				}
 				continue
 			}
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
+			recovery.Fail(promotion.ProjectID, runErr)
 			continue
 		}
 		s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	}
-	if recoveryErr != nil {
-		return recoveryErr
-	}
-	if err := s.reconcilePromotionResiduals(ctx); err != nil {
-		return err
-	}
-	return s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached)
+	return errors.Join(listErr, recovery.Err(), s.reconcilePromotionResiduals(ctx),
+		s.Roots.ScanCadence.ReconcileDraftRoots(ctx, enginepaths.DraftsRootUnder(s.Roots.DataDir), s.Roots.rootStillAttached))
 }
 
 func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
@@ -155,7 +151,7 @@ func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var storeErr error
+	residuals := bootrecovery.Items{Kind: "project"}
 	for i := range projects {
 		if projects[i].Promotion != nil || projects[i].PromotionResidual == nil {
 			continue
@@ -166,12 +162,12 @@ func (s *Promotion) reconcilePromotionResiduals(ctx context.Context) error {
 			continue
 		}
 		if clearErr != nil {
-			storeErr = errors.Join(storeErr, fmt.Errorf("project %s residual: %w", projects[i].ID, clearErr))
+			residuals.Fail(projects[i].ID, fmt.Errorf("clear promotion residual: %w", clearErr))
 			continue
 		}
 		if changed && cleared != nil {
 			s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, cleared)
 		}
 	}
-	return storeErr
+	return residuals.Err()
 }

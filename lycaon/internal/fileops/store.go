@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -237,17 +238,18 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 // unfinished work is interrupted for explicit retry.
 func (s *Store) Recover(ctx context.Context, reconcile func(context.Context, Request) (Outcome, bool, error)) error {
 	cursor := ""
+	recovery := bootrecovery.Items{Kind: "file request"}
 	for {
 		requests, err := s.recoveryPage(ctx, cursor)
 		if err != nil {
-			return err
+			return errors.Join(recovery.Err(), err)
 		}
 		if len(requests) == 0 {
-			return nil
+			return recovery.Err()
 		}
 		for _, r := range requests {
-			if err := s.recoverRequest(ctx, r, reconcile); err != nil {
-				return err
+			if err := recovery.Settle(ctx, r.ID, func(ctx context.Context) error { return s.recoverRequest(ctx, r, reconcile) }); err != nil {
+				return errors.Join(recovery.Err(), err)
 			}
 			cursor = r.ID
 		}

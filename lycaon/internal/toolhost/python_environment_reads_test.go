@@ -196,7 +196,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 		},
 		Effects: tools.InvocationEffects{Out: extOut},
 	}
-	roots, _ := buildPythonRoots(ctx, nil, extTC, projectpaths.BuildPythonLayout(extTC, false))
+	roots, _ := buildPythonRoots(ctx, nil, extTC, projectpaths.BuildPythonLayout(extTC, false), nil)
 	docStore := pythondocuments.NewHostDocumentStore(roots, nil, nil)
 	var observedFlows []evidence.ContentFlow
 	readCtx := evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) {
@@ -220,7 +220,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	mixOut := &tools.ToolInvocationOut{}
 	mixTC := extTC
 	mixTC.Effects.Out = mixOut
-	mixRoots, _ := buildPythonRoots(ctx, nil, mixTC, projectpaths.BuildPythonLayout(mixTC, false))
+	mixRoots, _ := buildPythonRoots(ctx, nil, mixTC, projectpaths.BuildPythonLayout(mixTC, false), nil)
 	mixStore := pythondocuments.NewHostDocumentStore(mixRoots, nil, nil)
 	_, errno = mixStore.ReadDocument(ctx, pythonruntime.CanonicalTarget{
 		RootID:  projectroot.VirtualScratchLabel,

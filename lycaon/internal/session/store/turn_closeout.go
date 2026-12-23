@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -66,17 +67,19 @@ func checkpointTurnTx(ctx context.Context, q *db.Queries, turnID, attemptID stri
 	return nil
 }
 
-func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]PendingModelOutputProjection, error) {
+func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context, limit int) ([]PendingModelOutputProjection, error) {
 	s := t.core
-	rows, err := s.queries.ListPendingModelOutputs(ctx)
+	rows, err := s.queries.ListPendingModelOutputs(ctx, int64(limit))
 	if err != nil {
 		return nil, err
 	}
 	var out []PendingModelOutputProjection
+	unreadable := bootrecovery.Items{Kind: "model output"}
 	for _, row := range rows {
 		output, convertErr := modelOutputFromDB(s.dataDir, row)
 		if convertErr != nil {
-			return nil, convertErr
+			unreadable.Fail(row.ID, convertErr)
+			continue
 		}
 		workerJobID, workerErr := s.queries.GetWorkerJobForTurnAttempt(ctx, output.TurnAttemptID)
 		if workerErr != nil && !db.IsNoRows(workerErr) {
@@ -84,7 +87,7 @@ func (t *sqlTurns) ListPendingModelOutputProjections(ctx context.Context) ([]Pen
 		}
 		out = append(out, PendingModelOutputProjection{Output: output, WorkerJobID: workerJobID})
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 // ListUnsettledLiveDrafts names a session's live drafts whose model output never settled.

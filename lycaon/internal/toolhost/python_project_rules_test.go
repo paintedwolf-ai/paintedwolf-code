@@ -51,7 +51,7 @@ func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 			}
 
 			capture := &pythonRuleRejection{}
-			policy := buildPythonSessionPolicy(tc, initiatingTool, false, false, capture)
+			policy := buildPythonSessionPolicy(tc, initiatingTool, false, false, nil, capture)
 			ctx := context.Background()
 
 			// 1. Workspace read is allowed under when: tool_is_write.

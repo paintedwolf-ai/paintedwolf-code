@@ -261,3 +261,21 @@ func IsDeclaredCommandProgram(name string) bool {
 	lang, err := loadCommandReachTables()
 	return err == nil && lang.commands[name]
 }
+
+// HyphenatedCommandFormsIn returns the declared hyphenated command forms,
+// including declared aliases of those forms, named as backticked invocations in
+// corpus.
+func HyphenatedCommandFormsIn(corpus string) []string {
+	lang, err := loadCommandReachTables()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, m := range namedForm.FindAllStringSubmatch(corpus, -1) {
+		name := m[1]
+		if lang.forms[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}

@@ -6,55 +6,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// StatusToolResponse combines whole-tree branch facts with counts and files for the selected paths.
-type StatusToolResponse struct {
-	Summary         bool              `json:"summary,omitempty"`
-	Available       bool              `json:"available"`
-	Branch          string            `json:"branch,omitempty"`
-	HeadShort       string            `json:"head_short,omitempty"`
-	Upstream        string            `json:"upstream,omitempty"`
-	Ahead           int               `json:"ahead"`
-	Behind          int               `json:"behind"`
-	Dirty           bool              `json:"dirty"`
-	StagedCount     int               `json:"staged_count"`
-	UnstagedCount   int               `json:"unstaged_count"`
-	UntrackedCount  int               `json:"untracked_count"`
-	Paths           []string          `json:"paths,omitempty"`
-	Offset          int               `json:"offset"`
-	Limit           int               `json:"limit"`
-	Files           []GitStatusEntry  `json:"files"`
-	FilesTotal      int               `json:"files_total"`
-	FilesTruncated  bool              `json:"files_truncated"`
-	NextOffset      *int              `json:"next_offset,omitempty"`
-	GroupDepth      int               `json:"group_depth,omitempty"`
-	Groups          []StatusToolGroup `json:"groups,omitempty"`
-	GroupsTotal     int               `json:"groups_total,omitempty"`
-	GroupsTruncated bool              `json:"groups_truncated,omitempty"`
-	RecentCommits   []string          `json:"recent_commits,omitempty"`
-	Ignored         bool              `json:"ignored,omitempty"`
-	Error           string            `json:"error,omitempty"`
-}
-
-// StatusToolGroup rolls the selection up by leading path segments: which
-// areas of the tree changed, and how much, before any file is listed.
-type StatusToolGroup struct {
-	Prefix    string `json:"prefix"`
-	Files     int    `json:"files"`
-	Staged    int    `json:"staged"`
-	Unstaged  int    `json:"unstaged"`
-	Untracked int    `json:"untracked"`
-}
-
-// StatusToolPage selects path prefixes and pages files or depth-based groups. Nonpositive limits are unbounded.
-type StatusToolPage struct {
-	Summary    bool
-	Paths      []string
-	Offset     int
-	Limit      int
-	GroupDepth int
-	Ignored    bool
-}
-
 // DiffToolEntry carries one file; DiffTruncated marks hunks cut at a line boundary.
 type DiffToolEntry struct {
 	DiffSpillPath string `json:"diff_spill_path,omitempty"`
@@ -88,13 +39,6 @@ type DiffToolResponse struct {
 	FilesTruncated bool            `json:"files_truncated"`
 	NextOffset     *int            `json:"next_offset,omitempty"`
 	Error          string          `json:"error,omitempty"`
-}
-
-// DiffToolPage bounds files and hunk bytes; nonpositive limits are unbounded.
-type DiffToolPage struct {
-	Offset   int
-	Limit    int
-	MaxBytes int
 }
 
 // MarshalDiffToolResponse encodes a git_diff page.
@@ -147,45 +91,10 @@ func cutAtLine(text string, maxBytes int) string {
 	return cut
 }
 
-// ShowToolResponse is the git_show tool wire shape.
-type ShowToolResponse struct {
-	Available bool           `json:"available"`
-	Show      *GitShowResult `json:"show,omitempty"`
-	Error     string         `json:"error,omitempty"`
-}
-
-// BlameToolResponse is the git_blame tool wire shape.
-type BlameToolResponse struct {
-	Available bool           `json:"available"`
-	Lines     []GitBlameLine `json:"lines,omitempty"`
-	Error     string         `json:"error,omitempty"`
-}
-
-// RestoreToolResponse is the git_restore tool wire shape.
-type RestoreToolResponse struct {
-	Available bool     `json:"available"`
-	Restored  []string `json:"restored,omitempty"`
-	Error     string   `json:"error,omitempty"`
-}
-
 // CommitStaging separates staged paths from excluded work.
 type CommitStaging struct {
 	Paths []string
 	// Excluded is a bounded sample; ExcludedCount is exact.
 	Excluded      []string
 	ExcludedCount int
-}
-
-// CommitToolResponse is the git_commit tool wire shape.
-type CommitToolResponse struct {
-	Available bool     `json:"available"`
-	Hash      string   `json:"hash,omitempty"`
-	Paths     []string `json:"paths,omitempty"`
-	// UncommittedPaths samples excluded work; UncommittedCount is exact.
-	UncommittedPaths []string `json:"uncommitted_paths,omitempty"`
-	UncommittedCount int      `json:"uncommitted_count,omitempty"`
-	Error            string   `json:"error,omitempty"`
-	ExitCode         int      `json:"exit_code,omitempty"`
-	OutputTail       string   `json:"output_tail,omitempty"`
-	Hint             string   `json:"hint,omitempty"`
 }

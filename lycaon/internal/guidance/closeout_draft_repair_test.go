@@ -42,7 +42,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 		check                  func(t *testing.T, draft CloseoutDraft)
 	}{
 		{
-			name:  "AC-CLO-06 a handle repair changes the occurrence and metadata, never the narrative",
+			name:  "a handle repair changes the occurrence and metadata, never the narrative",
 			draft: "The timeout moved [read#9:42] to the caller.", raw: "[cite: c1 => read#5:42]",
 			want: "The timeout moved [read#5:42] to the caller.",
 			check: func(t *testing.T, draft CloseoutDraft) {
@@ -52,17 +52,17 @@ func TestCitationRepairDirectives(t *testing.T) {
 			},
 		},
 		{
-			name:  "AC-CLO-07 a repeated handle repairs only the targeted occurrence",
+			name:  "a repeated handle repairs only the targeted occurrence",
 			draft: "One [read#9:1], two [read#9:2], three [read#9:3].", raw: "[cite: c2 => read#5:20]",
 			want: "One [read#9:1], two [read#5:20], three [read#9:3].",
 		},
 		{
-			name:  "AC-CLO-07 group members are separate occurrences",
+			name:  "group members are separate occurrences",
 			draft: "See [read#9:1, grep#2:3].", raw: "[cite: c2 => read#5:20-22]",
 			want: "See [read#9:1, read#5:20-22].",
 		},
 		{
-			name:  "AC-CLO-07 several directives apply together",
+			name:  "several directives apply together",
 			draft: "One [read#9:1], two [read#9:2].", raw: "[cite: c2 => read#5:2]\n[cite: c1 => read#5:1]",
 			want: "One [read#5:1], two [read#5:2].",
 		},
@@ -72,7 +72,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 			want: "One [internal/a.go:4].",
 		},
 		{
-			name:  "AC-CLO-08 a URL repair keeps the label",
+			name:  "a URL repair keeps the label",
 			draft: "Per [the RFC](https://example.test/old), done.", raw: "[cite: c1 => <" + url + ">]",
 			want: "Per [the RFC](" + url + "), done.",
 			check: func(t *testing.T, draft CloseoutDraft) {
@@ -82,7 +82,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 			},
 		},
 		{
-			name:  "AC-CLO-08 an autolink repair",
+			name:  "an autolink repair",
 			draft: "Per <https://example.test/old>, done.", raw: "[cite: c1 => <" + url + ">]",
 			want: "Per <" + url + ">, done.",
 		},
@@ -102,13 +102,13 @@ func TestCitationRepairDirectives(t *testing.T) {
 			},
 		},
 		{
-			name:  "AC-CLO-10 a full corrected Markdown changing only citations is accepted",
+			name:  "a full corrected Markdown changing only citations is accepted",
 			draft: "One [read#9:1], and [the RFC](https://example.test/old).",
 			raw:   "One [read#5:1], and [the RFC](" + url + ").",
 			want:  "One [read#5:1], and [the RFC](" + url + ").",
 		},
 		{
-			name:  "AC-CLO-10 a full corrected Markdown may drop an unsupported citation",
+			name:  "a full corrected Markdown may drop an unsupported citation",
 			draft: "One [read#9:1], two [read#5:2].", raw: "One, two [read#5:2].",
 			want: "One, two [read#5:2].",
 		},
@@ -133,7 +133,7 @@ func TestCitationRepairDirectives(t *testing.T) {
 	}
 }
 
-// AC-CLO-09: nothing in a refused repair touches the retained draft.
+// Nothing in a refused repair touches the retained draft.
 func TestCitationRepairRefusalsAreAtomic(t *testing.T) {
 	const draft = "One [read#9:1], two [read#9:2], and [a link](https://example.test/old)."
 	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())
@@ -173,7 +173,7 @@ func TestRepairOutsideACycleIsRefused(t *testing.T) {
 	}
 }
 
-// AC-CLO-18: the key follows the offending value and reason, so moving a repair to
+// The key follows the offending value and reason, so moving a repair to
 // another ID is the same offender.
 func TestCitationRepairKeyIgnoresChangingIDs(t *testing.T) {
 	first := GroundingOffenderKey(policycode.CitationRepairInvalid.String(), CitationRepairRefusalData([]RepairDefect{{Target: "c8", Value: "read#5:1", Reason: RepairUnknownTarget}}))
@@ -211,7 +211,7 @@ func TestRetainedRevisionTracksSourceChanges(t *testing.T) {
 	}
 }
 
-// AC-CLO-14: a fence alone updates the document, rating included, and keeps the
+// A fence alone updates the document, rating included, and keeps the
 // narrative and its citations.
 func TestDocumentOnlyRepair(t *testing.T) {
 	const body = "The answer [read#1:2]."

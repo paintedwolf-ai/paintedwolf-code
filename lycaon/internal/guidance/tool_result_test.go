@@ -29,7 +29,7 @@ func TestComposeToolResultCompleted(t *testing.T) {
 	}
 }
 
-// v1.0.2 (b6120abc3035) repomap and survey/directory_map produced these
+// v1.0.2 repomap and survey/directory_map produced these
 // diagnostics. A stored result can carry a host-stamped code independently
 // of the opaque content that survives recovery of an invocation body.
 func TestCompletedMapReplayPreservesEvidence(t *testing.T) {

@@ -35,14 +35,14 @@ func (j br07JobState) owed() bool {
 	return !j.acknowledged
 }
 
-// TestBR07Rows29To43StaleCompletionReplay reproduces rows 29-43 of the incident
+// TestRows29To43StaleCompletionReplay reproduces rows 29-43 of the incident
 // session: researcher finishes while coordinator is active, coordinator
 // acknowledges researcher while book-downloader is still running, coordinator
 // parks wait(next_worker_done), and researcher's queued completion drains.
 // Expected: researcher's already-acknowledged completion neither ends the
 // parked wait nor produces a kick; only book-downloader's completion wakes the
 // wait once (next_worker_done (satisfied)) and stages its kick.
-func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
+func TestRows29To43StaleCompletionReplay(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
@@ -181,10 +181,10 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	}
 }
 
-// TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick verifies Decision 003:
+// TestOwedCompletionWithNoParkedWaitStagesKick checks that
 // an owed completion with no parked wait stages a kick at turn opening and
 // produces zero next_worker_done (satisfied) wait wakes.
-func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
+func TestOwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
@@ -243,10 +243,10 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 	}
 }
 
-// TestBR07Decision003SettledBetweenValidWakeAndKickStaging verifies Decision 003:
+// TestSettledBetweenValidWakeAndKickStaging checks that
 // a completion that is owed at wake admission ends the parked wait (valid wake),
 // and if settled before kick staging, its kick is suppressed at staging.
-func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
+func TestSettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
@@ -565,14 +565,14 @@ func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov
 	}
 }
 
-// TestBR07SameCompletionAndInvariantI8Property runs generated sequences of
+// TestSameCompletionAndInvariantI8Property runs generated sequences of
 // {finish, acknowledge, land, reject, park wait, open turn} and proves:
 //   - I8: next_worker_done (satisfied) wake rows never outnumber completions,
 //     and every such row names a completion owed at wake admission.
-//   - Same completion (Decision 003): wake admission and kick staging evaluate
+//   - Same completion: wake admission and kick staging evaluate
 //     the same obligation for the same job at their respective decision points,
 //     covering owed-with-no-wait, settled-between-wake-and-staging, and stale-replay.
-func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
+func TestSameCompletionAndInvariantI8Property(t *testing.T) {
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	anchor.SetDefaultRegistry(reg)
@@ -597,14 +597,14 @@ func TestBR07SameCompletionAndInvariantI8Property(t *testing.T) {
 		cov.owedNoWait, cov.settledAfterWake, cov.staleSuppressed)
 }
 
-// TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision verifies
+// TestWakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision verifies
 // that a transient live-state read failure at wake admission preserves the wake
 // obligation for retry (neither discarding it nor settling the parked wait on
 // unavailable state), and AUTOMATICALLY retries and delivers the wake once the
 // read recovers with an open decision — even when the coordinator is already
 // asleep and this is the final worker (no manual DrainPending, no second
 // completion, and no user message).
-func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testing.T) {
+func TestWakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	f.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
 	var mu sync.Mutex

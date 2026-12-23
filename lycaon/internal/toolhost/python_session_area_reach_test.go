@@ -18,7 +18,7 @@ import (
 // TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions exercises
 // real production Python guest workspace construction (buildPortablePythonRequest
 // + pythondocuments.NewHostDocumentStore.ReadDocument) alongside tools.TurnReach
-// across mounted areas, absent mounts, withheld output views, and restricted
+// across mounted areas, absent mounts, unavailable output views, and restricted
 // workspace ReadGlobs.
 func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing.T) {
 	ctx := t.Context()
@@ -138,21 +138,20 @@ func TestPythonGuestAccessMatchesTurnReachAcrossMountsAndRestrictions(t *testing
 		}
 	})
 
-	// 4. Host SessionOutputDir present on disk, but EnsureSessionViews fails:
-	//    preparePythonOutputDir withholds the @output mount so guest read fails
-	//    with ENOENT even though the host directory exists.
-	t.Run("withheld_output_mount_on_view_repair_failure", func(t *testing.T) {
+	// 4. The output folder cannot be brought up to date: it stays in the view and
+	//    its files are refused, while other folders stay readable.
+	t.Run("unavailable_output_folder", func(t *testing.T) {
 		calls := 0
 		tc := baseTC(outDir, scratchDir)
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view store offline"), calls: &calls}
 		pyReq, layout, _ := buildPortablePythonRequest(ctx, boundary, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-		if layout.SessionOutputDir != "" || calls != 1 {
-			t.Fatalf("expected no output folder and 1 repair call, got output %q calls=%d", layout.SessionOutputDir, calls)
+		if layout.SessionOutputDir == "" || calls != 1 {
+			t.Fatalf("output folder %q, repair calls %d", layout.SessionOutputDir, calls)
 		}
 		store := pythondocuments.NewHostDocumentStore(pyReq.Roots, nil, nil)
 
-		if _, errno := readTarget(store, projectroot.VirtualOutputLabel, "results/job-1/body.txt"); errno != pythonruntime.ErrnoENOENT {
-			t.Fatalf("expected ENOENT for withheld @output mount, got %v", errno)
+		if _, errno := readTarget(store, projectroot.VirtualOutputLabel, "results/job-1/body.txt"); errno == pythonruntime.ErrnoSuccess {
+			t.Fatal("a file of the unavailable output folder was served")
 		}
 		if got, errno := readTarget(store, projectroot.VirtualScratchLabel, "work.txt"); errno != pythonruntime.ErrnoSuccess || got != "scratch-payload" {
 			t.Fatalf("unaffected @scratch read failed: errno=%v got=%q", errno, got)

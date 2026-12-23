@@ -1183,8 +1183,7 @@ func verifyReadPathBrokerOneGrant(t *testing.T, ruleGate *settings.RuleApprovalG
 	}
 }
 
-// TestSandboxPathGrantsReachConfinementLive verifies Decision 010 Item 5 live
-// through ActionConfineRequest + ConfinementFor on both Linux and macOS:
+// TestSandboxPathGrantsReachConfinementLive checks through ActionConfineRequest + ConfinementFor on both Linux and macOS:
 // (a) a read under a chat read folder grant is allowed (sibling denied);
 // (b) a project-duration path grant from approvals.yaml reaches the sandbox
 // for that project, and not for another project;

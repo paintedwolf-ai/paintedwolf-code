@@ -28,9 +28,9 @@ func TestCoordinatorEvidenceOptional(t *testing.T) {
 		ev       guidance.CloseoutEvidence
 		optional bool
 	}{
-		{"AC-CLO-02 a tool-free turn", []api.Message{user("who wins?"), reply}, guidance.CloseoutEvidence{}, true},
+		{"a tool-free turn", []api.Message{user("who wins?"), reply}, guidance.CloseoutEvidence{}, true},
 		{"a later tool-free turn", []api.Message{user("a"), reply, user("b"), reply}, guidance.CloseoutEvidence{}, true},
-		{"AC-CLO-04 a later turn after file work", []api.Message{user("a"), read, reply, user("thanks"), reply}, guidance.CloseoutEvidence{}, true},
+		{"a later turn after file work", []api.Message{user("a"), read, reply, user("thanks"), reply}, guidance.CloseoutEvidence{}, true},
 		{"a control tool mints no evidence", []api.Message{user("a"), control, reply}, guidance.CloseoutEvidence{}, true},
 		{"a current observation", []api.Message{user("a"), read, reply}, guidance.CloseoutEvidence{}, false},
 		{"a current worker leg", []api.Message{user("a"), reply}, guidance.CloseoutEvidence{LegObservations: true}, false},
@@ -93,7 +93,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_uncitedAnswerReturnsCitationsRequi
 	}
 }
 
-// AC-CLO-03: exempt turns still validate what they supply.
+// Exempt turns still validate what they supply.
 func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemptTurns(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -124,7 +124,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemp
 	}
 }
 
-// AC-CLO-02: an exempt reply is grounded, and honestly not observed-source success.
+// An exempt reply is grounded, and honestly not observed-source success.
 func TestEvaluateCoordinatorCloseoutGrounding_exemptReplyIsEvidenceOptional(t *testing.T) {
 	t.Parallel()
 	sess := &api.Session{ID: "parent-1"}

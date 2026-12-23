@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
-	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
@@ -113,67 +112,21 @@ func buildMatcherTemplate(units []catalogUnit) (*Matcher, gconfig.Config, ocrCon
 	built := detect.NewDetector(cfg)
 	built.MaxDecodeDepth = 2
 	m.detector = built
-	m.detectorPrefixLiterals, m.hasNonPrefixRules = extractDetectorPrefixGate(cfg, built.MaxDecodeDepth)
 	return m, cfg, ocrConfusions, nil
-}
-
-// extractDetectorPrefixGate derives the sound folded prefix literal set when
-// every active rule is provably prefix-gated (every match of rule.Regex starts
-// with a non-empty literal in shapeOf(re.Simplify()).prefix) and encoded-form
-// catalog decoding is disabled (maxDecodeDepth == 0). If any active rule is
-// keywordless, uses a contains/interior/trailing literal, has an unbounded
-// prefix, fails to parse, or catalog decoding is enabled, hasNonPrefixRules is
-// true so streaming uncertainty fails closed to the full screenOverlap bound.
-func extractDetectorPrefixGate(cfg gconfig.Config, maxDecodeDepth int) ([]string, bool) {
-	if maxDecodeDepth > 0 || len(cfg.OrderedRules) == 0 {
-		return nil, true
-	}
-	seen := make(map[string]struct{})
-	for _, id := range cfg.OrderedRules {
-		rule, ok := cfg.Rules[id]
-		if !ok || rule.Regex == nil || len(rule.Keywords) == 0 {
-			return nil, true
-		}
-		re, err := syntax.Parse(rule.Regex.String(), syntax.Perl)
-		if err != nil {
-			return nil, true
-		}
-		shape := shapeOf(re.Simplify())
-		if len(shape.prefix) == 0 {
-			return nil, true
-		}
-		for _, p := range shape.prefix {
-			if p == "" {
-				return nil, true
-			}
-			seen[p] = struct{}{}
-		}
-	}
-	if len(seen) == 0 {
-		return nil, true
-	}
-	out := make([]string, 0, len(seen))
-	for lit := range seen {
-		out = append(out, lit)
-	}
-	sort.Strings(out)
-	return out, false
 }
 
 func cloneMatcherTemplate(tpl *Matcher, cfg gconfig.Config, ocrConfusions ocrConfusionCatalog) *Matcher {
 	return &Matcher{
-		detector:               tpl.detector,
-		detectorPrefixLiterals: tpl.detectorPrefixLiterals,
-		hasNonPrefixRules:      tpl.hasNonPrefixRules,
-		titles:                 tpl.titles,
-		severities:             tpl.severities,
-		localIDs:               tpl.localIDs,
-		vendorIDs:              tpl.vendorIDs,
-		requirements:           tpl.requirements,
-		screenCache:            newScreenCache(screenCacheBudgetBytes),
-		catalogVersion:         tpl.catalogVersion,
-		placeholders:           tpl.placeholders,
-		ocr:                    newOCRState(cfg, ocrConfusions),
+		detector:       tpl.detector,
+		titles:         tpl.titles,
+		severities:     tpl.severities,
+		localIDs:       tpl.localIDs,
+		vendorIDs:      tpl.vendorIDs,
+		requirements:   tpl.requirements,
+		screenCache:    newScreenCache(screenCacheBudgetBytes),
+		catalogVersion: tpl.catalogVersion,
+		placeholders:   tpl.placeholders,
+		ocr:            newOCRState(cfg, ocrConfusions),
 	}
 }
 

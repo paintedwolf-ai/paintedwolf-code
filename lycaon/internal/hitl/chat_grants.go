@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"log/slog"
 	"math"
@@ -129,67 +131,70 @@ func recordChatGrantsTx(ctx context.Context, tx *sql.Tx, checkpointID string, op
 }
 
 func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewStateAdmission, now time.Time, visit func(ChatGrant) error) error {
+	pass := bootrecovery.Items{Kind: "chat grant"}
 	err := s.withAuthoritySnapshot(ctx, func(snapshot authoritySnapshot) error {
 		return snapshot.queries.ScanChatGrants(ctx, func(row db.ListChatGrantsRow) error {
-			grant := ChatGrant{ChatSessionID: row.ChatSessionID, ID: row.ID, CheckpointID: row.CheckpointID, authorityFormat: row.AuthorityFormat}
-			if err := json.Unmarshal([]byte(row.DeltaJson), &grant.Delta); err != nil {
-				return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
-			}
-			if !grant.Delta.Kind.Valid() {
-				return fmt.Errorf("decode chat grant %s: unknown authority delta %q", row.ID, grant.Delta.Kind)
-			}
-			if grant.Delta.Grant != nil {
-				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
-					if err := grant.Delta.Grant.Binding.ValidateShape(); err != nil {
-						return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
-					}
-					if grant.Delta.Grant.Predicate.Socket != nil {
-						for _, target := range grant.Delta.Grant.Predicate.Socket.Targets {
-							if err := target.Binding.ValidateShape(); err != nil {
-								return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+			return pass.Settle(ctx, row.ID, func(ctx context.Context) error {
+				grant := ChatGrant{ChatSessionID: row.ChatSessionID, ID: row.ID, CheckpointID: row.CheckpointID, authorityFormat: row.AuthorityFormat}
+				if err := json.Unmarshal([]byte(row.DeltaJson), &grant.Delta); err != nil {
+					return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+				}
+				if !grant.Delta.Kind.Valid() {
+					return fmt.Errorf("decode chat grant %s: unknown authority delta %q", row.ID, grant.Delta.Kind)
+				}
+				if grant.Delta.Grant != nil {
+					if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
+						if err := grant.Delta.Grant.Binding.ValidateShape(); err != nil {
+							return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+						}
+						if grant.Delta.Grant.Predicate.Socket != nil {
+							for _, target := range grant.Delta.Grant.Predicate.Socket.Targets {
+								if err := target.Binding.ValidateShape(); err != nil {
+									return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+								}
 							}
 						}
 					}
+					if err := ValidateElevatedEffects(grant.Delta.Grant.ElevatedEffects); err != nil {
+						return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+					}
 				}
-				if err := ValidateElevatedEffects(grant.Delta.Grant.ElevatedEffects); err != nil {
-					return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
+				if grant.Delta.AskQuiet != nil {
+					if err := ValidateElevatedEffects(grant.Delta.AskQuiet.ElevatedEffects); err != nil {
+						return fmt.Errorf("decode chat quiet %s: %w", row.ID, err)
+					}
 				}
-			}
-			if grant.Delta.AskQuiet != nil {
-				if err := ValidateElevatedEffects(grant.Delta.AskQuiet.ElevatedEffects); err != nil {
-					return fmt.Errorf("decode chat quiet %s: %w", row.ID, err)
-				}
-			}
-			if row.ExpiresAt.Valid {
-				expires, err := db.ParseTime(row.ExpiresAt.String)
-				if err != nil {
-					return fmt.Errorf("decode chat grant %s expiry: %w", row.ID, err)
-				}
-				grant.ExpiresAt = &expires
-			}
-			if grant.ExpiresAt == nil || grant.ExpiresAt.After(now) {
-				if grant.authorityFormat != "" {
-					authority, release, err := snapshot.chatGrant(ctx, state, grant.ChatSessionID, grant.ID, grant.Delta)
+				if row.ExpiresAt.Valid {
+					expires, err := db.ParseTime(row.ExpiresAt.String)
 					if err != nil {
+						return fmt.Errorf("decode chat grant %s expiry: %w", row.ID, err)
+					}
+					grant.ExpiresAt = &expires
+				}
+				if grant.ExpiresAt == nil || grant.ExpiresAt.After(now) {
+					if grant.authorityFormat != "" {
+						authority, release, err := snapshot.chatGrant(ctx, state, grant.ChatSessionID, grant.ID, grant.Delta)
+						if err != nil {
+							return err
+						}
+						defer release()
+						grant.authority = authority
+					}
+					if err := visit(grant); err != nil {
 						return err
 					}
-					defer release()
-					grant.authority = authority
 				}
-				if err := visit(grant); err != nil {
-					return err
-				}
-			}
-			return nil
+				return nil
+			})
 		})
 	})
 	if err != nil {
-		return err
+		return errors.Join(pass.Err(), err)
 	}
 	if err := s.queries.DeleteExpiredChatGrants(ctx, db.NullString(timelayout.Format(now))); err != nil {
 		return fmt.Errorf("prune expired chat grants: %w", err)
 	}
-	return nil
+	return pass.Err()
 }
 
 func (s *SQLStore) recordChatGrant(ctx context.Context, params db.UpsertChatGrantParams) error {
@@ -222,6 +227,9 @@ func (m *ApprovalAuthority) RestoreChatGrants(ctx context.Context) error {
 	defer release()
 	now := time.Now().UTC()
 	return m.store.eachChatGrant(ctx, m.nativeAdmission, now, func(grant ChatGrant) error {
+		if _, unsettled := m.unsettledApprovals[grant.CheckpointID]; unsettled {
+			return fmt.Errorf("approval %s is unsettled", grant.CheckpointID)
+		}
 		return m.restoreChatGrant(ctx, grant, now)
 	})
 }

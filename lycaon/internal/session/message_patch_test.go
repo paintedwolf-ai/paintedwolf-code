@@ -346,7 +346,7 @@ func TestTranscriptUpdateStoresReasoningAndRecoveryRestoresIt(t *testing.T) {
 	if got.ModelReasoning == nil || got.ModelReasoning.Text != trace.Text || len(got.ToolCalls) != 1 {
 		t.Fatal("recovery lost reasoning or tool association")
 	}
-	pending, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pending, err := st.Turns.ListPendingModelOutputProjections(ctx, 256)
 	testutil.FailErr(t, "read projection acknowledgement", err)
 	if len(pending) != 0 {
 		t.Fatal("repaired output remained pending")

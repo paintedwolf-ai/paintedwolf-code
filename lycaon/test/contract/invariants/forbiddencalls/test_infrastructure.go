@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -519,29 +520,58 @@ func directDatabaseScenarios(files ...string) []invariants.Exemption {
 	return out
 }
 
-// isEnvelopeOnlyTool selects the envelope-only analysis tool jq,
-// which takes path resolution, confinement and caps from safecmd.
-func isEnvelopeOnlyTool(f *invariants.GoFile) bool {
-	return !f.IsTest && invariants.Under(f, "internal/tools/native/jq")
+const (
+	nativeToolsDir = "internal/tools/native"
+	safecmdPackage = "github.com/lycaon/lycaon/internal/tools/safecmd"
+)
+
+// boundedToolDirs lists the packages of native programs that run on what the
+// host hands them: those that declare the Owners their caller must supply, and
+// those that take their limits from safecmd.
+func boundedToolDirs(r *invariants.Run) map[string]bool {
+	dirs := map[string]bool{}
+	for _, f := range r.GoFiles(invariants.Production, nativeToolsDir) {
+		if f.Imports(safecmdPackage) || declaresType(f, "Owners") {
+			dirs[path.Dir(f.Rel)] = true
+		}
+	}
+	return dirs
+}
+
+func declaresType(f *invariants.GoFile, name string) bool {
+	for _, decl := range f.Syntax().Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			if spec.(*ast.TypeSpec).Name.Name == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // capNameParts mark a host cap constant safecmd declares.
 var capNameParts = []string{"Max", "Timeout", "Bytes", "Depth", "Scan", "Zoom", "Entries", "Paths", "Files", "Matches", "Results", "Pattern", "Context", "Recursive"}
 
 var surveyTools = []invariants.Invariant{{
-	Name: "envelope-only-tools-use-safecmd",
-	Anchors: append(goPaths([]string{
-		"internal/tools/native/jq/decode.go",
-	}), invariants.Package("internal/tools/safecmd")),
+	Name:    "native-programs-take-their-bounds-from-the-host",
+	Anchors: []invariants.Anchor{invariants.Package("internal/tools/safecmd")},
 	Check: func(r *invariants.Run) {
 		bannedTargets := []invariants.Identity{
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/projectpaths", Name: "ResolveRead"},
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
 			{Pkg: "github.com/lycaon/lycaon/internal/tools/native/toolkit", Name: "PathEscapeReject"},
 		}
-		for _, f := range r.GoFiles(isEnvelopeOnlyTool, "internal/tools/native/jq") {
+		bounded := boundedToolDirs(r)
+		for _, f := range r.GoFiles(invariants.Production, nativeToolsDir) {
+			if !bounded[path.Dir(f.Rel)] {
+				continue
+			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "%s; take it from safecmd", ref.Object)
+				r.ReportAt(ref.Pos, "%s; take it from the owners or from safecmd", ref.Object)
 			}, bannedTargets...)
 			for _, decl := range f.Syntax().Decls {
 				gen, ok := decl.(*ast.GenDecl)

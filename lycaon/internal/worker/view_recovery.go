@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,17 +43,17 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	if err != nil {
 		return err
 	}
-	var errs []error
+	settled := bootrecovery.Items{Kind: "worker"}
 	for _, report := range reports {
 		task, ok := queue.Get(report.WorkerID)
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue
 		}
 		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
-			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
+			settled.Fail(report.WorkerID, err)
 		}
 	}
-	return errors.Join(errs...)
+	return settled.Err()
 }
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
@@ -145,16 +146,18 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 		return nil, err
 	}
 	out := make([]*sourceMutationRow, 0, len(ids))
+	unreadable := bootrecovery.Items{Kind: "source mutation"}
 	for _, id := range ids {
 		row, found, err := s.load(ctx, id)
 		if err != nil {
-			return nil, err
+			unreadable.Fail(id, err)
+			continue
 		}
 		if found {
 			out = append(out, row)
 		}
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 // ObservationScope reads the same durable plans used to recover publication.

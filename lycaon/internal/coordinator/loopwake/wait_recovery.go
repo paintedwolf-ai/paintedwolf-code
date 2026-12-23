@@ -2,11 +2,13 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -64,68 +66,76 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 	}
 	// Watch recovery, timers and lost programs deliver their own settlements.
 	// Replay only results that were already pending when recovery began.
-	pending, err := store.PendingAgentResumes(ctx)
-	if err != nil {
-		return err
+	pending, pendingErr := store.PendingAgentResumes(ctx)
+	if _, fault := bootrecovery.SplitItems(pendingErr); fault != nil {
+		return fault
 	}
+	var watchErr error
 	if watchStore := loop.WatchStore(); watchStore != nil {
-		if err := watchStore.Recover(ctx); err != nil {
-			return err
+		watchErr = watchStore.Recover(ctx)
+		if _, fault := bootrecovery.SplitItems(watchErr); fault != nil {
+			return errors.Join(pendingErr, watchErr)
 		}
 	}
-	leases, err := store.Active(ctx)
-	if err != nil {
-		return err
+	leases, leaseErr := store.Active(ctx)
+	if _, fault := bootrecovery.SplitItems(leaseErr); fault != nil {
+		return errors.Join(pendingErr, watchErr, leaseErr)
 	}
-	for _, lease := range leases {
-		if programID, parked := leaseProgram(lease); parked {
-			if err := loop.recoverParkedProgram(ctx, store, lease, programID); err != nil {
-				return err
-			}
-			continue
-		}
-		triggers := []WaitTrigger{WaitTriggerTimer}
-		var handles []string
-		for _, condition := range lease.Conditions {
-			triggers = append(triggers, WaitTrigger(condition.Kind))
-			if condition.Kind == string(WaitTriggerProcessDone) {
-				handles = append(handles, condition.Handles...)
-			}
-		}
-		until := lease.Deadline
-		if strings.TrimSpace(lease.WorkerJobID) != "" {
-			triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
-		} else if until.IsZero() {
-			until = time.Now().UTC().Add(loop.Facts.capSleepDuration(ctx, lease.SessionID, MaxWaitSeconds*time.Second))
-		}
-		outcome, recErr := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
-		if outcome == recoveredWholeSetSettled {
-			continue
-		}
-		if outcome == recoveredWholeSetUnchanged && recErr != nil {
-			return recErr
-		}
-		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
-			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
-			triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
-			watchHandles:   watchHandlesFromConditions(lease.Conditions),
-			refusalHandles: loop.watchedCommands(ctx, lease.SessionID, watchHandlesFromConditions(lease.Conditions)),
-			mover:          SleepMoverHost,
-			caller:         waitCaller{tool: "wait", toolCallID: lease.ToolCallID},
-			holdKind:       SleepHoldExplicitWait,
-			trigger:        "wait_recovery",
-			leaseID:        lease.ID,
-		})
-		startConditionMonitor(ctx, loop, store, lease)
-		if outcome == recoveredWholeSetNeedsRecheck {
-			startRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers, recErr)
-		}
+	rearmErr := bootrecovery.Each(ctx, "wait", leases, func(lease awaitstore.Lease) string { return lease.ID },
+		func(ctx context.Context, lease awaitstore.Lease) error { return loop.recoverLease(ctx, store, lease) })
+	settled := errors.Join(pendingErr, watchErr, leaseErr, rearmErr)
+	if _, fault := bootrecovery.SplitItems(settled); fault != nil {
+		return settled
 	}
 	for _, lease := range pending {
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ProjectID, lease.ID, lease.Winner)
 		_ = loop.Nudges.Nudge(ctx, lease.SessionID, anchor.LoopWake, anchor.LoopWake, lease.ID, anchor.Envelope{})
 	}
-	return recoverOwedWorkerWakesForStore(ctx, loop, store)
+	return errors.Join(settled, recoverOwedWorkerWakesForStore(ctx, loop, store))
+}
+
+// recoverLease arms one wait again, or settles it when its result is already known.
+func (loop *WaitSubscriptions) recoverLease(ctx context.Context, store *awaitstore.Store, lease awaitstore.Lease) error {
+	if programID, parked := leaseProgram(lease); parked {
+		return loop.recoverParkedProgram(ctx, store, lease, programID)
+	}
+	triggers := []WaitTrigger{WaitTriggerTimer}
+	var handles []string
+	for _, condition := range lease.Conditions {
+		triggers = append(triggers, WaitTrigger(condition.Kind))
+		if condition.Kind == string(WaitTriggerProcessDone) {
+			handles = append(handles, condition.Handles...)
+		}
+	}
+	until := lease.Deadline
+	if strings.TrimSpace(lease.WorkerJobID) != "" {
+		triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
+	} else if until.IsZero() {
+		until = time.Now().UTC().Add(loop.Facts.capSleepDuration(ctx, lease.SessionID, MaxWaitSeconds*time.Second))
+	}
+	outcome, recErr := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
+	if outcome == recoveredWholeSetSettled {
+		return nil
+	}
+	if outcome == recoveredWholeSetUnchanged && recErr != nil {
+		return recErr
+	}
+	loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
+		until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
+		triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
+		watchHandles:   watchHandlesFromConditions(lease.Conditions),
+		refusalHandles: loop.watchedCommands(ctx, lease.SessionID, watchHandlesFromConditions(lease.Conditions)),
+		mover:          SleepMoverHost,
+		caller:         waitCaller{tool: "wait", toolCallID: lease.ToolCallID},
+		holdKind:       SleepHoldExplicitWait,
+		trigger:        "wait_recovery",
+		leaseID:        lease.ID,
+	})
+	startConditionMonitor(ctx, loop, store, lease)
+	if outcome == recoveredWholeSetNeedsRecheck {
+		startRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers, recErr)
+	}
+	return nil
 }
 
 func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store) error {

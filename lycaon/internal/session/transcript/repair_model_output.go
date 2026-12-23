@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,21 +16,11 @@ import (
 // RepairPendingOutputs replays only unacknowledged immutable outputs.
 // Its work is bounded by interrupted/degraded projections, not project history.
 func (m *Service) RepairPendingOutputs(ctx context.Context) error {
-	for {
-		pending, err := m.turnStore.ListPendingModelOutputProjections(ctx)
-		if err != nil {
-			return fmt.Errorf("list pending model output projections: %w", err)
-		}
-		for _, item := range pending {
-			if err := m.repairModelOutputProjection(ctx, item); err != nil {
-				return err
-			}
-		}
-		if len(pending) < 256 {
-			return nil
-		}
-	}
+	return bootrecovery.Drain(ctx, "model output", modelOutputRepairPage, m.turnStore.ListPendingModelOutputProjections,
+		func(item store.PendingModelOutputProjection) string { return item.Output.ID }, m.repairModelOutputProjection)
 }
+
+const modelOutputRepairPage = 256
 
 func (m *Service) repairModelOutputProjection(ctx context.Context, item store.PendingModelOutputProjection) error {
 	output := item.Output

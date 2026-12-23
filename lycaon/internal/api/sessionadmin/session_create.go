@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -112,7 +113,7 @@ func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	return bootrecovery.Each(ctx, "session", ids, func(id string) string { return id }, func(ctx context.Context, id string) error {
 		sess, err := s.SessionStore.Get(ctx, id)
 		if err != nil {
 			return err
@@ -124,8 +125,8 @@ func (s *Lifecycle) ResumePreparingSessions(ctx context.Context) error {
 		s.recordTaskStart(ctx, sess)
 		s.SessionView.HydrateSessionWorkspace(ctx, sess)
 		s.scheduleCreatedSession(ctx, req, sess)
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *Lifecycle) scheduleCreatedSession(ctx context.Context, req wire.CreateSessionRequest, sess *wire.Session) {

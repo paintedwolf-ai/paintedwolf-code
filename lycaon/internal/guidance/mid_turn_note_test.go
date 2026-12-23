@@ -27,7 +27,7 @@ func midTurnLedger() guidance.CloseoutEvidence {
 	})}
 }
 
-// AC-MID-06, MC-INV-07: a progress note keeps the handle of what it cited, so its
+// A progress note keeps the handle of what it cited, so its
 // evidence kind stays what the receipt proves rather than a file read.
 func TestProgressNotesKeepTheirReceiptHandle(t *testing.T) {
 	t.Parallel()
@@ -221,16 +221,16 @@ func TestAuditMidTurnNote(t *testing.T) {
 		traced      bool
 		optional    bool
 	}{
-		{name: "AC-MID-01 pre-evidence update publishes as evidence-optional", text: "I'll inspect the parser.", ev: empty, want: guidance.MidTurnPublish, contains: "inspect the parser", traced: true, optional: true},
-		{name: "AC-MID-02 pending handle is rejected even before evidence", text: "Started [task#1].", ev: empty, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
-		{name: "AC-MID-03 cited update publishes without its marker", text: "The timeout is set in [read#3:42]. Checking callers.", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Checking callers", absent: "read#3", traced: true},
-		{name: "AC-MID-04 uncited after observations withholds", text: "Still looking.", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteUngrounded.String()},
-		{name: "AC-MID-05 invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
-		{name: "AC-MID-05 uncovered range withholds", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
-		{name: "AC-MID-06 dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Dispatched the worker.", traced: true},
-		{name: "AC-MID-06 survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
-		{name: "AC-MID-06 command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
-		{name: "AC-MID-12 unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteArtifactUnknown.String()},
+		{name: "pre-evidence update publishes as evidence-optional", text: "I'll inspect the parser.", ev: empty, want: guidance.MidTurnPublish, contains: "inspect the parser", traced: true, optional: true},
+		{name: "pending handle is rejected even before evidence", text: "Started [task#1].", ev: empty, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
+		{name: "cited update publishes without its marker", text: "The timeout is set in [read#3:42]. Checking callers.", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Checking callers", absent: "read#3", traced: true},
+		{name: "uncited after observations withholds", text: "Still looking.", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteUngrounded.String()},
+		{name: "invalid citation withholds and charges", text: "See [read#99:1].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
+		{name: "uncovered range withholds", text: "See [read#3:42-99].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteHandleUnground.String(), friction: true},
+		{name: "dispatch receipt after reads, no length cap", text: "Dispatched the worker [task#1].\n\n" + long, ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "Dispatched the worker.", traced: true},
+		{name: "survey handle keeps existence semantics", text: "The package exists [list#2].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
+		{name: "command receipt", text: "Tests ran [command#4].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, traced: true},
+		{name: "unknown artifact withholds without friction", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteArtifactUnknown.String()},
 		{name: "presentable artifact publishes with its citation", text: "Screenshot [read#3:42] [artifact:" + midTurnArtifact + "].", ev: midTurnLedger(), required: true, presentable: []string{midTurnArtifact}, want: guidance.MidTurnPublish, traced: true},
 		{name: "artifact alone does not satisfy a citation requirement", text: "[artifact:" + midTurnArtifact + "]", ev: midTurnLedger(), required: true, presentable: []string{midTurnArtifact}, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteUngrounded.String()},
 		{name: "artifact alone publishes before evidence", text: "[artifact:" + midTurnArtifact + "]", ev: empty, presentable: []string{midTurnArtifact}, want: guidance.MidTurnPublish, traced: true, optional: true},
@@ -247,7 +247,7 @@ func TestAuditMidTurnNote(t *testing.T) {
 		{name: "an unregistered kind is prose, not an invalid citation", text: "Linked to [pr#123] [read#3:42].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "[pr#123]", traced: true},
 		{name: "an unregistered kind alone is uncited, not invalid", text: "Linked to [pr#123].", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteUngrounded.String()},
 		{name: "prose brackets are not attempts", text: "Use [and/or] as needed [read#3:42].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "[and/or]", traced: true},
-		{name: "AC-MID-12 unobserved image withholds without friction", text: "Screenshot [read#3:42] ![shot](https://placeholder.example/1.png).", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteImageUnobserved.String()},
+		{name: "unobserved image withholds without friction", text: "Screenshot [read#3:42] ![shot](https://placeholder.example/1.png).", ev: midTurnLedger(), required: true, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteImageUnobserved.String()},
 		{name: "unobserved image withholds before evidence too", text: "Plan ![shot](https://placeholder.example/1.png).", ev: empty, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteImageUnobserved.String()},
 		{name: "literal image example stays allowed", text: "Syntax is `![shot](https://placeholder.example/1.png)` [read#3:42].", ev: midTurnLedger(), required: true, want: guidance.MidTurnPublish, contains: "![shot]", traced: true},
 		{name: "bare retired tool JSON is not an update", text: `{"name":"surface_note","arguments":{"summary":"Done."}}`, ev: empty, want: guidance.MidTurnWithhold, code: policycode.MidTurnNoteInvalidSyntax.String()},

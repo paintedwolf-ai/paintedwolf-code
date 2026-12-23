@@ -27,24 +27,24 @@ func TestWaitVisibilityDerivesDebtFromDurableRows(t *testing.T) {
 		tool      string
 		blocked   bool
 	}{
-		{name: "AC-MID-04 unpublished text is owed", history: []api.Message{carrier("Status")}, publishes: true, tool: "wait", blocked: true},
+		{name: "unpublished text is owed", history: []api.Message{carrier("Status")}, publishes: true, tool: "wait", blocked: true},
 		{name: "sibling tool result keeps the debt", history: []api.Message{carrier("Status"), {Role: api.MessageRoleTool, Content: "ok"}}, publishes: true, tool: "wait", blocked: true},
-		{name: "AC-MID-13 silent step owes nothing", history: []api.Message{carrier(" \n")}, publishes: true, tool: "wait"},
-		{name: "AC-MID-13 parroted header owes nothing", history: []api.Message{carrier("⟦D:model:internal_step_note⟧\n⟦D⟧")}, publishes: true, tool: "wait"},
+		{name: "silent step owes nothing", history: []api.Message{carrier(" \n")}, publishes: true, tool: "wait"},
+		{name: "parroted header owes nothing", history: []api.Message{carrier("⟦D:model:internal_step_note⟧\n⟦D⟧")}, publishes: true, tool: "wait"},
 		{name: "citation-only step says nothing", history: []api.Message{carrier("[read#3]")}, publishes: true, tool: "wait"},
-		{name: "AC-MID-08 current note settles the wait", history: []api.Message{carrier("Status"), note}, publishes: true, tool: "wait"},
+		{name: "current note settles the wait", history: []api.Message{carrier("Status"), note}, publishes: true, tool: "wait"},
 		{name: "a later note settles earlier deductions", history: []api.Message{carrier("One"), carrier("Two"), note}, publishes: true, tool: "wait"},
-		{name: "AC-MID-07 empty text does not clear old debt", history: []api.Message{carrier("Status"), carrier("")}, publishes: true, tool: "wait", blocked: true},
+		{name: "empty text does not clear old debt", history: []api.Message{carrier("Status"), carrier("")}, publishes: true, tool: "wait", blocked: true},
 		{name: "text after the latest note is owed", history: []api.Message{note, carrier("Status")}, publishes: true, tool: "wait", blocked: true},
 		{name: "a new intent starts clean", history: []api.Message{carrier("Status"), user}, publishes: true, tool: "wait"},
 		{name: "a retracted attempt is not speech", history: []api.Message{retracted}, publishes: true, tool: "wait"},
 		{name: "a tool-free reply is not a carrier", history: []api.Message{finalReply}, publishes: true, tool: "wait"},
-		{name: "AC-MID-19 private surface owes nothing", history: []api.Message{carrier("Status")}, tool: "wait"},
-		{name: "AC-MID-14 worker owes nothing", history: []api.Message{carrier("Status")}, publishes: true, worker: true, tool: "wait"},
+		{name: "private surface owes nothing", history: []api.Message{carrier("Status")}, tool: "wait"},
+		{name: "worker owes nothing", history: []api.Message{carrier("Status")}, publishes: true, worker: true, tool: "wait"},
 		{name: "ordinary call is not checked", history: []api.Message{carrier("Status")}, publishes: true, tool: "read"},
 		{name: "no history", publishes: true, tool: "wait"},
-		{name: "AC-MID-09 exhausted repair stops refusing", history: []api.Message{carrier("Status"), refused}, publishes: true, tool: "wait"},
-		{name: "AC-MID-09 new text does not restart repair", history: []api.Message{carrier("Status"), refused, carrier("Changed")}, publishes: true, tool: "wait"},
+		{name: "exhausted repair stops refusing", history: []api.Message{carrier("Status"), refused}, publishes: true, tool: "wait"},
+		{name: "new text does not restart repair", history: []api.Message{carrier("Status"), refused, carrier("Changed")}, publishes: true, tool: "wait"},
 		{name: "an unrelated refusal spends nothing", history: []api.Message{carrier("Status"), otherRefusal, otherRefusal}, publishes: true, tool: "wait", blocked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

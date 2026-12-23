@@ -37,5 +37,5 @@ findings:
 
 When proposing an ignore entry:
 1. Confirm the finding is deliberate test material or verified false positive from scanner evidence.
-{% if profile_has_write_tools %}2. Edit `.paintedwolf/ignores.yaml` with native write or edit tools.
+{% if profile_has_write_tools %}2. Edit `.paintedwolf/ignores.yaml`.
 3. The host routes the edit through agent-policy review (`GateAgentPolicyChange`), presenting the exact diff to the user for approval.{% else %}2. Report the proposed `.paintedwolf/ignores.yaml` entry (`id`, `path`, `kind`, `reason`) for a write-capable surface to apply under agent-policy review.{% endif %}

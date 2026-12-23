@@ -61,7 +61,7 @@ func TestDraftCoordinatesAreChecked(t *testing.T) {
 		want         guidance.CitationOutcome
 		handle       string
 	}{
-		{"AC-AST-01 single line past the read", "[a.go:999]", reads, guidance.CitationUnverifiable, "read#1"},
+		{"single line past the read", "[a.go:999]", reads, guidance.CitationUnverifiable, "read#1"},
 		{"explicit handle past the read", "[read#1:999]", reads, guidance.CitationUnverifiable, "read#1"},
 		{"handle and path past the read", "[read#1 a.go:999]", reads, guidance.CitationUnverifiable, "read#1"},
 		{"one-line range past the read", "[a.go:99-99]", reads, guidance.CitationUnverifiable, "read#1"},
@@ -69,18 +69,18 @@ func TestDraftCoordinatesAreChecked(t *testing.T) {
 		{"workspace link past the read", "[x](a.go#L999)", reads, guidance.CitationUnverifiable, "read#1"},
 		{"line inside the read", "[a.go:10]", reads, guidance.CitationGrounded, "read#1"},
 		{"one-line range inside the read", "[a.go:4-4]", reads, guidance.CitationGrounded, "read#1"},
-		{"AC-AST-13 survey range", "[pkg/doc.go:1-50]", survey, guidance.CitationUnverifiable, "list#1"},
+		{"survey range", "[pkg/doc.go:1-50]", survey, guidance.CitationUnverifiable, "list#1"},
 		{"survey line", "[pkg/doc.go:7]", survey, guidance.CitationUnverifiable, "list#1"},
 		{"survey handle range", "[list#1:1-50]", survey, guidance.CitationUnverifiable, "list#1"},
 		{"survey bare", "[pkg/doc.go]", survey, guidance.CitationSurvey, ""},
-		{"AC-AST-01 survey cannot exempt a range", "[a.go:3-40]", both, guidance.CitationUnverifiable, "list#1"},
+		{"survey cannot exempt a range", "[a.go:3-40]", both, guidance.CitationUnverifiable, "list#1"},
 		{"survey and read bare binds content", "[a.go]", both, guidance.CitationGrounded, "read#1"},
 		{"survey and read line binds content", "[a.go:3]", both, guidance.CitationGrounded, "read#1"},
-		{"AC-AST-13 gate line", "[g/h.go:3]", gate, guidance.CitationUnverifiable, "verify#1"},
+		{"gate line", "[g/h.go:3]", gate, guidance.CitationUnverifiable, "verify#1"},
 		{"gate excerpt", `[g/h.go:3 "some meaningful excerpt"]`, gate, guidance.CitationUnverifiable, "verify#1"},
 		{"gate handle line", "[verify#1:3]", gate, guidance.CitationUnverifiable, "verify#1"},
 		{"gate bare handle", "[verify#1]", gate, guidance.CitationGrounded, "verify#1"},
-		{"AC-AST-11 zero match line", "[grep#1:3]", zero, guidance.CitationUnverifiable, "grep#1"},
+		{"zero match line", "[grep#1:3]", zero, guidance.CitationUnverifiable, "grep#1"},
 		{"zero match path line", "[a.go:3]", zero, guidance.CitationUnverifiable, "grep#1"},
 		{"zero match bare", "[grep#1]", zero, guidance.CitationGrounded, "grep#1"},
 		{"zero match bare path", "[a.go]", zero, guidance.CitationGrounded, "grep#1"},
@@ -112,7 +112,7 @@ func TestLineNearIntegerLimitTerminates(t *testing.T) {
 	guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, "implement_synthesis", report, guidance.CloseoutEvidence{Ledger: ev})
 }
 
-// AC-AST-03: a leg may be named like a directive.
+// A leg may be named like a directive.
 func TestDraftReservedNamespaces(t *testing.T) {
 	t.Parallel()
 	ev := evidence.NamespaceLedger(ledgerOf(readMessages("a.go", lineTexts(1, 9))), "verify")

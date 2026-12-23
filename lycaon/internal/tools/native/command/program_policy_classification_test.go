@@ -208,7 +208,7 @@ func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
 		testutil.FailErr(t, "run read-only control", err)
 		var denied command.ProgramOutcome
 		testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
-		if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "PYTHON_TOOL_REQUIRED" {
+		if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") {
 			t.Fatalf("read-only external execution: %s", out)
 		}
 		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }

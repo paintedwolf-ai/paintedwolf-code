@@ -167,7 +167,7 @@ Every tool except the worker tools declares a label in `tool-presentation.yaml`.
 
 ### Safe-command envelope
 
-Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it, and `forbidden-calls/envelope-only-tools-use-safecmd` enforces that. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
+Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it. `forbidden-calls/native-programs-take-their-bounds-from-the-host` holds the native programs to it: a package that declares its `Owners`, or that uses `safecmd`, never opens paths or builds confinement on its own. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
 
 - Choose `projectpaths.ResolveRead`, `ResolveWrite` or `ResolveGitStage` by the effect on the source. Mutations go through the write door after review; never hold a destination lock while awaiting a person.
 - Caps are shipping constants. Change one as a deliberate product decision, never to make a call fit.

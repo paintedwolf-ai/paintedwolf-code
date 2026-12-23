@@ -136,7 +136,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"lane_s_sync_tools":                  {Name: "lane_s_sync_tools", Type: "[]string", States: "Offered tools that synchronize on the serial lane."},
 	"more_tools_loadable":                {Name: "more_tools_loadable", Type: "bool", States: "Deferred tools remain loadable via request_tools on this turn."},
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
-	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
+	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Largest file in MiB that a whole-file write accepts."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
 	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},

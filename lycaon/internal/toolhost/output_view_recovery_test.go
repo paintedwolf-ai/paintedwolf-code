@@ -16,15 +16,18 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -50,7 +53,7 @@ func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, s
 	return f.err
 }
 
-func publishA6TestView(t *testing.T, f *programtest.Fixture, dataDir, occurrenceKey, payload string) (outputviews.View, string) {
+func publishRecoveryTestView(t *testing.T, f *programtest.Fixture, dataDir, occurrenceKey, payload string) (outputviews.View, string) {
 	t.Helper()
 	return publishTestView(t, f, outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes), dataDir, occurrenceKey, payload)
 }
@@ -91,7 +94,7 @@ func pythonViewPath(t *testing.T, view outputviews.View) string {
 	return path.String()
 }
 
-func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
+func TestUnavailableOutputFolderIsRefusedToPythonWithItsReason(t *testing.T) {
 	workspace := t.TempDir()
 	outputDir := t.TempDir()
 	stale := filepath.Join(outputDir, "results", "stale-1", "body.txt")
@@ -110,21 +113,26 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline"), calls: &calls},
 		},
 	}
-	pyReq, layout, _ := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
-	if layout.SessionOutputDir != "" {
-		t.Fatal("expected no output folder on EnsureSessionViews failure")
+	pyReq, layout, ruleRejection := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+	if layout.SessionOutputDir == "" {
+		t.Fatal("the unavailable output folder left the guest's view without a word")
 	}
 	if calls != 1 {
 		t.Fatalf("expected EnsureSessionViews called exactly once, got %d", calls)
 	}
-	for _, root := range pyReq.Roots {
-		if root.ID == projectroot.VirtualOutputLabel {
-			t.Fatalf("expected @output root to be withheld on EnsureSessionViews failure, got %+v", pyReq.Roots)
-		}
+	decision := pyReq.Policy(t.Context(), pythonruntime.ReachedOperation{
+		Family: pythonruntime.EffectFilesystemRead,
+		Target: pythonruntime.CanonicalTarget{RootID: projectroot.VirtualOutputLabel, RelPath: "results/stale-1/body.txt"},
+	})
+	reject := ruleRejection.get()
+	if decision.Kind != pythonruntime.DecisionStop || reject == nil || reject.Code != policycode.SessionOutputUnavailable {
+		t.Fatalf("read of the unavailable output folder = %+v, rejection %+v", decision, reject)
 	}
-	folderEnv := layout.FolderEnv()
-	if _, exposed := folderEnv[projectroot.VirtualOutputLabel]; exposed {
-		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", folderEnv)
+	if workspaceRead := pyReq.Policy(t.Context(), pythonruntime.ReachedOperation{
+		Family: pythonruntime.EffectFilesystemRead,
+		Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "primary", RelPath: "ok.txt"},
+	}); workspaceRead.Kind != pythonruntime.DecisionAllow {
+		t.Fatalf("workspace read = %+v", workspaceRead)
 	}
 	foundWorkspace := false
 	for _, root := range pyReq.Roots {
@@ -137,16 +145,16 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 	}
 }
 
-// TestOutputViewsA6ActualInstalledReaderAfterRestart runs independently of
+// TestOutputViewsActualInstalledReaderAfterRestart runs independently of
 // Portable Python so installed-reader verification is never gated on a guest image.
 // It dispatches an actual admitted external reader (`external -- /bin/cat`)
 // through production command dispatch after tamper/deletion and restart, and
 // verifies truthful failure when repair is unavailable.
-func TestOutputViewsA6ActualInstalledReaderAfterRestart(t *testing.T) {
+func TestOutputViewsActualInstalledReaderAfterRestart(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	dataDir := t.TempDir()
-	payload := "{\n  \"status\": \"recovered-installed-a6\",\n  \"count\": 7\n}\n"
-	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-installed-1", payload)
+	payload := "{\n  \"status\": \"recovered-installed\",\n  \"count\": 7\n}\n"
+	view, derivedAbs := publishRecoveryTestView(t, f, dataDir, "recovery-installed-1", payload)
 
 	// 1. Same-length tamper on derived view, restart manager, dispatch an actual
 	// admitted external reader (`external -- /bin/cat "$output/..."`).
@@ -192,10 +200,10 @@ func TestOutputViewsA6ActualInstalledReaderAfterRestart(t *testing.T) {
 	}
 }
 
-// TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart verifies actual
+// TestOutputViewsActualPythonGuestBothCallersAfterRestart verifies actual
 // Portable Python guest recovery through BOTH direct `python` and embedded
 // `command` (`pytest`), plus fail-closed @output withholding on repair failure.
-func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
+func TestOutputViewsActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 	image, imgErr := portablepython.DiscoverImageDir()
 	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
 		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
@@ -208,8 +216,8 @@ func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()
-	payload := "{\n  \"status\": \"recovered-python-a6\",\n  \"count\": 42\n}\n"
-	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-python-1", payload)
+	payload := "{\n  \"status\": \"recovered-python\",\n  \"count\": 42\n}\n"
+	view, derivedAbs := publishRecoveryTestView(t, f, dataDir, "recovery-python-1", payload)
 
 	runner := &portablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}}
@@ -227,8 +235,8 @@ func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 	testutil.FailErr(t, "run direct Portable Python guest on repaired view", err)
 	var pyOut portablepython.ToolResponse
 	testutil.FailErr(t, "decode direct Python guest result", json.Unmarshal([]byte(rawPy), &pyOut))
-	if strings.TrimSpace(pyOut.Stdout) != "recovered-python-a6 42" {
-		t.Fatalf("direct python guest stdout=%q stderr=%q want %q", pyOut.Stdout, pyOut.Stderr, "recovered-python-a6 42")
+	if strings.TrimSpace(pyOut.Stdout) != "recovered-python 42" {
+		t.Fatalf("direct python guest stdout=%q stderr=%q want %q", pyOut.Stdout, pyOut.Stderr, "recovered-python 42")
 	}
 
 	// 2. Embedded Python via `command` (`pytest`) after tampering derived view and restarting manager.
@@ -240,14 +248,14 @@ def test_read_repaired_output_view():
     open("pytest_executed.flag", "w").write("ran")
     path = ` + pythonViewPath(t, view) + `
     data = json.load(open(path))
-    assert data["status"] == "recovered-python-a6"
+    assert data["status"] == "recovered-python"
     assert data["count"] == 42
 `
-	testutil.FailErr(t, "seed pytest output view probe", os.WriteFile(filepath.Join(f.Dir, "test_output_view_a6.py"), []byte(probe), 0o600))
+	testutil.FailErr(t, "seed pytest output view probe", os.WriteFile(filepath.Join(f.Dir, "test_output_view.py"), []byte(probe), 0o600))
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	}
-	rawCmdPy, err := f.Call(t, t.Context(), `output="$output" pytest -s -q test_output_view_a6.py`)
+	rawCmdPy, err := f.Call(t, t.Context(), `output="$output" pytest -s -q test_output_view.py`)
 	testutil.FailErr(t, "run embedded Python (pytest) via command", err)
 	outCmdPy := decodeProgramOutcome(t, rawCmdPy)
 	if outCmdPy.Status != 0 || !strings.Contains(outCmdPy.Stdout, "1 passed") {
@@ -259,43 +267,36 @@ def test_read_repaired_output_view():
 	}
 	testutil.FailErr(t, "remove sentinel before refusal check", os.Remove(sentinelPath))
 
-	// 3. When EnsureSessionViews fails, actual Portable Python guest (both direct
-	// and embedded command/pytest with pre-populated output env) cannot see
-	// stale/unverified output (neither env nor the output mount)
-	// while unaffected workspace file reads still succeed, and EnsureSessionViews
-	// is invoked exactly once per launch.
+	// When the output folder cannot be brought up to date, a guest that does not
+	// touch it runs, and one that does stops with the reason.
 	testutil.FailErr(t, "write workspace file", os.WriteFile(filepath.Join(f.Dir, "ok.txt"), []byte("workspace-ok"), 0o600))
 	injectedErr := errors.New("python-output-repair-failure")
 	directCalls := 0
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: injectedErr, calls: &directCalls}
 	}
-	pyFailCheck := `import os
-print("has_output=" + str("output" in os.environ))
-print("mount_exists=" + str(os.path.exists(` + hostsyntax.PythonString(f.OutputDir).String() + `)))
-print("file_exists=" + str(os.path.exists(` + hostsyntax.PythonString(filepath.Join(f.OutputDir, view.RelPath)).String() + `)))
-print("ws=" + open("ok.txt").read().strip())`
-	rawPyFail, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyFailCheck}, runner.Run)
-	testutil.FailErr(t, "run direct Portable Python guest with withheld @output", err)
-	var pyFailOut portablepython.ToolResponse
-	testutil.FailErr(t, "decode direct Python fail-closed result", json.Unmarshal([]byte(rawPyFail), &pyFailOut))
-	if !strings.Contains(pyFailOut.Stdout, "has_output=False") ||
-		!strings.Contains(pyFailOut.Stdout, "mount_exists=False") ||
-		!strings.Contains(pyFailOut.Stdout, "file_exists=False") ||
-		!strings.Contains(pyFailOut.Stdout, "ws=workspace-ok") {
-		t.Fatalf("expected withheld @output mount/env and preserved workspace read, got stdout=%q stderr=%q", pyFailOut.Stdout, pyFailOut.Stderr)
+	rawWorkspace, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": `print(open("ok.txt").read())`}, runner.Run)
+	testutil.FailErr(t, "run a guest that leaves the output folder alone", err)
+	var workspaceOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode workspace guest result", json.Unmarshal([]byte(rawWorkspace), &workspaceOut))
+	if strings.TrimSpace(workspaceOut.Stdout) != "workspace-ok" {
+		t.Fatalf("workspace guest stdout=%q stderr=%q", workspaceOut.Stdout, workspaceOut.Stderr)
 	}
-	if directCalls != 1 {
-		t.Fatalf("direct Python invoked EnsureSessionViews %d times, want 1", directCalls)
+	_, err = f.Invoke(t, t.Context(), "python", map[string]any{"code": `print(open(` + pythonViewPath(t, view) + `).read())`}, runner.Run)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionOutputUnavailable {
+		t.Fatalf("guest read of the unavailable output folder = %v, want %s", err, policycode.SessionOutputUnavailable)
+	}
+	if directCalls != 2 {
+		t.Fatalf("two Python calls invoked EnsureSessionViews %d times, want 2", directCalls)
 	}
 
 	// Command entry fails closed with the exact injected repair error on the
-	// SAME valid probe (`test_output_view_a6.py`), and the guest never executes.
+	// SAME valid probe (`test_output_view.py`), and the guest never executes.
 	embeddedCalls := 0
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: injectedErr, calls: &embeddedCalls}
 	}
-	if _, err := f.Call(t, t.Context(), "output="+hostsyntax.ShellWord(f.OutputDir).String()+" pytest -s -q test_output_view_a6.py"); !errors.Is(err, injectedErr) {
+	if _, err := f.Call(t, t.Context(), "output="+hostsyntax.ShellWord(f.OutputDir).String()+" pytest -s -q test_output_view.py"); !errors.Is(err, injectedErr) {
 		t.Fatalf("command pre-launch EnsureSessionViews failure = %v, want %v", err, injectedErr)
 	}
 	if embeddedCalls != 1 {
@@ -304,10 +305,7 @@ print("ws=" + open("ok.txt").read().strip())`
 	if _, err := os.Stat(sentinelPath); !os.IsNotExist(err) {
 		t.Fatalf("guest executed despite EnsureSessionViews refusal (sentinel stat err=%v)", err)
 	}
-	// Direct runner.ExecuteCommand with pre-populated env["output"] withholds the
-	// @output mount itself (verified by guest path probe) and strips output from
-	// env while preserving other env vars and unaffected workspace reads,
-	// invoking EnsureSessionViews exactly once.
+	// A guest that the command executor starts gets the same refusal.
 	directEmbedCalls := 0
 	embedTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "fixture"},
@@ -324,23 +322,13 @@ print("ws=" + open("ok.txt").read().strip())`
 	embedResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
 		ToolCtx: embedTC,
 		Mode:    "code",
-		Code: `import os
-print("has_output=" + str("output" in os.environ))
-print("mount_exists=" + str(os.path.exists(` + hostsyntax.PythonString(f.OutputDir).String() + `)))
-print("file_exists=" + str(os.path.exists(` + hostsyntax.PythonString(filepath.Join(f.OutputDir, view.RelPath)).String() + `)))
-print("keep=" + os.environ.get("KEEP", ""))
-print("ws=" + open("ok.txt").read().strip())`,
-		CWD:    "",
-		Env:    map[string]string{"output": f.OutputDir, "KEEP": "yes"},
-		RootID: "r1",
+		Code:    `print(open(` + pythonViewPath(t, view) + `).read())`,
+		Env:     map[string]string{"output": f.OutputDir},
+		RootID:  "r1",
 	})
-	testutil.FailErr(t, "run direct ExecuteCommand with pre-populated output env", err)
-	if !strings.Contains(embedResp.Stdout, "has_output=False") ||
-		!strings.Contains(embedResp.Stdout, "mount_exists=False") ||
-		!strings.Contains(embedResp.Stdout, "file_exists=False") ||
-		!strings.Contains(embedResp.Stdout, "keep=yes") ||
-		!strings.Contains(embedResp.Stdout, "ws=workspace-ok") {
-		t.Fatalf("ExecuteCommand leaked @output mount/env or broke workspace read: stdout=%q stderr=%q", embedResp.Stdout, embedResp.Stderr)
+	testutil.FailErr(t, "run ExecuteCommand on the unavailable output folder", err)
+	if embedResp.StopReject == nil || embedResp.StopReject.Code != policycode.SessionOutputUnavailable || strings.Contains(embedResp.Stdout, "recovered") {
+		t.Fatalf("ExecuteCommand on the unavailable output folder: stop=%+v stdout=%q", embedResp.StopReject, embedResp.Stdout)
 	}
 	if directEmbedCalls != 1 {
 		t.Fatalf("ExecuteCommand invoked EnsureSessionViews %d times, want 1", directEmbedCalls)
@@ -405,11 +393,11 @@ func TestCommandOutputFilesHoldWhatWasPrinted(t *testing.T) {
 	}
 }
 
-// TestOutputViewsA6SameSessionOutputAuthorityRemoval verifies that revoking
+// TestOutputViewsSameSessionOutputAuthorityRemoval verifies that revoking
 // output authority on the same session blocks native reads and withholds the
 // Portable Python @output mount/env (both direct and embedded) while keeping
 // the backing blob, derived file, and @scratch intact and usable.
-func TestOutputViewsA6SameSessionOutputAuthorityRemoval(t *testing.T) {
+func TestOutputViewsSameSessionOutputAuthorityRemoval(t *testing.T) {
 	image, imgErr := portablepython.DiscoverImageDir()
 	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
 		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
@@ -422,8 +410,8 @@ func TestOutputViewsA6SameSessionOutputAuthorityRemoval(t *testing.T) {
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()
-	payload := "{\n  \"status\": \"authority-check-a6\",\n  \"count\": 9\n}\n"
-	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-auth-1", payload)
+	payload := "{\n  \"status\": \"authority-check\",\n  \"count\": 9\n}\n"
+	view, derivedAbs := publishRecoveryTestView(t, f, dataDir, "recovery-auth-1", payload)
 	testutil.FailErr(t, "seed scratch note", os.WriteFile(filepath.Join(f.ScratchDir, "note.txt"), []byte("scratch-intact"), 0o600))
 
 	runner := &portablePythonRunner{boundary: f.Boundary}
@@ -467,7 +455,7 @@ print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().
 	testutil.FailErr(t, "direct Python with output authority", err)
 	var directOK portablepython.ToolResponse
 	testutil.FailErr(t, "decode direct Python ok", json.Unmarshal([]byte(rawDirectOK), &directOK))
-	if !strings.Contains(directOK.Stdout, "out=authority-check-a6") || !strings.Contains(directOK.Stdout, "scratch=scratch-intact") {
+	if !strings.Contains(directOK.Stdout, "out=authority-check") || !strings.Contains(directOK.Stdout, "scratch=scratch-intact") {
 		t.Fatalf("direct Python Phase 1 stdout=%q stderr=%q", directOK.Stdout, directOK.Stderr)
 	}
 

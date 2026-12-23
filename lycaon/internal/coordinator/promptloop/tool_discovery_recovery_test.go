@@ -296,9 +296,6 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		if _, ok := toolcontract.Retired(name); !ok {
 			t.Fatalf("%s from agent-public-retirements.json missing from compiled toolcontract.Retired", name)
 		}
-		if toolcontract.CommandFormTool(name) {
-			t.Fatalf("%s must not remain a live command-form tool", name)
-		}
 		if name == "summarize" || name == "survey_repo" {
 			if _, ok := toolcontract.RetiredCommandForms(name); ok {
 				t.Fatalf("%s must not remain in live native program dispositions", name)

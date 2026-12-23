@@ -24,12 +24,12 @@ func TestDraftRangeValidation(t *testing.T) {
 		wantLine int
 		wantEnd  int
 	}{
-		{"AC-AST-01 unsupported range", "[read#1:42-58]", contiguous, guidance.CitationUnverifiable, 42, 58},
-		{"AC-AST-01 unsupported path range", "[a.go:42-58]", contiguous, guidance.CitationUnverifiable, 42, 58},
+		{"unsupported range", "[read#1:42-58]", contiguous, guidance.CitationUnverifiable, 42, 58},
+		{"unsupported path range", "[a.go:42-58]", contiguous, guidance.CitationUnverifiable, 42, 58},
 		{"covered handle range", "[read#1:42-45]", contiguous, guidance.CitationGrounded, 42, 45},
 		{"covered path range", "[a.go:43-44]", contiguous, guidance.CitationGrounded, 43, 44},
 		{"range starts before observation", "[read#1:41-45]", contiguous, guidance.CitationUnverifiable, 41, 45},
-		{"AC-AST-02 range across a gap", "[read#1:11-21]", gapped, guidance.CitationUnverifiable, 11, 21},
+		{"range across a gap", "[read#1:11-21]", gapped, guidance.CitationUnverifiable, 11, 21},
 		{"both endpoints observed but gap", "[a.go:12-20]", gapped, guidance.CitationUnverifiable, 12, 20},
 		{"one interval of several", "[read#1:20-22]", gapped, guidance.CitationGrounded, 20, 22},
 		{"abutting intervals cover", "[read#1:11-14]", abutting, guidance.CitationGrounded, 11, 14},
@@ -58,7 +58,7 @@ func TestDraftRangeValidation(t *testing.T) {
 	}
 }
 
-// AC-AST-13: an excerpt shifts both ends and the whole range is checked again.
+// An excerpt shifts both ends and the whole range is checked again.
 func TestDraftRangeExcerptAnchoring(t *testing.T) {
 	t.Parallel()
 	long := ledgerOf(readMessages("a.go", lineTexts(40, 80)))

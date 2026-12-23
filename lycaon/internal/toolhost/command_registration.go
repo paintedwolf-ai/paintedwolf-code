@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -489,9 +490,9 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	preparePythonOutputDir(ctx, &tc)
+	outputReject := preparePythonOutputDir(ctx, tc)
 	layout := projectpaths.BuildPythonLayout(tc, readOnly)
-	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout, outputReject)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
@@ -512,7 +513,7 @@ func buildPortablePythonRequest(
 		InitiatingTool:     initiatingTool,
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
-		Policy:             buildPythonSessionPolicy(tc, initiatingTool, readOnly, unresolvedProfile, ruleRejection),
+		Policy:             buildPythonSessionPolicy(tc, initiatingTool, readOnly, unresolvedProfile, outputReject, ruleRejection),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		TempLayout: portablepython.TempLayoutConfig{
@@ -525,22 +526,25 @@ func buildPortablePythonRequest(
 	}, layout, ruleRejection
 }
 
-func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) {
-	if tc == nil || strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return
+// preparePythonOutputDir brings the session's output files up to date. When it
+// cannot, the folder stays in the guest's view and every access to it is
+// refused with the returned reason, as other tools refuse it.
+func preparePythonOutputDir(ctx context.Context, tc tools.ToolContext) *toolrejection.ToolReject {
+	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" || tc.Host.SessionOutputViews == nil {
+		return nil
 	}
-	if tc.Host.SessionOutputViews == nil {
-		return
+	err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir)
+	if err == nil {
+		return nil
 	}
-	if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
-		// Withhold the @output mount and its environment binding when view
-		// verification/repair fails so the Python guest cannot consume
-		// unverified or stale files, while preserving unaffected workspace reads.
-		tc.Host.SessionOutputDir = ""
+	slog.WarnContext(ctx, "session output is unavailable to Python", "session_id", tc.Identity.SessionID, "error", err)
+	return &toolrejection.ToolReject{
+		Code: policycode.SessionOutputUnavailable,
+		Data: map[string]any{"path": "$" + projectroot.VirtualOutputLabel},
 	}
 }
 
-func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readOnly, unresolvedProfile bool, ruleReject *pythonRuleRejection) pythonadmission.PolicyEvaluator {
+func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readOnly, unresolvedProfile bool, outputReject *toolrejection.ToolReject, ruleReject *pythonRuleRejection) pythonadmission.PolicyEvaluator {
 	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
 		case pythonruntime.EffectPreviewListener:
@@ -564,6 +568,14 @@ func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readO
 			}
 
 		case pythonruntime.EffectFilesystemMetadata, pythonruntime.EffectFilesystemRead, pythonruntime.EffectFilesystemWrite:
+			if outputReject != nil && op.Target.RootID == projectroot.VirtualOutputLabel {
+				ruleReject.record(outputReject)
+				return pythonadmission.PolicyDecision{
+					Kind:      pythonruntime.DecisionStop,
+					Condition: pythonadmission.ConditionEffectDenied,
+					Reason:    tools.ErrSessionOutputUnavailable.Error(),
+				}
+			}
 			if unresolvedProfile && op.Target.Namespace == pythonruntime.NamespaceWorkspace {
 				return pythonadmission.PolicyDecision{
 					Kind:      pythonruntime.DecisionStop,

@@ -226,6 +226,10 @@ func (b *serveBuilder) reportRecovery(report bootrecovery.Report, err error) err
 		log = slog.Default()
 	}
 	for _, outcome := range report.Outcomes {
+		for _, item := range outcome.Unsettled {
+			log.Error("startup recovery left an item unsettled", "entry", outcome.Name,
+				"item_kind", item.Kind, "item", item.ID, "error", item.Err)
+		}
 		if !outcome.Degraded() && !outcome.Skipped() {
 			log.Debug("startup recovery settled", "entry", outcome.Name, "kind", string(outcome.Kind),
 				"phase", string(outcome.Phase), "duration", outcome.Duration)

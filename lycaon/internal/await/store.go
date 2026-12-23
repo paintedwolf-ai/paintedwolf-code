@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -408,17 +409,17 @@ func scanLease(row leaseRow) (Lease, error) {
 	if err := row.Scan(&lease.ID, &lease.SessionID, &lease.RootSessionID, &lease.ProjectID, &lease.ProjectDir,
 		&lease.ToolCallID, &lease.WorkerJobID, &lease.ProfileID, &lease.Status, &deadline, &lease.UntilComplete,
 		&conditions, &loopbackPorts, &lease.Reason); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	var err error
 	if lease.Deadline, err = parseWaitDeadline(deadline); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	if err := json.Unmarshal([]byte(conditions), &lease.Conditions); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	if err := json.Unmarshal([]byte(loopbackPorts), &lease.LoopbackPorts); err != nil {
-		return Lease{}, err
+		return lease, err
 	}
 	return lease, nil
 }
@@ -433,14 +434,16 @@ func (s *Store) Active(ctx context.Context) ([]Lease, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	var out []Lease
+	unreadable := bootrecovery.Items{Kind: "wait"}
 	for rows.Next() {
 		lease, err := scanLease(rows)
 		if err != nil {
-			return nil, err
+			unreadable.Fail(lease.ID, err)
+			continue
 		}
 		out = append(out, lease)
 	}
-	return out, rows.Err()
+	return out, errors.Join(unreadable.Err(), rows.Err())
 }
 
 func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, error) {
@@ -509,6 +512,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	var out []Lease
+	unreadable := bootrecovery.Items{Kind: "wait"}
 	for rows.Next() {
 		var lease Lease
 		var winner string
@@ -516,11 +520,12 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(winner), &lease.Winner); err != nil {
-			return nil, err
+			unreadable.Fail(lease.ID, err)
+			continue
 		}
 		out = append(out, lease)
 	}
-	return out, rows.Err()
+	return out, errors.Join(unreadable.Err(), rows.Err())
 }
 
 // MarkResumeDelivered records durable host receipt admission.

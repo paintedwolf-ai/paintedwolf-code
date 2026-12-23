@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -139,14 +140,20 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 	drainSessions := make([]string, 0, len(ids))
 	seen := make(map[string]struct{}, len(ids))
 	retentionsBySession := make(map[string][]promptAttachmentRetentionSet)
+	recovery := bootrecovery.Items{Kind: "prompt"}
+	unready := make(map[string]struct{})
 	for _, id := range ids {
 		row, getErr := s.Sessions.Submissions.GetPromptSubmission(ctx, id)
 		if getErr != nil {
-			return getErr
+			recovery.Fail(id, getErr)
+			continue
 		}
 		retentions, retentionErr := s.Attachments.capturePromptAttachmentRetentions(ctx, id)
 		if retentionErr != nil {
-			return retentionErr
+			recovery.Fail(id, retentionErr)
+			// Draining would run this prompt without its attachments settled.
+			unready[row.SessionID] = struct{}{}
+			continue
 		}
 		retentionsBySession[row.SessionID] = append(retentionsBySession[row.SessionID], retentions)
 		if _, ok := seen[row.SessionID]; !ok {
@@ -155,6 +162,9 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 		}
 	}
 	for _, sessionID := range drainSessions {
+		if _, held := unready[sessionID]; held {
+			continue
+		}
 		retentionSets := retentionsBySession[sessionID]
 		s.background.Go(ctx, func(drainCtx context.Context) {
 			if err := s.Sessions.Submissions.DrainPromptSubmissions(drainCtx, sessionID); err != nil {
@@ -168,5 +178,5 @@ func (s *Execution) RecoverPromptSubmissions(ctx context.Context) error {
 			}
 		})
 	}
-	return nil
+	return recovery.Err()
 }

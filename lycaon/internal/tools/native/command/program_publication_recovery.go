@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -54,19 +55,20 @@ func (r *ProgramRuntime) ForgetCommandOutputCache(sessionID string) {
 func (c *commandOutputRecovery) recoverAll(ctx context.Context, r *ProgramRuntime, outputDir func(context.Context, string) (string, error)) error {
 	const batchSize = 64
 	var after string
+	recovery := bootrecovery.Items{Kind: "command output"}
 	for {
 		keys, err := r.Provenance.ListRecoverableProgramPublications(ctx, after, batchSize)
 		if err != nil {
-			return err
+			return errors.Join(recovery.Err(), err)
 		}
 		for _, key := range keys {
-			if err := c.recoverOne(ctx, r, key, outputDir); err != nil {
-				slog.WarnContext(ctx, "command output publication remains pending", "program_id", key.ProgramID, "error", err)
+			if err := recovery.Settle(ctx, key.ProgramID, func(ctx context.Context) error { return c.recoverOne(ctx, r, key, outputDir) }); err != nil {
+				return errors.Join(recovery.Err(), err)
 			}
 			after = key.ProgramID
 		}
 		if len(keys) < batchSize {
-			return nil
+			return recovery.Err()
 		}
 	}
 }
@@ -165,11 +167,15 @@ func (c *commandOutputRecovery) verifyAndRepairFile(ctx context.Context, r *Prog
 	if err != nil {
 		return err
 	}
+	blob, err := file.Blob()
+	if err != nil {
+		return err
+	}
 	stored := scratch.StoredFile{
 		SessionID: sessionID, OutputDir: outputDir, Rel: rel,
-		Content: file.Blob.ID, Size: file.Blob.Size, Matches: file.Blob.MatchesContentDigest,
+		Content: blob.ID, Size: blob.Size, Matches: blob.MatchesContentDigest,
 	}
-	if file.Blob.ID != "" && c.verifiedFiles().Intact(stored, reread) {
+	if blob.ID != "" && c.verifiedFiles().Intact(stored, reread) {
 		return nil
 	}
 	outputs, err := r.sessionOutputs(ctx, sessionID)

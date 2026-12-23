@@ -19,10 +19,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// lineageField records the rejection code a command disposition replaced; it
-// names a retired code by design.
-const lineageField = "existing_rejection_code"
-
 // Nothing the retirement record retires stays live. A retired rejection code
 // has no registry entry, curated observation, pack file keyed by it or pack
 // value naming it. A retired host fact, anchor or workflow term is no pack key
@@ -101,6 +97,8 @@ func TestRetiredVocabularyHasNoLiveSurface(t *testing.T) {
 	contractcheck.FailErr(t, "load tool schemas", err)
 	language, err := toolcontract.ReadOnlyLanguageV1()
 	contractcheck.FailErr(t, "load command language", err)
+	everyEffect := toolcontract.ReachMarks(true, toolcontract.AllCommandEffects())
+	everyEffect["command"] = true
 	for name := range tools {
 		if _, offered := schemas.Tools[name]; offered {
 			t.Errorf("retired tool %s has an offered schema", name)
@@ -112,12 +110,28 @@ func TestRetiredVocabularyHasNoLiveSurface(t *testing.T) {
 			if slices.Contains(language.Language.RequiredCommands, program) && !toolcontract.RetiredToCommand(name) {
 				t.Errorf("retired tool %s survives as program %s without a command successor", name, program)
 			}
+			if slices.Contains(language.Language.RequiredCommands, program) || hasReplacementForm(name) {
+				continue
+			}
+			if toolcontract.CommandLanguageReachable(program, everyEffect) {
+				t.Errorf("retired tool %s is reachable as program %s", name, program)
+			}
+			if forms := toolcontract.HyphenatedCommandFormsIn("`" + program + "`"); len(forms) > 0 {
+				t.Errorf("retired tool %s is recognized as program %v", name, forms)
+			}
 		}
 	}
 }
 
+// hasReplacementForm reports whether a retired tool names the programs that took
+// its place; its name then resolves to them.
+func hasReplacementForm(name string) bool {
+	forms, _ := toolcontract.RetiredCommandForms(name)
+	return len(forms) > 0
+}
+
 // retiredIdentifiers lists every key or string value in a decoded document that
-// is a retired identifier, outside the disposition lineage field.
+// is a retired identifier.
 func retiredIdentifiers(node any, at string, identifiers map[string]string) []string {
 	var out []string
 	note := func(value, where string) {
@@ -128,9 +142,6 @@ func retiredIdentifiers(node any, at string, identifiers map[string]string) []st
 	switch typed := node.(type) {
 	case map[string]any:
 		for key, value := range typed {
-			if key == lineageField {
-				continue
-			}
 			note(key, at+"."+key)
 			out = append(out, retiredIdentifiers(value, at+"."+key, identifiers)...)
 		}

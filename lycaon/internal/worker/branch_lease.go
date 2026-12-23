@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -263,40 +264,56 @@ func (s *MergeService) RecoverOrphanedMergeApplies(ctx context.Context) error {
 		return fmt.Errorf("merge apply sweep requires queue and store")
 	}
 	settleCommittedPromotes(ctx, s.Queue, s.DataDir)
+	recovery := bootrecovery.Items{Kind: "worker merge"}
+	failed := make(map[string]struct{})
 	for {
 		ids, err := s.Store.ListMergeApplying(ctx)
 		if err != nil {
-			return err
+			return errors.Join(recovery.Err(), err)
 		}
-		if len(ids) == 0 {
-			return nil
-		}
-		repaired := false
+		held := false
 		for _, id := range ids {
-			task, ok := s.Queue.Get(id)
-			if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
+			if _, known := failed[id]; known {
 				continue
 			}
-			lock, lockErr := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
-			if lockErr != nil {
-				return lockErr
+			settled, err := s.recoverMergeApply(ctx, id)
+			if ctx.Err() != nil {
+				return errors.Join(recovery.Err(), ctx.Err())
 			}
-			reclaimed, err := s.reclaimOrphanedApply(ctx, task, id)
 			if err != nil {
-				slog.WarnContext(ctx, "orphaned merge apply repair deferred", "job_id", id, "err", err)
+				recovery.Fail(id, err)
+				failed[id] = struct{}{}
+				continue
 			}
-			repaired = repaired || (reclaimed && err == nil)
-			lock.release()
+			held = held || !settled
 		}
-		if repaired {
-			continue
+		if !held {
+			return recovery.Err()
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(recovery.Err(), ctx.Err())
 		case <-time.After(mergeApplyLease / 3):
 		}
 	}
+}
+
+// recoverMergeApply settles one interrupted merge. It reports false while the
+// lease of the process that started it has not expired.
+func (s *MergeService) recoverMergeApply(ctx context.Context, id string) (bool, error) {
+	task, ok := s.Queue.Get(id)
+	if !ok || task == nil {
+		return false, fmt.Errorf("worker job is not in the queue")
+	}
+	if task.MergeStatus != api.WorkerMergeStatusApplying {
+		return true, nil
+	}
+	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
+	if err != nil {
+		return false, err
+	}
+	defer lock.release()
+	return s.reclaimOrphanedApply(ctx, task, id)
 }
 
 // mergeApplyClaim holds one promotion lease.

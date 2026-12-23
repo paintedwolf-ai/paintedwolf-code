@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/execution"
 )
@@ -36,7 +37,7 @@ func (f sessionFiles) eachOutputDirectory(ctx context.Context, visit func(sessio
 	return f.eachSession(ctx, func(sessionID string) error {
 		dir, exists, err := f.folders.ExistingSessionOutputDir(ctx, sessionID)
 		if err != nil {
-			return fmt.Errorf("find output folder of session %q: %w", sessionID, err)
+			return fmt.Errorf("find output folder: %w", err)
 		}
 		if !exists || dir == "" {
 			return nil
@@ -50,7 +51,7 @@ func (f sessionFiles) eachScratchDirectory(ctx context.Context, visit func(sessi
 	return f.eachSession(ctx, func(sessionID string) error {
 		scratchDir, metaDir, exists, err := f.scratchExportDirectories(ctx, sessionID)
 		if err != nil {
-			return fmt.Errorf("find scratch folder of session %q: %w", sessionID, err)
+			return fmt.Errorf("find scratch folder: %w", err)
 		}
 		if !exists || scratchDir == "" || metaDir == "" {
 			return nil
@@ -64,15 +65,8 @@ func (f sessionFiles) eachSession(ctx context.Context, visit func(sessionID stri
 	if err != nil {
 		return err
 	}
-	for _, sessionID := range sessionIDs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := visit(sessionID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "session", sessionIDs, func(id string) string { return id },
+		func(_ context.Context, sessionID string) error { return visit(sessionID) })
 }
 
 func (f sessionFiles) sessionIDs(ctx context.Context) ([]string, error) {

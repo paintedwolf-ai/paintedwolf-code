@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -69,7 +70,7 @@ type Recorder interface {
 // projection is missing without enumerating sessions or transcript history.
 type ProjectionRecoveryRecorder interface {
 	Recorder
-	ListSettledWithoutResult(context.Context) ([]UnansweredReceipt, error)
+	ListSettledWithoutResult(ctx context.Context, limit int) ([]UnansweredReceipt, error)
 }
 
 // SessionInterrupter closes in-flight receipts for one stopped session.
@@ -81,7 +82,7 @@ type SessionInterrupter interface {
 // scanning its transcript or unrelated sessions.
 type SessionProjectionRecoveryRecorder interface {
 	SessionInterrupter
-	ListSettledWithoutResultForSession(context.Context, string) ([]UnansweredReceipt, error)
+	ListSettledWithoutResultForSession(ctx context.Context, sessionID string, limit int) ([]UnansweredReceipt, error)
 }
 
 // SQLRecorder stores receipts in the main database.
@@ -287,43 +288,49 @@ func (r *SQLRecorder) ListSessionPage(ctx context.Context, sessionID string, cur
 }
 
 // ListSettledWithoutResult returns one bounded repair page across sessions.
-func (r *SQLRecorder) ListSettledWithoutResult(ctx context.Context) ([]UnansweredReceipt, error) {
+func (r *SQLRecorder) ListSettledWithoutResult(ctx context.Context, limit int) ([]UnansweredReceipt, error) {
 	if r == nil || r.queries == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	rows, err := r.queries.ListSettledInvocationReceiptsWithoutResult(ctx)
+	rows, err := r.queries.ListSettledInvocationReceiptsWithoutResult(ctx, int64(limit))
 	if err != nil {
 		return nil, err
 	}
+	unreadable := bootrecovery.Items{Kind: "tool result"}
 	out := make([]UnansweredReceipt, 0, len(rows))
 	for _, row := range rows {
 		receipt, convertErr := receiptFromRow(row)
 		if convertErr != nil {
-			return nil, convertErr
+			unreadable.Fail(row.ID, convertErr)
+			continue
 		}
 		out = append(out, UnansweredReceipt{SessionID: row.SessionID, AssistantMessageID: row.AssistantMessageID.String, Receipt: *receipt})
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 // ListSettledWithoutResultForSession returns one bounded repair page for one session.
-func (r *SQLRecorder) ListSettledWithoutResultForSession(ctx context.Context, sessionID string) ([]UnansweredReceipt, error) {
+func (r *SQLRecorder) ListSettledWithoutResultForSession(ctx context.Context, sessionID string, limit int) ([]UnansweredReceipt, error) {
 	if r == nil || r.queries == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	rows, err := r.queries.ListSessionSettledInvocationReceiptsWithoutResult(ctx, strings.TrimSpace(sessionID))
+	rows, err := r.queries.ListSessionSettledInvocationReceiptsWithoutResult(ctx, db.ListSessionSettledInvocationReceiptsWithoutResultParams{
+		SessionID: strings.TrimSpace(sessionID), Limit: int64(limit),
+	})
 	if err != nil {
 		return nil, err
 	}
+	unreadable := bootrecovery.Items{Kind: "tool result"}
 	out := make([]UnansweredReceipt, 0, len(rows))
 	for _, row := range rows {
 		receipt, convertErr := receiptFromRow(db.InvocationReceipts(row))
 		if convertErr != nil {
-			return nil, convertErr
+			unreadable.Fail(row.ID, convertErr)
+			continue
 		}
 		out = append(out, UnansweredReceipt{SessionID: row.SessionID, AssistantMessageID: row.AssistantMessageID.String, Receipt: *receipt})
 	}
-	return out, nil
+	return out, unreadable.Err()
 }
 
 // InterruptRunning closes receipts whose caller did not survive restart.

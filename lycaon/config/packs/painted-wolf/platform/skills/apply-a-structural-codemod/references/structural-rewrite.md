@@ -11,7 +11,7 @@ Never claim structural equivalence from raw text matches. Use supported language
 1. {% if profile_can_request.command %}Call `request_tools(need="command")`, then bound{% else %}Bound{% endif %} candidate paths with `rg -n` in `command`.
 2. Locate syntax-aware targets with a supported parser where available and inspect the exact ranges.
 3. Preview the proposed diff without modifying files and confirm every match has the intended syntax shape and no lookalike comments, strings, or unrelated declarations are touched.
-4. Edit pinned files through `command` (`patch`, `sed`, `awk`) or `python`, reporting each committed effect and any partial failure.
+4. Edit pinned files through `command` or `python`, reporting each committed effect and any partial failure.
 5. {% if profile_can_request.command %}With `command` loaded via `request_tools(need="command")`, inspect{% else %}Inspect{% endif %} the resulting diff (`git diff`) and verify behavior with scoped checks.
 
 Text-search counts are not structural match counts. Resolve ambiguous or unparseable matches before applying.

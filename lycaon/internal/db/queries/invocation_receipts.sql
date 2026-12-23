@@ -92,7 +92,7 @@ WHERE receipt.status IN (
         AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
-LIMIT 256;
+LIMIT ?;
 
 -- name: ListSessionSettledInvocationReceiptsWithoutResult :many
 SELECT
@@ -132,7 +132,7 @@ WHERE receipt.session_id = ?
         AND messages.tool_result_call_id = receipt.tool_call_id
   )
 ORDER BY receipt.settled_at, receipt.id
-LIMIT 256;
+LIMIT ?;
 
 -- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts

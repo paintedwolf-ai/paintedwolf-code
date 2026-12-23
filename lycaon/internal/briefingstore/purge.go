@@ -3,6 +3,7 @@ package briefingstore
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 )
 
@@ -47,12 +48,9 @@ func (s *Retention) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, projectID := range projects {
-		if err := s.inTx(ctx, func(q *db.Queries) error { return sweep(ctx, q, projectID) }); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "project", projects, func(id string) string { return id }, func(ctx context.Context, projectID string) error {
+		return s.inTx(ctx, func(q *db.Queries) error { return sweep(ctx, q, projectID) })
+	})
 }
 
 func sweep(ctx context.Context, q *db.Queries, projectID string) error {

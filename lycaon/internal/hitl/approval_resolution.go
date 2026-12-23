@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -269,7 +270,7 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 func (m *ApprovalAuthority) RecoverApprovalOperations(ctx context.Context) error {
 	release := m.LockApprovalAuthority()
 	defer release()
-	return m.store.eachPreparedApprovalOperation(ctx, m.nativeAdmission, func(op preparedApprovalOperation) error {
+	err := m.store.eachPreparedApprovalOperation(ctx, m.nativeAdmission, func(op preparedApprovalOperation) error {
 		recovery, ok := m.authorityInstaller.(approvalAuthorityRecovery)
 		if !ok {
 			return fmt.Errorf("approval authority recovery is not configured")
@@ -279,6 +280,12 @@ func (m *ApprovalAuthority) RecoverApprovalOperations(ctx context.Context) error
 		}
 		return m.store.rollbackApprovalOperation(ctx, op.CheckpointID)
 	})
+	unsettled, _ := bootrecovery.SplitItems(err)
+	m.unsettledApprovals = make(map[string]struct{}, len(unsettled))
+	for _, item := range unsettled {
+		m.unsettledApprovals[item.ID] = struct{}{}
+	}
+	return err
 }
 
 type ApprovalAuthority struct {
@@ -294,6 +301,9 @@ type ApprovalAuthority struct {
 	// nativeAdmission is the host aggregate ledger that admits restoring native
 	// authority; without it, native rows refuse rather than fall back.
 	nativeAdmission toolcontract.ReviewStateAdmission
+	// unsettledApprovals are the checkpoints whose interrupted approval could not
+	// be rolled back at startup; their chat grants stay out of force.
+	unsettledApprovals map[string]struct{}
 }
 
 type approvalAuthorityStore interface {

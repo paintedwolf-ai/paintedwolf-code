@@ -2,12 +2,14 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -150,28 +152,30 @@ func (m *ReviewRepairs) Recover(ctx context.Context) error {
 	if m.TranscriptStore == nil {
 		return nil
 	}
-	runs, err := m.Runs.ListRunning(ctx)
+	runs, listErr := m.Runs.ListRunning(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
+	}
+	return errors.Join(listErr, bootrecovery.Each(ctx, "workflow run", runs, func(run api.WorkflowRun) string { return run.ID }, m.recoverRun))
+}
+
+func (m *ReviewRepairs) recoverRun(ctx context.Context, run api.WorkflowRun) error {
+	messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
 	if err != nil {
 		return err
 	}
-	for _, run := range runs {
-		messages, err := m.TranscriptStore.GetMessages(ctx, run.SessionID)
-		if err != nil {
+	start := 0
+	for i, msg := range messages {
+		if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+			start = i + 1
+		}
+	}
+	for _, msg := range messages[start:] {
+		if msg.WorkflowRunID != run.ID {
+			continue
+		}
+		if err := m.RecordReviewToolResult(ctx, run.SessionID, msg); err != nil {
 			return err
-		}
-		start := 0
-		for i, msg := range messages {
-			if msg.WorkflowRunID == run.ID && msg.ToolResult != nil && msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict && msg.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-				start = i + 1
-			}
-		}
-		for _, msg := range messages[start:] {
-			if msg.WorkflowRunID != run.ID {
-				continue
-			}
-			if err := m.RecordReviewToolResult(ctx, run.SessionID, msg); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

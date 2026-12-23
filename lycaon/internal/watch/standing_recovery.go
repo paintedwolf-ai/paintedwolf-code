@@ -65,15 +65,15 @@ func (e *StandingEngine) reconcileExecutions(ctx context.Context, sessionID stri
 		}
 		return dispatchStandingOrRetry(ctx, e, projectID)
 	}
-	for _, r := range runs {
-		if err := r.reconcile(ctx, e, startup); err != nil {
-			if !startup || !errors.Is(err, ErrStandingBusy) {
-				return err
+	return bootrecovery.Each(ctx, "scheduled run", runs, func(r durableExecution) string { return r.id },
+		func(ctx context.Context, r durableExecution) error {
+			err := r.reconcile(ctx, e, startup)
+			if startup && errors.Is(err, ErrStandingBusy) {
+				e.store.heap.Upsert(KindStandingSession, r.session, e.store.clock.Now().Add(time.Second))
+				return nil
 			}
-			e.store.heap.Upsert(KindStandingSession, r.session, e.store.clock.Now().Add(time.Second))
-		}
-	}
-	return nil
+			return err
+		})
 }
 
 func (r durableExecution) reconcile(ctx context.Context, e *StandingEngine, startup bool) error {
@@ -140,4 +140,5 @@ func (e *StandingEngine) retryDispatchOutcome(ctx context.Context, key string) e
 		return err
 	}
 	return e.applyDispatchOutcome(ctx, id, run.SessionID, WatchRunStatus(status))
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 }

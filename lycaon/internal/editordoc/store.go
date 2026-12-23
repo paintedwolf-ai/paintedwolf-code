@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	storedb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -211,7 +212,7 @@ func (s *Store) scanMutation(ctx context.Context, row rowScanner) (*Mutation, er
 		return nil, ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return &m, err
 	}
 	m.Origin = api.SourceChangeOrigin(origin)
 	m.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
@@ -240,6 +241,7 @@ func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 	}
 	defer func() { _ = rows.Close() }()
 	var out []*Mutation
+	unreadable := bootrecovery.Items{Kind: "editor save"}
 	for rows.Next() {
 		m, err := s.scanMutation(ctx, rows)
 		// A relocated backup can retain pending saves under its original device key.
@@ -248,11 +250,12 @@ func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			unreadable.Fail(m.ID, err)
+			continue
 		}
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, errors.Join(unreadable.Err(), rows.Err())
 }
 
 func nullableString(value string) any {

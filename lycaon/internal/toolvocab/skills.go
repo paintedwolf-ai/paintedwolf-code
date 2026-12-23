@@ -282,7 +282,7 @@ func skillReachProblems(
 				problems = append(problems, fmt.Sprintf(
 					"skill %q: %s tells its reader to call %q, but agent %q runs on profile %q, which does not hold it — "+
 						"grant the tool, drop the skill from that agent, or guard the mention with {%% if profile_has_%s %%}",
-					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, guard))
+					skill.Name, relLabel(text.rel), name, agent.AgentID, agent.ProfileID, name))
 				continue
 			}
 			problems = append(problems, fmt.Sprintf(

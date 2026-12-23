@@ -172,7 +172,7 @@ func TestURLRepairKeepsObservedURLsWithoutMarkingMissingURLsMatched(t *testing.T
 	if len(fallback.CitedURLs) != 1 || fallback.CitedURLs[0] != observed || grounding.Traced || !grounding.HostAssembled {
 		t.Fatalf("URL fallback = %+v, grounding = %+v", fallback, grounding)
 	}
-	// AC-CLO-11: the unobserved link keeps its label, not its destination.
+	// The unobserved link keeps its label, not its destination.
 	if strings.Contains(fallback.Synthesis, missing) || !strings.Contains(fallback.Synthesis, "the spec.") {
 		t.Fatalf("fallback display = %q", fallback.Synthesis)
 	}
@@ -254,7 +254,7 @@ func TestCitationRepairUnknownReferenceOffersBoundedCurrentChoices(t *testing.T)
 	}
 }
 
-// Decision 006: a coordinate needs line facts, so the choices say which records have
+// A coordinate needs line facts, so the choices say which records have
 // them, and the bare handle stays usable on the rest.
 func TestCitationRepairChoicesShowUsableCoordinates(t *testing.T) {
 	ledger := evidence.AssembleLedger([]evidence.Record{

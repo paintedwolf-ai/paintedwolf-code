@@ -9,8 +9,8 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: Session output is unavailable in this chat
-what: 'This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.'
-cause: The host did not provide this chat's output folder.
+what: 'This call has no usable session output folder, so {{ paintedwolf.path }} cannot resolve.'
+cause: The host could not provide this chat's output folder.
 why: Each chat reads its own output copies; this address cannot fall back to another folder.
 fix: Keep the existing result. Retry after the chat's output storage is available.
 instead: Keep the delivered result until output storage is available

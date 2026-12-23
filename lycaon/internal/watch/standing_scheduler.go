@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -127,9 +128,9 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 	}
 	e.store.heap.Upsert(KindStandingRetention, "", now.Add(6*time.Hour))
 
-	enabledRegs, err := queryEnabledStandingRegistrations(ctx, e.store)
-	if err != nil {
-		return err
+	enabledRegs, listErr := queryEnabledStandingRegistrations(ctx, e.store)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
 	projects, err := queryActiveStandingRunProjects(ctx, e.store)
 	if err != nil {
@@ -159,13 +160,14 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 		}
 	}
 
-	if err := e.recoverExecutions(ctx); err != nil {
-		return err
+	runErr := e.recoverExecutions(ctx)
+	if _, fault := bootrecovery.SplitItems(runErr); fault != nil {
+		return errors.Join(listErr, runErr)
 	}
 	for pid := range projects {
 		e.store.heap.Upsert(KindStandingRetry, pid, now)
 	}
-	return nil
+	return errors.Join(listErr, runErr)
 }
 
 func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registration, error) {
@@ -176,17 +178,19 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 	}
 	defer func() { _ = rows.Close() }()
 	var enabledRegs []Registration
+	unreadable := bootrecovery.Items{Kind: "watch"}
 	for rows.Next() {
 		reg, sErr := scanRegistration(rows)
 		if sErr != nil {
-			return nil, sErr
+			unreadable.Fail(reg.WatchID, sErr)
+			continue
 		}
 		enabledRegs = append(enabledRegs, reg)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return enabledRegs, nil
+	return enabledRegs, unreadable.Err()
 }
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {

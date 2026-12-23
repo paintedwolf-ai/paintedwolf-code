@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -76,15 +77,17 @@ func (s *Runs) ListRunning(ctx context.Context) ([]api.WorkflowRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	unreadable := bootrecovery.Items{Kind: "workflow run"}
 	runs := make([]api.WorkflowRun, 0, len(rows))
 	for _, row := range rows {
 		run, mapErr := runFromRow(row)
 		if mapErr != nil {
-			return nil, mapErr
+			unreadable.Fail(row.ID, mapErr)
+			continue
 		}
 		runs = append(runs, *run)
 	}
-	return runs, nil
+	return runs, unreadable.Err()
 }
 
 func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error) {
@@ -92,15 +95,17 @@ func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	if err != nil {
 		return nil, err
 	}
+	unreadable := bootrecovery.Items{Kind: "workflow run"}
 	runs := make([]api.WorkflowRun, 0, len(rows))
 	for _, row := range rows {
 		run, mapErr := runFromRow(row)
 		if mapErr != nil {
-			return nil, mapErr
+			unreadable.Fail(row.ID, mapErr)
+			continue
 		}
 		runs = append(runs, *run)
 	}
-	return runs, nil
+	return runs, unreadable.Err()
 }
 
 func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {

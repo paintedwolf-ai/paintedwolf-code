@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/scratch"
 )
@@ -305,24 +306,25 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 		return nil
 	}
 	after := ""
+	recovery := bootrecovery.Items{Kind: "output view"}
 	for {
 		views, err := m.listViews(ctx, `placement = 'pending' AND host_id > ? ORDER BY host_id LIMIT ?`, after, recoveryBatchSize)
 		if err != nil {
-			return err
+			return errors.Join(recovery.Err(), err)
 		}
 		for _, view := range views {
 			after = view.HostID
 			dir, dirErr := outputDir(ctx, view.SessionID)
-			if dirErr != nil || strings.TrimSpace(dir) == "" {
-				slog.WarnContext(ctx, "session output view recovery skipped unavailable session", "host_id", view.HostID, "session_id", view.SessionID, "error", dirErr)
+			if dirErr != nil {
+				recovery.Fail(view.HostID, fmt.Errorf("output folder of session %s: %w", view.SessionID, dirErr))
 				continue
 			}
-			if err := m.recoverPendingView(ctx, view, dir); err != nil {
-				return err
+			if err := recovery.Settle(ctx, view.HostID, func(ctx context.Context) error { return m.recoverPendingView(ctx, view, dir) }); err != nil {
+				return errors.Join(recovery.Err(), err)
 			}
 		}
 		if len(views) < recoveryBatchSize {
-			return nil
+			return recovery.Err()
 		}
 	}
 }

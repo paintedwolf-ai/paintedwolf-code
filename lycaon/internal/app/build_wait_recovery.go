@@ -127,7 +127,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				Run: func(ctx context.Context) error {
 					return b.sessionFiles().eachScratchDirectory(ctx, func(sessionID, scratchDir, metaDir string) error {
 						if _, err := scratchExport.Recover(ctx, metaDir, scratchDir, sessionID); err != nil {
-							return fmt.Errorf("scratch export recovery for session %q: %w", sessionID, err)
+							return fmt.Errorf("scratch export recovery: %w", err)
 						}
 						return nil
 					})

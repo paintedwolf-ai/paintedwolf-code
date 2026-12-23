@@ -47,7 +47,6 @@ func CommandOperations() ([]string, error) {
 	return out, nil
 }
 
-
 // ProgramResultTool reports whether a tool's result is a command program outcome.
 func ProgramResultTool(name string) bool {
 	return IsClass(name, ClassProgramExecution)

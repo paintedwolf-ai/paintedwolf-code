@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -120,10 +121,11 @@ func (c *Service) ReconcileDraftRoots(ctx context.Context, parent string, attach
 		return err
 	}
 	parent = fspath.CanonicalPath(parent)
+	retired := bootrecovery.Items{Kind: "scan root"}
 	for _, path := range paths {
 		if filepath.Dir(path) == parent {
-			err = errors.Join(err, c.RetireRoot(ctx, path, attached))
+			retired.Fail(path, c.RetireRoot(ctx, path, attached))
 		}
 	}
-	return err
+	return retired.Err()
 }

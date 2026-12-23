@@ -509,11 +509,11 @@ FROM model_outputs output
 LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
 WHERE projection.model_output_id IS NULL
 ORDER BY output.settled_at, output.id
-LIMIT 256
+LIMIT ?
 `
 
-func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingModelOutputs)
+func (q *Queries) ListPendingModelOutputs(ctx context.Context, limit int64) ([]ModelOutputs, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingModelOutputs, limit)
 	if err != nil {
 		return nil, err
 	}

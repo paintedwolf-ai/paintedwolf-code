@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"time"
@@ -265,30 +266,25 @@ func recoverStore(ctx context.Context, s *Store) error {
 	s.heap.Reset()
 	s.sampler = newSampler()
 	s.manifests = newManifestStore()
-	if err := recoverStoppedSessions(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverRequests(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverLiveWatches(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverArmedLeases(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverWakeRetries(ctx, s); err != nil {
-		return err
-	}
-	if err := recoverStandingWatches(ctx, s.Standing(), s.clock.Now()); err != nil {
-		return err
+	var unsettled error
+	for _, step := range []func(context.Context, *Store) error{
+		recoverStoppedSessions, recoverRequests, recoverLiveWatches, recoverArmedLeases, recoverWakeRetries,
+		func(ctx context.Context, s *Store) error {
+			return recoverStandingWatches(ctx, s.Standing(), s.clock.Now())
+		},
+	} {
+		err := step(ctx, s)
+		unsettled = errors.Join(unsettled, err)
+		if _, fault := bootrecovery.SplitItems(err); fault != nil {
+			return unsettled
+		}
 	}
 	// Deadline errors are reported and rearmed per key. Recovery of
 	// unrelated waits must continue even when a gate is unavailable.
 	if err := s.AdvanceDue(ctx); err != nil {
-		return ctx.Err()
+		return errors.Join(unsettled, ctx.Err())
 	}
-	return nil
+	return unsettled
 }
 
 func recoverStoppedSessions(ctx context.Context, s *Store) error {
@@ -310,12 +306,10 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 		return err
 	}
 	_ = stoppedRows.Close()
-	if len(stoppedIDs) > 0 {
-		if _, err := s.ReconcileStoppedSessions(ctx, stoppedIDs...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return bootrecovery.Each(ctx, "session", stoppedIDs, func(id string) string { return id }, func(ctx context.Context, id string) error {
+		_, err := s.ReconcileStoppedSessions(ctx, id)
+		return err
+	})
 }
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
@@ -326,10 +320,12 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 	}
 	defer func() { _ = rows.Close() }()
 	var liveRegs []Registration
+	unreadable := bootrecovery.Items{Kind: "watch"}
 	for rows.Next() {
 		reg, sErr := scanRegistration(rows)
 		if sErr != nil {
-			return sErr
+			unreadable.Fail(reg.WatchID, sErr)
+			continue
 		}
 		liveRegs = append(liveRegs, reg)
 	}
@@ -354,7 +350,7 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		subscribeWatchSampler(s, reg, now)
 		replayAfterSubscription(ctx, s, reg)
 	}
-	return nil
+	return unreadable.Err()
 }
 
 func recoverArmedLeases(ctx context.Context, s *Store) error {

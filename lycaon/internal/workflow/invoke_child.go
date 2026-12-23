@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -301,23 +302,18 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 // RecoverTerminalChildren closes the commit window between a child becoming
 // terminal and the corresponding paused parent being resumed.
 func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
-	parents, err := m.Runs.ListPausedOnChild(ctx)
-	if err != nil {
-		return err
+	parents, listErr := m.Runs.ListPausedOnChild(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
-	for i := range parents {
-		child, childErr := m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
-		if childErr != nil {
-			return childErr
-		}
-		if child == nil || !child.Status.IsTerminal() {
-			continue
-		}
-		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {
-			return handleErr
-		}
-	}
-	return nil
+	return errors.Join(listErr, bootrecovery.Each(ctx, "workflow run", parents, func(run api.WorkflowRun) string { return run.ID },
+		func(ctx context.Context, parent api.WorkflowRun) error {
+			child, err := m.Runs.LatestChildByParentRunID(ctx, parent.ID)
+			if err != nil || child == nil || !child.Status.IsTerminal() {
+				return err
+			}
+			return m.ReconcileTerminalRun(ctx, child)
+		}))
 }
 
 func (m *Children) ResumeParentAfterChildExit(ctx context.Context, child *api.WorkflowRun, childStatus string) (*api.WorkflowRun, error) {

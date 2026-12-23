@@ -35,7 +35,7 @@ Injection runs only when the `agents_md` trust surface applies (device and proje
 
 ### Provenance and size
 
-Policy text is stamped with its project origin and sanitized before the model sees it. Invisible formatting codepoints are stripped first and the body is capped second, because stripping removes bytes and capping first could cut mid-sequence. The cap is a safety valve against a pathological file, not a budget to tune down: an oversized body with headings degrades to a heading digest with an omission count, and one without falls back to a byte cut. Both carry a truncation marker, because a silently clipped policy would read as complete. The `read` tool stays byte-faithful; sanitizing applies only to injection.
+Policy text is stamped with its project origin and sanitized before the model sees it. Invisible formatting codepoints are stripped first and the body is capped second, because stripping removes bytes and capping first could cut mid-sequence. The cap is a safety valve against a pathological file, not a budget to tune down: an oversized body with headings degrades to a heading digest with an omission count, and one without falls back to a byte cut. Both carry a truncation marker, because a silently clipped policy would read as complete. File reads stay byte-faithful; sanitizing applies only to injection.
 
 ## Governance (write paths)
 

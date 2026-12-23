@@ -50,7 +50,7 @@ func briefOnlyTurn(t *testing.T, draft guidance.CloseoutDraft) guard.CloseoutGro
 	return verdict
 }
 
-// AC-Q-01: a zero-call answer citing the brief is a traced answer, with the row as
+// A zero-call answer citing the brief is a traced answer, with the row as
 // its evidence, and it needs nothing else from the session's ledger.
 func TestCloseoutTracesAnAnswerCitingABriefRowWithNoToolCall(t *testing.T) {
 	verdict := briefOnlyTurn(t, markdownDraft("config.txt was changed outside the session [source_change#1]."))

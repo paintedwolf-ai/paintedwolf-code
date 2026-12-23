@@ -52,11 +52,11 @@ SELECT opening_message_id, session_id, active_ms, work_ms, running_at, settled_a
 FROM turn_clocks
 WHERE running_at IS NOT NULL
 ORDER BY running_at, opening_message_id
-LIMIT 256
+LIMIT ?
 `
 
-func (q *Queries) ListRunningTurnClocks(ctx context.Context) ([]TurnClocks, error) {
-	rows, err := q.db.QueryContext(ctx, listRunningTurnClocks)
+func (q *Queries) ListRunningTurnClocks(ctx context.Context, limit int64) ([]TurnClocks, error) {
+	rows, err := q.db.QueryContext(ctx, listRunningTurnClocks, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -47,17 +47,25 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 
 // Watches are optional. A failed registration must not hide an unjoined job.
 func jobHandoff(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, tc tools.ToolContext, handle string) ProgramBackgroundJob {
+	var watch *DerivedCommandHandoff
+	if registrar != nil {
+		if h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), tc, handle, 0); err == nil && ok {
+			watch = &h
+		}
+	}
+	return backgroundJob(ctx, supervisor, tc, handle, watch)
+}
+
+func backgroundJob(ctx context.Context, supervisor *ProgramSupervisor, tc tools.ToolContext, handle string, watch *DerivedCommandHandoff) ProgramBackgroundJob {
 	job := ProgramBackgroundJob{Handle: handle}
 	if supervisor != nil && supervisor.Background != nil {
 		job.OutputPath, _ = supervisor.Background.OutputPathForHandle(tc.Identity.SessionID, handle)
 		job.ShellOutputPath = tools.ShellOutputPath(ctx, tc, job.OutputPath, "output.txt")
 	}
-	if registrar != nil {
-		if h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), tc, handle, 0); err == nil && ok {
-			job.WatchHandle = h.WatchHandle
-			job.WaitCondition = &h.WaitCondition
-			job.OutputCursor = h.OutputCursor
-		}
+	if watch != nil {
+		job.WatchHandle = watch.WatchHandle
+		job.WaitCondition = &watch.WaitCondition
+		job.OutputCursor = watch.OutputCursor
 	}
 	return job
 }
@@ -70,19 +78,12 @@ func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatch
 	}
 	var reserved []ProgramBackgroundJob
 	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
-		job := ProgramBackgroundJob{Handle: handle}
-		if supervisor.Background != nil {
-			job.OutputPath, _ = supervisor.Background.OutputPathForHandle(e.callTC.Identity.SessionID, handle)
-			job.ShellOutputPath = tools.ShellOutputPath(e.ctx, e.callTC, job.OutputPath, "output.txt")
-		}
+		var widest *DerivedCommandHandoff
 		if registrar != nil {
-			h := registrar.HandoffBound(handle, 0)
-			wc := h.WaitCondition
-			job.WatchHandle = h.WatchHandle
-			job.WaitCondition = &wc
-			job.OutputCursor = h.OutputCursor
+			bound := registrar.HandoffBound(handle, 0)
+			widest = &bound
 		}
-		reserved = append(reserved, job)
+		reserved = append(reserved, backgroundJob(e.ctx, supervisor, e.callTC, handle, widest))
 	}
 	return reserved
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,58 +27,63 @@ func (m *Checkpoints) SetCheckpointExpiry(fn func() time.Duration) {
 
 // RestorePending restores pending checkpoints with their original expiry deadlines.
 func (m *Checkpoints) RestorePending(ctx context.Context) error {
-	rows, err := m.Store.ListPending(ctx)
-	if err != nil {
-		return err
+	rows, listErr := m.Store.ListPending(ctx)
+	if _, fault := bootrecovery.SplitItems(listErr); fault != nil {
+		return fault
 	}
-	lostByID := make(map[string]bool)
+	restored := bootrecovery.Items{Kind: "approval"}
+	// Every socket reference is claimed before any approval is offered again.
+	lost := make(map[string]bool, len(rows))
+	readable := rows[:0:0]
 	for _, row := range rows {
-		lost, err := pendingSocketAuthorityLost(row)
+		ended, err := pendingSocketAuthorityLost(row)
 		if err != nil {
-			return err
-		}
-		lostByID[row.ID] = lost
-	}
-	now := time.Now().UTC()
-	for _, row := range rows {
-		d := m.expiryFor()
-		if d > 0 {
-			remaining := row.CreatedAt.Add(d).Sub(now)
-			if remaining <= 0 {
-				if err := m.expirePending(ctx, row.ID, "approval request timed out — denied (fail-safe)"); err != nil && !errors.Is(err, ErrCheckpointNotFound) {
-					return err
-				}
-				continue
-			}
-			d = remaining
-		}
-		if lostByID[row.ID] {
-			if err := m.settlePending(ctx, row.ID, DecisionStatusCanceled,
-				DecisionResult{Approved: false, Comments: "The local-service reference ended. Request the action again for fresh approval."},
-				Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
-				return err
-			}
+			restored.Fail(row.ID, err)
 			continue
 		}
-		if row.Kind == api.CheckpointKindToolApproval && m.invocationEnded != nil {
-			if ids := checkpointToolCallIDs(row); len(ids) > 0 {
-				ended, err := m.invocationEnded(ctx, row.SessionID, ids)
-				if err != nil {
-					return err
-				}
-				if ended {
-					if err := m.settlePending(ctx, row.ID, DecisionStatusCanceled,
-						DecisionResult{Approved: false, Comments: "The host stopped before this approval was answered. Request the action again for fresh approval."},
-						Resolution{By: authzledger.ResolvedByHostStop}); err != nil {
-						return err
-					}
-					continue
-				}
+		lost[row.ID] = ended
+		readable = append(readable, row)
+	}
+	now := time.Now().UTC()
+	return errors.Join(listErr, restored.Err(),
+		bootrecovery.Each(ctx, "approval", readable, func(row StoredCheckpoint) string { return row.ID },
+			func(ctx context.Context, row StoredCheckpoint) error {
+				return m.restorePending(ctx, row, lost[row.ID], now)
+			}))
+}
+
+func (m *Checkpoints) restorePending(ctx context.Context, row StoredCheckpoint, socketLost bool, now time.Time) error {
+	remaining := m.expiryFor()
+	if remaining > 0 {
+		remaining = row.CreatedAt.Add(remaining).Sub(now)
+		if remaining <= 0 {
+			err := m.expirePending(ctx, row.ID, "approval request timed out — denied (fail-safe)")
+			if errors.Is(err, ErrCheckpointNotFound) {
+				return nil
+			}
+			return err
+		}
+	}
+	if socketLost {
+		return m.settlePending(ctx, row.ID, DecisionStatusCanceled,
+			DecisionResult{Approved: false, Comments: "The local-service reference ended. Request the action again for fresh approval."},
+			Resolution{By: authzledger.ResolvedByHostStop})
+	}
+	if row.Kind == api.CheckpointKindToolApproval && m.invocationEnded != nil {
+		if ids := checkpointToolCallIDs(row); len(ids) > 0 {
+			ended, err := m.invocationEnded(ctx, row.SessionID, ids)
+			if err != nil {
+				return err
+			}
+			if ended {
+				return m.settlePending(ctx, row.ID, DecisionStatusCanceled,
+					DecisionResult{Approved: false, Comments: "The host stopped before this approval was answered. Request the action again for fresh approval."},
+					Resolution{By: authzledger.ResolvedByHostStop})
 			}
 		}
-		m.Authority.restoreToolApproval(row)
-		m.expiries.schedule(ctx, row.ID, d, m.expirePending)
 	}
+	m.Authority.restoreToolApproval(row)
+	m.expiries.schedule(ctx, row.ID, remaining, m.expirePending)
 	return nil
 }
 

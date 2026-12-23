@@ -81,7 +81,7 @@ An assistant message may abbreviate paths the model was shown. The host links th
 
 - **Context is what the model saw.** The host records the root-addressed locations tool results actually returned (reads, edits, search and Git pages, directory results, admitted skill resources, composer references), captured at provider dispatch from the final fitted request. Trimmed context drops its locations; compaction and recall keep only locations their text still represents. This records what was supplied, not what the model understood.
 - **Matching is bounded and final.** A unique suffix match binds to its original location; several matches offer a bounded chooser; anything larger stays plain text. A truncated context cannot establish a unique match, and no later scan reinterprets a bound mention.
-- **Direct destinations validate themselves.** A `read` receipt carries a reusable `source://` destination with root, path and optional line range; in these destinations `@label/path` selects an attached root. They need no context or catalog coverage.
+- **Direct destinations validate themselves.** A source receipt carries a reusable `source://` destination with root, path and optional line range; in these destinations `@label/path` selects an attached root. They need no context or catalog coverage.
 - **Resolution is per message.** The session navigation route resolves only references stored on that message, guarded by its content hash, so a stale response cannot overwrite newer prose.
 
 ## Quick open

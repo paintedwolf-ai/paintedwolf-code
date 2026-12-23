@@ -100,7 +100,7 @@ func multiRootFixture(t *testing.T) evidence.CitationRoots {
 	}}
 }
 
-// AC-AST-03: worker namespaces, secondary roots, quoted and Unicode paths and
+// Worker namespaces, secondary roots, quoted and Unicode paths and
 // extensionless names resolve against their actual observed identity.
 func TestDraftResolvesObservedIdentity(t *testing.T) {
 	t.Parallel()
@@ -145,7 +145,7 @@ func TestDraftResolvesObservedIdentity(t *testing.T) {
 	}
 }
 
-// AC-AST-05: a single-segment bracket is a citation only on a ledger match.
+// A single-segment bracket is a citation only on a ledger match.
 func TestDraftSingleSegmentNeedsLedgerMatch(t *testing.T) {
 	t.Parallel()
 	ev := ledgerOf(readMessages("LICENSE", lineTexts(1, 3)))
@@ -162,7 +162,7 @@ func TestDraftSingleSegmentNeedsLedgerMatch(t *testing.T) {
 	}
 }
 
-// AC-AST-07: an unobserved link is rejected and nothing grants it authority.
+// An unobserved link is rejected and nothing grants it authority.
 func TestDraftWebLinks(t *testing.T) {
 	t.Parallel()
 	ev := evidence.AssembleLedger([]evidence.Record{{Handle: "fetch#1", Kind: "fetch", Shape: evidence.ShapeURL, URL: "https://example.test/seen"}})
@@ -186,7 +186,7 @@ func TestDraftWebLinks(t *testing.T) {
 	}
 }
 
-// AC-AST-11: pathless and zero-match handles resolve by themselves, with no
+// Pathless and zero-match handles resolve by themselves, with no
 // invented line.
 func TestDraftBareHandlesAreNotFabricated(t *testing.T) {
 	t.Parallel()
@@ -210,7 +210,7 @@ func TestDraftBareHandlesAreNotFabricated(t *testing.T) {
 	}
 }
 
-// AC-AST-13: the four resolver outcomes survive, with range validation added.
+// The four resolver outcomes survive, with range validation added.
 func TestDraftResolverOutcomes(t *testing.T) {
 	t.Parallel()
 	unique := bindLedger(readSpec{"app.ts", 12, "func NewBoard() {"})
@@ -426,7 +426,7 @@ func TestCitedEvidenceEndLine(t *testing.T) {
 	}
 }
 
-// AC-AST-20: a source link is a workspace citation spelled as the ledger spells
+// A source link is a workspace citation spelled as the ledger spells
 // its root, with coordinates from the destination.
 func TestDraftSourceLinks(t *testing.T) {
 	t.Parallel()
