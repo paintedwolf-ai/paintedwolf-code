@@ -15,6 +15,13 @@ import (
 )
 
 func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine) (tools.ToolContext, error) {
+	tctx, err := m.buildSourceContext(ctx, sess, profileID)
+	if err != nil {
+		return tools.ToolContext{}, err
+	}
+	return m.bindExecutionContext(ctx, sess, profileID, machine, tctx)
+}
+func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}
@@ -91,6 +98,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
 	if m != nil {
+		tctx.Source.EditorDocuments = m.editorDocuments
+	}
+	return tctx, nil
+}
+func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
+	if m != nil {
 		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
 		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
@@ -102,13 +115,14 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Source.Observations = m.observations
 		tctx.Source.SourceMutations = m.sourceMutations
 		tctx.Source.CheckoutUsage = m.checkoutUsage
-		tctx.Source.EditorDocuments = m.editorDocuments
+
 		tctx.Effects.CredentialFiles = m.CredentialFiles
 		directories, err := m.execution.SessionDirectories(ctx, sess)
 		if err != nil {
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
+		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

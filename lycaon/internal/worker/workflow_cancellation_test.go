@@ -45,7 +45,7 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 				})
 			}
 			testutil.FailErr(t, "commit workflow stop intent", err)
-			got, _ := q.Get(running.ID)
+			got, _ := q.reads.Get(running.ID)
 			if got.Status != api.WorkerStatusRunning || got.ClaimToken != running.ClaimToken || got.Result != nil {
 				t.Fatalf("workflow prematurely settled running claim: %+v", got)
 			}
@@ -59,9 +59,9 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 				// A resumed worker is outside the earlier pause's cancellation set.
 				claimCancellationWorker(t, q)
 			}
-			testutil.FailErr(t, "settle workflow cancellation", (&RunStopService{Queue: q}).SettleWorkerCancellationsByRunID(t.Context(), "run", "workflow stopped"))
+			testutil.FailErr(t, "settle workflow cancellation", (&RunStopService{Queue: q, Tasks: q.reads}).SettleWorkerCancellationsByRunID(t.Context(), "run", "workflow stopped"))
 			for i, id := range ids {
-				got, _ := q.Get(id)
+				got, _ := q.reads.Get(id)
 				wantCanceled := scope == "all" || i < 2
 				if (got.Status == api.WorkerStatusCanceled) != wantCanceled {
 					t.Fatalf("worker %d scope=%s task=%+v", i, scope, got)

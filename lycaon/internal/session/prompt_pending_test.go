@@ -258,7 +258,7 @@ func TestQueuedPromptDispatchesWhenRoundCompletesAfterTurnEndCheck(t *testing.T)
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}
-	mgr.SetWorkerQueue(workers, nil)
+	mgr.SetWorkerQueue(workers, nil, nil, nil)
 
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second of two"})
 	testutil.FailErr(t, "admit prompt", err)

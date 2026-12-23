@@ -45,8 +45,8 @@ import (
 	"context"
 	"time"
 )
-type SQLQueue struct{}
-func (SQLQueue) Get() { context.WithDeadline(nil, time.Time{}) }
+type TaskReads struct{}
+func (TaskReads) Get() { context.WithDeadline(nil, time.Time{}) }
 `,
 		"lycaon/internal/llm/discovery.go": `package llm
 import "context"

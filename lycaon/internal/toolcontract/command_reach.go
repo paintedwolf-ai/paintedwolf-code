@@ -83,6 +83,7 @@ type CommandReach struct {
 	aliasForm      map[string]string
 	commandAliases map[string][]string
 	externalForm   string
+	portablePython []string
 }
 
 // CommandReachCatalogError refuses command reach over a catalog that cannot
@@ -140,6 +141,9 @@ func newCommandReach(language LanguageCatalog, identities map[string][]string) (
 	for _, spec := range language.Commands {
 		out.commands[spec.Name] = true
 		out.specs[spec.Name] = spec
+		if spec.Family == PortablePythonFamily {
+			out.portablePython = append(out.portablePython, spec.Name)
+		}
 		if ids, ok := identities[spec.Name]; ok {
 			out.identities[spec.Name] = ids
 		} else {
@@ -249,6 +253,27 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// PortablePythonFamily is the catalog family whose commands run in the
+// Portable Python guest. A read-only run gets a private temporary folder in
+// place of the session's program temporary folder.
+const PortablePythonFamily = "python"
+
+// PortablePythonPrograms lists, in catalog order, the Portable Python commands
+// a reader with held can run.
+func PortablePythonPrograms(held map[string]bool) []string {
+	lang, err := loadCommandReachTables()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, name := range lang.portablePython {
+		if CommandLanguageReachable(name, held) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (t *CommandReach) formDenied(form string, held map[string]bool) bool {

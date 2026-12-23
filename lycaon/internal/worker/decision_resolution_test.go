@@ -115,7 +115,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 		Role: api.MessageRoleUser, Content: "Decision: A",
 	})
 	testutil.FailErr(t, "resolve decision", err)
-	task, ok := queue.Get("job-1")
+	task, ok := queue.reads.Get("job-1")
 	if !ok || task == nil {
 		t.Fatal("resumed worker missing")
 	}

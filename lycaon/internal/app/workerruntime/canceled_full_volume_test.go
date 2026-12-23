@@ -84,7 +84,7 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		if err := f.engine.Queue.Cancel(t.Context(), task.ID, nil); !db.IsDiskFull(err) {
 			t.Fatalf("cancel with nothing left to free: %v", err)
 		}
-		if got, _ := f.engine.Queue.Get(task.ID); got.Status.IsTerminal() {
+		if got, _ := f.engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
 			t.Fatalf("cancel committed: %+v", got)
 		}
 		if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "unpromoted edit\n" {
@@ -110,7 +110,7 @@ func assertCanceledAndRetained(t *testing.T, f *engineFixture, task *api.WorkerT
 	t.Helper()
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-	got, ok := f.engine.Queue.Get(task.ID)
+	got, ok := f.engine.Tasks.Get(task.ID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.Result.ChangeReport == nil {
 		t.Fatalf("cancel: %+v", got)
 	}

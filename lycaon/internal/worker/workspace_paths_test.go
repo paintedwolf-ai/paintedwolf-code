@@ -52,7 +52,7 @@ func TestEveryReaderReportsTheWorkspacePathsThatWereBound(t *testing.T) {
 	readers := map[string]func() *api.WorkerTask{
 		"claim in a transaction": claim,
 		"get": func() *api.WorkerTask {
-			task, ok := queue.Get(first.ID)
+			task, ok := queue.reads.Get(first.ID)
 			if !ok {
 				t.Fatal("job not found")
 			}
@@ -106,7 +106,7 @@ func TestWorkspaceOutsideTheInstallationIsNotBound(t *testing.T) {
 		if tc.want != nil && !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
 		}
-		task, ok := queue.Get("job-1")
+		task, ok := queue.reads.Get("job-1")
 		if !ok || task.WorkspaceRoot != "" || task.WorkspaceBaselinePath != "" {
 			t.Errorf("%s: job holds workspace %q with baseline %q after a refusal", name, task.WorkspaceRoot, task.WorkspaceBaselinePath)
 		}

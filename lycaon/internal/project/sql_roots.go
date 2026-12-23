@@ -70,7 +70,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, r.retiredVariablesLocked(id), params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databases.labels(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -81,12 +81,17 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
+	publish, err := r.databases.record(ctx, q, before, after)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	publish()
 	return &RootChange{
 		Before: before, After: after, Added: &added, Changed: true, RootContextChanged: true,
 	}, nil
@@ -219,12 +224,17 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	publish, err := r.databases.record(ctx, q, before, after)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	publish()
 	r.recordRetiredVariableLocked(id, removed.Variable)
 	return &RootChange{
 		Before: before, After: after, Removed: &removed, Changed: true, RootContextChanged: true,
@@ -306,13 +316,16 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			}
 		}
 		if current.Label != normalized {
+			if rootLabelInUse(r.databases.labels(id), normalized) {
+				return nil, ErrReservedRootLabel
+			}
 			occupied := make(map[string]struct{}, len(rows))
 			for _, row := range rows {
 				if row.ID != rootID && row.Variable != "" {
 					occupied[row.Variable] = struct{}{}
 				}
 			}
-			retired := r.retiredVariablesLocked(id)
+			retired := r.assignmentReservedLocked(id)
 			if current.Variable != "" {
 				if retired == nil {
 					retired = map[string]struct{}{}
@@ -364,11 +377,19 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
+	publish, err := r.databases.record(ctx, q, before, after)
+	if err != nil {
+		return nil, err
+	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	publish()
+	if current.Label != afterLabel(after, rootID) {
+		r.databases.advanceEpoch(rootID)
 	}
 	if retiredVar != "" {
 		r.recordRetiredVariableLocked(id, retiredVar)
@@ -378,7 +399,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}, nil
 }
 
-func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, retired map[string]struct{}, params AttachRootParams, kind RootKind) (Root, error) {
+func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []Root, retired map[string]struct{}, reserved []string, params AttachRootParams, kind RootKind) (Root, error) {
 	abs, err := ResolveExistingDir(params.Path)
 	if err != nil {
 		return Root{}, err
@@ -400,7 +421,7 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 	now := time.Now().UTC()
 	rootLabel := strings.TrimSpace(params.Label)
 	if rootLabel == "" {
-		existing := make([]string, 0, len(roots))
+		existing := append([]string(nil), reserved...)
 		for _, r := range roots {
 			existing = append(existing, r.Label)
 		}
@@ -409,6 +430,9 @@ func attachRootTx(ctx context.Context, q *db.Queries, projectID string, roots []
 		normalized, err := NormalizeRootDisplayLabel(rootLabel)
 		if err != nil {
 			return Root{}, err
+		}
+		if rootLabelInUse(reserved, normalized) {
+			return Root{}, ErrReservedRootLabel
 		}
 		if rootLabelTaken(roots, normalized, "") {
 			return Root{}, fmt.Errorf("%w: %s", ErrDuplicateRootLabel, normalized)
