@@ -148,11 +148,7 @@ func TestProviderResolvesCatalogIdentityAtomically(t *testing.T) {
 		return repoinfo.CatalogRoot{}, false, nil
 	}, "")
 	t.Cleanup(func() { _ = provider.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-
-	_, err := repotest.AwaitBrief(ctx, provider, dir)
-	testutil.FailErr(t, "measure root", err)
+	repotest.AwaitBrief(t, provider, dir)
 	mu.Lock()
 	defer mu.Unlock()
 	for _, change := range observed {

@@ -59,7 +59,11 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 
 	// Conversely, once the shared declaration inventory is warm, a brand-new
 	// handler (empty symbolProgressCache) legitimately serves all declarations
-	// in a single exhaustive HTTP request without inheriting handler state.
+	// in a single exhaustive HTTP request without inheriting handler state. The
+	// cold request above queued a background warm, and a root that is still
+	// warming answers live, so release joins that warm before one is built here.
+	testutil.FailErr(t, "join the queued background warm",
+		sourcecatalog.Process().Trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
 	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
 		ProjectID: p.ID,
 		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},

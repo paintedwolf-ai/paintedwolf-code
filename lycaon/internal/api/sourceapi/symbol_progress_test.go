@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,7 +244,9 @@ func TestSymbolSearchKeepsItsFirstSliceOfAColdRoot(t *testing.T) {
 			testutil.FailErr(t, "return the root to cold", trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
 			first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 			testutil.FailErr(t, "search the cold root", err)
-			if len(first.Hits) == 0 || !hasReason(first.Issues, search.IssueSymbolPending) {
+			if len(first.Hits) == 0 || !slices.ContainsFunc(first.Issues, func(issue search.Issue) bool {
+				return issue.Reason == search.IssueSymbolPending
+			}) {
 				t.Fatalf("cold slice discarded what it read: hits=%d issues=%+v", len(first.Hits), first.Issues)
 			}
 			awaitDeclarationIndex(t, p)
