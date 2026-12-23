@@ -19,7 +19,7 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		{ID: "job-alias", ParentSessionID: "sess-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"prompt.py", "history.py", "aliases.py"}}}, WorkspaceRoot: "/tmp/o4"},
 	}
-	preview := func(_ string, jobID string) (overlayplan.PreviewSnapshot, bool) {
+	preview := func(jobID string) (overlayplan.PreviewSnapshot, bool) {
 		switch jobID {
 		case "job-timing":
 			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"job-alias"}}, true
@@ -35,7 +35,7 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 		"job-themes": {Worker: "themes", Handle: "r-themes"}, "job-timing": {Worker: "timing", Handle: "r-timing"},
 		"job-history": {Worker: "history", Handle: "r-history"}, "job-alias": {Worker: "alias", Handle: "r-alias"},
 	}
-	plan := overlayplan.Build("sess-1", tasks, preview, latest)
+	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{Preview: preview, Latest: latest}).Wire()
 	if plan.PendingCount != 4 {
 		t.Fatalf("pending_count=%d", plan.PendingCount)
 	}
@@ -74,9 +74,12 @@ func TestBuildOverlayMergePlanExcludesUnfinishedLegsFromPromoteSequence(t *testi
 			WorkspaceRoot: "/tmp/o-blocked",
 		},
 	}
-	plan := overlayplan.Build("sess-1", tasks, func(string, string) (overlayplan.PreviewSnapshot, bool) {
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
-	}, map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a"}, "job-blocked": {Worker: "b", Handle: "r-b"}})
+	plan := overlayplan.Build("sess-1", tasks, overlayplan.Sources{
+		Preview: func(string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		},
+		Latest: map[string]overlayplan.LatestResult{"job-partial": {Worker: "a", Handle: "r-a"}, "job-blocked": {Worker: "b", Handle: "r-b"}},
+	}).Wire()
 	if plan.PendingCount != 2 {
 		t.Fatalf("pending_count = %d, want 2", plan.PendingCount)
 	}
@@ -96,12 +99,15 @@ func TestMergePlanCoversEachWorkersLatestResult(t *testing.T) {
 			Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}, WorkspaceRoot: "/tmp/" + id}
 	}
 	tasks := []api.WorkerTask{pending("fixer-1", "total.go"), pending("fixer-2", "total.go"), pending("docs-1", "total.go")}
-	plan := overlayplan.Build("s", tasks, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-		if jobID == "fixer-2" {
-			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
-		}
-		return overlayplan.PreviewSnapshot{}, false
-	}, map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer"}, "docs-1": {Worker: "docs", Handle: "r-docs"}})
+	plan := overlayplan.Build("s", tasks, overlayplan.Sources{
+		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
+			if jobID == "fixer-2" {
+				return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{"docs-1", "fixer-1"}}, true
+			}
+			return overlayplan.PreviewSnapshot{}, false
+		},
+		Latest: map[string]overlayplan.LatestResult{"fixer-2": {Worker: "fixer", Handle: "r-fixer"}, "docs-1": {Worker: "docs", Handle: "r-docs"}},
+	}).Wire()
 	if plan.PendingCount != 2 || len(plan.Entries) != 2 {
 		t.Fatalf("plan = %+v", plan)
 	}

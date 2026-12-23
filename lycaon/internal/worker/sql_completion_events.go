@@ -11,7 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resultID, summaryStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
+// appendWorkerCompletionEventsTx records a settled round. hasChanges reports
+// that the round left changes under its result, whether the host stores them as
+// a sealed overlay, a checkpoint or an unsealed branch.
+func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resultID, summaryStatus string, hasChanges bool, mergeStatus api.WorkerMergeStatus) error {
 	var parentSessionID, childSessionID, legID, delegationID string
 	var round int64
 	if err := tx.QueryRowContext(ctx, `
@@ -51,7 +54,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		return err
 	}
 
-	if hasOverlay && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
+	if hasChanges && strings.TrimSpace(summaryStatus) == string(api.WorkerSummaryStatusComplete) {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "result_published",
 			TaskID:         jobID,
