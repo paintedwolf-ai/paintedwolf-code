@@ -316,7 +316,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	}
 	if tc.Host.BindRecords != nil {
 		if err := tc.Host.BindRecords(parent, &tc); err != nil {
-			return nil, err
+			return nil, workspace.Unreadable(err)
 		}
 	}
 	reach, err := tc.RecordsReach(parent, boundary)
@@ -324,7 +324,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, workspace.ErrUnavailable
 	}
 	if err != nil {
-		return nil, err
+		return nil, workspace.Unreadable(err)
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
