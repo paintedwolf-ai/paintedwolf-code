@@ -156,40 +156,11 @@ func (r *Terminal) startPTY(
 	}
 	proc.Stages = hostcmd.StagePlaceholders(req.Stages)
 
-	r.jobs.mu.Lock()
-	if r.jobs.closed || r.jobs.drains[sessionID] != nil {
-		r.jobs.mu.Unlock()
-		cancel()
-		proc.screen.Close()
-		return "", ErrRegistryClosed
-	}
-	if _, admitted := r.jobs.checkAdmissionLocked(proc.ProjectID, sessionID, proc.RootSessionID, projectDir); !admitted {
-		r.jobs.mu.Unlock()
-		cancel()
-		proc.screen.Close()
-		return "", ErrTeardownInProgress
-	}
-	r.jobs.pruneCompletedLocked(sessionID)
-	if silent && r.jobs.countRunningAwaitedLocked(sessionID) >= r.jobs.maxAwaited {
-		err := r.jobs.awaitedCapacityErrorLocked(sessionID)
-		r.jobs.mu.Unlock()
+	if err := r.jobs.place(proc, projectDir, func() error { return r.jobs.capacityRefusalLocked(proc) }); err != nil {
 		cancel()
 		proc.screen.Close()
 		return "", err
 	}
-	if !silent && r.jobs.countRunningBackgroundLocked(sessionID) >= r.jobs.maxBackground {
-		err := r.jobs.backgroundCapacityErrorLocked(sessionID)
-		r.jobs.mu.Unlock()
-		cancel()
-		proc.screen.Close()
-		return "", err
-	}
-	if r.jobs.sessions[sessionID] == nil {
-		r.jobs.sessions[sessionID] = make(map[string]*Process)
-	}
-	r.jobs.sessions[sessionID][handle] = proc
-	r.jobs.workDirs[handle] = projectDir
-	r.jobs.mu.Unlock()
 
 	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
 		cancel()

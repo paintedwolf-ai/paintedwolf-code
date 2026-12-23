@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -80,7 +81,7 @@ func blocked(release <-chan struct{}) Func {
 
 func TestCallInsideTheBudgetReturnsInlineAndLeavesNoHandle(t *testing.T) {
 	rec := &recorder{}
-	registry := New(rec.publish, rec.onSettle)
+	registry := New(rec.publish, rec.onSettle, processruns.Discard)
 	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Second), done("ok"))
 	if err != nil {
 		testutil.FailErr(t, "run", err)
@@ -98,7 +99,7 @@ func TestCallInsideTheBudgetReturnsInlineAndLeavesNoHandle(t *testing.T) {
 
 func TestCallPastTheBudgetIsHeldAndSettlesOnItsOwn(t *testing.T) {
 	rec := &recorder{settledCh: make(chan string, 1)}
-	registry := New(rec.publish, rec.onSettle)
+	registry := New(rec.publish, rec.onSettle, processruns.Discard)
 	release := make(chan struct{})
 	request := spec("find", "a", 20*time.Millisecond)
 	request.DisplayTitle = "find · **/*.go"
@@ -172,7 +173,7 @@ func TestCallSettlingDuringPromotionPublishesRunningBeforeExit(t *testing.T) {
 }
 
 func TestIdenticalRunningCallReturnsItsHandle(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	defer close(release)
 	first, err := registry.Run(t.Context(), spec("grep", "same", 10*time.Millisecond), blocked(release))
@@ -191,7 +192,7 @@ func TestIdenticalRunningCallReturnsItsHandle(t *testing.T) {
 }
 
 func TestSessionCapacityBoundsHeldCalls(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	defer close(release)
 	for i := range MaxRunningPerSession {
@@ -208,14 +209,14 @@ func TestSessionCapacityBoundsHeldCalls(t *testing.T) {
 }
 
 func TestStopCancelsTheHeldCall(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	defer close(release)
 	outcome, err := registry.Run(t.Context(), spec("find", "a", 5*time.Millisecond), blocked(release))
 	if err != nil {
 		testutil.FailErr(t, "run", err)
 	}
-	stop, err := registry.Stop("s", outcome.Handle)
+	stop, err := registry.Stop("s", outcome.Handle, processruns.ReasonStoppedByAgent)
 	if err != nil || !stop.Running {
 		t.Fatalf("stop = %+v, %v", stop, err)
 	}
@@ -233,7 +234,7 @@ func TestStopCancelsTheHeldCall(t *testing.T) {
 
 func TestTurnCancellationCancelsAnUnheldCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		registry := New(nil, nil)
+		registry := New(nil, nil, processruns.Discard)
 		ctx, cancel := context.WithCancel(t.Context())
 		release := make(chan struct{})
 		defer close(release)
@@ -253,7 +254,7 @@ func TestTurnCancellationCancelsAnUnheldCall(t *testing.T) {
 }
 
 func TestPanickingCallSettlesAsAnError(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Second), func(context.Context) Settled { panic("boom") })
 	if err != nil {
 		testutil.FailErr(t, "run", err)
@@ -264,7 +265,7 @@ func TestPanickingCallSettlesAsAnError(t *testing.T) {
 }
 
 func TestSettledResultsAreRetainedUpToTheBound(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	var handles []string
 	for i := range MaxSettledPerSession + 3 {
 		digest := string(rune('a' + i))
@@ -300,18 +301,123 @@ func waitSettled(t *testing.T, registry *Registry, handle string) {
 }
 
 func TestDisposeSessionCancelsAndForgetsHeldCalls(t *testing.T) {
-	registry := New(nil, nil)
+	registry := New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	defer close(release)
 	outcome, err := registry.Run(t.Context(), spec("find", "a", 5*time.Millisecond), blocked(release))
 	if err != nil {
 		testutil.FailErr(t, "run", err)
 	}
-	registry.DisposeSession("s")
+	registry.DisposeSession("s", processruns.ReasonSessionEnded)
 	if known, _ := registry.State("s", outcome.Handle); known {
 		t.Fatal("a disposed session still holds the call")
 	}
 	if err := registry.Close(t.Context()); err != nil {
 		testutil.FailErr(t, "close", err)
+	}
+}
+
+// runLedger records what a registry commits and what was visible at that moment.
+type runLedger struct {
+	mu       sync.Mutex
+	registry *Registry
+	starts   []processruns.Start
+	ends     []processruns.End
+	early    bool
+	onStart  func()
+	refuse   error
+}
+
+func (l *runLedger) Start(ctx context.Context, start processruns.Start) (processruns.Run, error) {
+	known, _ := l.registry.State(start.SessionID, start.Handle)
+	if l.onStart != nil {
+		l.onStart()
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.early = l.early || known
+	if l.refuse != nil {
+		return processruns.Run{}, l.refuse
+	}
+	l.starts = append(l.starts, start)
+	return processruns.Discard.Start(ctx, start)
+}
+
+func (*runLedger) Running(context.Context, processruns.Run) error { return nil }
+
+func (l *runLedger) End(_ context.Context, _ processruns.Run, end processruns.End) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ends = append(l.ends, end)
+	return true, nil
+}
+
+func TestEveryHeldCallIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(registry *Registry, handle string, release chan struct{})
+		want processruns.End
+	}{
+		{"settles", func(_ *Registry, _ string, release chan struct{}) { close(release) }, processruns.Exited(true)},
+		{"stopped by the agent", func(registry *Registry, handle string, _ chan struct{}) {
+			_, _ = registry.Stop("s", handle, processruns.ReasonStoppedByAgent)
+		}, processruns.Stopped(processruns.ReasonStoppedByAgent)},
+		{"chat deleted", func(registry *Registry, _ string, _ chan struct{}) {
+			registry.DisposeSession("s", processruns.ReasonSessionEnded)
+		}, processruns.Stopped(processruns.ReasonSessionEnded)},
+		{"app quits", func(registry *Registry, _ string, _ chan struct{}) { _ = registry.Close(context.Background()) },
+			processruns.Stopped(processruns.ReasonStoppedByHost)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, ledger := &recorder{settledCh: make(chan string, 1)}, &runLedger{}
+			registry := New(rec.publish, rec.onSettle, ledger)
+			ledger.registry = registry
+			release := make(chan struct{})
+			outcome, err := registry.Run(t.Context(), spec("find", "a", time.Millisecond), blocked(release))
+			testutil.FailErr(t, "run", err)
+			tc.end(registry, outcome.Handle, release)
+			awaitSettleCallback(t, rec, outcome.Handle)
+
+			ledger.mu.Lock()
+			defer ledger.mu.Unlock()
+			if len(ledger.starts) != 1 || ledger.starts[0].Handle != outcome.Handle || ledger.early {
+				t.Fatalf("starts = %+v, visible before the record = %v", ledger.starts, ledger.early)
+			}
+			if len(ledger.ends) != 1 || ledger.ends[0].SubState != tc.want.SubState || ledger.ends[0].Outcome != tc.want.Outcome || ledger.ends[0].Reason != tc.want.Reason {
+				t.Fatalf("terminal records = %+v, want one %+v", ledger.ends, tc.want)
+			}
+		})
+	}
+}
+
+func TestCallSettlingWhileItsStartIsRecordedStillEndsItsRecord(t *testing.T) {
+	rec, ledger := &recorder{settledCh: make(chan string, 1)}, &runLedger{}
+	registry := New(rec.publish, rec.onSettle, ledger)
+	ledger.registry = registry
+	release, settled := make(chan struct{}), make(chan struct{})
+	ledger.onStart = func() { close(release); <-settled }
+	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Millisecond), func(ctx context.Context) Settled {
+		defer context.AfterFunc(ctx, func() { close(settled) })
+		return blocked(release)(ctx)
+	})
+	testutil.FailErr(t, "run", err)
+	awaitSettleCallback(t, rec, outcome.Handle)
+	ledger.mu.Lock()
+	defer ledger.mu.Unlock()
+	if len(ledger.starts) != 1 || len(ledger.ends) != 1 || ledger.ends[0].SubState != processruns.SubStateExited {
+		t.Fatalf("starts = %+v, ends = %+v, want one of each", ledger.starts, ledger.ends)
+	}
+}
+
+func TestCallThatCannotBeRecordedStaysInTheForeground(t *testing.T) {
+	ledger := &runLedger{refuse: errors.New("store unavailable")}
+	release := make(chan struct{})
+	ledger.onStart = func() { close(release) }
+	registry := New(nil, nil, ledger)
+	ledger.registry = registry
+	outcome, err := registry.Run(t.Context(), spec("find", "a", time.Millisecond), blocked(release))
+	testutil.FailErr(t, "run", err)
+	if outcome.Handle != "" || outcome.Settled == nil || outcome.Settled.Content != "late" || registry.HasHandles("s") {
+		t.Fatalf("outcome = %+v, want the call's own result and no handle", outcome)
 	}
 }

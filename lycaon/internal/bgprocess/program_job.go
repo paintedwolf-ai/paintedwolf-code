@@ -89,34 +89,22 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	if proc.RootSessionID == "" {
 		proc.RootSessionID = sessionID
 	}
-	r.jobs.mu.Lock()
 	if spec.Continued && ctx.Err() != nil {
-		r.jobs.mu.Unlock()
 		cancel(nil)
 		return "", context.Cause(ctx)
 	}
-	if r.jobs.closed || r.jobs.drains[sessionID] != nil {
-		r.jobs.mu.Unlock()
-		cancel(nil)
-		return "", ErrRegistryClosed
-	}
-	if _, ok := r.jobs.checkAdmissionLocked(proc.ProjectID, sessionID, proc.RootSessionID, spec.Cwd); !ok {
-		r.jobs.mu.Unlock()
-		cancel(nil)
-		return "", ErrTeardownInProgress
-	}
-	r.jobs.pruneCompletedLocked(sessionID)
-	if r.jobs.countRunningBackgroundLocked(sessionID) >= r.jobs.maxBackground {
-		err := r.jobs.backgroundCapacityErrorLocked(sessionID)
-		r.jobs.mu.Unlock()
+	// The host runs a program's body itself, so its start is already under way.
+	err := r.admit(ctx, proc, spec.Cwd, true, func() error {
+		if spec.Continued && ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return r.jobs.capacityRefusalLocked(proc)
+	})
+	if err != nil {
 		cancel(nil)
 		return "", err
 	}
-	if r.jobs.sessions[sessionID] == nil {
-		r.jobs.sessions[sessionID] = make(map[string]*Process)
-	}
-	r.jobs.sessions[sessionID][handle] = proc
-	r.jobs.workDirs[handle] = spec.Cwd
+	r.jobs.mu.Lock()
 	event, publish := r.jobs.indexProjectProcessLocked(proc)
 	r.jobs.mu.Unlock()
 	if publish && r.Output.publishProject != nil {
@@ -162,6 +150,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.jobs.pruneCompletedLocked(proc.SessionID)
 		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
+		r.recordSettled(settleCtx, proc)
 		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
 		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
