@@ -84,7 +84,7 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 				switch script {
 				case "exit 0":
 					return bgprocess.ProgramJobResult{}, nil
-				case "exit 3":
+				case "exit 3", "kill -KILL $$":
 					return bgprocess.ProgramJobResult{ExitCode: 3}, nil
 				}
 				<-ctx.Done()
@@ -123,6 +123,7 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 	}{
 		{"succeeds", "exit 0", wait, processruns.Exited(true)},
 		{"fails", "exit 3", wait, processruns.Exited(false)},
+		{"killed", "kill -KILL $$", wait, processruns.Exited(false)},
 		{"stopped by the agent", "exec sleep 60", stop(bgprocess.TerminationStoppedByAgent), processruns.Stopped(processruns.ReasonStoppedByAgent)},
 		{"stopped by a person", "exec sleep 60", stop(bgprocess.TerminationStoppedByUser), processruns.Stopped(processruns.ReasonStoppedByHost)},
 		{"chat deleted", "exec sleep 60", func(t *testing.T, registry *bgprocess.Registry, _ string) {
@@ -152,6 +153,9 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					t.Fatalf("terminal records = %+v, want one", ledger.ends)
 				}
 				got := ledger.ends[0]
+				if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
+					t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
+				}
 				if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
 					t.Fatalf("terminal record = %+v, want %+v", got, ending.want)
 				}
