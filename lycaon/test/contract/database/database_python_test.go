@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -112,7 +113,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		return out
 	}
 	run := func(args map[string]any) portablepython.ToolResponse { return execute(t, args) }
-	if blocks := databaseBlocks(t, renderPrompt())["python"]; len(blocks) != 0 {
+	if blocks := programtest.CodeBlocks(t, renderPrompt())["python"]; len(blocks) != 0 {
 		t.Fatal("standing prompt carries a Python lesson")
 	}
 	// Package help is the only surface that teaches the managed connection.
@@ -125,7 +126,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		}
 		return managed
 	}
-	prompt := func() string { return databasePythonHeader(t, managedHelp()) }
+	prompt := func() string { return programtest.PythonHeader(t, managedHelp()) }
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
@@ -133,7 +134,7 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 	t.Run("reference-guest", func(t *testing.T) {
 		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
 	})
-	blocks := databaseBlocks(t, managedHelp())["python"]
+	blocks := programtest.CodeBlocks(t, managedHelp())["python"]
 	run(map[string]any{"code": blocks[0]})
 	code := `import os, sqlite3
 from pathlib import Path

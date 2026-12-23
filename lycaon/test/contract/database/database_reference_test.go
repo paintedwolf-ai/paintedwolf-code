@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
@@ -39,38 +40,9 @@ func callerBlocks(t *testing.T, reader prompts.Reader) map[string][]string {
 	if output.Skill == nil {
 		t.Fatal("missing activation")
 	}
-	blocks := databaseBlocks(t, output.Skill.Instructions)
+	blocks := programtest.CodeBlocks(t, output.Skill.Instructions)
 	if len(blocks["sql"]) != 2 {
 		t.Fatalf("expected two progressive queries, got %d", len(blocks["sql"]))
-	}
-	return blocks
-}
-
-func databasePythonHeader(t *testing.T, text string) string {
-	t.Helper()
-	blocks := databaseBlocks(t, text)["python"]
-	if len(blocks) == 0 {
-		return ""
-	}
-	header, _, ok := strings.Cut(blocks[0], "\n    ")
-	if !ok || len(blocks) != 1 {
-		t.Fatal("expected one executable Python connection")
-	}
-	return header
-}
-
-func databaseBlocks(t *testing.T, text string) map[string][]string {
-	t.Helper()
-	blocks := map[string][]string{}
-	for i, body := range strings.Split(text, "```") {
-		if i%2 == 0 {
-			continue
-		}
-		lang, code, ok := strings.Cut(body, "\n")
-		if !ok || strings.TrimSpace(code) == "" {
-			t.Fatal("empty code block")
-		}
-		blocks[lang] = append(blocks[lang], code)
 	}
 	return blocks
 }
@@ -158,7 +130,7 @@ func verifyPythonCollision(t *testing.T, f *databaseFixture, run func(map[string
 	if !ok {
 		t.Fatal("collision lost targeted help")
 	}
-	header := databasePythonHeader(t, managed)
+	header := programtest.PythonHeader(t, managed)
 	result := run(map[string]any{"code": header + "\n    for row in db.execute('" + query + "'):\n        print(*row, sep='|')\n"})
 	if result.Stdout != cli.Stdout || result.Workspace.Rows != 1 || result.Workspace.Refused != 0 {
 		t.Fatalf("colliding guest %+v", result)
