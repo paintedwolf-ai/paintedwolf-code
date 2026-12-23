@@ -286,6 +286,9 @@ func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
 
 	origins := map[string]recordrelations.WorkspaceOriginsRow{}
 	for _, row := range rows(t, h.readers(coordinator).WorkspaceOrigins) {
+		if other, taken := origins[row.OriginId]; taken {
+			t.Fatalf("origins %+v and %+v share a key", other, row)
+		}
 		origins[row.OriginId] = row
 	}
 	kinds := map[string]int{}

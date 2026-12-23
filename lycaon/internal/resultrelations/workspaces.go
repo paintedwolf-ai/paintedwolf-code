@@ -47,12 +47,8 @@ func workspaceID(l workerrecords.Lane) string {
 	return l.WorkerID + "." + strconv.FormatInt(l.Generation, 10)
 }
 
-func (s space) originID() string {
-	if s.BaselineID != "" {
-		return s.BaselineID
-	}
-	return "origin:" + s.id
-}
+// originID names what one preparation started from, so no two workspaces share one.
+func (s space) originID() string { return "origin:" + s.id }
 
 func (r reader) spaces(ctx context.Context, asked filter) ([]space, error) {
 	lanes, err := workerrecords.ReadLanesTx(ctx, r.tx, r.session, r.isWorker)

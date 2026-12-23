@@ -20,9 +20,6 @@ type Lane struct {
 	JobID string
 	// LatestJobID is the worker's latest round.
 	LatestJobID string
-	// BaselineID names the snapshot the first round started from, when the host
-	// stored one.
-	BaselineID string
 }
 
 // ReadLanesTx reads the current lane of each worker the actor may see: a
@@ -51,10 +48,8 @@ func ReadLanesTx(ctx context.Context, tx *sql.Tx, actorSessionID string, isWorke
 			  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = w.id)
 		)
 		SELECT l.worker_id, l.binding_generation, l.preparation_ref, l.created_at,
-		       COALESCE(l.first, l.latest, ''), COALESCE(l.latest, ''), COALESCE(b.id, '')
+		       COALESCE(l.first, l.latest, ''), COALESCE(l.latest, '')
 		FROM lanes l
-		LEFT JOIN worker_jobs j ON j.id = l.first
-		LEFT JOIN worker_baselines b ON b.id = j.workspace_baseline_id
 		ORDER BY l.created_at, l.worker_id`, actorSessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read worker lanes: %w", err)
@@ -63,7 +58,7 @@ func ReadLanesTx(ctx context.Context, tx *sql.Tx, actorSessionID string, isWorke
 	var out []Lane
 	for rows.Next() {
 		var l Lane
-		if err := rows.Scan(&l.WorkerID, &l.Generation, &l.Root, &l.PreparedAt, &l.JobID, &l.LatestJobID, &l.BaselineID); err != nil {
+		if err := rows.Scan(&l.WorkerID, &l.Generation, &l.Root, &l.PreparedAt, &l.JobID, &l.LatestJobID); err != nil {
 			return nil, fmt.Errorf("scan worker lane: %w", err)
 		}
 		out = append(out, l)
