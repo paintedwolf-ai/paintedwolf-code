@@ -190,7 +190,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "records-demo", Actor: "coordinator", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace:   "db",
 					Order:       []string{"records.db", "root.db"},
@@ -201,7 +201,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Refusal:     testGuestRefusalToken,
 					RefusalCode: testGuestRefusalCode,
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute records guest", err)
 		return resp
@@ -343,7 +343,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatal("newWorkspaceSession returned nil")
 		}
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
+		t.Cleanup(func() { _ = d.close(context.Background()) })
 		return d, revoked
 	}
 
@@ -366,7 +366,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.close(t.Context()) == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -375,13 +375,11 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 	{
 		d, revoked := newDev()
 		s := d.session
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
-			testutil.FailErr(t, "connect", err)
-		}
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2)"}); err != nil {
-			testutil.FailErr(t, "execute", err)
-		}
-		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 1})
+		connected, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+		testutil.FailErr(t, "connect", err)
+		executed, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: connected.Connection, SQL: "VALUES(1),(2)"})
+		testutil.FailErr(t, "execute", err)
+		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": connected.Connection, "cursor": executed.Cursor, "count": 1})
 		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 			t.Fatalf("fetch seek errno=%v", errno)
 		}
@@ -391,7 +389,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.close(t.Context()) == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -415,7 +413,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.close(t.Context()) == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
@@ -485,7 +483,7 @@ except sqlite3.DatabaseError as e:
 				return nil
 			},
 		}},
-		Databases: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"records.db", "root.db"},
@@ -501,7 +499,7 @@ except sqlite3.DatabaseError as e:
 				Refusal:     testGuestRefusalToken,
 				RefusalCode: testGuestRefusalCode,
 			}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "execute revocation guest", err)
 	if resp.ExitCode != 0 || resp.CleanCompletion {

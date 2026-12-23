@@ -36,7 +36,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 			RawArgs: map[string]any{"code": code},
 			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"App.db"},
@@ -46,7 +46,7 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		return resp
@@ -183,7 +183,7 @@ except OSError:
 		RawArgs: map[string]any{"code": listErrCode},
 		CallID:  "list-err", Actor: "agent", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-		Databases: func(context.Context, string) (Databases, error) {
+		Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 			return Databases{
 				Namespace: "db",
 				Order:     []string{"App.db"},
@@ -198,7 +198,7 @@ except OSError:
 				},
 				Refusal: func(err error) string { return string(shell.Kind(err)) },
 			}, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "list error execute", err)
 	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "list-error-ok" {

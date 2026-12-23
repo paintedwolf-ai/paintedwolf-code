@@ -114,7 +114,7 @@ func recordsScoped(ctx context.Context, boundary *sandbox.Boundary, tc tools.Too
 	return ok && reach.CommandScope == recordrelations.CommandScopeRecords
 }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -181,7 +181,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				execution := request.Invocation.Identity.ExecutionID
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
-				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
+				allow := mode == "session" && !recordsScoped(ctx, boundary, tc) && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
@@ -207,7 +207,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				// Where evidence was incomplete, output stopped or a partial
 				// change committed, one typed line per statement.
 				var evidence strings.Builder
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: &evidence, Broker: commandBroker{Broker: broker, paths: paths}, Budget: budget, OperationID: execution}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: &evidence, Broker: commandBroker{Broker: broker, paths: paths}, Budget: budget, OperationID: execution, CopyState: copyState, Records: records()}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly, "command")
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
@@ -233,8 +233,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
-					outcome.EffectCertainty = toolcontract.EffectCompleted
 					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
+				}
+				if result.Confirmed() != 0 {
+					outcome.EffectCertainty = toolcontract.EffectCompleted
 				}
 				if shell.Kind(err) == shell.Uncertain {
 					outcome.EffectCertainty = toolcontract.EffectUnknown
@@ -260,7 +262,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
 					// no commits.
-					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && result.Confirmed() == 0)) {
 						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused

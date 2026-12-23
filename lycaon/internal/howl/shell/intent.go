@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -359,19 +361,10 @@ func (s *session) enqueueOutbox(ctx context.Context, table string, intents []rel
 
 const hostRequestOutboxPrefix = "hostreq:"
 
-type outboxScalarValue struct {
-	Kind  string  `json:"k"`
-	Text  string  `json:"s,omitempty"`
-	Int   int64   `json:"i,omitempty"`
-	Float float64 `json:"f,omitempty"`
-	Bool  bool    `json:"b,omitempty"`
-	Bytes *[]byte `json:"y,omitempty"`
-}
-
 type hostRequestOutboxItem struct {
-	Table   string                       `json:"table"`
-	Columns []string                     `json:"columns"`
-	Payload map[string]outboxScalarValue `json:"payload"`
+	Table   string                            `json:"table"`
+	Columns []string                          `json:"columns"`
+	Payload map[string]recordrelations.Scalar `json:"payload"`
 }
 
 type hostRequestOutboxEnvelope struct {
@@ -381,60 +374,6 @@ type hostRequestOutboxEnvelope struct {
 	Requests    []hostRequestOutboxItem `json:"requests"`
 }
 
-func encodeOutboxScalar(v any) (outboxScalarValue, error) {
-	switch x := v.(type) {
-	case nil:
-		return outboxScalarValue{Kind: "null"}, nil
-	case string:
-		if !utf8.ValidString(x) {
-			return outboxScalarValue{}, errors.New("invalid utf-8 host request scalar")
-		}
-		return outboxScalarValue{Kind: "text", Text: x}, nil
-	case bool:
-		return outboxScalarValue{Kind: "bool", Bool: x}, nil
-	case int64:
-		return outboxScalarValue{Kind: "int", Int: x}, nil
-	case float64:
-		return outboxScalarValue{Kind: "float", Float: x}, nil
-	case []byte:
-		if x == nil {
-			return outboxScalarValue{Kind: "null"}, nil
-		}
-		cp := make([]byte, len(x))
-		copy(cp, x)
-		return outboxScalarValue{Kind: "blob", Bytes: &cp}, nil
-	default:
-		return outboxScalarValue{}, errors.New("unsupported host request scalar")
-	}
-}
-
-func decodeOutboxScalar(v outboxScalarValue) (any, error) {
-	switch v.Kind {
-	case "null":
-		return nil, nil
-	case "text":
-		if !utf8.ValidString(v.Text) {
-			return nil, errors.New("invalid utf-8 host request outbox scalar")
-		}
-		return v.Text, nil
-	case "bool":
-		return v.Bool, nil
-	case "int":
-		return v.Int, nil
-	case "float":
-		return v.Float, nil
-	case "blob":
-		if v.Bytes == nil {
-			return nil, errors.New("missing blob bytes in host request outbox")
-		}
-		cp := make([]byte, len(*v.Bytes))
-		copy(cp, *v.Bytes)
-		return cp, nil
-	default:
-		return nil, errors.New("invalid host request outbox scalar")
-	}
-}
-
 func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostRequest) (string, []byte, error) {
 	items := make([]hostRequestOutboxItem, 0, len(reqs))
 	for _, r := range reqs {
@@ -442,9 +381,9 @@ func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostReques
 		if !ok {
 			return "", nil, errors.New("invalid host request for outbox")
 		}
-		encPayload := make(map[string]outboxScalarValue, len(frozen.Payload))
+		encPayload := make(map[string]recordrelations.Scalar, len(frozen.Payload))
 		for k, v := range frozen.Payload {
-			sv, err := encodeOutboxScalar(v)
+			sv, err := recordrelations.EncodeScalar(v)
 			if err != nil {
 				return "", nil, err
 			}
@@ -479,7 +418,7 @@ func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
 	for i, item := range env.Requests {
 		payload := make(map[string]any, len(item.Payload))
 		for k, sv := range item.Payload {
-			v, err := decodeOutboxScalar(sv)
+			v, err := sv.Value()
 			if err != nil {
 				return nil, err
 			}

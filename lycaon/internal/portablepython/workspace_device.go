@@ -103,9 +103,14 @@ func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, ove
 		d.active.clear()
 	}
 	s := d.session
-	failed := s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid()
+	closeErr := s.closeConnections()
+	// Record changes that wait for the end of the run do not depend on whether
+	// the staged databases and files can be saved.
+	_, recordErr := s.records.End(ctx)
+	failed := closeErr != nil || s.failed || s.usage.Requests != 0 && !s.valid()
 	outcome, report, err := s.settleAll(ctx, clean && !failed, overlay)
-	d.databases = outcome
+	err = errors.Join(err, recordErr)
+	d.databases = outcome.withRecords(s.access.OperationID, s.records.Saved(), recordErr)
 	if failed {
 		return report, errors.Join(errWorkspace, err)
 	}

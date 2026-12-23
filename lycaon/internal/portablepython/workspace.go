@@ -24,8 +24,9 @@ type Databases struct {
 	// Validate confirms that Python may still use session databases and that
 	// each named root is still the one this invocation was given. A change to a
 	// root the program never used is not its concern.
-	Validate        func(ctx context.Context, roots ...string) error
-	Origin          relation.Origin
+	Validate func(ctx context.Context, roots ...string) error
+	Origin   relation.Origin
+	// OperationID binds durable commits across connections of this run.
 	OperationID     string
 	Previews        map[string]shell.Previews
 	Close           func()
@@ -44,6 +45,16 @@ type Databases struct {
 	// CopyState optionally shares invocation copy-refusal and untrusted state
 	// with the host caller; when nil, workspaceSession creates a fresh one.
 	CopyState *shell.CopyState
+	// RecordRequests makes record relations writable for this run. Nil leaves
+	// them read-only.
+	RecordRequests *shell.RecordRequestHost
+	ToolCallID     string
+}
+
+// recordsWritable reports whether name is the record database and this run may
+// change what it shows.
+func (d Databases) recordsWritable(name string) bool {
+	return name == workspace.RecordsName && d.RecordRequests != nil && d.RecordRequests.Store != nil && len(d.RecordRequests.WritableRecords) > 0
 }
 
 // DatabaseOutcome is the typed result for an invocation's staged database
@@ -87,17 +98,20 @@ type DatabaseRootOutcome struct {
 
 // DatabaseSettlement reports the typed outcome of an invocation's settlement.
 type DatabaseSettlement struct {
-	Outcome             DatabaseOutcome       `json:"outcome"`
-	ExecutionID         string                `json:"execution_id,omitempty"`
-	Roots               int                   `json:"roots"`
-	DiscardedStatements int                   `json:"discarded_statements,omitempty"`
-	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
-	OverlayPending      bool                  `json:"overlay_pending,omitempty"`
-	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
-	Code                policycode.Code       `json:"code,omitzero"`
-	Reason              string                `json:"reason,omitempty"`
-	Objects             []string              `json:"objects,omitempty"`
-	CommittedSteps      []string              `json:"committed_steps,omitempty"`
+	Outcome             DatabaseOutcome `json:"outcome"`
+	ExecutionID         string          `json:"execution_id,omitempty"`
+	Roots               int             `json:"roots"`
+	DiscardedStatements int             `json:"discarded_statements,omitempty"`
+	// RecordCommits counts commits to the record database. Each took effect
+	// when the program made it, whatever became of the staged roots.
+	RecordCommits    int                   `json:"record_commits,omitempty"`
+	RootOutcomes     []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
+	OverlayPending   bool                  `json:"overlay_pending,omitempty"`
+	RestoreAvailable bool                  `json:"restore_available,omitempty"`
+	Code             policycode.Code       `json:"code,omitzero"`
+	Reason           string                `json:"reason,omitempty"`
+	Objects          []string              `json:"objects,omitempty"`
+	CommittedSteps   []string              `json:"committed_steps,omitempty"`
 }
 
 // protectedOperations are the ordinary file operations the guest reports on a
@@ -186,14 +200,17 @@ func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*s
 		return nil, errWorkspace
 	}
 	b.used[name] = true
-	if !readonly {
-		if b.stage == nil || operand != b.operand {
-			return nil, errWorkspace
+	switch {
+	case readonly:
+		if st := b.stages[operand]; st != nil {
+			return st.Lease(ctx)
 		}
+		return b.Broker.Open(ctx, operand, true)
+	case b.access.recordsWritable(name):
+		// Record requests have a commit store of their own and are never staged.
+		return b.Broker.Open(ctx, operand, false)
+	case b.stage != nil && operand == b.operand:
 		return b.stage.Lease(ctx)
 	}
-	if st := b.stages[operand]; st != nil {
-		return st.Lease(ctx)
-	}
-	return b.Broker.Open(ctx, operand, true)
+	return nil, errWorkspace
 }

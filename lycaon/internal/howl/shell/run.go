@@ -108,7 +108,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	if errors.Is(err, errQuit) {
 		err = nil
-	} else if err != nil {
+	}
+	if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
 	}
 	return s.result, err
@@ -224,6 +225,11 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		clear(s.store.evaluated)
 		return s.control(ctx, p)
 	}
+	return s.step(ctx, p, func(ctx context.Context) error { return s.evaluate(ctx, p) })
+}
+
+// step opens the relation modules for one statement and runs fn in it.
+func (s *session) step(ctx context.Context, p *admit.Plan, fn func(context.Context) error) error {
 	s.module.Begin(ctx)
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
@@ -234,9 +240,9 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		// Any write may add temp pages: its own, or the evidence the
 		// host records for it.
 		clear(s.store.evaluated)
-		return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
+		return s.withTemp(ctx, func() error { return fn(ctx) })
 	}
-	return s.evaluate(ctx, p)
+	return fn(ctx)
 }
 
 // evaluate runs one admitted statement and records what it wrote.
@@ -245,21 +251,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err != nil {
 		return err
 	}
-	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
-	nonPersistable := nonPersistableRelations(p, deps)
-	if p.Persistent() {
-		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
-			return classify(RecordsCopyRefused, copyErr)
-		}
-	} else if !metadataOnly {
-		for _, rel := range nonPersistable {
-			s.copyState.RecordRead(rel)
-		}
-	}
-	if s.reader != nil && deps.incomplete() {
-		return ErrPartial
-	}
-	if err := s.settleWrite(ctx, p, deps); err != nil {
+	if err := s.settleWrite(ctx, p, deps, s.reader != nil); err != nil {
 		return err
 	}
 	s.store.retainViews()
@@ -281,16 +273,42 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 // settleWrite runs one statement inside the transaction it needs, committing
 // an implicit one. A failed staged statement also gives up the implicit
-// transaction it opened.
-func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof) error {
+// transaction it opened. complete refuses a statement whose sources are not.
+func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof, complete bool) error {
+	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
+	nonPersistable := nonPersistableRelations(p, deps)
+	var deferred []string
+	if p.Persistent() {
+		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
+			return classify(RecordsCopyRefused, copyErr)
+		}
+	} else if !metadataOnly {
+		for _, rel := range nonPersistable {
+			if _, writable := s.store.policy.WritableRecords[rel]; writable {
+				deferred = append(deferred, rel)
+				continue
+			}
+			s.copyState.RecordRead(rel)
+		}
+	}
+	if err := s.beginRequests(p, nonPersistable); err != nil {
+		return err
+	}
+	if complete && deps.incomplete() {
+		s.endRequests(ctx, p, false, ErrPartial)
+		return ErrPartial
+	}
 	auto, err := s.beginWrite(ctx, p, deps)
 	if err != nil {
+		s.endRequests(ctx, p, false, err)
 		return err
 	}
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
-	if err := s.write(ctx, p, deps); err != nil {
+	err = s.write(ctx, p, deps, deferred)
+	s.endRequests(ctx, p, auto, err)
+	if err != nil {
 		if auto {
 			return errors.Join(err, s.abandonStaged(ctx))
 		}
@@ -306,7 +324,9 @@ func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof) er
 
 // write runs one statement and its bookkeeping. A staged write also runs
 // inside its own savepoint, so a statement over quota leaves no effect.
-func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err error) {
+// deferred names the writable record relations it reads, which count as read
+// only when a row came from the host.
+func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred []string) (err error) {
 	if err := s.checkRecordsAsk(ctx, p); err != nil {
 		return err
 	}
@@ -316,15 +336,29 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 		}
 		defer func() { err = errors.Join(err, s.store.closeStatement(ctx, err == nil)) }()
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	s.inStep = true
+	execErr := s.execute(ctx, p, deps)
+	s.inStep = false
+	if s.pendingRollback {
+		s.pendingRollback = false
+		s.rollbackUncommitted(ctx)
+	}
+	if !p.HasRequestWrites() {
+		for _, rel := range deferred {
+			if s.records.ReadBaseRows(rel) {
+				s.copyState.RecordRead(rel)
+			}
+		}
+	}
+	if execErr != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
 			s.copyState.MarkUntrusted()
 		}
 		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, err)
+			return errors.Join(cause, execErr)
 		}
-		return err
+		return execErr
 	}
 	if s.records.Untrusted() {
 		s.result.Untrusted = true
@@ -349,6 +383,9 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 		if !p.DDL {
 			s.store.tx.affected += s.changes
 		}
+	}
+	if p.HasRequestWrites() {
+		s.store.tx.writes++
 	}
 	if p.Intent != "" {
 		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
@@ -562,6 +599,23 @@ func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 		add(src.Relation)
 	}
 	slices.Sort(out)
+	return out
+}
+
+func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
+	if len(rels) == 0 || len(targets) == 0 {
+		return rels
+	}
+	targetNames := make(map[string]bool, len(targets))
+	for o := range targets {
+		targetNames[o.Name] = true
+	}
+	var out []string
+	for _, r := range rels {
+		if !targetNames[r] {
+			out = append(out, r)
+		}
+	}
 	return out
 }
 

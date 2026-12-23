@@ -174,9 +174,11 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 					c.Close()
 				}
 			},
-			AdmitWrite:  admitWrite,
-			Refusal:     databaseGuestRefusal,
-			RefusalCode: databaseGuestRefusalCode,
+			AdmitWrite:     admitWrite,
+			Refusal:        databaseGuestRefusal,
+			RefusalCode:    databaseGuestRefusalCode,
+			RecordRequests: tc.Host.RecordRequests,
+			ToolCallID:     tc.Identity.ToolCallID,
 		}, nil
 	}
 }

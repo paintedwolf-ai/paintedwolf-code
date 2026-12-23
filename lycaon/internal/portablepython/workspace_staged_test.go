@@ -108,7 +108,9 @@ func newStagedDatabase(t *testing.T, writable bool, seeds ...string) stagedDatab
 		if len(used) != 0 {
 			consumed = nil
 			for _, name := range used {
-				consumed = append(consumed, named[name])
+				if key, ok := named[name]; ok {
+					consumed = append(consumed, key)
+				}
 			}
 		}
 		return frame.Guard(ctx, consumed, func() error { return nil })

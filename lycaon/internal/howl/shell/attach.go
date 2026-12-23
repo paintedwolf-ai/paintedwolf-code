@@ -92,6 +92,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		delete(s.store.generations, alias)
 		delete(s.store.policy.Schemas, alias)
 		delete(s.store.policy.Sourceless, alias)
+		delete(s.store.policy.RecordsSchemas, alias)
 		return l.Close()
 	}
 	l, err := s.store.in.Broker.Open(ctx, req.operand, true)
@@ -118,6 +119,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 				}
 				delete(s.store.policy.Schemas, alias)
 				delete(s.store.policy.Sourceless, alias)
+				delete(s.store.policy.RecordsSchemas, alias)
 				s.module.Unbind(alias)
 				s.records.Unbind(alias)
 				return
@@ -125,6 +127,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		}
 		delete(s.store.policy.Schemas, alias)
 		delete(s.store.policy.Sourceless, alias)
+		delete(s.store.policy.RecordsSchemas, alias)
 		delete(s.store.generations, alias)
 		delete(s.store.leases, alias)
 		s.module.Unbind(alias)
@@ -158,6 +161,9 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		return err
 	}
 	s.records.BindReach(alias, l.Reach)
+	if l.Records && len(s.store.policy.WritableRecords) > 0 {
+		s.records.BindWriteSpecs(alias, s.store.policy.WritableRecords)
+	}
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return fail(Admission, "cannot open authorized peer")
 	}
@@ -178,6 +184,9 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	}
 	s.store.policy.Schemas[alias] = true
 	s.store.policy.Sourceless[alias] = l.Records
+	if l.Records {
+		s.store.policy.RecordsSchemas[alias] = true
+	}
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}

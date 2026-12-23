@@ -82,6 +82,7 @@ var (
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}
+	CommandDatabaseHostOwned                    = Code{"COMMAND_DATABASE_HOST_OWNED", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseLimitedFiles                 = Code{"COMMAND_DATABASE_LIMITED_FILES", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseNameUnknown                  = Code{"COMMAND_DATABASE_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CommandDatabaseOperandProtected             = Code{"COMMAND_DATABASE_OPERAND_PROTECTED", api.ToolResultUiVisibilityBenign}
@@ -106,6 +107,7 @@ var (
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
+	CommandPlanInvalid                          = Code{"COMMAND_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}
 	CommandPwdNotCwd                            = Code{"COMMAND_PWD_NOT_CWD", api.ToolResultUiVisibilityBenign}

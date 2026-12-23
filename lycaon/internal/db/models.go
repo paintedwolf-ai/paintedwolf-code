@@ -1442,6 +1442,26 @@ type PythonReceipts struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+type RecordCommits struct {
+	SessionID      string         `json:"session_id"`
+	OperationID    string         `json:"operation_id"`
+	Position       int64          `json:"position"`
+	ToolCallID     string         `json:"tool_call_id"`
+	Principal      string         `json:"principal"`
+	State          string         `json:"state"`
+	SetAside       string         `json:"set_aside"`
+	CommitRequests sql.NullString `json:"commit_requests"`
+	EndRequests    sql.NullString `json:"end_requests"`
+	CommitOutcome  sql.NullString `json:"commit_outcome"`
+	EndOutcome     sql.NullString `json:"end_outcome"`
+	RootID         string         `json:"root_id"`
+	RootGeneration int64          `json:"root_generation"`
+	Holder         string         `json:"holder"`
+	Fence          int64          `json:"fence"`
+	CreatedAt      string         `json:"created_at"`
+	SettledAt      string         `json:"settled_at"`
+}
+
 type RecoveryStorage struct {
 	Owner string `json:"owner"`
 	State string `json:"state"`

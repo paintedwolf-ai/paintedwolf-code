@@ -80,11 +80,6 @@ func openReader(ctx context.Context, in Invocation, readonly, staged bool) (*Rea
 			}
 		}
 	}
-	if !readOnly {
-		if err = s.store.deliverIntents(ctx); err != nil {
-			return nil, &diagnostic{errors.Join(err, s.close(ctx))}
-		}
-	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
 	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {
@@ -96,6 +91,17 @@ func openReader(ctx context.Context, in Invocation, readonly, staged bool) (*Rea
 
 // Conn returns the reader's pinned SQLite connection.
 func (r *Reader) Conn() *sql.Conn { return r.s.store.c }
+
+// available reports whether the connection can take an operation now.
+func (r *Reader) available() error {
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	if err := r.s.usable(); err != nil {
+		return &diagnostic{err}
+	}
+	return nil
+}
 
 // CopyState returns the invocation copy state attached to this connection.
 func (r *Reader) CopyState() *CopyState {
@@ -123,8 +129,8 @@ func (r *Reader) Untrusted() bool {
 func (r *Reader) StageHostRequest(req HostRequest) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	return r.s.stageHostRequest(r.ctx, req)
 }
@@ -142,8 +148,8 @@ type Prepared struct {
 func (r *Reader) Prepare(text string) (*Prepared, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")
@@ -171,8 +177,8 @@ func (p *Prepared) Execute(params Parameters) (*Cursor, error) {
 	r := p.owner
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	return r.run(p.plan.Tokens[0], params, func(s *session) error {
 		s.statements++
@@ -223,8 +229,8 @@ func (r *Reader) Close() error {
 func (r *Reader) Rollback() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
@@ -240,8 +246,8 @@ func (r *Reader) Rollback() error {
 func (r *Reader) Commit() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
@@ -339,8 +345,8 @@ type Cursor struct {
 func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")

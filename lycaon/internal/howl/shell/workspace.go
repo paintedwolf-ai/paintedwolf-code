@@ -67,14 +67,18 @@ type session struct {
 	// limited counts files the current statement's reads left out at the
 	// resource limit; unscoped marks such a read of a relation a path prefix
 	// does not narrow.
-	limited       int64
-	unscoped      bool
-	retired       map[string]bool
-	result        Result
-	module        *graphsql.Module
-	records       *recordsql.Module
-	copyState     *CopyState
-	unregister    func()
+	limited         int64
+	unscoped        bool
+	retired         map[string]bool
+	result          Result
+	module          *graphsql.Module
+	records         *recordsql.Module
+	copyState       *CopyState
+	unregister      func()
+	inStep          bool
+	pendingRollback bool
+	// unsettled is why the last transaction's end is not known.
+	unsettled     error
 	deadlineAfter sqlconn.After
 	spent         time.Duration
 	release       func()
@@ -110,6 +114,11 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	if in.Broker == nil || in.Budget == nil {
 		return nil, fail(Admission, "missing host authority or memory budget")
 	}
+	if in.Records != nil && !readonly {
+		// Records an earlier run left are settled before this connection can
+		// hold a lease. One that cannot be settled stays and blocks nothing here.
+		_ = in.Records.host.Store.Recover(ctx, in.Records.host.SessionID)
+	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
 		return nil, err
@@ -135,10 +144,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		copyState: cs,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
-	s.unregister = cs.RegisterDiscard(func() {
-		// The refusal that triggers this also stops finish, which reports a failed rollback.
-		_ = s.rollbackUncommitted(ctx)
-	})
+	s.unregister = cs.RegisterDiscard(func() { s.rollbackUncommitted(ctx) })
 	ok := false
 	defer func() {
 		if !ok {
@@ -172,11 +178,26 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
+	writableRecords, reservedNames := s.bindRecords(main, readonly || main.Staged != nil)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
-	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
+	recordsSchemas := map[string]bool{}
+	if main.Records {
+		recordsSchemas["main"] = true
+	}
+	s.store.policy = admit.Policy{
+		ReadOnly:             ro,
+		Records:              main.Records,
+		Objects:              map[string]schema.Object{},
+		Schemas:              map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true},
+		Sourceless:           map[string]bool{"main": main.Records},
+		Reach:                main.Reach,
+		WritableRecords:      writableRecords,
+		ReservedRequestNames: reservedNames,
+		RecordsSchemas:       recordsSchemas,
+	}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}

@@ -66,8 +66,9 @@ type programEvaluation struct {
 	objectiveBinding *invocation.ProgramObjectiveBinding
 	failureAttempt   *commandFailureAttempt
 	// stages carries the program's external stages into its job if it continues.
-	stages  *stageTracker
-	release func()
+	stages           *stageTracker
+	settleInvocation func(context.Context) error
+	release          func()
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
@@ -424,7 +425,14 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
+		invocationErr := e.invokeSettlement(ctx)
+		if invocationErr != nil {
+			// After a background job the call has already answered, so this is
+			// the only report.
+			slog.WarnContext(ctx, "work left for the end of the command failed", "error", invocationErr)
+		}
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
+		err = errors.Join(invocationErr, err)
 		settled <- err
 		delayed.onAfterJobs(ctx, settlement, err)
 		lifetime.settled()
@@ -445,7 +453,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
-		return programSettlement{}, errors.Join(feedbackErr, settleErr)
+		return programSettlement{}, errors.Join(settleEvalErr(evalErr, settleErr), feedbackErr, settleErr)
 	}
 	facts := receiptFacts{
 		refusal:        refusal,
@@ -495,6 +503,20 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
+	if e.settleInvocation == nil {
+		return nil
+	}
+	return e.settleInvocation(context.WithoutCancel(ctx))
+}
+
+func settleEvalErr(evalErr, settleErr error) error {
+	if settleErr == nil {
+		return nil
+	}
+	return evalErr
 }
 
 // programLifetime releases a program's plan and frame once both the tool call

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 )
 
 func (s stagedDatabase) runWithContext(t *testing.T, ctx context.Context, code string) *portablepython.ToolResponse {
@@ -33,45 +34,53 @@ func (s stagedDatabase) runWithContext(t *testing.T, ctx context.Context, code s
 	return resp
 }
 
-// Exit with an open transaction never commits: nothing publishes and the
-// settlement reports the discarded statements. Control: committing before
-// exit stages the row instead of discarding it.
+// Exit with an open transaction never commits, whichever database it is on:
+// nothing is applied and the settlement reports the discarded statements.
+// Control: committing before exit applies the row and discards nothing.
 func TestGuestSurfaceExitWithOpenTransaction(t *testing.T) {
-	seed := "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'a')"
-	s := newStagedDatabase(t, true, seed)
-	before := imageDigest(t, s.committed)
-
-	resp := s.run(t, `
-db = sqlite3.connect(PATH)
-db.execute("INSERT INTO notes VALUES(2, 'uncommitted')")
-assert db.in_transaction is True
-assert db.execute("SELECT count(*) FROM notes").fetchone() == (2,)
-`)
-	if resp.ExitCode != 0 || !resp.CleanCompletion {
-		t.Fatalf("open tx exit: exit=%d clean=%t stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
-	}
-	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseDiscarded || resp.Databases.Roots != 0 || resp.Databases.DiscardedStatements != 1 {
-		t.Fatalf("open tx settlement = %+v, want outcome=discarded roots=0 discarded_statements=1", resp.Databases)
-	}
-	if imageDigest(t, s.committed) != before {
-		t.Fatal("open transaction exit modified committed image")
-	}
-	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
-		t.Fatalf("staged images remain: %v %v", left, err)
-	}
-
-	// Control: committing before exit saves the row and discards nothing.
-	ctrl := newStagedDatabase(t, true, seed)
-	cresp := ctrl.run(t, `
-db = sqlite3.connect(PATH)
-db.execute("INSERT INTO notes VALUES(2, 'committed')")
-db.commit()
-`)
-	if cresp.ExitCode != 0 || !cresp.CleanCompletion {
-		t.Fatalf("commit control: exit=%d clean=%t stderr=%q", cresp.ExitCode, cresp.CleanCompletion, cresp.Stderr)
-	}
-	if cresp.Databases == nil || cresp.Databases.Outcome != portablepython.DatabasePublished || cresp.Databases.Roots != 1 || cresp.Databases.DiscardedStatements != 0 {
-		t.Fatalf("commit control settlement = %+v, want outcome=published roots=1 discarded_statements=0", cresp.Databases)
+	const seed = "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'a')"
+	for _, tc := range []struct {
+		name, insert, count string
+		target              string
+		published           int
+	}{
+		{"workspace", "INSERT INTO notes VALUES(2, 'open')", "SELECT count(*) FROM notes WHERE k=2", "PATHS[0]", 1},
+		{"records", "INSERT INTO shared_findings(summary, ref) VALUES('open', 'r')", "SELECT count(*) FROM shared_findings", "PATHS[1]", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, commit := range []bool{false, true} {
+				s := newRecordsDatabase(t, seed)
+				before := imageDigest(t, s.committed)
+				code := "db = sqlite3.connect(" + tc.target + ")\ndb.execute(\"" + tc.insert + "\")\nassert db.in_transaction is True\nassert db.execute(\"" + tc.count + "\").fetchone() == (1,)\n"
+				if commit {
+					code += "db.commit()\n"
+				}
+				resp := s.run(t, code)
+				if resp.ExitCode != 0 || !resp.CleanCompletion {
+					t.Fatalf("commit=%t: exit=%d clean=%t stderr=%q stop=%+v", commit, resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+				}
+				applied := len(s.bench.Effects(recordcommitstest.Findings, ""))
+				if imageDigest(t, s.committed) != before {
+					applied++
+				}
+				want := 0
+				if commit {
+					want = 1
+				}
+				if applied != want {
+					t.Fatalf("commit=%t applied %d changes, want %d", commit, applied, want)
+				}
+				switch d := resp.Databases; {
+				case !commit && (d == nil || d.Outcome != portablepython.DatabaseDiscarded || d.Roots != 0 || d.DiscardedStatements != 1):
+					t.Fatalf("open transaction settlement = %+v, want one discarded statement", d)
+				case commit && (d == nil || d.Outcome != portablepython.DatabasePublished || d.Roots != tc.published || d.RecordCommits != 1-tc.published || d.DiscardedStatements != 0):
+					t.Fatalf("commit settlement = %+v, want one saved change", d)
+				}
+				if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil && !os.IsNotExist(err) || len(left) != 0 {
+					t.Fatalf("staged images remain: %v %v", left, err)
+				}
+			}
+		})
 	}
 }
 

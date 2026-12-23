@@ -126,3 +126,42 @@ func TestRetiredBytesAndJournalChurn(t *testing.T) {
 		t.Fatal(d.usage.reserved)
 	}
 }
+
+// Recovery takes a root file as it finds it. A file that left or came back
+// changes no other root's writer and no later writer of its own.
+func TestHoldRootLeavesOtherWritersAlone(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "restrict directory", os.Chmod(dir, 0o700))
+	d := NewDirectory(dir, nil)
+	path := filepath.Join(dir, "moved.sqlite")
+	testutil.FailErr(t, "write root", os.WriteFile(path, make([]byte, 4096), 0o600))
+	release, err := d.acquire(t.Context(), "live")
+	testutil.FailErr(t, "acquire live root", err)
+	defer release()
+	publish := func(n int64) {
+		t.Helper()
+		testutil.FailErr(t, "publish beside recovery", d.publish(t.Context(), "live", n, func() error {
+			return os.WriteFile(filepath.Join(dir, "live.sqlite"), make([]byte, n), 0o600)
+		}))
+	}
+	testutil.FailErr(t, "move root away", os.Rename(path, path+".away"))
+	if held, err := d.HoldRoot(t.Context(), "moved"); err == nil {
+		held.Release()
+		t.Fatal("held a root that is not there")
+	}
+	publish(4096)
+	testutil.FailErr(t, "return root", os.Rename(path+".away", path))
+	held, err := d.HoldRoot(t.Context(), "moved")
+	testutil.FailErr(t, "hold returned root", err)
+	if _, err := d.acquire(t.Context(), "moved"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("writer beside recovery: %v", err)
+	}
+	held.Release()
+	publish(8192)
+	again, err := d.acquire(t.Context(), "moved")
+	testutil.FailErr(t, "write the returned root", err)
+	again()
+	if d.usage.total != 4096+8192 {
+		t.Fatalf("total %d", d.usage.total)
+	}
+}

@@ -879,3 +879,31 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 	f.decision = &pending
 	return report, errors.Join(pubErr, saveErr)
 }
+
+// withRecords adds what became of the program's record commits. failed is why
+// the changes that waited for its end did not all take effect.
+func (d *DatabaseSettlement) withRecords(execution string, saved int, failed error) *DatabaseSettlement {
+	if saved == 0 && failed == nil {
+		return d
+	}
+	if d == nil {
+		d = &DatabaseSettlement{Outcome: DatabasePublished, ExecutionID: execution}
+		if failed != nil {
+			d.Outcome = DatabaseRefused
+		}
+	}
+	d.RecordCommits = saved
+	if failed == nil {
+		return d
+	}
+	if d.Reason == "" {
+		d.Reason = string(shell.Kind(failed))
+	}
+	switch {
+	case shell.Kind(failed) == shell.Uncertain:
+		d.Outcome = DatabaseInterrupted
+	case d.Outcome == DatabasePublished, d.Outcome == DatabaseOverlayPending, saved > 0 && d.Outcome == DatabaseRefused:
+		d.Outcome = DatabasePartialSettlement
+	}
+	return d
+}

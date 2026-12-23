@@ -19,7 +19,7 @@ func isDMLToken(tok string) bool {
 }
 
 func isActualDML(toks []string, p *admit.Plan) bool {
-	return len(toks) > 0 && isDMLToken(toks[0]) && !p.DDL && p.Control == "" && p.Explain == 0 && len(p.Writes) > 0
+	return len(toks) > 0 && isDMLToken(toks[0]) && !p.DDL && p.Control == "" && p.Explain == 0 && (len(p.Writes) > 0 || p.HasRequestWrites())
 }
 
 func beginClause(mode string) (string, error) {
@@ -56,8 +56,8 @@ func (r *Reader) UncommittedWrites() int {
 func (r *Reader) Begin(mode string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	return r.beginLocked(mode)
 }
@@ -67,8 +67,8 @@ func (r *Reader) Begin(mode string) error {
 func (r *Reader) BeginImplicitMode(text, mode string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return err
 	}
 	if len(text) > sqlconn.MaxSQL {
 		return fail(BudgetExceeded, "oversized SQL")
@@ -126,8 +126,8 @@ func (r *Reader) OpenMany(text string) (*ManyStmt, error) {
 }
 
 func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
-	if r.s == nil || r.active != nil {
-		return nil, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return nil, err
 	}
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")
@@ -181,8 +181,11 @@ func (m *ManyStmt) Step(params Parameters) (int64, error) {
 	r := m.owner
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil || m.plan == nil {
-		return 0, fail(Admission, "reader unavailable")
+	if err := r.available(); err != nil {
+		return 0, err
+	}
+	if m.plan == nil {
+		return 0, fail(Admission, "closed statement")
 	}
 	if err := r.s.store.leases["main"].Validate(r.ctx); err != nil {
 		return 0, &diagnostic{err}
@@ -249,23 +252,15 @@ func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error)
 }
 
 func (r *Reader) executeManyRow(ctx context.Context, p *admit.Plan) error {
-	s := r.s
-	s.module.Begin(ctx)
-	defer s.module.End()
-	defer func() { s.store.tracing = nil }()
-	clear(s.store.evaluated)
-	return s.withTemp(ctx, func() error {
-		deps, err := s.dependencies(ctx, p)
+	return r.s.step(ctx, p, func(ctx context.Context) error {
+		deps, err := r.s.dependencies(ctx, p)
 		if err != nil {
 			return err
 		}
-		if deps.incomplete() {
-			return ErrPartial
-		}
-		if err := s.settleWrite(ctx, p, deps); err != nil {
+		if err := r.s.settleWrite(ctx, p, deps, true); err != nil {
 			return err
 		}
-		s.store.retainViews()
+		r.s.store.retainViews()
 		return nil
 	})
 }

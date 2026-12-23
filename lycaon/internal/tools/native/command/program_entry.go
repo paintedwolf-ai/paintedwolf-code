@@ -299,7 +299,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	return r.attend(callCtx, &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
-		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, release: release, callTC: callTC,
+		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, settleInvocation: owners.SettleInvocation, release: release, callTC: callTC,
 	})
 }
 

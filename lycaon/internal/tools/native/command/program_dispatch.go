@@ -90,6 +90,10 @@ type ProgramOwners struct {
 	Redirections  func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
 	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
 	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	// SettleInvocation runs once at outer invocation end (after program
+	// evaluation and supervised jobs finish) so deferred request effects
+	// surface outcomes and errors through the command result.
+	SettleInvocation func(context.Context) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.

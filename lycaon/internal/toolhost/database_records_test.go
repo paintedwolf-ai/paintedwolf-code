@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -834,5 +835,67 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 				t.Fatalf("%s: synthetic secret leaked unscreened in delivered stdout: %q", tc.name, got.Stdout)
 			}
 		})
+	}
+}
+
+// recordWriteFixture runs commands that may write session records.
+func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.Bench) {
+	t.Helper()
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	bench := recordcommitstest.New(t, f.Session)
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = bench.Readers()
+		tc.Host.RecordRequests = &shell.RecordRequestHost{Store: bench.Store, SessionID: f.Session, Principal: "worker", WritableRecords: recordcommitstest.Specs(), IDMinter: bench.Mint}
+	}
+	return f, bench
+}
+
+func insertResource(name string) string {
+	return `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO host_resources(name) VALUES ('` + name + `')"`
+}
+
+// End-of-call requests wait for the whole command, through every sqlite3 in it
+// and a later failure, and then run once.
+func TestCommandSettlesEndOfCallRequestsAfterItsLastProgram(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	got := callComposedProgram(t, f, insertResource("one")+" && "+insertResource("two")+" && false")
+	if got.Status == 0 {
+		t.Fatalf("the trailing false succeeded: %+v", got)
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"one", "two"}) || len(bench.Unsettled()) != 0 {
+		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
+	}
+}
+
+// A failure at the end of the command reaches its result, and recovery applies
+// the requests once.
+func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	// The commit is the first durable step and the end of the call the second.
+	bench.Faults.Arm(2, recordcommitstest.FailBefore)
+	_, err := f.Call(t, t.Context(), insertResource("late"))
+	var stop *toolrejection.ToolReject
+	if !errors.As(err, &stop) || stop.Code != policycode.CommandDatabaseStateUnverified {
+		t.Fatalf("command result %v", err)
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
+		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
+	}
+	bench.Open()
+	for range 2 {
+		testutil.FailErr(t, "recover", bench.Store.RecoverAll(t.Context()))
+	}
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"late"}) {
+		t.Fatalf("applied %v", applied)
 	}
 }

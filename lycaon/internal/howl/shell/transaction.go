@@ -101,27 +101,53 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
-// rollbackUncommitted drops work not yet committed and frees the writer.
-func (s *session) rollbackUncommitted(ctx context.Context) error {
-	if s == nil || s.store.c == nil {
-		return nil
+// rollbackUncommitted discards the open transaction. When SQLite cannot end it,
+// the session takes no further statement and holds the writer until it closes.
+func (s *session) rollbackUncommitted(ctx context.Context) {
+	if s == nil {
+		return
 	}
-	var err error
-	if !s.store.autocommit() {
-		_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if s.records != nil {
+		s.records.DiscardStaged()
 	}
 	s.discard(0)
-	s.store.releaseWriter()
+	if s.inStep {
+		s.pendingRollback = true
+		s.store.tx.requests = nil
+		return
+	}
 	s.store.tx = transaction{}
-	return err
+	if s.endTransaction(ctx) == nil {
+		s.store.releaseWriter()
+	}
 }
 
 // rollbackAfter rolls back because of cause and keeps a failed rollback with it.
 func (s *session) rollbackAfter(ctx context.Context, cause error) error {
-	if err := s.rollbackUncommitted(ctx); err != nil {
-		return errors.Join(cause, err)
+	s.rollbackUncommitted(ctx)
+	if s.unsettled != nil {
+		return errors.Join(cause, s.unsettled)
 	}
 	return cause
+}
+
+// endTransaction rolls back a transaction that is still open.
+func (s *session) endTransaction(ctx context.Context) error {
+	if s.store.c != nil && !s.store.autocommit() {
+		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && !s.store.autocommit() {
+			s.unsettled = err
+			return err
+		}
+	}
+	return nil
+}
+
+// usable refuses work on a connection whose last transaction has no known end.
+func (s *session) usable() error {
+	if s.unsettled == nil {
+		return nil
+	}
+	return classify(Uncertain, s.unsettled)
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
@@ -162,9 +188,13 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	return nil
 }
 
-func (s *session) finish(ctx context.Context, sql string) error {
+func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
+	}
+	records, err := s.approveRequests(ctx)
+	if err != nil {
+		return s.rollbackAfter(ctx, err)
 	}
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
@@ -195,9 +225,12 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		return s.commitRequests(ctx, records)
 	}
 	if s.store.isStaged() {
 		return s.finishStaged(ctx, sql)
@@ -235,6 +268,11 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		}
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	pending, err := s.prepareRequests(ctx, commit.Generation, records)
+	if err != nil {
+		return s.rollbackAfter(ctx, err)
+	}
+	committed := false
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -243,21 +281,27 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			committed = true
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
+			s.records.DiscardStaged()
 		}
 		return err
 	})
+	requestErr := s.finishRequests(ctx, pending, committed, commit.Generation)
 	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
+		if pending != nil {
+			s.rollbackUncommitted(ctx)
+		}
+		return errors.Join(requestErr, fmt.Errorf("workspace publication: %w", err))
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(requestErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
@@ -296,6 +340,9 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		saved := proof{}
 		saved.merge(tx.deps)
 		tx.marks = append(tx.marks, mark{affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending), requests: len(tx.requests)})
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -307,10 +354,19 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.dropped = maps.Clone(m.dropped)
 		tx.requests = tx.requests[:m.requests]
 		tx.marks = tx.marks[:index+1]
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.discard(0)
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":

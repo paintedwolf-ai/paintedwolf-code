@@ -67,6 +67,9 @@ type workspaceSession struct {
 	// all of them, so each must stay authorized until settlement.
 	used            map[string]bool
 	discardedWrites int
+	// records is this run's use of the writable record relations, shared by
+	// its connections.
+	records *shell.RecordRequests
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
@@ -99,6 +102,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		s.cancel()
 		return nil
 	}
+	s.records = d.RecordRequests.Begin(d.ToolCallID)
 	return s
 }
 func (s *workspaceSession) alive() bool {
@@ -158,7 +162,6 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	revoked := false
 	switch {
 	case s.usage.Requests > 32768:
-		err = errWorkspace
 		err = errWorkspaceLimit
 	default:
 		if validateErr := s.validate(s.ctx); validateErr != nil {
@@ -319,10 +322,16 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			CopyState:   s.copyState,
 			OperationID: s.access.OperationID,
 			Previews:    s.access.Previews[rootName],
+			Records:     s.records,
 		}
 		open := shell.OpenReader
 		var unstaged error
-		if s.access.Writable[rootName] {
+		switch {
+		case s.access.recordsWritable(rootName):
+			open = func(ctx context.Context, in shell.Invocation) (*shell.Reader, error) {
+				return shell.OpenSession(ctx, in, false)
+			}
+		case s.access.Writable[rootName]:
 			b, err := s.staged(q.Root)
 			switch {
 			case err == nil:

@@ -340,9 +340,6 @@ func (s *session) abandonStaged(ctx context.Context) error {
 	if !s.store.isStaged() || s.store.autocommit() {
 		return nil
 	}
-	_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
-	s.discard(0)
-	s.store.tx = transaction{}
-	s.store.releaseWriter()
-	return err
+	s.rollbackUncommitted(ctx)
+	return s.unsettled
 }

@@ -60,6 +60,13 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 			wantDBCommits: 1,
 		},
 		{
+			name:          "record_commits_beside_a_discarded_root",
+			in:            &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 1, RecordCommits: 2},
+			wantCode:      policycode.CommandDatabaseStopped,
+			wantFlag:      "database_discarded",
+			wantDBCommits: 2,
+		},
+		{
 			name:     "conflict",
 			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: "stale_generation", Objects: []string{"notes"}},
 			wantCode: policycode.CommandDatabaseStopped,
@@ -258,7 +265,7 @@ func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 type settlementNoSource struct{}
 
 func (settlementNoSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{"snapshot": {{int64(1), "epoch", "visible"}}}}, nil
+	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{"snapshot": {{int64(1), "epoch", "visible", nil, int64(0)}}}}, nil
 }
 func (settlementNoSource) Close() error { return nil }
 
@@ -523,8 +530,8 @@ func TestPythonDatabaseSettlementStopFromProductionSettlement(t *testing.T) {
 				"program_completed_effects": int64(0),
 				"program_uncertain_effects": int64(0),
 			},
-			DatabaseDiscovery: func(context.Context, string, string) (string, string) {
-				return workspace.QuotedOperand("db", first), ""
+			DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+				return toolrejection.DatabaseRecovery{Discovery: workspace.QuotedOperand("db", first)}, true
 			},
 			NoFallback: true,
 		}

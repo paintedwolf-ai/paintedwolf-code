@@ -28,7 +28,7 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		}
 	}
 	code, reason, objects := settlementFailureDetail(ds)
-	committedDB := committedDatabaseRoots(ds)
+	committedDB := committedDatabaseChanges(ds)
 	publishedFiles := publishedFileEffects(fileReport)
 	uncertain := ds.Outcome == portablepython.DatabaseInterrupted
 	uncertainEffects := int64(0)
@@ -88,7 +88,7 @@ func attachDatabaseSettlementFacts(data map[string]any, ds *portablepython.Datab
 	if ds == nil {
 		return 0
 	}
-	committedDB := committedDatabaseRoots(ds)
+	committedDB := committedDatabaseChanges(ds)
 	if committedDB > 0 {
 		data["database_commits"] = int64(committedDB)
 	}
@@ -136,13 +136,14 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policy
 	return code, reason, objects
 }
 
-// committedDatabaseRoots counts only roots whose typed outcome is DatabasePublished.
-// File steps in CommittedSteps never imply a committed database root.
-func committedDatabaseRoots(ds *portablepython.DatabaseSettlement) int {
+// committedDatabaseChanges counts the roots whose typed outcome is
+// DatabasePublished and the record commits. File steps in CommittedSteps never
+// imply either.
+func committedDatabaseChanges(ds *portablepython.DatabaseSettlement) int {
 	if ds == nil {
 		return 0
 	}
-	n := 0
+	n := ds.RecordCommits
 	for _, ro := range ds.RootOutcomes {
 		if ro.Outcome == portablepython.DatabasePublished {
 			n++
