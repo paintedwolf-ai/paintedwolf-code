@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
 	"testing"
 	"time"
-	"weak"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -234,8 +232,8 @@ func TestBrokerOversizedCPURequestRunsAlone(t *testing.T) {
 	release()
 }
 
-// A request's interests stand for everything its caller can reach.
-func TestBrokerReleasesSettledRequests(t *testing.T) {
+// A request reaches its caller's whole graph, and the queue outlives the caller.
+func TestBrokerKeepsOnlyWaitingRequests(t *testing.T) {
 	for name, tc := range map[string]struct {
 		maxWait time.Duration
 		settle  func(release func(), cancel context.CancelFunc)
@@ -251,16 +249,14 @@ func TestBrokerReleasesSettledRequests(t *testing.T) {
 			testutil.FailErr(t, "occupy io", err)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			interests := new(PriorityGroup)
-			held := weak.Make(interests)
 			settled := make(chan error, 1)
-			go func(req Request) {
-				done, acquireErr := b.Acquire(ctx, req)
+			go func() {
+				done, acquireErr := b.Acquire(ctx, Request{MaxWait: tc.maxWait, Resources: []Resource{ResourceIO}})
 				if done != nil {
 					done()
 				}
 				settled <- acquireErr
-			}(Request{Interests: interests, MaxWait: tc.maxWait, Resources: []Resource{ResourceIO}})
+			}()
 			if tc.maxWait == 0 {
 				waitForPending(t, b, 1)
 			}
@@ -268,11 +264,13 @@ func TestBrokerReleasesSettledRequests(t *testing.T) {
 			if got := <-settled; !errors.Is(got, tc.want) {
 				t.Fatalf("request ended with %v, want %v", got, tc.want)
 			}
-			testutil.WaitFor(t, "the settled request is released", func() bool {
-				runtime.GC()
-				return held.Value() == nil
-			})
-			runtime.KeepAlive(b)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			for slot, kept := range b.pending[:cap(b.pending)] {
+				if kept != nil {
+					t.Fatalf("slot %d of the queue still holds a settled request", slot)
+				}
+			}
 		})
 	}
 }
