@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 )
 
 func numberedDeliveryLedger(t *testing.T, path string, startLine int, lines []string) evidence.Ledger {

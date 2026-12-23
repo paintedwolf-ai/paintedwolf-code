@@ -39,7 +39,7 @@ func renderJobGuidanceForRep(t *testing.T, s *promptrender.Stock, rep jobWaitAut
 		block := inject.RenderCommandJobsBlock(
 			t.Context(), prompts.NewInjectRenderer(s.Engine()),
 			rep.auth.Reader, rep.auth.Schemas["wait"],
-			"sess-worker-job", jobs, nil, jobClock, "worker:"+rep.workerState.AgentID,
+			"sess-worker-job", jobs, jobClock, "worker:"+rep.workerState.AgentID,
 		)
 		if strings.TrimSpace(block) == "" {
 			return nil
