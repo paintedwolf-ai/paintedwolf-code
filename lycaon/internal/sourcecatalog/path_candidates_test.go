@@ -20,6 +20,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// newTestCatalogWithWatch returns a catalog and a start function for its watch.
+// Only the test's own notifications reach the catalog, so no late delivery of a
+// fixture write can invalidate a read the test expects to complete.
 func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func()) {
 	t.Helper()
 	rootPath := t.TempDir()
@@ -33,6 +36,7 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			}
 		})
 		t.Cleanup(unbind)
+		repochangetest.ControlStream(t, rootPath)
 		repochangetest.Watch(t, rootPath)
 		testutil.WaitFor(t, "watcher coverage complete", func() bool {
 			cov := repochange.Coverage(rootPath)
@@ -985,6 +989,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	root.ID = "cand-telemetry-root"
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	repochangetest.ControlStream(t, root.Path)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)

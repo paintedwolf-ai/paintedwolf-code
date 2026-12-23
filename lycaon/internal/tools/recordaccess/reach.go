@@ -1,4 +1,5 @@
-package tools
+// Package recordaccess decides which host records an invocation may read.
+package recordaccess
 
 import (
 	"context"
@@ -6,22 +7,22 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// ErrRecordsUnavailable reports that the profile or the approval rules that
+// ErrUnavailable reports that the profile or the approval rules that
 // decide record access cannot be read. Records are then withheld.
-var ErrRecordsUnavailable = errors.New("host records authority unavailable")
+var ErrUnavailable = errors.New("host records authority unavailable")
 
-// RecordsProfiles narrows record kinds by the invocation's effective profile.
-type RecordsProfiles interface {
+// Profiles narrows record kinds by the invocation's effective profile.
+type Profiles interface {
 	RecordsReach(ctx context.Context, sessionID, profileID string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool)
 }
 
-// RecordsReach is the one decision on which host records this invocation may
-// read. SQL, Python and version files all take it from here.
-func (tc ToolContext) RecordsReach(ctx context.Context, profiles RecordsProfiles) (recordrelations.Reach, error) {
+// Reach is the one decision on which host records this invocation may read. SQL, Python and version files all take it from here.
+func Reach(ctx context.Context, tc tools.ToolContext, profiles Profiles) (recordrelations.Reach, error) {
 	if profiles == nil || tc.Host.RecordsApprovalGate == nil {
-		return recordrelations.Reach{}, ErrRecordsUnavailable
+		return recordrelations.Reach{}, ErrUnavailable
 	}
 	denied, asked := map[recordrelations.Kind]bool{}, map[recordrelations.Kind]bool{}
 	for _, kind := range recordrelations.Kinds() {
@@ -48,9 +49,9 @@ func (tc ToolContext) RecordsReach(ctx context.Context, profiles RecordsProfiles
 			asked[kind] = true
 		}
 	}
-	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, tc.RecordTopology())
+	reach, ok := profiles.RecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), denied, asked, Topology(tc))
 	if !ok {
-		return recordrelations.Reach{}, ErrRecordsUnavailable
+		return recordrelations.Reach{}, ErrUnavailable
 	}
 	return reach, nil
 }

@@ -24,7 +24,7 @@ type claimResult struct {
 	snapshot Snapshot
 	building bool
 	build    bool
-	done     <-chan struct{}
+	attempt  *buildAttempt
 	context  context.Context
 }
 
@@ -45,16 +45,24 @@ const (
 // snapshotRoot joins discovery without owning its lifetime.
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
+	var lastUnresolved error
 	for range maxRootBuildAttempts {
 		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
 		if claim.build {
 			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 		}
 		if claim.building || claim.build {
+			if !claim.build && c.onJoinWait != nil {
+				c.onJoinWait()
+			}
 			select {
 			case <-ctx.Done():
 				return c.snapshotAfterCancel(key, root, ctx.Err())
-			case <-claim.done:
+			case <-claim.attempt.done:
+			}
+			if claim.attempt.unresolvedErr != nil {
+				lastUnresolved = claim.attempt.unresolvedErr
+				continue
 			}
 		}
 		published := c.published(key)
@@ -65,7 +73,16 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 			return published, nil
 		}
 	}
-	return c.published(key), nil
+	published := c.published(key)
+	if published.State == "" {
+		published.State = StateWarming
+		published.Roots = []Root{root}
+		published.Refreshing = c.refreshing(key)
+	}
+	if lastUnresolved != nil {
+		return published, fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, lastUnresolved)
+	}
+	return published, fmt.Errorf("catalog root %s: %w", root.ID, ErrRefreshUnresolved)
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
@@ -98,7 +115,12 @@ func (c *Catalog) snapshotAfterCancel(key string, root Root, err error) (Snapsho
 	if published.State == StateReady {
 		return published, nil
 	}
-	return Snapshot{}, fmt.Errorf("catalog root %s: %w", root.ID, err)
+	if published.State == "" {
+		published.State = StateWarming
+		published.Roots = []Root{root}
+		published.Refreshing = c.refreshing(key)
+	}
+	return published, fmt.Errorf("catalog root %s: %w", root.ID, err)
 }
 
 // Current returns the last complete generation immediately and starts refresh
@@ -207,14 +229,14 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	rec.lastUsed = now
 	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) ||
 		(policy == rebuildExceptMoving && rec.snapshot.Moving) {
-		return claimResult{snapshot: rec.snapshot, building: rec.building, done: rec.done}
+		return claimResult{snapshot: rec.snapshot, building: rec.building, attempt: rec.attempt}
 	}
 	rec.building = true
-	rec.done = make(chan struct{})
+	rec.attempt = &buildAttempt{done: make(chan struct{})}
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	rec.cancel = cancel
 	c.evictLocked(key)
-	return claimResult{snapshot: rec.snapshot, building: true, build: true, done: rec.done, context: buildCtx}
+	return claimResult{snapshot: rec.snapshot, building: true, build: true, attempt: rec.attempt, context: buildCtx}
 }
 
 func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapshot {
@@ -263,7 +285,11 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
-	rec.settle()
+	var unresolvedErr error
+	if buildErr != nil && unresolvedBuild(buildErr) {
+		unresolvedErr = buildErr
+	}
+	rec.settle(unresolvedErr)
 	c.evictLocked(key)
 	return rec.snapshot
 }
@@ -357,13 +383,14 @@ func (c *Catalog) Observe(ctx context.Context, projectID string, roots []Root) (
 	if servable && current.State == StateReady {
 		return current, nil
 	}
-	return c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
+	out := c.snapshot(ctx, projectID, roots, rebuildExceptMoving)
+	return out.snapshot, out.err
 }
 
 // ObserveWithin serves the last complete generation, waiting at most grace for
 // the build replacing an unservable one; the bool reports whether it is current.
 // The build outlives the wait. With no complete generation, the error wraps
-// the expired wait.
+// the expired wait or unresolved refresh failure.
 func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []Root, grace time.Duration) (Snapshot, bool, error) {
 	current, _, servable := c.currentGeneration(ctx, projectID, roots)
 	if servable && current.State == StateReady {
@@ -371,11 +398,14 @@ func (c *Catalog) ObserveWithin(ctx context.Context, projectID string, roots []R
 	}
 	joinCtx, cancel := context.WithTimeout(ctx, grace)
 	defer cancel()
-	snapshot, err := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
-	if err != nil {
-		return Snapshot{}, false, err
+	out := c.snapshot(joinCtx, projectID, roots, rebuildAlways)
+	if out.err != nil {
+		if out.allUnresolved && out.allReady && out.snapshot.State == StateReady {
+			return out.snapshot, false, nil
+		}
+		return out.snapshot, false, out.err
 	}
-	return snapshot, joinCtx.Err() == nil, nil
+	return out.snapshot, joinCtx.Err() == nil, nil
 }
 
 // reconcileRequest names a root whose generation needs another pass; full

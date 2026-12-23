@@ -14,6 +14,15 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
+// DatabaseAccess is what a run is granted of the chat's databases. Without
+// Open it has none.
+type DatabaseAccess struct {
+	// Open admits the databases for one execution.
+	Open func(ctx context.Context, execution string) (Databases, error)
+	// Help describes how to connect to one of them.
+	Help func(ctx context.Context, namespace, basename string) (string, error)
+}
+
 // One per invocation. The mount has no host paths and a single duplex
 // request descriptor, with only one bounded response in flight.
 type workspaceDevice struct {
@@ -27,10 +36,10 @@ type workspaceDevice struct {
 // attachWorkspace mounts the session's databases into inv, or returns nil when
 // this run is not granted them or a local module would shadow their client.
 func (s *Service) attachWorkspace(ctx context.Context, req ToolRequest, inv *pythonruntime.Invocation, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceDevice {
-	if req.Databases == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
+	if req.Databases.Open == nil || !s.WorkspaceAvailable() || !workspaceImportFree(ctx, *inv) {
 		return nil
 	}
-	access, err := req.Databases(ctx, inv.ExecutionID)
+	access, err := req.Databases.Open(ctx, inv.ExecutionID)
 	if err != nil {
 		return nil
 	}

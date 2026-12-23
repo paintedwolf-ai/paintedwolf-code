@@ -4,10 +4,10 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -147,7 +147,7 @@ func stoppedAt(data map[string]any, statement *shell.StatementError, reason shel
 
 // noteLimitedFiles records the files a completed invocation left out at the
 // resource limit and whether any omission came from an unscoped read.
-func noteLimitedFiles(limited *tools.DatabaseLimits, result shell.Result) {
+func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {
 	if limited != nil && result.LimitedFiles > 0 {
 		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
 	}

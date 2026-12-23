@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -133,81 +135,98 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 	}}, nil
 }
 
-// readScanStatus returns session-level pass status and open/reopened counts by
-// closed severity set (zero counts included), authorized by session and project
-// authority independently of root mounting. Counts are computed per pass from
-// the authoritative pass inventory (PassScans) rather than a capped scan page.
-func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+// readScanStatus returns session-level pass status and the open findings of
+// each severity, authorized by session and project authority independently of
+// root mounting. A pass still missing a scanner's result has no counts, only
+// NULL, and a running one is reported as settling.
+func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	allPasses, err := p.Passes.ListPassesForProject(ctx, scope.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	sortPassesDesc(allPasses)
-	passes := make([]PassRecord, 0, len(allPasses))
-	for _, pass := range allPasses {
-		if pass.ProjectID == scope.ProjectID && len(pass.RequiredRoots) > 0 {
-			passes = append(passes, pass)
+	passes := slices.DeleteFunc(allPasses, func(pass PassRecord) bool {
+		return pass.ProjectID != scope.ProjectID || len(pass.RequiredRoots) == 0
+	})
+	sortPassesDesc(passes)
+	current := slices.IndexFunc(passes, func(pass PassRecord) bool { return pass.Complete })
+	var rows []recordrelations.ScanStatusRow
+	var gaps []recordrelations.Incomplete
+	for i, pass := range passes {
+		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
+		if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
+			continue
 		}
-	}
-	if len(passes) == 0 {
-		return nil, nil
-	}
-	countsByPass := make(map[string]map[string]int64, len(passes))
-	for _, pass := range passes {
-		passScans, err := p.Passes.PassScans(ctx, pass.PassID)
+		scans, err := p.Passes.PassScans(ctx, pass.PassID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		counts := map[string]int64{}
-		for _, s := range passScans {
-			if s.Status != api.CodeScanStatusComplete {
-				continue
-			}
-			if len(s.Findings) > 0 {
-				for _, f := range s.Findings {
-					if f.Properties != nil && f.Properties.Lycaon != nil &&
-						(f.Properties.Lycaon.Disposition == api.FindingDispositionFP ||
-							f.Properties.Lycaon.Disposition == api.FindingDispositionAcceptedRisk) {
-						continue
-					}
-					sev := normalizeSeverity(f.Level)
-					counts[sev]++
-				}
-			} else {
-				for lvl, n := range s.FindingsByLevel {
-					sev := normalizeSeverity(api.FindingLevel(lvl))
-					counts[sev] += int64(n)
-				}
-			}
+		missing := missingResults(pass, scans)
+		if missing > 0 && pass.State == scanbase.PassStateRunning {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: missing})
 		}
-		countsByPass[pass.PassID] = counts
-	}
-	var currentID string
-	latestID := passes[0].PassID
-	for _, pass := range passes {
-		if pass.Complete {
-			currentID = pass.PassID
-			break
-		}
-	}
-	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(closedSeverities))
-	for _, pass := range passes {
-		counts := countsByPass[pass.PassID]
-		for _, sev := range closedSeverities {
-			rows = append(rows, recordrelations.ScanStatusRow{
+		counts, known := openCounts(scans)
+		for _, level := range closedSeverities {
+			sev := string(level)
+			row := recordrelations.ScanStatusRow{
 				PassId:            pass.PassID,
 				StartedAt:         pass.StartedAt,
 				State:             pass.State,
 				Complete:          boolInt64(pass.Complete),
-				CurrentAssessment: boolInt64(pass.PassID == currentID),
-				LatestAttempt:     boolInt64(pass.PassID == latestID),
+				CurrentAssessment: isCurrent,
+				LatestAttempt:     isLatest,
 				Severity:          sev,
-				OpenCount:         counts[sev],
-			})
+			}
+			if missing == 0 && known {
+				n := counts[sev]
+				row.OpenCount = &n
+			}
+			rows = append(rows, row)
 		}
 	}
-	return rows, nil
+	return rows, gaps, nil
+}
+
+// wants reports whether a read's pushed equality still admits value.
+func wants(req recordrelations.Request, column string, value any) bool {
+	pushed, ok := req.Equal[column]
+	return !ok || pushed == value
+}
+
+// missingResults counts the scanners that owe the pass a root's result.
+func missingResults(pass PassRecord, scans []api.CodeScan) int64 {
+	var missing int64
+	for _, root := range pass.RequiredRoots {
+		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)
+		missing += int64(len(scanbase.MissingPassResults(pass.WantedScanners(root.RootID), rootScans)))
+	}
+	return missing
+}
+
+// openCounts counts open findings by severity. It reports false when a scan's
+// findings are no longer stored, so which of them are open is unknown.
+func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
+	counts := map[string]int64{}
+	for _, s := range scans {
+		if s.Status != api.CodeScanStatusComplete {
+			continue
+		}
+		if countsUnchecked(s) {
+			return nil, false
+		}
+		if len(s.Findings) == 0 {
+			for lvl, n := range s.FindingsByLevel {
+				counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
+			}
+			continue
+		}
+		for _, f := range s.Findings {
+			if scanfindings.Open(f) {
+				counts[normalizeSeverity(f.Level)]++
+			}
+		}
+	}
+	return counts, true
 }

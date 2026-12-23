@@ -43,6 +43,20 @@ func (q *Queries) BindFullPassWorkflowRun(ctx context.Context, arg BindFullPassW
 	return err
 }
 
+const fullPassAwaitsScan = `-- name: FullPassAwaitsScan :one
+SELECT CAST(EXISTS (
+  SELECT 1 FROM scan_series
+  WHERE desired_pass_id = ?1 OR dispatch_pass_id = ?1
+) AS INTEGER) AS awaits
+`
+
+func (q *Queries) FullPassAwaitsScan(ctx context.Context, passID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, fullPassAwaitsScan, passID)
+	var awaits int64
+	err := row.Scan(&awaits)
+	return awaits, err
+}
+
 const fullPassOwedForPath = `-- name: FullPassOwedForPath :one
 SELECT CAST(EXISTS (
   SELECT 1 FROM scan_series

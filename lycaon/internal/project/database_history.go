@@ -118,44 +118,6 @@ func readDatabaseSessionHistory(ctx context.Context, conn db.Handle) (map[string
 	return records, nil
 }
 
-func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	records, err := readDatabaseSessionHistory(ctx, r.db)
-	if err != nil {
-		return err
-	}
-	r.databaseHistory = records
-	// Reserve before the first post-restart mutation, even when the previous
-	// process served only reads and there has never been a root transition.
-	projects := map[string]string{}
-	for name, record := range records {
-		if record.Blocked {
-			continue
-		}
-		ns := record.Namespace
-		if ns == "" {
-			ns = projects[record.Project]
-			if ns == "" {
-				p, err := r.Get(ctx, record.Project)
-				if err != nil || p == nil {
-					record.Blocked = true
-					records[name] = record
-					continue
-				}
-				inv := workspace.Inventory{Retired: r.retiredVariablesLocked(p.ID)}
-				for _, root := range p.Roots {
-					inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
-				}
-				ns = inv.AvailableNamespace()
-				projects[p.ID] = ns
-			}
-		}
-		r.reserveDatabaseLocked(record.Project, name, ns)
-	}
-	return nil
-}
-
 func persistDatabaseHistoryChanges(ctx context.Context, q *db.Queries, state databaseHistory, ns string, before, after *Project, session string) (databaseHistory, bool, error) {
 	dirty := state.Namespace == ""
 	state.Namespace, state.Project, state.Session = ns, before.ID, session
@@ -195,36 +157,4 @@ func persistDatabaseHistoryChanges(ctx context.Context, q *db.Queries, state dat
 		return state, false, err
 	}
 	return state, true, nil
-}
-
-func (r *SQLRegistry) recordDatabaseHistory(ctx context.Context, tx *sql.Tx, before, after *Project) (func(), error) {
-	pending := map[string]databaseHistory{}
-	q := r.queries.WithTx(tx)
-	for session, ns := range r.databaseNamespaces[before.ID] {
-		state := r.databaseHistory[session]
-		if state.Blocked {
-			continue
-		}
-		next, dirty, err := persistDatabaseHistoryChanges(ctx, q, state, ns, before, after, session)
-		if err != nil {
-			return nil, err
-		}
-		if dirty {
-			pending[session] = next
-		}
-	}
-	return func() {
-		if r.databaseHistory == nil {
-			r.databaseHistory = map[string]databaseHistory{}
-		}
-		for name, state := range pending {
-			if state.known == nil {
-				state.known = map[spelling]bool{}
-			}
-			for _, c := range state.Changes[r.databaseHistory[name].Count:] {
-				state.known[spelling{c.ID, c.Label, c.Detached}] = true
-			}
-			r.databaseHistory[name] = state
-		}
-	}, nil
 }

@@ -6,15 +6,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// BuildDigestFromRows maps internal rows into a FindingsDigest wire shape.
-func BuildDigestFromRows(rows []Finding, sessionID string) api.FindingsDigest {
+// BuildDigestFromRows maps internal rows into a FindingsDigest wire shape. Its
+// revision is the newest row's id, the revision that row's event carries.
+func BuildDigestFromRows(rows []Finding) api.FindingsDigest {
 	out := make([]api.Finding, 0, len(rows))
+	var newest int64
 	for _, f := range rows {
 		out = append(out, ToWire(f))
+		newest = max(newest, f.ID)
 	}
 	return api.FindingsDigest{
 		Findings: out,
-		Revision: CurrentRevision(sessionID),
+		Revision: uint64(newest),
 	}
 }
 

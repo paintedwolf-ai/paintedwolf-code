@@ -205,7 +205,7 @@ func (e *Approvals) ApproveRecordsKinds(
 	targets := make([]hitl.ApprovalTarget, 0, len(kinds))
 	for _, k := range kinds {
 		kindLabels = append(kindLabels, string(k))
-		targets = append(targets, hitl.ApprovalTarget{Kind: "records", Label: string(k)})
+		targets = append(targets, hitl.ApprovalTarget{Kind: api.ApprovalTargetKindRecords, Label: string(k)})
 	}
 	relLabels := make([]string, 0, len(rels))
 	for _, r := range rels {
