@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
@@ -73,14 +75,12 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 			textStep("Turn finished."),
 		)
 		recording := llmtest.NewRecordingClient(mock)
+		// Nobody is asked, so the project rule alone decides.
+		configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 		h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 		srv := h.Server
 		projectDir := t.TempDir()
 		testutil.FailErr(t, "write seed file", os.WriteFile(filepath.Join(projectDir, "seed.txt"), []byte(seedBody), 0o644))
-		// These calls need no person, so the project rule alone decides them.
-		overlayDir := filepath.Join(projectDir, settingsoverlay.DirName())
-		testutil.FailErr(t, "create overlay", os.MkdirAll(overlayDir, 0o755))
-		testutil.FailErr(t, "write approvals", os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte("rules:\n  - category: tool\n    pattern: command\n    effect: allow\n"), 0o600))
 		if strings.TrimSpace(rulesYAML) != "" {
 			rulesDir := filepath.Join(projectDir, settingsoverlay.DirName(), "rules")
 			testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
