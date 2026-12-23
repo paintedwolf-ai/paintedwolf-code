@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -318,10 +319,10 @@ func TestAskModeRefusalProducersRenderSpecificCausesAndConditionedRecovery(t *te
 		for k, v := range extra {
 			data[k] = v
 		}
-		raw, err := fmtReject.Format(rej.Code, data)
-		testutil.FailErr(t, "Format "+rej.Code, err)
+		raw, err := fmtReject.Format(rej.Code.String(), data)
+		testutil.FailErr(t, "Format "+rej.Code.String(), err)
 		parsed, err := fmtReject.Parse(raw)
-		testutil.FailErr(t, "Parse "+rej.Code, err)
+		testutil.FailErr(t, "Parse "+rej.Code.String(), err)
 		if parsed.What == "" || parsed.Cause == "" || parsed.Fix == "" {
 			t.Fatalf("rendered %s missing What/Cause/Fix:\n%s", rej.Code, raw)
 		}
@@ -436,7 +437,7 @@ func assertAskWorkerMutatingProfileVsWriteScope(t *testing.T, renderToolReject a
 
 func assertAskConnectedMcpToolWithoutReadonlyHint(t *testing.T, renderToolReject askRejectRenderer) {
 	mcpRej := &toolrejection.ToolReject{
-		Code: tools.AskModeActiveCode,
+		Code: policycode.SessionAskModeActive,
 		Data: map[string]any{
 			"tool":     "mcp_github_create_issue",
 			"provider": "github",
@@ -458,7 +459,7 @@ func assertAskConnectedMcpToolWithoutReadonlyHint(t *testing.T, renderToolReject
 
 func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRenderer) {
 	wfRej := &toolrejection.ToolReject{
-		Code: "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT",
+		Code: policycode.SessionAskModeWorkflowRequiresAgent,
 		Data: map[string]any{
 			"tool":        "workflow_advance",
 			"workflow_id": "feature-build",
@@ -481,7 +482,7 @@ func assertAskWorkflowRequiresAgent(t *testing.T, renderToolReject askRejectRend
 
 func assertAskSecretAskUser(t *testing.T, renderToolReject askRejectRenderer) {
 	secRej := &toolrejection.ToolReject{
-		Code: tools.AskModeActiveCode,
+		Code: policycode.SessionAskModeActive,
 		Data: map[string]any{
 			"tool":          "ask_user",
 			"reason":        "secret_input",
@@ -513,7 +514,7 @@ func assertAskUnavailableAlternativeOmitted(t *testing.T, renderToolReject askRe
 
 func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject askRejectRenderer) {
 	effRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "worker_readonly",
@@ -539,7 +540,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 	// Mixed-permission profile (web_research) without a candidate: both fallback variants (with
 	// expected_form and without expected_form) use profile-neutral wording.
 	mixedWithFormRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "web_research",
@@ -558,7 +559,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 	}
 
 	mixedNoFormRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "web_research",
@@ -578,7 +579,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 
 func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolReject askRejectRenderer) {
 	askAltRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"session_mode":  "ask",
@@ -607,7 +608,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	// Unknown reach (neither can_command nor tool_loadable+can_request_tools set, and no expected_form or
 	// code_instead) suppresses concrete run/load instruction and avoids unverified availability claims.
 	askUnknownRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"session_mode":  "ask",
@@ -627,7 +628,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	}
 
 	askLoadableRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":              "command",
 			"session_mode":      "ask",
@@ -648,7 +649,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	}
 
 	askNoAltRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
 			"session_mode":  "ask",
@@ -670,7 +671,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	}
 
 	delayedEffectRej := &toolrejection.ToolReject{
-		Code: "COMMAND_EFFECT_NOT_ALLOWED",
+		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":              "command",
 			"session_mode":      "agent",

@@ -23,6 +23,7 @@ from laya.common import QTYPES, build_sequence, collate_items
 
 sys.path.insert(0, os.path.dirname(__file__))
 import headfile  # noqa: E402
+from training_inputs import candidate_text, choice_question, rank_question  # noqa: E402
 import rows as rowfile  # noqa: E402
 from corpus import Corpus, decide_dir  # noqa: E402
 
@@ -32,8 +33,7 @@ DEFAULT_MODEL = os.environ.get("LYCAON_DECIDE_MODEL_ID", "convaiinnovations/laya
 # loadable tools, and a missed tool costs a round trip where an extra schema costs bytes.
 POS_WEIGHT = 6.0
 
-RANK_QUESTION = {"t": "score", "ins": "How relevant is this candidate to the task?",
-                 "crit": ["irrelevant", "low", "moderate", "high", "direct match"]}
+RANK_QUESTION = rank_question()
 
 
 def state_text(state):
@@ -58,13 +58,13 @@ def request_survival(tok, state, kept_tokens):
 
 def multi_item(tok, state, question, truth, max_len, head_max_len, family, host="", pos=None):
     """One multi-label item: the question's options as markers, a 0/1 target per option in
-    the sorted option order the host encodes. `truth` maps option -> 0/1/None; None options
+    the supplied option order the host encodes. `truth` maps option -> 0/1/None; None options
     are masked out of the loss. `head_max_len` is the engine's option budget, so the options
     are cut exactly as the host's engine cuts them. `pos` maps options to their positive
     weight; options it leaves out take the run's --pos-weight."""
-    q = {"t": "choice", "ins": question["instructions"], "crit": dict(question["options"])}
+    q = choice_question(question, sort_names=False)
     ids, markers = build_sequence(tok, state, q, max_len=max_len, head_max_len=head_max_len)
-    names = list(question["options"].keys())[: len(markers)]
+    names = list(q["crit"])[: len(markers)]
     # [CLS] question [SEP] options [SEP] state [SEP]: the state starts after the separator
     # that closes the options.
     close = next((i for i in range(markers[-1] if markers else 0, len(ids)) if ids[i] == tok.sep_token_id), len(ids))
@@ -185,7 +185,7 @@ def build_items(examples, corpus, rng, tok, max_len, head_max_len, families, ski
     independent head trains one item per tool option, with `tool_negatives` sampled
     negative tools per turn. Skills and needs are score pairs."""
     # Choice options in the engine's order: it keys them by name, sorted.
-    kind_q = {"t": "choice", "ins": corpus.spec["kind"]["instructions"], "crit": dict(sorted(corpus.spec["kind"]["options"].items()))}
+    kind_q = choice_question(corpus.spec["kind"], sort_names=True)
     kinds = list(kind_q["crit"])
     skill_cards = corpus.skill_cards()
     tool_cards = corpus.tool_cards()
@@ -216,13 +216,13 @@ def build_items(examples, corpus, rng, tok, max_len, head_max_len, families, ski
             loadable = [t for t in ex["offered"]["loadable"] if t in tool_cards]
             for n, request in enumerate(ex["labels"]["requests"]):
                 for name, level in request_levels(ex, n, loadable, rng, skill_scored, skill_zeros, observed["requests"]):
-                    text = "Task: %s\n\nCandidate:\n%s" % (request["need"], tool_cards[name])
+                    text = candidate_text(request["need"], tool_cards[name])
                     ids, markers = build_sequence(tok, text, RANK_QUESTION, max_len=max_len)
                     items.append({"ids": ids, "markers": markers, "qtype": QTYPES["score"], "label": level, "family": "requests", "host": host})
         if "skills" not in families_here or ex["partial"]:
             continue
         for name, level in skill_levels(ex, skill_cards, rng, skill_scored, skill_zeros, observed["skills"]):
-            text = "Task: %s\n\nCandidate:\n%s" % (ex["state"]["user"], skill_cards[name])
+            text = candidate_text(ex["state"]["user"], skill_cards[name])
             ids, markers = build_sequence(tok, text, RANK_QUESTION, max_len=max_len)
             items.append({"ids": ids, "markers": markers, "qtype": QTYPES["score"], "label": level, "family": "skills", "host": host})
     return items

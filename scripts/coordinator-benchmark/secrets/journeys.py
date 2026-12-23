@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 import random
 
+from model import RESOLVING_SLOTS
+
 
 @dataclass(frozen=True)
 class Step:
@@ -14,7 +16,7 @@ MINTS = (
     "generated_chat", "generated_project", "file_marked", "settings_entered",
     "composer_marked", "ask_user_response", "credential_file_evidence",
 )
-USES = ("command", "verify", "terminal_send", "curl", "mcp", "write", "edit")
+USES = tuple(RESOLVING_SLOTS.keys())
 FOLLOWUPS = {
     "generated_chat": ("replace", "expire", "promote", "hold", "delete_chat"),
     "generated_project": ("replace", "expire", "hold", "revoke"),

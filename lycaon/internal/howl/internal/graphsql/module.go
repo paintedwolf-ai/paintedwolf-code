@@ -52,7 +52,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 			m.objects[o.Name] = o
 		}
 	}
-	if err := d.RegisterModule("howl_graph", m); err != nil {
+	if err := d.RegisterModule(schema.GraphModule, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -120,6 +120,12 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 				}
 			}
 		}
+		if v, ok := root.source.(relation.PrefixSource); ok && scope.Prefix != "" && key == names[0] {
+			key += "\x00prefix\x00" + scope.Prefix
+			load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+				return v.LoadPrefix(ctx, names, scope.Prefix)
+			}
+		}
 	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
@@ -138,7 +144,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	}
 	release, err := m.reserve(m.statement, root, snapshot)
 	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, names, snapshot)
+		snapshot, release, err = m.shed(root, load, names, snapshot)
 	}
 	if err != nil {
 		return relation.Snapshot{}, err
@@ -182,7 +188,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
-	if len(args) != 3 || args[0] != "howl_graph" || m.aliases[args[1]] == nil {
+	if len(args) != 3 || args[0] != schema.GraphModule || m.aliases[args[1]] == nil {
 		return nil, errors.New("invalid module binding")
 	}
 	o, ok := m.objects[args[2]]

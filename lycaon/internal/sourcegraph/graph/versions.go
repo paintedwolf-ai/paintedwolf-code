@@ -1,6 +1,10 @@
 package graph
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
 
 // flowPass owns assignment and control-flow evidence for one document.
 // Ambiguity witnesses expire once the pass has emitted the document's edges.
@@ -64,7 +68,7 @@ func (pass *flowPass) reaches(i int, name string) {
 				if !d.flowAdmit(i) {
 					return
 				}
-				d.edge(w, i, "value", "possible")
+				d.edge(w, i, relation.EdgeValue, "possible")
 			}
 		}
 		var seen map[int]choice

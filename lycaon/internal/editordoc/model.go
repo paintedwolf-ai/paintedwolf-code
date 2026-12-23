@@ -97,6 +97,17 @@ func (d *Document) DraftSHA256() (string, error) {
 	return textfile.SHA256(encoded), nil
 }
 
+// MutationStatus is the journal state of one editor_mutations row.
+type MutationStatus string
+
+const (
+	MutationPrepared    MutationStatus = "prepared"
+	MutationFileApplied MutationStatus = "file_applied"
+	MutationComplete    MutationStatus = "complete"
+	MutationConflict    MutationStatus = "conflict"
+	MutationFailed      MutationStatus = "failed"
+)
+
 // Mutation journals a save with explicit user or agent attribution.
 type Mutation struct {
 	ClientID                                                    string
@@ -107,7 +118,8 @@ type Mutation struct {
 	ID, DocumentID, ProjectID, FileID, RootID, Path             string
 	InputDigest, ExpectedSHA256, AfterSHA256, Encoding, Content string
 	BeforeBytes, AfterBytes                                     []byte
-	Status, SessionID, Error, ResponseJSON                      string
+	Status                                                      MutationStatus
+	SessionID, Error, ResponseJSON                              string
 	Turn                                                        int
 	CreatedAt, UpdatedAt                                        time.Time
 	DraftRevision                                               int64

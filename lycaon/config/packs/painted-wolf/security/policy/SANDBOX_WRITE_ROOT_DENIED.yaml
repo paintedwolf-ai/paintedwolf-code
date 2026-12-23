@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_WRITE_ROOT_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_write_root
+x-paintedwolf-families: [isolation]
 message: this command cannot write outside the sandbox write roots
 what: '{{ tool }} was not granted write access to {{ paintedwolf.path }}.'
 cause: Write authority is not on this invocation.

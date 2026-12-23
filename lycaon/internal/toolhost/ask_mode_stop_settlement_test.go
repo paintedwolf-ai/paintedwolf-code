@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -130,8 +131,8 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 					source := shape(producer, reader+` "$db/root.db"`)
 					out := run(source)
 					stopped(source, out)
-					if out.StopCode != projectpaths.DatabaseOperandProtectedCode || out.Refusal == nil || out.Refusal.Code != projectpaths.DatabaseOperandProtectedCode || out.Refusal.Details[string(projectpaths.DatabaseRawRead)] != true {
-						t.Errorf("%s: want the raw read refusal %s, got %+v", source, projectpaths.DatabaseOperandProtectedCode, out)
+					if out.StopCode != policycode.CommandDatabaseOperandProtected.String() || out.Refusal == nil || out.Refusal.Code != policycode.CommandDatabaseOperandProtected.String() || out.Refusal.Details[string(projectpaths.DatabaseRawRead)] != true {
+						t.Errorf("%s: want the raw read refusal %s, got %+v", source, policycode.CommandDatabaseOperandProtected, out)
 					}
 					counts["host"]++
 				}

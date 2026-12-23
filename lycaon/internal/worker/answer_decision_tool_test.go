@@ -3,13 +3,14 @@ package worker
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,19 +75,21 @@ func answerDecisionService(t *testing.T, q *answerStubQueue, decisions sessionde
 func TestAnswerDecisionNeedsAShownQuestion(t *testing.T) {
 	q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
-	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	svc, resolver := answerDecisionService(t, q, decisions)
 	svc.Shown.(*shownOnce).hidden["job-1"] = true
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotShownCode || len(resolver.appended) != 0 {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown || len(resolver.appended) != 0 {
 		t.Fatalf("unshown answer = %v appended = %d", err, len(resolver.appended))
 	}
 	delete(svc.Shown.(*shownOnce).hidden, "job-1")
 	svc.Shown.(*shownOnce).taken["job-1"] = true
-	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != DecisionNotShownCode {
+	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown {
 		t.Fatalf("second answer = %v", err)
 	}
 }
@@ -98,9 +101,11 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 		Prompt: "Refactor the project", Brief: "Refactor the project",
 	}}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
-	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Refactor or work around?", Options: []string{"do A", "do B"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
@@ -121,18 +126,22 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 func TestAnswerDecisionValidation(t *testing.T) {
 	q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-other", Child: "child-1"}, decisionstest.Job{ID: "job-1", Child: "child-1"})
-	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-other", Question: "q", Options: []string{"a", "b"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	svc, _ := answerDecisionService(t, q, decisions)
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "a", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("mismatched decision: %v", err)
 	}
-	testutil.FailErr(t, "store matching decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", Options: []string{"a", "b"}, BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store matching decision", putErr)
+	}
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "neither: keep both paths", "")
 	testutil.FailErr(t, "free-text answer", err)
 	if out.Option != "neither: keep both paths" {
@@ -163,7 +172,7 @@ func TestAnswerDecisionMissingJobRetainsTypedDecisionFacts(t *testing.T) {
 	svc, _ := answerDecisionService(t, &answerStubQueue{}, decisionstest.New(t))
 	_, err := svc.AnswerJob(t.Context(), "parent", "fixer", "missing", "a", "coordinator")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("lost decision refusal: %#v / %v", reject, err)
 	}
 }
@@ -191,14 +200,71 @@ func TestWorkerSubjectRespectsSessionOwnership(t *testing.T) {
 func TestAnswerDecisionOpenQuestionTakesFreeText(t *testing.T) {
 	q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
 	decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
-	testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+	if _, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Which encoding does the caller expect?", BlockerClass: api.WorkerBlockerDecision,
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "store decision", putErr)
+	}
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
 	if out.Option != "2" || len(resolver.appended) != 1 || !answeredWith(resolver.appended[0], "2", api.FeedbackResponseText, DecisionResolvedByCoordinator) {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
+	}
+}
+
+type failingResolver struct{ err error }
+
+func (r failingResolver) Resolve(context.Context, api.WorkerDecisionRequest, api.Message) error {
+	return r.err
+}
+
+// A resolution that finds the decision gone, moved or not suspended refuses
+// with that typed code, as does an answer that names no job.
+func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
+	notSuspended := &DecisionStateError{JobID: "job-1", Status: "running"}
+	for err, want := range map[error]policycode.Code{
+		errDecisionMissing:     policycode.DecisionNotFound,
+		errDecisionJobMismatch: policycode.DecisionNotFound,
+		errDecisionChanged:     policycode.DecisionChanged,
+		notSuspended:           policycode.DecisionNotSuspended,
+	} {
+		q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
+		decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
+		_, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
+			ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
+		})
+		testutil.FailErr(t, "store decision", putErr)
+		svc, _ := answerDecisionService(t, q, decisions)
+		svc.Resolver = failingResolver{err: err}
+		_, got := svc.AnswerJob(t.Context(), "parent-1", "fixer", "job-1", "yes", "")
+		if reject := toolrejection.AsToolReject(got); reject == nil || reject.Code != want {
+			t.Fatalf("resolution failure %v = %v, want %s", err, got, want)
+		}
+		if _, got := svc.AnswerJob(t.Context(), "parent-1", "fixer", " ", "yes", ""); toolrejection.AsToolReject(got) == nil || toolrejection.AsToolReject(got).Code != policycode.DecisionNotFound {
+			t.Fatalf("answer without a job = %v, want %s", got, policycode.DecisionNotFound)
+		}
+	}
+}
+
+// A decision answer is read back only from a row its kind declares; the same
+// payload in any other row is not an answer.
+func TestDecisionAnswerIsReadOnlyFromItsDeclaredRow(t *testing.T) {
+	req := api.WorkerDecisionRequest{Question: "Which option?", Options: []string{"first option", "second option"}}
+	for _, by := range []string{DecisionResolvedByCoordinator, DecisionResolvedByUser} {
+		written := DecisionAnswerMessage(req, "first option", by)
+		for _, kind := range append(api.AllMessageKindValues(), "") {
+			row := written
+			row.Kind = kind
+			feedback, ok := DecisionAnswerFromMessage(row)
+			want := kind == api.MessageKindWorkerDecisionAnswer
+			if ok != want {
+				t.Errorf("resolved by %s, kind %q: read as answer %v, want %v", by, kind, ok, want)
+			}
+			if want && (feedback.Answer != "first option" || feedback.ResolvedBy != by) {
+				t.Errorf("resolved by %s: read %q by %q", by, feedback.Answer, feedback.ResolvedBy)
+			}
+		}
 	}
 }
 

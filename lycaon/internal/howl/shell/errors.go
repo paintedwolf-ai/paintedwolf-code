@@ -46,6 +46,8 @@ const (
 	RecordsReadOnly       ErrorKind = "records_read_only"
 	RecordsFilterRequired ErrorKind = "records_filter_required"
 	RecordsNotAvailable   ErrorKind = "records_not_available"
+	RecordsCopyRefused    ErrorKind = "records_copy_refused"
+	RecordsCoded          ErrorKind = "records_coded"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -57,6 +59,16 @@ func RecordsWrite(err error) (string, bool) {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) && denied.Records {
 		return denied.Target, true
+	}
+	return "", false
+}
+
+// RecordsReservedName returns the record relation whose name a refused new
+// table, view or index asked for.
+func RecordsReservedName(err error) (string, bool) {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) && denied.ReservedName != "" {
+		return denied.ReservedName, true
 	}
 	return "", false
 }
@@ -78,6 +90,25 @@ func RecordsDenied(err error) (*recordrelations.NotAvailableError, bool) {
 	var refusal *admit.Refusal
 	if errors.As(err, &refusal) && refusal.NotAvailable != nil {
 		return refusal.NotAvailable, true
+	}
+	return nil, false
+}
+
+// RecordsCopy returns the non-persistable relations read and the save target
+// named by a refused persistent copy.
+func RecordsCopy(err error) (*CopyRefusedError, bool) {
+	var refused *CopyRefusedError
+	ok := errors.As(err, &refused)
+	return refused, ok
+}
+
+// RecordsCodedReject returns a domain-typed coded error raised by a record
+// reader (such as SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND,
+// SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
+func RecordsCodedReject(err error) (recordrelations.CodedError, bool) {
+	var coded recordrelations.CodedError
+	if errors.As(err, &coded) && coded != nil && !coded.RejectCode().IsZero() {
+		return coded, true
 	}
 	return nil, false
 }
@@ -125,6 +156,12 @@ func Kind(err error) ErrorKind {
 	}
 	if _, ok := RecordsDenied(err); ok {
 		return RecordsNotAvailable
+	}
+	if _, ok := RecordsCopy(err); ok {
+		return RecordsCopyRefused
+	}
+	if _, ok := RecordsCodedReject(err); ok {
+		return RecordsCoded
 	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
@@ -248,7 +285,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable
+	return k == RecordsReadOnly || k == RecordsFilterRequired || k == RecordsNotAvailable || k == RecordsCopyRefused || k == RecordsCoded
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery
@@ -265,7 +302,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		return string(denied.Relation), true
 	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
 		return "", true
 	default:
 		return "", false
@@ -285,7 +322,7 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}
-	obj := s.store.policy.Objects[name]
+	obj := s.store.policy.Object("", name)
 	if obj.Kind != schema.Graph && obj.Kind != schema.Record && obj.Kind != schema.View {
 		return &lookupFailure{cause: err}
 	}

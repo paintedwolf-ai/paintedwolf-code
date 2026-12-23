@@ -122,13 +122,23 @@ func (d *document) languageImport(i int) bool {
 			return false
 		}
 		children := d.unit.children(i)
-		if len(children) != 2 || d.unit.nodes[children[1]].Kind != "identifier" {
+		if len(children) != 2 {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
 		target := d.unit.name(children[0])
-		module := path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart"))
-		d.bind(i, strings.ReplaceAll(module, "/", "."), "", d.unit.name(children[1]))
+		module := strings.ReplaceAll(path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart")), "/", ".")
+		switch c := children[1]; {
+		case d.unit.nodes[c].Kind == "identifier":
+			d.bind(i, module, "", d.unit.name(c))
+		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
+			// show names the only members the import binds.
+			for _, n := range d.unit.children(c) {
+				d.bind(n, module, d.unit.name(n), d.unit.name(n))
+			}
+		default:
+			d.gap(i, "imports", "unsupported_import")
+		}
 	case "arrow_renamed_identifier":
 		if d.unit.file.Lang != "scala" {
 			return false

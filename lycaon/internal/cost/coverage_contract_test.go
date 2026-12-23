@@ -3,14 +3,14 @@ package cost
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/modelfeed"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/modelfeed/modelfeedtest"
 	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 type coverageKindStub struct{ kind string }
@@ -21,10 +21,7 @@ func (s coverageKindStub) LocalFree(string) bool                  { return false
 
 // TestModelfeedEligibleModelsPriced covers every eligible fixture model.
 func TestModelfeedEligibleModelsPriced(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	thisFile := testpath.CallerFile()
 	fixture := filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json")
 	raw, err := os.ReadFile(fixture)
 	testutil.FailErr(t, "read models.dev fixture", err)
@@ -33,12 +30,15 @@ func TestModelfeedEligibleModelsPriced(t *testing.T) {
 	table := pricing.RateTableFromDocument(doc)
 	source := &PricedSource{ID: "models-dev", Table: table}
 
-	for _, kind := range modelfeed.MappedKinds() {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
+		spec, _ := kinds.Lookup(kind)
+		feedKey := spec.FeedKey
+		if feedKey == "" {
+			continue
+		}
 		t.Run(kind, func(t *testing.T) {
-			feedKey, ok := modelfeed.FeedKeyForKind(kind)
-			if !ok {
-				t.Fatalf("kind %q has no feed key mapping", kind)
-			}
 			eligible := doc.EligibleModels(feedKey)
 			if len(eligible) == 0 {
 				t.Fatalf("fixture feed %q has no ConversationEligible models for kind %q", feedKey, kind)

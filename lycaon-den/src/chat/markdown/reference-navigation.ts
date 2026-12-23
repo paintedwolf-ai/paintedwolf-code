@@ -4,6 +4,7 @@ import { openSourceLocation, type SourceNavigationAction } from "../../platform/
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { createPresentationIntent, createPresentationWaiting } from "../../ui/presentation.ts";
 import type { ProseNavigationIndex } from "./prose-navigation-index.ts";
+import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 type ReferenceSelection = {
   action: SourceNavigationAction;
@@ -40,7 +41,7 @@ export function createReferenceNavigation(props: {
       const ref = await props.resolve(state.referenceId, candidateIndex);
       if (!local.current()) return;
       if (!navigation.current()) { setChooser(undefined); return; }
-      if (ref?.status !== "resolved" || !ref.root_id || !ref.entry_kind) {
+      if (ref?.status !== NAVIGATION_STATUS.RESOLVED || !ref.root_id || !ref.entry_kind) {
         setChooser({ ...state, reference: ref, busy: false });
         return;
       }
@@ -69,7 +70,7 @@ export function createReferenceNavigation(props: {
     async activate(anchor: Element, referenceId: string, action: SourceNavigationAction) {
       const reference = props.navigation()?.references.get(referenceId);
       const state = { action, anchor, referenceId, reference, busy: false };
-      if (reference?.status === "ambiguous") {
+      if (reference?.status === NAVIGATION_STATUS.AMBIGUOUS) {
         selection.cancel();
         beginSourceNavigation();
         setChooser(state);

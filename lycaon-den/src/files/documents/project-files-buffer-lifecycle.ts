@@ -1,3 +1,4 @@
+import { isSnapshotBuffer, previewBufferKey, type FileBufferSource, type PreviewBufferSource } from "./file-buffer-source.ts";
 import { snapshot } from "solid-js";
 import { resolveWorkerBufferFacts } from "../source/worker-workspaces.ts";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
@@ -86,6 +87,7 @@ export function openFilesBuffer(
     path: string;
     intent: BufferOpenIntent;
     jobId?: string;
+    previewSource?: PreviewBufferSource;
     workspaceKey?: string;
     incarnation?: string;
     workerLabel?: string;
@@ -124,8 +126,16 @@ export function openFilesBuffer(
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
   const workspaceKey = args.workspaceKey?.trim() || undefined;
-  const isWorker = isWorkerFileBuffer(args);
-  const workerFacts = workspaceKey
+  const composed = isComposedBufferKind(args.kind ?? "text");
+  const isWorker = !args.previewSource && isWorkerFileBuffer({ kind: args.kind, workspaceKey, jobId });
+  const scope: FileBufferSource = args.previewSource?.source === "trust_change"
+    ? { source: "trust_change", reviewId: args.previewSource.reviewId, changeId: args.previewSource.changeId }
+    : args.previewSource?.source === "git_preview"
+      ? { source: "git_preview", changeId: args.previewSource.changeId, beforeCommit: args.previewSource.beforeCommit, afterCommit: args.previewSource.afterCommit }
+      : isWorker
+        ? { source: "worker_job", ...(jobId ? { jobId } : {}) }
+        : {};
+  const workerFacts = isWorker && workspaceKey
     ? resolveWorkerBufferFacts(projectId, {
         workspaceKey,
         rootId: args.rootId,
@@ -140,12 +150,11 @@ export function openFilesBuffer(
     : undefined;
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
-  const composed = isComposedBufferKind(args.kind ?? "text");
-  const rootMeta = !isWorker && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
-  const resolvedBranchId = !isWorker && !composed
+  const rootMeta = !scope.source && !isWorker && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
+  const resolvedBranchId = !scope.source && !isWorker && !composed
     ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : rootMeta?.branchId)
     : undefined;
-  const resolvedWorktreeId = !isWorker && !composed
+  const resolvedWorktreeId = !scope.source && !isWorker && !composed
     ? args.worktreeId?.trim() || worktreeIdFromBranchId(resolvedBranchId) || (resolvedBranchId !== undefined && resolvedBranchId === rootMeta?.branchId ? rootMeta?.worktreeId : undefined)
     : undefined;
   const keyBranchTag = resolvedBranchId;
@@ -154,9 +163,10 @@ export function openFilesBuffer(
     : args.kind === "briefing" && args.briefingRecordId ? `briefing:${args.briefingRecordId}`
     : args.kind === "walk" && args.walkStep ? walkPageBufferKey(args.walkStep.key)
     : args.kind === "diffs" && args.diffs ? diffsBufferKey(diffsAddressKey(args.diffs))
+    : args.previewSource ? previewBufferKey(args.rootId, args.path, args.previewSource)
     : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag, workspaceKey);
   setFilesStore(projectId, (state) => {
-    if (!composed && !args.fileId && !args.documentId && !state.byKey[key]) {
+    if (!args.previewSource && !composed && !args.fileId && !args.documentId && !state.byKey[key]) {
       const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId, workspaceKey);
       if (addressed) key = addressed;
     }
@@ -235,16 +245,16 @@ export function openFilesBuffer(
       ...(resolvedBranchId !== undefined ? { branchId: resolvedBranchId } : {}),
       ...(resolvedWorktreeId ? { worktreeId: resolvedWorktreeId } : {}),
       ...(args.checkoutLabel ? { checkoutLabel: args.checkoutLabel } : {}),
-      ...(jobId ? { jobId } : {}),
-      ...(workspaceKey ? { workspaceKey } : {}),
-      ...(args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
+      ...scope,
+      ...(isWorker && workspaceKey ? { workspaceKey } : {}),
+      ...(isWorker && args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
       ...(workerFacts?.workerLabel ? { workerLabel: workerFacts.workerLabel } : {}),
       ...(workerFacts?.workerDisplayPrefix !== undefined ? { workerDisplayPrefix: workerFacts.workerDisplayPrefix } : {}),
       ...(workerFacts?.workerChange !== undefined ? { workerChange: workerFacts.workerChange } : {}),
       ...(workerFacts?.workerRenamedFrom !== undefined ? { workerRenamedFrom: workerFacts.workerRenamedFrom } : {}),
       ...(workerFacts?.workerChangesUnavailable !== undefined ? { workerChangesUnavailable: workerFacts.workerChangesUnavailable } : {}),
       ...(workerFacts?.workerChangeKnown ? { workerChangeKnown: true } : {}),
-      ...(workspaceKey ? { workerFault: null } : {}),
+      ...(isWorker && workspaceKey ? { workerFault: null } : {}),
       loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,
@@ -334,7 +344,7 @@ function restoreClosedBuffer(
     projectId,
     (state) => {
       if (state.byKey[buffer.key]) return;
-      if (bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId, buffer.workspaceKey)) return;
+      if (!isSnapshotBuffer(buffer.source) && bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId, buffer.workspaceKey)) return;
       const suspended = buffer.content.state === "document" && !editorReplica(buffer.documentId);
       state.byKey[buffer.key] = {
         ...buffer,
@@ -430,7 +440,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (isWorkerFileBuffer(buf)) continue; // Worker views retain their address.
+        if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });

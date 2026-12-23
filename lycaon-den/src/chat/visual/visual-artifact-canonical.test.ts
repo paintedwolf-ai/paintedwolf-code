@@ -43,6 +43,35 @@ describe("buildCanonicalArtifactPlacement", () => {
     expect(placements.meta("art-sized")).toMatchObject({ width: 1280, height: 800 });
   });
 
+  it("binds uploaded image metadata to its stamped id across transcript faces", () => {
+    const part = {
+      content: "", origin: "attachment", authority: "none", trust_tier: "untrusted",
+      attachment_kind: "image", media_type: "image/jpeg", artifact_id: "photo",
+    } as const;
+    const upload = msg({
+      id: "upload", role: "user", ord: 1, artifact_ids: ["photo", "unknown"],
+      content_parts: [
+        { ...part, artifact_id: "unknown", attachment_kind: undefined },
+        { ...part, artifact_id: "missing-mime", media_type: undefined },
+        { ...part, artifact_id: "document", attachment_kind: "document" },
+        part,
+      ],
+    });
+    const repeat = msg({ id: "repeat", role: "assistant", ord: 2, artifact_ids: ["photo"] });
+    const placements = buildCanonicalArtifactPlacement([repeat, upload]);
+    expect(placements.site("present", "photo")).toMatchObject({
+      rowKey: "upload", mime: part.media_type, source: "user",
+    });
+    expect(placements.site("producer", "photo")).toBeUndefined();
+    expect(isCanonicalArtifactEntry(placements, "photo", visualPresentEntryKey("repeat", "photo"))).toBe(false);
+    for (const id of ["unknown", "missing-mime", "document"]) expect(placements.meta(id)).toBeUndefined();
+
+    const child = buildCanonicalArtifactPlacement([repeat], { metaMessages: [upload] });
+    expect(child.site("present", "photo")).toMatchObject({
+      rowKey: "repeat", mime: part.media_type, source: "user",
+    });
+  });
+
   it("lets producer and present each claim the same id", () => {
     const messages = [
       msg({

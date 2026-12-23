@@ -32,3 +32,5 @@ func TestCapturingInputDoesNotReportAttributedDelivery(t *testing.T) {
 		t.Fatalf("captured input became attributed delivery: output=%q result=%+v error=%v", result.stdout, result.result, result.err)
 	}
 }
+
+func (noAttributedInputDelivery) RetryCoverage(string) {}

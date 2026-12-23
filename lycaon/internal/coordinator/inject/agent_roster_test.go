@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 )
 
@@ -42,8 +43,8 @@ func TestResolveAgentRosterEmptyRepoExcludesWithCode(t *testing.T) {
 		t.Fatal("empty repo must attribute exclusions")
 	}
 	for _, ex := range empty.Excluded {
-		if ex.Code != RosterExcludeRepoEmpty {
-			t.Fatalf("exclusion %q code = %q want %q", ex.Name, ex.Code, RosterExcludeRepoEmpty)
+		if ex.Code != policycode.RepoEmptyReadOnlyWorker.String() {
+			t.Fatalf("exclusion %q code = %q want %q", ex.Name, ex.Code, policycode.RepoEmptyReadOnlyWorker)
 		}
 	}
 }
@@ -60,8 +61,8 @@ func TestResolveAgentRosterWebSearchOff(t *testing.T) {
 	for _, ex := range roster.Excluded {
 		if ex.Name == "web-researcher" {
 			found = true
-			if ex.Code != RosterExcludeWebSearchOff {
-				t.Fatalf("code = %q want %q", ex.Code, RosterExcludeWebSearchOff)
+			if ex.Code != policycode.WebSearchDisabled.String() {
+				t.Fatalf("code = %q want %q", ex.Code, policycode.WebSearchDisabled)
 			}
 		}
 	}
@@ -75,7 +76,7 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 		Roster: &AgentRoster{
 			Declared:  []string{"implementer", "repo-researcher"},
 			Effective: []string{"implementer"},
-			Excluded:  []ExcludedAgent{{Name: "repo-researcher", Code: RosterExcludeRepoEmpty}},
+			Excluded:  []ExcludedAgent{{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()}},
 		},
 	}
 	frame.RunContext.WorkflowID = "wf"
@@ -84,7 +85,31 @@ func TestBuildActiveWorkflowInjectDataUsesRoster(t *testing.T) {
 	if !reflect.DeepEqual(data.AllowedAgents, []string{"implementer"}) {
 		t.Fatalf("allowed = %v want effective roster only", data.AllowedAgents)
 	}
-	if len(data.ExcludedAgents) != 1 || data.ExcludedAgents[0].Code != RosterExcludeRepoEmpty {
+	if len(data.ExcludedAgents) != 1 || data.ExcludedAgents[0].Code != policycode.RepoEmptyReadOnlyWorker.String() {
 		t.Fatalf("excluded = %+v", data.ExcludedAgents)
+	}
+}
+
+func TestResolveAgentRosterLaneMismatchCarriesLanes(t *testing.T) {
+	roster := ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
+	var found *ExcludedAgent
+	for i := range roster.Excluded {
+		if roster.Excluded[i].Name == "plan-writer" {
+			found = &roster.Excluded[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected plan-writer excluded, got %+v", roster)
+	}
+	if found.Code != RosterExcludeLane || found.SurfaceLane == "" || len(found.DeclaredLanes) == 0 {
+		t.Fatalf("lane exclusion missing structured facts: %+v", found)
+	}
+	rows := ExcludedAgentRows(roster.Excluded)
+	if len(rows) != len(roster.Excluded) {
+		t.Fatalf("rows = %d want %d", len(rows), len(roster.Excluded))
+	}
+	if rows[0]["surface_lane"] != found.SurfaceLane {
+		t.Fatalf("row surface_lane = %v want %q", rows[0]["surface_lane"], found.SurfaceLane)
 	}
 }

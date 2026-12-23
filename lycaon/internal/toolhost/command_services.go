@@ -39,20 +39,8 @@ type CommandServices struct {
 	commandOutputTool *command.CommandOutputTool
 	commandStopTool   *command.CommandStopTool
 	pythonRunner      *portablePythonRunner
-	approvalGate      hitl.ApprovalGate
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
-}
-
-func (c *CommandServices) setApprovalGate(gate hitl.ApprovalGate) {
-	if c == nil {
-		return
-	}
-	c.approvalGate = gate
-	c.owners.approvalGate = gate
-	if c.pythonRunner != nil {
-		c.pythonRunner.SetApprovalGate(gate)
-	}
 }
 
 // SetPortablePython attaches a live Portable Python service to the direct `python` tool.
@@ -181,6 +169,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
 				ControlPlanePermit: result.ControlPlanePermit,
+				ValidatedSubject:   result.ValidatedSubject,
 			}
 			if result.Access != nil {
 				out.FileAccess = []pathgrant.Path{*result.Access}
@@ -291,7 +280,6 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	if r.verifyTool != nil && services.Recorder != nil {
 		receipts := services.Recorder.VerificationReceipts()
 		r.verifyTool.ChildReceipt = receipts.ReadChild
-		r.verifyTool.SingleChild = receipts.SingleChild
 		r.verifyTool.MatchingChild = receipts.MatchingChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
@@ -302,8 +290,6 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		r.owners.reviewRoot = programs.Executor.Boundary.ReviewRedirectRoot
 		r.owners.reviewRead = programs.Executor.Boundary.ReviewRedirectRead
 	}
-	r.owners.getApprovalGate = func() hitl.ApprovalGate { return r.approvalGate }
-	r.owners.getReviews = func() *toolexecution.Approvals { return r.reviews }
 	owners, err := r.owners.compose(services.Recorder)
 	if err != nil {
 		return fmt.Errorf("compose command program owners: %w", err)
@@ -363,7 +349,6 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 	if executor != nil {
 		r.reviews = executor.Approvals
-		r.owners.reviews = executor.Approvals
 	}
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
@@ -371,7 +356,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 			r.pythonRunner.mu.Lock()
 			r.pythonRunner.http.ReviewLoopback = executor.Capabilities.ReviewHTTPPort
 			r.pythonRunner.secrets = executor.Secrets
-			r.pythonRunner.reviews = executor.Approvals
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
@@ -393,8 +377,15 @@ func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID s
 
 // SetVerificationProgress connects verification receipts to the root progress document.
 func (r *CommandServices) SetVerificationProgress(store progress.Store, root func(context.Context, string) string) {
-	if r != nil && r.verifyTool != nil {
+	if r == nil {
+		return
+	}
+	if r.verifyTool != nil {
 		r.verifyTool.Progress = store
 		r.verifyTool.RootSession = root
+	}
+	if programs := r.programs(); programs != nil {
+		programs.ProgressStore = store
+		programs.RootSession = root
 	}
 }

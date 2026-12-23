@@ -1,0 +1,7 @@
+name: SearchParseErrorKind
+go_const_prefix: SearchParseErrorKind
+description: Typed parse-error taxonomy returned by the search query compiler and consumed by Den's query linter.
+values:
+  - id: syntax
+  - id: empty_value
+  - id: invalid_value

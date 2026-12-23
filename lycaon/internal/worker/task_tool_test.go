@@ -4,31 +4,34 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
-	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -96,12 +99,11 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 		deps.Plan = plantest.New(t, plantest.Deps(deps.WorkerRecords))
 	}
 	if deps.CoordinationGate == nil {
-		deps.CoordinationGate = &workeradmission.CoordinationRecordsGate{
-			ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
-			ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-			CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-				return nil, nil
-			},
+		deps.CoordinationGate = admissiontest.Allow()
+	}
+	if deps.ComposePrompt == nil {
+		deps.ComposePrompt = func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
 		}
 	}
 	reg := tools.NewDefaultRegistry()
@@ -168,7 +170,7 @@ func TestTaskToolFreshDispatchRequiresAgentType(t *testing.T) {
 		"brief": taskBrief("new work"),
 	}, toolContext("p", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %v want TOOL_ARGS_INVALID", err)
 	}
 	reason, _ := reject.Data["reason"].(string)
@@ -189,8 +191,25 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 		},
 	}, toolContext("parent-1", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
+	}
+
+	tooManyFacts := make([]any, spawn.MaxTaskCharterItems+1)
+	for i := range tooManyFacts {
+		tooManyFacts[i] = "f"
+	}
+	_, err = exec.Invoke(context.Background(), "task", map[string]any{
+		"agent_type": "implementer",
+		"brief": map[string]any{
+			"goal":        "short goal",
+			"known_facts": tooManyFacts,
+			"done_when":   []any{"done"},
+		},
+	}, toolContext("parent-1", dir))
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "brief.known_facts" || reject.Data["max_items"] != spawn.MaxTaskCharterItems {
+		t.Fatalf("err = %v want brief_list_too_long reject naming brief.known_facts and max_items", err)
 	}
 }
 
@@ -220,9 +239,13 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	}, toolContext("parent-wt", root))
 	testutil.FailErr(t, "dispatch write leg in linked worktree", err)
 
-	if !strings.Contains(enqueued.Prompt, "without VCS access") || !strings.Contains(enqueued.Prompt, "read-scoped leg or the coordinator") {
-		t.Fatalf("expected worker orientation note in enqueued prompt, got:\n%s", enqueued.Prompt)
+	checkScope := func(mode api.TaskScopeMode) {
+		t.Helper()
+		if scope := enqueued.EffectiveScope(); scope.Mode != mode || !slices.Equal(scope.Paths, []string{"worktree/pkg/a.go"}) {
+			t.Fatalf("queued scope=%+v, want %s for the linked file", scope, mode)
+		}
 	}
+	checkScope(api.TaskScopeModeWrite)
 
 	var receipt map[string]any
 	testutil.FailErr(t, "decode dispatch receipt", json.Unmarshal([]byte(rawReceipt), &receipt))
@@ -230,7 +253,7 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		t.Fatalf("expected dispatch receipt to report linked_checkout=true and vcs_access=false, got: %#v", receipt)
 	}
 	note, _ := receipt["vcs_note"].(string)
-	if !strings.Contains(note, "without VCS access") {
+	if strings.TrimSpace(note) == "" || receipt["workspace_kind"] != "private_snapshot" {
 		t.Fatalf("expected dispatch receipt vcs_note, got: %#v", receipt)
 	}
 
@@ -241,10 +264,16 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		"scope":      map[string]any{"mode": "read", "paths": []any{"worktree/pkg/a.go"}},
 	}, toolContext("parent-wt", root))
 	testutil.FailErr(t, "dispatch read leg in linked worktree", err)
+	checkScope(api.TaskScopeModeRead)
 	var readReceipt map[string]any
 	testutil.FailErr(t, "decode read dispatch receipt", json.Unmarshal([]byte(rawReadReceipt), &readReceipt))
-	if _, has := readReceipt["linked_checkout"]; has {
-		t.Fatalf("read leg receipt must not report write-only linked_checkout restriction: %#v", readReceipt)
+	if readReceipt["workspace_kind"] != "primary" {
+		t.Fatalf("unexpected read workspace: %v", readReceipt)
+	}
+	for _, key := range []string{"linked_checkout", "vcs_access", "vcs_note"} {
+		if _, has := readReceipt[key]; has {
+			t.Fatalf("read receipt includes write restriction %s: %v", key, readReceipt)
+		}
 	}
 }
 
@@ -368,8 +397,8 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 		"scope":      map[string]any{"mode": "read"},
 	}, h.toolCtx("coord_no_records", "call-1"))
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired {
-		t.Fatalf("task with coord_no_records = %v, want %s", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsProfileRequired {
+		t.Fatalf("task with coord_no_records = %v, want %s", err, policycode.CoordinationRecordsProfileRequired)
 	}
 
 	// 2. Worker profile omitting coordination is refused on task.
@@ -380,8 +409,8 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 		"brief":      taskBrief("Inspect code"),
 		"scope":      map[string]any{"mode": "read"},
 	}, h.toolCtx("coordinator", "call-2"))
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "explore_readonly" {
-		t.Fatalf("task with explore_readonly omitting coordination = %v, want %s for explore_readonly", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "explore_readonly" {
+		t.Fatalf("task with explore_readonly omitting coordination = %v, want %s for explore_readonly", err, policycode.CoordinationRecordsProfileRequired)
 	}
 	h.workerHasCoord = true
 
@@ -419,8 +448,8 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 		"brief":      taskBrief("Second worker"),
 		"scope":      map[string]any{"mode": "read"},
 	}, h.toolCtx("coordinator", "call-4"))
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" {
-		t.Fatalf("task under deny rule = %v, want %s naming rule", err, workeradmission.CodeCoordinationRecordsDenied)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" {
+		t.Fatalf("task under deny rule = %v, want %s naming rule", err, policycode.CoordinationRecordsDenied)
 	}
 
 	// Instructing the running worker is refused with COORDINATION_RECORDS_DENIED naming the rule.
@@ -428,8 +457,8 @@ func TestTaskAndInstructWorkerRefusedUnderCoordinationDenyRuleAndProfileOmission
 		"worker":       "w-live",
 		"instructions": "Continue with phase 2.",
 	}, h.toolCtx("coordinator", "call-5"))
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" || rej.Data["worker"] != "w-live" {
-		t.Fatalf("instruct_worker under deny rule = %v, want %s naming rule and worker", err, workeradmission.CodeCoordinationRecordsDenied)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/deny-coordination" || rej.Data["worker"] != "w-live" {
+		t.Fatalf("instruct_worker under deny rule = %v, want %s naming rule and worker", err, policycode.CoordinationRecordsDenied)
 	}
 
 	// Running round is untouched and unread messages remain preserved.

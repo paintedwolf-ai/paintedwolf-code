@@ -81,3 +81,30 @@ it("backs off structured analysis failures while allowing a changed revision imm
   await expect(fetchCachedSourceSymbols({ ...args, sha256: "new" })).rejects.toBe(error);
   expect(list).toHaveBeenCalledTimes(2);
 });
+
+describe("outside file symbols", () => {
+  it("skips requests for an outside root without a fileId", async () => {
+    const list = vi.fn(async () => response());
+    const client = stubClient({ listProjectSourceSymbols: list });
+    const symbols = await fetchCachedSourceSymbols({
+      client, projectId: "p-out", rootId: "outside-root", isOutside: true, path: "tmp/a.yml", sha256: "sha",
+    });
+    expect(symbols).toEqual([]);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("forwards fileId and isolates cache entries by fileId for outside roots", async () => {
+    const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => response());
+    const client = stubClient({ listProjectSourceSymbols: list });
+    const first = await fetchCachedSourceSymbols({
+      client, projectId: "p-out-2", rootId: "outside-root-2", isOutside: true, fileId: "file-1", path: "tmp/a.go", sha256: "sha",
+    });
+    expect(first).toEqual(response().symbols);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list.mock.calls[0]![2]).toMatchObject({ fileId: "file-1", rootId: "outside-root-2" });
+    await fetchCachedSourceSymbols({
+      client, projectId: "p-out-2", rootId: "outside-root-2", isOutside: true, fileId: "file-2", path: "tmp/a.go", sha256: "sha",
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+});

@@ -34,13 +34,16 @@ type workspaceRequestFrame struct {
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
+	Code       string        `json:"code,omitempty"`
 	Connection string        `json:"connection,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
 	Columns    []string      `json:"columns,omitempty"`
 	Rows       [][]wireValue `json:"rows,omitempty"`
 	Done       bool          `json:"done,omitempty"`
-	Names      []string      `json:"names,omitempty"`
-	Kind       string        `json:"kind,omitempty"`
+	// Incomplete marks rows that a record source could not fully cover.
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 }
 
 // Read exact keys once. The default struct decoder folds case and silently

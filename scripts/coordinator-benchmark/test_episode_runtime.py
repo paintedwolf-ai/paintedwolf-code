@@ -387,6 +387,15 @@ class EpisodeRuntimeTests(unittest.TestCase):
         self.assertEqual(disposition(ended, {'cases': [{'status': 'error', 'failure': fault, 'task_allowance': {'completed': 0}}]}), ('retry', 'provider_overloaded'))
         setup = {'kind': 'harness', 'code': 'preparation_transport', 'retryable': True}
         self.assertEqual(disposition(ended, {'cases': [{'status': 'error', 'failure': setup}]}), ('retry', 'preparation_transport'))
+        for flag in (0, 1, 1.0, 'true', None):
+            for kind, code in (('harness', 'preparation_transport'), ('harness', 'configuration_mismatch'),
+                               ('model', 'missing_closeout'), ('provider', 'provider_overloaded')):
+                malformed = {'kind': kind, 'code': code, 'retryable': flag}
+                case = {'status': 'error', 'failure': malformed, 'task_allowance': {'completed': 0}}
+                with self.subTest(kind=kind, code=code, flag=flag):
+                    expected = ('blocked', 'execution_contract_invalid')
+                    self.assertEqual(disposition(ended, {'cases': [case]}), expected)
+                    self.assertEqual(disposition(ended, None, {'failure': malformed}), expected)
         setup['code'] = 'unknown'
         self.assertEqual(disposition(ended, {'cases': [{'status': 'error', 'failure': setup}]})[0], 'blocked')
         mismatch = {'failure': {'kind': 'harness', 'code': 'configuration_mismatch', 'retryable': False}}

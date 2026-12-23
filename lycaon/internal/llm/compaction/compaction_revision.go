@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/messageview"
 )
 
 // compactionRevision keys memoized attempts and projections to the current summary and projection semantics.
-const compactionRevision = 6
+const compactionRevision = 7
 
 func (c *SimpleCompactor) summaryRevision(ctx context.Context) (string, error) {
 	if revision, ok := c.summary.(interface {
@@ -28,7 +28,8 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 	if err != nil {
 		return "", err
 	}
-	record, err := renderContinuation(ctx, compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Pending: []string{"revision"}, Reacquire: []string{"revision"}, Constraints: []string{"revision"}}, compactedSources(messages, nil), info.RecallAvailable, nil, 0, false)
+	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
+	record, err := renderContinuation(ctx, compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages, nil), info.RecallAvailable, 0)
 	if err != nil {
 		return "", err
 	}
@@ -46,7 +47,7 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 		Info                                                           SessionInfo
 		Synthesis                                                      bool
 		Prompt, Record, SummaryModel, Input, Encoding, AuthorityNotice string
-	}{compactionRevision, messages, c.cfg, info, c.summary != nil, prompt, record, model, "covered_prefix", modelinfo.DefaultModelContextWindows().TextEncoding(info.Model), transcript.ContentAuthorityNotice(transcript.AudienceUtility)})
+	}{compactionRevision, messages, c.cfg, info, c.summary != nil, prompt, record, model, "covered_prefix", compactionTextEncoding(info), transcript.ContentAuthorityNotice(transcript.AudienceUtility)})
 }
 
 // AttemptRevision identifies the policy and summarizer that decide an automatic

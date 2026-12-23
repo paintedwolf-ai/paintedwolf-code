@@ -2,6 +2,7 @@ package orchestration_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
@@ -17,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -95,13 +95,7 @@ func newWorkflowOrchestrator(t *testing.T, rec *recordingWorkers, spy *spyWorkfl
 
 	topoRuntime := workertopology.New(records, queue, tasks)
 	topoRuntime.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
-	topoRuntime.CoordinationGate = &workeradmission.CoordinationRecordsGate{
-		ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
-		ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-			return nil, nil
-		},
-	}
+	topoRuntime.CoordinationGate = admissiontest.Allow()
 	if rec == nil {
 		rec = &recordingWorkers{TopologyWorkers: topoRuntime, order: make([]string, 0, 8)}
 	} else {
@@ -143,7 +137,7 @@ func runBugbashToExpand(
 	result, err := orch.Run(ctx, orchestration.RunRequest{
 		SessionID:       sess.ID,
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 		Input:           map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
@@ -192,7 +186,7 @@ func TestOrchestratorFailureSettlesWorkflowRun(t *testing.T) {
 	sess := createOrchestrateSession(t, sqlDB, sessMgr, dir)
 
 	_, err := orch.Run(ctx, orchestration.RunRequest{
-		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.0",
+		SessionID: sess.ID, WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 		Input: map[string]any{"project_dir": dir, "project_id": testdbseed.DefaultProjectID},
 	})
 	if err == nil {
@@ -217,7 +211,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 	})
 	testutil.FailErr(t, "wfMgr.Starts.StartHuman failed", err)
 
@@ -253,7 +247,7 @@ func TestOrchestratorMarkStageOnPipelineComplete(t *testing.T) {
 			"project_id":       testdbseed.DefaultProjectID,
 			"workflow_run_id":  wfRun.ID,
 			"workflow_id":      "bugbash",
-			"workflow_version": "1.1.0",
+			"workflow_version": "1.1.1",
 		},
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
@@ -271,7 +265,7 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 
 	wfRun, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID:      "bugbash",
-		WorkflowVersion: "1.1.0",
+		WorkflowVersion: "1.1.1",
 	})
 	testutil.FailErr(t, "wfMgr.Starts.StartHuman failed", err)
 
@@ -302,7 +296,7 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 			"project_id":       testdbseed.DefaultProjectID,
 			"workflow_run_id":  wfRun.ID,
 			"workflow_id":      "bugbash",
-			"workflow_version": "1.1.0",
+			"workflow_version": "1.1.1",
 		},
 	})
 	if err == nil {

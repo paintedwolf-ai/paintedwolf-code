@@ -38,5 +38,9 @@ JOIN workflow_review_assignments prior
   AND prior.work_id = proposed.work_id AND prior.agent = proposed.agent
 JOIN worker_jobs job ON job.id = prior.id
 WHERE proposed.id = ? AND prior.id != proposed.id
-  AND job.status IN ('pending', 'running', 'waiting', 'held')
+  AND job.status NOT IN (
+      -- codegen:WorkerStatus.terminal:start
+      'complete', 'failed', 'canceled'
+      -- codegen:WorkerStatus.terminal:end
+  )
 ORDER BY job.id LIMIT 1;

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -31,10 +32,11 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 				if withInst {
 					inst = []inject.WorkerMessageLine{{Seq: 1, Body: "check"}}
 				}
-				block := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
+				block, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-br", inject.WorkerRoundFrame{
 					Ordinal: 2, Charter: api.WorkerTaskCharter{Goal: "goal"}, Instructions: inst, Workspace: ws, PriorChange: prior,
 					EarlierResults: []string{"res-1"},
 				})
+				contractcheck.FailErr(t, "RenderWorkerRoundBlock", err)
 				if block.Header == "" {
 					t.Fatalf("empty worker round header for ws=%q prior=%q", ws, prior)
 				}
@@ -47,7 +49,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	}
 
 	msgBranches := map[string]bool{}
-	for _, recipient := range []string{"coordinator", "worker"} {
+	for _, recipient := range []inject.WorkerMessageRecipient{inject.RecipientCoordinator, inject.RecipientWorker} {
 		for _, needsReply := range []bool{false, true} {
 			for _, more := range []bool{false, true} {
 				block := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
@@ -66,10 +68,9 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	}
 
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-	policyDirs, err := filepath.Glob(filepath.Join(root, "lycaon/config/packs/painted-wolf/*/policy"))
-	contractcheck.FailErr(t, "glob policy dirs", err)
-	results, err := oar.CheckRuleFiles(context.Background(), policyDirs, oar.RuleCheckOptions{
-		SchemaDir: filepath.Join(root, "schemas"),
+	results, err := oar.CheckRuleFiles(context.Background(), nil, oar.RuleCheckOptions{
+		SchemaDir:        filepath.Join(root, "schemas"),
+		EffectiveCatalog: extpackstest.StockCatalog(t),
 	})
 	contractcheck.FailErr(t, "check OAR rules", err)
 	for _, res := range results {
@@ -250,7 +251,8 @@ func TestWorkerCopyAbsentStates(t *testing.T) {
 		t.Fatalf("expected empty message block when no messages exist, got %+v", emptyMsgs)
 	}
 
-	emptyRound := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	emptyRound, err := inject.RenderWorkerRoundBlock(context.Background(), renderer, "s-empty", inject.WorkerRoundFrame{Ordinal: 1})
+	contractcheck.FailErr(t, "RenderWorkerRoundBlock empty", err)
 	if emptyRound.Header != "" || emptyRound.Messages != "" {
 		t.Fatalf("expected empty round block when no brief or instructions exist, got %+v", emptyRound)
 	}

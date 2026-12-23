@@ -301,4 +301,31 @@ describe("project-background-store", () => {
       projectBackgroundFor("proj_1").runningGroups[0]?.sessionArchived,
     ).toBe(false);
   });
+
+  it("updates running process liveness on liveness_changed events and clears it on ended", () => {
+    applyProjectBackgroundSnapshot("proj_1", {
+      revision: 1,
+      processes: [makeProcess({ process_id: "bg_live", running: true, liveness: "active" })],
+    });
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_live",
+      session_id: "sess_1",
+      action: "liveness_changed",
+      revision: 2,
+      running: true,
+      liveness: "unknown",
+    });
+    expect(projectBackgroundFor("proj_1").runningGroups[0]?.processes[0]?.liveness).toBe("unknown");
+    applyProjectBackgroundEvent({
+      project_id: "proj_1",
+      process_id: "bg_live",
+      session_id: "sess_1",
+      action: "ended",
+      revision: 3,
+      running: false,
+      exit_code: 0,
+    });
+    expect(projectBackgroundFor("proj_1").recentlyEnded[0]?.liveness).toBeUndefined();
+  });
 });

@@ -44,13 +44,15 @@ func (e *LocalWorkerExecutor) completeGracefulStop(
 		summary = cancellationSummary(task, cancelReason, report)
 	}
 	result := api.WorkerResult{
-		Status:         "canceled",
-		HintCode:       outcome.HintCode,
-		PolicyFeedback: outcome.PolicyFeedback,
-		Grounding:      outcome.Grounding,
-		Response:       "canceled",
-		Summary:        summary,
-		ChangeReport:   &report,
+		Status:          "canceled",
+		HintCode:        outcome.HintCode,
+		Provenance:      outcome.Provenance,
+		PolicyFeedback:  outcome.PolicyFeedback,
+		Grounding:       outcome.Grounding,
+		ReportEvaluated: outcome.ReportEvaluated,
+		Response:        "canceled",
+		Summary:         summary,
+		ChangeReport:    &report,
 	}
 
 	// A report delivered on the stop turn is a partial result; without one

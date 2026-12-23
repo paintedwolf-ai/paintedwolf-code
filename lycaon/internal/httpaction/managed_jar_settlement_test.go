@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -30,7 +31,7 @@ func TestCompletedHTTPMutationSurvivesCookiePersistenceFailure(t *testing.T) {
 	if orders.Load() != 1 || !errors.As(err, &exchange) || exchange.RequestsStarted != 1 || exchange.ResponsesReceived != 1 || exchange.LastStatus != http.StatusCreated {
 		t.Fatalf("completed service operation lost its exchange facts: %v", err)
 	}
-	if reject == nil || reject.Code != CookieJarFailedCode || reject.Data["persisted"] != false || reject.Data["cookie_jar_name"] != "orders" {
+	if reject == nil || reject.Code != policycode.HttpRequestCookieJarFailed || reject.Data["persisted"] != false || reject.Data["cookie_jar_name"] != "orders" {
 		t.Fatalf("missing failed persistence receipt: %v", err)
 	}
 }

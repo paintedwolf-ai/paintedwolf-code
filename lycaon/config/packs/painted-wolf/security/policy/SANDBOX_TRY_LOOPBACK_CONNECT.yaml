@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_TRY_LOOPBACK_CONNECT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: local service connection requires reviewed authority
 what: >-
   {% if paintedwolf.python_http_request %}The requests call stopped before connecting to the loopback destination{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% else %}`{{ tool }}` requires access to a local service{% if paintedwolf.port %} on port {{ paintedwolf.port }}{% endif %}.{% endif %}

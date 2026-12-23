@@ -545,7 +545,7 @@ fn native_service_starts_from_its_service_file_or_reports_absence() {
             )
             .err()
             .unwrap();
-            assert!(error.contains("No desktop notification service is installed"));
+            assert_eq!(error, DeliveryInitError::ServiceNotInstalled);
         })
         .unwrap();
     drop(absent);

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww08
 
 
@@ -99,7 +100,8 @@ class WW08ReceiptTests(unittest.TestCase):
                 def response(_url, _token, _method, _path, _body=None):
                     code, value = result_replies.pop(0)
                     if "final_receipt" in value:
-                        store = root / "C28-api-sse-reconnect" / "app" / "store.db"
+                        ledger_path(root / "C28-api-sse-reconnect" / "app").parent.mkdir(exist_ok=True)
+                        store = ledger_path(root / "C28-api-sse-reconnect" / "app")
                         with closing(sqlite3.connect(store)) as db:
                             db.execute("CREATE TABLE watch_registrations (watch_id TEXT, handle TEXT, state TEXT, terminal_outcome TEXT)")
                             db.executemany("INSERT INTO watch_registrations VALUES (?, ?, ?, ?)", [

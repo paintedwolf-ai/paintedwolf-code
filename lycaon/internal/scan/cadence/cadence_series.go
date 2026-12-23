@@ -164,6 +164,10 @@ func (p seriesPlanner) arm(row *scanbase.SeriesRow, now time.Time, delay time.Du
 	if row.ConsecutiveFailures > 0 && !row.DueAt.IsZero() && due.Before(row.DueAt) {
 		due = row.DueAt
 	}
+	// A write settles before it is scanned; a requested pass does not wait for it.
+	if row.DesiredPassID != "" && !row.DueAt.IsZero() && due.After(row.DueAt) {
+		due = row.DueAt
+	}
 	row.DueAt = due
 }
 
@@ -224,6 +228,7 @@ func strongerTrigger(existing, incoming api.ScanTrigger) api.ScanTrigger {
 	return existing
 }
 
+// triggerRank names every trigger, so a new one fails the exhaustive lint.
 func triggerRank(trigger api.ScanTrigger) int {
 	switch trigger {
 	case api.ScanTriggerManual, api.ScanTriggerScanPack, api.ScanTriggerPhaseEnter:
@@ -232,7 +237,7 @@ func triggerRank(trigger api.ScanTrigger) int {
 		return 2
 	case api.ScanTriggerWriteBurst:
 		return 1
-	default:
-		return 0
+	case api.ScanTriggerLandedChange:
 	}
+	return 0
 }

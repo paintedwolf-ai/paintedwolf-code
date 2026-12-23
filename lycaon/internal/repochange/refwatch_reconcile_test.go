@@ -40,7 +40,7 @@ func newGitWatchFixture(t *testing.T) *gitWatchFixture {
 		recursive: true, refs: refObserver{root: root, physicalRoot: root}, scope: sourcescope.New(root, sourcescope.Options{})}
 	f.watcher.refs.arm(f.watcher.addMeasuredDir)
 	finished := make(chan struct{})
-	go func() { f.watcher.loop(t.Context()); close(finished) }()
+	go func() { f.watcher.loop(t.Context(), nil); close(finished) }()
 	t.Cleanup(func() { close(f.watcher.done); <-finished })
 	return f
 }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -65,7 +64,16 @@ func nearestExisting(path string) string {
 
 // prepareRecoveryArea creates the recovery area once a move aside is approved.
 func prepareRecoveryArea(rootPath string) error {
-	if err := os.MkdirAll(settingsoverlay.RecoveryDir(rootPath), 0o700); err != nil {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	rel, err := filepath.Rel(filepath.Clean(rootPath), filepath.Clean(settingsoverlay.RecoveryDir(rootPath)))
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ErrSourcePathDenied
+	}
+	if err := root.MkdirAll(rel, 0o700); err != nil {
 		return err
 	}
 	_ = gitrepo.EnsureRecoveryExcluded(rootPath)
@@ -195,7 +203,7 @@ func (s *SourceMutationService) validateLifecycleReplay(ctx context.Context, ope
 	if err != nil {
 		return err
 	}
-	if !found || row.Status == sourceMutationCommitted {
+	if !found || row.Status == SourceMutationCommitted {
 		return nil
 	}
 	if err := validateSourceHistoryPlan(p, row.Plan); err != nil {
@@ -204,13 +212,8 @@ func (s *SourceMutationService) validateLifecycleReplay(ctx context.Context, ope
 	return nil
 }
 
-func sourceLifecycleKind(kind string) bool {
-	switch kind {
-	case "create", "rename", "copy", "delete", "restore":
-		return true
-	default:
-		return false
-	}
+func sourceLifecycleKind(kind sourcePlanKind) bool {
+	return kind.traits().lifecycle
 }
 
 func (s *SourceEffects) startSourceEffect(ctx context.Context, row *sourceMutationRow) error {
@@ -242,12 +245,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	if os.IsNotExist(err) && plan.DeleteStarted {
 		if !nativeTrashReceiptRecorded(plan) && plan.Disposal == sourceDisposalDiscard {
 			if held, statErr := fspath.EntryIdentity(recoveryPath); statErr == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {
-				plan.NativeTrash.Receipt = desktoptrash.Receipt{
-					FormatVersion: 1,
-					Platform:      runtime.GOOS,
-					Path:          recoveryPath,
-					Identity:      held,
-				}
+				plan.NativeTrash.Receipt = desktoptrash.NewReceipt(recoveryPath, held)
 				if updateErr := s.Journal.update(ctx, row); updateErr != nil {
 					return updateErr
 				}
@@ -410,6 +408,5 @@ func nativeTrashReceiptRecorded(plan *sourceMutationPlan) bool {
 	if plan == nil || plan.NativeTrash == nil {
 		return false
 	}
-	receipt := plan.NativeTrash.Receipt
-	return receipt.FormatVersion == 1 && receipt.Platform == runtime.GOOS && filepath.IsAbs(receipt.Path) && receipt.Identity != ""
+	return plan.NativeTrash.Receipt.ValidForHost()
 }

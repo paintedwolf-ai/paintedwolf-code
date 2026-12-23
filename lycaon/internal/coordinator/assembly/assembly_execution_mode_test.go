@@ -2,13 +2,13 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +25,7 @@ func TestPrependTransitionInjectExplicitCause(t *testing.T) {
 	eng := &AssemblyEngine{}
 	eng.SetDeps(withTestTurnReader(deps))
 	turn := &TurnAssemblyScratch{PromptTurnSeq: 1}
-	turn.ModeTransitionCauses = []surface.ModeTransitionCause{{Kind: surface.ModeTransitionCauseWorkflowDefault, Mode: surface.ExecutionModeFamilyOrchestrate}}
+	turn.ModeTransitionCauses = []surface.ModeTransitionCause{{Kind: surface.ModeTransitionCauseWorkflowDefault, Mode: surfacecatalog.ExecutionModeOrchestrate}}
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
 	_, ok := testTurnContext(eng).prependTransitionInject(context.Background(), sess, inject.CoordinatorTurnFrame{}, []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}, turn)
 	if !ok {
@@ -35,9 +35,5 @@ func TestPrependTransitionInjectExplicitCause(t *testing.T) {
 
 func kickTestRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..")
+	return testpath.ModuleRoot()
 }

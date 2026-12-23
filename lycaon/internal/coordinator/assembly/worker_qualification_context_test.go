@@ -3,8 +3,6 @@ package assembly_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -60,11 +59,7 @@ func newContextQualEnv(t *testing.T) *contextQualEnv {
 	})
 	testutil.FailErr(t, "create worker", err)
 
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	moduleRoot := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
 	inj := prompts.NewInjectRenderer(pe)
 
@@ -107,14 +102,10 @@ func (e *contextQualEnv) settleJob(t *testing.T, jobID, resultID, checkpointID s
 func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testing.T) {
 	e := newContextQualEnv(t)
 	e.insertJob(t, "job-r1", "repo-researcher")
-	_, err := e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "admit-r1"}, e.workerID, workerrecords.RoundSpec{
-		JobID: "job-r1", ExecutionTarget: "local",
+	_, err := e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r1"}, e.workerID, workerrecords.RoundSpec{
+		JobID: "job-r1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "INSTR_R1_TRAILING_COMMA",
 	})
-	testutil.FailErr(t, "admit r1", err)
-	_, err = e.records.AppendMessage(t.Context(), e.coord, workerrecords.Op{ID: "mid-r1"}, e.workerID, workerrecords.MessageSpec{
-		Body: "INSTR_R1_TRAILING_COMMA",
-	})
-	testutil.FailErr(t, "append r1 instruction", err)
+	testutil.FailErr(t, "start r1", err)
 
 	workerSess := &api.Session{
 		ID: "child-worker", ParentSessionID: "coord", ProjectID: testdbseed.DefaultProjectID,
@@ -167,8 +158,8 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	_, err = e.records.SetChange(t.Context(), e.coord, workerrecords.Op{ID: "reject-r1"}, "result-r1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject r1", err)
 	e.insertJob(t, "job-r2", "implementer")
-	_, err = e.records.StartRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundStart{
-		JobID: "job-r2", ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
+	_, err = e.records.AdmitRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundSpec{
+		JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
 		Goal: "BRIEF_TOKEN_V2", AgentType: "implementer", ScopeMode: "write",
 	})
 	testutil.FailErr(t, "start r2", err)

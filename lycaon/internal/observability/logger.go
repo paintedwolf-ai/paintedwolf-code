@@ -3,6 +3,7 @@
 package observability
 
 import (
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -39,10 +40,14 @@ func resolveLogLevel() slog.Level {
 // reach sidecar.log there under full debug logging, or wherever
 // LYCAON_LOG_FILE points.
 func NewServeLogger() *slog.Logger {
+	return newServeLogger(ConsoleStderr())
+}
+
+func newServeLogger(stderr io.Writer) *slog.Logger {
 	closeServeLogFile()
 
 	level := resolveLogLevel()
-	stderrHandler := newTextHandler(ConsoleStderr(), level)
+	stderrHandler := newTextHandler(stderr, level)
 
 	if _, err := debugpaths.EnsureSessionDir(); err != nil {
 		slog.New(stderrHandler).Warn("debug capture session dir unavailable", "err", err)

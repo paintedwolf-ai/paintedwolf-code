@@ -222,7 +222,7 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	s := d.session
 	reply := func(b []byte) workspaceReply {
 		t.Helper()
-		data, _ := s.exchange(b)
+		data, _, _ := s.exchange(b)
 		var out workspaceReply
 		testutil.FailErr(t, "reply", json.Unmarshal(data, &out))
 		return out

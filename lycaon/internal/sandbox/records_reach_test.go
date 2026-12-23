@@ -87,6 +87,22 @@ func TestWebResearchBundledProfileRecordsContract(t *testing.T) {
 	if allowed, _ := reach.CanReadObject("endpoint_readiness", false); !allowed {
 		t.Fatal("web_research must allow endpoint_readiness via loopback_probe")
 	}
+	// The probe stands in for a kind the profile leaves out, never for one a
+	// rule denies or asks about.
+	for effect, rule := range map[string]struct{ denied, asked map[recordrelations.Kind]bool }{
+		"deny": {denied: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
+		"ask":  {asked: map[recordrelations.Kind]bool{recordrelations.SandboxKind: true}},
+	} {
+		ruled, ok := b.RecordsReach(context.Background(), "s1", "web_research", rule.denied, rule.asked, recordrelations.Topology{IsWorker: true})
+		if !ok {
+			t.Fatalf("%s: no reach", effect)
+		}
+		allowed, _ := ruled.CanReadObject("endpoint_readiness", false)
+		ask := ruled.CheckAsk(context.Background(), recordrelations.SandboxKind, recordrelations.EndpointReadiness)
+		if allowed != (effect == "ask") || (ask != nil) != (effect == "ask") {
+			t.Errorf("%s: allowed %t, approval %v", effect, allowed, ask)
+		}
+	}
 	if allowed, _ := reach.CanReadObject("processes", false); allowed {
 		t.Fatal("web_research must withhold processes")
 	}

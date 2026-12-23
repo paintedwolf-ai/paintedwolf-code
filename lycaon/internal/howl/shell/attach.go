@@ -41,7 +41,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 		return attachRequest{}, fail(Admission, "missing attachment")
 	}
 	alias := admit.Identifier(tokens[len(tokens)-1])
-	if !aliasPattern.MatchString(alias) || alias == "main" || alias == "temp" || alias == "howl" || s.store.policy.Reserved(alias) {
+	if !aliasPattern.MatchString(alias) || alias == "main" || alias == "temp" || alias == schema.CatalogSchema || s.store.policy.Reserved(alias) {
 		return attachRequest{}, fail(Admission, "invalid attachment alias")
 	}
 	if !add {
@@ -181,5 +181,6 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}
+	s.records.SetOrigin(alias, l.RootID, "")
 	return s.store.validateSchema(ctx, alias)
 }

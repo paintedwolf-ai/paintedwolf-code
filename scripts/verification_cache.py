@@ -11,9 +11,10 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
+from artifact_paths import host_temp
+from verification_lifecycle.cache_lock import cache_lock, cache_root, trim_history
 from verification_resources import EXCLUSIVE, Reservation
 
 GIB = 1024 ** 3
@@ -92,7 +93,20 @@ def cache_entries(root):
 
 
 def trim(root, budget, *, now=None, unused_seconds=None):
-    now = time.time() if now is None else now
+    if os.name == "nt":
+        return {"cache": str(root), "skipped": "unsupported platform", "removed_entries": 0, "reclaimed_bytes": 0}
+    if not root.is_dir():
+        return measurement(root, 0, budget)
+    with cache_lock(root, exclusive=True) as held:
+        now = time.time() if now is None else now
+        if held is None:
+            return {"cache": str(root), "skipped": "cache busy", "removed_entries": 0, "reclaimed_bytes": 0,
+                    **trim_history(root, now, busy=True)}
+        result = evict(root, budget, now, unused_seconds)
+        return {**result, **trim_history(root, now, busy=False)}
+
+
+def evict(root, budget, now, unused_seconds):
     entries = sorted(cache_entries(root), key=lambda entry: (entry.modified, str(entry.path)))
     before = remaining = sum(entry.size for entry in entries)
     removed = 0
@@ -122,6 +136,9 @@ def trim(root, budget, *, now=None, unused_seconds=None):
 
 
 def report(result, budget):
+    if result.get("skipped"):
+        print(f"go cache: skipped trim ({result['skipped']}): {result['cache']}", file=sys.stderr, flush=True)
+        return
     message = (f"go cache: {result['before_bytes'] / GIB:.2f} → {result['after_bytes'] / GIB:.2f} GiB; "
                f"reclaimed {result['reclaimed_bytes'] / GIB:.2f} GiB "
                f"({result['removed_entries']} entries); budget {budget.maximum / GIB:g} GiB; {result['cache']}")
@@ -133,10 +150,6 @@ def report(result, budget):
 def measurement(root, size, budget):
     return {"cache": str(root), "before_bytes": size, "after_bytes": size,
             "removed_entries": 0, "reclaimed_bytes": 0, "over_budget": size > budget.maximum}
-
-
-def host_temp(environment):
-    return Path(environment.get("PW_HOST_TMPDIR") or environment.get("TMPDIR") or tempfile.gettempdir())
 
 
 def last_touched(path):
@@ -208,7 +221,7 @@ class Maintenance:
     def sweep_temp(self):
         """Sweep abandoned Go work directories at most once per TEMP_SCAN_INTERVAL across all runners."""
         try:
-            temp = host_temp(self.environment).resolve()
+            temp = host_temp(self.environment)
             key = hashlib.sha256(str(temp).encode()).hexdigest()[:24]
             path = self.queue.root / f"go-temp-{key}.json"
             with self.queue.locked():
@@ -228,9 +241,7 @@ class Maintenance:
     def configuration(self):
         budget = Budget.environment(self.environment)
         if self.root is None:
-            value = self.environment.get("GOCACHE") or subprocess.check_output(
-                ["go", "env", "GOCACHE"], env=self.environment, text=True, timeout=30).strip()
-            self.root = Path(value).resolve() if value and value != "off" else False
+            self.root = cache_root(self.environment) or False
         return budget
 
     def state_path(self, budget):
@@ -260,8 +271,10 @@ class Maintenance:
 
     def record(self, result, budget):
         report(result, budget)
-        state = {**result, "checked_at": time.time(), "maximum_bytes": budget.maximum,
-                 "target_bytes": budget.target}
+        # This queue only needs its scan cooldown and measurements. Trim history lives with the cache.
+        state = {"checked_at": time.time(), "maximum_bytes": budget.maximum, "target_bytes": budget.target}
+        if "skipped" not in result:
+            state.update((key, value) for key, value in result.items() if key != "last_trim_at")
         with self.queue.locked():
             path = self.state_path(budget)
             temporary = path.with_suffix(".tmp")

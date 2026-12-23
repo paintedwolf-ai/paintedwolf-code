@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,6 +29,9 @@ func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, 
 }
 func (f *reconcileFixture) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return f.state
+}
+func (f *reconcileFixture) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
 	if id != "session" || seq != 7 {
@@ -81,5 +85,30 @@ func TestReconcileHonorsPendingOverlaysAndInFlightWorkers(t *testing.T) {
 	s.DisarmTerminal(t.Context(), "session")
 	if !f.disarmed {
 		t.Fatal("synthesizing batch retained timer backstop")
+	}
+}
+
+func TestUnknownWorkerReadNeverDisarmsOrTransitionsBatch(t *testing.T) {
+	f := &reconcileFixture{
+		t: t,
+		state: surface.ImplementSessionState{
+			BatchSeq:          7,
+			BatchPhase:        batch.PhaseSynthesize,
+			WorkerReadUnknown: true,
+		},
+	}
+	s := New(f, f, f, f, f)
+	s.SetWorkflow(f)
+	s.SetProgress(completedProgress{})
+	s.SetLoop(f)
+
+	s.Reconcile(t.Context(), "session")
+	s.DisarmTerminal(t.Context(), "session")
+	s.AcceptSynthesis(t.Context(), "session")
+	if f.disarmed {
+		t.Fatal("DisarmTerminal must not disarm timer backstop when worker state is unknown")
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("batch transitioned on unknown worker read: %v", f.events)
 	}
 }

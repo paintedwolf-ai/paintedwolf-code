@@ -3,7 +3,7 @@ id: CHMOD_MODE_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.chmod_allowed_modes, paintedwolf.mode, paintedwolf.mode_denied, paintedwolf.operation, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.chmod_allowed_modes, paintedwolf.mode, paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "chmod" && paintedwolf.rejection_code == "CHMOD_MODE_DENIED"
 effect: block
 x-paintedwolf-category: recoverable

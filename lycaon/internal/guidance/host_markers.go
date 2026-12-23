@@ -90,22 +90,3 @@ func CarriesWorkerCharter(content string) bool {
 	return strings.Contains(content, MarkerWorkerTaskPreamble) ||
 		strings.Contains(content, MarkerWorkerTaskAssignment)
 }
-
-// Code family prefixes name the registry a code came from.
-const (
-	codeFamilySpec        = "SPEC_"
-	codeFamilyCoordinator = "COORDINATOR_"
-)
-
-func codeFamilyIs(code string, families ...string) bool {
-	code = strings.TrimSpace(code)
-	if code == "" {
-		return false
-	}
-	for _, family := range families {
-		if strings.HasPrefix(code, family) {
-			return true
-		}
-	}
-	return false
-}

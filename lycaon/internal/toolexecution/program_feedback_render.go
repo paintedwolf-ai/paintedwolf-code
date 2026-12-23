@@ -7,6 +7,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -97,6 +98,12 @@ func validateFeedbackScope(facts programFrameFacts, scope toolcontract.Operation
 	if scope.Kind == toolcontract.SessionOperationScope {
 		return nil
 	}
+	if facts.scratch != "" {
+		if scope.RootID != "" || scope.BranchID != "" || !confine.WithinSessionDirectory(scope.Directory, facts.scratch) {
+			return fmt.Errorf("program feedback root attribution changed")
+		}
+		return nil
+	}
 	if facts.databaseDir != "" {
 		if scope.RootID != "" || scope.BranchID != "" || scope.Directory != facts.databaseDir {
 			return fmt.Errorf("program feedback root attribution changed")
@@ -161,7 +168,7 @@ func (d *ProgramRefusalDelivery) Close() {
 // command call. It observes no native operation and grants no execution authority.
 func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFrame, memory *toolcontract.ProgramMemory, screen ProgramDiagnosticScreen, tc tools.ToolContext, cause error, preparationFailure error, ledger ProgramOutcomeLedger) (delivery *ProgramRefusalDelivery, err error) {
 	rejected := toolrejection.AsToolReject(cause)
-	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code) > 1024 {
+	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code.String()) > 1024 {
 		return nil, fmt.Errorf("program refusal requires actual frame, typed cause, screening and admission")
 	}
 	if preparationFailure != nil {
@@ -204,7 +211,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	}
 	lifetime.feedbackTaken = true
 	memo := &programRefusalMemo{cause: rejected}
-	delivery = &ProgramRefusalDelivery{Code: rejected.Code}
+	delivery = &ProgramRefusalDelivery{Code: rejected.Code.String()}
 	memo.delivery, lifetime.feedback = delivery, memo
 	var releases []func()
 	releaseProjection := func() {

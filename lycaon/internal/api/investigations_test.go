@@ -108,7 +108,7 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 		_, err = shell.Run(frozen, in)
 		return out.String(), err
 	}
-	_, err = exec(e.sessionID, "BEGIN;CREATE TABLE tasks(i);INSERT INTO tasks VALUES(42);COMMIT", false)
+	_, err = exec(e.sessionID, "BEGIN;CREATE TABLE todos(i);INSERT INTO todos VALUES(42);COMMIT", false)
 	testutil.FailErr(t, "seed database", err)
 	return e, root, exec
 }
@@ -152,14 +152,14 @@ func TestInvestigationRoutePagination(t *testing.T) {
 		t.Fatal(first)
 	}
 	second := read(root, first.NextCursor, "2", http.StatusOK)
-	if len(second.Offers) != 2 || second.Offers[0].Table != "tasks" || second.Offers[1].Table != "zeta" || second.NextCursor != "" {
+	if len(second.Offers) != 2 || second.Offers[0].Table != "todos" || second.Offers[1].Table != "zeta" || second.NextCursor != "" {
 		t.Fatal(second)
 	}
 	read(root, "", "0", http.StatusBadRequest)
 	read(root, "", "257", http.StatusBadRequest)
 	read(root, "!"+first.NextCursor, "1", http.StatusBadRequest)
 	read(uuid.NewString(), first.NextCursor, "1", http.StatusBadRequest)
-	run(e.sessionID, "INSERT INTO tasks VALUES (7)")
+	run(e.sessionID, "INSERT INTO todos VALUES (7)")
 	read(root, first.NextCursor, "1", http.StatusConflict)
 }
 func TestInvestigationRoute(t *testing.T) {
@@ -197,12 +197,12 @@ func TestInvestigationRoute(t *testing.T) {
 			t.Fatalf("offers %+v", opts)
 		}
 		item := opts.Offers[0]
-		if item.Adopt != adopt || item.Table != "tasks" {
+		if item.Adopt != adopt || item.Table != "todos" {
 			t.Fatalf("wrong offer %+v", item)
 		}
 		return wire.InvestigationTransfer{Action: "copy", Owner: item.Owner, RootID: root, OperationID: uuid.NewString(), Digest: item.Digest, Adopt: adopt, Destination: name}
 	}
-	fork := review(false, "tasks")
+	fork := review(false, "todos")
 	send(e.childID, &fork, false)
 	wrong := fork
 	wrong.Owner = string(bytes.Repeat([]byte("0"), 64))
@@ -212,7 +212,7 @@ func TestInvestigationRoute(t *testing.T) {
 		attempt.Action = action
 		send(e.sessionID, &attempt, false)
 	}
-	if next := review(false, "tasks"); next.Digest != fork.Digest {
+	if next := review(false, "todos"); next.Digest != fork.Digest {
 		t.Fatal("receipt lookup performed transfer")
 	}
 	receipt := send(e.sessionID, &fork, true)
@@ -220,8 +220,8 @@ func TestInvestigationRoute(t *testing.T) {
 	if !bytes.Equal(receipt, send(e.sessionID, &fork, true)) {
 		t.Fatal("reply loss fork")
 	}
-	run(e.childID, "UPDATE tasks SET i=99")
-	if run(e.sessionID, "SELECT i FROM tasks") != "42\n" {
+	run(e.childID, "UPDATE todos SET i=99")
+	if run(e.sessionID, "SELECT i FROM todos") != "42\n" {
 		t.Fatal("worker modified parent")
 	}
 	if ok, err := e.queue.Complete(ctx, task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
@@ -244,7 +244,7 @@ func TestInvestigationRoute(t *testing.T) {
 	if !bytes.Equal(receipt, send(e.sessionID, &adopt, true)) {
 		t.Fatal("reply loss adoption")
 	}
-	if run(e.sessionID, "SELECT tasks.i,accepted.i FROM tasks,accepted") != "42|99\n" {
+	if run(e.sessionID, "SELECT todos.i,accepted.i FROM todos,accepted") != "42|99\n" {
 		t.Fatal("changed fork not isolated")
 	}
 	adopt.Destination = "another"
@@ -257,7 +257,6 @@ func TestInvestigationRoute(t *testing.T) {
 func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	t.Setenv(prompts.DatabaseTrialEnv, string(prompts.DatabaseWorked))
 	ctx := t.Context()
 	e, _, _, id := activeInvestigation(t)
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
@@ -285,11 +284,6 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	denied(sandbox.WithActorScope(active, sess.ID, "other", id))
 	refs, err := host.Workspace.Roots(ctx, sess)
 	testutil.FailErr(t, "roots", err)
-	checks := 0
-	host.Workspace.BindDatabasePython(func() bool { return true }, func(ctx context.Context, _ *wire.Session, _ []projectroot.RootRef, _ string, _ *sandbox.Boundary) bool {
-		checks++
-		return sandbox.SessionIDFromContext(ctx) == sess.ID && sandbox.ScopeTokensFromContext(ctx) == (sandbox.ScopeTokens{Self: profile, Job: id})
-	})
 	ambient := sandbox.WithActorScope(ctx, e.sessionID, "parent", "old-job")
 	rows, _ := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
 	rows = host.Workspace.ProjectDatabases(ambient, sess.ID, profile, rows)
@@ -300,8 +294,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 			t.Fatalf("worker rows %+v", projection)
 		}
 		candidate, ok := projection[0]["database_candidate"].(prompts.DatabaseCandidate)
-		if !ok || !candidate.Python || candidate.Profile != profile || checks != 2 {
-			t.Fatalf("worker projection %+v checks=%d", projection, checks)
+		if !ok || candidate.Profile != profile || candidate.RootGeneration != frame.Epoch() {
+			t.Fatalf("worker projection %+v", projection)
 		}
 	}
 	task, found, err := e.tasks.ReadTask(ctx, id)

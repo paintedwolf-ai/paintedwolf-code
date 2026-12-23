@@ -2,10 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
-	"testing"
-	"testing/synctest"
-	"time"
 
 	"bytes"
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -15,6 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
+	"testing/synctest"
+	"time"
 )
 
 func chatSecretAlert() secretmatch.Alert {
@@ -165,7 +166,7 @@ func TestApprovedHeldValueWaitsOnlyForTheUnlock(t *testing.T) {
 			if unlocked {
 				unlocks.Open(presence.NewUnlock("root-1", presence.Verified{
 					ChallengeID: "22222222-2222-4222-8222-222222222222", PersonID: "owner",
-					Authenticator: presence.AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: time.Now(),
+					Authenticator: string(api.PresenceAuthenticatorMacOS), WindowLabel: "main", VerifiedAt: time.Now(),
 				}))
 			}
 			resolution := screenedValue(t, secretcap.CustodyPerson, false)
@@ -212,7 +213,7 @@ func TestApprovedHeldValueWaitsBehindTheChatsOpenCard(t *testing.T) {
 					if tt.unlocks {
 						registry.Open(presence.NewUnlock("root-1", presence.Verified{
 							ChallengeID: "33333333-3333-4333-8333-333333333333", PersonID: "owner",
-							Authenticator: presence.AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: time.Now(),
+							Authenticator: string(api.PresenceAuthenticatorMacOS), WindowLabel: "main", VerifiedAt: time.Now(),
 						}))
 					}
 					closeCard(tt.refused)

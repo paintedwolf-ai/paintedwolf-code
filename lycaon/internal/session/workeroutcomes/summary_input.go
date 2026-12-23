@@ -14,7 +14,14 @@ type SummaryInput struct {
 	Report          workercompletion.WorkerCompletionReport
 	DelegationID    string
 	LegID           string
+	WorkerRecordID  string
+	Round           int
+	ResultHandle    string
+	NextRound       int
+	NextRefused     api.WorkerRoundNextRefused
+	Provenance      api.WorkerResultProvenance
 	JobID           string
+	Attempt         int
 	AgentType       string
 	ChildSessionID  string
 	ParentSessionID string

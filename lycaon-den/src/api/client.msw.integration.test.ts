@@ -39,14 +39,13 @@ describe("LycaonClient MSW integration", () => {
     const put = await client.updatePricingSettings({
       cost_tracking_enabled: false,
       sources: [
-        { id: "models-dev", enabled: true },
-        { id: "litellm", enabled: true },
-        { id: "ai-pricing-fyi", enabled: true },
+        { id: "fixture-primary", enabled: true },
+        { id: "fixture-secondary", enabled: false },
       ],
     });
     expect(put.cost_tracking_enabled).toBe(false);
-    const meta = await client.refreshPricingSource("models-dev");
-    expect(meta.id).toBe("models-dev");
+    const meta = await client.refreshPricingSource("fixture-primary");
+    expect(meta.id).toBe("fixture-primary");
     expect(meta.status).toBe("ok");
   });
 });

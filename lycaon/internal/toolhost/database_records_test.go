@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,26 +12,32 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -201,13 +208,13 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 		code    string
 		scripts []string
 	}{
-		{projectpaths.DatabaseNameUnknownCode, []string{
+		{policycode.CommandDatabaseNameUnknown.String(), []string{
 			`sqlite3 -readonly "file:$db/` + name + `?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "$db/../` + name + `" 'select 5'`,
 			`sqlite3 -readonly "$db/./` + name + `" 'select 5'`,
 			`sqlite3 -readonly "$db/` + name + `-journal" 'select 5'`,
 		}},
-		{projectpaths.DatabaseOperandProtectedCode, []string{
+		{policycode.CommandDatabaseOperandProtected.String(), []string{
 			`cat "$db/` + name + `"`,
 			`printf fail > "$db/` + name + `"`,
 			`sqlite3 -readonly "$db/` + name + `" 'select 3' >> "$db/` + name + `"`,
@@ -223,7 +230,7 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 	} {
 		for _, script := range group.scripts {
 			raw, err := f.Call(t, t.Context(), script)
-			requireDatabasePathRefusal(t, script, raw, err, group.code)
+			programtest.RequirePathRefusal(t, script, raw, err, group.code)
 			if seen := f.Executions(t)["command"]; seen != "" || launches.Load() != 0 {
 				t.Fatalf("%s reached external dispatch %q launches=%d", script, seen, launches.Load())
 			}
@@ -258,75 +265,78 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	ctx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs))
 	writableProfile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}
 
-	// Wire live OAR recovery plane helper.
-	wireRecovery := func(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSteps {
-		t.Helper()
-		testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
-		loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
-		testutil.FailErr(t, "load oar", err)
-		rules, err := loader.LoadEffectivePolicy()
-		testutil.FailErr(t, "load policy", err)
-		pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
-		pipeline.EnableAnchor(oar.AnchorToolRejected)
-		cfg, err := guidance.LoadHintConfigStock()
-		testutil.FailErr(t, "hints", err)
-		f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{
-			Pipeline: pipeline,
-			Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil),
-		})
-		t.Cleanup(func() { f.Runtime.Executor.Rejections.SetBlockPlane(nil) })
-		var observed []oar.ResolvedSteps
-		key := t.Name()
-		oar.ActiveNextStepObservers.Store(key, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-			if r.ID == "COMMAND_DATABASE_STOPPED" || r.ID == "COMMAND_RECORDS_READ_ONLY" {
-				observed = append(observed, steps)
-			}
-		}))
-		t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(key) })
-		return &observed
-	}
-
-	runGuest := func(t *testing.T, f *programtest.Fixture, runner *portablePythonRunner, args map[string]any) portablepython.ToolResponse {
-		t.Helper()
-		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
-		testutil.FailErr(t, "invoke python guest", err)
-		var out portablepython.ToolResponse
-		testutil.FailErr(t, "decode python guest", json.Unmarshal([]byte(raw), &out))
-		if out.ExitCode != 0 || !out.CleanCompletion {
-			t.Fatalf("unclean python guest execution: %s", raw)
-		}
-		return out
-	}
-
-	// Part A: Writable roots (root.db, peer.db) beside read-only records.db across
-	// command, real Portable Python guest, narrowed access, and live recovery.
 	t.Run("writable-root-narrowed-and-recovery", func(t *testing.T) {
-		runRecordsEntryWritableAndNarrowed(t, ctx, py, ordinaryHelp, writableProfile, wireRecovery, runGuest)
+		verifyWritableRootAndNarrowedRecords(t, ctx, py, writableProfile, ordinaryHelp.Stdout)
 	})
-
-	// Part B: Truly rootless session (empty Source.Roots, empty ActiveRootID, no
-	// invented project root, no wider grant) across command, real Python guest,
-	// guidance consistency, live recovery, and eligibility checks.
 	t.Run("truly-rootless-session", func(t *testing.T) {
-		runRecordsEntryTrulyRootless(t, ctx, py, ordinaryHelp, writableProfile, wireRecovery, runGuest)
+		verifyTrulyRootlessRecords(t, ctx, py, writableProfile, ordinaryHelp.Stdout)
+	})
+	t.Run("rootless-with-attachment-resolver", func(t *testing.T) {
+		verifyRootlessWithAttachmentResolver(t, ctx, writableProfile)
 	})
 }
 
-func runRecordsEntryWritableAndNarrowed(
-	t *testing.T,
-	ctx context.Context,
-	py *portablepython.Service,
-	ordinaryHelp *portablepython.ToolResponse,
-	writableProfile sandbox.ToolProfile,
-	wireRecovery func(*testing.T, *programtest.Fixture) *[]oar.ResolvedSteps,
-	runGuest func(*testing.T, *programtest.Fixture, *portablePythonRunner, map[string]any) portablepython.ToolResponse,
-) {
+func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSteps {
+	t.Helper()
+	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "load oar", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load policy", err)
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hints", err)
+	f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{
+		Pipeline: pipeline,
+		Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil),
+	})
+	t.Cleanup(func() { f.Runtime.Executor.Rejections.SetBlockPlane(nil) })
+	var observed []oar.ResolvedSteps
+	key := t.Name()
+	oar.ActiveNextStepObservers.Store(key, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
+		if r.ID == "COMMAND_DATABASE_STOPPED" || r.ID == "COMMAND_RECORDS_READ_ONLY" {
+			observed = append(observed, steps)
+		}
+	}))
+	t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(key) })
+	return &observed
+}
+
+// requireRecordsReadOnly checks that a write to host records was refused for
+// that reason, changed nothing and offered no call to repeat it.
+func requireRecordsReadOnly(t *testing.T, what string, out command.ProgramOutcome, observed []oar.ResolvedSteps) {
+	t.Helper()
+	if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsReadOnly.String() || out.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) {
+		t.Fatalf("%s: outcome=%+v refusal=%+v", what, out, out.Refusal)
+	}
+	for _, steps := range observed {
+		if len(steps.Calls) != 0 {
+			t.Fatalf("%s offered %+v", what, steps.Calls)
+		}
+	}
+}
+
+func runRecordsGuest(t *testing.T, ctx context.Context, f *programtest.Fixture, runner *portablePythonRunner, args map[string]any) portablepython.ToolResponse {
+	t.Helper()
+	raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
+	testutil.FailErr(t, "invoke python guest", err)
+	var out portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest", json.Unmarshal([]byte(raw), &out))
+	if out.ExitCode != 0 || !out.CleanCompletion {
+		t.Fatalf("unclean python guest execution: %s", raw)
+	}
+	return out
+}
+
+func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py *portablepython.Service, writableProfile sandbox.ToolProfile, ordinaryHelp string) {
+	t.Helper()
 	f, _, frame, _ := recordsFixture(t, []string{"root", "peer"})
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
 	defer f.Boundary.SetProfileSource(nil)
-	observed := wireRecovery(t, f)
+	observed := wireRecordsRecovery(t, f)
 
-	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
+	runner := &portablePythonRunner{boundary: f.Boundary}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
@@ -340,22 +350,28 @@ func runRecordsEntryWritableAndNarrowed(
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE VIEW saved_calls AS SELECT path, callee FROM calls'`); got.Status != 0 {
 		t.Fatalf("writable root.db refused CREATE VIEW: %+v", got)
 	}
+	// A host relation's name is refused with the name itself.
+	rawName, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'CREATE TABLE tasks(x)'`)
+	testutil.FailErr(t, "call reserved name", err)
+	var nameOut command.ProgramOutcome
+	testutil.FailErr(t, "decode reserved name", json.Unmarshal([]byte(rawName), &nameOut))
+	if nameOut.Status == 0 || nameOut.Refusal == nil || nameOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || nameOut.Refusal.Details["records_reserved_name"] != "tasks" {
+		t.Fatalf("reserved name: outcome=%+v refusal=%+v", nameOut, nameOut.Refusal)
+	}
 	// Live recovery on records.db persistent DDL under a writable profile.
 	*observed = nil
 	rawRec, err := f.Call(t, ctx, `sqlite3 `+records+` 'CREATE TABLE forbidden(x)'`)
 	testutil.FailErr(t, "call records DDL", err)
 	var recOut command.ProgramOutcome
 	testutil.FailErr(t, "decode records DDL", json.Unmarshal([]byte(rawRec), &recOut))
-	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || recOut.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) || len(*observed) != 0 {
-		t.Fatalf("records live recovery: outcome=%+v refusal=%+v observed=%+v", recOut, recOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "records live recovery", recOut, *observed)
 	// Live recovery on writable root.db unknown table points at calls and executes cleanly.
 	*observed = nil
 	rawMiss, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'SELECT * FROM missing'`)
 	testutil.FailErr(t, "call missing table", err)
 	var missOut command.ProgramOutcome
 	testutil.FailErr(t, "decode missing table", json.Unmarshal([]byte(rawMiss), &missOut))
-	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != "COMMAND_DATABASE_STOPPED" || missOut.Refusal.Details["database_kind"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
+	if missOut.Status == 0 || missOut.CompletedEffects != 0 || missOut.Refusal == nil || missOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || missOut.Refusal.Details["database_kind"] != string(shell.UnknownObject) || len(*observed) != 1 || len((*observed)[0].Calls) != 1 {
 		t.Fatalf("root live recovery: outcome=%+v refusal=%+v observed=%+v", missOut, missOut.Refusal, *observed)
 	}
 	recoveryCmd, _ := (*observed)[0].Calls[0].Args["command"].(string)
@@ -363,7 +379,28 @@ func runRecordsEntryWritableAndNarrowed(
 		t.Fatalf("root recovery command %q failed: %+v", recoveryCmd, got)
 	}
 
-	// Real Portable Python guest: all roots + records.db side by side.
+	// Host-boundary check: all visible roots + records.db are authorized in order.
+	allTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+	}
+	f.Configure(&allTC)
+	allRoots := make([]pythondocuments.HostRootConfig, 0, len(allTC.Source.Roots))
+	for _, r := range allTC.Source.Roots {
+		allRoots = append(allRoots, pythondocuments.HostRootConfig{ID: r.ID, Dir: r.Path})
+	}
+	allProvider := pythonDatabases(ctx, f.Boundary, allTC, allRoots, "python")
+	if allProvider == nil {
+		t.Fatal("all-roots host boundary returned nil provider")
+	}
+	allDBs, err := allProvider(ctx, "all-boundary-check")
+	testutil.FailErr(t, "all-roots host boundary", err)
+	if !slices.Equal(allDBs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
+		t.Fatalf("all-roots host boundary order: %+v", allDBs.Order)
+	}
+
+	// Real Portable Python guest: all roots + records.db side by side with exact
+	// typed sqlite3.DatabaseError codes, no-effect checks, and structured refusal counts.
 	allCode := `import os, sqlite3
 from pathlib import Path
 dbdir = Path(os.environ["db"])
@@ -375,8 +412,9 @@ with sqlite3.connect(dbdir / "root.db") as rdb:
     try:
         rdb.execute("CREATE TABLE forbidden_root(x)")
         raise AssertionError("root.db accepted write in python")
-    except sqlite3.Error:
-        pass
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_root'").fetchall() == []
 with sqlite3.connect(dbdir / "peer.db") as pdb:
     assert pdb.execute("SELECT count(*) FROM files").fetchone() == (1,)
 with sqlite3.connect(dbdir / "records.db") as rec:
@@ -390,47 +428,104 @@ with sqlite3.connect(dbdir / "records.db") as rec:
     try:
         rec.execute("CREATE TABLE forbidden_rec(x)")
         raise AssertionError("records.db accepted write in python")
-    except sqlite3.Error:
-        pass
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_RECORDS_READ_ONLY", repr(err)
+    assert rec.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_rec'").fetchall() == []
+    try:
+        rec.execute("SELECT 1 FROM calls")
+        raise AssertionError("records.db exposed source relation in python")
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 print("all-ok")
 `
-	if out := runGuest(t, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" {
+	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 3 {
 		t.Fatalf("all-roots python guest: %+v", out)
 	}
-	// Help in a rooted session includes the workspace root.db example (Order[0] == root.db).
-	helpAll := runGuest(t, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
-	if !strings.HasPrefix(helpAll.Stdout, ordinaryHelp.Stdout+"\n") || !strings.Contains(helpAll.Stdout, "root.db") {
-		t.Fatalf("rooted sqlite3 help missing root.db example: %q", helpAll.Stdout)
+	// Behavioral help evidence in a rooted session: execute the emitted Python
+	// example block and verify its connection header actually opens root.db.
+	helpAll := runRecordsGuest(t, ctx, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
+	managedHelp, ok := strings.CutPrefix(helpAll.Stdout, ordinaryHelp+"\n")
+	if !ok {
+		t.Fatalf("rooted sqlite3 help did not append workspace guidance after ordinary help")
+	}
+	helpHeader := programtest.PythonHeader(t, managedHelp)
+	helpBlocks := programtest.CodeBlocks(t, managedHelp)["python"]
+	if len(helpBlocks) != 1 || helpHeader == "" {
+		t.Fatalf("rooted sqlite3 help missing single executable Python block: %q", managedHelp)
+	}
+	if execHelp := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpBlocks[0]}); execHelp.Workspace.Partial != 0 || execHelp.Workspace.Refused != 0 || execHelp.Workspace.Statements == 0 {
+		t.Fatalf("rooted sqlite3 help example did not execute cleanly: %+v", execHelp)
+	}
+	helpProbe := helpHeader + "\n    assert db.execute(\"SELECT path, callee FROM saved_calls\").fetchall() == [(\"main.go\", \"helper\")]\nprint(\"help-root-ok\")\n"
+	if probeOut := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": helpProbe}); probeOut.Stdout != "help-root-ok\n" || probeOut.Workspace.Partial != 0 || probeOut.Workspace.Refused != 0 {
+		t.Fatalf("rooted sqlite3 help connection did not open root.db: %+v", probeOut)
 	}
 
+	verifyNarrowedAndShadowedRecords(t, ctx, f, frame, runner, allRoots)
+}
+
+func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *programtest.Fixture, frame *workspace.Frame, runner *portablePythonRunner, allRoots []pythondocuments.HostRootConfig) {
+	t.Helper()
 	// Narrowed access: drop peer from Source.Roots; root.db and records.db remain
-	// available in the real guest while peer.db is refused.
+	// available at the host boundary and in the real guest while peer.db is omitted
+	// from permitted roots and refused with typed error on both connect and ATTACH.
 	origConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Source.Roots = tc.Source.Roots[:1]
+	}
+	narrowTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+	}
+	f.Configure(&narrowTC)
+	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
+	if narrowProvider == nil {
+		t.Fatal("narrowed host boundary returned nil provider")
+	}
+	narrowDBs, err := narrowProvider(ctx, "narrow-boundary-check")
+	testutil.FailErr(t, "narrowed host boundary", err)
+	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) || narrowDBs.Roots["peer.db"] != "" {
+		t.Fatalf("narrowed host boundary order/roots: %+v %+v", narrowDBs.Order, narrowDBs.Roots)
 	}
 	narrowCode := `import os, sqlite3
 from pathlib import Path
 dbdir = Path(os.environ["db"])
 with sqlite3.connect(dbdir / "root.db") as rdb:
     assert rdb.execute("SELECT count(*) FROM saved_calls").fetchone() == (1,)
+    try:
+        rdb.execute("CREATE TABLE forbidden_narrow_root(x)")
+        raise AssertionError("root.db accepted write under narrowing")
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_narrow_root'").fetchall() == []
 with sqlite3.connect(dbdir / "records.db") as rec:
     assert rec.execute("SELECT 23").fetchone() == (23,)
     try:
         rec.execute("CREATE TABLE forbidden_narrow(x)")
         raise AssertionError("records.db accepted write under narrowing")
-    except sqlite3.Error:
-        pass
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_RECORDS_READ_ONLY", repr(err)
+    assert rec.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_narrow'").fetchall() == []
+    try:
+        rec.execute("SELECT 1 FROM calls")
+        raise AssertionError("records.db exposed source relation under narrowing")
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
+    try:
+        rec.execute("ATTACH DATABASE ? AS peer", (str(dbdir / "peer.db"),))
+        raise AssertionError("narrowed guest attached peer.db")
+    except sqlite3.DatabaseError as err:
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 try:
     with sqlite3.connect(dbdir / "peer.db") as pdb:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
-except sqlite3.Error:
-    pass
+except sqlite3.DatabaseError as err:
+    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 print("narrow-ok")
 `
-	if out := runGuest(t, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" {
+	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {
 		t.Fatalf("narrowed python guest: %+v", out)
 	}
 
@@ -440,7 +535,7 @@ print("narrow-ok")
 	defer func() { _ = os.Remove(shadow) }()
 	shadowTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
 	if projectpaths.WorkspaceImportAvailable(ctx, shadowTC, f.Boundary) {
@@ -451,19 +546,12 @@ print("narrow-ok")
 	}
 }
 
-func runRecordsEntryTrulyRootless(
-	t *testing.T,
-	ctx context.Context,
-	py *portablepython.Service,
-	ordinaryHelp *portablepython.ToolResponse,
-	writableProfile sandbox.ToolProfile,
-	wireRecovery func(*testing.T, *programtest.Fixture) *[]oar.ResolvedSteps,
-	runGuest func(*testing.T, *programtest.Fixture, *portablePythonRunner, map[string]any) portablepython.ToolResponse,
-) {
+func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablepython.Service, writableProfile sandbox.ToolProfile, ordinaryHelp string) {
+	t.Helper()
 	f, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
 	defer f.Boundary.SetProfileSource(nil)
-	observed := wireRecovery(t, f)
+	observed := wireRecordsRecovery(t, f)
 
 	origConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
@@ -472,7 +560,7 @@ func runRecordsEntryTrulyRootless(
 		tc.Source.ActiveRootID = ""
 	}
 
-	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
+	runner := &portablePythonRunner{boundary: f.Boundary}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
@@ -492,57 +580,254 @@ func runRecordsEntryTrulyRootless(
 	testutil.FailErr(t, "rootless records DDL", err)
 	var ddlOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
-	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != "COMMAND_RECORDS_READ_ONLY" || ddlOut.Refusal.Details["database_kind"] != string(shell.RecordsReadOnly) || len(*observed) != 0 {
-		t.Fatalf("rootless live recovery: outcome=%+v refusal=%+v observed=%+v", ddlOut, ddlOut.Refusal, *observed)
-	}
+	requireRecordsReadOnly(t, "rootless live recovery", ddlOut, *observed)
 
-	// Real Portable Python guest in truly rootless session (no host roots mounted).
-	rootlessCode := `import os, sqlite3
-from pathlib import Path
-with sqlite3.connect(Path(os.environ["db"]) / "records.db") as rec:
-    assert rec.execute("SELECT 19").fetchone() == (19,)
-    rec.execute("CREATE TEMP TABLE t(x)")
-    rec.execute("INSERT INTO t VALUES (11)")
-    assert rec.execute("SELECT x FROM t").fetchone() == (11,)
-    try:
-        rec.execute("CREATE TABLE forbidden_rootless(x)")
-        raise AssertionError("rootless records.db accepted write in python")
-    except sqlite3.Error:
-        pass
-    try:
-        rec.execute("SELECT 1 FROM calls")
-        raise AssertionError("rootless records.db exposed source relation")
-    except sqlite3.Error:
-        pass
-print("rootless-ok")
-`
-	if out := runGuest(t, f, runner, map[string]any{"code": rootlessCode}); out.Stdout != "rootless-ok\n" {
-		t.Fatalf("rootless python guest: %+v", out)
+	// Python code needs a folder to run in, so without one it is refused and
+	// only modules of the image run.
+	var refusal *toolrejection.ToolReject
+	if _, err := f.Invoke(t, ctx, "python", map[string]any{"code": "print(1)"}, runner.Run); !errors.As(err, &refusal) || refusal.Code != policycode.CwdOutOfScope {
+		t.Fatalf("python code without a folder = %v, want %s", err, policycode.CwdOutOfScope)
 	}
-	// Guidance consistency: portablepython.help sqlite3 must NOT emit a source-graph
-	// calls example against records.db when no workspace root is bound.
-	helpRootless := runGuest(t, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
-	if helpRootless.Stdout != ordinaryHelp.Stdout || strings.Contains(helpRootless.Stdout, "FROM calls") {
-		t.Fatalf("rootless sqlite3 help leaked source-graph example: %q", helpRootless.Stdout)
+	// Structured guidance consistency: buildPortablePythonRequest omits database help
+	// when no workspace root is matched, authorizes only records.db, and
+	// portablepython.help sqlite3 emits only the ordinary manifest help.
+	rootlessHelpTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: noRootFrame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+	}
+	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
+	if req.Databases.Help != nil || req.Databases.Open == nil {
+		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.Databases.Help != nil, req.Databases.Open != nil)
+	}
+	rootlessDBs, err := req.Databases.Open(ctx, "rootless-boundary-check")
+	testutil.FailErr(t, "rootless host boundary", err)
+	if !slices.Equal(rootlessDBs.Order, []string{workspace.RecordsName}) {
+		t.Fatalf("rootless host boundary order: %+v", rootlessDBs.Order)
+	}
+	helpRootless := runRecordsGuest(t, ctx, f, runner, map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
+	if helpRootless.Stdout != ordinaryHelp {
+		t.Fatalf("rootless sqlite3 help appended workspace guidance: got %d bytes, want ordinary %d bytes", len(helpRootless.Stdout), len(ordinaryHelp))
 	}
 
 	// Eligibility check preserved: revoking python capability denies WorkspaceImportAvailable
 	// and pythonDatabases even in a truly rootless session.
 	noPyProfile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{noPyProfile} })
-	rootlessTC := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
-	}
-	if projectpaths.WorkspaceImportAvailable(ctx, rootlessTC, f.Boundary) {
+	if projectpaths.WorkspaceImportAvailable(ctx, rootlessHelpTC, f.Boundary) {
 		t.Fatal("WorkspaceImportAvailable bypassed DatabasePythonAllowed in rootless session")
 	}
-	if p := pythonDatabases(ctx, f.Boundary, rootlessTC, nil, "python"); p != nil {
+	if p := pythonDatabases(ctx, f.Boundary, rootlessHelpTC, nil, "python"); p != nil {
 		t.Fatal("pythonDatabases bypassed eligibility in rootless session")
 	}
 
 	// Rootless records mount never touches session storage.
 	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
 		t.Fatalf("rootless records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
+	}
+}
+
+// Verify execution and live OAR recovery when visible roots are empty and
+// ResolveProtectedAttachment is installed (as production toolcontext does from
+// base project roots): default scratch, explicit database cwd, and a lookalike
+// host directory ending in /@db.
+func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, writableProfile sandbox.ToolProfile) {
+	t.Helper()
+	f, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{writableProfile} })
+	defer f.Boundary.SetProfileSource(nil)
+	observed := wireRecordsRecovery(t, f)
+
+	origConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		origConfigure(tc)
+		tc.Source.Roots = nil
+		tc.Source.ActiveRootID = ""
+		tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
+			path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
+			return path, err
+		}
+	}
+
+	records := `"$db/` + workspace.RecordsName + `"`
+
+	// 1. Default cwd (empty -> @scratch): execution and live OAR recovery both succeed.
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != workspace.RecordsName+"\n" {
+		t.Fatalf("rootless+resolver default scratch ls: %+v", got)
+	}
+	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'SELECT 19'`); got.Status != 0 || got.Stdout != "19\n" {
+		t.Fatalf("rootless+resolver default scratch sqlite3: %+v", got)
+	}
+	*observed = nil
+	rawScratchDDL, err := f.Call(t, ctx, `sqlite3 `+records+` 'CREATE TABLE forbidden(x)'`)
+	testutil.FailErr(t, "rootless+resolver default scratch DDL", err)
+	var scratchDDLOut command.ProgramOutcome
+	testutil.FailErr(t, "decode rootless+resolver scratch DDL", json.Unmarshal([]byte(rawScratchDDL), &scratchDDLOut))
+	requireRecordsReadOnly(t, "rootless+resolver scratch live recovery", scratchDDLOut, *observed)
+
+	// 2. Explicit database cwd ("$db"): execution and live OAR recovery both succeed.
+	rawDBExec, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'SELECT 29'`, "cwd": "$db"})
+	testutil.FailErr(t, "rootless+resolver explicit $db cwd sqlite3", err)
+	var dbExecOut command.ProgramOutcome
+	testutil.FailErr(t, "decode explicit $db cwd sqlite3", json.Unmarshal([]byte(rawDBExec), &dbExecOut))
+	if dbExecOut.Status != 0 || dbExecOut.Stdout != "29\n" {
+		t.Fatalf("rootless+resolver explicit $db cwd sqlite3: %+v", dbExecOut)
+	}
+	*observed = nil
+	rawDBDDL, err := f.CallArgs(t, ctx, map[string]any{"command": `sqlite3 ` + workspace.RecordsName + ` 'CREATE TABLE forbidden(x)'`, "cwd": "$db"})
+	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
+	var dbDDLOut command.ProgramOutcome
+	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
+	requireRecordsReadOnly(t, "rootless+resolver explicit $db live recovery", dbDDLOut, *observed)
+
+	// 3. Lookalike host directory ending in /@db is refused before program execution (PROJECT_HAS_NO_ROOTS).
+	lookalike := filepath.Join(t.TempDir(), "@"+noRootFrame.Namespace())
+	testutil.FailErr(t, "mkdir lookalike", os.MkdirAll(lookalike, 0o700))
+	rawLookalike, err := f.CallArgs(t, ctx, map[string]any{"command": `ls`, "cwd": lookalike})
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.ProjectHasNoRoots || rawLookalike != "" {
+		t.Fatalf("lookalike cwd %q: raw=%q err=%v, want PROJECT_HAS_NO_ROOTS rejection", lookalike, rawLookalike, err)
+	}
+
+	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
+		t.Fatalf("rootless+resolver records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
+	}
+}
+
+type provenanceCapture struct {
+	command.ProgramProvenance
+	staged []evidence.ProgramHTTPProvenance
+}
+
+func (p *provenanceCapture) StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
+	p.staged = append(p.staged, prov)
+	return p.ProgramProvenance.StageProgramPublication(ctx, target, prov)
+}
+
+// TestF25CommandPipelineUntrustedMarkingAndScreening proves through the real
+// command runtime (sqlite3 direct, sqlite3 | jq pipeline, and indirect CTE)
+// that untrusted record rows with untrusted columns mark ProgramHTTPProvenance
+// untrusted and undergo final-delivery secret screening, while unmarked
+// controls (trusted column only, clean local row) stay unmarked.
+func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
+	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
+	webSnip := "web snippet " + syntheticSecret
+	localSnip := "local clean snippet"
+
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []recordrelations.Kind{"session", "root"},
+		}}
+	})
+	readers := &recordrelations.Readers{
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.ObservationsRow{
+				{HandleId: "web#1", SessionId: f.Session, Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: f.Session, Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+			}, nil, nil
+		},
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
+			if req.Equal["handle_id"] == "web#1" {
+				return []recordrelations.ObservationLinesRow{
+					{HandleId: "web#1", SessionId: f.Session, LineNo: 1, Text: "web line " + syntheticSecret, RowUntrusted: true},
+				}, nil, nil
+			}
+			return []recordrelations.ObservationLinesRow{
+				{HandleId: "local#1", SessionId: f.Session, LineNo: 1, Text: "local clean line", RowUntrusted: false},
+			}, nil, nil
+		},
+	}
+
+	baseConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		baseConfigure(tc)
+		tc.Host.RecordReaders = readers
+	}
+	spy := &provenanceCapture{ProgramProvenance: f.Runtime.Provenance}
+	f.Runtime.Provenance = spy
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Name:           "token",
+			Secret:         syntheticSecret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f.Runtime.Projector = captureprojection.New(matcher, nil)
+
+	records := `"$db/` + workspace.RecordsName + `"`
+	cases := []struct {
+		name          string
+		script        string
+		wantSubstring string
+		wantUntrusted bool
+		wantScreened  bool
+	}{
+		{
+			name:          "direct-untrusted-with-secret",
+			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='web#1'"`,
+			wantSubstring: "web line ",
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "piped-jq-mixed-trusted-and-untrusted",
+			script:        `sqlite3 -json ` + records + ` "SELECT handle_id, snippet FROM observations ORDER BY handle_id" | jq -r '.[].snippet'`,
+			wantSubstring: "local clean snippet",
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "indirect-cte-untrusted",
+			script:        `sqlite3 ` + records + ` "WITH c AS (SELECT text FROM observation_lines WHERE handle_id='web#1') SELECT text FROM c"`,
+			wantSubstring: "web line ",
+			wantUntrusted: true,
+			wantScreened:  true,
+		},
+		{
+			name:          "unmarked-control-trusted-column-only",
+			script:        `sqlite3 ` + records + ` "SELECT handle_id FROM observations WHERE handle_id='web#1'"`,
+			wantSubstring: "web#1",
+			wantUntrusted: false,
+			wantScreened:  false,
+		},
+		{
+			name:          "unmarked-control-clean-local-row",
+			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='local#1'"`,
+			wantSubstring: "local clean line",
+			wantUntrusted: false,
+			wantScreened:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy.staged = nil
+			got := callComposedProgram(t, f, tc.script)
+			if got.Status != 0 {
+				t.Fatalf("%s: status=%d stderr=%q stdout=%q", tc.name, got.Status, got.Stderr, got.Stdout)
+			}
+			if !strings.Contains(got.Stdout, tc.wantSubstring) {
+				t.Fatalf("%s: stdout=%q missing expected fetched content %q", tc.name, got.Stdout, tc.wantSubstring)
+			}
+			var observedUntrusted bool
+			for _, p := range spy.staged {
+				if p.UntrustedContent {
+					observedUntrusted = true
+				}
+			}
+			if observedUntrusted != tc.wantUntrusted {
+				t.Fatalf("%s: staged ProgramHTTPProvenance.UntrustedContent=%v, want %v (staged=%+v)", tc.name, observedUntrusted, tc.wantUntrusted, spy.staged)
+			}
+			if tc.wantScreened && strings.Contains(got.Stdout, syntheticSecret) {
+				t.Fatalf("%s: synthetic secret leaked unscreened in delivered stdout: %q", tc.name, got.Stdout)
+			}
+		})
 	}
 }

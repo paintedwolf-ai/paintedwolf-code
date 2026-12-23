@@ -28,6 +28,34 @@ func (s stubWorkflowScanLedger) FullPassesForWorkflowRun(context.Context, string
 	return append([]FullPass(nil), s.passes...), s.err
 }
 
+func (s stubWorkflowScanLedger) ListAllPasses(context.Context) ([]PassRecord, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := make([]PassRecord, 0, len(s.passes))
+	for _, p := range s.passes {
+		out = append(out, PassRecord{PassID: p.ID, HasFrozenRoots: false})
+	}
+	return out, nil
+}
+
+func (s stubWorkflowScanLedger) ListPassRootProofs(context.Context, string) ([]PassRootProof, error) {
+	return nil, s.err
+}
+
+func (s stubWorkflowScanLedger) PassScans(_ context.Context, passID string) ([]api.CodeScan, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []api.CodeScan
+	for _, sc := range s.scans {
+		if sc.AssessmentID == passID {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+
 func TestWorkflowObligationValidateParams(t *testing.T) {
 	obligation := NewWorkflowObligationSpec()
 	for _, tc := range []struct {
@@ -111,6 +139,22 @@ func TestWorkflowObligationStatus(t *testing.T) {
 			wantStatus: api.ObligationStatusPending,
 			findings:   3,
 			terminal:   1,
+		},
+		{
+			name: "unrecognized status counts as terminal while peers run",
+			scans: []api.CodeScan{
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+				{ID: "active", Status: api.CodeScanStatusRunning, FindingsCount: 1},
+			},
+			wantStatus: api.ObligationStatusPending, findings: 4, terminal: 1,
+		},
+		{
+			name: "successful peers cannot authorize unrecognized status",
+			scans: []api.CodeScan{
+				{ID: "done", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1},
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+			},
+			wantStatus: api.ObligationStatusFailed, wantError: `unknown code scan status "future" for new`, findings: 4, terminal: 2,
 		},
 		{
 			name: "failed",

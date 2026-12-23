@@ -27,14 +27,14 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 	service := New(database, f, f, f, f)
 	service.SetLoop(f, f)
 	clock := testutil.NewFakeClock(now)
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	service.SetWatches(ws)
 
 	if _, ok, err := service.ProcessCompletion(t.Context(), "session", "missing"); ok || err != nil {
 		t.Fatal("expected missing handle to report false")
 	}
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
 	cmdWatch, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:        owner,
 		InvocationID: "inv-cmd-1",

@@ -67,7 +67,7 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 		kind = StopAuthority
 	case result.Terminal == toolcontract.ProducerInterrupted:
 		kind = StopInterrupted
-	case result.StopCode != "":
+	case !result.StopCode.IsZero():
 		kind = StopOwner
 	case !requiredInputComplete:
 		kind = StopRequiredInput

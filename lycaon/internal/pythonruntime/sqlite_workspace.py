@@ -9,12 +9,25 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import warnings as _warnings
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
 
 class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
+
+
+class PartialResultWarning(UserWarning):
+    """The rows are valid, but the host could not read every row there is."""
+
+
+class HostRefusalError(DatabaseError):
+    """Managed database refusal carrying the structured host code."""
+
+    def __init__(self, message, host_code=""):
+        super().__init__(message)
+        self.host_code = host_code
 
 
 _device = "/.pw_workspace/query"
@@ -51,6 +64,9 @@ def _request(action, **fields):
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
     if result.get("error"):
+        code = result.get("code") or ""
+        if code:
+            raise HostRefusalError(result["error"], host_code=code)
         raise DatabaseError(result["error"])
     return result
 
@@ -155,6 +171,14 @@ class _Cursor(_Resource):
         self._id = None
         self._closed = False
         self.description = None
+        self.incomplete = False
+
+    def _note(self, reply):
+        if reply.get("incomplete") and not self.incomplete:
+            self.incomplete = True
+            _warnings.warn("Incomplete rows. A missing row does not prove absence. Read coverage for the reason.",
+                           PartialResultWarning, stacklevel=4)
+        return reply
 
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
@@ -172,7 +196,8 @@ class _Cursor(_Resource):
         self.connection._retire()
         self._closed = False
         self.description = None
-        result = _request("execute", connection=self.connection._id, sql=sql, **args)
+        self.incomplete = False
+        result = self._note(_request("execute", connection=self.connection._id, sql=sql, **args))
         self.connection._cursor = self
         self._id = result.get("cursor")
         names = result.get("columns")
@@ -209,6 +234,7 @@ class _Cursor(_Resource):
             try:
                 reply = _request("fetch", connection=self.connection._id, cursor=self._id,
                                  count=min(32, size - len(out)))
+                self._note(reply)
             except Exception:
                 self._closed, self._id = True, None
                 raise

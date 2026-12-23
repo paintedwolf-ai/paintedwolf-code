@@ -82,6 +82,10 @@ func (f *fakePromptRunner) PromptWorker(ctx context.Context, sessionID, jobID, t
 	return f.Prompt(ctx, sessionID, text)
 }
 
+func (f *fakePromptRunner) PromptWorkerContinuation(ctx context.Context, sessionID, jobID, text string) (*promptresult.Result, error) {
+	return f.PromptWorker(ctx, sessionID, jobID, text)
+}
+
 func (f *fakePromptRunner) Cancel(sessionID string) {
 	f.mu.Lock()
 	f.cancelCalls = append(f.cancelCalls, sessionID)
@@ -110,8 +114,8 @@ func (f *fakePromptRunner) GetWorkerJobMessages(context.Context, string, string)
 	}}, nil
 }
 
-func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) workercloseout.WorkerSummaryFinalizeOpts {
-	return workercloseout.WorkerSummaryFinalizeOpts{}
+func (f *fakePromptRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	return workercloseout.WorkerSummaryFinalizeOpts{}, nil
 }
 
 func (f *fakePromptRunner) ProjectRoots(context.Context, string) []projectroot.RootRef {
@@ -301,7 +305,7 @@ func (o *outcomeRunner) GetWorkerJobMessages(ctx context.Context, sessionID, _ s
 	return o.GetMessages(ctx, sessionID)
 }
 
-func (o *outcomeRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) workercloseout.WorkerSummaryFinalizeOpts {
+func (o *outcomeRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
 	return workercloseout.WorkerSummaryFinalizeOpts{
 		Ledger: ledgertest.ChildMessagesReader("", func(id string) []api.Message {
 			if strings.TrimSpace(id) == "" {
@@ -309,7 +313,7 @@ func (o *outcomeRunner) WorkerSummaryFinalizeOpts(context.Context, *api.Session)
 			}
 			return append([]api.Message(nil), o.msgs...)
 		}),
-	}
+	}, nil
 }
 
 // A round that ends without an accepted report fails; the host writes no

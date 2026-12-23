@@ -51,12 +51,7 @@ components:
         - "message"
       properties:
         code:
-          type: "string"
-          enum:
-            - "unavailable"
-            - "resource_limit"
-            - "preparation_failed"
-            - "expired"
+          $ref: "../source-view-failure-code.generated.yaml#/components/schemas/SourceViewFailureCode"
         message:
           type: "string"
           maxLength: 4096
@@ -131,10 +126,7 @@ components:
           type: "string"
           format: "uuid"
         kind:
-          type: "string"
-          enum:
-            - "tree"
-            - "comparison"
+          $ref: "../source-view-kind.generated.yaml#/components/schemas/SourceViewKind"
         intent_revision:
           type: "string"
           format: uuid

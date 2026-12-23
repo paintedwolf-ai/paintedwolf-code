@@ -5,21 +5,17 @@ package integration
 import (
 	"context"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/drivers/library"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestGitleaksFindsSecretFixture(t *testing.T) {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("caller")
-	}
-	fixtureDir := filepath.Join(filepath.Dir(filename), "..", "..", "..", "test", "testdata", "scan")
+	fixtureDir := filepath.Join(testpath.ModuleRoot(), "test", "testdata", "scan")
 	scanner, err := library.NewGitleaksScanner(library.GitleaksOptions{ID: "test-secrets"})
 	testutil.FailErr(t, "NewGitleaksScanner", err)
 	res, err := scanner.Run(context.Background(), scanRequest(fixtureDir))

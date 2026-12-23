@@ -28,6 +28,20 @@ import {
   RecentQueryIcon,
   SearchKindIcon,
 } from "./SearchIcons.tsx";
+
+const CROSSBAR_RESULT_ROW_KINDS = {
+  section: false,
+  action: true,
+  hit: true,
+  "inventory-file": true,
+  symbol: true,
+  line: false,
+  revision: true,
+  outside: true,
+  recent: false,
+  goto: true,
+  escalate: false,
+} as const satisfies Record<CrossbarRow["kind"], boolean>;
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import {
   CrossbarActionRow,
@@ -91,16 +105,7 @@ export function CrossbarRowList(props: CrossbarRowListProps) {
     if (arm === "line") return !props.rows.some((r) => r.kind === "line");
     const status = hitStatus();
     if (status !== "searching" && status !== "empty") return false;
-    return !props.rows.some(
-      (r) =>
-        r.kind === "action" ||
-        r.kind === "hit" ||
-        r.kind === "goto" ||
-        r.kind === "inventory-file" ||
-        r.kind === "symbol" ||
-        r.kind === "revision" ||
-        r.kind === "outside",
-    );
+    return !props.rows.some((r) => CROSSBAR_RESULT_ROW_KINDS[r.kind]);
   });
 
   const hitStatusLabel = createMemo(() => {

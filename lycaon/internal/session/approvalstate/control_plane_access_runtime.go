@@ -58,7 +58,10 @@ func (r *SandboxPathGrantRuntime) RevokeControlPlaneAccess(identity confine.Cont
 	if r == nil {
 		return
 	}
-	key := hitl.ControlPlaneOncePermitKey(identity, digest)
+	key, err := hitl.ControlPlaneOncePermitKey(identity, digest)
+	if err != nil {
+		return
+	}
 	id := hitl.OnceGrantID(hitl.ApprovalGrantCategoryControlPlane, key)
 	_, _ = r.controlPlaneStore().RevokeGrantInstalledBy(id, strings.TrimSpace(checkpoint))
 }

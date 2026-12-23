@@ -25,6 +25,19 @@ type Invocation struct {
 	Binding    string
 	Previews   Previews
 	AdmitWrite func(context.Context, Write) error
+	// ValidateRequests optionally validates and reserves staged host requests
+	// before SQLite commits, causing no visible host effect on failure.
+	ValidateRequests func(context.Context, []HostRequest) error
+	// ApplyRequests durably settles host-owned requests after their owning SQL
+	// transaction commits. Staging or committing host requests without an owner
+	// fails closed.
+	ApplyRequests func(context.Context, []HostRequest) error
+	// IsMintedID reports whether id is a genuinely host-minted identifier for
+	// (table, column). When nil, minted-ID columns default to protected.
+	IsMintedID func(table, column, id string) bool
+	// CopyState optionally shares host-invocation copy-refusal and untrusted
+	// state across multiple connections or readers in one invocation.
+	CopyState *CopyState
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
@@ -73,12 +86,53 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
+	// Untrusted is true when any cursor fetched a row with its untrusted flag
+	// set while an untrusted column of that relation was in the statement's
+	// read set.
+	Untrusted bool
 	// UnresolvedCalls counts call sites that incomplete reads of calls
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
 	UnresolvedCalls int64
+	// LimitedFiles counts files that incomplete reads left out at the
+	// resource limit. LimitedUnscoped reports that one of those reads was of
+	// a relation a path prefix does not narrow.
+	LimitedFiles    int64
+	LimitedUnscoped bool
 	Commits         []Commit
 	Evidence        []Source
+	// Statements records each completed statement's typed status and
+	// resource-limit attribution before stderr formatting.
+	Statements []StatementResult
+	// Coverage holds typed incompleteness entries reported by record readers.
+	Coverage              []recordrelations.CoverageEntry
+	UncreditedRecordReads []UncreditedRecordRead
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	DirectQuery  string
+}
+
+// StatementResult holds one completed statement's typed identity, status,
+// and resource-limit attribution before stderr formatting.
+type StatementResult struct {
+	Index              int
+	Status             int
+	IncompleteEvidence bool
+	UnresolvedCalls    int64
+	LimitedFiles       int64
+	LimitedUnscoped    bool
+}
+
+// PrefixNarrows reports files left out at the resource limit only by reads
+// of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
+func (r Result) PrefixNarrows() bool {
+	return r.LimitedFiles > 0 && !r.LimitedUnscoped
 }
 
 // Partial describes delivery completeness independently of exit status. A
@@ -122,11 +176,17 @@ type Previews interface {
 	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
 }
 
-// UnresolvedNote is the diagnostic suffix naming unresolved_calls. It is
-// empty unless an incomplete read of calls omitted sites.
-func UnresolvedNote(n int64) string {
-	if n <= 0 {
-		return ""
+// EvidenceNote is the diagnostic suffix of an incomplete statement and of
+// the invocation status line. It names unresolved_calls only when an
+// incomplete read of calls omitted sites, and resource_limit_files only
+// when reads left files out at the resource limit.
+func EvidenceNote(unresolved, limited int64) string {
+	note := ""
+	if unresolved > 0 {
+		note += fmt.Sprintf(" unresolved_calls=%d", unresolved)
 	}
-	return fmt.Sprintf(" unresolved_calls=%d", n)
+	if limited > 0 {
+		note += fmt.Sprintf(" resource_limit_files=%d", limited)
+	}
+	return note
 }

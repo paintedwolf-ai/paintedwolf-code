@@ -6,17 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-)
-
-const (
-	// CodeCoordinationRecordsDenied refuses starting or instructing a worker
-	// when a records approval rule denies the coordination kind.
-	CodeCoordinationRecordsDenied = "COORDINATION_RECORDS_DENIED"
-	// CodeCoordinationRecordsProfileRequired refuses dispatching or starting a
-	// worker when the coordinator or worker profile omits coordination records.
-	CodeCoordinationRecordsProfileRequired = "COORDINATION_RECORDS_PROFILE_REQUIRED"
 )
 
 // ErrCoordinationAuthorityUnavailable reports that coordination eligibility
@@ -289,7 +281,7 @@ func (g *CoordinationRecordsGate) checkRule(ctx context.Context, projectID, sess
 		data["worker"] = s
 	}
 	return &toolrejection.ToolReject{
-		Code: CodeCoordinationRecordsDenied,
+		Code: policycode.CoordinationRecordsDenied,
 		Data: data,
 	}
 }
@@ -319,7 +311,7 @@ func (g *CoordinationRecordsGate) checkProfile(ctx context.Context, sessionID, p
 		data["agent_type"] = s
 	}
 	return &toolrejection.ToolReject{
-		Code: CodeCoordinationRecordsProfileRequired,
+		Code: policycode.CoordinationRecordsProfileRequired,
 		Data: data,
 	}
 }

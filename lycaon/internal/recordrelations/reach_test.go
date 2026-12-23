@@ -165,11 +165,11 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	if widened := root.FilterRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
 		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
 	}
-	// Shared findings remain visible regardless of worker_id.
+	// Shared findings remain visible whichever worker wrote them.
 	sfMeta, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
 	sfRow := make([]any, len(sfMeta.Columns))
 	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
-	sfRow[slices.Index(sfMeta.Columns, "worker_id")] = "w-other"
+	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
 	if gotSF := root.FilterRows(recordrelations.SharedFindings, [][]any{sfRow}, ""); len(gotSF) != 1 {
 		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
 	}

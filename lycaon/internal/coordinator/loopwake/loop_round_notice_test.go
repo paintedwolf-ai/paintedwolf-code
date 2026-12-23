@@ -2,8 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,9 +37,7 @@ func TestRoundNoticeRunsWhileWorkerInFlight(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return false, nil
-	}
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -63,11 +60,7 @@ func TestRoundNoticeRunsWhileWorkerInFlight(t *testing.T) {
 }
 
 func TestRoundNoticeKickCarriesMeasurementsWhileBusy(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+	moduleRoot := testpath.ModuleRoot()
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot}))
 
@@ -81,9 +74,7 @@ func TestRoundNoticeKickCarriesMeasurementsWhileBusy(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return false, nil
-	}
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		return &promptresult.Result{}, nil
 	}
@@ -120,7 +111,7 @@ func TestRoundNoticeDeferralIsJobScoped(t *testing.T) {
 
 	engine.Nudges.dropDeferredRunningWorkerWakes("s1", "job-1")
 
-	remaining := q.drainDeferred()
+	remaining, _ := q.release(&q.deferred, nil)
 	if len(remaining) != 2 {
 		t.Fatalf("remaining = %d want 2 (job-2 notice + leg-finished kept)", len(remaining))
 	}

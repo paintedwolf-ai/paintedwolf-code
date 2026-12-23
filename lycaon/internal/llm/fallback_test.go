@@ -160,6 +160,7 @@ func TestConfiguredProviderEmptyResponseFails(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: empty-provider
+    kind: openai-compatible
     base_url: http://127.0.0.1:1
     api_key_env: ""
     models:

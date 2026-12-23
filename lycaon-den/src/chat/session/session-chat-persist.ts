@@ -1,3 +1,4 @@
+import type { DenAppStateV1 } from "../../../shared/app-state-types.ts";
 import type {
   Message,
   BlueprintSummary,
@@ -20,6 +21,7 @@ import {
   getSessionChatCache,
   putSessionChatCache,
 } from "./session-chat-cache.ts";
+import { isPendingSessionId } from "./session-scope.ts";
 import type { SessionChatScope, SessionChatSnapshot } from "./session-chat-snapshot.ts";
 import { cachedProjectsFromRegistry } from "../../store/boot-cache-model.ts";
 import {
@@ -95,6 +97,13 @@ export function parsePersistedSessionSnapshot(
   const session = parseSession(raw.session);
   const transcript = parseTranscript(raw.transcript);
   if (!scope || !session || !transcript) return null;
+  if (
+    isPendingSessionId(scope.sessionId) ||
+    session.id.trim() !== scope.sessionId ||
+    session.project_id.trim() !== scope.projectId
+  ) {
+    return null;
+  }
   if (typeof raw.touchedAt !== "number" || !Number.isFinite(raw.touchedAt)) {
     return null;
   }
@@ -219,12 +228,42 @@ export async function clearPersistedLastSessionSnapshot(): Promise<void> {
   await persistAppState({ lastSessionSnapshot: undefined });
 }
 
-/** Drops the cold-boot snapshot only when it belongs to the retired chat. */
+/** Shared policy for retiring a session from persisted selection and cold-boot snapshot.
+ *  Retiring the selected session also drops the snapshot: with no saved session id, cold
+ *  boot restores the snapshot or the project's most recent chat, as it does for app state
+ *  saved before session ids were recorded. Retiring another session preserves the active
+ *  selection. */
+export function persistedSessionRetirePatch(
+  state: Pick<DenAppStateV1, "lastActiveProjectId" | "lastActiveSessionId" | "lastSessionSnapshot">,
+  scope: SessionChatScope,
+): Partial<DenAppStateV1> | null {
+  const projectId = scope.projectId.trim();
+  const sessionId = scope.sessionId.trim();
+  if (!projectId || !sessionId) return null;
+  const matchesSelection =
+    state.lastActiveProjectId?.trim() === projectId &&
+    state.lastActiveSessionId?.trim() === sessionId;
+  const saved = isRecord(state.lastSessionSnapshot)
+    ? parseScope(state.lastSessionSnapshot.scope)
+    : null;
+  const matchesSnap = saved?.projectId === projectId && saved?.sessionId === sessionId;
+  if (matchesSelection) {
+    return {
+      lastActiveSessionId: undefined,
+      lastSessionSnapshot: undefined,
+    };
+  }
+  if (matchesSnap) {
+    return { lastSessionSnapshot: undefined };
+  }
+  return null;
+}
+
+/** Drops the cold-boot snapshot and persisted selection according to the shared retire policy. */
 export async function forgetPersistedLastSessionSnapshot(scope: SessionChatScope): Promise<void> {
-  const raw = getAppStateSnapshot().lastSessionSnapshot;
-  const saved = isRecord(raw) ? parseScope(raw.scope) : null;
-  if (saved?.projectId !== scope.projectId || saved.sessionId !== scope.sessionId) return;
-  await clearPersistedLastSessionSnapshot();
+  const patch = persistedSessionRetirePatch(getAppStateSnapshot(), scope);
+  if (!patch) return;
+  await persistAppState(patch);
 }
 
 export function seedSessionChatCacheFromPersisted(): SessionChatScope | null {

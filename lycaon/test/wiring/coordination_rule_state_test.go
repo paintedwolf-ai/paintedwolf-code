@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -119,7 +119,7 @@ func TestARequestNamesTheCoordinationRuleExactlyWhileItRefuses(t *testing.T) {
 			if !ours {
 				continue
 			}
-			refused := slices.Contains(msg.ToolResult.Codes, workeradmission.CodeCoordinationRecordsDenied)
+			refused := slices.Contains(msg.ToolResult.Codes, policycode.CoordinationRecordsDenied.String())
 			if named != refused {
 				t.Errorf("call %s: request names the rule = %v, call refused = %v", msg.ToolResult.ToolCallID, named, refused)
 			}

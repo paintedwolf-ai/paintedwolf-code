@@ -3,6 +3,7 @@ package survey
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,7 +40,7 @@ func TestRepoRequestRejectsNegativeDepthBeforeAnyProbe(t *testing.T) {
 	depth := int64(-1)
 	_, err := (&RepoTool{}).Survey(t.Context(), RepoRequest{Bundle: "layout_overview", LayoutDepth: &depth}, tools.ToolContext{})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" || reject.Data["minimum"] != int64(0) {
+	if reject == nil || reject.Code != policycode.CommandOperandInvalid || reject.Data["minimum"] != int64(0) {
 		t.Fatalf("negative depth refusal = %+v (%v)", reject, err)
 	}
 }

@@ -89,7 +89,7 @@ func TestLanguageSourcesAreRequiredAndStrict(t *testing.T) {
 		{"missing search", "search.json", func([]byte) []byte { return nil }},
 		{"missing regex", "regex.json", func([]byte) []byte { return nil }},
 		{"unknown option field", "search.json", func(b []byte) []byte { return []byte(strings.Replace(string(b), `"arity":`, `"arity_typo":`, 1)) }},
-		{"unknown effect field", "search.json", func(b []byte) []byte { return []byte(strings.Replace(string(b), `"mode":`, `"when":`, 1)) }},
+		{"unknown effect field", "search.json", func(b []byte) []byte { return []byte(strings.Replace(string(b), `"mode":`, `"mode_typo":`, 1)) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()

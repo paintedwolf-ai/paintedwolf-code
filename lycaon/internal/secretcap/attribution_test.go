@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPutNamesAPersonExactlyWhenAPersonSuppliedTheValue(t *testing.T) {
@@ -87,14 +88,14 @@ func TestRevealCompletesOnlyForThePersonWhoBeganIt(t *testing.T) {
 	stolen, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference, "main", owner)
 	testutil.FailErr(t, "begin reveal", err)
 	if _, err := service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference,
-		"00000000-0000-4000-8000-0000000000ee", signedProof(privateKey, stolen, presence.AuthenticatorMacOS)); !errors.Is(err, presence.ErrDenied) {
+		"00000000-0000-4000-8000-0000000000ee", signedProof(privateKey, stolen, string(api.PresenceAuthenticatorMacOS))); !errors.Is(err, presence.ErrDenied) {
 		t.Fatalf("reveal completed by another person error = %v", err)
 	}
 
 	challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference, "main", owner)
 	testutil.FailErr(t, "begin reveal again", err)
 	_, err = service.Reveals.CompleteReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference,
-		owner, signedProof(privateKey, challenge, presence.AuthenticatorMacOS))
+		owner, signedProof(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)))
 	testutil.FailErr(t, "complete reveal", err)
 	id, err := ParseReference(meta.Reference)
 	testutil.FailErr(t, "parse reference", err)

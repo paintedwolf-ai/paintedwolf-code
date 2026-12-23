@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -37,13 +37,7 @@ func insertWorkflowRun(t *testing.T, sqlDB *db.Store, runID, sessionID string) {
 
 func allowTopologyGate(rt *workertopology.Runtime) {
 	rt.ResolveCallerProfile = func(context.Context, string) (string, bool) { return "coordinator", true }
-	rt.CoordinationGate = &workeradmission.CoordinationRecordsGate{
-		ProfileAllowsCoordination: func(context.Context, string, string) (bool, bool) { return true, true },
-		ResolveAgentProfile:       func(string) (string, bool) { return "worker", true },
-		CheckRuleDenial: func(context.Context, string, string, string) (*workeradmission.CoordinationRuleDenial, error) {
-			return nil, nil
-		},
-	}
+	rt.CoordinationGate = admissiontest.Allow()
 }
 
 func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {

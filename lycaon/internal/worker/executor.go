@@ -9,7 +9,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -53,6 +52,13 @@ type LocalWorkerExecutor struct {
 	TouchPaths          session.WorkerPhaseTouchPathsSource
 	Reports             ChangeReportDeps
 	Waits               *awaitstore.Store
+	SettlementRounds    SettlementRoundReader
+}
+
+// SettlementRoundReader reports whether a job runs a round admitted at
+// settlement (an earlier round's next_round names this round) and what started it.
+type SettlementRoundReader interface {
+	SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error)
 }
 
 type WorkerExecutionSessions interface {
@@ -72,6 +78,7 @@ type WorkerPromptCancellation interface{ Cancel(string) }
 type WorkerPromptExecution interface {
 	Prompt(context.Context, string, string) (*promptresult.Result, error)
 	PromptWorker(context.Context, string, string, string) (*promptresult.Result, error)
+	PromptWorkerContinuation(context.Context, string, string, string) (*promptresult.Result, error)
 	workercloseout.HostTurnRunner
 	PromptWorkerResume(context.Context, string, string, string, awaitstore.Condition, func() error) (*promptresult.Result, error)
 }
@@ -122,23 +129,36 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if agentType == "" {
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing agent_type")}
 	}
-	prompt := guidance.StripHostBlocks(task.Prompt)
-	if prompt == "" {
-		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing prompt")}
-	}
-	var touchPaths []string
-	if e.TouchPaths != nil {
-		touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
-	}
 	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}
-	builtPrompt, err := BuildWorkerPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
+	startedBy, isContinuation, err := e.settlementRoundStartedBy(ctx, task.ID)
 	if err != nil {
-		return api.WorkerResult{}, fmt.Errorf("worker task preamble: %w", err)
+		return api.WorkerResult{}, fmt.Errorf("worker settlement round lookup: %w", err)
 	}
-	prompt = builtPrompt
+	var prompt string
+	if isContinuation {
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, preambleReader, parentID, startedBy)
+		if err != nil {
+			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
+		}
+		prompt = rendered
+	} else {
+		prompt = guidance.StripHostBlocks(task.Prompt)
+		if prompt == "" {
+			return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing prompt")}
+		}
+		var touchPaths []string
+		if e.TouchPaths != nil {
+			touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+		}
+		builtPrompt, err := BuildWorkerPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
+		if err != nil {
+			return api.WorkerResult{}, fmt.Errorf("worker task preamble: %w", err)
+		}
+		prompt = builtPrompt
+	}
 
 	child, reused, err := e.resolveChildSession(ctx, task, parentID, agentType, prompt)
 	if err != nil {
@@ -172,7 +192,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 				return api.WorkerResult{}, err
 			}
 		}
-		turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText)
+		if isContinuation {
+			turn, err = e.Prompts.PromptWorkerContinuation(ctx, child.ID, task.ID, promptText)
+		} else {
+			turn, err = e.Prompts.PromptWorker(ctx, child.ID, task.ID, promptText)
+		}
 	}
 	if err != nil {
 		return api.WorkerResult{}, err
@@ -181,11 +205,14 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
 			return api.WorkerResult{}, waitErr
 		} else if active {
-			return api.WorkerResult{Status: "waiting", Response: "parked"}, nil
+			return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
 		}
 	}
 
-	finalizeOpts := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
 	if _, reason, pending := e.Graceful.Closeout(child.ID); pending {
@@ -215,19 +242,31 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		Response:         "completed",
 		Status:           outcome.Status,
 		HintCode:         outcome.HintCode,
+		Provenance:       outcome.Provenance,
 		PolicyFeedback:   outcome.PolicyFeedback,
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	}, nil
 }
 
-// Retries reuse the job's persisted assignment.
+func (e *LocalWorkerExecutor) settlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
+	if e.SettlementRounds == nil {
+		return "", false, nil
+	}
+	return e.SettlementRounds.SettlementRoundStartedBy(ctx, jobID)
+}
+
+// Retries reuse the job's persisted assignment or continuation entry, found by its declared kind.
+// A row released builds wrote carries no kind and reads as an ordinary user
+// row, which never stands in for the assignment: the host sends the job's own
+// assignment again rather than trust an undeclared row.
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
 		return "", fmt.Errorf("read worker assignment history: %w", err)
 	}
 	for _, message := range messages {
-		if message.Kind == api.MessageKindWorkerAssignment {
+		if message.Kind == api.MessageKindWorkerAssignment || message.Kind == api.MessageKindWorkerContinuation {
 			return "", nil
 		}
 	}
@@ -239,8 +278,11 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	task api.WorkerTask,
 	child *api.Session,
 	projectDir string,
-) workercloseout.WorkerSummaryFinalizeOpts {
-	opts := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	opts, err := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+	if err != nil {
+		return opts, err
+	}
 	opts.AgentType = strings.TrimSpace(task.AgentType)
 	opts.WorkerJobID = strings.TrimSpace(task.ID)
 	opts.ProjectDir = strings.TrimSpace(projectDir)
@@ -248,7 +290,7 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	if strings.TrimSpace(task.ProjectID) != "" && e.Workspace != nil {
 		opts.ProjectRoots = e.Workspace.ProjectRoots(ctx, task.ProjectID)
 	}
-	return opts
+	return opts, nil
 }
 
 func watchWorkerPromptCancel(ctx context.Context, cancellation WorkerPromptCancellation, sessionID string) func() {
@@ -333,14 +375,14 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	if task == nil {
 		return fmt.Errorf("task required")
 	}
-	if err := normalizeWorkerInstructions(task); err != nil {
+	if err := normalizeWorkerInstructions(task, false); err != nil {
 		return err
 	}
 	if strings.TrimSpace(scope.ProjectID) == "" {
 		return fmt.Errorf("project_id required")
 	}
 	if strings.TrimSpace(task.AgentType) == "" {
-		task.AgentType = orchestration.ProfileImplementer
+		return fmt.Errorf("agent_type required")
 	}
 	if strings.TrimSpace(task.ProjectID) == "" {
 		task.ProjectID = scope.ProjectID
@@ -367,9 +409,9 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 	return nil
 }
 
-func normalizeWorkerInstructions(task *api.WorkerTask) error {
+func normalizeWorkerInstructions(task *api.WorkerTask, allowEmptyPrompt bool) error {
 	task.Prompt = strings.TrimSpace(task.Prompt)
-	if task.Prompt == "" {
+	if task.Prompt == "" && !allowEmptyPrompt {
 		return fmt.Errorf("worker prompt required")
 	}
 	task.Brief = strings.TrimSpace(task.Brief)

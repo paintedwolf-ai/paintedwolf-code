@@ -1,4 +1,5 @@
 description: "Paths accept $scratch/<path> for this chat or worker’s private working files. Bounded recursive directory walk — canonical for ** name_glob. Default type=any returns files and directories together. Returns a results[] page; pass name_glob when you can name a filename pattern, and use max_results and offset to page."
+path_arguments: [path]
 schema:
   type: object
   properties:

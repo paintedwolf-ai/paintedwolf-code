@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -38,7 +39,7 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			f := testsecret.New(t, h.tc.Identity.ProjectID, h.tc.Identity.SessionID, h.tc.Identity.SessionID)
-			matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+			matcher, err := secretmatch.BuildMatcher()
 			testutil.FailErr(t, "build matcher", err)
 			matcher.SetFingerprinter(f.Fingerprinter)
 			h.owners.HTTP.SecretMatcher = matcher
@@ -86,7 +87,7 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 				t.Fatal("refused redirect must emit only the original target and stop code on stderr")
 			}
 			reject := toolrejection.AsToolReject(err)
-			if initial.Load() != 1 || followed.Load() != 0 || result.StopCode != "HTTP_REQUEST_FAILED" || reject == nil {
+			if initial.Load() != 1 || followed.Load() != 0 || result.StopCode != policycode.HttpRequestFailed || reject == nil {
 				t.Fatal("curl did not refuse the protected redirect after exactly one request")
 			}
 			refs, _ := reject.Data["redirect_secret_references"].([]string)

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type databaseEdit struct {
@@ -159,7 +160,7 @@ func (d *databaseEdit) preview(ctx context.Context, tc tools.ToolContext) error 
 		return err
 	}
 	d.disk = raw
-	mutation := agentMutation{AbsPath: d.path.Abs, Op: "write", Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
+	mutation := agentMutation{AbsPath: d.path.Abs, Op: api.SourceChangeOpWrite, Before: d.original.Disk.RawBytes(), After: raw, BeforeSHA256: d.pin.DiskSHA256}
 	mutation.AfterSHA256 = hashExistingBytes(raw)
 	d.change = tools.FileChange{Preview: agentMutationPreview(tc, mutation, d.path.EffectLocation(), fseffect.Location{}), Path: d.path.Abs}
 	return nil
@@ -311,7 +312,7 @@ func (e ExecutionRevisions) publishDatabaseEdits(ctx context.Context, tc tools.T
 				}
 				break
 			}
-			recordAgentMutationPaths(tc, d.stream.mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, d.stream.mutation)
 		}
 		committed++
 		tc.RecordModelAuthoredCredentials(ctx, d.path.Abs, []byte(d.proposed))

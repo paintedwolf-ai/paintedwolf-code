@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textrank"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -19,7 +20,7 @@ func truncateText(s string, maxRunes int) string {
 
 func hostDeniedReject(host string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: "WEB_SEARCH_HOST_DENIED",
+		Code: policycode.WebSearchHostDenied,
 		Data: map[string]any{"host": strings.TrimSpace(host)},
 	}
 }

@@ -9,7 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-type Scope struct{ Path, CallerID, CalleeID, Callee string }
+// Prefix holds the literal before the only wildcard of path LIKE 'prefix%'.
+type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
 
 // Recognize requires a complete simple query, never a text fragment inside
 // a view, join, subquery or compound. Bindings are trusted literal values.
@@ -18,7 +19,7 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 	table := "calls"
 	if len(p.Reads) == 1 {
 		for o := range p.Reads {
-			if o.DB == "main" && relation.PathLocal(o.Name) {
+			if o.DB == "main" && (relation.PathLocal(o.Name) || relation.PrefixLocal(o.Name)) {
 				table = o.Name
 			}
 		}
@@ -109,15 +110,22 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 	} else if len(root) != 1 {
 		return Scope{}
 	}
+	return conditions(p, bindings, tokens[where+1:end], alias, cols)
+}
+
+// conditions reads a WHERE clause of column comparisons joined by AND,
+// each column of the root read at most once. A path LIKE compares a prefix.
+func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias string, cols map[string]bool) Scope {
 	var scope Scope
-	for rest := tokens[where+1 : end]; ; {
+	for {
 		if len(rest) >= 2 && rest[1] == "." {
 			if strings.HasPrefix(rest[0], "'") || admit.Identifier(rest[0]) != alias {
 				return Scope{}
 			}
 			rest = rest[2:]
 		}
-		if len(rest) < 3 || (rest[1] != "=" && rest[1] != "==") {
+		like := len(rest) >= 3 && strings.EqualFold(rest[1], "LIKE")
+		if len(rest) < 3 || (rest[1] != "=" && rest[1] != "==" && !like) {
 			return Scope{}
 		}
 		if strings.HasPrefix(rest[0], "'") || !cols[admit.Identifier(rest[0])] {
@@ -148,6 +156,13 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		switch admit.Identifier(rest[0]) {
 		case "path":
 			field = &scope.Path
+			if like {
+				prefix, ok := strings.CutSuffix(value, "%")
+				if !ok || prefix == "" || strings.ContainsAny(prefix, "%_") {
+					return Scope{}
+				}
+				field, value = &scope.Prefix, prefix
+			}
 		case "caller_id":
 			field = &scope.CallerID
 		case "callee_id":
@@ -157,7 +172,7 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		default:
 			return Scope{}
 		}
-		if *field != "" {
+		if *field != "" || like && field != &scope.Prefix {
 			return Scope{}
 		}
 		*field = value
@@ -312,4 +327,18 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 		}
 	}
 	return n
+}
+
+// LimitedFiles counts the files in scope left out at the resource limit.
+// A snapshot loaded for a path or prefix holds only files in that scope.
+func LimitedFiles(s relation.Snapshot, scope Scope) int64 {
+	seen := map[string]bool{}
+	for _, r := range s.Tables["diagnostics"] {
+		path, _ := r[4].(string)
+		if r[0] != "resource_limit" || path == "" || scope.Path != "" && path != scope.Path {
+			continue
+		}
+		seen[path] = true
+	}
+	return int64(len(seen))
 }

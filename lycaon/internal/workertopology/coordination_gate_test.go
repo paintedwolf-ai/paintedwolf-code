@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -86,8 +87,8 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	denied = true
 	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsDenied {
-		t.Fatalf("DispatchUnit under deny = %v, want %s", err, workeradmission.CodeCoordinationRecordsDenied)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsDenied {
+		t.Fatalf("DispatchUnit under deny = %v, want %s", err, policycode.CoordinationRecordsDenied)
 	}
 	u2, err := rt.GetUnit(ctx, batch.ID, units[1].ID)
 	testutil.FailErr(t, "GetUnit leg-2 after deny", err)
@@ -114,8 +115,8 @@ func TestDispatchUnitEnforcesCoordinationGateAndPreservesAdmittedWork(t *testing
 	// 4. Worker profile omitting coordination is refused with COORDINATION_RECORDS_PROFILE_REQUIRED.
 	profiles["explore_readonly"] = false
 	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
-	if !errors.As(err, &rej) || rej.Code != workeradmission.CodeCoordinationRecordsProfileRequired {
-		t.Fatalf("DispatchUnit profile omission = %v, want %s", err, workeradmission.CodeCoordinationRecordsProfileRequired)
+	if !errors.As(err, &rej) || rej.Code != policycode.CoordinationRecordsProfileRequired {
+		t.Fatalf("DispatchUnit profile omission = %v, want %s", err, policycode.CoordinationRecordsProfileRequired)
 	}
 	profiles["explore_readonly"] = true
 

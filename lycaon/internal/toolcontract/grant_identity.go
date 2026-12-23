@@ -13,3 +13,11 @@ func GrantIdentityNeutralArgs(tool string) []string {
 	}
 	return append([]string(nil), args...)
 }
+
+// RootlessCallArgs returns the arguments a call to tool may carry without an
+// attached folder, and whether the catalog scopes the tool's rootless calls at
+// all. Compiled from native-tools.yaml.
+func RootlessCallArgs(tool string) ([]string, bool) {
+	args, scoped := compiledRootlessCallArgs[strings.TrimSpace(tool)]
+	return append([]string(nil), args...), scoped
+}

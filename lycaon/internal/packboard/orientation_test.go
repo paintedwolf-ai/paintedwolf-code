@@ -189,6 +189,9 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if !strings.Contains(line, "warn:") || !strings.Contains(line, "1 analysis limitation") {
 		t.Fatalf("line = %q", line)
 	}
+	if strings.Contains(line, "scan_summary") {
+		t.Fatalf("line still mentions retired scan_summary: %q", line)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {
@@ -372,7 +375,7 @@ func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
 		},
 		{
 			Name: "fixer", AgentType: "implementer", ScopeMode: "write",
-			WorkspaceState: "refreshed", State: api.WorkerStateDelivered,
+			LatestJobID: "job-fixer", WorkspaceState: "refreshed", State: api.WorkerStateDelivered,
 			ResultHandle: "res-1", ResultDisposition: api.WorkerResultOpen,
 			ChangedPaths: []string{"pkg/a.go"}, ChangedOmitted: 1, About: "fix parser",
 		},
@@ -383,7 +386,19 @@ func TestNamedWorkerOrientationAndPulseFingerprint(t *testing.T) {
 		})
 	}
 	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{"workers": workers},
+		Workers: &api.BoardWorkersSlice{
+			"workers": workers,
+			"changed_summaries": map[string]api.ChangedPathSummary{
+				"job-fixer": {
+					Files:              2,
+					Groups:             []api.ChangedPathGroup{{Segment: "pkg", Files: 1}},
+					GroupsOmitted:      1,
+					GroupsOmittedFiles: 1,
+					Sample:             []string{"pkg/a.go"},
+					Omitted:            1,
+				},
+			},
+		},
 	}
 	lines := packboard.BuildOrientationLines(snap, packboard.OrientOpts{Now: now, IncludeDetail: true})
 	joined := strings.Join(lines, "\n")

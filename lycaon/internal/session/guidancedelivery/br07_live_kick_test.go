@@ -3,9 +3,7 @@ package guidancedelivery
 import (
 	"context"
 	"maps"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -15,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -62,6 +61,9 @@ type mutableCycleState struct{ state surface.ImplementSessionState }
 func (m *mutableCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return m.state
 }
+func (m *mutableCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
+}
 
 type mutableDecisions struct {
 	pending bool
@@ -76,15 +78,6 @@ func (m *mutableDecisions) GetByJob(context.Context, string) (api.WorkerDecision
 		return api.WorkerDecisionRequest{}, false, nil
 	}
 	return api.WorkerDecisionRequest{Question: "Proceed?"}, true, nil
-}
-
-func br07ConfigRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 }
 
 func br07CoordinatorReader(t *testing.T) prompts.Reader {
@@ -114,7 +107,7 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 	const jobID = "job-worker-1"
 
 	reader := br07CoordinatorReader(t)
-	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})
+	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
 
 	for _, disp := range dispositions {
@@ -135,19 +128,18 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 							Digests:   workeroutcomes.NewDigests(),
 							Decisions: decisions,
 						})
-						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+						results.SetResultNotices(func(_ context.Context, askedJob string) (*anchor.FinishedWorker, int, error) {
 							if askedJob != jobID {
-								return nil, false, nil
+								return nil, 0, nil
 							}
-							return map[string]any{
-								"worker":        "builder",
-								"leg_status":    "complete",
-								"result_handle": "result-1",
-								"disposition":   liveDisp,
-								"acknowledged":  liveAck,
-								"changed":       liveChanged,
-								"not_applied":   []string(nil),
-							}, true, nil
+							return &anchor.FinishedWorker{
+								Worker:       "builder",
+								LegStatus:    "complete",
+								ResultHandle: "result-1",
+								Disposition:  liveDisp,
+								Acknowledged: liveAck,
+								Changed:      liveChanged,
+							}, 1, nil
 						})
 
 						capture := &capturingKickEngine{inner: baseEngine}
@@ -249,7 +241,7 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 	const jobID = "job-open-decision"
 
 	reader := br07CoordinatorReader(t)
-	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: br07ConfigRoot(t)})
+	baseEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})
 	decisions := &mutableDecisions{pending: true, err: context.DeadlineExceeded}
 	cycleState := &mutableCycleState{state: surface.ImplementSessionState{}}
 
@@ -258,20 +250,19 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 		Decisions: decisions,
 	})
 	noticeReads := 0
-	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+	results.SetResultNotices(func(_ context.Context, askedJob string) (*anchor.FinishedWorker, int, error) {
 		if askedJob != jobID {
-			return nil, false, nil
+			return nil, 0, nil
 		}
 		noticeReads++
-		return map[string]any{
-			"worker":        "builder",
-			"leg_status":    "complete",
-			"result_handle": "result-1",
-			"disposition":   "landed",
-			"acknowledged":  true,
-			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
-		}, true, nil
+		return &anchor.FinishedWorker{
+			Worker:       "builder",
+			LegStatus:    "complete",
+			ResultHandle: "result-1",
+			Disposition:  "landed",
+			Acknowledged: true,
+			Changed:      []string{"src/app.go"},
+		}, 1, nil
 	})
 
 	capture := &capturingKickEngine{inner: baseEngine}

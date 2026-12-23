@@ -33,6 +33,11 @@ func (entry *PayloadEntry) UnmarshalJSON(raw []byte) error {
 			return errors.New("native manifest: unsupported payload record")
 		}
 	}
+	// Unmarshalling null into a uint32 silently leaves zero, a valid
+	// permission mode for a non-executable file.
+	if string(fields["mode"]) == "null" {
+		return errors.New("native manifest: payload mode requires an integer")
+	}
 	type plain PayloadEntry
 	var decoded plain
 	if err := json.Unmarshal(raw, &decoded); err != nil {

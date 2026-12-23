@@ -27,11 +27,8 @@ import {
   requestSettingReveal,
   settleSettingReveal,
 } from "../../settings/settings-reveal.ts";
-import type {
-  AdvancedSettingsTab,
-  GeneralSettingsTab,
-  SettingsSection,
-} from "../../settings/settings-nav-model.ts";
+import type { AdvancedSettingsTab, GeneralSettingsTab } from "../../settings/settings-nav-model.ts";
+import type { SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 vi.mock("../../platform/persistence/app-state.ts", () => ({
   loadAppState: vi.fn(async () => ({ ...EMPTY_APP_STATE_V1 })),
@@ -74,7 +71,8 @@ const client = stubClient({
     keep_awake_while_working: true,
     inhibiting: false,
   })),
-  listProviders: vi.fn(async () => [readyProvider]),
+  listProviders: vi.fn(async () => ({ providers: [readyProvider] })),
+  listModelRuleWarnings: vi.fn(async () => []),
   listProviderKinds: vi.fn(async () => []),
   getModelPolicySettings: vi.fn(async () => ({
     coordinator: { provider_id: "openai", model: "gpt-4o" },

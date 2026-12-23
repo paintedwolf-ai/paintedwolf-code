@@ -152,17 +152,15 @@ func ungroundedCitationChecks(code string, offenders []string) []api.CitationGro
 	}})
 }
 
+// coordinatorCitationCheckMeta reads a code's check label and id from its
+// declared evidence metadata.
 func coordinatorCitationCheckMeta(code string) (label, id string) {
-	switch code {
-	case InvestHandleNotObservedCode, SynthHandleNotInLegsCode, InvestCitationUnverifiableCode, SynthCitationUnverifiableCode:
-		return "Evidence citations", "cited_evidence"
-	case InvestURLNotObservedCode, SynthURLNotObservedCode:
-		return "URL citations", "url_citations"
-	case InvestCitationsRequiredCode, SynthCitationsRequiredCode:
-		return "Citations", "typed_citations"
-	default:
-		return "Citations", "typed_citations"
+	if hints, err := LoadHintConfigStock(); err == nil {
+		if label, id, ok := hints.EvidenceCheckMeta(code); ok && label != "" && id != "" {
+			return label, id
+		}
 	}
+	return "Citations", "typed_citations"
 }
 
 // stampCitationKind marks closeout checks as citation checks.

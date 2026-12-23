@@ -12,11 +12,21 @@ permissions:
   actions: write
   checks: read
   statuses: read
-concurrency:
-  group: queue-batching
-  cancel-in-progress: false
 jobs:
   reconcile:
+    # Ineligible events must not displace the pending live reconciliation.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion != 'skipped' &&
+        github.event.workflow_run.conclusion != 'cancelled') ||
+      (github.event_name == 'pull_request_target' &&
+        (github.event.action == 'closed' || github.event.action == 'converted_to_draft' ||
+         github.event.action == 'synchronize' ||
+         contains(fromJSON('["no-combine"]'), github.event.label.name)))
+    concurrency:
+      group: queue-batching
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

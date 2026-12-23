@@ -1,3 +1,4 @@
+import { SOURCE_READER_ROW_KIND } from "../../../api/vocab.generated.ts";
 import { EditorSelection, RangeSet, StateEffect, StateField, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SourceReaderMatch } from "../../../api/types.ts";
@@ -108,7 +109,7 @@ class RangeWidget extends WidgetType {
 function chromeRanges(document: ReaderDocument): RangeSet<Decoration> {
   const marks: Range<Decoration>[] = [];
   for (const entry of document.entries) {
-    if (entry.slot.header || entry.slot.kind === "gap" || entry.slot.pending) {
+    if (entry.slot.header || entry.slot.kind === SOURCE_READER_ROW_KIND.GAP || entry.slot.pending) {
       marks.push(Decoration.replace({}).range(entry.from, entry.to));
     }
   }
@@ -122,7 +123,7 @@ function blockDecorations(document: ReaderDocument, load: (slot: ReaderSlot, off
     const { slot, from, to } = entry;
     // A section header is the surface's block, not the reader's.
     if (slot.header) continue;
-    if (slot.kind === "gap" || slot.pending) {
+    if (slot.kind === SOURCE_READER_ROW_KIND.GAP || slot.pending) {
       marks.push(Decoration.replace({ widget: new RangeWidget(slot, load, lineHeight), block: true }).range(from, to));
     }
   }
@@ -140,12 +141,12 @@ function inlineDecorations(view: EditorView, found: ReaderMatch | undefined, cha
   for (const { from: visibleFrom, to: visibleTo } of view.visibleRanges) {
     for (const entry of document.entriesBetween(visibleFrom, visibleTo)) {
       const { row, slot, from, to } = entry;
-      if (slot.header || slot.kind === "gap" || slot.pending || !row) continue;
+      if (slot.header || slot.kind === SOURCE_READER_ROW_KIND.GAP || slot.pending || !row) continue;
       // Cached line start from document construction.
       const lineStart = entry.lineFrom;
       if (!lines.has(lineStart)) {
         lines.add(lineStart);
-        const changeClass = changes ? row.kind === "insert" ? "cm-changedLine cm-den-reader-add" : row.kind === "delete" ? "cm-den-reader-delete" : "" : "";
+        const changeClass = changes ? row.kind === SOURCE_READER_ROW_KIND.INSERT ? "cm-changedLine cm-den-reader-add" : row.kind === SOURCE_READER_ROW_KIND.DELETE ? "cm-den-reader-delete" : "" : "";
         const reloadingClass = slot.reloading ? "cm-den-reader-reloading" : "";
         const lineClass = changeClass && reloadingClass ? `${changeClass} ${reloadingClass}` : (changeClass || reloadingClass);
         marks.push(Decoration.line({ class: lineClass, attributes: { "data-source-row": String(row.index) } }).range(lineStart));
@@ -250,8 +251,8 @@ export class ReaderEditor {
           const ticks: { kind: "add" | "del"; fromLine: number; toLine: number }[] = [];
           for (const entry of state.field(documentField).entries) {
             const kind = entry.row?.kind;
-            if (kind === "insert" || kind === "delete") {
-              ticks.push({ kind: kind === "insert" ? "add" : "del", fromLine: entry.line, toLine: entry.line });
+            if (kind === SOURCE_READER_ROW_KIND.INSERT || kind === SOURCE_READER_ROW_KIND.DELETE) {
+              ticks.push({ kind: kind === SOURCE_READER_ROW_KIND.INSERT ? "add" : "del", fromLine: entry.line, toLine: entry.line });
             }
           }
           return ticks;
@@ -261,7 +262,7 @@ export class ReaderEditor {
           const entry = state.field(documentField).at(line.from);
           const row = entry && line.from < entry.to ? entry.row : undefined;
           return { label: row ? String((options.side === "before" ? row.before_line : row.after_line || row.before_line) || "") : "",
-            kind: options.changes() && (row?.kind === "insert" || row?.kind === "delete") ? row.kind : undefined,
+            kind: options.changes() && (row?.kind === SOURCE_READER_ROW_KIND.INSERT || row?.kind === SOURCE_READER_ROW_KIND.DELETE) ? row.kind : undefined,
             foldable: false };
         }),
         EditorView.editorAttributes.of({ class: "cm-merge-b cm-den-reader" }),

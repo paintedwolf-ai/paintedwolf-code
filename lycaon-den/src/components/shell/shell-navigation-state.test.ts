@@ -64,3 +64,62 @@ describe("shell navigation and focus restoration", () => {
   });
 
 });
+
+it("retains routed return until the editor admits a deliberate stage replacement", async () => {
+  const { ownActivityDraft } = await import("../../platform/navigation/activity-navigation.ts");
+  const { setConfirmDestructivePresenter } = await import("../../platform/interaction/confirm-dialog.ts");
+  const navigation = navigationState();
+  navigation.routeToStage("running", () => navigation.setNav("running"));
+  flush();
+  const draft = ownActivityDraft("project", () => true, () => {});
+  let allow = false;
+  const restore = setConfirmDestructivePresenter(async () => allow);
+  try {
+    const placements: string[] = [];
+    const open = () => navigation.visitStage("files", () => {
+      placements.push("files");
+      navigation.setNav("files");
+    });
+    open();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    flush();
+    expect(placements).toEqual([]);
+    expect(navigation.routedReturn()?.stage).toBe("running");
+    allow = true;
+    open();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    flush();
+    expect(placements).toEqual(["files"]);
+    expect(navigation.nav()).toBe("files");
+    expect(navigation.routedReturn()).toBeNull();
+  } finally {
+    restore();
+    draft.retire();
+  }
+});
+
+it("releases only the newest queued destination on save and retires unanswered confirmations on teardown", async () => {
+  const { ownActivityDraft } = await import("../../platform/navigation/activity-navigation.ts");
+  const { setConfirmDestructivePresenter } = await import("../../platform/interaction/confirm-dialog.ts");
+  const navigation = navigationState();
+  const draft = ownActivityDraft("project", () => true, () => {});
+  draft.submitting();
+  navigation.setNav("settings");
+  navigation.setNav("files");
+  expect(navigation.nav()).toBe("projects");
+  draft.saved(() => { throw new Error("Queued destination must take precedence"); });
+  expect(navigation.nav()).toBe("files");
+
+  let decide!: (approved: boolean) => void;
+  const stop = setConfirmDestructivePresenter(() => new Promise(resolve => { decide = resolve; }));
+  const next = ownActivityDraft("project", () => true, () => {});
+  try {
+    navigation.setNav("chats");
+    next.retire();
+    decide(true);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(navigation.nav()).toBe("files");
+  } finally {
+    stop();
+  }
+});

@@ -10,12 +10,11 @@ import (
 // SchemaPath is the complete fresh schema of the host store.
 const SchemaPath = "lycaon/internal/db/schema.sql"
 
-// Schema returns SchemaPath executed in an in-memory SQLite database, once
-// per corpus. Rules read the live schema through SQLite's catalog:
-// sqlite_schema and the table pragmas. A schema that does not execute ends
-// the check.
-func (c *Corpus) Schema() *sql.DB {
-	db, err := c.schema.get(func() (*sql.DB, error) {
+// Schema returns SchemaPath executed in an in-memory SQLite database, once per
+// corpus. Rules read the live schema through SQLite's catalog: sqlite_schema
+// and the table pragmas. A schema that does not execute ends the check.
+func Schema(c *Corpus) *sql.DB {
+	return Part(c, "live schema", func() (*sql.DB, error) {
 		text := c.Text(SchemaPath)
 		db, err := sql.Open("sqlite", "file:invariants?mode=memory&cache=private")
 		if err != nil {
@@ -27,10 +26,7 @@ func (c *Corpus) Schema() *sql.DB {
 			_ = db.Close()
 			return nil, fmt.Errorf("execute %s: %w", SchemaPath, err)
 		}
+		c.OnClose(db.Close)
 		return db, nil
 	})
-	if err != nil {
-		panic(abort{fmt.Errorf("open the live schema: %w", err)})
-	}
-	return db
 }

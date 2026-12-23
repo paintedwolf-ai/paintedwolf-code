@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,19 +68,67 @@ func (f IncidentReplayFixture) ImplementSessionState() surface.ImplementSessionS
 		PendingOverlayIDs: append([]string(nil), f.LoopWakeState.PendingOverlayIDs...),
 	}
 	snapshot := progress.NewSnapshot("", f.ProgressRows...)
+	rounds := roundsFromReplayHistory(f.History, f.LoopWakeState.PendingOverlayIDs)
 	state.WrapupGatesLoaded = true
-	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, f.History, snapshot, true, true)
-	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepairSinceUserIntent(f.History, false)
+	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, rounds, snapshot, true, true)
+	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepair(rounds, false)
 	state.ProgressOpenCount = snapshot.OpenStepCount()
 	state.ProgressMissing = snapshot.Missing()
 	return state
 }
 
+func roundsFromReplayHistory(history []api.Message, pendingOverlays []string) []workeroutcomes.WorkerRoundFact {
+	pending := make(map[string]struct{}, len(pendingOverlays))
+	for _, id := range pendingOverlays {
+		pending[id] = struct{}{}
+	}
+	var rounds []workeroutcomes.WorkerRoundFact
+	for _, msg := range history {
+		ws := msg.WorkerSummary
+		if ws == nil {
+			continue
+		}
+		jobStatus := api.WorkerStatusComplete
+		settled := true
+		switch ws.Status {
+		case api.WorkerSummaryStatusFailed:
+			jobStatus = api.WorkerStatusFailed
+		case api.WorkerSummaryStatusCanceled:
+			jobStatus = api.WorkerStatusCanceled
+		case api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
+			jobStatus = api.WorkerStatusHeld
+			settled = false
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusOpen:
+		}
+		var legStatus string
+		if env, ok := workercompletion.ParseMessageEnvelope(msg); ok {
+			legStatus = env.Report.LegStatus
+		}
+		fact := workeroutcomes.WorkerRoundFact{
+			WorkerRecordID: ws.WorkerRecordID,
+			JobID:          ws.WorkerID,
+			Round:          ws.Round,
+			Settled:        settled,
+			JobStatus:      jobStatus,
+			NextRound:      ws.NextRound,
+			NextRefused:    ws.NextRefused,
+			Result: &api.WorkerResult{
+				Status:           string(ws.Status),
+				NextRound:        ws.NextRound,
+				NextRefused:      ws.NextRefused,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)},
+			},
+		}
+		if _, isPending := pending[ws.WorkerID]; isPending {
+			fact.CheckpointID = "replay-checkpoint"
+		}
+		rounds = append(rounds, fact)
+	}
+	return rounds
+}
+
 func fixtureDir(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
+	file := testpath.CallerFile()
 	return filepath.Dir(file)
 }

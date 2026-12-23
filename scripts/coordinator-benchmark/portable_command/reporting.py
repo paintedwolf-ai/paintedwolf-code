@@ -12,6 +12,7 @@ from portable_command.provenance import (
     source_identity,
 )
 from progress import save
+from vocab_catalog import require_declared_members
 
 SETUP_GAPS = {'profile_binding_approximate', 'profile_binding_mismatch', 'uninjected_drafts', 'uninjected_host_facts'}
 OBSERVATION_GAPS = {
@@ -121,9 +122,10 @@ def _scope_denial_without_effects(payload, details, children):
             or payload.get('executed_children') != len(children)
             or payload.get('completed_effects') != 0 or payload.get('uncertain_effects') != 0):
         return False
+    allowed_states = require_declared_members('InvocationExecutionState', ('completed', 'refused'))
     if not all(row.get('program_id') == program and row.get('settled_at')
                and row.get('effect_certainty') == 'none'
-               and row.get('state') in {'completed', 'refused'} for row in children):
+               and row.get('state') in allowed_states for row in children):
         return False
     stopped = [row for row in children if row.get('id') == execution]
     return (len(stopped) == 1 and stopped[0].get('state') == 'refused'

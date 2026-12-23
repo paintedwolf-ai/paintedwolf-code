@@ -2,14 +2,17 @@ package toolexecution
 
 import (
 	"context"
-	"strings"
+	"errors"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // SetToolSchemas wires native tool schema SSOT for normalization and reject detail.
@@ -36,36 +39,51 @@ func (e *Metadata) schemasFor(ctx context.Context, sessionID string) *toolschema
 		return nil
 	}
 	if e.schemaSource != nil {
-		if cfg := e.schemaSource(ctx, sessionID); cfg != nil {
-			return cfg
-		}
+		return e.schemaSource(ctx, sessionID)
 	}
 	return e.toolSchemas
 }
 
-func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) map[string]any {
-	if cfg := e.schemasFor(ctx, sessionID); cfg != nil {
-		if meta, ok := cfg.ToolMeta(tool); ok {
-			return meta.ArgsSchema
-		}
-	}
-	if e != nil && e.registry != nil {
-		if meta, ok := e.registry.Meta(tool); ok {
-			return meta.ArgsSchema
-		}
-	}
-	return nil
-}
-
-func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
-	schema := e.argsSchemaFor(ctx, sessionID, tool)
-	if schema == nil {
+// PathArguments returns the declared path_arguments for tool from the
+// session/registry schema SSOT (the same declaration bindInvocationSchema uses).
+func (e *Metadata) PathArguments(ctx context.Context, sessionID, tool string) []string {
+	if e == nil || e.registry == nil {
 		return nil
 	}
-	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
-		return toolschema.PruneCommandParkSchema(schema)
+	return e.registry.ApprovalPathArguments(tool, e.schemasFor(ctx, sessionID))
+}
+
+func (e *Metadata) bindInvocationSchema(ctx context.Context, tool string, tc *tools.ToolContext) (map[string]any, *toolrejection.ToolReject) {
+	cfg := e.schemasFor(ctx, tc.Identity.SessionID)
+	if cfg == nil && e.schemaSource != nil {
+		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session tool catalog unavailable"))
 	}
-	return schema
+	tc.Invocation.PathArguments = e.registry.ApprovalPathArguments(tool, cfg)
+	if e.schemaSource != nil && e.toolSchemas != nil && len(e.toolSchemas.Tools[tool].PathArguments) > 0 && len(tc.Invocation.PathArguments) == 0 {
+		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session file review declaration unavailable"))
+	}
+	if cfg != nil {
+		if meta, ok := cfg.ToolMeta(tool); ok {
+			return meta.ArgsSchema, nil
+		}
+	}
+	if e.registry != nil {
+		if meta, ok := e.registry.Meta(tool); ok {
+			return meta.ArgsSchema, nil
+		}
+	}
+	return nil, nil
+}
+
+func (e *Metadata) validateArguments(ctx context.Context, tool string, args map[string]any, filter platform.ToolFilter, tc *tools.ToolContext) *toolrejection.ToolReject {
+	schema, reject := e.bindInvocationSchema(ctx, tool, tc)
+	if reject != nil {
+		return reject
+	}
+	if schema != nil && tool == "command" && !e.ProfileCanPark(ctx, filter) {
+		schema = toolschema.PruneCommandParkSchema(schema)
+	}
+	return tools.ValidateCallArguments(tool, args, schema, *tc)
 }
 
 // SetPythonAvailability binds Python guidance to its live runner.
@@ -127,24 +145,19 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		meta.ArgsSchema = pruneWatchSchema(meta.ArgsSchema, allowed, profileID, filter)
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
-	case "python":
+	case toolcontract.ToolPython:
 		effects := e.commandEffectsForFilter(ctx, filter)
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
-		if authority.ResolvesSecrets {
-			if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
-				meta.Description += " " + clause
-				meta.DescriptionParts = []string{"base", "python_resolves_secrets"}
-			}
-		}
+		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {
 				if declared, ok := cfg.ToolMeta("command"); ok {
-					meta.DescriptionEffects = declared.DescriptionEffects
+					meta.DescriptionEffects = maps.Clone(declared.DescriptionEffects)
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden)
+		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,
@@ -155,6 +168,17 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		}
 	}
 	return meta
+}
+
+func (e *Metadata) commandProgramAllowed(ctx context.Context, filter platform.ToolFilter, command string) bool {
+	source, ok := e.policy.(interface {
+		CommandOperationAllowed(context.Context, string, string, string) (bool, error)
+	})
+	if !ok {
+		return true
+	}
+	allowed, err := source.CommandOperationAllowed(ctx, filter.ProfileID, "", command)
+	return err == nil && allowed
 }
 
 // ProfileCanPark reports whether the request can wait on its originating command.
@@ -170,7 +194,7 @@ func pruneWatchSchema(schema map[string]any, allowed []string, profileID string,
 	if filter.Rootless {
 		filtered := make([]string, 0, len(allowed))
 		for _, value := range allowed {
-			if value == "file_change" || value == "git_ref" {
+			if watchkind.Is(value, watchkind.IsSourceBacked) {
 				continue
 			}
 			filtered = append(filtered, value)

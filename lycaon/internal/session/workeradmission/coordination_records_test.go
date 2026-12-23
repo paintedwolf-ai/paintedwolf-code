@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -63,15 +64,15 @@ func TestCoordinationRecordsGateMatrix(t *testing.T) {
 					t.Fatalf("CheckStart(denied=%t caller=%t worker=%t) = %v, want ToolReject", ruleDenied, callerHasCoord, workerHasCoord, err)
 				}
 				if ruleDenied {
-					if rej.Code != CodeCoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/no-workers" {
-						t.Fatalf("rule denial reject = %+v, want %s with rule_id", rej, CodeCoordinationRecordsDenied)
+					if rej.Code != policycode.CoordinationRecordsDenied || rej.Data["rule_id"] != "approvals/rules/no-workers" {
+						t.Fatalf("rule denial reject = %+v, want %s with rule_id", rej, policycode.CoordinationRecordsDenied)
 					}
 				} else if !callerHasCoord {
-					if rej.Code != CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "caller" || rej.Data["rejection_reason"] != "coordinator_profile_missing_coordination" {
+					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "caller" || rej.Data["rejection_reason"] != "coordinator_profile_missing_coordination" {
 						t.Fatalf("caller profile reject = %+v", rej)
 					}
 				} else {
-					if rej.Code != CodeCoordinationRecordsProfileRequired || rej.Data["records_profile"] != "worker" || rej.Data["rejection_reason"] != "worker_profile_missing_coordination" {
+					if rej.Code != policycode.CoordinationRecordsProfileRequired || rej.Data["records_profile"] != "worker" || rej.Data["rejection_reason"] != "worker_profile_missing_coordination" {
 						t.Fatalf("worker profile reject = %+v", rej)
 					}
 				}

@@ -80,6 +80,33 @@ func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
 	if b.Filesystem.Verdict(confine.AccessWrite, keychainsDir).Allowed {
 		t.Fatal("credential_store boundary allowed writing ~/Library/Keychains")
 	}
+
+	// Empty and unrelated declarations must not admit login.keychain-db or
+	// Keychains metadata even when CredentialStore is granted.
+	for name, decl := range map[string]confine.OSCredentialStores{
+		"empty":     {},
+		"unrelated": {Paths: []string{"~/.local/share/keyrings/"}, Readable: []string{"~/.local/share/keyrings/"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			previous := confine.SetKeyMaterialSource(func() confine.KeyMaterial {
+				return confine.KeyMaterial{Paths: keyMaterialTestFloor, OSStores: decl}
+			})
+			t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
+			denied := base
+			denied.CredentialStore = true
+			deniedProfile, err := confine.BuildSeatbeltProfile(denied)
+			testutil.FailErr(t, name+" profile", err)
+			if strings.Contains(deniedProfile, `(literal `+sbplQuote(loginDB)+`)`) {
+				t.Fatalf("%s declaration profile admitted login.keychain-db:\n%s", name, deniedProfile)
+			}
+			if strings.Contains(deniedProfile, `(literal `+sbplQuote(keychainsDir)+`)`) {
+				t.Fatalf("%s declaration profile admitted Keychains metadata:\n%s", name, deniedProfile)
+			}
+			if confine.BoundaryOf(&denied).Filesystem.Verdict(confine.AccessRead, loginDB).Allowed {
+				t.Fatalf("%s declaration boundary allowed reading login.keychain-db", name)
+			}
+		})
+	}
 }
 
 func TestCredentialStoreSeatbeltLiveLoginKeychainReadOnly(t *testing.T) {

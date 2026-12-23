@@ -19,12 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 const rewordedContinuationTemplate = `{% if level == "references" %}{% if omitted_through_ord %}Gap {{ omitted_from_ord }}..{{ omitted_through_ord }} unsummarized.{% elif through_ord %}Covered <= {{ through_ord }}.{% else %}Prior context omitted.{% endif %}
 {% if can_recall_history and through_ord %}Page ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
 {% for s in compacted_sources %}{% for h in s.handles %}{{ h }}{% if can_recall_query %} -> ` + "`" + `recall(query="handle:{{ h }}")` + "`" + `{% endif %}{% endfor %}{% endfor %}{% if can_recall_history %} · ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% endif %}{% endif %}`
 
+// Keep callers serial until cleanup restores process-wide guidance.
 func installRewordedContinuationRenderer(t *testing.T) {
 	t.Helper()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -72,7 +74,6 @@ func TestRequestIntentSurvivesViewReplacementWithoutDuplication(t *testing.T) {
 }
 
 func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	opener := api.Message{ID: "request", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Build a game"}
 	middle := api.Message{ID: "earlier", Ord: 3, Role: api.MessageRoleAssistant, Content: "Earlier work"}
 	latest := api.Message{ID: "latest", Ord: 4, Role: api.MessageRoleAssistant, Content: "Recent work"}
@@ -83,7 +84,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	if len(restored.Messages) != 3 || restored.Messages[0].ID != opener.ID || restored.Messages[1].ID != historyCoverageNoticeID || restored.Messages[2].ID != latest.ID {
 		t.Fatalf("restored history = %+v", restored.Messages)
 	}
-	want, err := omissionNotice(t.Context(), nil, &api.Session{}, historyCoverageNoticeID, 3, 3)
+	want, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 3, 3)
 	testutil.FailErr(t, "render missing interval", err)
 	if restored.Messages[1].Content != want.Content {
 		t.Fatal("omission did not identify missing history")
@@ -108,7 +109,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		ThroughOrd:        40,
 		SummaryThroughOrd: 20,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"inventory indexed"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "inventory indexed", StartOrd: 1, EndOrd: 20}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[2].ID, Tool: "read", Handles: []string{"read#2"}}},
 	}
 	summaryMsg := api.Message{
@@ -227,13 +228,13 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}))
 
 	staleNotice := api.Message{
-		ID:             historyCoverageNoticeID,
-		Role:           api.MessageRoleSystem,
-		Origin:         api.MessageOriginHost,
-		Authority:      api.ContentAuthoritySystem,
-		TrustTier:      api.ContentTrustTierTrusted,
-		ContextPinned:  true,
-		ModelProjected: true,
+		ID:              historyCoverageNoticeID,
+		Role:            api.MessageRoleSystem,
+		Origin:          api.MessageOriginHost,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
+		ContextPinned:   true,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage, ModelProjected: true},
 		ContentParts: []api.MessageContentPart{{
 			Source:    api.ContentSourceAuthorityNotice,
 			Content:   "Authority header",
@@ -265,9 +266,8 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 
 func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	staleNotice := api.Message{
-		ID:            historyCoverageNoticeID,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: historyCoverageNoticeID,
 		Role:          api.MessageRoleSystem,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,

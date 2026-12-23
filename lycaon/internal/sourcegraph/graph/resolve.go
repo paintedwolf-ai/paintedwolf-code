@@ -4,6 +4,8 @@ import (
 	"context"
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 func (a *analysis) resolve(ctx context.Context) error {
@@ -72,15 +74,25 @@ func (u *unit) target(i int) string {
 		return u.dartTarget(i)
 	}
 
-	j := u.field(i, "function", "name", "command", "callee", "method", "target")
-	if j < 0 && u.first[i] > 0 {
-		j = u.first[i]
-	}
+	j := u.callee(i)
 	target := u.name(j)
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
 	return strings.ReplaceAll(target, "::", ".")
+}
+
+// callee is the node naming what a call invokes, or -1. A Dart argument
+// selector follows its callee instead of containing it.
+func (u *unit) callee(i int) int {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
+		return -1
+	}
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name")
+	if j < 0 && u.first[i] > 0 {
+		j = u.first[i]
+	}
+	return j
 }
 
 func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]binding, string) {
@@ -91,7 +103,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			}
 		}
 	}
-	if target == "" || strings.ContainsAny(target, "()[]{}$?!* '") {
+	if target == "" || d.unit.invokesReceiver(i) || d.unit.computed(d.unit.callee(i)) {
 		return nil, "dynamic_dispatch"
 	}
 	target, valid := d.formLookup(i, target)
@@ -147,7 +159,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				return nil, "ambiguous_import"
 			}
 			if has("javascript typescript", d.unit.file.Lang) {
-				return webOrigin(imp, name)
+				return d.analysis.webOrigin(imp, name)
 			}
 			var found []binding
 			for _, origin := range imp.origins {
@@ -214,8 +226,8 @@ func (d *document) invoke(i int) {
 	d.observe(i, b, false)
 	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
 	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), b.id(), "invokes", "proven", d.ids[i])
-	r.emit("edges", d.ids[i], b.id(), "resolves", "proven", d.ids[i])
+	r.emit("edges", owner.id(), b.id(), relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("edges", d.ids[i], b.id(), relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
 		d.connect(i, b, args)
 	}

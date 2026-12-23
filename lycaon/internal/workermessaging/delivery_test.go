@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -72,12 +73,12 @@ func TestEachSideGetsOnlyItsDirection(t *testing.T) {
 
 	toWorker, err := f.delivery.PrepareMessages(t.Context(), childSession)
 	testutil.FailErr(t, "worker page", err)
-	if toWorker.Recipient != workermessaging.RecipientWorker || len(toWorker.Lines) != 1 || toWorker.Lines[0].Body != "also fix the caller" {
+	if toWorker.Recipient != inject.RecipientWorker || len(toWorker.Lines) != 1 || toWorker.Lines[0].Body != "also fix the caller" {
 		t.Fatalf("worker page = %+v", toWorker)
 	}
 	toCoord, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "coordinator page", err)
-	if toCoord.Recipient != workermessaging.RecipientCoordinator || len(toCoord.Lines) != 1 ||
+	if toCoord.Recipient != inject.RecipientCoordinator || len(toCoord.Lines) != 1 ||
 		toCoord.Lines[0].Worker != "parser" || !toCoord.Lines[0].NeedsReply {
 		t.Fatalf("coordinator page = %+v", toCoord)
 	}
@@ -92,10 +93,10 @@ func TestPagesReplayUntilCommittedAndAfterCompaction(t *testing.T) {
 	testutil.FailErr(t, "prepare", err)
 	replay, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "replay", err)
-	if len(replay.Pages) != 1 || replay.Pages[0].PageID != first.Pages[0].PageID || len(replay.Lines) != 1 {
+	if len(replay.Pending) != 1 || replay.Pending[0] != first.Pending[0] || len(replay.Lines) != 1 {
 		t.Fatalf("replay = %+v, first = %+v", replay, first)
 	}
-	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", first))
+	testutil.FailErr(t, "commit", f.delivery.CommitMessages(t.Context(), "coord", "resp-1", first.Pending))
 	after, err := f.delivery.PrepareMessages(t.Context(), coordSession)
 	testutil.FailErr(t, "after commit", err)
 	if len(after.Lines) != 0 {
@@ -126,7 +127,7 @@ func TestJobOnlyChildGetsNoPage(t *testing.T) {
 	f := newDeliveryFixture(t)
 	page, err := f.delivery.PrepareMessages(t.Context(), &api.Session{ID: "bare-child", ParentSessionID: "coord"})
 	testutil.FailErr(t, "prepare", err)
-	if len(page.Lines) != 0 || len(page.Pages) != 0 {
+	if len(page.Lines) != 0 || len(page.Pending) != 0 {
 		t.Fatalf("job-only child page = %+v", page)
 	}
 }
@@ -181,7 +182,7 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 	if byWorker["parser"] == 0 || byWorker["lexer"] == 0 || byWorker["codegen"] == 0 || !page1.More {
 		t.Fatalf("unfair multi-worker page: counts=%v more=%v", byWorker, page1.More)
 	}
-	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", page1))
+	testutil.FailErr(t, "commit page 1", f.delivery.CommitMessages(t.Context(), "coord", "resp-page-1", page1.Pending))
 
 	// Findings cursor is untouched by message commits.
 	fDel, err := fStore.Delivery(t.Context(), "job-1")
@@ -212,6 +213,6 @@ func TestMultiWorkerSaturationFairnessByteBoundsAndStreamCursorIndependence(t *t
 		if heavyCount > 2 {
 			t.Fatalf("byte cap did not bound heavy worker lines: got %d in one page", heavyCount)
 		}
-		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", p))
+		testutil.FailErr(t, "commit drain", f.delivery.CommitMessages(t.Context(), "coord", "resp-drain", p.Pending))
 	}
 }

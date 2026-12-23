@@ -79,7 +79,7 @@ class NixGuiReceiptTests(unittest.TestCase):
                 approval = scope.enter_context(patch.object(native, "approve_nix_host_once"))
                 scope.enter_context(patch.object(native, "command_receipt", return_value={"invoked": True},
                                                  side_effect=None if receipt else ValueError("no receipt")))
-                scope.enter_context(patch.object(native, "_wait_session_idle", return_value=(settled, "idle")))
+                scope.enter_context(patch.object(native, "wait_session_idle", return_value=(settled, "idle")))
                 scope.enter_context(patch.object(native, "witness", side_effect=phases))
                 if not (settled and receipt):
                     with self.assertRaises(ValueError):
