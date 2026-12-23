@@ -17,7 +17,9 @@ const (
 	// UnknownName is an operand that names no database in the caller's view.
 	UnknownName   ErrorKind = "unknown_name"
 	AttachRefused ErrorKind = "attach_refused"
-	Missing       ErrorKind = "missing"
+	// Missing is a receipt or checkpoint that is not there. Only the archive and
+	// copy requests ask for one.
+	Missing ErrorKind = "missing"
 	// Recovery is saved data that contradicts its own records.
 	Recovery ErrorKind = "recovery"
 	Stale    ErrorKind = "stale"
@@ -89,7 +91,7 @@ func AllErrorKindValues() []ErrorKind {
 // COMMAND_DATABASE_STATE_UNVERIFIED, which the person sees.
 func (v ErrorKind) IsStateUnverified() bool {
 	switch v {
-	case Missing, Recovery, Stale, Uncertain, Unreadable:
+	case Recovery, Stale, Uncertain, Unreadable:
 		return true
 	}
 	return false
@@ -97,7 +99,7 @@ func (v ErrorKind) IsStateUnverified() bool {
 
 // ErrorKindStateUnverifiedValues returns the state_unverified group in vocab order.
 func ErrorKindStateUnverifiedValues() []ErrorKind {
-	return []ErrorKind{Missing, Recovery, Stale, Uncertain, Unreadable}
+	return []ErrorKind{Recovery, Stale, Uncertain, Unreadable}
 }
 
 // IsStopped reports whether the value is in the stopped group: A command

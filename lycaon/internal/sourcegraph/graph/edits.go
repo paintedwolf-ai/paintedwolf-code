@@ -20,7 +20,7 @@ func identifier(s string) bool {
 }
 
 func (q *selection) edit(d *document, index int, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || index <= 0 || d.unit.generated() || d.unit.raw(index) != original || original == next || !identifier(next) {
+	if index <= 0 || d.unit.generated() || d.unit.raw(index) != original || original == next || !identifier(next) {
 		return false
 	}
 	n := d.unit.nodes[index]

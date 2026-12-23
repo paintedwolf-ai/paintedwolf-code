@@ -26,7 +26,7 @@ values:
   - id: attach_refused
     groups: [stopped]
   - id: missing
-    groups: [state_unverified]
+    comment: is a receipt or checkpoint that is not there. Only the archive and copy requests ask for one.
   - id: recovery
     comment: is saved data that contradicts its own records.
     groups: [state_unverified]

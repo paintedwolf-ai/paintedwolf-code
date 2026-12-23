@@ -122,8 +122,11 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	if p.Reason != "" {
 		return result, nil
 	}
-	if p.Digest == "" || len(p.Hunks) == 0 || len(p.Hunks) > 4096 {
+	if p.Digest == "" || len(p.Hunks) == 0 {
 		return Review{}, ErrUnavailable
+	}
+	if len(p.Hunks) > maxReviewRows {
+		return Review{Intent: in, State: ReviewRefused, Reason: relation.ReasonPreviewTooLarge}, nil
 	}
 	var name string
 	files, end := 0, 0
