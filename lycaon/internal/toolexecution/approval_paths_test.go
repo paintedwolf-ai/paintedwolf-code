@@ -586,7 +586,7 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 
 func TestApprovalNativeTargetOrigin(t *testing.T) {
 	boundary := &Boundary{Metadata: &Metadata{}}
-	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r"}, Invocation: tools.InvocationOperation{PathArguments: []string{"path"}}}
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r", Label: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r"}, Invocation: tools.Invocation{PathArguments: []string{"path"}}}
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "load standard approvals", err)
 	defer store.Close()
