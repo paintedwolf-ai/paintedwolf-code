@@ -62,10 +62,11 @@ func (s *Store) End(ctx context.Context, run Run, end End) (bool, error) {
 	}
 	result, err := s.database.ExecContext(context.WithoutCancel(ctx), `
 		UPDATE process_runs
-		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?, exit_code = ?, signal = ?, refusals = ?
+		SET phase = 'ended', ended_at = ?, outcome = ?, sub_state = ?, reason = ?, failure = ?, exit_code = ?, signal = ?, refusals = ?
 		WHERE handle = ? AND attempt = ? AND incarnation = ? AND phase != 'ended'
 	`, timelayout.Format(end.At), end.Outcome, end.SubState,
-		sql.NullString{String: string(end.Reason), Valid: end.Reason != ""}, exitCode,
+		sql.NullString{String: string(end.Reason), Valid: end.Reason != ""},
+		sql.NullString{String: end.Failure, Valid: end.Failure != ""}, exitCode,
 		sql.NullString{String: end.Signal, Valid: end.Signal != ""}, end.Refusals,
 		run.Handle, run.Attempt, s.incarnation)
 	if err != nil {
