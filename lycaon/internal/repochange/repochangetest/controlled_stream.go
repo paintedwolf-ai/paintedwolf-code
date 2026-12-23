@@ -13,17 +13,24 @@ import (
 )
 
 var controlledMu sync.Mutex
-var controlledRoots = make(map[string]int)
+var controlledRoots = make(map[string]controlledRoot)
+
+// controlledRoot is a root whose platform stream the running tests replace.
+type controlledRoot struct {
+	holds int
+	lossy bool
+}
 
 func controlledWatcher(root string) repochange.PlatformWatcher {
 	key := repochange.PhysicalKey(root)
 	controlledMu.Lock()
-	active := controlledRoots[key] > 0
+	held := controlledRoots[key]
 	controlledMu.Unlock()
-	if !active {
+	if held.holds == 0 {
 		return nil
 	}
 	return &controlledStream{
+		lossy:   held.lossy,
 		watched: map[string]struct{}{},
 		events:  make(chan fsnotify.Event),
 		resync:  make(chan struct{}),
@@ -34,6 +41,7 @@ func controlledWatcher(root string) repochange.PlatformWatcher {
 type controlledStream struct {
 	mu      sync.Mutex
 	closed  bool
+	lossy   bool
 	watched map[string]struct{}
 	events  chan fsnotify.Event
 	resync  chan struct{}
@@ -96,12 +104,18 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
+// ProvesDelivery is false for a stream that drops events without a report.
+func (s *controlledStream) ProvesDelivery() bool { return !s.lossy }
+
 // No platform events can be in flight.
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return repochange.SettleUnsettled
+	}
+	if s.lossy {
+		return repochange.SettleUnproven
 	}
 	return repochange.SettleQuiet
 }

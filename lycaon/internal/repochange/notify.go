@@ -30,6 +30,7 @@ const (
 	CauseWatcherOverflow  ProducerCause = "watcher_overflow"
 	CauseWatcherDrop      ProducerCause = "watcher_drop"
 	CauseWatcherResync    ProducerCause = "watcher_resync"
+	CauseDeliveryAudit    ProducerCause = "delivery_audit"
 	CauseDebounceCollapse ProducerCause = "debounce_collapse"
 	CauseWatcherEvent     ProducerCause = "watcher_event"
 	CauseMutationEvent    ProducerCause = "mutation_event"

@@ -69,6 +69,7 @@ type worktreeWatcher struct {
 	debounce     *debouncer
 	loopContext  context.Context
 	syncCh       chan chan SettleStatus
+	audit        *deliveryAudit
 }
 
 func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
@@ -98,6 +99,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		rootInfo:    rootInfo,
 		refs:        refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:      make(chan chan SettleStatus),
+		audit:       newDeliveryAudit(fw),
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
@@ -495,10 +497,15 @@ func (w *worktreeWatcher) reportCoverage() {
 }
 
 func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
+	auditDue, auditRequests := w.audit.schedule()
 	for {
 		select {
 		case <-w.done:
 			return
+		case <-auditDue:
+			w.startAudit(ctx, nil)
+		case finished := <-auditRequests:
+			w.startAudit(ctx, finished)
 		case <-initial:
 			initial = nil
 			w.mu.Lock()
@@ -635,6 +642,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	// outside the watched geometry, as it is for the catalog.
 	info, statErr := os.Lstat(ev.Name)
 	isDir := statErr == nil && info.IsDir()
+	w.audit.announced(relSlash, info, statErr)
 	if ev.Op&fsnotify.Create != 0 && isDir && relSlash == ".git" {
 		// A repository appeared under a watched root; start watching
 		// its ref surfaces.
@@ -712,6 +720,7 @@ func (w *worktreeWatcher) close() {
 			close(ready)
 		}
 		w.refs.close()
+		w.audit.stop()
 		if w.watcher != nil {
 			_ = w.watcher.Close()
 		}

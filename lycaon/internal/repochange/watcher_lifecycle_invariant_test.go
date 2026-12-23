@@ -23,6 +23,16 @@ func TestSeedExistingDoesNotResurrectClosedRootWatcher(t *testing.T) {
 	testutil.FailErr(t, "resolve detached root", err)
 	detachedSub := filepath.Join(detached, "sub")
 	testutil.FailErr(t, "mkdir detached sub", os.MkdirAll(detachedSub, 0o755))
+	// The registry's routing is under test, not the platform's delivery.
+	platform := &errorTestWatcher{events: make(chan fsnotify.Event), errors: make(chan error), resync: make(chan struct{})}
+	factory := func(root string) PlatformWatcher {
+		if root == surviving {
+			return platform
+		}
+		return nil
+	}
+	WatcherFactoryForTest.Store(&factory)
+	t.Cleanup(func() { WatcherFactoryForTest.Store(nil) })
 
 	var mu sync.Mutex
 	var survivingChanges []string
@@ -67,6 +77,7 @@ func TestSeedExistingDoesNotResurrectClosedRootWatcher(t *testing.T) {
 		t.Fatalf("surviving root coverage disrupted: %+v", cov)
 	}
 	testutil.FailErr(t, "write surviving file", os.WriteFile(filepath.Join(surviving, "alive.txt"), []byte("ok"), 0o644))
+	platform.events <- fsnotify.Event{Name: filepath.Join(surviving, "alive.txt"), Op: fsnotify.Create}
 	testutil.WaitFor(t, "surviving root delivers write", func() bool {
 		ResetDebouncerForTest(t.Context())
 		mu.Lock()
