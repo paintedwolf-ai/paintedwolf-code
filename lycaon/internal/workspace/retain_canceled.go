@@ -91,11 +91,11 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, branch StoppedBranch) 
 	changed, err := m.changedWorkingFilesOf(ctx, root, branch.BaselinePath, roots)
 	switch {
 	case err == nil:
-		record, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a canceled worker", changed)
+		record, err = m.recovery.PreserveChangedWorkingFiles(jobID, viewID, "changed paths of a worker that ended", changed)
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
-		record, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a canceled worker could not be listed: %v", err), root)
+		record, err = m.recovery.PreserveWholeWorkingTree(jobID, viewID, fmt.Sprintf("changes of a worker that ended could not be listed: %v", err), root)
 	}
 	if err != nil {
 		return nil, unresolvedRetention(jobID, viewID, root, err)
