@@ -66,7 +66,6 @@ type tagParseResult struct {
 	calls          []CallReference
 	units          []StructuralUnit
 	unitsTruncated bool
-	callables      []CallableFact
 	embedded       *tsparse.Failure
 	noTagger       bool
 	failure        *tsparse.Failure
@@ -94,7 +93,6 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		calls          []CallReference
 		units          []StructuralUnit
 		unitsTruncated bool
-		callables      []CallableFact
 		embedded       embeddedAnalysis
 	)
 	raw, err := tagWithRecover(slot.query, func() (*gotreesitter.Tree, error) {
@@ -103,12 +101,8 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		defs := definitionSpans(rawTags)
 		calls = callReferences(entry.Name, lang, tree, src, rawTags, defs)
 		units, unitsTruncated, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
-		callables = extractCallableFacts(entry.Name, lang, tree, src, defs)
 		if len(embedded.calls) > 0 {
 			calls = append(calls, embedded.calls...)
-		}
-		if len(embedded.callables) > 0 {
-			callables = append(callables, embedded.callables...)
 		}
 	})
 	if err != nil {
@@ -123,7 +117,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		}
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, callables: callables, embedded: embedded.failure}
+	return tagParseResult{tags: raw, calls: calls, units: units, unitsTruncated: unitsTruncated, embedded: embedded.failure}
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {

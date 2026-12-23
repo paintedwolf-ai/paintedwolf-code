@@ -104,18 +104,11 @@ holds each kind for each language. These are left out:
 - R functions assigned with `->`: the grammar reads the arrow as part of the
   function's body.
 
-## Functions and calls
+## Calls
 
-[`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml) declares for each
-language which scopes tell same-named functions apart, and the tag queries
-report each call by the name it calls. What the grammars do not say limits both:
-
-- Overloads and a static and an instance method of one name share an entry.
-- Not followed as functions: Lua functions assigned to a table field outside its
-  constructor, jsonnet methods, Elixir one-line `do:` bodies and Clojure
-  functions with several arities.
-- Not counted as calls: Cairo and Move macros, Java method references, and Perl
-  calls written with a package name.
+The tag queries report each call by the name it calls. Cairo and Move macros,
+Java method references, and Perl calls written with a package name are not
+reported.
 
 ## Security rule scope
 
@@ -161,9 +154,8 @@ path-filtered generic rules. Adding it to `supportedLanguages` makes tests
 require a shape row in
 [`language_matrix_test.go`](../lycaon/internal/structrewrite/language_matrix_test.go),
 a case in
-[`declarations.txt`](../lycaon/internal/repomap/testdata/declarations.txt), one in
-[`same-named-callables.txt`](../lycaon/internal/repomap/testdata/same-named-callables.txt)
-for each scope, a security corpus, and a registry entry. Also name it in `scan-excludes.yaml`
+[`declarations.txt`](../lycaon/internal/repomap/testdata/declarations.txt),
+a security corpus, and a registry entry. Also name it in `scan-excludes.yaml`
 and the
 [directory-priority catalog](../lycaon/config/runtime/source/directory-priority.yaml),
 then add a row to the list.

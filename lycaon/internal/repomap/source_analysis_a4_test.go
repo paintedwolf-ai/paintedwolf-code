@@ -18,161 +18,124 @@ type wantCallRef struct {
 }
 
 type a4LanguageFixture struct {
-	lang              string
-	filename          string
-	src               string
-	wantUnitName      string
-	wantUnitKind      string
-	wantUnitNameLine  int
-	wantUnitFirst     int
-	wantUnitLast      int
-	wantCalls         []wantCallRef
-	callOnlySrc       string
-	callOnlyWant      wantCallRef
-	lookalikeSrc      string
-	lookalikeName     string
-	wantCallableName  string
-	wantCallableFirst int
-	wantCallableLast  int
-	bodyEditFrom      string
-	bodyEditTo        string
-	sigEditFrom       string
-	sigEditTo         string
+	lang             string
+	filename         string
+	src              string
+	wantUnitName     string
+	wantUnitKind     string
+	wantUnitNameLine int
+	wantUnitFirst    int
+	wantUnitLast     int
+	wantCalls        []wantCallRef
+	callOnlySrc      string
+	callOnlyWant     wantCallRef
+	lookalikeSrc     string
+	lookalikeName    string
 }
 
 // a4LanguageFixtures binds every language in filekind.SupportedLanguages()
 // (exact set equality) plus the tsx dialect to real production detection
-// with exact unit, call-line, and callable-attribution assertions.
+// with exact unit and call-line assertions.
 var a4LanguageFixtures = []a4LanguageFixture{
 	{
 		lang: "apex", filename: "Engine.cls",
 		src:          "public class Engine {\n    public void run(Integer a) {\n        helper(a);\n    }\n}\n",
 		wantUnitName: "run", wantUnitKind: "method", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}},
-		callOnlySrc:      "public class Caller {\n    { helper(1); }\n}\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "public class Look {\n    // helper(1)\n    String s = 'helper(1)';\n}\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(Integer a)", sigEditTo: "run(Integer a, Integer b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}},
+		callOnlySrc:   "public class Caller {\n    { helper(1); }\n}\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "public class Look {\n    // helper(1)\n    String s = 'helper(1)';\n}\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "bash", filename: "run.sh",
 		src:          "run() {\n  helper \"$1\"\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 3,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "helper 42\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper 42\necho \"helper 42\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 3,
-		bodyEditFrom: "helper \"$1\"", bodyEditTo: "helper \"$2\"",
-		sigEditFrom: "run()", sigEditTo: "function run()",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "helper 42\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper 42\necho \"helper 42\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "c", filename: "engine.c",
 		src:          "void run(int a) {\n    helper(a);\n    ctx.finish(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "int x = helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "/* helper(1) */\nconst char *s = \"helper(1)\";\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(int a)", sigEditTo: "run(int a, int b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "int x = helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "/* helper(1) */\nconst char *s = \"helper(1)\";\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "c_sharp", filename: "Engine.cs",
 		src:          "class Engine {\n    void Run(int a) {\n        Helper(a);\n        svc.Finish(a);\n    }\n}\n",
 		wantUnitName: "Run", wantUnitKind: "method", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "Helper", line: 3}, {name: "Finish", line: 4}},
-		callOnlySrc:      "var x = Helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "Helper", line: 1},
-		lookalikeSrc:     "// Helper(1)\nstring s = \"Helper(1)\";\n",
-		lookalikeName:    "Helper",
-		wantCallableName: "Run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "Helper(a);", bodyEditTo: "Helper(a + 1);",
-		sigEditFrom: "Run(int a)", sigEditTo: "Run(int a, int b)",
+		wantCalls:     []wantCallRef{{name: "Helper", line: 3}, {name: "Finish", line: 4}},
+		callOnlySrc:   "var x = Helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "Helper", line: 1},
+		lookalikeSrc:  "// Helper(1)\nstring s = \"Helper(1)\";\n",
+		lookalikeName: "Helper",
 	},
 	{
 		lang: "cairo", filename: "engine.cairo",
 		src:          "fn run(a: felt252) {\n    helper(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 3,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "const X: felt252 = helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst S: felt252 = 'helper';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 3,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(a: felt252)", sigEditTo: "run(a: felt252, b: felt252)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "const X: felt252 = helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst S: felt252 = 'helper';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "circom", filename: "engine.circom",
 		src:          "function run(x) {\n    return helper(x);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 3,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "component main = helper();\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nvar y = 1;\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 3,
-		bodyEditFrom: "helper(x);", bodyEditTo: "helper(x + 1);",
-		sigEditFrom: "run(x)", sigEditTo: "run(x, y)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "component main = helper();\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nvar y = 1;\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "clojure", filename: "engine.clj",
 		src:          "(defn run [a]\n  (helper a))\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 2,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "(helper 1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "; (helper 1)\n\"(helper 1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 2,
-		bodyEditFrom: "(helper a)", bodyEditTo: "(helper 2)",
-		sigEditFrom: "[a]", sigEditTo: "[a b]",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "(helper 1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "; (helper 1)\n\"(helper 1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "commonlisp", filename: "engine.lisp",
 		src:          "(defun run (a)\n  (helper a))\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 2,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "(helper 1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "; (helper 1)\n\"(helper 1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 2,
-		bodyEditFrom: "(helper a)", bodyEditTo: "(helper 2)",
-		sigEditFrom: "(a)", sigEditTo: "(a b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "(helper 1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "; (helper 1)\n\"(helper 1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "cpp", filename: "engine.cpp",
 		src:          "int run(int a) {\n    helper(a);\n    ns::finish(a);\n    return a;\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "int x = helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst char* s = \"helper(1)\";\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 5,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(int a)", sigEditTo: "run(int a, int b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "int x = helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst char* s = \"helper(1)\";\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "dart", filename: "engine.dart",
 		src:          "void run(int a) {\n  helper(a);\n  svc.finish(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 1,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "final x = helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nfinal s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(int a)", sigEditTo: "run(int a, int b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "final x = helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nfinal s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "dockerfile", filename: "Dockerfile",
@@ -183,53 +146,41 @@ var a4LanguageFixtures = []a4LanguageFixture{
 		lang: "elixir", filename: "engine.ex",
 		src:          "defmodule Engine do\n  def run(a) do\n    helper(a)\n    Mod.finish(a)\n  end\nend\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\n\"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "def run(a)", sigEditTo: "def run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\n\"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "go", filename: "engine.go",
 		src:          "package engine\n\nfunc Run(a int) {\n\thelper(a)\n\tsvc.Finish(a)\n}\n",
 		wantUnitName: "Run", wantUnitKind: "function", wantUnitNameLine: 3, wantUnitFirst: 3, wantUnitLast: 6,
-		wantCalls:        []wantCallRef{{name: "helper", line: 4}, {name: "Finish", line: 5}},
-		callOnlySrc:      "package engine\n\nvar _ = helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 3},
-		lookalikeSrc:     "package engine\n\n// helper(1)\nvar s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "Run", wantCallableFirst: 3, wantCallableLast: 6,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "Run(a int)", sigEditTo: "Run(a int, b int)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 4}, {name: "Finish", line: 5}},
+		callOnlySrc:   "package engine\n\nvar _ = helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 3},
+		lookalikeSrc:  "package engine\n\n// helper(1)\nvar s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "groovy", filename: "build.gradle",
 		src:          "def run(a) {\n  helper(a)\n  svc.finish(a)\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\ndef s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\ndef s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "hack", filename: "engine.hack",
 		src:          "<?hh\nfunction run(int $a): void {\n  helper($a);\n  $svc->finish($a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "<?hh\nhelper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "<?hh\n// helper(1)\n$s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper($a);", bodyEditTo: "helper($a + 1);",
-		sigEditFrom: "run(int $a)", sigEditTo: "run(int $a, int $b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "<?hh\nhelper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "<?hh\n// helper(1)\n$s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "hcl", filename: "main.tf",
@@ -245,27 +196,21 @@ var a4LanguageFixtures = []a4LanguageFixture{
 		lang: "java", filename: "Engine.java",
 		src:          "class Engine {\n    void run(int a) {\n        helper(a);\n        svc.finish(a);\n    }\n}\n",
 		wantUnitName: "run", wantUnitKind: "method", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "class Caller {\n    int x = helper(1);\n}\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "class Look {\n    // helper(1)\n    String s = \"helper(1)\";\n}\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(int a)", sigEditTo: "run(int a, int b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "class Caller {\n    int x = helper(1);\n}\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "class Look {\n    // helper(1)\n    String s = \"helper(1)\";\n}\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "javascript", filename: "engine.mjs",
 		src:          "function run(a) {\n  helper(a);\n  svc.finish(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "json", filename: "config.json",
@@ -276,118 +221,91 @@ var a4LanguageFixtures = []a4LanguageFixture{
 		lang: "jsonnet", filename: "engine.libsonnet",
 		src:          "local run(a) =\n  helper(a) + 1;\n{\n  out: run(1),\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 2,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "run", line: 4}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\n\"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 2,
-		bodyEditFrom: "helper(a) + 1", bodyEditTo: "helper(a) + 2",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "run", line: 4}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\n\"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "julia", filename: "engine.jl",
 		src:          "function run(a)\n  helper(a)\n  Mod.finish(a)\nend\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\ns = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\ns = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "kotlin", filename: "engine.kts",
 		src:          "fun run(a: Int) {\n    helper(a)\n    svc.finish(a)\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "val x = helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nval s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a: Int)", sigEditTo: "run(a: Int, b: Int)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "val x = helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nval s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "lua", filename: "engine.lua",
 		src:          "function run(a)\n  helper(a)\n  svc:finish(a)\nend\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "-- helper(1)\nlocal s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "-- helper(1)\nlocal s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "move", filename: "engine.move",
 		src:          "module 0x1::engine {\n    public fun run(a: u64) {\n        helper(a);\n    }\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}},
-		callOnlySrc:      "module 0x1::caller {\n    const X: u64 = helper(1);\n}\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "module 0x1::look {\n    // helper(1)\n    const X: u64 = 1;\n}\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(a: u64)", sigEditTo: "run(a: u64, b: u64)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}},
+		callOnlySrc:   "module 0x1::caller {\n    const X: u64 = helper(1);\n}\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "module 0x1::look {\n    // helper(1)\n    const X: u64 = 1;\n}\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "ocaml", filename: "engine.ml",
 		src:          "let run a =\n  helper a\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 2,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "let _ = helper 1\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "(* helper 1 *)\nlet _ = \"helper 1\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 2,
-		bodyEditFrom: "helper a", bodyEditTo: "helper 2",
-		sigEditFrom: "let run a =", sigEditTo: "let run a b =",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "let _ = helper 1\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "(* helper 1 *)\nlet _ = \"helper 1\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "perl", filename: "engine.pl",
 		src:          "sub run {\n  helper($a);\n  $svc->finish($a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\nmy $s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper($a);", bodyEditTo: "helper($b);",
-		sigEditFrom: "sub run {", sigEditTo: "sub run ($) {",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\nmy $s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "php", filename: "engine.php",
 		src:          "<?php\nfunction run($a) {\n  helper($a);\n  $svc->finish($a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "<?php\nhelper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "<?php\n// helper(1)\n$s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper($a);", bodyEditTo: "helper($a + 1);",
-		sigEditFrom: "run($a)", sigEditTo: "run($a, $b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "<?php\nhelper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "<?php\n// helper(1)\n$s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "powershell", filename: "engine.ps1",
 		src:          "function Invoke-Run($a) {\n  Invoke-Helper 1\n  $svc.Finish(2)\n}\n",
 		wantUnitName: "Invoke-Run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "Invoke-Helper", line: 2}, {name: "Finish", line: 3}},
-		callOnlySrc:      "Invoke-Helper 1\n",
-		callOnlyWant:     wantCallRef{name: "Invoke-Helper", line: 1},
-		lookalikeSrc:     "# Invoke-Helper 1\n$s = 'Invoke-Helper 1'\n",
-		lookalikeName:    "Invoke-Helper",
-		wantCallableName: "Invoke-Run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "Invoke-Helper 1", bodyEditTo: "Invoke-Helper 2",
-		sigEditFrom: "Invoke-Run($a)", sigEditTo: "Invoke-Run($a, $b)",
+		wantCalls:     []wantCallRef{{name: "Invoke-Helper", line: 2}, {name: "Finish", line: 3}},
+		callOnlySrc:   "Invoke-Helper 1\n",
+		callOnlyWant:  wantCallRef{name: "Invoke-Helper", line: 1},
+		lookalikeSrc:  "# Invoke-Helper 1\n$s = 'Invoke-Helper 1'\n",
+		lookalikeName: "Invoke-Helper",
 	},
 	{
 		lang: "promql", filename: "alerts.promql",
@@ -403,144 +321,111 @@ var a4LanguageFixtures = []a4LanguageFixture{
 		lang: "python", filename: "engine.py",
 		src:          "def run(a):\n    helper(a)\n    svc.finish(a)\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 3,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\ns = 'helper(1)'\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 3,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\ns = 'helper(1)'\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "ql", filename: "engine.ql",
 		src:          "predicate run(int x) {\n  helper(x)\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 3,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "from int x where helper(x) select x\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(x)\nfrom string s where s = \"helper(x)\" select s\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 3,
-		bodyEditFrom: "helper(x)", bodyEditTo: "helper(x + 1)",
-		sigEditFrom: "run(int x)", sigEditTo: "run(int x, int y)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "from int x where helper(x) select x\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(x)\nfrom string s where s = \"helper(x)\" select s\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "r", filename: "engine.R",
 		src:          "run <- function(a) {\n  helper(a)\n  pkg::finish(a)\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\ns <- \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "function(a)", sigEditTo: "function(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\ns <- \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "ruby", filename: "engine.rb",
 		src:          "def run(a)\n  helper(a)\n  svc.finish(a)\nend\n",
 		wantUnitName: "run", wantUnitKind: "method", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "# helper(1)\ns = 'helper(1)'\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a)", sigEditTo: "run(a, b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "# helper(1)\ns = 'helper(1)'\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "rust", filename: "engine.rs",
 		src:          "fn run(a: i32) {\n    helper(a);\n    svc.finish(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "const X: i32 = helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst S: &str = \"helper(1)\";\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(a: i32)", sigEditTo: "run(a: i32, b: i32)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "const X: i32 = helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst S: &str = \"helper(1)\";\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "scala", filename: "Engine.scala",
 		src:          "object Engine {\n  def run(a: Int) = {\n    helper(a)\n    svc.finish(a)\n  }\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "val x = helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nval s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(a: Int)", sigEditTo: "run(a: Int, b: Int)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "val x = helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nval s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "scheme", filename: "engine.scm",
 		src:          "(define (run a)\n  (helper a))\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 2,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "(helper 1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "; (helper 1)\n\"(helper 1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 2,
-		bodyEditFrom: "(helper a)", bodyEditTo: "(helper 2)",
-		sigEditFrom: "(run a)", sigEditTo: "(run a b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "(helper 1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "; (helper 1)\n\"(helper 1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "solidity", filename: "Engine.sol",
 		src:          "contract Engine {\n  function run(uint a) public {\n    helper(a);\n    svc.finish(a);\n  }\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 2, wantUnitFirst: 2, wantUnitLast: 5,
-		wantCalls:        []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
-		callOnlySrc:      "contract Caller {\n  uint x = helper(1);\n}\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 2},
-		lookalikeSrc:     "contract Look {\n  // helper(1)\n  string s = \"helper(1)\";\n}\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 2, wantCallableLast: 5,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(uint a)", sigEditTo: "run(uint a, uint b)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 3}, {name: "finish", line: 4}},
+		callOnlySrc:   "contract Caller {\n  uint x = helper(1);\n}\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 2},
+		lookalikeSrc:  "contract Look {\n  // helper(1)\n  string s = \"helper(1)\";\n}\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "swift", filename: "Engine.swift",
 		src:          "func run(_ a: Int) {\n    helper(a)\n    svc.finish(a)\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "let x = helper(1)\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nlet s = \"helper(1)\"\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a)", bodyEditTo: "helper(a + 1)",
-		sigEditFrom: "run(_ a: Int)", sigEditTo: "run(_ a: Int, _ b: Int)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "let x = helper(1)\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nlet s = \"helper(1)\"\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "typescript", filename: "engine.ts",
 		src:          "export function run(a: number): void {\n  helper(a);\n  svc.finish(a);\n}\n",
 		wantUnitName: "run", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
-		callOnlySrc:      "helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst s: string = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "run", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(a);", bodyEditTo: "helper(a + 1);",
-		sigEditFrom: "run(a: number)", sigEditTo: "run(a: number, b: number)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}, {name: "finish", line: 3}},
+		callOnlySrc:   "helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst s: string = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "tsx", filename: "Widget.tsx",
 		src:          "export function Widget() {\n  helper(1);\n  return <div />;\n}\n",
 		wantUnitName: "Widget", wantUnitKind: "function", wantUnitNameLine: 1, wantUnitFirst: 1, wantUnitLast: 4,
-		wantCalls:        []wantCallRef{{name: "helper", line: 2}},
-		callOnlySrc:      "helper(1);\n",
-		callOnlyWant:     wantCallRef{name: "helper", line: 1},
-		lookalikeSrc:     "// helper(1)\nconst s = 'helper(1)';\n",
-		lookalikeName:    "helper",
-		wantCallableName: "Widget", wantCallableFirst: 1, wantCallableLast: 4,
-		bodyEditFrom: "helper(1);", bodyEditTo: "helper(2);",
-		sigEditFrom: "Widget()", sigEditTo: "Widget(props: any)",
+		wantCalls:     []wantCallRef{{name: "helper", line: 2}},
+		callOnlySrc:   "helper(1);\n",
+		callOnlyWant:  wantCallRef{name: "helper", line: 1},
+		lookalikeSrc:  "// helper(1)\nconst s = 'helper(1)';\n",
+		lookalikeName: "helper",
 	},
 	{
 		lang: "vue", filename: "App.vue",
@@ -627,50 +512,23 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 					fx.wantUnitKind, fx.wantUnitName, fx.wantUnitNameLine, fx.wantUnitFirst, fx.wantUnitLast, fx.lang, out.Units)
 			}
 
-			if filekind.IsCallableLanguage(fx.lang) {
+			if fx.callOnlySrc != "" {
 				// Assert every expected direct and member/qualified call at its exact 1-based line.
 				for _, wc := range fx.wantCalls {
-					if !hasCallAtLine(out.Calls, fx.lang, wc.name, wc.line) {
+					if !hasCallAtLine(out.Calls, wc.name, wc.line) {
 						t.Errorf("expected call %q at line %d in %s, got %+v", wc.name, wc.line, fx.lang, out.Calls)
 					}
 				}
 				// Verify call-only file retains @reference.call at exact line before early return.
 				callOnly := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.callOnlySrc))
-				if !hasCallAtLine(callOnly.Calls, fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line) {
+				if !hasCallAtLine(callOnly.Calls, fx.callOnlyWant.name, fx.callOnlyWant.line) {
 					t.Errorf("call-only file for %s lost call %q@%d: calls=%+v skip=%+v",
 						fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line, callOnly.Calls, callOnly.Skip)
 				}
 				// Verify comments/strings do not produce false @reference.call captures.
 				look := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.lookalikeSrc))
-				if hasCallNamed(look.Calls, fx.lang, fx.lookalikeName) {
+				if hasCallNamed(look.Calls, fx.lookalikeName) {
 					t.Errorf("lookalike comment/string for %s produced false call %q: %+v", fx.lang, fx.lookalikeName, look.Calls)
-				}
-				// Verify exact callable bounds and header vs body change attribution.
-				matchedCallable := false
-				for _, c := range out.Callables {
-					if c.Name == fx.wantCallableName && c.FirstLine == fx.wantCallableFirst && c.LastLine == fx.wantCallableLast {
-						matchedCallable = true
-					}
-				}
-				if !matchedCallable {
-					t.Errorf("expected callable %q at lines %d-%d for %s, got %+v",
-						fx.wantCallableName, fx.wantCallableFirst, fx.wantCallableLast, fx.lang, out.Callables)
-				}
-				bodyEditedSrc := strings.Replace(fx.src, fx.bodyEditFrom, fx.bodyEditTo, 1)
-				if bodyEditedSrc == fx.src {
-					t.Fatalf("bodyEditFrom %q did not match fixture for %s", fx.bodyEditFrom, fx.lang)
-				}
-				outBody := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(bodyEditedSrc))
-				if ch := repomap.DiffCallables(fx.lang, out.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != fx.wantCallableName {
-					t.Errorf("%s body edit diff = %+v, want single body_changed %q", fx.lang, ch, fx.wantCallableName)
-				}
-				sigEditedSrc := strings.Replace(fx.src, fx.sigEditFrom, fx.sigEditTo, 1)
-				if sigEditedSrc == fx.src {
-					t.Fatalf("sigEditFrom %q did not match fixture for %s", fx.sigEditFrom, fx.lang)
-				}
-				outSig := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(sigEditedSrc))
-				if ch := repomap.DiffCallables(fx.lang, out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != fx.wantCallableName {
-					t.Errorf("%s sig edit diff = %+v, want single signature_changed %q", fx.lang, ch, fx.wantCallableName)
 				}
 			} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
 				// Declarative formats (excluding embedded script blocks in HTML/Vue) must not invent call rows.
@@ -680,18 +538,18 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 	}
 }
 
-func hasCallNamed(calls []repomap.CallReference, lang, want string) bool {
+func hasCallNamed(calls []repomap.CallReference, want string) bool {
 	for _, c := range calls {
-		if filekind.SameIdentifier(lang, c.Name, lang, want) && c.Line >= 1 {
+		if strings.EqualFold(c.Name, want) && c.Line >= 1 {
 			return true
 		}
 	}
 	return false
 }
 
-func hasCallAtLine(calls []repomap.CallReference, lang, want string, line int) bool {
+func hasCallAtLine(calls []repomap.CallReference, want string, line int) bool {
 	for _, c := range calls {
-		if filekind.SameIdentifier(lang, c.Name, lang, want) && c.Line == line {
+		if strings.EqualFold(c.Name, want) && c.Line == line {
 			return true
 		}
 	}
@@ -728,21 +586,11 @@ func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture
 		t.Errorf("%s: expected exact unit (%s %q nameLine=%d lines=%d-%d) for %s, got %+v",
 			filename, fx.wantUnitKind, fx.wantUnitName, fx.wantUnitNameLine, fx.wantUnitFirst, fx.wantUnitLast, fx.lang, out.Units)
 	}
-	if filekind.IsCallableLanguage(fx.lang) {
+	if fx.callOnlySrc != "" {
 		for _, wc := range fx.wantCalls {
-			if !hasCallAtLine(out.Calls, fx.lang, wc.name, wc.line) {
+			if !hasCallAtLine(out.Calls, wc.name, wc.line) {
 				t.Errorf("%s: expected call %q at line %d in %s, got %+v", filename, wc.name, wc.line, fx.lang, out.Calls)
 			}
-		}
-		matchedCallable := false
-		for _, c := range out.Callables {
-			if c.Name == fx.wantCallableName && c.FirstLine == fx.wantCallableFirst && c.LastLine == fx.wantCallableLast {
-				matchedCallable = true
-			}
-		}
-		if !matchedCallable {
-			t.Errorf("%s: expected callable %q at lines %d-%d for %s, got %+v",
-				filename, fx.wantCallableName, fx.wantCallableFirst, fx.wantCallableLast, fx.lang, out.Callables)
 		}
 	} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
 		t.Errorf("%s: declarative format %s produced unexpected calls: %+v", filename, fx.lang, out.Calls)
@@ -781,135 +629,10 @@ func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
 			t.Fatalf("Detect(Card.jsx) = %+v, want javascript/jsx", det.Grammar)
 		}
 		out := repomap.TagsFromBytes(t.Context(), "Card.jsx", []byte(jsxSrc))
-		if out.Failure != nil || !hasCallAtLine(out.Calls, out.Language, "helper", 2) {
+		if out.Failure != nil || !hasCallAtLine(out.Calls, "helper", 2) {
 			t.Fatalf("Card.jsx extraction failed: lang=%q calls=%+v failure=%v", out.Language, out.Calls, out.Failure)
 		}
-		if len(out.Callables) != 1 || out.Callables[0].Name != "Card" || out.Callables[0].FirstLine != 1 || out.Callables[0].LastLine != 4 {
-			t.Fatalf("Card.jsx callables = %+v, want Card at 1-4", out.Callables)
-		}
 	})
-}
-
-func TestA4DartSiblingCallableBoundaries(t *testing.T) {
-	baseSrc := strings.Join([]string{
-		"void first(int a) {",  // 1
-		"  helper(a);",         // 2
-		"}",                    // 3
-		"void second(int b) {", // 4
-		"  other(b);",          // 5
-		"}",                    // 6
-		"abstract class Box {", // 7
-		"  void noBody();",     // 8 (bodyless: must be excluded)
-		"  int alpha(int x) {", // 9
-		"    return x + 1;",    // 10
-		"  }",                  // 11
-		"  int beta(int y) =>", // 12
-		"    y + 2;",           // 13
-		"}",                    // 14
-	}, "\n") + "\n"
-
-	base := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(baseSrc))
-	byKey := map[string]repomap.CallableFact{}
-	for _, f := range base.Callables {
-		byKey[f.Scope+"."+f.Name] = f
-	}
-	if _, hasBodyless := byKey["Box.noBody"]; hasBodyless {
-		t.Fatalf("bodyless Dart method must be excluded: %+v", base.Callables)
-	}
-	wantSpans := map[string][2]int{
-		".first":    {1, 3},
-		".second":   {4, 6},
-		"Box.alpha": {9, 11},
-		"Box.beta":  {12, 13},
-	}
-	for key, want := range wantSpans {
-		f, ok := byKey[key]
-		if !ok || f.FirstLine != want[0] || f.LastLine != want[1] {
-			t.Fatalf("Dart callable %q = %+v, want lines %d-%d", key, f, want[0], want[1])
-		}
-	}
-
-	// Edit strictly inside second's body: first's header and body MUST remain unchanged.
-	editedTop := strings.Replace(baseSrc, "other(b);", "other(b + 1);", 1)
-	afterTop := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedTop))
-	chTop := repomap.DiffCallables("dart", base.Callables, afterTop.Callables)
-	if len(chTop) != 1 || chTop[0].Kind != repomap.CallableBodyChanged || chTop[0].Name != "second" {
-		t.Fatalf("top-level sibling body edit = %+v, want single body_changed second", chTop)
-	}
-
-	// Edit strictly inside Box.beta's expression body: Box.alpha MUST remain unchanged.
-	editedMethod := strings.Replace(baseSrc, "y + 2;", "y + 3;", 1)
-	afterMethod := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedMethod))
-	chMethod := repomap.DiffCallables("dart", base.Callables, afterMethod.Callables)
-	if len(chMethod) != 1 || chMethod[0].Kind != repomap.CallableBodyChanged || chMethod[0].Name != "beta" || chMethod[0].Scope != "Box" {
-		t.Fatalf("class sibling body edit = %+v, want single body_changed Box.beta", chMethod)
-	}
-}
-
-func TestA4NamedArrowExpressionBodies(t *testing.T) {
-	cases := []struct {
-		lang     string
-		filename string
-		base     string
-		bodyEdit string
-		sigEdit  string
-		comment  string
-	}{
-		{
-			lang: "javascript", filename: "arrow.js",
-			base:     "const compute = (x) =>\n  x + 1;\n",
-			bodyEdit: "const compute = (x) =>\n  x + 2;\n",
-			sigEdit:  "const compute = (x, y) =>\n  x + 1;\n",
-			comment:  "// doc\nconst compute = (x) =>\n  /* note */ x + 1;\n",
-		},
-		{
-			lang: "typescript", filename: "arrow.ts",
-			base:     "export const compute = (x: number): number =>\n  x + 1;\n",
-			bodyEdit: "export const compute = (x: number): number =>\n  x + 2;\n",
-			sigEdit:  "export const compute = (x: number, y: number): number =>\n  x + 1;\n",
-			comment:  "// doc\nexport const compute = (x: number): number =>\n  /* note */ x + 1;\n",
-		},
-		{
-			lang: "tsx", filename: "Arrow.tsx",
-			base:     "export const compute = (x: number) =>\n  <span>{x + 1}</span>;\n",
-			bodyEdit: "export const compute = (x: number) =>\n  <span>{x + 2}</span>;\n",
-			sigEdit:  "export const compute = (x: number, y: number) =>\n  <span>{x + 1}</span>;\n",
-			comment:  "// doc\nexport const compute = (x: number) =>\n  <span>{x + 1}</span>;\n",
-		},
-		{
-			lang: "python", filename: "lam.py",
-			base:     "compute = lambda x: x + 1\n",
-			bodyEdit: "compute = lambda x: x + 2\n",
-			sigEdit:  "compute = lambda x, y: x + 1\n",
-			comment:  "# doc\ncompute = lambda x: x + 1\n",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.lang, func(t *testing.T) {
-			outBase := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.base))
-			if len(outBase.Callables) != 1 || outBase.Callables[0].Name != "compute" {
-				t.Fatalf("%s base callables = %+v, want single compute", tc.lang, outBase.Callables)
-			}
-			// TS/TSX published outline tag stays constant (unchanged outline identity).
-			if tc.lang == "typescript" || tc.lang == "tsx" {
-				if len(outBase.Tags) != 1 || outBase.Tags[0].Kind != "constant" || outBase.Tags[0].Name != "compute" {
-					t.Fatalf("%s published tags changed: %+v", tc.lang, outBase.Tags)
-				}
-			}
-			outComment := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.comment))
-			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outComment.Callables); len(ch) != 0 {
-				t.Fatalf("%s comment-only edit produced changes: %+v", tc.lang, ch)
-			}
-			outBody := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.bodyEdit))
-			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged {
-				t.Fatalf("%s body edit = %+v, want body_changed", tc.lang, ch)
-			}
-			outSig := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.sigEdit))
-			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged {
-				t.Fatalf("%s sig edit = %+v, want signature_changed", tc.lang, ch)
-			}
-		})
-	}
 }
 
 func TestA4EmbeddedHostLineMapping(t *testing.T) {
@@ -1015,53 +738,6 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 	}
 }
 
-func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
-	baseGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
-	commentOnlyGo := "package p\n\n// doc\nfunc Compute(x int) int {\n\t// comment\n\treturn x + 1\n}\n"
-	bodyEditGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 2\n}\n"
-	sigEditGo := "package p\n\nfunc Compute(x int, y int) int {\n\treturn x + 1\n}\n"
-	renamedGo := "package p\n\nfunc ComputeV2(x int) int {\n\treturn x + 1\n}\n"
-
-	base := repomap.TagsFromBytes(t.Context(), "p.go", []byte(baseGo))
-	commentOnly := repomap.TagsFromBytes(t.Context(), "p.go", []byte(commentOnlyGo))
-	bodyEdit := repomap.TagsFromBytes(t.Context(), "p.go", []byte(bodyEditGo))
-	sigEdit := repomap.TagsFromBytes(t.Context(), "p.go", []byte(sigEditGo))
-	renamed := repomap.TagsFromBytes(t.Context(), "p.go", []byte(renamedGo))
-
-	if ch := repomap.DiffCallables("go", base.Callables, commentOnly.Callables); len(ch) != 0 {
-		t.Fatalf("comment-only edit produced changes: %+v", ch)
-	}
-	if ch := repomap.DiffCallables("go", base.Callables, bodyEdit.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != "Compute" {
-		t.Fatalf("body edit = %+v, want single body_changed Compute", ch)
-	}
-	if ch := repomap.DiffCallables("go", base.Callables, sigEdit.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != "Compute" {
-		t.Fatalf("signature edit = %+v, want single signature_changed Compute", ch)
-	}
-	if ch := repomap.DiffCallables("go", base.Callables, renamed.Callables); len(ch) != 2 || ch[0].Kind != repomap.CallableRemoved || ch[0].Name != "Compute" || ch[1].Kind != repomap.CallableCreated || ch[1].Name != "ComputeV2" {
-		t.Fatalf("rename diff = %+v, want removed Compute + created ComputeV2", ch)
-	}
-	// Absent -> present creation.
-	if ch := repomap.DiffCallables("go", nil, base.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableCreated || ch[0].Name != "Compute" {
-		t.Fatalf("absent->present = %+v, want created Compute", ch)
-	}
-
-	// Python semantic decorator change must trigger signature_changed.
-	pyA := "@route(\"/v1\")\ndef handle(req):\n    return req\n"
-	pyB := "@route(\"/v2\")\ndef handle(req):\n    return req\n"
-	outPyA := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyA))
-	outPyB := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyB))
-	if ch := repomap.DiffCallables("python", outPyA.Callables, outPyB.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged {
-		t.Fatalf("python decorator edit = %+v, want signature_changed", ch)
-	}
-
-	// Declarations with no callable body (interface/prototype) are excluded.
-	tsNoBody := "export declare function externalFn(x: number): void;\n"
-	outNoBody := repomap.TagsFromBytes(t.Context(), "defs.ts", []byte(tsNoBody))
-	if len(outNoBody.Callables) != 0 {
-		t.Fatalf("bodyless declaration should be excluded from callables: %+v", outNoBody.Callables)
-	}
-}
-
 func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 	src := strings.Join([]string{
 		"(define (run a)",
@@ -1109,26 +785,6 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 			t.Fatalf("scheme calls[%d] = %+v, want %+v (all=%+v)", i, got[i], want[i], got)
 		}
 	}
-
-	// Verify callable attribution for Scheme: comment-only -> none,
-	// body change -> body_changed, param change -> signature_changed.
-	commentOnly := strings.Replace(src, "  (helper a)", "  ; comment\n  (helper a)", 1)
-	bodyEdited := strings.Replace(src, "  (helper a)", "  (helper 99)", 1)
-	sigEdited := strings.Replace(src, "(define (run a)", "(define (run a b)", 1)
-
-	outComment := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(commentOnly))
-	outBody := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(bodyEdited))
-	outSig := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(sigEdited))
-
-	if ch := repomap.DiffCallables("scheme", out.Callables, outComment.Callables); len(ch) != 0 {
-		t.Fatalf("scheme comment-only edit produced changes: %+v", ch)
-	}
-	if ch := repomap.DiffCallables("scheme", out.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != "run" {
-		t.Fatalf("scheme body edit = %+v, want body_changed run", ch)
-	}
-	if ch := repomap.DiffCallables("scheme", out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != "run" {
-		t.Fatalf("scheme signature edit = %+v, want signature_changed run", ch)
-	}
 }
 
 func TestEmbeddedScriptLangAttributeUsesASTNotSubstrings(t *testing.T) {
@@ -1152,13 +808,8 @@ function computeScore(id: UserId): number {
 			foundFunc = true
 		}
 	}
-	for _, c := range outSpaced.Callables {
-		if c.Name == "computeScore" {
-			foundFunc = true
-		}
-	}
 	if !foundType || !foundFunc {
-		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; units=%+v callables=%+v", outSpaced.Units, outSpaced.Callables)
+		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; units=%+v", outSpaced.Units)
 	}
 
 	// `data-lang="ts"` is not `lang="ts"`: the script stays JavaScript, and a
@@ -1176,25 +827,6 @@ function plainJs(x) {
 		if u.Name == "UserId" {
 			t.Fatalf("data-lang=\"ts\" was misclassified as TypeScript; units=%+v", outDataLang.Units)
 		}
-	}
-}
-
-func TestSignificantCompilerDirectivesAreNotDiscardedAsInertComments(t *testing.T) {
-	// A regular comment inside a Go function body produces zero diff, whereas
-	// adding a significant //go: directive inside the callable is NOT discarded.
-	baseGo := "package p\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
-	inertCommentGo := "package p\n\nfunc Compute(x int) int {\n\t// ordinary note\n\treturn x + 1\n}\n"
-	directiveGo := "package p\n\nfunc Compute(x int) int {\n\t//go:directive\n\treturn x + 1\n}\n"
-
-	base := repomap.TagsFromBytes(t.Context(), "p.go", []byte(baseGo))
-	inert := repomap.TagsFromBytes(t.Context(), "p.go", []byte(inertCommentGo))
-	directive := repomap.TagsFromBytes(t.Context(), "p.go", []byte(directiveGo))
-
-	if ch := repomap.DiffCallables("go", base.Callables, inert.Callables); len(ch) != 0 {
-		t.Fatalf("inert comment edit produced changes: %+v", ch)
-	}
-	if ch := repomap.DiffCallables("go", base.Callables, directive.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged {
-		t.Fatalf("significant //go: directive edit was discarded as inert comment; got changes=%+v, want body_changed", ch)
 	}
 }
 

@@ -18,7 +18,6 @@ type FileTagOutcome struct {
 	Calls          []CallReference
 	Units          []StructuralUnit
 	UnitsTruncated bool
-	Callables      []CallableFact
 	Language       string
 	Failure        *tsparse.Failure
 	// EmbeddedFailure reports that a block in another language, such as a
@@ -189,7 +188,6 @@ func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry gra
 			Calls:           parsed.calls,
 			Units:           parsed.units,
 			UnitsTruncated:  parsed.unitsTruncated,
-			Callables:       parsed.callables,
 			EmbeddedFailure: parsed.embedded,
 			Language:        entry.Name,
 			Skip:            SkipStats{NoTags: 1},
@@ -201,7 +199,6 @@ func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry gra
 		Calls:           parsed.calls,
 		Units:           parsed.units,
 		UnitsTruncated:  parsed.unitsTruncated,
-		Callables:       parsed.callables,
 		EmbeddedFailure: parsed.embedded,
 		Language:        entry.Name,
 	}
