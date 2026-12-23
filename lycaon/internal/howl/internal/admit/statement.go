@@ -59,9 +59,9 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
 func (a Policy) readOnlyViolation(v Action) bool {
-	db := Fold(v.Database)
+	db := schema.Fold(v.Database)
 	if v.Code == sqlite.AuthAlterTable {
-		db = Fold(v.X)
+		db = schema.Fold(v.X)
 	}
 	if db == "temp" || db == "" || db == "main" && !a.ReadOnly {
 		return false
@@ -93,37 +93,22 @@ type Policy struct {
 	metadata   bool
 }
 
-// Fold implements SQLite's ASCII case-insensitive identifier comparison.
-func Fold(s string) string {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 'A' && s[i] <= 'Z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				if b[j] >= 'A' && b[j] <= 'Z' {
-					b[j] += 'a' - 'A'
-				}
-			}
-			return string(b)
-		}
-	}
-	return s
-}
 func Identifier(token string) string {
 	if len(token) < 2 {
-		return Fold(token)
+		return schema.Fold(token)
 	}
 	q := token[:1]
 	if q == "[" && token[len(token)-1:] == "]" {
-		return Fold(token[1 : len(token)-1])
+		return schema.Fold(token[1 : len(token)-1])
 	}
 	if (q == "'" || q == "\"" || q == "\x60") && token[len(token)-1:] == q {
-		return Fold(strings.ReplaceAll(token[1:len(token)-1], q+q, q))
+		return schema.Fold(strings.ReplaceAll(token[1:len(token)-1], q+q, q))
 	}
-	return Fold(token)
+	return schema.Fold(token)
 }
 
 func (a Policy) Reserved(name string) bool {
-	name = Fold(name)
+	name = schema.Fold(name)
 	o := a.Objects[name]
 	return o.Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
 }
@@ -131,7 +116,7 @@ func (a Policy) Reserved(name string) bool {
 // CompileMetadata allows a standalone SELECT over one private projection.
 // The host replaces its contents with the authorized schema before stepping.
 func (a Policy) CompileMetadata(c *sql.Conn, text string, tokens []string) (*Plan, error) {
-	if len(tokens) == 0 || Fold(tokens[0]) != "select" {
+	if len(tokens) == 0 || schema.Fold(tokens[0]) != "select" {
 		return nil, errors.New("expected metadata SELECT")
 	}
 	a.metadata = true
@@ -211,7 +196,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 }
 
 func (a Policy) record(p *Plan, v Action) bool {
-	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
+	db, x, y := schema.Fold(v.Database), schema.Fold(v.X), schema.Fold(v.Y)
 	o := Object{db, x}
 	if a.metadata {
 		if v.Code == sqlite.AuthSelect {

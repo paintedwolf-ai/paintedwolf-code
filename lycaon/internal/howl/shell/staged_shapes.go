@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 )
 
@@ -123,7 +124,7 @@ func inspectStaged(ctx context.Context, dest, staged *sql.Conn, policy admit.Pol
 		changedTables: map[string]bool{},
 	}
 	for _, name := range changes.DroppedTables {
-		in.droppedTables[admit.Fold(name)] = true
+		in.droppedTables[schema.Fold(name)] = true
 	}
 	var err error
 	if in.destObjs, err = readSchemaObjects(ctx, dest, policy); err != nil {
@@ -162,10 +163,10 @@ func readSchemaObjects(ctx context.Context, c *sql.Conn, policy admit.Policy) (m
 		if err := rows.Scan(&o.Type, &o.Name, &o.TblName, &o.SQL); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) {
+		if policy.Reserved(o.Name) || policy.Reserved(o.TblName) || schema.IsIntentTable(o.Name) || schema.IsIntentTable(o.TblName) {
 			continue
 		}
-		out[o.Type+"\x00"+admit.Fold(o.Name)] = o
+		out[o.Type+"\x00"+schema.Fold(o.Name)] = o
 	}
 	return out, rows.Err()
 }
@@ -190,7 +191,7 @@ func readTables(ctx context.Context, c *sql.Conn, objs map[string]schemaObject) 
 		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(o.Name)).Scan(&ti.RowCount); err != nil {
 			return nil, err
 		}
-		out[admit.Fold(o.Name)] = ti
+		out[schema.Fold(o.Name)] = ti
 	}
 	return out, nil
 }
@@ -388,7 +389,7 @@ func samePKNames(a, b tableInfo) bool {
 		return false
 	}
 	for i := range a.PKColumns {
-		if admit.Fold(a.PKColumns[i].Name) != admit.Fold(b.PKColumns[i].Name) {
+		if schema.Fold(a.PKColumns[i].Name) != schema.Fold(b.PKColumns[i].Name) {
 			return false
 		}
 	}
@@ -439,7 +440,7 @@ func detectCrossTableTrigger(ctx context.Context, in *stagedInspect) (string, bo
 
 func hasTriggerOn(objs map[string]schemaObject, tableFold string) bool {
 	for _, o := range objs {
-		if o.Type == "trigger" && admit.Fold(o.TblName) == tableFold {
+		if o.Type == "trigger" && schema.Fold(o.TblName) == tableFold {
 			return true
 		}
 	}
@@ -447,10 +448,10 @@ func hasTriggerOn(objs map[string]schemaObject, tableFold string) bool {
 }
 
 func triggerWritesOtherTable(ctx context.Context, c *sql.Conn, ti tableInfo) (bool, error) {
-	tableFold := admit.Fold(ti.Name)
+	tableFold := schema.Fold(ti.Name)
 	var cross bool
 	auth := func(code sqlite.AuthorizerActionCode, x, _ string, _ string, origin string) sqlite.AuthorizerReturnCode {
-		if origin != "" && (code == sqlite.AuthInsert || code == sqlite.AuthUpdate || code == sqlite.AuthDelete) && admit.Fold(x) != tableFold {
+		if origin != "" && (code == sqlite.AuthInsert || code == sqlite.AuthUpdate || code == sqlite.AuthDelete) && schema.Fold(x) != tableFold {
 			cross = true
 		}
 		return sqlite.AuthorizerOK

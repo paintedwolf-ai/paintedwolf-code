@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -56,7 +55,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		if name == "sqlite_sequence" && kind == "table" {
 			continue
 		}
-		if (kind != "table" && kind != "view" && kind != "index") || s.policy.Reserved(admit.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
+		if (kind != "table" && kind != "view" && kind != "index") || s.policy.Reserved(schema.Fold(name)) || strings.HasPrefix(strings.ToUpper(sql), "CREATE VIRTUAL TABLE") {
 			return fail(Recovery, "invalid workspace declaration")
 		}
 		users[name] = kind

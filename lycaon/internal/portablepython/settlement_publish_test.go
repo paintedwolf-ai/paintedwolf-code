@@ -194,6 +194,7 @@ func TestOverlayConflictAfterDBCommitProducesPartialSettlementWithRestore(t *tes
 	svc := newRealPortablePythonService(t)
 	name := s.databases.Order[0]
 	s.databases.SettlementStore = receipts
+	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 	// Mutate doc.txt right before step 6 (after preflight and DB commit!) to simulate concurrent file change.
 	s.databases.StepHook = func(ctx context.Context, step string) error {
 		if step == "overlay_publish" {

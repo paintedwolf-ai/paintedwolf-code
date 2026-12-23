@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
@@ -94,7 +95,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-		switch admit.Fold(toks[0]) {
+		switch schema.Fold(toks[0]) {
 		case "attach", "detach":
 			clear(s.store.evaluated)
 			return s.attach(ctx, toks)

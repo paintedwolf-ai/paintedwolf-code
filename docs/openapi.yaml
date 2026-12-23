@@ -25110,6 +25110,101 @@ components:
         existing_rows:
           type: integer
           format: int64
+        resulting_rows:
+          type: integer
+          format: int64
+    DatabaseReviewSampleTable:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - table
+        - columns
+        - rows
+        - total_rows
+        - sampled_rows
+        - truncated
+      properties:
+        table:
+          type: string
+        columns:
+          type: array
+          items:
+            type: string
+        rows:
+          type: array
+          items:
+            type: array
+            items: {}
+        total_rows:
+          type: integer
+          format: int64
+        sampled_rows:
+          type: integer
+        truncated:
+          type: boolean
+    DatabaseReviewFileEffect:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - op
+        - root_id
+        - path
+        - bytes
+        - screened
+      properties:
+        op:
+          type: string
+        root_id:
+          type: string
+          x-go-name: RootID
+        path:
+          type: string
+        old_path:
+          type: string
+        bytes:
+          type: integer
+        screened:
+          type: boolean
+    DatabaseStagedReview:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required:
+        - root_id
+        - base_generation
+        - destructive
+        - digest
+        - screened_count
+        - sample
+        - file_effects
+      properties:
+        root_id:
+          type: string
+          x-go-name: RootID
+        base_generation:
+          type: integer
+          format: int64
+        invocation_bases:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+        destructive:
+          type: boolean
+        digest:
+          type: string
+        screened_count:
+          type: integer
+        sample:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseReviewSampleTable'
+        file_effects:
+          type: array
+          items:
+            $ref: '#/components/schemas/DatabaseReviewFileEffect'
     DatabasePlan:
       type: object
       x-go-generate: true
@@ -25148,6 +25243,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DatabaseImpact'
+        review:
+          $ref: '#/components/schemas/DatabaseStagedReview'
     DatabaseReviewRequest:
       type: object
       x-go-generate: true

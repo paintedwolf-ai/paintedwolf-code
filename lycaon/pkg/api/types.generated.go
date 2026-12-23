@@ -3616,22 +3616,24 @@ func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
 
 // DatabaseImpact
 type DatabaseImpact struct {
-	Table        string `json:"table"`
-	Effect       string `json:"effect"`
-	ExistingRows int64  `json:"existing_rows"`
+	Table         string `json:"table"`
+	Effect        string `json:"effect"`
+	ExistingRows  int64  `json:"existing_rows"`
+	ResultingRows int64  `json:"resulting_rows,omitempty"`
 }
 
 // DatabasePlan
 type DatabasePlan struct {
-	ProposalID     string           `json:"proposal_id"`
-	Digest         string           `json:"digest"`
-	Operation      string           `json:"operation"`
-	State          string           `json:"state"`
-	Files          int              `json:"files"`
-	Reason         string           `json:"reason"`
-	Generation     int64            `json:"generation"`
-	ParameterCount int              `json:"parameter_count"`
-	Impacts        []DatabaseImpact `json:"impacts"`
+	ProposalID     string               `json:"proposal_id"`
+	Digest         string               `json:"digest"`
+	Operation      string               `json:"operation"`
+	State          string               `json:"state"`
+	Files          int                  `json:"files"`
+	Reason         string               `json:"reason"`
+	Generation     int64                `json:"generation"`
+	ParameterCount int                  `json:"parameter_count"`
+	Impacts        []DatabaseImpact     `json:"impacts"`
+	Review         DatabaseStagedReview `json:"review,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -3642,6 +3644,16 @@ func (v DatabasePlan) MarshalJSON() ([]byte, error) {
 		value.Impacts = []DatabaseImpact{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewFileEffect
+type DatabaseReviewFileEffect struct {
+	Op       string `json:"op"`
+	RootID   string `json:"root_id"`
+	Path     string `json:"path"`
+	OldPath  string `json:"old_path,omitempty"`
+	Bytes    int    `json:"bytes"`
+	Screened bool   `json:"screened"`
 }
 
 // DatabaseReviewRequest
@@ -3664,6 +3676,54 @@ func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
 	value := wire(v)
 	if value.Changes == nil {
 		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewSampleTable
+type DatabaseReviewSampleTable struct {
+	Table       string   `json:"table"`
+	Columns     []string `json:"columns"`
+	Rows        [][]any  `json:"rows"`
+	TotalRows   int64    `json:"total_rows"`
+	SampledRows int      `json:"sampled_rows"`
+	Truncated   bool     `json:"truncated"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewSampleTable) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewSampleTable
+	value := wire(v)
+	if value.Columns == nil {
+		value.Columns = []string{}
+	}
+	if value.Rows == nil {
+		value.Rows = [][]any{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseStagedReview
+type DatabaseStagedReview struct {
+	RootID          string                      `json:"root_id"`
+	BaseGeneration  int64                       `json:"base_generation"`
+	InvocationBases map[string]int64            `json:"invocation_bases,omitempty"`
+	Destructive     bool                        `json:"destructive"`
+	Digest          string                      `json:"digest"`
+	ScreenedCount   int                         `json:"screened_count"`
+	Sample          []DatabaseReviewSampleTable `json:"sample"`
+	FileEffects     []DatabaseReviewFileEffect  `json:"file_effects"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseStagedReview) MarshalJSON() ([]byte, error) {
+	type wire DatabaseStagedReview
+	value := wire(v)
+	if value.Sample == nil {
+		value.Sample = []DatabaseReviewSampleTable{}
+	}
+	if value.FileEffects == nil {
+		value.FileEffects = []DatabaseReviewFileEffect{}
 	}
 	return literaljson.Marshal(value)
 }

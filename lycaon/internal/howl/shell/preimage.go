@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 type preimage struct {
@@ -22,7 +22,7 @@ type preimage struct {
 }
 
 func backupName(name string) string {
-	return fmt.Sprintf("howl_before_%x", sha256.Sum256([]byte(admit.Fold(name))))
+	return fmt.Sprintf("howl_before_%x", sha256.Sum256([]byte(schema.Fold(name))))
 }
 func backupDDL(name string, n int) string {
 	cols := make([]string, n)

@@ -9481,6 +9481,38 @@ export interface components {
             effect: string;
             /** Format: int64 */
             existing_rows: number;
+            /** Format: int64 */
+            resulting_rows?: number;
+        };
+        DatabaseReviewSampleTable: {
+            table: string;
+            columns: string[];
+            rows: unknown[][];
+            /** Format: int64 */
+            total_rows: number;
+            sampled_rows: number;
+            truncated: boolean;
+        };
+        DatabaseReviewFileEffect: {
+            op: string;
+            root_id: string;
+            path: string;
+            old_path?: string;
+            bytes: number;
+            screened: boolean;
+        };
+        DatabaseStagedReview: {
+            root_id: string;
+            /** Format: int64 */
+            base_generation: number;
+            invocation_bases?: {
+                [key: string]: number;
+            };
+            destructive: boolean;
+            digest: string;
+            screened_count: number;
+            sample: components["schemas"]["DatabaseReviewSampleTable"][];
+            file_effects: components["schemas"]["DatabaseReviewFileEffect"][];
         };
         DatabasePlan: {
             proposal_id: string;
@@ -9493,6 +9525,7 @@ export interface components {
             generation: number;
             parameter_count: number;
             impacts: components["schemas"]["DatabaseImpact"][];
+            review?: components["schemas"]["DatabaseStagedReview"];
         };
         DatabaseReviewRequest: {
             /** Format: uuid */
@@ -34648,6 +34681,9 @@ export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
 export type SessionDatabases = components["schemas"]["SessionDatabases"];
 export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabaseReviewSampleTable = components["schemas"]["DatabaseReviewSampleTable"];
+export type DatabaseReviewFileEffect = components["schemas"]["DatabaseReviewFileEffect"];
+export type DatabaseStagedReview = components["schemas"]["DatabaseStagedReview"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];
 export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
 export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];

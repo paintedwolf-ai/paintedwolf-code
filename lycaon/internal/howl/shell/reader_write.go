@@ -6,10 +6,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 func isDMLToken(tok string) bool {
-	switch admit.Fold(tok) {
+	switch schema.Fold(tok) {
 	case "insert", "update", "delete", "replace":
 		return true
 	default:
@@ -136,7 +137,7 @@ func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	if err != nil || len(toks) == 0 {
 		return nil, fail(Syntax, "invalid SQL")
 	}
-	switch admit.Fold(toks[0]) {
+	switch schema.Fold(toks[0]) {
 	case ".", ";", "attach", "detach":
 		return nil, fail(Unsupported, "unsupported executemany operation")
 	}

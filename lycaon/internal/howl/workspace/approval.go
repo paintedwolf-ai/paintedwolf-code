@@ -21,6 +21,7 @@ type WriteChallenge struct {
 	ID, Digest            string
 	Parameters            int
 	Impacts               []WriteImpact
+	Review                *shell.StagedReviewRecord
 	Generation            int64
 	key, actor, authority string
 	granted               bool
@@ -33,6 +34,7 @@ type WriteChallenge struct {
 type WriteImpact struct {
 	Table, Effect string
 	Rows          int64
+	ResultingRows int64
 }
 
 type writeQueue struct {
@@ -215,7 +217,17 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		if display > 8192 {
 			return ErrUnavailable
 		}
-		impacts = append(impacts, WriteImpact{Table: strings.Clone(name), Effect: strings.Clone(effect), Rows: w.PriorRows[name]})
+		impacts = append(impacts, WriteImpact{
+			Table:         strings.Clone(name),
+			Effect:        strings.Clone(effect),
+			Rows:          w.PriorRows[name],
+			ResultingRows: w.ResultingRows[name],
+		})
+	}
+	var reviewCopy *shell.StagedReviewRecord
+	if w.Review != nil {
+		cp := *w.Review
+		reviewCopy = &cp
 	}
 	f, e := g.frame, g.entry
 	return f.withWrites(ctx, e, w.Peers, func(q *writeQueue) error {
@@ -231,15 +243,15 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 				return nil
 			}
 			g.stopped = true
-			return ErrUnavailable
+			return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
 		}
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return ErrUnavailable
 		}
-		q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority})
+		q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, Review: reviewCopy, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority})
 		g.stopped = true
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewPending)
 	})
 }
 

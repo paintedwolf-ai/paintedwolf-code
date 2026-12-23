@@ -286,7 +286,12 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 	receipts := s.access.SettlementStore
 
 	// Whole-call preflight and approval across ALL changed roots before any import.
-	prepared, failOutcome, preflightErr := s.preflightDatabaseRoots(ctx, execID, roots)
+	prepared, failOutcome, preflightErr := s.preflightDatabaseRoots(ctx, execID, roots, mutations)
+	defer func() {
+		for _, p := range prepared {
+			p.prepared.Release()
+		}
+	}()
 	if preflightErr != nil {
 		return s.handleRootCommitFailure(ctx, execID, kind, overlay, []DatabaseRootOutcome{failOutcome}, nil, failOutcome, preflightErr)
 	}
@@ -371,19 +376,37 @@ func (s *workspaceSession) preflightDatabaseRoots(
 	ctx context.Context,
 	execID string,
 	roots []stagedRootEntry,
+	mutations []pythondocuments.StagedFileMutation,
 ) ([]preparedRootEntry, DatabaseRootOutcome, error) {
+	fileEffects := stagedFileEffectsFromMutations(mutations)
+	invBases := make(map[string]int64, len(roots))
+	invDigests := make(map[string]string, len(roots))
+	for _, r := range roots {
+		opID := rootOperationID(execID, r.name, len(roots))
+		sum, empty, err := shell.InspectStagedSummary(ctx, shell.PublishStagedRequest{
+			Invocation: shell.Invocation{Args: []string{r.operand}, Broker: s.access.Broker, Budget: s.access.Budget, OperationID: opID},
+			Stage:      r.stage,
+			Screen:     s.access.Screen,
+			ScreenKey:  s.access.ScreenKey,
+		})
+		if err != nil {
+			return nil, classifyRootFailure(r.name, opID, sum, err), err
+		}
+		if empty {
+			continue
+		}
+		invBases[sum.RootID] = sum.BaseGeneration
+		invDigests[sum.RootID] = sum.Digest
+	}
 	prepared := make([]preparedRootEntry, 0, len(roots))
 	for _, r := range roots {
-		opID := execID
-		if len(roots) > 1 {
-			opID = execID + ":" + r.name
-		}
-		rootName := r.name
-		admitFn := func(ctx context.Context, w shell.Write) error {
-			if s.access.AdmitWrite != nil {
+		opID := rootOperationID(execID, r.name, len(roots))
+		var admitFn func(context.Context, shell.Write) error
+		if s.access.AdmitWrite != nil {
+			rootName := r.name
+			admitFn = func(ctx context.Context, w shell.Write) error {
 				return s.access.AdmitWrite(ctx, rootName, w)
 			}
-			return nil
 		}
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -393,11 +416,19 @@ func (s *workspaceSession) preflightDatabaseRoots(
 				OperationID: opID,
 				AdmitWrite:  admitFn,
 			},
-			Stage:      r.stage,
-			BeforeStep: s.access.StepHook,
+			Stage:                 r.stage,
+			FileEffects:           fileEffects,
+			InvocationBases:       invBases,
+			InvocationRootDigests: invDigests,
+			Screen:                s.access.Screen,
+			ScreenKey:             s.access.ScreenKey,
+			BeforeStep:            s.access.StepHook,
 		}
 		prep, err := shell.PreflightStaged(ctx, req)
 		if err != nil {
+			for _, p := range prepared {
+				p.prepared.Release()
+			}
 			var summary shell.StagedChangeSummary
 			if prep != nil {
 				summary = prep.Summary
@@ -421,6 +452,11 @@ func (s *workspaceSession) commitPreparedRoots(
 	var outcomes []DatabaseRootOutcome
 	var committedSteps []string
 	for _, p := range prepared {
+		if err := s.access.Validate(ctx); err != nil {
+			ro := classifyRootFailure(p.entry.name, p.opID, p.prepared.Summary, err)
+			outcomes = append(outcomes, ro)
+			return outcomes, committedSteps, ro, err
+		}
 		res, summary, err := shell.CommitStaged(ctx, p.req, p.prepared)
 		if err != nil {
 			ro := classifyRootFailure(p.entry.name, p.opID, summary, err)
@@ -443,6 +479,7 @@ func (s *workspaceSession) commitPreparedRoots(
 			Digest:            summary.Digest,
 			RestoreAvailable:  summary.Destructive,
 			RestoreGeneration: gen,
+			Review:            copyReviewRecord(summary.Review),
 		})
 		if err := s.runStepHook(ctx, "after_db_commit:"+p.entry.name); err != nil {
 			// Simulated crash strictly after CommitStaged and before receipts.Save.
@@ -629,6 +666,7 @@ func classifyRootFailure(rootName, opID string, summary shell.StagedChangeSummar
 		Destructive:     summary.Destructive,
 		Digest:          summary.Digest,
 		Reason:          string(shell.Kind(err)),
+		Review:          copyReviewRecord(summary.Review),
 	}
 	var shapeErr *shell.UnsupportedShapeError
 	if errors.As(err, &shapeErr) {

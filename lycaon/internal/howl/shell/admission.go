@@ -76,7 +76,13 @@ func (s *session) approve(ctx context.Context, w Write) error {
 		deps.add(src)
 	}
 	w.Prefix = s.prefix
-	w.Peers = s.store.inputGenerations(deps)
+	peers := s.store.inputGenerations(deps)
+	for id, gen := range w.Peers {
+		if _, exists := peers[id]; !exists {
+			peers[id] = gen
+		}
+	}
+	w.Peers = peers
 	delete(w.Peers, s.store.leases["main"].RootID)
 	for id, generation := range w.Peers {
 		if generation < 0 {

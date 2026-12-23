@@ -8,12 +8,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // metadataQuery accepts a single standalone metadata source. Keep SQLite in
 // charge of expressions, filtering, grouping, ordering, limits and binding.
 func metadataQuery(tokens []string) (string, string, error) {
-	if admit.Fold(tokens[0]) != "select" {
+	if schema.Fold(tokens[0]) != "select" {
 		return "", "", nil
 	}
 	from := -1
@@ -24,7 +25,7 @@ func metadataQuery(tokens []string) (string, string, error) {
 		if admit.Identifier(t) == "howl_metadata" {
 			single = false
 		}
-		switch admit.Fold(t) {
+		switch schema.Fold(t) {
 		case "(":
 			depth++
 		case ")":
@@ -71,7 +72,7 @@ func metadataQuery(tokens []string) (string, string, error) {
 	if len(suffix) == 0 {
 		source += " AS " + quote(name)
 	} else {
-		switch admit.Fold(suffix[0]) {
+		switch schema.Fold(suffix[0]) {
 		case "where", "order", "group", "limit", ";", "having", "window":
 			source += " AS " + quote(name)
 		}
@@ -123,7 +124,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		if err := rows.Scan(&kind, &name, &table, &rootpage, &ddl); err != nil {
 			return err
 		}
-		if strings.HasPrefix(admit.Fold(table), "howl_") || strings.HasPrefix(admit.Fold(table), "sqlite_") {
+		if strings.HasPrefix(schema.Fold(table), "howl_") || strings.HasPrefix(schema.Fold(table), "sqlite_") {
 			continue
 		}
 		visible, err := s.store.objects(ctx, db, table)

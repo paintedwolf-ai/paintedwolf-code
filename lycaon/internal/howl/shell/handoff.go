@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Handoff is a host-reviewed, create-only transfer between actor views.
@@ -115,7 +116,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 			if collision {
 				return fail(Stale, "destination occupied")
 			}
-			operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(target)}: true}}
+			operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: schema.Fold(target)}: true}}
 			if _, e := dest.beginWrite(ctx, operation, projected); e != nil {
 				return e
 			}

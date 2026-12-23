@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Ask SQLite to rewrite a schema-only copy, including quoted self-references,
@@ -49,10 +50,10 @@ func (s *workspaceStore) renamedLayout(ctx context.Context, old, target, stamp s
 			return nil, err
 		}
 		k := 2
-		if len(t) > 1 && admit.Fold(t[1]) == "unique" {
+		if len(t) > 1 && schema.Fold(t[1]) == "unique" {
 			k++
 		}
-		if len(t) <= k+2 || admit.Fold(t[k-1]) != "index" || admit.Fold(t[k+1]) != "on" || admit.Identifier(t[k+2]) != admit.Fold(target) {
+		if len(t) <= k+2 || schema.Fold(t[k-1]) != "index" || schema.Fold(t[k+1]) != "on" || admit.Identifier(t[k+2]) != schema.Fold(target) {
 			return nil, errors.New("invalid transferred index")
 		}
 		t[k] = quote(fmt.Sprintf("adopted_%s_%d", stamp[:16], i))
