@@ -20,7 +20,8 @@ import (
 
 const (
 	runSession = "session"
-	// overrunScript outlives the limit startRun gives it. Programs have no limit.
+	// overrunScript outlives the limit startRun gives it. Programs have no limit,
+	// and both pipeline modes share one, so only background jobs run it.
 	overrunScript = "exec sleep 61"
 )
 
@@ -99,7 +100,7 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 	}
 	var limit time.Duration
 	if script == overrunScript {
-		limit = time.Millisecond
+		limit = 5 * time.Second
 	}
 	return registry.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		Timeout: limit, SessionID: runSession, Mode: bgprocess.JobMode(launch), Runner: hostcmd.NewRunner(),
@@ -146,7 +147,7 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 	}
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		for _, ending := range endings {
-			if launch == "program" && ending.script == overrunScript {
+			if ending.script == overrunScript && launch != string(bgprocess.JobModeBackground) {
 				continue
 			}
 			t.Run(launch+"/"+ending.name, func(t *testing.T) {
@@ -194,6 +195,7 @@ func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
 	}{
 		{"refused by policy", refused, processruns.Reason(refused.Code.String())},
 		{"canceled", context.Canceled, processruns.ReasonStartCanceled},
+		{"out of time", context.DeadlineExceeded, processruns.ReasonTimedOut},
 		{"failed", errors.New("no such program"), processruns.ReasonLaunchFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
