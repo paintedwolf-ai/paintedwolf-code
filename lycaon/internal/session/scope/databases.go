@@ -32,13 +32,9 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 		if sess == nil || sess.ProjectID == "" {
 			return nil
 		}
-		ns, err := workspace.RestoreDirectory(ctx, dir, sess.ProjectID, name)
-		if err != nil {
-			// Isolate damage to this session. Other chats must still open.
-			m.databaseViews.blocked.Store(name, true)
-		} else if ns != "" {
-			r.RestoreDatabaseNamespace(sess.ProjectID, name, ns)
-		}
+		// A failure stays with this chat, and its next request reads again.
+		m.databaseViews.unread.Store(name, struct{}{})
+		_ = m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir)
 		return nil
 	}, func(name string) (func(bool) error, error) {
 		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
@@ -121,8 +117,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if err != nil {
 		return nil, err
 	}
-	// Validate the Git binding before entering the short registry guard.
-	// Never run Git while holding an attachment or publication lock.
+	// Validate the Git binding first: the registry repeats its reading when a
+	// folder changes, and Git must run once.
 	var checkout map[string]string
 	if bound {
 		refs, err := m.Roots(ctx, sess)
@@ -138,8 +134,9 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if assignment.id != "" {
 		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
 	}
-	// Registry callbacks serialize access. A captured frame may lose a
-	// physical checkout but never regain it or follow a different directory.
+	// A captured frame may lose a physical checkout but never regain it or
+	// follow a different directory. No lock is held while a folder is read.
+	var rootsMu sync.Mutex
 	roots := make(map[string]os.FileInfo)
 	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
@@ -182,6 +179,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 					info = found
 				}
 			}
+			rootsMu.Lock()
+			defer rootsMu.Unlock()
 			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
 				info = nil
 			}
@@ -190,6 +189,9 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), visible, !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
 		}, nil
 	})
+	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
+		return nil
+	}
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
 		return nil, errDatabasesClosed
@@ -203,7 +205,25 @@ type databaseViews struct {
 	mu       sync.Mutex
 	views    map[string]databaseView
 	closed   bool
-	blocked  sync.Map
+	blocked  sync.Map // chats whose databases are being cleared
+	unread   sync.Map // chats whose saved database name has not been read since the engine started
+}
+
+// restore reads the database name a chat saved before the engine started, until
+// one reading succeeds.
+func (v *databaseViews) restore(ctx context.Context, r *project.SQLRegistry, projectID, name, dir string) error {
+	if _, unread := v.unread.Load(name); !unread {
+		return nil
+	}
+	saved, err := workspace.RestoreDirectory(ctx, dir, projectID, name)
+	if err != nil {
+		return err
+	}
+	if saved != "" {
+		r.RestoreDatabaseNamespace(projectID, name, saved)
+	}
+	v.unread.Delete(name)
+	return nil
 }
 
 type databaseView struct {

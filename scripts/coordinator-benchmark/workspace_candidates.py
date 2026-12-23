@@ -10,8 +10,11 @@ import json
 from pathlib import Path
 import shutil
 
-MODULE = Path(__file__).resolve().parents[2] / "lycaon"
-BASE = MODULE / "config"
+from capture_storage import config_directory
+
+ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "lycaon"
+BASE = ROOT / "lycaon/config"
 PLATFORM = Path("packs/painted-wolf/platform")
 FIXTURES = MODULE / "internal/testsetup/relationships/testdata"
 TRACE = "trace-a-system-invariant"
@@ -58,7 +61,7 @@ def stage(root, skill, recovery):
     before = inventory(BASE)
     root.mkdir()
     try:
-        destination = root / "config"
+        destination = config_directory(root)
         shutil.copytree(BASE, destination)
         expected = dict(before)
         for name, text in delta.items():

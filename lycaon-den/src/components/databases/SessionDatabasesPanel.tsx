@@ -130,7 +130,6 @@ export function SessionDatabasesPanel(props: Props) {
             <strong>{row.name}</strong> · {row.label}
             <p>Generation {row.generation} · {row.bytes.toLocaleString()} bytes{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
-            <Show when={row.partial}><p>Incomplete coverage</p></Show>
             <Show when={!props.review && !row.read_only}>
               <DatabaseArchiveActions pending={pendingArchives} projectId={props.projectId} client={props.client} sessionId={props.sessionId} row={row} />
               <InvestigationActions pending={pendingInvestigations} projectId={props.projectId} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
@@ -143,7 +142,6 @@ export function SessionDatabasesPanel(props: Props) {
                   <For each={plan.impacts}>{(impact) => (
                     <p><bdi>{impact.table}</bdi> · {impact.effect} · Existing rows {impact.existing_rows}</p>
                   )}</For>
-                  <p>A filter can match every row. Saving requires a recovery checkpoint. A successful change replaces the previous checkpoint.</p>
                   <Show when={plan.state === "approval" && !row.read_only && row.generation === plan.generation && plan.impacts.length > 0}>
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "authorize")}>
                       Authorize one retry
@@ -164,7 +162,6 @@ export function SessionDatabasesPanel(props: Props) {
                       Review source changes
                     </DenButton>
                   }>
-                    <Show when={plan.operation === "retarget"}><p>Changing call targets can change behavior.</p></Show>
                     <ApprovalFileChanges projectId={props.projectId} checkpointId={plan.digest} changes={selection()?.changes} />
                     <DenButton variant="primary" compact disabled={busy()} onClick={() => void decide(row, plan, "apply")}>
                       Apply source changes
