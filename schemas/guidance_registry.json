@@ -1131,7 +1131,7 @@
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
       "emit": "guard:grep",
-      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}"
     },
     "GREP_REGEX_UNSUPPORTED": {
       "branch_instruction": "Branch on Code; rewrite the pattern within the declared grammar",
@@ -2898,12 +2898,6 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
-    },
-    "SOURCE_ANALYSIS_UNAVAILABLE": {
-      "branch_instruction": "Keep completed results and account for the missing analysis explicitly",
-      "category": "informational",
-      "emit": "guard:source_analysis",
-      "summary": "Some source analysis is unavailable ({{ paintedwolf.parse_failure_count }} failure(s)): {{ paintedwolf.parse_paths }}."
     },
     "SOURCE_AREA_CONTEXT": {
       "category": "informational",
