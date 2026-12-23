@@ -17,7 +17,6 @@ import { type QueryLintError } from "../../search/search-query-model.ts";
 import type { SearchNavTarget } from "../../search/search-hit-nav.ts";
 import { listRecentQueries } from "../../search/search-history.ts";
 import { selectionToApplyFiles, type ReplaceSelection } from "../../search/search-replace-selection.ts";
-import { refreshBuffersAfterReplace } from "../../search/search-replace-buffers.ts";
 import { revertReplaceBatch } from "../../search/replace-revert.ts";
 import { BrowseStagePanel } from "../browse/BrowseStagePanel.tsx";
 import { SearchHitDetail } from "./SearchHitDetail.tsx";
@@ -295,11 +294,6 @@ export function GlobalSearchView(props: Props) {
                   client,
                   projectId,
                   summary.batchId,
-                  summary.applied,
-                );
-                await refreshBuffersAfterReplace(
-                  client,
-                  projectId,
                   summary.applied,
                 );
                 void runSearch(query());

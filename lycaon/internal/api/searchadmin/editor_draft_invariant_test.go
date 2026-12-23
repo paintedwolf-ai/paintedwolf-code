@@ -2,7 +2,6 @@ package searchadmin
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,17 +11,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/editordoc"
-	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -51,41 +45,21 @@ func (s *stubSearchSessions) ResolveEffectiveMode(context.Context, string) (stor
 
 type draftSearchFixture struct {
 	*searchFixture
-	editors  *editordoc.Service
 	sessions *stubSearchSessions
 	owner    people.Person
 }
 
 func newDraftSearchFixture(t *testing.T) *draftSearchFixture {
 	t.Helper()
-	database := testdbfixture.Open(t, "store.db")
-	projects := project.NewSQLRegistry(database)
-	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
-	editors := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, projects)
-	t.Cleanup(func() { _ = editors.Close(context.Background()) })
-
+	f := newSearchFixture(t)
 	sessions := &stubSearchSessions{
 		sessions: map[string]*wire.Session{},
 		bindings: map[string]*store.WorktreeBinding{},
 	}
-	responses := &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}
-	f := &searchFixture{database: database, projects: projects}
-	f.handler = New(responses, Dependencies{
-		Database:        database,
-		Projects:        projects,
-		SessionStore:    sessions,
-		EditorDocuments: editors,
-		SourceMutations: projectsource.NewSourceMutationService(database, ledger),
-		ChatAffiliation: func(*http.Request) (string, int) { return "", 0 },
-		WriteSourceError: func(w http.ResponseWriter, _ *http.Request, err error) {
-			f.sourceErrors = append(f.sourceErrors, err)
-			responses.Fail(w, wire.ApiErrorCodeSourceWriteConflict, "source mutation refused")
-		},
-	})
+	f.handler.sessionStore = sessions
 	f.router = f.mount(f.handler)
 	return &draftSearchFixture{
 		searchFixture: f,
-		editors:       editors,
 		sessions:      sessions,
 		owner:         testutil.HostOwner(),
 	}

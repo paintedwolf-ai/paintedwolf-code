@@ -123,21 +123,6 @@ export function finishFilesBufferLoad(projectId: string, key: FileBufferKey): vo
   });
 }
 
-/** A background read cannot replace a newer edit or a reopened buffer. */
-export function applyFilesBufferRefresh(
-  projectId: string, key: FileBufferKey, expectedBuffer: FileBuffer,
-  expectedRevision: number, res: ProjectSourceReadResponse,
-): boolean {
-  flushFilesDraftSyncFor(projectId, key);
-  const current = projectFilesState(projectId).byKey[key];
-  if (
-    current !== expectedBuffer || current.dirty || filesBufferNeedsBody(current) ||
-    current.editRevision !== expectedRevision
-  ) return false;
-  applyFilesBufferLoad(projectId, key, res);
-  return true;
-}
-
 export function applyFilesBufferLoad(
   projectId: string, key: FileBufferKey, res: ProjectSourceReadResponse, document?: LoadedDocumentText,
 ): FileBufferKey {

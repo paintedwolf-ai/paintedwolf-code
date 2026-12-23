@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
@@ -109,6 +110,10 @@ func (r replacementRun) editDocument(ctx context.Context, file search.ReplaceApp
 		outcome.Skipped, outcome.Reason = true, wire.SearchReplaceSkipWriteConflict
 		return outcome, nil
 	}
+	if caller, ok := people.Caller(ctx); !ok || !people.MayInvoke(caller, "openEditorDocument") {
+		outcome.Skipped, outcome.Reason = true, wire.SearchReplaceSkipPathDenied
+		return outcome, nil
+	}
 	documents := r.handler.editorDocuments
 	operationID := uuid.NewSHA1(r.operationID, []byte(document.ID)).String()
 	accepted, err := documents.EditAccepted(ctx, document.ID, operationID)
@@ -162,7 +167,7 @@ func replacementOutcome(file search.ReplaceFileOutcome) wire.SearchReplaceFileOu
 
 func replacementEditReason(err error) wire.SearchReplaceSkipReason {
 	switch {
-	case errors.Is(err, editordoc.ErrRevisionConflict), errors.Is(err, projectsource.ErrSourceWriteConflict), errors.Is(err, projectsource.ErrSourceBusy):
+	case errors.Is(err, editordoc.ErrRevisionConflict), errors.Is(err, projectsource.ErrSourceWriteConflict):
 		return wire.SearchReplaceSkipWriteConflict
 	case errors.Is(err, projectsource.ErrSourceWriteTooLarge), errors.Is(err, textfile.ErrTextTooLarge), errors.Is(err, textfile.ErrRawTooLarge):
 		return wire.SearchReplaceSkipTooLarge

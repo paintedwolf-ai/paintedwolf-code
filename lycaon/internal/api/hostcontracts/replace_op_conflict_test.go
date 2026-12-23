@@ -19,7 +19,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testing.T) {
+func TestReplacementLeavesABusyDocumentAloneAndRecovers(t *testing.T) {
 	initial := []byte("top\nmiddle alpha\nbottom\n")
 	f := contractfixture.NewSourceContentFixture(t, initial)
 	root := f.Project.Roots[0]
@@ -79,15 +79,13 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 		},
 	}
 	busyW := contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, "/v1/search/replace/apply", applyReq)
-	if busyW.Code != http.StatusConflict {
-		t.Fatalf("busy replace/apply status = %d, want %d (409 Conflict); body = %s", busyW.Code, http.StatusConflict, busyW.Body.String())
+	if busyW.Code != http.StatusOK {
+		t.Fatalf("busy replace/apply status = %d body = %s", busyW.Code, busyW.Body.String())
 	}
-	var apiErr struct {
-		Code wire.ApiErrorCode `json:"code"`
-	}
-	testutil.FailErr(t, "decode busy error", json.Unmarshal(busyW.Body.Bytes(), &apiErr))
-	if apiErr.Code != wire.ApiErrorCodeSourcePathBusy {
-		t.Fatalf("busy error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeSourcePathBusy)
+	var busy wire.SearchReplaceApplyResponse
+	testutil.FailErr(t, "decode busy apply", json.Unmarshal(busyW.Body.Bytes(), &busy))
+	if len(busy.Files) != 1 || !busy.Files[0].Skipped || busy.Files[0].Reason != wire.SearchReplaceSkipWriteFailed {
+		t.Fatalf("busy outcome = %+v", busy.Files)
 	}
 
 	// Verify disk bytes, version history, and unsaved draft remained consistent.
@@ -112,7 +110,7 @@ func TestApplySearchReplacementBusyPathReturnsSourcePathBusyAndRecovers(t *testi
 		} `json:"versions"`
 	}
 	testutil.FailErr(t, "decode versions before recovery", json.Unmarshal(versW.Body.Bytes(), &versBefore))
-	wantAfter := []byte("top\nmiddle beta\nbottom\n")
+	wantAfter := []byte("top [unsaved draft]\nmiddle beta\nbottom\n")
 	wantAfterHash := sha256.Sum256(wantAfter)
 	wantAfterHex := hex.EncodeToString(wantAfterHash[:])
 	for _, v := range versBefore.Versions {

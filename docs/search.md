@@ -81,12 +81,14 @@ Results attach to a prompt as references with stable identity and an excerpt; th
 Project-wide replacement is two-phase and revision-guarded:
 
 1. search computes candidate matches;
-2. preview records file revisions and proposed edits;
+2. preview reads the text search read, unsaved editor text included, and records its revision and the proposed edits;
 3. the person reviews files and hunks;
 4. apply rechecks every revision;
 5. any drift fails that file rather than overwriting unseen changes.
 
-The preview is evidence of what was reviewed, never permission to apply against different bytes. A preview is `preparing` while a root is still discovering, `ready` when the selected files were scanned without a known gap, or `limited` when a cap or failure left one: then reviewable files stay individually applicable and apply-all is disabled. Changing the query, replacement, project or flags disables apply until the matching preview arrives, and a late response cannot enable an older request. Replacement is confined to the query's scope within the origin project, and file-only queries are refused. Revert follows the batch's retained history and restores a file only if it still matches the batch's result.
+The preview is evidence of what was reviewed, never permission to apply against different bytes. A preview is `preparing` while a root is still discovering, `ready` when the selected files were scanned without a known gap, or `limited` when a cap or failure left one: then reviewable files stay individually applicable and apply-all is disabled. Changing the query, replacement, project or flags disables apply until the matching preview arrives, and a late response cannot enable an older request. Replacement is confined to the query's scope within the origin project, and file-only queries are refused. A file that has a document changes through [that document](files-live.md#the-open-document-is-the-file), so the other unsaved lines stay. Unsaved text is first saved as the person's own version, which Revert returns to; when the file changed outside too, the replacement stays in the unsaved text. Files without a document change in one batch.
+
+Revert follows the batch's retained history and restores a file only if it still matches the batch's result.
 
 ### Replace and rename doors
 

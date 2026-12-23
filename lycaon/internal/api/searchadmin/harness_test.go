@@ -1,6 +1,7 @@
 package searchadmin
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
@@ -37,6 +40,7 @@ func TestMain(m *testing.M) {
 type searchFixture struct {
 	database     *db.Store
 	projects     *project.SQLRegistry
+	editors      *editordoc.Service
 	handler      Handler
 	router       http.Handler
 	sourceErrors []error
@@ -47,10 +51,13 @@ func newSearchFixture(t *testing.T) *searchFixture {
 	database := testdbfixture.Open(t, "store.db")
 	f := &searchFixture{database: database, projects: project.NewSQLRegistry(database)}
 	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+	f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, f.projects)
+	t.Cleanup(func() { _ = f.editors.Close(context.Background()) })
 	responses := &httpio.Responder{Logger: slog.New(slog.DiscardHandler)}
 	f.handler = New(responses, Dependencies{
 		Database:        database,
 		Projects:        f.projects,
+		EditorDocuments: f.editors,
 		SourceMutations: projectsource.NewSourceMutationService(database, ledger),
 		ChatAffiliation: func(*http.Request) (string, int) { return "", 0 },
 		WriteSourceError: func(w http.ResponseWriter, _ *http.Request, err error) {

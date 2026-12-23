@@ -5,7 +5,7 @@ import { required } from "../../test/at.ts";
 import { filesBufferText, filesBufferBase } from "./files-buffer-state.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemo, createRoot, flush } from "solid-js";
-import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferRefresh, applyFilesBufferSaved, applyFilesBufferUnsupportedEncoding, discardFilesBufferDraft, markFilesBufferLoading, markFilesBufferTyping, setFilesBufferEol, applyFilesBufferLoadError } from "./project-files-buffer-io.ts";
+import { applyFilesBufferDraft, applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferSaved, applyFilesBufferUnsupportedEncoding, discardFilesBufferDraft, markFilesBufferLoading, markFilesBufferTyping, setFilesBufferEol, applyFilesBufferLoadError } from "./project-files-buffer-io.ts";
 import { closeFilesBuffer, closeFilesBuffers, dirtyFilesBuffersUnderPath, dropFilesBuffersForRoot, dropFilesBuffersForProject, filesCloseTargetKeys, openFilesBuffer, resetProjectFilesForTests, retargetFilesBufferStoreUnderPath } from "./project-files-buffer-lifecycle.ts";
 import { moveFilesBuffer, presentFilesBufferVersion, promoteFilesBuffer, setFilesActiveBuffer, setFilesBufferPinned, toggleFilesBufferPinned, focusedFilesBufferKey } from "./project-files-buffers.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
@@ -51,23 +51,6 @@ describe("project-files-buffers", () => {
     expect(projectFilesState(PROJECT).byKey[key]?.language).toEqual({ path: "orchard.ts", name: "typescript" });
     applyFilesBufferLoad(PROJECT, key, { ...loadedResponse("text"), path: "orchard.ts" });
     expect(projectFilesState(PROJECT).byKey[key]?.language).toBeUndefined();
-  });
-
-  it("rejects refreshes from a closed tab when its path reopens", async () => {
-    const key = openFixture("reopened.md");
-    const first = required(projectFilesState(PROJECT).byKey[key]);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("first"));
-    expect(projectFilesState(PROJECT).byKey[key]).toBe(first);
-    const revision = first.editRevision;
-    await closeFilesBuffer(PROJECT, key);
-
-    expect(openFixture("reopened.md")).toBe(key);
-    applyFilesBufferLoad(PROJECT, key, loadedResponse("reopened"));
-    const reopened = required(projectFilesState(PROJECT).byKey[key]);
-    expect(reopened.editRevision).toBe(revision);
-    expect(reopened).not.toBe(first);
-    expect(applyFilesBufferRefresh(PROJECT, key, first, revision, loadedResponse("stale"))).toBe(false);
-    expect(filesBufferText(reopened)).toBe("reopened");
   });
 
   it.each(["utf-8", "utf-8-bom", "utf-16le", "utf-16le-bom", "utf-16be", "utf-16be-bom"] as const)("keeps authoritative encoding %s when document metadata changes", (encoding) => {
