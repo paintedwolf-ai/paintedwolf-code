@@ -49,7 +49,7 @@ type SourceEntryCreateRequest struct {
 
 // resolveFreeSourcePath resolves an unoccupied jailed target.
 func resolveFreeSourcePath(p ProjectSource, rootID, pathQuery string) (abs, rel string, err error) {
-	root, err := selectSingleSourceRoot(p, rootID)
+	root, err := SelectSourceRoot(p, rootID)
 	if err != nil {
 		return "", "", err
 	}
@@ -82,7 +82,7 @@ func ApplySourceWriteCreate(p ProjectSource, req SourceWriteRequest) (*SourceWri
 	if err != nil {
 		return nil, ErrSourceEncodingInvalid
 	}
-	root, err := selectSingleSourceRoot(p, req.RootID)
+	root, err := SelectSourceRoot(p, req.RootID)
 	if err != nil {
 		return nil, err
 	}

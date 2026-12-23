@@ -79,7 +79,7 @@ func locateLifecycleSource(p ProjectSource, rootID, pathQuery string) (projectro
 	}
 	rootID = strings.TrimSpace(rootID)
 	if rootID != "" {
-		root, err := selectSingleSourceRoot(p, rootID)
+		root, err := SelectSourceRoot(p, rootID)
 		if err != nil {
 			return projectroot.RootRef{}, "", "", err
 		}

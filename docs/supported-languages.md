@@ -17,6 +17,7 @@ with vulnerable and safe examples for every rule in the
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
 | Outline, structural search and rewrite, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `code_rewrite`, `write` | Every listed language |
+| Go to definition | Den editor | Every listed language: [what the name refers to](#what-a-name-refers-to), else the declarations with that name |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
 
@@ -117,6 +118,16 @@ that name, except in JavaScript, TypeScript and Vue, where classes and functions
 share their names. Two languages differ on purpose: notes show the calls in HTML
 scripts and the database does not, and the database lists PromQL functions while
 notes do not, since PromQL cannot declare one.
+
+## What a name refers to
+
+Go to definition and the workspace database's `calls` bind names with the same
+rules per language: scopes, imports, packages and the types of the receiver. In
+Terraform, Protocol Buffers and the document languages, go to definition follows
+the references that `refs` lists. A test compares both over every language with
+call relations. `calls` can leave a call open where go to definition answers,
+because a write to a module from another file changes what runs, not what the
+name refers to.
 
 ## Scripts inside HTML and Vue files
 
