@@ -97,7 +97,7 @@ func (b *historyView) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b.forget()
-	h.others = h.others[:1]
+	h.others = nil
 }
 
 func (b *historyView) Identity() graph.Identity { return b.base.IdentityValue }

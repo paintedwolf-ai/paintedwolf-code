@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -34,6 +35,8 @@ type routeFixture struct {
 	unrelatedCaller string
 	duplicate       workspace // second file claiming the same module name (A15 control)
 }
+
+var goManifest = grammar.Manifests["go"].Text
 
 var originRouteFixtures = []routeFixture{
 	{
@@ -192,29 +195,32 @@ var originRouteFixtures = []routeFixture{
 		lang:            "go",
 		scoped:          true,
 		ambiguousReason: "ambiguous_import",
-		expectedSet:     "example.b",
-		declaringFile:   "example/b/lib.go",
+		expectedSet:     "b",
+		declaringFile:   "b/lib.go",
 		callerFile:      "m.go",
 		malformedDecl:   "package b\nfunc F( {\n",
 		files: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":     "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
 		},
 		aliasFiles: workspace{
-			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":     "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
 		},
 		nonExportFiles: workspace{
-			"example/b/lib.go": "package b\nfunc f() int { return 1 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
+			"go.mod":   goManifest,
+			"b/lib.go": "package b\nfunc f() int { return 1 }\n",
+			"m.go":     "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
 		},
 		unrelated: workspace{
-			"example/u/lib.go": "package u\nfunc U() int { return 2 }\n",
-			"v.go":             "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
+			"u/lib.go": "package u\nfunc U() int { return 2 }\n",
+			"v.go":     "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
 		},
 		unrelatedCaller: "v.go",
 		duplicate: workspace{
-			"example/b/extra.go": "package b\nfunc F() int { return 2 }\n",
+			"b/extra.go": "package b\nfunc F() int { return 2 }\n",
 		},
 	},
 	{
@@ -809,7 +815,11 @@ func (b *targetedBudget) Reserve(_ context.Context, _ string, n int64) (func(), 
 	return func() {}, nil
 }
 
-func parseBudgetBytes(size int64) int64 {
+// readBudgetBytes is the reservation that reading one file takes.
+func readBudgetBytes(name string, size int64) int64 {
+	if graph.IsManifest(name) {
+		return 4096 + 48*size
+	}
 	const nodeBatch = 1024
 	const nodeBytes = 160
 	nodes := min(graph.MaxNodes, (int(size)/(2*nodeBatch)+1)*nodeBatch)
@@ -830,7 +840,7 @@ func padUniqueSize(w workspace, target string) (workspace, int64) {
 	if need > 0 {
 		out[target] = out[target] + "\n" + strings.Repeat(" ", need)
 	}
-	return out, parseBudgetBytes(int64(len(out[target])))
+	return out, readBudgetBytes(target, int64(len(out[target])))
 }
 
 type visibilityView struct {

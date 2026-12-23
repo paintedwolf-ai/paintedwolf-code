@@ -237,7 +237,15 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			break
 		}
 	}
+	if d.unit.file.Lang == "go" && qualified && len(d.goImports) > 0 {
+		*deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
+		return nil, relation.ReasonImportBinding
+	}
 	return nil, relation.ReasonUnresolvedTarget
+}
+
+func (d *document) caller() caller {
+	return caller{path: d.unit.file.Path, module: d.module, goImports: d.goImports}
 }
 
 func declsFor(d *document, list []binding) []decl {
@@ -261,6 +269,12 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 	}
 	if d.usesModulePaths() {
 		return d.lookupPath(imp, name, qualified, deferred)
+	}
+	if d.unit.file.Lang == "go" {
+		if qualified {
+			*deferred = deferredRef{kind: deferGoImport, lang: "go", module: imp.module, name: name}
+		}
+		return nil, relation.ReasonImportBinding
 	}
 	*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
@@ -332,7 +346,7 @@ func (d *document) invoke(i int) {
 	site := d.callReference(i)
 	target, candidates, basis := site.target, site.options, site.basis
 	if site.deferred.kind != deferNone {
-		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.caller(), site.deferred)
 	}
 	if len(candidates) != 1 || candidates[0].kind != "function" {
 		d.unresolved(i, target, candidates, basis)
@@ -472,6 +486,9 @@ func (d *document) shadowed(k symbol, site int) bool {
 	masks := d.masks[k]
 	if len(masks) == 0 {
 		return false
+	}
+	if d.unit.file.Lang == "go" {
+		return d.unit.goShadowed(masks, site)
 	}
 	if d.unit.file.Lang != "lua" {
 		return masks[0] <= site || d.unit.file.Lang == "python"

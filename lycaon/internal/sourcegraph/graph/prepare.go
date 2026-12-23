@@ -3,7 +3,6 @@ package graph
 import (
 	"context"
 	"errors"
-	"maps"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -35,11 +34,18 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	a.extIndex = ext
 	a.room = relation.Room(ctx)
 	a.files(s.inventory, s.partial)
-	if ext != nil {
+	switch {
+	case ext != nil:
 		a.layout = ext.layout
-	} else {
-		maps.Copy(a.layout, s.outer)
+	case s.named != nil:
+		a.layout = *s.named
+	default:
+		var err error
+		if a.layout, err = s.layoutFrom(ctx, s.listed, want.layout(), &s.liveReleases); err != nil {
+			return err
+		}
 	}
+	a.unreadManifests()
 	for rel := range request {
 		a.rows[rel] = nil
 	}
@@ -47,7 +53,6 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		return err
 	}
 	if request[packageRelation] {
-		a.requirements = s.requirements
 		if err := a.packageEvidence(ctx); err != nil {
 			return err
 		}

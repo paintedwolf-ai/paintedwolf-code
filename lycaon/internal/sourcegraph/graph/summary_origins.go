@@ -14,6 +14,7 @@ const (
 	deferNone deferredKind = iota
 	deferImport
 	deferGoPackage
+	deferGoImport
 	deferPythonChild
 	deferModulePath
 )
@@ -138,9 +139,15 @@ func narrowCPPLiteral(options []decl, args argShape) []decl {
 	return found
 }
 
+// caller is what the file of a deferred reference says beside the reference.
+type caller struct {
+	path, module string
+	goImports    []string
+}
+
 // bindDeferred resolves a deferred reference against any origins store using
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
-func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule string, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
+func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	switch ref.kind {
 	case deferNone:
 		return nil, relation.ReasonUnresolvedTarget
@@ -161,6 +168,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		}
 		return fns, relation.ReasonLexicalBinding
 
+	case deferGoImport:
+		return bindGoImport(o, noteLeftOut, from, ref)
+
 	case deferPythonChild:
 		var leftOut, outsideScope bool
 		var leftOutSet string
@@ -176,7 +186,7 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 			}
 			return kind
 		}
-		if !childEligible(callerModule, ref.module, ref.relative, find) {
+		if !childEligible(from.module, ref.module, ref.relative, find) {
 			if leftOut {
 				noteLeftOut("python", leftOutSet)
 				return nil, relation.ReasonOriginLeftOut
@@ -321,6 +331,17 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 		out = append(out, v.declFrom(e.file, e.decl))
 	}
 	return out, certain, ""
+}
+
+func (v *summaryView) locateGo(from, importPath string) (string, goPlace) {
+	return v.layout.golang.locate(from, importPath)
+}
+
+func (v *summaryView) goPackage(dir string) ([]goFile, certainty, string) {
+	if set, leftOut := v.leftOut.goDirLeftOut(dir); leftOut {
+		return nil, uncertainLeftOut, set
+	}
+	return v.goFiles[dir], certain, ""
 }
 
 func (v *summaryView) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {

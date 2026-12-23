@@ -100,7 +100,6 @@ func (h *heldText) drop(items map[string]*databaseCapture) {
 func (v *DatabaseView) heldText() *heldText {
 	if v.held == nil {
 		v.held = &heldText{memory: v.Memory}
-		v.held.others = []func() bool{v.module.forget}
 	}
 	return v.held
 }

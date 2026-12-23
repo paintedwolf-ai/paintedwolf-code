@@ -47,12 +47,7 @@ func (d *document) loadImport(i int) {
 			d.webImport(i)
 		}
 	case "import_spec":
-		m := d.unit.name(d.unit.field(i, "path"))
-		alias := d.unit.name(d.unit.field(i, "name"))
-		if alias == "" {
-			alias = path.Base(m)
-		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+		d.goImport(i)
 	case "use_declaration":
 		if !has("rust cairo", d.unit.file.Lang) {
 			return

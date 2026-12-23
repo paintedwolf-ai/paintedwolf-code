@@ -51,11 +51,13 @@ type reexport struct {
 	module, name string
 }
 
-// origins answers the six cross-file lookup questions for both the documents
+// origins answers the cross-file lookup questions for both the documents
 // store and the file summaries store.
 type origins interface {
 	moduleOrigins(lang, module string) ([]decl, certainty, string)
 	packageOrigins(lang, pkg string) ([]decl, certainty, string)
+	locateGo(from, importPath string) (string, goPlace)
+	goPackage(dir string) ([]goFile, certainty, string)
 	goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string)
 	originDecls(origin decl, name string) []decl
 	originReexport(origin decl, name string) (reexport, bool)
@@ -81,10 +83,13 @@ type leftOutIndex struct {
 	byModule  map[namespace][]omission
 	byGoDir   map[string][]omission
 	visible   func(File) bool
-	emitted   map[namespace]bool
+	// unread holds the manifests of the layout that could not be used.
+	unread  map[string]string
+	emitted map[namespace]bool
 }
 
-func (l *leftOutIndex) init(partial bool, visible func(File) bool) {
+func (l *leftOutIndex) init(partial bool, visible func(File) bool, unread map[string]string) {
+	l.unread = unread
 	l.partial = partial
 	l.visible = visible
 	l.byLang = map[string][]omission{}
@@ -179,12 +184,11 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceL
 		k := namespace{f.Lang, pkg}
 		l.byPackage[k] = append(l.byPackage[k], o)
 		undo.packages = append(undo.packages, k)
-	case goDirectory, pathModule:
-		if moduleIdentityOf(f.Lang) == goDirectory {
-			dir := path.Dir(f.Path)
-			l.byGoDir[dir] = append(l.byGoDir[dir], o)
-			undo.goDirs = append(undo.goDirs, dir)
-		}
+	case goDirectory:
+		dir := path.Dir(f.Path)
+		l.byGoDir[dir] = append(l.byGoDir[dir], o)
+		undo.goDirs = append(undo.goDirs, dir)
+	case pathModule:
 		for _, name := range layout.moduleNames(f) {
 			k := moduleKey(f.Lang, name)
 			l.byModule[k] = append(l.byModule[k], o)
@@ -257,6 +261,9 @@ func (l *leftOutIndex) pythonLeftOut() (string, bool) {
 }
 
 func (l *leftOutIndex) omissionsFor(lang, set string) []omission {
+	if reason := l.unread[set]; reason != "" {
+		return []omission{{File{Path: set, Lang: lang}, reason}}
+	}
 	if set == "*" {
 		return l.byLang[lang]
 	}
@@ -364,7 +371,7 @@ func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
 			visible = pv.PathVisible
 		}
 	}
-	a.leftOut.init(a.incomplete, visible)
+	a.leftOut.init(a.incomplete, visible, a.layout.unread)
 	for _, o := range a.omissions {
 		if err := a.leftOut.add(ctx, s, a.layout, o); err != nil {
 			return err
@@ -418,6 +425,17 @@ func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) 
 		return nil, uncertainLeftOut, set
 	}
 	return a.packages[namespace{lang, pkg}], certain, ""
+}
+
+func (a *analysis) locateGo(from, importPath string) (string, goPlace) {
+	return a.layout.golang.locate(from, importPath)
+}
+
+func (a *analysis) goPackage(dir string) ([]goFile, certainty, string) {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir); leftOut {
+		return nil, uncertainLeftOut, set
+	}
+	return a.goFiles[dir], certain, ""
 }
 
 func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {

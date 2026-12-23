@@ -76,7 +76,7 @@ func TestModuleEvidence(t *testing.T) {
 			}
 			_, err := src.Load(t.Context(), []string{"capabilities"})
 			testutil.FailErr(t, "metadata", err)
-			if opened != 0 || view.module.release != nil {
+			if opened != 0 {
 				t.Fatal("metadata read opened a module")
 			}
 			got, err := src.Load(t.Context(), []string{"package_evidence"})
@@ -91,11 +91,11 @@ func TestModuleEvidence(t *testing.T) {
 			if len(rows) != 1 || rows[0][0] != "go" || rows[0][1] != "example.org/lib" || rows[0][2] != test.version || rows[0][3] != "" || rows[0][4] != "require" || rows[0][5] != "app.go" || rows[0][6] != int64(2) || rows[0][10] != "go.mod" || rows[0][11] != int64(3) || rows[0][13] != databaseFile("go.mod", strings.Replace(manifest, "v1.2.3", test.version, 1)).Digest {
 				t.Fatalf("missing direct witness %v diagnostics=%v", rows, got.Tables["diagnostics"])
 			}
-			second, ordered, _ := scopedSource(t, root, tc)
+			_, ordered, _ := scopedSource(t, root, tc)
 			files, err := ordered.Load(t.Context(), []string{"files"})
 			testutil.FailErr(t, "prior inventory", err)
-			if len(files.Tables["files"]) != 1 || second.module.release != nil {
-				t.Fatal("manifest leaked or was parsed eagerly")
+			if len(files.Tables["files"]) != 1 {
+				t.Fatal("manifest listed as a source file")
 			}
 			checkWitness := func(source *graph.Source, revoked bool) {
 				t.Helper()

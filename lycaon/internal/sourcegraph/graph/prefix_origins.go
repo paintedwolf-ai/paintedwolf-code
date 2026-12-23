@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -94,6 +95,29 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 	return out, certain, ""
 }
 
+func (c *combinedOrigins) locateGo(from, importPath string) (string, goPlace) {
+	return c.local.locateGo(from, importPath)
+}
+
+func (c *combinedOrigins) goPackage(dir string) ([]goFile, certainty, string) {
+	if set, leftOut := c.local.leftOut.goDirLeftOut(dir); leftOut {
+		return nil, uncertainLeftOut, set
+	}
+	if c.index == nil {
+		if !goDirConfinedToPrefix(dir, c.prefix) {
+			return nil, uncertainOutsideScope, dir
+		}
+		return c.local.goFiles[dir], certain, ""
+	}
+	files := slices.Clone(c.local.goFiles[dir])
+	for _, f := range c.index.goFiles[dir] {
+		if !relation.MatchesPrefix(f.path, c.prefix) {
+			files = append(files, f)
+		}
+	}
+	return files, certain, ""
+}
+
 func (c *combinedOrigins) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
 	if set, leftOut := c.local.leftOut.goDirLeftOut(dir); leftOut {
 		return nil, uncertainLeftOut, set
@@ -179,16 +203,11 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 // confinement across a '.' boundary. Python is never confined because an unread
 // file outside prefix can mutate any imported module or define a package root.
 func moduleConfinedToPrefix(lang, module, prefix string) bool {
-	identity := moduleIdentityOf(lang)
-	if identity == pythonLayout || module == "" || prefix == "" {
+	if moduleIdentityOf(lang) == pythonLayout || module == "" || prefix == "" {
 		return false
 	}
 	if len(prefix) > len(module) {
-		if identity == goDirectory && len(prefix) == len(module)+1 && prefix[len(module)] == '/' {
-			prefix = prefix[:len(module)]
-		} else {
-			return false
-		}
+		return false
 	}
 	return !strings.Contains(module[:len(prefix)], ".") && relation.MatchesPrefix(module, prefix)
 }

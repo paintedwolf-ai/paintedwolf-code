@@ -2,6 +2,7 @@ package graph
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -15,13 +16,20 @@ var layoutMarkers = map[string][]string{
 
 type layoutRoot struct{ lang, dir string }
 
-// sourceLayout holds the marked directories of an inventory. Module names and
-// crate roots depend on files other than the one being named, so every
-// analysis of an inventory takes them from the same layout.
-type sourceLayout map[layoutRoot]bool
+// sourceLayout holds what an inventory's files say about the names of its
+// modules: the marked directories and the manifests. Names depend on files
+// other than the one being named, so every analysis of an inventory takes
+// them from the same layout.
+type sourceLayout struct {
+	marks  map[layoutRoot]bool
+	golang goModules
+	// unread gives the reason why a manifest could not be used.
+	unread map[string]string
+}
 
 func layoutOf(files []File) sourceLayout {
-	l := sourceLayout{}
+	unread := map[string]string{}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(unread), unread: unread}
 	for _, f := range files {
 		l.mark(f)
 	}
@@ -33,25 +41,29 @@ func (l sourceLayout) mark(f File) {
 	base := path.Base(f.Path)
 	for _, marker := range layoutMarkers[f.Lang] {
 		if base == marker {
-			l[layoutRoot{f.Lang, dir}] = true
+			l.marks[layoutRoot{f.Lang, dir}] = true
 		}
 	}
 	// Every file directly in src/bin is the root of its own binary crate,
 	// whose modules are named from that directory.
 	if f.Lang == "rust" && path.Base(dir) == "bin" && path.Base(path.Dir(dir)) == "src" {
-		l[layoutRoot{f.Lang, dir}] = true
+		l.marks[layoutRoot{f.Lang, dir}] = true
+	}
+	if path.Join(path.Base(dir), base) == goVendored {
+		l.golang.vendors[path.Dir(dir)] = true
 	}
 }
 
-// markersAbove lists the paths outside f that can decide its names. A Python
-// package at the attached root has no name of its own.
-func markersAbove(f File) []string {
+// markersAbove lists the paths outside f that can decide its names and, with
+// bindings, those of its imports. A Python package at the attached root has no
+// name of its own.
+func markersAbove(f File, bindings bool) []string {
 	var out []string
 	for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
 		if dir == "." && f.Lang == "python" {
 			return out
 		}
-		for _, marker := range layoutMarkers[f.Lang] {
+		for _, marker := range slices.Concat(layoutMarkers[f.Lang], manifestsOf(f.Lang, bindings)) {
 			if p := path.Join(dir, marker); p != f.Path {
 				out = append(out, p)
 			}
@@ -70,7 +82,7 @@ func (l sourceLayout) pythonRoot(f File) string {
 	}
 	top := ""
 	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if l[layoutRoot{f.Lang, dir}] {
+		if l.marks[layoutRoot{f.Lang, dir}] {
 			top = dir
 		}
 	}
@@ -98,7 +110,7 @@ func (l sourceLayout) moduleNames(f File) []string {
 func (l sourceLayout) crateRoot(f File) []string {
 	dir := path.Dir(f.Path)
 	for cur := dir; ; cur = path.Dir(cur) {
-		if l[layoutRoot{f.Lang, cur}] {
+		if l.marks[layoutRoot{f.Lang, cur}] {
 			if cur == "." {
 				return nil
 			}

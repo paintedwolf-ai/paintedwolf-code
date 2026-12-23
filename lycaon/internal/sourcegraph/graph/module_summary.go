@@ -69,6 +69,7 @@ type fileExports struct {
 	modified    []string
 	packages    []packageExport
 	goFunctions []goFuncExport
+	goPackage   string
 	decls       []summaryDecl
 	reexports   []reexportEntry
 }
@@ -77,6 +78,7 @@ type fileExports struct {
 type fileSites struct {
 	nodes      int
 	sites      int
+	goImports  []string
 	calls      []invocation
 	unresolved []unresolvedSites
 }
@@ -108,6 +110,10 @@ type fileSummary struct {
 	sites   fileSites
 }
 
+func (m *fileSummary) caller() caller {
+	return caller{path: m.exports.file.Path, module: m.exports.module, goImports: m.sites.goImports}
+}
+
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
 	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24 + cap(m.exports.gaps)*32)
@@ -119,6 +125,10 @@ func (m *fileSummary) bytes() int64 {
 	}
 	for _, p := range m.exports.packages {
 		n += int64(len(p.name))
+	}
+	n += int64(len(m.exports.goPackage) + cap(m.sites.goImports)*16)
+	for _, importPath := range m.sites.goImports {
+		n += int64(len(importPath))
 	}
 	for _, g := range m.exports.goFunctions {
 		n += int64(len(g.dir) + len(g.pkg) + len(g.name))
@@ -165,10 +175,12 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		return nil, err
 	}
 	d := a.docs[0]
-	names := layout.moduleNames(d.unit.file)
-	clonedNames := make([]string, len(names))
-	for i, name := range names {
-		clonedNames[i] = strings.Clone(name)
+	var clonedNames []string
+	if d.provider.module != goDirectory {
+		for _, name := range layout.moduleNames(d.unit.file) {
+			clonedNames = append(clonedNames, strings.Clone(name))
+		}
+		clonedNames = slices.Clip(clonedNames)
 	}
 	var rootNode Node
 	if len(d.unit.nodes) > 0 {
@@ -225,6 +237,10 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	pkg, pkgs, goFns := extractDocNamespaces(d)
 	if d.unit.file.Lang == "go" && pkg != "" {
 		d.packageName = pkg
+		m.exports.goPackage = strings.Clone(pkg)
+	}
+	for _, importPath := range d.goImports {
+		m.sites.goImports = append(m.sites.goImports, strings.Clone(importPath))
 	}
 	for _, p := range pkgs {
 		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})

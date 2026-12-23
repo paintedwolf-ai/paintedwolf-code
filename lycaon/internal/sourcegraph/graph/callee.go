@@ -55,6 +55,7 @@ type summaryView struct {
 	modules    map[namespace][]*exportFile
 	pkgEntries map[namespace][]pkgDeclEntry
 	goFuncs    map[goFunction][]pkgDeclEntry
+	goFiles    map[string][]goFile
 	omissions  []omission
 	visited    int
 	layout     sourceLayout
@@ -115,7 +116,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		modules:     map[namespace][]*exportFile{},
 		pkgEntries:  map[namespace][]pkgDeclEntry{},
 		goFuncs:     map[goFunction][]pkgDeclEntry{},
-		layout:      layoutOf(s.inventory),
+		goFiles:     map[string][]goFile{},
 	}
 	defer func() {
 		if s.compact == nil {
@@ -128,7 +129,12 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	if err := s.chargeTo(ctx, &v.releases, summaryFileChargeBytes*int64(len(s.inventory))); err != nil {
 		return err
 	}
-	v.leftOut.init(s.partial, visible)
+	layout, err := s.layoutFrom(ctx, s.listed, true, &v.releases)
+	if err != nil {
+		return err
+	}
+	v.layout = layout
+	v.leftOut.init(s.partial, visible, layout.unread)
 	pass1 := pass1Stream{s: s, v: v, defs: defs, workers: MaxWorkers}
 	if err := pass1.run(ctx); err != nil {
 		return err
@@ -355,6 +361,8 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 	for _, gap := range v.omissions {
 		a.omit(gap.file, gap.reason)
 	}
+	a.layout = v.layout
+	a.unreadManifests()
 	a.leftOut = v.leftOut
 	a.leftOut.emitted = map[namespace]bool{}
 
@@ -454,7 +462,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			options = []decl{target}
 			resolved = target.kind == "function"
 		} else if site.deferred.kind != deferNone {
-			opts, b := bindDeferred(v, noteLeftOut, m.exports.module, site.deferred)
+			opts, b := bindDeferred(v, noteLeftOut, m.caller(), site.deferred)
 			options, basis = opts, b
 			if len(options) == 1 && options[0].kind == "function" {
 				target = options[0]

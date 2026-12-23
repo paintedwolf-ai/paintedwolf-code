@@ -476,17 +476,6 @@ func TestPrefixDottedPathCollisionPreservesUncertainty(t *testing.T) {
 			wantCallee:      "src.lib.ping",
 		},
 		{
-			lang: "go",
-			base: workspace{
-				"src/app/main.go": "package app\nimport \"src/lib\"\nfunc Run() { lib.Ping() }\n",
-				"src/lib/a.go":    "package lib\nfunc Ping() {}\n",
-			},
-			competingPath:   "src.lib/b.go",
-			competingText:   "package lib\nfunc Ping() {}\n",
-			wantAmbigReason: "ambiguous_import",
-			wantCallee:      "src.lib.Ping",
-		},
-		{
 			lang: "rust",
 			base: workspace{
 				"src/app.rs": "use src::lib::ping;\nfn run() { ping(); }\n",

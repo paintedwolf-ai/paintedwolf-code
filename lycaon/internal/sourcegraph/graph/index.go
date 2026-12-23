@@ -17,17 +17,19 @@ type document struct {
 	py            pythonModule
 	directProof   bool
 	directImports bool
-	reexports     map[symbol]imported
-	packageName   string
-	aliases       map[string]string
-	unit          *unit
-	components    map[symbol][]binding
-	signals       map[symbol][]int
-	analysis      *analysis
-	provider      descriptor
-	module        string
-	ids           []string
-	owner         []int
+	// goImports holds the paths of the imports that are written without a name.
+	goImports   []string
+	reexports   map[symbol]imported
+	packageName string
+	aliases     map[string]string
+	unit        *unit
+	components  map[symbol][]binding
+	signals     map[symbol][]int
+	analysis    *analysis
+	provider    descriptor
+	module      string
+	ids         []string
+	owner       []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -83,9 +85,11 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	a.docByPath[u.file.Path] = d
 	names := a.layout.moduleNames(u.file)
 	d.module = names[0]
-	for _, name := range names {
-		key := moduleKey(u.file.Lang, name)
-		a.modules[key] = append(a.modules[key], d)
+	if d.provider.module != goDirectory {
+		for _, name := range names {
+			key := moduleKey(u.file.Lang, name)
+			a.modules[key] = append(a.modules[key], d)
+		}
 	}
 	for _, rel := range semantic {
 		if !a.request[rel] {

@@ -112,6 +112,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 // The index is scoped to this immutable inventory and cannot outlive a lease.
 func (a *analysis) namespaces() {
 	a.goFunctions = map[goFunction][]decl{}
+	a.goFiles = map[string][]goFile{}
 	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
 		if d.unit.malformed {
@@ -120,8 +121,10 @@ func (a *analysis) namespaces() {
 		pkg, pkgs, goFns := extractDocNamespaces(d)
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
+			dir := path.Dir(d.unit.file.Path)
+			a.goFiles[dir] = append(a.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
 			for _, g := range goFns {
-				key := goFunction{path.Dir(d.unit.file.Path), pkg, g.name}
+				key := goFunction{dir, pkg, g.name}
 				a.goFunctions[key] = append(a.goFunctions[key], d.decls[g.index])
 			}
 		}

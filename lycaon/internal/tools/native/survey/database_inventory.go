@@ -137,8 +137,8 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
 		return graph.ErrRevoked
 	}
-	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	currentDrafts, err := v.drafts(ctx)
+	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
 	return ctx.Err()
@@ -151,8 +151,8 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
 		return graph.ErrRevoked
 	}
-	currentDrafts, currentBlocked, err := v.drafts(ctx)
-	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+	currentDrafts, err := v.drafts(ctx)
+	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
 	}
 	for name, prev := range v.files {

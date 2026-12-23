@@ -71,7 +71,7 @@ func TestImportFormsFollowTheRegistry(t *testing.T) {
 // unresolved; any other outcome fails.
 func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	t.Helper()
-	files := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
+	files := workspace(m.Files())
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
 	// A grammar may record more than one definition row for a name.
@@ -139,7 +139,8 @@ func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
 	if m.BaselineCaller == "" || m.BaselineCaller == m.CallerText {
 		t.Fatalf("%s/%s: missing distinct import-free baseline caller in catalog", m.Lang, m.Form)
 	}
-	baseFiles := workspace{m.Provider: m.ProviderText, m.Caller: m.BaselineCaller}
+	baseFiles := workspace(m.Files())
+	baseFiles[m.Caller] = m.BaselineCaller
 	requireWellFormed(t, baseFiles)
 	base := baseFiles.inspect(t, graph.NewCacheWithBudget(nil), New())
 	count := func(s relation.Snapshot, p, rel string) int {

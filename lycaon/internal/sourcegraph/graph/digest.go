@@ -13,7 +13,7 @@ import (
 // queries never touch inventory, even following a broader query.
 func (s *Source) digest(ctx context.Context) (string, error) {
 	h := sha256.New()
-	for _, f := range s.inventory {
+	for _, f := range s.listed {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
@@ -32,7 +32,7 @@ func (s *Source) digest(ctx context.Context) (string, error) {
 // even when the syntax and projected row values happen to be unchanged.
 // This version does not partition immutable syntax or change node IDs.
 func (s *Source) bindingVersion() string {
-	return fingerprint(s.version, "bindings/v2")
+	return fingerprint(s.version, "bindings/v3")
 }
 
 func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot {
@@ -43,9 +43,6 @@ func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot 
 	}
 	if inventory {
 		live = s.inventoryDigest
-	}
-	if _, ok := data[packageRelation]; ok {
-		live = fingerprint(live, "go.mod", s.requirements.Digest)
 	}
 	if history {
 		base = "history:" + s.baseDigest

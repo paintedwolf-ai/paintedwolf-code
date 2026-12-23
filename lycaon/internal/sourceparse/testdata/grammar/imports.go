@@ -14,6 +14,21 @@ type ImportForm struct {
 // Forms lists the import forms.
 var Forms = []string{"module", "named", "wildcard"}
 
+// Manifests holds the file that names the modules of a language's fixtures,
+// where its ecosystem needs one.
+var Manifests = map[string]struct{ Path, Text string }{
+	"go": {"go.mod", "module example\n\ngo 1.27\n"},
+}
+
+// Files is the fixture as a project, by path.
+func (f ImportForm) Files() map[string]string {
+	files := map[string]string{f.Provider: f.ProviderText, f.Caller: f.CallerText}
+	if m, ok := Manifests[f.Lang]; ok {
+		files[m.Path] = m.Text
+	}
+	return files
+}
+
 var ImportForms = []ImportForm{
 	{"javascript", "module", "lib/b.js", "export function f() { return 1 }\n",
 		"lib/m.js", "import * as b from './b.js';\nexport function g() { return b.f() }\nexport function h() { return b.missing() }\n",
@@ -69,10 +84,10 @@ var ImportForms = []ImportForm{
 	{"elixir", "wildcard", "b.ex", "defmodule B do\n  def f, do: 1\nend\n",
 		"m.ex", "defmodule M do\n  import B\n  def g, do: f()\n  def h, do: missing()\nend\n",
 		"defmodule M do\n  def g, do: f()\n  def h, do: missing()\nend\n", "f"},
-	{"go", "module", "example/b/lib.go", "package b\nfunc F() int { return 1 }\n",
+	{"go", "module", "b/lib.go", "package b\nfunc F() int { return 1 }\n",
 		"m.go", "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\nfunc h() int { return b.Missing() }\n",
 		"package m\nfunc g() int { return b.F() }\nfunc h() int { return b.Missing() }\n", "F"},
-	{"go", "wildcard", "example/b/lib.go", "package b\nfunc F() int { return 1 }\n",
+	{"go", "wildcard", "b/lib.go", "package b\nfunc F() int { return 1 }\n",
 		"m.go", "package m\nimport . \"example/b\"\nfunc g() int { return F() }\nfunc h() int { return Missing() }\n",
 		"package m\nfunc g() int { return F() }\nfunc h() int { return Missing() }\n", "F"},
 	{"rust", "module", "b.rs", "pub fn f() -> i32 { 1 }\n",

@@ -74,7 +74,7 @@ func identityFixtures() map[string]identityFixture {
 	out["vue script imports"] = identityFixture{workspace{"b.js": "export function f(){ return 1 }\n",
 		"m.vue": "<script>import { f } from './b.js'\nfunction g(){ return f() }</script><script setup>function (</script>"}, "m.vue", nil}
 	for _, form := range grammar.ImportForms {
-		out[form.Lang+" "+form.Form+" import"] = identityFixture{workspace{form.Provider: form.ProviderText, form.Caller: form.CallerText}, form.Caller, nil}
+		out[form.Lang+" "+form.Form+" import"] = identityFixture{form.Files(), form.Caller, nil}
 	}
 	routes := map[string]identityFixture{}
 	for _, fx := range originRouteFixtures {
@@ -85,6 +85,7 @@ func identityFixtures() map[string]identityFixture {
 		}
 	}
 	maps.Copy(out, routes)
+	maps.Copy(out, goLayouts())
 	// Module names turn separators into dots, so src/lib.x and src.lib.x can
 	// share one. The second copy lies outside the caller's prefix.
 	for name, fx := range routes {

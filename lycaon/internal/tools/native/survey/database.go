@@ -25,7 +25,6 @@ import (
 // DatabaseView reuses the same project inventory, access filters and revision
 // owners as source queries. It pins only admitted editor and disk revisions.
 type DatabaseView struct {
-	module        moduleRequest
 	IdentityValue graph.Identity
 	Root          projectroot.RootRef
 	Tools         tools.ToolContext
@@ -42,7 +41,6 @@ type DatabaseView struct {
 	narrow             map[string]error
 	prefixes           map[string]prefixListing
 	draftsAtPin        map[string]tools.EditorDocumentState
-	blockedAtPin       bool
 	epoch              repochange.Epoch
 	catalogProven      bool
 	settled            bool
@@ -172,8 +170,8 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	// Revalidate at the graph's delivery barriers, never once per file.
 	// A new draft must invalidate a previously disk-only pin as well.
 	if v.draftsAtPin != nil {
-		current, blocked, err := v.drafts(ctx)
-		if err != nil || blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
+		current, err := v.drafts(ctx)
+		if err != nil || !maps.Equal(current, v.draftsAtPin) {
 			return graph.ErrRevoked
 		}
 	}
@@ -271,7 +269,6 @@ func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.Fil
 func (v *DatabaseView) resetScan() {
 	h := v.heldText()
 	h.drop(v.files)
-	v.module.close(h)
 	v.files = nil
 	v.loaded = false
 	v.catalogProven = false
@@ -306,7 +303,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 			return nil, false, err
 		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
-		drafts, blocked, err := v.drafts(ctx)
+		drafts, err := v.drafts(ctx)
 		if err != nil {
 			return nil, false, graph.ErrRevoked
 		}
@@ -314,15 +311,11 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 		v.narrow = map[string]error{}
 		v.prefixes = map[string]prefixListing{}
 		v.draftsAtPin = drafts
-		v.blockedAtPin = blocked
-		v.module.blocked = blocked
 	} else if err := v.prepareContinuation(ctx); err != nil {
 		return nil, false, err
 	}
 	drafts := sel.drafts(v.draftsAtPin)
-	moduleDraft := drafts["go.mod"]
-	delete(drafts, "go.mod")
-	res := v.collectScan(ctx, sel, drafts, moduleDraft)
+	res := v.collectScan(ctx, sel, drafts)
 	if res.revoked {
 		res.closeAdded(v.heldText())
 		return nil, false, graph.ErrRevoked
@@ -345,15 +338,6 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 		}
 	}
 	maps.Copy(v.files, res.added)
-	v.module.blocked = res.moduleBlocked
-	if sel.full() && res.pinModule && !res.partial && res.walkErr == nil {
-		for _, file := range res.files {
-			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
-				v.module.capture(ctx, v, moduleDraft)
-				break
-			}
-		}
-	}
 	out, outErr := v.finishScan(ctx, sel, res.files, res.walkErr != nil || res.partial)
 	return out, false, outErr
 }
@@ -379,18 +363,16 @@ func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files 
 }
 
 type scanCollection struct {
-	files         []graph.File
-	added         map[string]*databaseCapture
-	pinModule     bool
-	moduleBlocked bool
-	partial       bool
-	revoked       bool
-	walkErr       error
+	files   []graph.File
+	added   map[string]*databaseCapture
+	partial bool
+	revoked bool
+	walkErr error
 }
 
 func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
 
-// admitEntry decides whether a walked entry is a source file this view can
+// admitEntry decides whether a walked entry is a file this view can
 // list, and otherwise how the walk continues. The walk visits parents before
 // children and prunes the whole subtree on WalkSkip, so each component is
 // checked once. Drafts bypass the walk and check their full chain.
@@ -407,31 +389,17 @@ func (v *DatabaseView) admitEntry(e sourcecatalog.Entry) (bool, sourcecatalog.Wa
 	if !v.ignored.AdmitFile(e.Path, "") || !fs.FileMode(e.Mode).IsRegular() {
 		return false, sourcecatalog.WalkSkip
 	}
-	return databaseLanguage(e.Path), sourcecatalog.WalkContinue
+	return databaseFileName(e.Path), sourcecatalog.WalkContinue
 }
 
-func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
-	res := scanCollection{
-		added:         map[string]*databaseCapture{},
-		pinModule:     moduleDraft.Absent,
-		moduleBlocked: v.module.blocked,
-	}
+func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {
+	res := scanCollection{added: map[string]*databaseCapture{}}
 	capFiles := v.fileCap()
 	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if !sel.acceptsEntry(e) {
 			return sourcecatalog.WalkSkip
 		}
-		if sel.full() && (e.Path == "go.work" || e.Path == "vendor") {
-			res.moduleBlocked = true
-		}
-		if e.Path == "go.mod" && moduleDraft.Absent {
-			res.moduleBlocked = true
-		}
 		source, step := v.admitEntry(e)
-		if step == sourcecatalog.WalkContinue && !e.IsDir && sel.full() && e.Path == "go.mod" {
-			res.pinModule = e.Size <= moduleLimit
-			return step
-		}
 		if !source {
 			return step
 		}

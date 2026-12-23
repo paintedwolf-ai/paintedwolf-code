@@ -17,25 +17,21 @@ import (
 // Route every draft through the same attached-root and branch checks as an
 // explicit read. Capture metadata before opening text so enumeration never
 // holds an editor lock across a second document operation.
-func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, bool, error) {
-	blocked := false
+func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, error) {
 	drafts := map[string]tools.EditorDocumentState{}
 	docs, ok := tools.ProjectDocuments(v.Tools)
 	if !ok {
-		return drafts, false, nil
+		return drafts, nil
 	}
 	branch, err := v.Tools.SourceBranch(v.Root.ID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	err = docs.VisitUnsavedDocuments(ctx, v.Tools.Identity.ProjectID, branch, v.Root.ID, "", true, func(state tools.EditorDocumentState) error {
 		if state.RootID != v.Root.ID || state.ID == "" || !fs.ValidPath(state.Path) || strings.Contains(state.Path, "\\") {
 			return graph.ErrRevoked
 		}
-		if state.Path == "go.work" || strings.HasPrefix(state.Path, "vendor/") {
-			blocked = true
-		}
-		if !v.acceptsSource(state.Path) && !(state.Path == "go.mod" && v.admitsPath(state.Path)) {
+		if !v.acceptsSource(state.Path) {
 			return nil
 		}
 		if _, seen := drafts[state.Path]; seen {
@@ -47,7 +43,7 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 		drafts[state.Path] = state
 		return ctx.Err()
 	})
-	return drafts, blocked, err
+	return drafts, err
 }
 
 func (v *DatabaseView) admitsPath(name string) bool {
@@ -65,11 +61,13 @@ func (v *DatabaseView) admitsPath(name string) bool {
 	return true
 }
 func (v *DatabaseView) acceptsSource(name string) bool {
-	return v.admitsPath(name) && databaseLanguage(name)
+	return v.admitsPath(name) && databaseFileName(name)
 }
 
-func databaseLanguage(name string) bool {
-	return filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
+// databaseFileName reports a source file with a grammar, or a manifest that
+// decides how such files name each other.
+func databaseFileName(name string) bool {
+	return graph.IsManifest(name) || filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {

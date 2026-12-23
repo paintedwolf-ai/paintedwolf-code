@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"path"
 	"strings"
 )
 
@@ -126,6 +127,7 @@ type exportCopyTx struct {
 	addedModules []namespace
 	addedPkgs    []namespace
 	addedGoFuncs []goFunction
+	addedGoFile  bool
 	addedWrites  []string
 	leftOutUndo  leftOutUndo
 	defMark      int
@@ -169,6 +171,14 @@ func (tx *exportCopyTx) rollback() {
 			delete(tx.v.goFuncs, k)
 		} else {
 			tx.v.goFuncs[k] = sl
+		}
+	}
+	if tx.addedGoFile {
+		dir := path.Dir(tx.file.Path)
+		if sl := tx.v.goFiles[dir]; len(sl) == 1 {
+			delete(tx.v.goFiles, dir)
+		} else {
+			tx.v.goFiles[dir] = sl[:len(sl)-1]
 		}
 	}
 	for _, mod := range tx.addedWrites {
@@ -219,6 +229,14 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 			tx.v.pkgEntries[k] = append(tx.v.pkgEntries[k], pkgDeclEntry{file: f, decl: copied})
 			tx.addedPkgs = append(tx.addedPkgs, k)
 		}
+	}
+	if pkg := m.exports.goPackage; pkg != "" {
+		if err := tx.v.charge(ctx, tx.chargeDst, exportAliasBaseBytes+int64(len(pkg))); err != nil {
+			return err
+		}
+		dir := path.Dir(f.Path)
+		tx.v.goFiles[dir] = append(tx.v.goFiles[dir], goFile{f.Path, strings.Clone(pkg), tx.v.declFrom(f, m.exports.decls[0]).id})
+		tx.addedGoFile = true
 	}
 	for _, g := range m.exports.goFunctions {
 		if g.slot < 0 || g.slot >= len(m.exports.decls) {

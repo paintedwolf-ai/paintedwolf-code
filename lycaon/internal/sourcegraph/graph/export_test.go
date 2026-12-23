@@ -121,11 +121,15 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 	}
 	sorted := slices.Clone(files)
 	slices.SortFunc(sorted, func(a, b File) int { return strings.Compare(a.Path, b.Path) })
-	layout := layoutOf(sorted)
 	id := view.Identity()
 	s := NewSourceWithBudget(cache, view, p, nil)
 	defer func() { _ = s.Close() }()
 	root := fingerprint(id.RootID, id.Visibility, id.SnapshotID, p.Version())
+	layout, err := s.layoutFrom(ctx, sorted, true, &s.releases)
+	if err != nil {
+		return SummaryBindOut{}, err
+	}
+	sorted = slices.DeleteFunc(sorted, func(f File) bool { return f.Lang == "" && IsManifest(f.Path) })
 	v := &summaryView{
 		root:       root,
 		charge:     s.chargeTo,
@@ -133,9 +137,10 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 		modules:    map[namespace][]*exportFile{},
 		pkgEntries: map[namespace][]pkgDeclEntry{},
 		goFuncs:    map[goFunction][]pkgDeclEntry{},
+		goFiles:    map[string][]goFile{},
 		layout:     layout,
 	}
-	v.leftOut.init(false, nil)
+	v.leftOut.init(false, nil, layout.unread)
 	var releases []func()
 	defer rollbackSlice(&releases, 0)
 	for _, f := range sorted {
@@ -188,7 +193,7 @@ func SummarizeAndBindForTest(ctx context.Context, cache *Cache, view View, p Par
 				resolved = target.kind == "function"
 			} else if site.deferred.kind != deferNone {
 				out.DeferredCount++
-				opts, _ := bindDeferred(v, note, m.exports.module, site.deferred)
+				opts, _ := bindDeferred(v, note, m.caller(), site.deferred)
 				if len(opts) == 1 && opts[0].kind == "function" {
 					target = opts[0]
 					resolved = true

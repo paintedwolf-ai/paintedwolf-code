@@ -20,23 +20,23 @@ type analysis struct {
 	prefix   string
 	extIndex *summaryView
 	// room is what its statement had to leave free.
-	room         int64
-	navigation   *callIndex
-	writes       pythonMutations
-	requirements GoRequirements
-	origins      origins
-	leftOut      leftOutIndex
-	goFunctions  map[goFunction][]decl
-	incomplete   bool
-	packages     map[namespace][]decl
-	omissions    []omission
-	request      demand
-	rows         rows
-	counts       map[scope]tally
-	docs         []*document
-	docByPath    map[string]*document
-	modules      map[namespace][]*document
-	layout       sourceLayout
+	room        int64
+	navigation  *callIndex
+	writes      pythonMutations
+	origins     origins
+	leftOut     leftOutIndex
+	goFunctions map[goFunction][]decl
+	goFiles     map[string][]goFile
+	incomplete  bool
+	packages    map[namespace][]decl
+	omissions   []omission
+	request     demand
+	rows        rows
+	counts      map[scope]tally
+	docs        []*document
+	docByPath   map[string]*document
+	modules     map[namespace][]*document
+	layout      sourceLayout
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -52,7 +52,6 @@ func (a *analysis) files(files []File, partial bool) {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.layout = layoutOf(files)
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)

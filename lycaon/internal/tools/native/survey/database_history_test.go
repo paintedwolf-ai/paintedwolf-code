@@ -67,9 +67,6 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		if _, ok := base.(graph.History); ok {
 			t.Fatal("historical view acquired nested history authority")
 		}
-		if _, ok := base.(graph.GoModuleView); ok {
-			t.Fatal("historical view exposed the live module manifest")
-		}
 		files, err := base.Files(t.Context())
 		testutil.FailErr(t, "history inventory", err)
 		if len(files) != 1 || files[0] != databaseFile("tracked.py", "def base(): return 1\n") {

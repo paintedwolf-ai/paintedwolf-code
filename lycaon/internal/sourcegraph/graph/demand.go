@@ -34,6 +34,9 @@ func (d demand) calls() bool {
 }
 func (d demand) bindings() bool { return d.calls() || d["parameters"] || d["returns"] || d["imports"] }
 
+// layout reports whether the relations need to know what imports name.
+func (d demand) layout() bool { return d.bindings() || d[packageRelation] }
+
 func (a *analysis) emit(name string, row ...any) {
 	if !a.request[name] {
 		return
