@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,6 +31,7 @@ func staticCompactionConfig(context.Context, *api.Session) compaction.Compaction
 }
 
 type recordingToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	listCalls []string
 }
 
@@ -42,7 +44,7 @@ func (p *recordingToolPolicy) EvaluateInvoke(ctx context.Context, sess *api.Sess
 	return nil
 }
 
-type denyToolPolicy struct{}
+type denyToolPolicy struct{ toolpolicytest.NoProjectRules }
 
 func (denyToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return []tools.ToolMeta{{Name: "read"}}
@@ -62,6 +64,7 @@ func (denyToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[
 }
 
 type fixedToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 
@@ -187,10 +190,12 @@ func (s *toolStreamingLLM) Stream(_ context.Context, _ modelcall.CompletionReque
 }
 
 type richDenyRules struct {
+	toolpolicytest.NoProjectOverlay
 	out *rules.RuleOutcome
 }
 
 type listedEvaluatingPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas     []tools.ToolMeta
 	evaluator toolpolicy.Engine
 }

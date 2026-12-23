@@ -249,6 +249,14 @@ func ParentOperationID(ctx context.Context) string {
 }
 
 func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, args map[string]any) (string, experimentalsys.Errno) {
+	return w.admitReached(ReachedOperation{Family: family, Operation: operation, Target: w.target(relPath), Args: args})
+}
+
+func (w *WorkspaceSysFS) target(relPath string) CanonicalTarget {
+	return CanonicalTarget{Namespace: w.namespace, RootID: w.rootID, Branch: w.branch, RelPath: relPath}
+}
+
+func (w *WorkspaceSysFS) admitReached(op ReachedOperation) (string, experimentalsys.Errno) {
 	if w.latch != nil && w.latch.Stopped() {
 		return "", experimentalsys.EACCES
 	}
@@ -262,20 +270,7 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 		return opID, 0
 	}
 
-	op := ReachedOperation{
-		OperationID: opID,
-		ExecutionID: w.executionID,
-		Family:      family,
-		Operation:   operation,
-		Target: CanonicalTarget{
-			Namespace: w.namespace,
-			RootID:    w.rootID,
-			Branch:    w.branch,
-			RelPath:   relPath,
-		},
-		Args:         args,
-		HostWorkCost: 1,
-	}
+	op.OperationID, op.ExecutionID, op.HostWorkCost = opID, w.executionID, 1
 	dec, err := w.observer.Admit(w.ctx, op)
 	if err != nil {
 		if w.ctx.Err() != nil && w.latch != nil {
@@ -498,7 +493,8 @@ func (w *WorkspaceSysFS) RenameErrno(from, to string) Errno {
 	}
 	relFrom := cleanGuestRelPath(from)
 	relTo := cleanGuestRelPath(to)
-	opID, sysErr := w.admit(EffectFilesystemWrite, "rename", relFrom, map[string]any{"to": relTo})
+	destination := w.target(relTo)
+	opID, sysErr := w.admitReached(ReachedOperation{Family: EffectFilesystemWrite, Operation: "rename", Target: w.target(relFrom), Destination: &destination})
 	if sysErr != 0 {
 		return SysToErrno(sysErr)
 	}

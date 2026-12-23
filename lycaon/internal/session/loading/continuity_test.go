@@ -12,11 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type staticPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 

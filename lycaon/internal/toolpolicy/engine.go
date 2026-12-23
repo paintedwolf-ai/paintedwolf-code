@@ -25,6 +25,13 @@ import (
 type Engine interface {
 	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
+	// EvaluateNativeOperation evaluates project rules for a reached native
+	// effect operation.
+	EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error
+	// EvaluateReachedEffect evaluates project rules for a reached host effect,
+	// such as a workspace write from Python, by its initiating tool, target path
+	// and declared effect classes.
+	EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error
 }
 
 // OperationVisibility reports whether a tool passes host visibility checks
@@ -63,25 +70,11 @@ func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, p
 	return auth.IsScratchWriteAllowed(ctx, sess, profileID, destination)
 }
 
-// NativeOperationRuleEvaluator evaluates project rules for a reached native effect operation.
-type NativeOperationRuleEvaluator interface {
-	EvaluateNativeOperation(ctx context.Context, sess *api.Session, bound toolcontract.BoundOperation, args map[string]any) error
-}
-
-// ReachedEffectRuleEvaluator evaluates project rules for a reached host effect
-// (such as a direct or embedded Portable Python workspace write) using its
-// initiating tool, target path, and declared effect classes.
-type ReachedEffectRuleEvaluator interface {
-	EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error
-}
-
-type projectRuleEvaluator interface {
-	EvaluateProjectOverlay(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
-}
-
-// RuleEvaluator evaluates scaffold rules before tool execution.
+// RuleEvaluator evaluates scaffold rules before tool execution, and the
+// project's own rules again for each effect the tool reaches.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
+	EvaluateProjectOverlay(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
 }
 
 // PreInvokeGuard runs coordinator/profile guards before posture rules (optional).
@@ -183,16 +176,12 @@ func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session,
 	if e == nil || sess == nil || e.deps.Rules == nil {
 		return nil
 	}
-	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
-	if !ok {
-		return nil
-	}
 	facts, err := capturePolicyFacts(ctx, e.deps, sess)
 	if err != nil {
 		return err
 	}
 	evalCtx := facts.forNativeOperation(sess, bound, args)
-	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	outcome, err := e.deps.Rules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
 		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, args) {
 			return nil
@@ -209,16 +198,12 @@ func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, e
 	if e == nil || sess == nil || e.deps.Rules == nil {
 		return nil
 	}
-	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
-	if !ok {
-		return nil
-	}
 	facts, err := capturePolicyFacts(ctx, e.deps, sess)
 	if err != nil {
 		return err
 	}
 	evalCtx := facts.forReachedEffect(sess, effect)
-	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	outcome, err := e.deps.Rules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
 		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, evalCtx.ToolArgs) {
 			return nil

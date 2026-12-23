@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // TestPythonSessionPolicyEnforcesProjectWriteRules verifies for both direct
@@ -51,7 +52,7 @@ func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 			}
 
 			capture := &pythonRuleRejection{}
-			policy := buildPythonSessionPolicy(tc, initiatingTool, false, false, capture)
+			policy := buildPythonSessionPolicy(tc, native.NewPythonMutationDoor(tc, nil).WithOperation(initiatingTool), false, false, capture)
 			ctx := context.Background()
 
 			// 1. Workspace read is allowed under when: tool_is_write.
@@ -98,5 +99,38 @@ func TestPythonSessionPolicyEnforcesProjectWriteRules(t *testing.T) {
 				t.Fatalf("merged terminal reject = %+v", merged)
 			}
 		})
+	}
+}
+
+// A rename changes two paths, and a rule on either one stops it before the
+// program goes on.
+func TestPythonRenameAsksRulesAboutBothPaths(t *testing.T) {
+	protected := policycodetest.Declare(t, "PROJECT_PROTECTED_PATH")
+	var tc tools.ToolContext
+	tc.Effects.EvaluateEffectRules = func(_ context.Context, effect toolcontract.ReachedEffect) error {
+		if effect.TargetPath == "protected.txt" {
+			return &toolrejection.ToolReject{Code: protected}
+		}
+		return nil
+	}
+	target := func(rel string) pythonruntime.CanonicalTarget {
+		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "workspace", RelPath: rel}
+	}
+	policy := buildPythonSessionPolicy(tc, native.NewPythonMutationDoor(tc, nil), false, false, nil)
+	for _, move := range []struct {
+		from, to string
+		want     pythonruntime.DecisionKind
+	}{
+		{"free.txt", "other.txt", pythonruntime.DecisionAllow},
+		{"free.txt", "protected.txt", pythonruntime.DecisionStop},
+		{"protected.txt", "free.txt", pythonruntime.DecisionStop},
+	} {
+		destination := target(move.to)
+		decision := policy(t.Context(), pythonruntime.ReachedOperation{
+			Family: pythonruntime.EffectFilesystemWrite, Operation: "rename", Target: target(move.from), Destination: &destination,
+		})
+		if decision.Kind != move.want {
+			t.Errorf("%s to %s: %+v, want %s", move.from, move.to, decision, move.want)
+		}
 	}
 }

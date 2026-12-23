@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -705,6 +706,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 }
 
 type stubWorkerPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas        []tools.ToolMeta
 	writeVisible bool
 }
@@ -1114,6 +1116,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 }
 
 type stubUnsupportedWorkerPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 

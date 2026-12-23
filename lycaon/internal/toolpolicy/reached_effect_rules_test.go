@@ -46,10 +46,6 @@ rules:
 			return []string{projectDir}
 		},
 	})
-	effectEval, ok := eng.(ReachedEffectRuleEvaluator)
-	if !ok {
-		t.Fatal("engine does not implement ReachedEffectRuleEvaluator")
-	}
 
 	sess := &api.Session{
 		ID:            "sess-1",
@@ -66,7 +62,7 @@ rules:
 	ctx := context.Background()
 	for _, initiatingTool := range []string{"python", "command"} {
 		// Mutation effect is denied with PROJECT_DENY_WRITE.
-		err := effectEval.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
+		err := eng.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
 			InitiatingTool: initiatingTool,
 			TargetPath:     "src/out.txt",
 			Effects:        mutation,
@@ -77,7 +73,7 @@ rules:
 		}
 
 		// Read-only effect under the same rule is allowed.
-		if err := effectEval.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
+		if err := eng.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
 			InitiatingTool: initiatingTool,
 			TargetPath:     "src/in.txt",
 			Effects:        readOnly,
@@ -96,14 +92,14 @@ rules:
 	overlay = rules.NewProjectRulesOverlay(reg, declaringCatalog("sess-1", "PROJECT_DENY_CMD"))
 	ruleEngine.Overlay = overlay
 
-	if err := effectEval.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
+	if err := eng.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
 		InitiatingTool: "python",
 		TargetPath:     "src/out.txt",
 		Effects:        mutation,
 	}); err != nil {
 		t.Fatalf("direct python must not match tool_is_command: %v", err)
 	}
-	cmdErr := effectEval.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
+	cmdErr := eng.EvaluateReachedEffect(ctx, sess, toolcontract.ReachedEffect{
 		InitiatingTool: "command",
 		TargetPath:     "src/out.txt",
 		Effects:        mutation,

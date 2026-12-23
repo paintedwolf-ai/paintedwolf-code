@@ -433,3 +433,7 @@ func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing
 		t.Fatalf("population lacks a multi-version declared workflow (%v) or an undeclared one (%d)", versions, undeclared)
 	}
 }
+
+func (*missingBlueprintRules) EvaluateProjectOverlay(context.Context, rules.EvalContext) (*rules.RuleOutcome, error) {
+	return nil, nil
+}

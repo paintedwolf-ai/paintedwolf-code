@@ -103,19 +103,34 @@ func (d *PythonMutationDoor) mutationTargetFor(root pythondocuments.HostRootConf
 	}
 }
 
-func (d *PythonMutationDoor) checkNativeRules(ctx context.Context, target pythonruntime.CanonicalTarget, resolved mutationTarget, displayPath string) error {
-	if d == nil || d.tctx.Effects.EvaluateEffectRules == nil || d.isScratchTarget(target, resolved) {
+// CheckWriteRules asks the project's rules about every path one operation
+// changes. Admission asks before the program goes on, and publication asks again.
+func (d *PythonMutationDoor) CheckWriteRules(ctx context.Context, targets ...pythonruntime.CanonicalTarget) error {
+	if d.tctx.Effects.EvaluateEffectRules == nil {
 		return nil
 	}
 	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	if err != nil {
 		return err
 	}
-	return d.tctx.Effects.EvaluateEffectRules(ctx, toolcontract.ReachedEffect{
-		InitiatingTool: d.operationName(),
-		TargetPath:     displayPath,
-		Effects:        mutation,
-	})
+	for _, target := range targets {
+		path := target.RelPath
+		if root, ok := d.roots[pythonRootKey{id: target.RootID, branch: target.Branch}]; ok {
+			resolved := d.mutationTargetFor(root, target.RelPath)
+			if d.isScratchTarget(target, resolved) {
+				continue
+			}
+			_, path = d.editLocation(target, resolved)
+		}
+		if err := d.tctx.Effects.EvaluateEffectRules(ctx, toolcontract.ReachedEffect{
+			InitiatingTool: d.operationName(),
+			TargetPath:     path,
+			Effects:        mutation,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ApplyFile publishes a create or write through stageAgentStream/Commit with
@@ -129,7 +144,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	isScratch := d.isScratchTarget(req.Target, target)
 	_, displayPath := d.editLocation(req.Target, target)
-	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+	if err := d.CheckWriteRules(ctx, req.Target); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	var conflict *pythonruntime.RevisionConflict
@@ -202,8 +217,7 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	_, displayPath := d.editLocation(req.Target, target)
-	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+	if err := d.CheckWriteRules(ctx, req.Target); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
@@ -276,9 +290,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if _, err := d.rootFor(req.Source); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	targetMut := d.mutationTargetFor(root, req.Target.RelPath)
-	_, targetDisplay := d.editLocation(req.Target, targetMut)
-	if err := d.checkNativeRules(ctx, req.Target, targetMut, targetDisplay); err != nil {
+	if err := d.CheckWriteRules(ctx, req.Source, req.Target); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 
@@ -354,8 +366,7 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 		mode = 0o755
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	_, displayPath := d.editLocation(req.Target, target)
-	if err := d.checkNativeRules(ctx, req.Target, target, displayPath); err != nil {
+	if err := d.CheckWriteRules(ctx, req.Target); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	if _, err := mkdirAgentPath(ctx, d.tctx, target, mode); err != nil {

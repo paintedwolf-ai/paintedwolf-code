@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -553,6 +554,7 @@ func withPolicy(b *serveBuilder, policy toolpolicy.Engine) scratchWriteAuthority
 }
 
 type stubAppWritePolicy struct {
+	toolpolicytest.NoProjectRules
 	writeVisible bool
 }
 

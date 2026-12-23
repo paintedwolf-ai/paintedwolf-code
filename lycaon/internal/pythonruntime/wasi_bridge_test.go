@@ -436,6 +436,28 @@ func wasmCountedLoopModule(iters byte) []byte {
 	return mod
 }
 
+func TestRenameIsAdmittedWithBothPaths(t *testing.T) {
+	var admitted []ReachedOperation
+	adapter := newMemWorkspaceAdapter(map[string][]byte{"from.txt": []byte("x")})
+	workspace := NewWorkspaceSysFS(WorkspaceSysFSConfig{
+		Context: t.Context(), Adapter: adapter, RootID: "workspace",
+		Observer: &recordingObserver{admitFn: func(_ context.Context, op ReachedOperation) (OperationDecision, error) {
+			admitted = append(admitted, op)
+			return OperationDecision{Kind: DecisionStop}, nil
+		}},
+	})
+	if errno := workspace.RenameErrno("from.txt", "to.txt"); errno == ErrnoSuccess {
+		t.Fatal("a stopped rename reported success")
+	}
+	if len(admitted) != 1 || admitted[0].Target.RelPath != "from.txt" || admitted[0].Destination == nil || admitted[0].Destination.RelPath != "to.txt" ||
+		admitted[0].Destination.RootID != admitted[0].Target.RootID {
+		t.Fatalf("admitted = %+v", admitted)
+	}
+	if _, moved := adapter.files["to.txt"]; moved {
+		t.Fatal("a stopped rename moved the file")
+	}
+}
+
 // --- In-memory WorkspaceAdapter and Observer test helpers ---
 
 type recordingObserver struct {

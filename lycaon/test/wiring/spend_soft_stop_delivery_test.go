@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,6 +69,7 @@ func (c *spendSoftStopCaptureLLM) Stream(ctx context.Context, req modelcall.Comp
 }
 
 type spendSoftStopToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 

@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -95,7 +96,10 @@ func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRe
 	return ch, nil
 }
 
-type noopTurnPolicy struct{ metas []tools.ToolMeta }
+type noopTurnPolicy struct {
+	toolpolicytest.NoProjectRules
+	metas []tools.ToolMeta
+}
 
 func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return p.metas

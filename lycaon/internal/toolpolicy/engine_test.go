@@ -25,12 +25,14 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type staticRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
 	outcome *rules.RuleOutcome
 	err     error
 }
@@ -198,7 +200,9 @@ func listedNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
-type denyMCPInvoke struct{}
+type denyMCPInvoke struct {
+	toolpolicytest.NoProjectOverlay
+}
 
 func (denyMCPInvoke) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if strings.HasPrefix(eval.ToolName, "mcp_") {
@@ -228,7 +232,9 @@ func TestListForPromptFiltersDeniedTools(t *testing.T) {
 	}
 }
 
-type toolNameRuleEvaluator struct{}
+type toolNameRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
+}
 
 func (toolNameRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if eval.ToolName == "write" {
@@ -380,6 +386,7 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 }
 
 type perToolRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
 	deny map[string]policycode.Code
 }
 
@@ -401,7 +408,7 @@ func (s *scratchWriteListInvoker) ProfileScratchWriteAllowed(_ context.Context, 
 	return s.allowed
 }
 
-type unsupportedEngineStub struct{}
+type unsupportedEngineStub struct{ toolpolicytest.NoProjectRules }
 
 func (unsupportedEngineStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return nil

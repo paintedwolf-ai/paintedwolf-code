@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -185,7 +186,10 @@ func noFolderLoadable(t *testing.T) []string {
 }
 
 // loadablePolicy permits the named tools, each offered as a deferred schema.
-type loadablePolicy struct{ tools []string }
+type loadablePolicy struct {
+	toolpolicytest.NoProjectRules
+	tools []string
+}
 
 func (p loadablePolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	out := make([]tools.ToolMeta, 0, len(p.tools))
