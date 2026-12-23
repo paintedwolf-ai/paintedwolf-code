@@ -13,7 +13,7 @@ func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 	f := newFixture(t)
 	w := f.worker(t, "builder", "implementer")
 	// Round 1: open changes.
-	f.admit(t, w, "job-1", api.WorkerStatusComplete)
+	f.admit(t, w, "job-1", api.WorkerStatusRunning)
 	f.settle(t, w, "job-1", "cp-1", []string{"a.go"})
 	// Round 2: running (unsettled).
 	f.admit(t, w, "job-2", api.WorkerStatusRunning)

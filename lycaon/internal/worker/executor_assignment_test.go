@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
@@ -298,7 +299,7 @@ func TestSettlementProvenanceAndBlockedFrame(t *testing.T) {
 			comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, api.WorkerResult{
 				Status:           tc.status,
 				Provenance:       tc.provenance,
-				CompletionReport: &api.WorkerCompletionReport{LegStatus: tc.legStatus},
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(tc.legStatus)},
 			}, claimed.ClaimToken, "", false, "", "", "")
 			testutil.FailErr(t, "complete", err)
 			if !comp.Committed || comp.NextJobID != "" || comp.NextRound != 0 || comp.NextRefused != "" {
@@ -581,7 +582,7 @@ func (f *settlementFixture) claimNext(t *testing.T, wantJobID string) string {
 	return claimed.ClaimToken
 }
 
-func deliveredResult(legStatus string) api.WorkerResult {
+func deliveredResult(legStatus api.CompletionLegStatus) api.WorkerResult {
 	return api.WorkerResult{
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
@@ -737,7 +738,7 @@ func runSettlementInstructionCase(t *testing.T, tc settlementInstructionCase) {
 		testutil.FailErr(t, "mark cancel requested", err)
 	}
 
-	res := deliveredResult(tc.legStatus)
+	res := deliveredResult(api.CompletionLegStatus(tc.legStatus))
 	if tc.resultStatus != "" {
 		res.Status = tc.resultStatus
 	}
@@ -876,7 +877,7 @@ func newOpsForFixture(f *settlementFixture) *workerops.Service {
 	return &workerops.Service{
 		Reader:   workerops.Reader{Records: f.records, Jobs: f.q},
 		Release:  f.q.ReleaseAdmitted,
-		Withdraw: func(ctx context.Context, jobID string) error { return f.q.Cancel(ctx, jobID, nil) },
+		Withdraw: f.q.WithdrawUnadmitted,
 	}
 }
 
@@ -902,7 +903,7 @@ func TestEmptyPartialDeliveryAcceptedAndRecordsNoChanges(t *testing.T) {
 				ChildSessionID: "child",
 			})
 			testutil.FailErr(t, "evaluate empty partial summary", err)
-			if eval.Status != string(api.WorkerSummaryStatusComplete) || eval.Report.LegStatus != "partial" || eval.HintCode != "" {
+			if eval.Status != string(api.WorkerSummaryStatusComplete) || eval.Report.LegStatus != "partial" || eval.HintCode != (policycode.Code{}) {
 				t.Fatalf("empty partial eval = (status=%q, leg=%q, hint=%q), want complete/partial with no hint", eval.Status, eval.Report.LegStatus, eval.HintCode)
 			}
 
@@ -1168,12 +1169,12 @@ func TestStopOrderedOnWorkerRowAndNamedEarlierJob(t *testing.T) {
 		}
 		_, err = cancelSvc.CancelJob(t.Context(), claimed.ID, "late cancel")
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != WorkerCancelTerminalCode {
-			t.Fatalf("CancelJob(finished) err = %v, want %s", err, WorkerCancelTerminalCode)
+		if !errors.As(err, &reject) || reject.Code != policycode.WorkerCancelTerminal {
+			t.Fatalf("CancelJob(finished) err = %v, want %s", err, policycode.WorkerCancelTerminal)
 		}
 		_, err = cancelSvc.CancelForSession(t.Context(), "coord", claimed.ID, "late cancel")
-		if !errors.As(err, &reject) || reject.Code != WorkerCancelTerminalCode {
-			t.Fatalf("CancelForSession(finished) err = %v, want %s", err, WorkerCancelTerminalCode)
+		if !errors.As(err, &reject) || reject.Code != policycode.WorkerCancelTerminal {
+			t.Fatalf("CancelForSession(finished) err = %v, want %s", err, policycode.WorkerCancelTerminal)
 		}
 		job2, ok := f.q.Get(comp.NextJobID)
 		if !ok || job2.Status != api.WorkerStatusPending {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -166,14 +167,14 @@ func verifyRound2And3DeliveryAndRetire(t *testing.T, store *Store, workerSessID 
 	t.Helper()
 	recordFileChangeMatch(t, store, subReceipt.WatchID, "occ-r2-3", "src/c.go", "v3")
 
-	batchR2, hasR2, err := ReserveCollectBatch(t.Context(), store, r2Owner, "req-r2-1")
+	batchR2, hasR2, err := ReserveCollectBatch(t.Context(), store, r2Owner, inject.WatchDestination{Key: "req-r2-1"})
 	testutil.FailErr(t, "reserve collect batch round 2", err)
 	if !hasR2 || len(batchR2.Matches) != 1 || batchR2.Matches[0].OccurrenceID != "occ-r2-3" {
 		t.Fatalf("expected round 2 batch with occ-r2-3, got has=%v matches=%+v", hasR2, batchR2.Matches)
 	}
 	testutil.FailErr(t, "commit collect batch round 2", CommitCollectBatch(t.Context(), store, workerSessID, batchR2.DeliveryID))
 
-	_, hasR2Again, err := ReserveCollectBatch(t.Context(), store, r2Owner, "req-r2-2")
+	_, hasR2Again, err := ReserveCollectBatch(t.Context(), store, r2Owner, inject.WatchDestination{Key: "req-r2-2"})
 	testutil.FailErr(t, "reserve second collect batch round 2", err)
 	if hasR2Again {
 		t.Fatal("expected no duplicate delivery in round 2")
@@ -194,7 +195,7 @@ func verifyRound2And3DeliveryAndRetire(t *testing.T, store *Store, workerSessID 
 
 	recordFileChangeMatch(t, store, subReceipt.WatchID, "occ-r3-5", "src/e.go", "v5")
 
-	batchR3, hasR3, err := ReserveCollectBatch(t.Context(), store, r3Owner, "req-r3-1")
+	batchR3, hasR3, err := ReserveCollectBatch(t.Context(), store, r3Owner, inject.WatchDestination{Key: "req-r3-1"})
 	testutil.FailErr(t, "reserve collect batch round 3", err)
 	if !hasR3 || len(batchR3.Matches) != 2 {
 		t.Fatalf("expected 2 matches in round 3, got has=%v matches=%+v", hasR3, batchR3.Matches)
@@ -269,7 +270,7 @@ func TestTransferJobWatchesCarriesOneShotPendingMatchAndRetiresUnboundLeases(t *
 	if len(receipt.CarriedHandles) != 0 {
 		t.Fatalf("expected 0 live carried handles for completed one-shot, got %+v", receipt.CarriedHandles)
 	}
-	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, r2Owner, "req-o2-1")
+	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, r2Owner, inject.WatchDestination{Key: "req-o2-1"})
 	testutil.FailErr(t, "collect one-shot match in round 2", err)
 	if !hasBatch || len(batch.Matches) != 1 || batch.Matches[0].OccurrenceID != "occ-oneshot-1" {
 		t.Fatalf("expected one-shot pending match delivered in round 2, got has=%v matches=%+v", hasBatch, batch.Matches)

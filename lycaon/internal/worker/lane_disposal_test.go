@@ -546,7 +546,7 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 
 		// Promoting Round 2 without resolutions must conflict on conf.txt and overwrite nothing.
 		conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		wantReject(t, err, OverlayPromoteConflictCode)
+		wantReject(t, err, policycode.OverlayPromoteConflict)
 		if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "conf.txt" {
 			t.Fatalf("conflicts = %+v, want [conf.txt]", conflictOut.Conflicts)
 		}
@@ -667,7 +667,7 @@ func testI21DroppedFileEditedLater(t *testing.T) {
 	r2Done := f.completeRound(t, r2)
 
 	conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, OverlayPromoteConflictCode)
+	wantReject(t, err, policycode.OverlayPromoteConflict)
 	if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
 		t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
 	}

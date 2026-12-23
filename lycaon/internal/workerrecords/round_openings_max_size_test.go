@@ -12,7 +12,7 @@ import (
 
 type framingVariant struct {
 	name        string
-	replyToSeq  int64
+	replyTo     []int64
 	needsReply  bool
 	artifactRef string
 	multiByte   bool
@@ -21,13 +21,13 @@ type framingVariant struct {
 // framingVariants is every combination of what a page prints around a body.
 func framingVariants() []framingVariant {
 	var variants []framingVariant
-	for _, replyToSeq := range []int64{0, 1} {
+	for _, replyTo := range [][]int64{nil, {1}} {
 		for _, needsReply := range []bool{false, true} {
 			for _, artifactRef := range []string{"", "artifacts/spec-v1.md"} {
 				for _, multiByte := range []bool{false, true} {
 					variants = append(variants, framingVariant{
-						name:        fmt.Sprintf("reply=%d_needs=%v_art=%v_utf8=%v", replyToSeq, needsReply, artifactRef != "", multiByte),
-						replyToSeq:  replyToSeq,
+						name:        fmt.Sprintf("reply=%v_needs=%v_art=%v_utf8=%v", replyTo, needsReply, artifactRef != "", multiByte),
+						replyTo:     replyTo,
 						needsReply:  needsReply,
 						artifactRef: artifactRef,
 						multiByte:   multiByte,
@@ -42,7 +42,7 @@ func framingVariants() []framingVariant {
 // spec builds a message whose framed size at seq is exactly targetBytes.
 func (v framingVariant) spec(seq int64, targetBytes int) workerrecords.MessageSpec {
 	overhead := workerrecords.FramedMessageBytes(workerrecords.Message{
-		Seq: seq, Body: "a", ArtifactRef: v.artifactRef, ReplyToSeq: v.replyToSeq, NeedsReply: v.needsReply,
+		Seq: seq, Body: "a", ArtifactRef: v.artifactRef, ReplyTo: v.replyTo, NeedsReply: v.needsReply,
 	}, "") - 1
 	rem := targetBytes - overhead
 	body := strings.Repeat("a", rem)
@@ -52,7 +52,7 @@ func (v framingVariant) spec(seq int64, targetBytes int) workerrecords.MessageSp
 	return workerrecords.MessageSpec{
 		Body:        body,
 		ArtifactRef: v.artifactRef,
-		ReplyToSeq:  v.replyToSeq,
+		ReplyTo:     v.replyTo,
 		NeedsReply:  v.needsReply,
 	}
 }

@@ -3,6 +3,8 @@ package workerops_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -155,18 +157,66 @@ func TestInstructionChecksTheObservedRoundWhereItCommits(t *testing.T) {
 			t.Fatalf("moved = %v, err = %v, stored = %+v", moved, err, c.stored(t))
 		}
 	})
-	t.Run("new round", func(t *testing.T) {
-		c := newObservedChain(t)
-		c.settle(t, api.CompletionLegStatusComplete)
-		_, err := c.instruct(t.Context(), 1, "", func(context.Context, workerops.RoundJob) (string, string, error) {
+}
+
+// Whatever refuses a new round after its job is queued, the job ends, stores no
+// message and reports nothing of its own; an admitted round keeps its job.
+func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
+	const body = "check the edge case"
+	stale := func(err error) bool {
+		var moved *workerops.StaleRoundError
+		return errors.As(err, &moved) && moved.Reason == workerops.StaleRoundChanged && moved.ActualRound == 2
+	}
+	is := func(target error) func(error) bool { return func(err error) bool { return errors.Is(err, target) } }
+	for name, tc := range map[string]struct {
+		body     string
+		meantime func(*testing.T, *observedChain)
+		refused  func(error) bool
+	}{
+		"nothing changed":          {body, func(*testing.T, *observedChain) {}, nil},
+		"another round is running": {body, func(t *testing.T, c *observedChain) { c.admit(t, "job-2") }, stale},
+		"another round has finished": {body, func(t *testing.T, c *observedChain) {
 			c.admit(t, "job-2")
 			c.settle(t, api.CompletionLegStatusComplete)
-			c.enqueue(t, "job-3")
-			return "job-3", "local", nil
+		}, stale},
+		"the worker was closed": {body, func(t *testing.T, c *observedChain) {
+			_, err := c.records.Close(t.Context(), c.coord, workerrecords.Op{ID: "close"}, c.worker, "done")
+			testutil.FailErr(t, "close", err)
+		}, is(workerrecords.ErrWorkerClosed)},
+		"the instruction is too large": {strings.Repeat("a", workerrecords.MaxMessageBodyBytes+1), func(*testing.T, *observedChain) {}, is(workerrecords.ErrMessageTooLarge)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newObservedChain(t)
+			c.settle(t, api.CompletionLegStatusComplete)
+			_, err := c.svc.Instruct(t.Context(), c.coord, workerrecords.Op{ID: "instruct"}, workerops.Instruction{
+				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+			}, func(context.Context, workerops.RoundJob) (string, string, error) {
+				tc.meantime(t, c)
+				c.enqueue(t, "queued")
+				return "queued", "local", nil
+			})
+			job, ok := c.queue.Get("queued")
+			if !ok {
+				t.Fatal("queued job is gone")
+			}
+			if tc.refused == nil {
+				testutil.FailErr(t, "instruct", err)
+				if job.Status.IsTerminal() || len(c.stored(t)) != 1 {
+					t.Fatalf("job = %s, stored = %+v, want a live job with its instruction", job.Status, c.stored(t))
+				}
+				return
+			}
+			if !tc.refused(err) || len(c.stored(t)) != 0 {
+				t.Fatalf("err = %v, stored = %+v", err, c.stored(t))
+			}
+			if job.Status != api.WorkerStatusCanceled {
+				t.Errorf("job = %s, want it ended", job.Status)
+			}
+			pending, err := c.queue.ListPendingOutcomes(t.Context())
+			testutil.FailErr(t, "pending outcomes", err)
+			if slices.ContainsFunc(pending, func(task api.WorkerTask) bool { return task.ID == "queued" }) {
+				t.Error("the job that never began reports an outcome")
+			}
 		})
-		var stale *workerops.StaleRoundError
-		if !errors.As(err, &stale) || stale.ActualRound != 2 || len(c.stored(t)) != 0 {
-			t.Fatalf("err = %v, stored = %+v", err, c.stored(t))
-		}
-	})
+	}
 }

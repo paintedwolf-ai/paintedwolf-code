@@ -44,7 +44,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 		Reader:     workerops.Reader{Records: records, Jobs: q, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
-		Withdraw:   func(ctx context.Context, jobID string) error { return q.Cancel(ctx, jobID, nil) },
+		Withdraw:   q.WithdrawUnadmitted,
 		Agents:     func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, q, records, svc, coord, child, w.WorkerID
@@ -89,7 +89,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				res := api.WorkerResult{
 					Status:           string(api.WorkerSummaryStatusComplete),
 					Provenance:       api.WorkerResultProvenanceCompleteLeg,
-					CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus, Brief: "done"},
+					CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus), Brief: "done"},
 				}
 
 				var (

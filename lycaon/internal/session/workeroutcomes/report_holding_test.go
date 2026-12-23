@@ -43,7 +43,6 @@ func (f *lifecycleFixture) runChain(t *testing.T, c chain) (workerrecords.Worker
 		if !round.status.IsTerminal() {
 			continue
 		}
-		lastResult = f.settleJob(t, w, int64(i+1), job, round.status, round.leg, api.WorkerMergeStatus(""), "", true)
 		var next any
 		if round.next > 0 {
 			next = round.next
@@ -51,6 +50,7 @@ func (f *lifecycleFixture) runChain(t *testing.T, c chain) (workerrecords.Worker
 		_, err := f.db.ExecContext(t.Context(),
 			`UPDATE worker_rounds SET next_round = ?, next_refused = ? WHERE job_id = ?`, next, string(round.refused), job)
 		testutil.FailErr(t, "record what followed "+job, err)
+		lastResult = f.settleJob(t, w, int64(i+1), job, round.status, round.leg, api.WorkerMergeStatus(""), "", true)
 	}
 	if c.asking {
 		f.decisions.byChild["c-chain"] = api.WorkerDecisionRequest{WorkerID: jobs[len(jobs)-1], Question: "Proceed?"}

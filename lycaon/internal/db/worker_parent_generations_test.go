@@ -92,7 +92,15 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	testutil.FailErr(t, "insert worker_outcome_deliveries", err)
 	gen = assertGenBumped(t, "worker_outcome_deliveries INSERT", gen, readParentGen(t, ctx, store, "parent-1"))
 
-	// 8. Round settlement (worker_rounds UPDATE settled_at).
+	// 8. What settlement records about a round, then settlement itself.
+	for _, change := range []struct{ label, query string }{
+		{"worker_rounds next_refused", `UPDATE worker_rounds SET next_refused = 'results_waiting' WHERE job_id = 'j1'`},
+		{"worker_rounds next_round", `UPDATE worker_rounds SET next_round = 2 WHERE job_id = 'j1'`},
+	} {
+		_, err = store.ExecContext(ctx, change.query)
+		testutil.FailErr(t, change.label, err)
+		gen = assertGenBumped(t, change.label, gen, readParentGen(t, ctx, store, "parent-1"))
+	}
 	_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'chk1' WHERE worker_id = 'w1' AND ordinal = 1`, now)
 	testutil.FailErr(t, "settle worker_rounds", err)
 	gen = assertGenBumped(t, "worker_rounds settled_at", gen, readParentGen(t, ctx, store, "parent-1"))
@@ -132,9 +140,6 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 		{"workers results_ahead", `UPDATE workers SET results_ahead = results_ahead + 1 WHERE id = 'w1'`},
 		{"workers stop_requested_at", `UPDATE workers SET stop_requested_at = '2026-01-02T03:04:05Z' WHERE id = 'w1'`},
 		{"workers stop_requested_seq", `UPDATE workers SET stop_requested_seq = 7 WHERE id = 'w1'`},
-		{"worker_rounds next_refused", `UPDATE worker_rounds SET next_refused = 'results_waiting' WHERE job_id = 'j1'`},
-		{"worker_rounds next_round", `UPDATE worker_rounds SET next_refused = '', next_round = 2 WHERE job_id = 'j1'`},
-		{"worker_rounds checkpoint_id", `UPDATE worker_rounds SET checkpoint_id = 'chk2' WHERE job_id = 'j1'`},
 		{"worker_result_dispositions accounted_at", `UPDATE worker_result_dispositions SET accounted_at = '2026-01-02T03:04:05Z' WHERE result_id = 'res1'`},
 	} {
 		_, err = store.ExecContext(ctx, change.query)

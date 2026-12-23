@@ -368,6 +368,15 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	return nil
 }
 
+// WithdrawUnadmitted ends a job whose worker round was refused. The refusal is
+// what its caller reports, so the job delivers no outcome of its own.
+func (q *SQLQueue) WithdrawUnadmitted(ctx context.Context, jobID string) error {
+	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+		return err
+	}
+	return q.Cancel(ctx, jobID, nil)
+}
+
 // Hold moves a pending job to held without terminating it.
 func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout

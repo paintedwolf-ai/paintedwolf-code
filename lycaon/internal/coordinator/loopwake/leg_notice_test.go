@@ -72,6 +72,7 @@ func TestHostWakeActionableIgnoresContinuingPartPendingOverlay(t *testing.T) {
 
 	// Once a completed or refused job has a pending overlay, it IS actionable.
 	state.PendingOverlayIDs = []string{"job-part-1", "job-final"}
+	state.HasWakeablePendingOverlay = true
 	if !HostWakeActionableFromHistory(history, state) {
 		t.Fatal("completed job pending overlay must make host wake actionable")
 	}
