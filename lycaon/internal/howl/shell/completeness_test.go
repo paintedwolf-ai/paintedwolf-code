@@ -485,6 +485,9 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 		{"left-join", fmt.Sprintf("WITH probe(k) AS (VALUES('x')) SELECT p.k, r.%s FROM probe p LEFT JOIN %s r ON r.%s = p.k;", tc.col, tc.table, tc.col)},
 		{"saved-view", fmt.Sprintf("CREATE VIEW v_%s_%s AS SELECT %s FROM %s; SELECT * FROM v_%s_%s;", tc.rule, mode, tc.col, tc.table, tc.rule, mode)},
 	}
+	if rel, ok := recordrelations.Lookup(tc.table); ok && rel.Persistable {
+		queries = append(queries, struct{ name, sql string }{"saved-copy", fmt.Sprintf("CREATE TABLE copied AS SELECT %s FROM %s;", tc.col, tc.table)})
+	}
 	for _, q := range queries {
 		h := graphHost(t)
 		h.records = tc.readers(inc)
@@ -504,6 +507,9 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 		bindRecordsTablesOnMain(t, ctx, s)
 		res, err := runOpenedSession(ctx, in, s, opts)
 		testutil.FailErr(t, q.name, err)
+		if q.name == "saved-copy" && (len(res.Commits) != 1 || res.Commits[0].Partial == complete) {
+			t.Fatalf("%s: commit = %+v, want partial %t", tc.rule, res.Commits, !complete)
+		}
 		if complete {
 			if res.Status != 0 || res.IncompleteEvidence || res.OutputTruncated || len(res.Coverage) != 0 {
 				t.Fatalf("%s/%s complete: status=%d partial=%v cut=%v cov=%+v", tc.rule, q.name, res.Status, res.IncompleteEvidence, res.OutputTruncated, res.Coverage)

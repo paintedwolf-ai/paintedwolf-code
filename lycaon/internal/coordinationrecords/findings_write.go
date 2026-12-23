@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -217,9 +218,10 @@ func (fs *FindingsSettlement) Validate(ctx context.Context, reqs []shell.HostReq
 }
 
 // auditOnce guarantees AuditFinding runs at most once per (receipt, commitSeq,
-// ordinal) even when multiple goroutines revalidate the same commit concurrently.
+// ordinal, content) even when multiple goroutines revalidate the same commit concurrently.
 func (fs *FindingsSettlement) auditOnce(ctx context.Context, commitSeq int, row findings.BatchRowInput) error {
-	key := fmt.Sprintf("%s:%d:%d", fs.cfg.ReceiptID, commitSeq, row.Ordinal)
+	content := sha256.Sum256(fmt.Appendf(nil, "%q %q %q", row.Summary, row.Body, row.Ref))
+	key := fmt.Sprintf("%s:%d:%d:%x", fs.cfg.ReceiptID, commitSeq, row.Ordinal, content)
 	fs.mu.Lock()
 	if existing, ok := fs.flights[key]; ok {
 		fs.mu.Unlock()

@@ -469,18 +469,6 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			for i, r := range raw {
 				rows[i] = recordrelations.ReadRow{Values: r}
 			}
-		case recordrelations.Diagnostics:
-			t.m.recordRead(t.alias, t.rel.catalog.Name)
-			if t.m.readers[t.alias] != nil && t.m.readers[t.alias].Diagnostics != nil {
-				var cov []recordrelations.CoverageEntry
-				var err error
-				t.m.Calls++
-				rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
-				if err != nil {
-					return err
-				}
-				t.m.recordCoverage(t.alias, cov)
-			}
 		default:
 			t.m.recordRead(t.alias, t.rel.catalog.Name)
 			var cov []recordrelations.CoverageEntry

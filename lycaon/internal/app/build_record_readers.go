@@ -117,7 +117,8 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 	top := tctx.RecordTopology()
 	rootSession := top.RootSessionID
 	var activeRunID string
-	if activeRun := b.activeWorkflowRun(ctx, rootSession); activeRun != nil {
+	activeRun, activeRunErr := b.activeWorkflowRun(ctx, rootSession)
+	if activeRun != nil {
 		activeRunID = activeRun.ID
 	}
 
@@ -131,6 +132,7 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 		WorkerID:          top.WorkerID,
 		WorkerJobID:       strings.TrimSpace(tctx.Identity.WorkerJobID),
 		ActiveRunID:       activeRunID,
+		ActiveRunErr:      activeRunErr,
 		Roots:             tctx.Source.Roots,
 		VisibleRoots:      top.VisibleRoots,
 		ReviewAssignments: top.ReviewAssignments,
@@ -171,13 +173,9 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 	coordinationrecords.Bind(readers, deps)
 }
 
-func (b *serveBuilder) activeWorkflowRun(ctx context.Context, rootSession string) *api.WorkflowRun {
+func (b *serveBuilder) activeWorkflowRun(ctx context.Context, rootSession string) (*api.WorkflowRun, error) {
 	if rootSession == "" || b.workflows == nil || b.workflows.Store == nil || b.workflows.Store.Runs == nil {
-		return nil
+		return nil, nil
 	}
-	run, err := b.workflows.Store.Runs.ActiveBySession(ctx, rootSession)
-	if err != nil {
-		return nil
-	}
-	return run
+	return b.workflows.Store.Runs.ActiveBySession(ctx, rootSession)
 }

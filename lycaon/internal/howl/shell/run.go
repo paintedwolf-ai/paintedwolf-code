@@ -277,8 +277,12 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 			return err
 		}
 	}
-	if p.Persistent() && !p.DDL && p.Intent == "" {
-		s.store.tx.affected += s.changes
+	if p.Persistent() && p.Intent == "" {
+		// The gaps a read reported while it ran belong to the commit too.
+		s.store.tx.mark(deps)
+		if !p.DDL {
+			s.store.tx.affected += s.changes
+		}
 	}
 	if p.Intent != "" {
 		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
@@ -553,7 +557,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	credit := planRowCredit(p, colInfo, s.store.recordsSchemas())
+	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}

@@ -114,6 +114,27 @@ func TestFindingsContractR121AcrossModes(t *testing.T) {
 				}
 			}
 
+			// A verdict belongs to the finding it judged. Another finding in the
+			// same place of a commit that has not applied yet gets its own.
+			if mode == GroundingBlock {
+				audits := auditCalls.Load()
+				for _, attempt := range []struct {
+					summary string
+					refused bool
+				}{{"grounded claim", false}, {"ungrounded claim", true}, {"grounded claim", false}} {
+					err := fs.Validate(t.Context(), []shell.HostRequest{{
+						Table: "shared_findings", Columns: []string{"summary", "ref"},
+						Payload: map[string]any{"summary": attempt.summary, "ref": "src/auth.go"},
+					}})
+					if (err != nil) != attempt.refused {
+						t.Fatalf("%q: %v, want refused %t", attempt.summary, err, attempt.refused)
+					}
+				}
+				if got := auditCalls.Load() - audits; got != 2 {
+					t.Fatalf("audits = %d, want one for each distinct finding", got)
+				}
+			}
+
 			// 5. Concurrent revalidation audits strictly once per attempted row; next commit re-audits ordinal 0.
 			auditCalls.Store(0)
 			fsConc := NewFindingsSettlement(FindingsSettlementConfig{

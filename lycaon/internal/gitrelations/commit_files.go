@@ -15,6 +15,7 @@ import (
 // membership in the actor's view is verified and only that commit is inspected;
 // all paths enforce aggregate work and output budgets.
 func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitFilesRow, []recordrelations.Incomplete, error) {
+	ctx = scoped(ctx)
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
@@ -55,6 +56,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		}
 		mapped, ok := r.toRepoPath(s, subPrefix)
 		if !ok {
+			if unnameable(s, "") {
+				gaps = r.unlisted(gaps, 1)
+			}
 			return nil, gaps, nil
 		}
 		pathFilter = s
@@ -66,6 +70,9 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		sha, ok := shaVal.(string)
 		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
 			return nil, gaps, nil
+		}
+		if err := r.chargeCommit(ctx); err != nil {
+			return nil, nil, err
 		}
 		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
 		if err != nil {
@@ -82,7 +89,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 		if !reachable {
 			return nil, gaps, nil
 		}
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, r.cfg.MaxCommitFileRows)
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -93,7 +100,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 				Count:   1,
 			})
 		}
-		return rows, gaps, nil
+		return diff.rows, r.unlisted(gaps, diff.unnameable), nil
 	}
 
 	limitArg := fmt.Sprintf("%d", r.cfg.MaxCommitFilesWork+1)
@@ -138,6 +145,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	}
 
 	var all []recordrelations.GitCommitFilesRow
+	var skipped int64
 	for _, sha := range shas {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -150,8 +158,10 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 			})
 			continue
 		}
-		remaining := r.cfg.MaxCommitFileRows - len(all)
-		rows, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter, remaining)
+		if err := r.chargeCommit(ctx); err != nil {
+			return nil, nil, err
+		}
+		diff, unreadable, err := r.diffCommitFiles(ctx, repo.Root, subPrefix, sha, pathFilter, hasPathFilter)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -163,9 +173,16 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 			})
 			continue
 		}
-		all = append(all, rows...)
+		all = append(all, diff.rows...)
+		skipped += diff.unnameable
 	}
-	return all, gaps, nil
+	return all, r.unlisted(gaps, skipped), nil
+}
+
+// commitDiff is one commit's visible files, and how many this host cannot name.
+type commitDiff struct {
+	rows       []recordrelations.GitCommitFilesRow
+	unnameable int64
 }
 
 type nameStatusEntry struct {
@@ -180,7 +197,7 @@ type numstatEntry struct {
 	deleted int64
 }
 
-func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool, rowBudget int) ([]recordrelations.GitCommitFilesRow, bool, error) {
+func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) (commitDiff, bool, error) {
 	// Never pass a destination pathspec before -M -C rename/copy detection:
 	// excluding the source path turns renames into additions and alters
 	// old_path and line counts. Use `git log -1 --first-parent -m --format=`
@@ -191,49 +208,49 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, statusArgs)
 	if err != nil {
 		if isFatalError(ctx, err) {
-			return nil, false, err
+			return commitDiff{}, false, err
 		}
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 	if statusCode != 0 {
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 
 	entries, malformed := parseNameStatusZ(statusOut)
 	if malformed {
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 	if len(entries) == 0 {
-		return nil, false, nil
+		return commitDiff{}, false, nil
 	}
 
 	numArgs := append(append([]string(nil), baseArgs...), "--numstat", sha)
 	numOut, numCode, err := r.runBounded(ctx, repoRoot, numArgs)
 	if err != nil {
 		if isFatalError(ctx, err) {
-			return nil, false, err
+			return commitDiff{}, false, err
 		}
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 	if numCode != 0 {
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 	stats, numMalformed := parseNumstatZ(numOut)
 	if numMalformed {
-		return nil, true, nil
+		return commitDiff{}, true, nil
 	}
 
-	rows := make([]recordrelations.GitCommitFilesRow, 0, min(len(entries), max(0, rowBudget)))
+	var diff commitDiff
 	for _, entry := range entries {
 		mappedPath, ok := r.mapRepoPath(entry.path, subPrefix)
 		if !ok {
+			if !hasPathFilter && unnameable(entry.path, subPrefix) {
+				diff.unnameable++
+			}
 			continue
 		}
 		if hasPathFilter && mappedPath != pathFilter {
 			continue
-		}
-		if len(rows) >= rowBudget {
-			return nil, false, ErrWorkBudget
 		}
 		var oldPtr *string
 		if entry.oldPath != "" {
@@ -246,7 +263,7 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 			a, d := st.added, st.deleted
 			addedPtr, deletedPtr = &a, &d
 		}
-		rows = append(rows, recordrelations.GitCommitFilesRow{
+		diff.rows = append(diff.rows, recordrelations.GitCommitFilesRow{
 			RootId:  r.cfg.RootID,
 			Sha:     sha,
 			Path:    mappedPath,
@@ -256,7 +273,10 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 			Deleted: deletedPtr,
 		})
 	}
-	return rows, false, nil
+	if err := r.chargeCommitFiles(ctx, len(diff.rows)); err != nil {
+		return commitDiff{}, false, err
+	}
+	return diff, false, nil
 }
 
 func parseNameStatusZ(raw []byte) ([]nameStatusEntry, bool) {

@@ -71,6 +71,17 @@ type Reader struct {
 	repoState  gitstate.RepoState
 	repo       gitrepo.Repo
 	subPrefix  string
+	statement  statementWork
+}
+
+// statementWork is what one SQL statement shares across its reads: the tip they
+// all answer from, and the work they have done together.
+type statementWork struct {
+	scope       *recordrelations.StatementScope
+	view        actorView
+	viewed      bool
+	commits     int
+	commitFiles int
 }
 
 // NewReader constructs a lazy Git relation reader for one root.
@@ -184,6 +195,61 @@ func (r *Reader) toRepoPath(relPath, subPrefix string) (string, bool) {
 	return relPath, true
 }
 
+// scoped gives a read made outside a statement a scope of its own.
+func scoped(ctx context.Context) context.Context {
+	if recordrelations.StatementScopeFrom(ctx) != nil {
+		return ctx
+	}
+	return recordrelations.WithStatementScope(ctx)
+}
+
+// inStatement runs use on the statement's shared work.
+func (r *Reader) inStatement(ctx context.Context, use func(*statementWork) error) error {
+	scope := recordrelations.StatementScopeFrom(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.statement.scope != scope {
+		r.statement = statementWork{scope: scope}
+	}
+	return use(&r.statement)
+}
+
+// chargeCommit counts one commit inspected on its own.
+func (r *Reader) chargeCommit(ctx context.Context) error {
+	return r.inStatement(ctx, func(w *statementWork) error {
+		w.commits++
+		if w.commits > r.cfg.MaxCommitFilesWork {
+			return ErrWorkBudget
+		}
+		return nil
+	})
+}
+
+// chargeCommitFiles counts rows one commit added.
+func (r *Reader) chargeCommitFiles(ctx context.Context, rows int) error {
+	return r.inStatement(ctx, func(w *statementWork) error {
+		w.commitFiles += rows
+		if w.commitFiles > r.cfg.MaxCommitFileRows {
+			return ErrWorkBudget
+		}
+		return nil
+	})
+}
+
+// unlisted reports paths left out because this host cannot name them.
+func (r *Reader) unlisted(gaps []recordrelations.Incomplete, count int64) []recordrelations.Incomplete {
+	if count == 0 {
+		return gaps
+	}
+	return append(gaps, recordrelations.Incomplete{
+		Reason: recordrelations.ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: count,
+	})
+}
+
+func unnameable(repoPath, subPrefix string) bool {
+	return strings.Contains(repoPath, "\\") && (subPrefix == "" || strings.HasPrefix(repoPath, subPrefix+"/"))
+}
+
 type actorView struct {
 	state      gitstate.State
 	tipSHA     string
@@ -193,9 +259,27 @@ type actorView struct {
 	unreadable bool
 }
 
-// resolveView resolves the actor's branch view once per read, preserving
-// cancellation, budget stops, unborn branches, detached HEAD, and failures.
+// resolveView returns the actor's branch view, resolved once per statement so
+// that every relation the statement joins answers from one tip.
 func (r *Reader) resolveView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
+	var view actorView
+	err := r.inStatement(ctx, func(w *statementWork) error {
+		if !w.viewed {
+			resolved, err := r.readView(ctx, state, repo)
+			if err != nil {
+				return err
+			}
+			w.view, w.viewed = resolved, true
+		}
+		view = w.view
+		return nil
+	})
+	return view, err
+}
+
+// readView reads the branch view from Git, preserving cancellation, budget
+// stops, unborn branches, detached HEAD, and failures.
+func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
 	view := actorView{state: gitstate.State{Repo: state}}
 	if r.cfg.ViewUnavailable {
 		view.unreadable = true

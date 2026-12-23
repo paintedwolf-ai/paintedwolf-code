@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -257,6 +258,71 @@ func TestBoundedAcquisitionAndBudgets(t *testing.T) {
 			t.Fatalf("narrowed status = %+v", narrowStatus)
 		}
 	})
+}
+
+// A join answers from one tip and spends one budget, however many reads SQLite
+// turns it into. The next statement starts again.
+func TestJoinedStatementSharesTipAndBudget(t *testing.T) {
+	repoDir := t.TempDir()
+	runGitFixture(t, repoDir, "init")
+	for i := range 3 {
+		writeFixtureFile(t, filepath.Join(repoDir, "a.txt"), fmt.Appendf(nil, "%d\n", i))
+		runGitFixture(t, repoDir, "add", "a.txt")
+		runGitFixture(t, repoDir, "commit", "-m", fmt.Sprintf("commit %d", i))
+	}
+	run := func(limit int) (views int, out string, err error) {
+		readers := &recordrelations.Readers{}
+		gitrelations.NewReader(gitrelations.Config{
+			RootID: "r1", RootDir: repoDir, MaxCommitFilesWork: limit,
+			RunGit: func(ctx context.Context, dir string, args []string, dst io.Writer) (int, error) {
+				if args[0] == "rev-parse" {
+					views++
+				}
+				raw, code, err := gitexec.Run(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+				if err == nil {
+					_, err = dst.Write(raw)
+				}
+				return code, err
+			},
+		}).Bind(readers)
+		join := "SELECT count(*) FROM git_commits c CROSS JOIN git_commit_files f ON f.sha = c.sha;"
+		var stdout bytes.Buffer
+		_, err = shell.Run(t.Context(), shell.Invocation{
+			Args: []string{"-readonly", "root.db", join + join}, Stdout: &stdout, Stderr: io.Discard,
+			Broker: &testRootBroker{roots: map[string]*testRootEntry{"root.db": {rootID: "r1", readers: readers}}}, Budget: testBudget{},
+		})
+		return views, strings.Join(strings.Fields(stdout.String()), " "), err
+	}
+	views, out, err := run(3)
+	testutil.FailErr(t, "join within budget", err)
+	if out != "3 3" || views != 2 {
+		t.Fatalf("rows %q from %d tips, want 3 from one tip in each statement", out, views)
+	}
+	if _, _, err := run(2); shell.Kind(err) != shell.BudgetExceeded {
+		t.Fatalf("join past the budget = %v, want %q", err, shell.BudgetExceeded)
+	}
+}
+
+// A tracked path this host cannot name is counted as missing, not dropped.
+func TestUnnameablePathIsReported(t *testing.T) {
+	repoDir := t.TempDir()
+	runGitFixture(t, repoDir, "init")
+	blob := runGitFixture(t, repoDir, "hash-object", "-w", "--stdin")
+	runGitFixture(t, repoDir, "update-index", "--add", "--cacheinfo", "100644,"+blob+`,odd\name.txt`)
+	runGitFixture(t, repoDir, "update-index", "--add", "--cacheinfo", "100644,"+blob+",plain.txt")
+	runGitFixture(t, repoDir, "commit", "-m", "odd name")
+	reader := gitrelations.NewReader(gitrelations.Config{RootID: "r1", RootDir: repoDir})
+	want := []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: "r1", Count: 1}}
+	files, gaps, err := reader.CommitFiles(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "commit files", err)
+	if len(files) != 1 || files[0].Path != "plain.txt" || !slices.Equal(gaps, want) {
+		t.Fatalf("files = %+v gaps = %+v", files, gaps)
+	}
+	status, gaps, err := reader.Status(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "status", err)
+	if len(status) != 1 || status[0].Path != "plain.txt" || !slices.Equal(gaps, want) {
+		t.Fatalf("status = %+v gaps = %+v", status, gaps)
+	}
 }
 
 func TestSD05CompletenessStatus3AndFramingErrors(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 // Refs reads git_refs for the root's repository, including branches, remotes,
 // tags, and a synthetic HEAD row when the actor's view is detached.
 func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitRefsRow, []recordrelations.Incomplete, error) {
+	ctx = scoped(ctx)
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}

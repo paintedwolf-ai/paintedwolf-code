@@ -700,4 +700,16 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("multi-root worker_paths = %v, want %v", got, want)
 	}
+
+	// A long conversation keeps its first message.
+	for i := range workerrecords.MaxPageMessages + 5 {
+		_, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("op-long-%d", i)}, w1.WorkerID, workerrecords.MessageSpec{Body: "more"})
+		if err != nil {
+			t.Fatalf("append message %d: %v", i, err)
+		}
+	}
+	_, history, err := b.newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
+	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one for w1" {
+		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
+	}
 }
