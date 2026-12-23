@@ -37,16 +37,17 @@ const (
 
 // runLedger records what a registry commits and what was visible at that moment.
 type runLedger struct {
-	mu        sync.Mutex
-	registry  *bgprocess.Registry
-	starts    []processruns.Start
-	running   []processruns.Run
-	ends      []processruns.End
-	early     []string
-	completed []bool
-	refuse    error
-	refuseEnd error
-	onEnd     func(processruns.Start)
+	mu           sync.Mutex
+	registry     *bgprocess.Registry
+	starts       []processruns.Start
+	running      []processruns.Run
+	backgrounded []processruns.Run
+	ends         []processruns.End
+	early        []string
+	completed    []bool
+	refuse       error
+	refuseEnd    error
+	onEnd        func(processruns.Start)
 	// notices names what announced an ended job.
 	notices []string
 }
@@ -69,6 +70,13 @@ func (l *runLedger) Running(_ context.Context, run processruns.Run) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.running = append(l.running, run)
+	return nil
+}
+
+func (l *runLedger) Background(_ context.Context, run processruns.Run) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.backgrounded = append(l.backgrounded, run)
 	return nil
 }
 
@@ -212,6 +220,9 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 					if len(ledger.starts) != 1 || ledger.starts[0].Handle != handle || len(ledger.early) != 0 {
 						t.Fatalf("starts = %+v, visible before their record = %v", ledger.starts, ledger.early)
 					}
+					if ledger.starts[0].Backgrounded == (launch == string(bgprocess.JobModeAwaited)) || len(ledger.backgrounded) != 0 {
+						t.Fatalf("start %+v, backgrounded later %v", ledger.starts[0], ledger.backgrounded)
+					}
 					if ledger.starts[0].Running == (len(ledger.running) == 1) {
 						t.Fatalf("running recorded %d times for start %+v", len(ledger.running), ledger.starts[0])
 					}
@@ -240,8 +251,8 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 }
 
 // A reader that finds a job ended has all of its output, even where it ends in
-// the start of a protected value, and nothing announces the end before a reader
-// can find it.
+// the start of a protected value, and no reader or notice shows the end before
+// it is recorded.
 func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		t.Run(launch, func(t *testing.T) {
@@ -258,6 +269,14 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 				}
 				for _, chunk := range read.Output.Chunks {
 					output.WriteString(chunk.Text)
+				}
+				if known, running := registry.State(start.SessionID, start.Handle); !known || !running || !read.Output.Running || read.Output.ExitCode != nil {
+					t.Errorf("the end was shown before its record: known=%t running=%t output=%+v", known, running, read.Output)
+				}
+				for _, job := range registry.LedgerJobs(start.SessionID) {
+					if job.Exited {
+						t.Errorf("the ledger listed the exit before its record: %+v", job)
+					}
 				}
 				rows, err := registry.Output.Rows(t.Context(), start.SessionID, start.Handle)
 				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
@@ -276,6 +295,12 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 
 			ledger.mu.Lock()
 			defer ledger.mu.Unlock()
+			if _, running := registry.State(runSession, handle); running {
+				t.Fatal("a recorded end still reads as running")
+			}
+			if wasAwaited := launch == string(bgprocess.JobModeAwaited); wasAwaited != (len(ledger.backgrounded) == 1) {
+				t.Fatalf("recorded as backgrounded %d times", len(ledger.backgrounded))
+			}
 			if output.String() != lastLines || delivered != int64(len(lastLines)) || len(early) != 0 || len(ledger.ends) != 1 {
 				t.Fatalf("at the end: output %q, rows through %d, announced by %v, %d terminal records", output.String(), delivered, early, len(ledger.ends))
 			}

@@ -103,7 +103,7 @@ func TestFailureDigestSurvivesTheMergedTailAndProcessFinishedKick(t *testing.T) 
 		t.Fatalf("completion envelope = %d bytes, bound %d", len(envelope), processFinishedEnvelopeBound)
 	}
 	rendered, err := contractPersonaEngine(t).Render(context.Background(), "kicks/coordinator-process-finished.md",
-		map[string]any{"command_completion": envelope})
+		map[string]any{"command_completion": envelope, "commands_finished": true})
 	contractcheck.FailErr(t, "render process-finished kick", err)
 	if !strings.Contains(rendered, string(bytes.TrimRight(digest, "\n"))) {
 		t.Fatalf("the rendered kick lost the digest:\n%s", rendered)

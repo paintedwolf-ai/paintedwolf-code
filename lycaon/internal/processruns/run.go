@@ -147,13 +147,14 @@ type Recorder interface {
 	End(ctx context.Context, run Run, end End) (bool, error)
 }
 
-// Discard keeps no records, for a registry without a store.
+// Discard keeps no records, for a registry without a store. Its runs have no
+// attempt.
 var Discard Recorder = discard{}
 
 type discard struct{}
 
 func (discard) Start(_ context.Context, start Start) (Run, error) {
-	return Run{Handle: start.Handle, Attempt: 1}, nil
+	return Run{Handle: start.Handle}, nil
 }
 func (discard) Running(context.Context, Run) error          { return nil }
 func (discard) Background(context.Context, Run) error       { return nil }

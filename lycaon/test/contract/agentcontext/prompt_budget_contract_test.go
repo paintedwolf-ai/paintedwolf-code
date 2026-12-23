@@ -213,6 +213,7 @@ func measurePromptBudgets(t *testing.T, root string, reg *PromptBudgetRegistry) 
 		}}
 		if id == "coordinator-process-finished" {
 			kickVars["command_completion"] = strings.Repeat("x", 5400)
+			kickVars["commands_interrupted"], kickVars["commands_finished"] = true, true
 		}
 		if id == "coordinator-process-refused" {
 			kickVars["command_refusal"] = strings.Repeat("x", 5400)

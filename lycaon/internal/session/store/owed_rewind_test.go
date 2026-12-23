@@ -14,8 +14,9 @@ import (
 // A rewind leaves a result owed exactly when it cut the message that showed it
 // and kept the start of the work, and such a row starts no turn.
 func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
-	for cut := range 4 {
-		t.Run(fmt.Sprintf("cut at message %d", cut), func(t *testing.T) {
+	for i := range 8 {
+		cut, kind := i%4, []owedresults.Kind{owedresults.KindWorkerResult, owedresults.KindProcess}[i/4]
+		t.Run(fmt.Sprintf("%s cut at message %d", kind, cut), func(t *testing.T) {
 			ctx := t.Context()
 			st := openTurnSQLStore(t)
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -30,7 +31,10 @@ func TestRewindOwesWhatItCutButStillKnowsOf(t *testing.T) {
 			}
 			_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET parent_session_id = ?, source_tool_call_id = 'call', status = 'complete', created_at = '2026-01-01T00:01:00.000000000Z' WHERE id = 'job'`, sess.ID)
 			testutil.FailErr(t, "place job", err)
-			occurrence := owedresults.Occurrence{Kind: owedresults.KindWorkerResult, SourceID: "job", Attempt: 1}
+			_, err = database.ExecContext(ctx, `INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, backgrounded, command, started_at, phase)
+				VALUES ('job', 1, ?, 'boot', 'background', 1, 'make', '2026-01-01T00:01:00.000000000Z', 'running')`, sess.ID)
+			testutil.FailErr(t, "place command", err)
+			occurrence := owedresults.Occurrence{Kind: kind, SourceID: "job", Attempt: 1}
 			inTx := func(step string, run func(*sql.Tx) error) {
 				t.Helper()
 				tx, err := database.BeginTx(ctx, nil)

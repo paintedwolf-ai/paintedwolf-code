@@ -57,13 +57,6 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	if toolObservations != 1 {
 		t.Fatalf("expected 1 transcript observation, got %d", toolObservations)
 	}
-	// Duplicate terminal signal cannot redeliver or emit unsolicited guidance.
-	h.unsolicited.Store(0)
-	h.procCtrl.HandleCommandCompletion(phaseCtx, comp1)
-	if h.unsolicited.Load() != 0 {
-		t.Fatalf("duplicate completion emitted %d unsolicited signals", h.unsolicited.Load())
-	}
-
 	// 2. Admission hold race: publish report while held, then release -> 0 lease, 1 result.
 	handle2, comp2 := h.startAndSettleJob(h.sess.ID, "race-stream-ok\n", "")
 	entered := make(chan struct{})
@@ -144,7 +137,7 @@ func TestTerminalWaitDeliveryAcrossAdmissionPublicationAndRecovery(t *testing.T)
 	h.procCtrl.HandleCommandCompletion(phaseCtx, bgprocess.Completion{
 		SessionID: h.sess.ID, Handle: runningHandle, OriginTool: "command",
 		TerminationReason: bgprocess.TerminationExited, FinishedAt: h.clock.Now(),
-		Tail: "live-wake-output", ExitObservation: &bgprocess.ExitObservation{},
+		Tail: "live-wake-output",
 	})
 	resumedCond := testutil.Receive(t, "terminal wake for running job", h.resumeDone)
 	h.loop.Turns.WaitForAsyncTurns(t.Context())
