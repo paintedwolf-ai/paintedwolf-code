@@ -89,7 +89,7 @@ func (s *intentTestSource) Load(_ context.Context, tables []string) (relation.Sn
 	for _, name := range tables {
 		switch name {
 		case "snapshot":
-			out.Tables[name] = [][]any{{int64(1), s.snapID, s.rootID}}
+			out.Tables[name] = [][]any{{int64(1), s.snapID, s.rootID, nil, int64(0)}}
 		case "files":
 			for _, p := range slices.Sorted(maps.Keys(s.files)) {
 				out.Tables[name] = append(out.Tables[name], []any{p, "go", s.digest(p)})

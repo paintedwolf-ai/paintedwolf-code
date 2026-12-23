@@ -215,7 +215,7 @@ func TestGuestSurfaceDatabaseConnectionCannotWriteRecords(t *testing.T) {
 	s := newRecordsDatabase(t, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
 	resp := s.run(t, `
 db = sqlite3.connect(PATHS[0])
-db.execute("ATTACH '" + PATHS[1] + "' AS records")
+db.execute("ATTACH ? AS records", (PATHS[1],))
 db.execute("INSERT INTO notes VALUES(1)")
 try:
     db.execute("INSERT INTO records.shared_findings(summary, ref) VALUES('through', 'r')")

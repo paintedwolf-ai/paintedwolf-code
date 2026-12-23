@@ -107,6 +107,7 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 			tc.Source.SourceMutations = mutations
 			spy := &spyMutationRecorder{}
 			tc.Source.MutationRecorder = spy
+			tc.Host.RecordsApprovalGate = settings.NewBypassApprovalGate()
 
 			var entry workspace.Entry
 			for _, e := range tc.Host.Databases.Entries() {
