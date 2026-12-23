@@ -123,3 +123,62 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 		t.Fatalf("list without a registry = %+v, %v", out, err)
 	}
 }
+
+// A waiting approval that depends on another database does not vanish with it.
+// The list says that approvals of the target could not all be read.
+func TestDatabaseListKeepsAnApprovalWhosePeerCannotBeRead(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "session")
+	d := workspace.NewDirectory(dir, func() error { return os.MkdirAll(dir, 0o700) })
+	defer d.Close()
+	reg := &gapRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "chat", Actor: "owner"}}}
+	for _, name := range []string{"target", "peer"} {
+		reg.inv.Roots = append(reg.inv.Roots, workspace.Root{ID: name, Label: name, Variable: name, Visible: true, Authority: "one"})
+	}
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "budget", err)
+	open := func() (*workspace.Frame, error) { return d.Capture(ctx, reg, reg.inv.Scope) }
+	f, err := open()
+	testutil.FailErr(t, "capture", err)
+	entries := map[string]workspace.Entry{}
+	generations := map[string]int64{}
+	for _, e := range f.Entries() {
+		in, err := f.ReviewOperand(e, budget, true)
+		testutil.FailErr(t, "operand", err)
+		in.Args, in.OperationID = append(in.Args, "CREATE TABLE kept(i)"), e.Name
+		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+		_, err = shell.Run(ctx, in)
+		testutil.FailErr(t, "seed "+e.Name, err)
+		in, err = f.ReviewOperand(e, budget, false)
+		testutil.FailErr(t, "operand", err)
+		meta, err := shell.Inspect(ctx, in)
+		testutil.FailErr(t, "inspect", err)
+		entries[e.RootID()], generations[e.RootID()] = e, meta.Generation
+	}
+	target, peer := entries["target"], entries["peer"]
+	write := shell.Write{RootID: target.Key, SQL: "DELETE FROM kept", Digest: "delete", Generation: generations["target"], Objects: []string{"kept"}, Effects: map[string]string{"kept": "delete"}, Peers: map[string]int64{peer.Key: generations["peer"]}, Destructive: true}
+	if err := f.WriteGate(target, nil).Admit(ctx, write); err == nil {
+		t.Fatal("a destructive write passed without a person")
+	}
+	list := func() wire.SessionDatabases {
+		t.Helper()
+		out, err := listDatabases(ctx, f, open, budget)
+		testutil.FailErr(t, "list", err)
+		return out
+	}
+	if out := list(); len(out.Entries) != 2 || len(out.Entries[0].Plans)+len(out.Entries[1].Plans) != 1 || len(out.Coverage.Gaps) != 0 {
+		t.Fatalf("prepared list = %+v", out)
+	}
+	damage(t, filepath.Join(dir, peer.Key+".sqlite"))
+	want := map[string]wire.DatabaseGapScope{"target": wire.DatabaseGapScopePlans, "peer": wire.DatabaseGapScopeDatabase}
+	out := list()
+	for _, gap := range out.Coverage.Gaps {
+		if want[gap.RootID] != gap.Scope {
+			t.Errorf("gap = %+v", gap)
+		}
+		delete(want, gap.RootID)
+	}
+	if len(want) != 0 {
+		t.Errorf("unreported %v in %+v", want, out)
+	}
+}
