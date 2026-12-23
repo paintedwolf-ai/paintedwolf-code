@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,19 +37,16 @@ func (b *serveBuilder) bindGitReaders(ctx context.Context, tctx tools.ToolContex
 	}
 	root := tctx.Source.Roots[i]
 	sourcerelations.BindGit(ctx, readers, tctx, root, b.rootReadable(tctx, root))
-	if b.boards == nil || b.boards.Snapshot == nil || b.boards.Snapshot.Worktree == nil || b.sessions.Store == nil {
-		return
-	}
 	rootSession := tctx.RecordTopology().RootSessionID
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{GitWorktree: func(ctx context.Context) (*api.BoardGitWorktree, error) {
-		binding, bound, err := b.sessions.Store.Sessions.GetWorktreeBinding(ctx, rootSession)
+		binding, bound, err := b.sessions.Manager.Workspace.SessionBinding(ctx, rootSession)
 		if err != nil || !bound {
 			return nil, err
 		}
 		if repo, ok := gitrepo.Discover(root.Path); !ok || repo.Root != gitrepo.CanonicalDir(binding.WorktreePath) {
 			return nil, nil
 		}
-		return b.boards.Snapshot.Worktree(ctx, rootSession), nil
+		return sessionscope.WorktreeState(ctx, b.git.mgr, binding)
 	}})
 }
 
