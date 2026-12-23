@@ -167,7 +167,12 @@
             "init_git": true,
             "last_error": "last_error",
             "phase": "phase",
+            "recovery_code": "recovery_code",
             "updated_at": "2026-01-02T03:04:05Z"
+          },
+          "promotion_residual": {
+            "code": "code",
+            "path": "path"
           },
           "roots": [
             {
@@ -235,7 +240,12 @@
               "init_git": true,
               "last_error": "last_error",
               "phase": "phase",
+              "recovery_code": "recovery_code",
               "updated_at": "2026-01-02T03:04:05Z"
+            },
+            "promotion_residual": {
+              "code": "code",
+              "path": "path"
             },
             "roots": [
               {
@@ -281,7 +291,12 @@
                 "init_git": true,
                 "last_error": "last_error",
                 "phase": "phase",
+                "recovery_code": "recovery_code",
                 "updated_at": "2026-01-02T03:04:05Z"
+              },
+              "promotion_residual": {
+                "code": "code",
+                "path": "path"
               },
               "roots": [
                 {

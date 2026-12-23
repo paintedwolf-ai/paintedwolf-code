@@ -46,7 +46,7 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	// Releasing the stores first waits out any catalog call that opened the
 	// watch while the root was attached; closing the watch then covers it.
 	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
-	repochange.CloseRoot(path)
+	repochange.ReleaseRoot(path)
 	if releaseErr != nil {
 		return releaseErr
 	}

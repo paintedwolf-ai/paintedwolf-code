@@ -128,6 +128,7 @@ func sentinelClosure(sums map[*types.Func]*errorFlow, sentinel *types.Var, guard
 						}
 						conditional[fn][g] = true
 						changed = true
+					case bypassesGuard:
 					}
 				}
 			}

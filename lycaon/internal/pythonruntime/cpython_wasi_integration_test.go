@@ -76,7 +76,7 @@ func loadCPythonBackend(t *testing.T, backend BackendKind) Runtime {
 	if backend == BackendWazeroCompiler {
 		// Explicit invocation mounts and absolute working directories take precedence.
 		cfg.WorkspaceMount = "/test-ws"
-		cfg.ScratchRoot, err = os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+		cfg.ScratchRoot, err = os.MkdirTemp("", "pw-cpython-shared-scratch-*") //nolint:usetesting // TestMain removes it; the shared runtime outlives this test.
 		testutil.FailErr(t, "create shared scratch root", err)
 	} else {
 		cfg.ScratchRoot = t.TempDir()
