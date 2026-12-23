@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
@@ -21,6 +22,9 @@ import (
 // own shared working account. Neither limit multiplies by concurrent requests.
 var archiveWire = sync.OnceValues(databaseBudget)
 var archiveSQLite = sync.OnceValues(databaseBudget)
+
+// The wire bound is the base64 length of the largest transfer image.
+var _ [wire.DatabaseArchiveRequestImageMaxLength]struct{} = [(shell.ImageBytes + 2) / 3 * 4]struct{}{}
 
 func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -57,7 +61,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		s.responses.DecodeError(w, r, err)
 		return
 	}
-	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || len(req.Table) > 256 || len(req.Digest) > 64 || len(req.Image) > base64.StdEncoding.EncodedLen(shell.ImageBytes) {
+	if uuid.Validate(req.OperationID) != nil || len(req.RootID) > 256 || utf8.RuneCountInString(req.Table) > wire.DatabaseArchiveRequestTableMaxLength || len(req.Digest) > wire.DatabaseArchiveRequestDigestMaxLength || len(req.Image) > wire.DatabaseArchiveRequestImageMaxLength {
 		deny()
 		return
 	}
@@ -71,8 +75,8 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		deny()
 		return
 	}
-	f := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
-	if f == nil {
+	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	if err != nil || f == nil {
 		deny()
 		return
 	}

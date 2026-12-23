@@ -135,7 +135,8 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		t.Helper()
 		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
-		got, ok := service.databaseAssignment(t.Context(), &worker)
+		got, ok, err := service.databaseAssignment(t.Context(), &worker)
+		testutil.FailErr(t, "resolve assignment", err)
 		if !ok || got.owner != source.root.ID || got.mode != source.root.Mode {
 			t.Fatalf("lost verified owner %+v", got)
 		}
@@ -166,8 +167,9 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 		change(&invalid)
 		s := New(&invalid)
 		s.BindDatabaseWorkers(&invalid)
-		if _, ok := s.databaseAssignment(t.Context(), &worker); ok {
-			t.Fatal("inconsistent or unavailable root admitted")
+		_, ok, err := s.databaseAssignment(t.Context(), &worker)
+		if ok || !errors.Is(err, invalid.err) {
+			t.Fatal("inconsistent or unavailable root admitted", err)
 		}
 	}
 }

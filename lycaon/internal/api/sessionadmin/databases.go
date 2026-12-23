@@ -2,6 +2,7 @@ package sessionadmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -84,6 +85,28 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 	return row, nil
 }
 
+func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.DatabaseBudget) ([]wire.SessionDatabase, error) {
+	var rows []wire.SessionDatabase
+	var keys []string
+	for _, e := range f.Entries() {
+		row, err := listDatabase(ctx, f, e, budget)
+		// A database that left this chat, or whose folder is being moved, has
+		// nothing to list. Any other failure would hide what waits for review.
+		if workspace.Withdrawn(err) || errors.Is(err, workspace.ErrBusy) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+		keys = append(keys, e.Key)
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	return rows, f.Guard(ctx, keys, func() error { return nil })
+}
+
 func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Request) {
 	sess, profile, ok := s.databaseChat(w, r)
 	if !ok {
@@ -92,7 +115,11 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	out := wire.SessionDatabases{}
 	w.Header().Set("Cache-Control", "no-store")
-	f := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if f == nil {
 		httpio.WriteJSON(w, http.StatusOK, out)
 		return
@@ -102,17 +129,9 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	var keys []string
-	for _, e := range f.Entries() {
-		row, err := listDatabase(ctx, f, e, budget)
-		if err != nil {
-			continue
-		}
-		out.Entries = append(out.Entries, row)
-		keys = append(keys, e.Key)
-	}
-	if len(keys) > 0 && f.Guard(ctx, keys, func() error { return nil }) != nil {
-		out.Entries = nil
+	if out.Entries, err = listDatabases(ctx, f, budget); err != nil {
+		s.responses.InternalError(w, r, err)
+		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
