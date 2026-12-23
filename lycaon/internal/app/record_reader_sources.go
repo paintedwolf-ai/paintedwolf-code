@@ -25,7 +25,7 @@ type appWorkerRosterSource struct {
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
-	reservations func(sessionID string) []api.BoardReservationEntry
+	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
 func (b *serveBuilder) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
@@ -39,9 +39,9 @@ func (b *serveBuilder) newWorkerRosterSource(projectID, rootSession string) coor
 		tasks = b.workerRuntime.Tasks
 		records = b.workerRuntime.Records
 	}
-	var reservations func(string) []api.BoardReservationEntry
+	var reservations func(context.Context, string) ([]api.BoardReservationEntry, error)
 	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Workers != nil && b.sessions.Manager.Workers.Workspaces != nil {
-		reservations = b.sessions.Manager.Workers.Workspaces.ReservationEntries
+		reservations = b.sessions.Manager.Workers.Workspaces.Reservations
 	}
 	if named == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
@@ -104,11 +104,11 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 }
 
-func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
+func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	return s.reservations(sessionID), nil
+	return s.reservations(ctx, sessionID)
 }
 
 type checkpointManifestLoader interface {
