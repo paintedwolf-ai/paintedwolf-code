@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=artifact-paths.sh
 source "$(dirname "$0")/artifact-paths.sh"
-BIN_DIR="${PW_BIN_DIR}"
 GO_DIR="${ROOT}/lycaon"
 DEN_DIR="${ROOT}/lycaon-den"
 TAURI_DIR="${DEN_DIR}/src-tauri"
@@ -14,34 +13,34 @@ TAURI_COPY="${TAURI_DIR}/THIRD-PARTY-NOTICES.md"
 GO_LICENSES_VERSION="v2.0.1"
 CARGO_ABOUT_VERSION="0.9.1"
 
-GO_LICENSES="${BIN_DIR}/go-licenses"
-CARGO_ABOUT="${BIN_DIR}/cargo-about"
+GO_LICENSES="$(python3 "${ROOT}/scripts/analysis_tools.py" path go-licenses)"
+CARGO_ABOUT_DIR="${PW_BIN_DIR}/tools/cargo-about-${CARGO_ABOUT_VERSION}"
+CARGO_ABOUT="${CARGO_ABOUT_DIR}/cargo-about"
+if [[ "${1:-}" == "--tool-paths" ]]; then
+  printf '%s\n' "${GO_LICENSES}" "${CARGO_ABOUT}"
+  exit 0
+fi
 
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 GOROOT="$(go env GOROOT)"
 export GOROOT
-mkdir -p "${BIN_DIR}"
-
-install_go_licenses() {
-  echo "licenses:notices — installing go-licenses ${GO_LICENSES_VERSION}" >&2
-  (cd "${GO_DIR}" && GOBIN="${BIN_DIR}" go install "github.com/google/go-licenses/v2@${GO_LICENSES_VERSION}")
-}
 
 install_cargo_about() {
   echo "licenses:notices — installing cargo-about ${CARGO_ABOUT_VERSION}" >&2
+  mkdir -p "${CARGO_ABOUT_DIR}"
+  local stage
+  stage="$(mktemp -d "${CARGO_ABOUT_DIR}/.install.XXXXXX")"
   # The installer places the executable one directory below the requested root.
   cargo install cargo-about \
     --version "${CARGO_ABOUT_VERSION}" \
     --locked \
     --features cli \
-    --root "${BIN_DIR}/cargo-about-root"
-  mv -f "${BIN_DIR}/cargo-about-root/bin/cargo-about" "${CARGO_ABOUT}"
-  rm -rf "${BIN_DIR}/cargo-about-root"
+    --root "${stage}"
+  mv -f "${stage}/bin/cargo-about" "${CARGO_ABOUT}"
+  rm -rf "${stage}"
 }
 
-if [[ ! -x "${GO_LICENSES}" ]]; then
-  install_go_licenses
-fi
+python3 "${ROOT}/scripts/analysis_tools.py" ensure go-licenses >&2
 if [[ ! -x "${CARGO_ABOUT}" ]]; then
   install_cargo_about
 fi

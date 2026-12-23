@@ -9,14 +9,11 @@ import sys
 import threading
 from pathlib import Path
 
-from artifact_paths import bin_dir
 from analysis_tools import ensure, toolchain
 from verification_lifecycle.go_flags import cgo_analysis_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT / "lycaon"
-BIN_DIR = bin_dir(ROOT)
-GOVULNCHECK = BIN_DIR / "govulncheck"
 ALLOWLIST = GO_DIR / "govulncheck-allowlist.yaml"
 # The vendored database makes the verdict follow the source. Refresh the pin with
 # ./task lint:vuln:vendor; upstream drift is caught by lint:vuln:fresh.
@@ -102,11 +99,11 @@ def package_groups(env: dict[str, str]) -> list[list[str]]:
     return [packages[start:start + size] for start in range(0, len(packages), size)]
 
 
-def run_govulncheck(env: dict[str, str], packages: list[str]) -> subprocess.CompletedProcess[str]:
+def run_govulncheck(binary: Path, env: dict[str, str], packages: list[str]) -> subprocess.CompletedProcess[str]:
     # Stream as it is produced; a run killed by a deadline otherwise leaves an
     # empty log.
     process = subprocess.Popen(
-        [str(GOVULNCHECK), "-db", database_url(), "-test", *packages],
+        [str(binary), "-db", database_url(), "-test", *packages],
         cwd=GO_DIR,
         env=env,
         stdout=subprocess.PIPE,
@@ -152,7 +149,7 @@ def parse_reported_ids(output: str) -> list[str]:
 
 def main() -> int:
     compiler = toolchain(ROOT)
-    ensure("govulncheck", ROOT, BIN_DIR, compiler)
+    binary = ensure("govulncheck", ROOT, compiler=compiler)
     allowed, allowed_goos = load_allowlist()
     env = cgo_analysis_environment(os.environ, GO_DIR)
     env["GOTOOLCHAIN"] = compiler
@@ -167,7 +164,7 @@ def main() -> int:
 
     outputs: list[str] = []
     for packages in package_groups(env):
-        proc = run_govulncheck(env, packages)
+        proc = run_govulncheck(binary, env, packages)
         if proc.returncode not in (0, 3):
             return proc.returncode if proc.returncode is not None else 1
         outputs.append(proc.stdout)

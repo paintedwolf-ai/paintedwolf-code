@@ -52,8 +52,7 @@ user@host` from a trusted workstation with SSH key access and a verified host
 key. It stages `HEAD` and verified decision heads (`BIALY_HEADS_DIR` overrides
 the local bin cache) without agent forwarding or remote GitHub login, runs
 `provision-host.sh --runner`, and removes the temporary checkout, build tree,
-and direnv approval on exit while keeping shared caches and toolchains. Move
-differing remote decision heads aside only when idle.
+and direnv approval on exit while keeping shared caches and toolchains.
 
 ### Build outputs, caches, and locks
 
@@ -62,7 +61,8 @@ resolves four roots (exported by `scripts/artifact-paths.sh`):
 
 - **artifact root**: receipts, logs, captures, background jobs, and perf reports;
 - **build directory**: executables compiled from this checkout;
-- **tool directory**: pinned third-party tools shared across checkouts;
+- **tool directory**: pinned third-party tools and decision heads shared across
+  checkouts, each under a path that names its version;
 - **lock root**: snapshot and capture locks.
 
 `pw-document-core` builds are shared by source digest. Per-checkout roots key on

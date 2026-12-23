@@ -11,9 +11,10 @@ source "$(dirname "$0")/artifact-paths.sh"
 source "$(dirname "$0")/snapshot-publish.sh"
 
 python3 "$ROOT/scripts/analysis_tools.py" ensure sqlc
+SQLC="$(python3 "$ROOT/scripts/analysis_tools.py" path sqlc)"
 
 sqlc_run() {
-  "${PW_BIN_DIR}/sqlc" "$@"
+  "${SQLC}" "$@"
 }
 
 run_generate() {

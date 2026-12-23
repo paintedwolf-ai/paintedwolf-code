@@ -11,8 +11,7 @@ fi
 # shellcheck source=artifact-paths.sh
 source "$(dirname "$0")/artifact-paths.sh"
 GOLANGCI_VERSION="v2.13.2"
-BIN_DIR="${PW_BIN_DIR}"
-GOLANGCI="${BIN_DIR}/golangci-lint"
+GOLANGCI="$(python3 "${ROOT}/scripts/analysis_tools.py" path golangci-lint)"
 GO_DIR="${ROOT}/lycaon"
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 # Checkout-specific caches preserve diagnostic paths outside the source tree.
@@ -20,7 +19,7 @@ CACHE_DIR="$(bash "${ROOT}/scripts/checkout-cache-dir.sh")"
 LINT_CACHE_KEY="$(python3 "${ROOT}/scripts/analysis_tools.py" key golangci-lint)"
 export GOLANGCI_LINT_CACHE="${CACHE_DIR}/golangci-cache-${LINT_CACHE_KEY}"
 export GOCACHE="${GOCACHE:-$(go env GOCACHE)}"
-mkdir -p "${BIN_DIR}" "${GOLANGCI_LINT_CACHE}" "${GOCACHE}"
+mkdir -p "${GOLANGCI_LINT_CACHE}" "${GOCACHE}"
 
 PYTHONPATH="${ROOT}/scripts${PYTHONPATH:+:${PYTHONPATH}}" python3 -m workflow_lint
 python3 "${ROOT}/scripts/analysis_tools.py" ensure golangci-lint

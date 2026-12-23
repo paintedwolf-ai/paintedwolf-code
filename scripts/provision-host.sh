@@ -114,8 +114,9 @@ fi
 
 cd "${REPO_DIR}"
 if "$runner"; then
-	# An existing release may be in use by another checkout.
-	heads="$(python3 scripts/artifact_paths.py bin "$PWD")/decide-heads"
+	manifest=lycaon/config/packs/painted-wolf/platform/host/decision-release.json
+	# Another checkout may be reading this release already.
+	heads="$(python3 scripts/stage-decide-heads.py --cache-dir --manifest "$manifest")"
 	source_heads="${BIALY_HEADS_DIR:-$heads}"
 	destination="$heads"
 	if [[ -e "$heads" ]]; then
@@ -123,7 +124,7 @@ if "$runner"; then
 		destination="$(python3 scripts/artifact_paths.py artifacts "$PWD")/verified-heads"
 	fi
 	python3 scripts/stage-decide-heads.py \
-		--manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
+		--manifest "$manifest" \
 		--source "$source_heads" --destination "$destination"
 	export BIALY_HEADS_DIR="$heads"
 	./task setup-dev -- --ci-inputs analysis

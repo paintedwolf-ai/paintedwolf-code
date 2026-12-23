@@ -258,11 +258,17 @@ func TestOpenGrepDevTaskRestagesOnEveryRun(t *testing.T) {
 	f := newScannerScriptFixture(t)
 	scannerScriptFile(t, filepath.Join(f.root, "Taskfile.yml"), contractcheck.ReadRepoFile(t, contractcheck.RepoRoot(t), "Taskfile.yml"))
 	// The wrapper runs the pinned Task from the fixture's tool directory.
-	resolved, err := exec.CommandContext(t.Context(), "python3", filepath.Join(contractcheck.RepoRoot(t), "scripts", "artifact_paths.py"), "bin", contractcheck.RepoRoot(t)).Output()
-	contractcheck.FailErr(t, "resolve the pinned tool directory", err)
-	pinnedTask, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(resolved)), "task"))
+	pinnedPath := func(env ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "python3", filepath.Join(contractcheck.RepoRoot(t), "scripts", "analysis_tools.py"), "path", "task")
+		cmd.Env = append(os.Environ(), env...)
+		path, err := cmd.Output()
+		contractcheck.FailErr(t, "resolve the pinned Task path", err)
+		return strings.TrimSpace(string(path))
+	}
+	pinnedTask, err := os.ReadFile(pinnedPath())
 	contractcheck.FailErr(t, "read the pinned Task binary", err)
-	scannerScriptFile(t, filepath.Join(f.paths.Bin, "task"), string(pinnedTask))
+	scannerScriptFile(t, pinnedPath("PW_BIN_DIR="+f.paths.Bin), string(pinnedTask))
 	run := func() {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), filepath.Join(contractcheck.RepoRoot(t), "task"), "--dir", f.root, "--taskfile", filepath.Join(f.root, "Taskfile.yml"), "build:lycaon-dev")

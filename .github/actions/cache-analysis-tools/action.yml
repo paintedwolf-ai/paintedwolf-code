@@ -28,55 +28,43 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        printf 'bin=%s\n' "$(python3 scripts/artifact_paths.py bin "${GITHUB_WORKSPACE}")" >> "${GITHUB_OUTPUT}"
-        printf 'base=%s\n' "$(python3 scripts/analysis_tools.py key base)" >> "${GITHUB_OUTPUT}"
-        printf 'lint=%s\n' "$(python3 scripts/analysis_tools.py key lint)" >> "${GITHUB_OUTPUT}"
-        printf 'vulnerabilities=%s\n' "$(python3 scripts/analysis_tools.py key vulnerabilities)" >> "${GITHUB_OUTPUT}"
+        for tools in base lint vulnerabilities; do
+          printf '%s=%s\n' "${tools}" "$(python3 scripts/analysis_tools.py key "${tools}")" >> "${GITHUB_OUTPUT}"
+          printf '%s-paths<<END\n%s\nEND\n' "${tools}" "$(python3 scripts/analysis_tools.py path "${tools}")" >> "${GITHUB_OUTPUT}"
+        done
 
     - id: base
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/task
-          ${{ steps.paths.outputs.bin }}/sqlc
+        path: ${{ steps.paths.outputs.base-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.base }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
     - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.base.outputs.cache-hit != 'true' && (inputs.tools == 'base' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/task
-          ${{ steps.paths.outputs.bin }}/sqlc
+        path: ${{ steps.paths.outputs.base-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.base }}
     - id: lint
       if: inputs.tools == 'lint' || inputs.tools == 'all'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/golangci-lint
-          ${{ steps.paths.outputs.bin }}/deadcode
-          ${{ steps.paths.outputs.bin }}/actionlint
+        path: ${{ steps.paths.outputs.lint-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.lint }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
     - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.lint.outputs.cache-hit != 'true' && (inputs.tools == 'lint' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/golangci-lint
-          ${{ steps.paths.outputs.bin }}/deadcode
-          ${{ steps.paths.outputs.bin }}/actionlint
+        path: ${{ steps.paths.outputs.lint-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.lint }}
     - id: vulnerabilities
       if: inputs.tools == 'vulnerabilities' || inputs.tools == 'all'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/govulncheck
+        path: ${{ steps.paths.outputs.vulnerabilities-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.vulnerabilities }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
     - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.vulnerabilities.outputs.cache-hit != 'true' && (inputs.tools == 'vulnerabilities' || inputs.tools == 'all')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/govulncheck
+        path: ${{ steps.paths.outputs.vulnerabilities-paths }}
         key: analyzers-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.vulnerabilities }}

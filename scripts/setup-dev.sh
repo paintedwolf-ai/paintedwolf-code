@@ -107,8 +107,7 @@ validate_toolchains
 
 echo "==> Preparing decision heads"
 python3 scripts/stage-decide-heads.py --provision \
-  --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
-  --destination "${PW_BIN_DIR}/decide-heads"
+  --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json
 
 bootstrap_golangci_lint
 
@@ -163,5 +162,5 @@ echo ""
 if command -v direnv >/dev/null 2>&1; then
 	direnv exec "${ROOT}" task --version
 else
-	"${PW_BIN_DIR}/task" --version
+	"$(python3 scripts/analysis_tools.py path task)" --version
 fi

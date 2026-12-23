@@ -32,11 +32,11 @@ class LiveGoBatchTests(support.BatchFixture):
         (self.scripts / "document-core-env.sh").write_text(
             "#!/usr/bin/env bash\nexport LYCAON_DOCUMENT_CORE_BINARY=/nonexistent/document-core\n")
         shutil.copy2(SCRIPT.parent.parent / "task", self.repo / "task")
-        from artifact_paths import bin_dir
-        task_src = bin_dir(SCRIPT.parent.parent) / "task"
+        import analysis_tools
         bin_dir_target = self.root / "bin"
-        bin_dir_target.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(task_src, bin_dir_target / "task")
+        task_target = analysis_tools.path("task", directory=bin_dir_target)
+        task_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(analysis_tools.path("task"), task_target)
         self.env["PW_BIN_DIR"] = str(bin_dir_target)
         (self.tools / "go").unlink()
         self.env.update(GOCACHE=self.cache, GOROOT=self.goroot,

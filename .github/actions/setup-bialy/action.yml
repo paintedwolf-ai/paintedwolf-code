@@ -7,9 +7,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # The default lookup location: verification receives only declared environment.
-        HEADS_DIR="$(python3 scripts/artifact_paths.py bin "${GITHUB_WORKSPACE}")/decide-heads"
         MANIFEST=lycaon/config/packs/painted-wolf/platform/host/decision-release.json
+        # The default lookup location: verification receives only declared environment.
+        HEADS_DIR="$(python3 scripts/stage-decide-heads.py --cache-dir --manifest "${MANIFEST}")"
         unset BIALY_HEADS_DIR
-        python3 scripts/stage-decide-heads.py --provision --manifest "${MANIFEST}" --destination "${HEADS_DIR}"
+        python3 scripts/stage-decide-heads.py --provision --manifest "${MANIFEST}"
         printf 'BIALY_HEADS_DIR=%s\n' "${HEADS_DIR}" >> "${GITHUB_ENV}"
