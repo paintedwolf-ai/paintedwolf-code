@@ -27,6 +27,7 @@ const (
 	Syntax           ErrorKind = "syntax"
 	UnknownObject    ErrorKind = "unknown_object"
 	UnknownName      ErrorKind = "unknown_name"
+	AttachRefused    ErrorKind = "attach_refused"
 	Missing          ErrorKind = "missing"
 	Recovery         ErrorKind = "recovery"
 	Stale            ErrorKind = "stale"
@@ -191,6 +192,28 @@ func Discovery(err error) (string, bool) {
 		return "", false
 	}
 	return e.relation, true
+}
+
+// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
+// replay or extend an earlier committed write in the same batch (for example,
+// a prose-only refusal or a read-only example query).
+func (k ErrorKind) RecoverySafeAfterCommit() bool {
+	return false
+}
+
+// RecoveryTarget extracts the public relation name, if any, that recovery
+// should target for this stop error, and reports whether recovery may be
+// attached for this stop kind.
+func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
+	if rel, ok := Discovery(err); ok {
+		return rel, true
+	}
+	switch reason {
+	case ReadOnly, AttachRefused, UnknownName:
+		return "", true
+	default:
+		return "", false
+	}
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer

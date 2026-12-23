@@ -116,7 +116,7 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 					return errors.New("private-a")
 				}
 				return ctx.Err()
-			}}, nil
+			}, Refusal: func(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }}, nil
 		},
 	})
 	testutil.FailErr(t, "svc.ExecuteTool failed", err)

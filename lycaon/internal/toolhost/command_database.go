@@ -65,7 +65,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			if errors.Is(err, shell.ErrUnknownName) {
 				kind = shell.UnknownName
 			}
-			return command.NativePrepared{}, DatabaseStop(kind, err, shell.Result{})
+			stop := DatabaseStop(kind, err, shell.Result{})
+			if kind == shell.UnknownName {
+				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
+			}
+			return command.NativePrepared{}, stop
 		}
 		frame := paths.ToolContext().Host.Databases
 		spec, _, err := commandprogram.ResolveCommand(request.Argv)
@@ -167,18 +171,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					if reason == shell.ReviewDenied && gate.Challenged() {
 						cause.Data["database_review"] = true
 					}
-					if relation, ok := shell.Discovery(err); ok && scope.Standalone && !result.Partial() && len(result.Commits) == 0 {
-						cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) (string, string) {
-							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
-								return "", ""
-							}
-							// The standing prompt spells the database with this same word.
-							operand, _, _ := frame.Operand(entry.RootID(), entry.Label)
-							if operand == "" {
-								return "", ""
-							}
-							return operand, relation
-						}
+					// Recovery is attached only where it cannot replay or extend an
+					// earlier committed write: either the stop kind's recovery is safe
+					// after commits, or the invocation is standalone, complete, and has
+					// no commits.
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
+						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
 					outcome.StopCode = cause.Code

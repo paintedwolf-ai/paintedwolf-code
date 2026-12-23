@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
@@ -56,19 +57,22 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
-					if variant.command != "" && !committed {
-						rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
+					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
+					rejection.Data["database_roots_more"] = 3
+					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
+					if variant.command != "" && discoverable {
+						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
-								return "", ""
+								return toolrejection.DatabaseRecovery{}, false
 							}
-							return visibleDatabase, variant.relation
+							return toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}, true
 						}
 					}
 					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
+					if discoverable && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -102,7 +106,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
-	return nil
+	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 
 type databaseStopCase struct {
@@ -118,7 +122,7 @@ func databaseStops() []databaseStopCase {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	return cases

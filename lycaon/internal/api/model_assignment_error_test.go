@@ -55,7 +55,7 @@ func TestModelPolicyCatalogFailureAndRecovery(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable || body.Code != wire.ApiErrorCodeProviderCatalogUnavailable || !body.Retryable {
 		t.Fatalf("unavailable response = %d %s", response.Code, response.Body.String())
 	}
-	if body.Details["provider_id"] != testProviderID || body.Details["model"] != "model-x" || len(body.Details) != 2 {
+	if body.Details["provider_id"] != testProviderID || body.Details["model"] != "model-x" || body.Details["role"] != llm.PolicySlotCoordinator || body.Details["reject_code"] != string(body.Code) {
 		t.Fatalf("catalog identity = %+v", body.Details)
 	}
 	if strings.Contains(response.Body.String(), "private provider diagnostic") {
@@ -89,7 +89,45 @@ func TestModelPolicyCatalogFailureAndRecovery(t *testing.T) {
 	if response.Code != http.StatusBadRequest || body.Code != wire.ApiErrorCodeInvalidRequest {
 		t.Fatalf("authoritative absence = %d %s", response.Code, response.Body.String())
 	}
+	if body.Details["reject_code"] != "unknown_model" || !strings.Contains(body.Message, "absent-model") {
+		t.Fatalf("missing catalog diagnosis: %+v", body)
+	}
 	if completions.Load() != 0 {
 		t.Fatalf("assignment made %d completion requests", completions.Load())
+	}
+}
+
+func TestRejectedRoleAssignmentsIdentifyTheSlotWithoutSaving(t *testing.T) {
+	server, base := newProviderTestServerAt(t, "https://example.invalid", withTestUserNotices(t))
+	store := server.Admin.Project.Verification.LLMService.Policy
+	before, err := store.Overlay(llm.SettingsScopeGlobal, "")
+	testutil.FailErr(t, "read policy", err)
+	ref := llm.ModelRef{ProviderID: "removed-provider", Model: "accounts/example/models/a"}
+	for role, label := range map[string]string{
+		llm.PolicySlotCoordinator: "Coordinator", llm.PolicySlotLite: "Summarizer", llm.PolicySlotAgentPool: "Worker",
+	} {
+		var value any = ref
+		if role == llm.PolicySlotAgentPool {
+			value = llm.AgentPool{Selection: llm.PoolSelectionFirst, Models: []llm.ModelRef{ref}}
+		}
+		payload, err := json.Marshal(map[string]any{role: value})
+		testutil.FailErr(t, "encode role", err)
+		req := httptest.NewRequest(http.MethodPatch, base+"/v1/settings/model-policy", strings.NewReader(string(payload)))
+		req.Header.Set("Authorization", "Bearer "+TestAPIToken)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		var body wire.ErrorResponse
+		testutil.FailErr(t, "decode refusal", json.Unmarshal(w.Body.Bytes(), &body))
+		if w.Code != http.StatusBadRequest || body.Details["role"] != role || body.Details["reject_code"] != "unknown_provider" ||
+			body.Details["provider_id"] != ref.ProviderID || body.Details["model"] != ref.Model ||
+			!strings.Contains(body.Message, label) || !strings.Contains(body.Message, ref.Model) || !strings.Contains(body.Message, ref.ProviderID) {
+			t.Fatalf("%s refusal = %d %+v", role, w.Code, body)
+		}
+		after, err := store.Overlay(llm.SettingsScopeGlobal, "")
+		testutil.FailErr(t, "read rejected policy", err)
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("%s rejection changed policy", role)
+		}
 	}
 }

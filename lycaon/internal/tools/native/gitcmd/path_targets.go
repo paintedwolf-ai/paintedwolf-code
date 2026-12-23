@@ -24,10 +24,11 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 		if !target.Unresolved && !projectpaths.DeviceOperand(field, write) {
 			return
 		}
+		// A database address keeps its own spelling so its refusal names
+		// the entry, not a path beneath the checkout.
 		if projectpaths.DatabaseAddress(paths, field.Value) {
 			target.Unresolved = true
-		}
-		if !filepath.IsAbs(field.Value) {
+		} else if !filepath.IsAbs(field.Value) {
 			target.Path = filepath.Join(directory, field.Value)
 		}
 		targets = append(targets, target)

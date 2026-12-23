@@ -217,7 +217,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
 	if _, managed := DatabasePath(p, operand); managed {
-		return BoundPath{}, invalidOperand(operand, "protected session database")
+		return BoundPath{}, DatabaseRefusal(p, operand, write)
 	}
 	if err := ValidateNativeOperand(operand); err != nil {
 		return BoundPath{}, err
@@ -297,7 +297,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
-	bound.protectLink = storageProtection(ctx, p.context, resolved)
+	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
 	}
@@ -310,7 +310,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 			return err
 		}
 		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
-			return invalidOperand(resolved.DisplayPath, "protected session database")
+			return DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 		}
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
@@ -350,7 +350,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 				return Resolved{}, err
 			}
 			if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
-				return Resolved{}, invalidOperand(resolved.DisplayPath, "protected session database")
+				return Resolved{}, DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 			}
 			return resolveMutationScope(ctx, p.boundary, p.context, authority)
 		}

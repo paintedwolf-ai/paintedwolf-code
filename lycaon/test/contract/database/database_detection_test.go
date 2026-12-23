@@ -237,7 +237,7 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, 
 		revoke  bool
 		witness string
 	}{
-		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, ""},
+		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, "calls"},
 		{`printf 'select 1;create table y(i);' | sqlite3 "$db/root.db"`, shell.ReadOnly, false, ""},
 		{`sqlite3 "$db/root.db" 'select * from missing'`, shell.UnknownObject, false, "calls"},
 		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, false, columnWitness},
