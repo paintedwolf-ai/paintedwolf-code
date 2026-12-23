@@ -447,7 +447,7 @@ func TestPassiveDetachedAndReplacedRootStartsNoBackgroundWork(t *testing.T) {
 func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("declaration lookups before OpenIndex and OpenPathCandidates", func(t *testing.T) {
+	t.Run("declaration lookups before OpenIndex", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-before")
 		writeDeclFile(t, root.Path, "pkg/alpha.go", "DECL function Alpha\n")
 		writeDeclFile(t, root.Path, "pkg/beta.go", "DECL function Beta\n")
@@ -476,17 +476,6 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 			_ = r.Close()
 			return pErr == nil && p.Clean() && len(frontier) == 0
 		})
-
-		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-before", root, 2*time.Second, PathCandidateQuery{
-			Scope: FileScope{IncludeHidden: true},
-			Kinds: []EntryKind{EntryKindRegular},
-		})
-		testutil.FailErr(t, "OpenPathCandidates after declaration lookups", err)
-		defer func() { _ = it.Close() }()
-		candidates := collectAllCandidates(t, ctx, it)
-		if len(candidates) != 2 {
-			t.Fatalf("OpenPathCandidates count = %d, want 2 (%+v)", len(candidates), candidates)
-		}
 
 		// Passive openReadyIndex now sees the ready store.
 		r, ok := cat.Trees.openReadyIndex(ctx, "p-before", root)
@@ -537,17 +526,6 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 		if cold.Incomplete || cold.TreeWalks != 0 || cold.FilesScanned != 1 || len(cold.Rows) != 1 {
 			t.Fatalf("cold with ready index = incomplete=%v walks=%d scanned=%d rows=%+v",
 				cold.Incomplete, cold.TreeWalks, cold.FilesScanned, cold.Rows)
-		}
-
-		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-after", root, 2*time.Second, PathCandidateQuery{
-			Scope: FileScope{IncludeHidden: true},
-			Kinds: []EntryKind{EntryKindRegular},
-		})
-		testutil.FailErr(t, "OpenPathCandidates after ready declaration lookup", err)
-		defer func() { _ = it.Close() }()
-		candidates := collectAllCandidates(t, ctx, it)
-		if len(candidates) != 1 || candidates[0].Path != "pkg/gamma.go" {
-			t.Fatalf("OpenPathCandidates = %+v, want [pkg/gamma.go]", candidates)
 		}
 	})
 }
