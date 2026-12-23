@@ -371,7 +371,7 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 			stored.CompletedAt = new(time.Now().UTC())
 		}
 		if c.status == api.WorkflowRunStatusFailed {
-			stored.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode}
+			stored.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode, Message: "The report was not accepted."}
 		}
 		testutil.FailErr(t, "set run status", h.mgr.Store.State.Update(ctx, stored))
 	}
