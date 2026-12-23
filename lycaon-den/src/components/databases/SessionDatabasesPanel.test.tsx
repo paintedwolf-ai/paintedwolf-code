@@ -1,6 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { LycaonApiError } from "../../api/http.ts";
 import type { DatabaseArchiveRequest, DatabaseGap, DatabaseGapReason, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -202,4 +203,14 @@ it.each<[string, Partial<SessionDatabase>, string]>([
   expect(archive.mock.calls[1]![0]).toBe(session);
   expect(archive.mock.calls[1]![1]).toMatchObject({ generation: change.generation ?? row.generation, root_id: change.root_id ?? rootId });
   expect(archive.mock.calls[1]![1].operation_id).not.toBe(archive.mock.calls[0]![1].operation_id);
+});
+
+it.each([
+  [new LycaonApiError("The proposal cannot change this file yet.", 409, "database_source_refused"), /cannot change this file yet/],
+  [new Error("offline"), /Refresh before continuing/],
+])("gives the reason a review could not be opened", async (failure, reason) => {
+  const { review } = mount(async () => preview);
+  review.mockRejectedValueOnce(failure);
+  await click("Review source changes");
+  expect((await screen.findByRole("alert")).textContent).toMatch(reason);
 });

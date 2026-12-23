@@ -47,9 +47,20 @@ func DatabasePrivateRefusal(tc tools.ToolContext, boundary *sandbox.Boundary, op
 	}}
 }
 
+// databaseFault answers for a database address in a chat whose databases could
+// not be opened. Nothing is known about the operand itself.
+func databaseFault(fault error, operand string) *toolrejection.ToolReject {
+	stop := DatabaseStop(shell.Kind(fault), fault, shell.Result{})
+	stop.Data["path"] = operand
+	return stop
+}
+
 // DatabaseRejection classifies operand against the namespace: private
 // storage, a name no visible entry matches, or a protected entry.
 func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *toolrejection.ToolReject {
+	if fault := p.context.Host.DatabaseFault; fault != nil {
+		return databaseFault(fault, operand)
+	}
 	code := policycode.CommandDatabaseOperandProtected
 	var entry *workspace.Entry
 	if DatabasePrivate(p, operand) {

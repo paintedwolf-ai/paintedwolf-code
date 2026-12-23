@@ -437,7 +437,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	// An unknown name has a code of its own, so it needs no classification flag.
 	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true, shell.Unreadable: true}
 	for kind, want := range flags {
-		stop := DatabaseStop(kind, limit, result)
+		stop := projectpaths.DatabaseStop(kind, limit, result)
 		code, visibility := policycode.CommandDatabaseStopped, api.ToolResultUiVisibilityBenign
 		if unverified[kind] {
 			code, visibility = policycode.CommandDatabaseStateUnverified, api.ToolResultUiVisibilityNormal
@@ -450,7 +450,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "SELECT 1" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
+			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "`SELECT 1`" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 		for flag := range classifications {
@@ -459,7 +459,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 			}
 		}
 	}
-	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
+	bare := projectpaths.DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
 	for _, fact := range []string{"database_line", "database_text", "database_resume_line", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
@@ -470,7 +470,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	}
 	// Files left out by a read no path prefix narrows are counted without
 	// the prefix fact.
-	unscoped := DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
+	unscoped := projectpaths.DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
 	if _, set := unscoped.Data["database_limited_prefix"]; set || unscoped.Data["database_limited_files"] != int64(3) {
 		t.Fatalf("unscoped stop facts %v", unscoped.Data)
 	}

@@ -32356,6 +32356,7 @@ components:
         - database_limit_reached
         - database_damaged
         - database_commit_unconfirmed
+        - database_source_refused
         - database_unreadable
         - watch_capacity_reached
       x-error-recovery:

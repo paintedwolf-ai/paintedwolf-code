@@ -5,6 +5,7 @@ import type { DatabaseGap, DatabasePlan, DatabaseReviewResult, SessionDatabase }
 import { DATABASE_GAP_SCOPE } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
+import { databaseFailureCopy } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
 import { InvestigationActions, type InvestigationReceipts } from "./InvestigationActions.tsx";
 import { PendingRequests } from "./pending-requests.ts";
@@ -17,6 +18,8 @@ type Props = {
   review: boolean;
 };
 
+const unavailable = "Database unavailable or changed. Refresh before continuing.";
+
 export function SessionDatabasesPanel(props: Props) {
   const pendingInvestigations: InvestigationReceipts = new PendingRequests();
   const pendingArchives: ArchiveReviews = new PendingRequests();
@@ -24,7 +27,7 @@ export function SessionDatabasesPanel(props: Props) {
   const [entries, setEntries] = createSignal<SessionDatabase[]>([]);
   const [gaps, setGaps] = createSignal<DatabaseGap[]>([]);
   const [selection, setSelection] = createSignal<DatabaseReviewResult>();
-  const [error, setError] = createSignal(false);
+  const [error, setError] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [status, setStatus] = createSignal("");
   const scope = () => JSON.stringify([props.projectId, props.sessionId, props.revision, props.review]);
@@ -39,7 +42,7 @@ export function SessionDatabasesPanel(props: Props) {
     setEntries([]);
     setGaps([]);
     setSelection(undefined);
-    setError(false);
+    setError("");
     setBusy(false);
     return ++sequence;
   }
@@ -59,8 +62,8 @@ export function SessionDatabasesPanel(props: Props) {
       loaded = owner;
       setEntries(result.entries);
       setGaps(result.coverage.gaps);
-    } catch {
-      if (ticket === sequence) setError(true);
+    } catch (cause) {
+      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable));
     } finally {
       if (ticket === sequence) setBusy(false);
     }
@@ -81,7 +84,7 @@ export function SessionDatabasesPanel(props: Props) {
     const ticket = ++sequence;
     setBusy(true);
     setSelection(undefined);
-    setError(false);
+    setError("");
     try {
       const result = await props.client.reviewSessionDatabase(props.sessionId, {
         root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action,
@@ -90,7 +93,7 @@ export function SessionDatabasesPanel(props: Props) {
       if (action === "inspect") {
         if (result.plan.proposal_id !== plan.proposal_id || result.plan.digest !== plan.digest ||
             result.plan.state !== "ready" || result.changes.length !== plan.files || !plan.files) {
-          setError(true);
+          setError(unavailable);
           return;
         }
         setSelection(result);
@@ -102,8 +105,8 @@ export function SessionDatabasesPanel(props: Props) {
             : result.plan.state);
         await refresh();
       }
-    } catch {
-      if (ticket === sequence) setError(true);
+    } catch (cause) {
+      if (ticket === sequence) setError(databaseFailureCopy(cause, unavailable));
     } finally {
       if (ticket === sequence) setBusy(false);
     }
@@ -117,7 +120,7 @@ export function SessionDatabasesPanel(props: Props) {
       <Show when={open()}>
         <DenButton compact variant="ghost" disabled={busy()} onClick={() => void refresh()}>Refresh</DenButton>
         <p role="status">{status()}</p>
-        <Show when={error()}><p role="alert">Database unavailable or changed. Refresh before continuing.</p></Show>
+        <Show when={error()}><p role="alert">{error()}</p></Show>
         <Show when={!busy() && !error() && !entries().length && !gaps().length}><p>No available databases</p></Show>
         <For each={gaps()}>{(gap) => (
           <p>
