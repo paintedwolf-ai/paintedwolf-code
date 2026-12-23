@@ -453,22 +453,35 @@ func TestRelationsReadOneSnapshot(t *testing.T) {
 	w := h.hire(t, "one")
 	h.start(t, w, nil)
 	write(t, h.edit(t, w, "root-a", "main.go"), "package main // one\n")
-	tx, err := h.db.BeginReadTx(t.Context())
-	testutil.FailErr(t, "take snapshot", err)
-	defer func() { _ = tx.Rollback() }()
-	var before int
-	testutil.FailErr(t, "begin snapshot", tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_results`).Scan(&before))
-	h.finish(t, w)
-	fresh := h.readers(coordinator)
-	h.source.Snapshot = func(context.Context) (*sql.Tx, func(), error) { return tx, func() {}, nil }
-	held := h.readers(coordinator)
-	counts := func(readers recordrelations.Readers) [3]int {
-		return [3]int{len(rows(t, readers.OverlayPaths)), len(rows(t, readers.PromotionOrder)), len(rows(t, readers.OverlayConflicts))}
+	// hold keeps a snapshot of now and reads the relations from it.
+	hold := func() func() [3]int {
+		t.Helper()
+		tx, err := h.db.BeginReadTx(t.Context())
+		testutil.FailErr(t, "take snapshot", err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+		var results int
+		testutil.FailErr(t, "begin snapshot", tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_results`).Scan(&results))
+		src := h.source
+		src.Snapshot = func(context.Context) (*sql.Tx, func(), error) { return tx, func() {}, nil }
+		var readers recordrelations.Readers
+		resultrelations.Bind(&readers, src, recordrelations.Reach{Topology: recordrelations.Topology{SessionID: coordinator}})
+		return func() [3]int {
+			return [3]int{len(rows(t, readers.OverlayPaths)), len(rows(t, readers.PromotionOrder)), len(rows(t, readers.OverlayConflicts))}
+		}
 	}
-	if got := counts(held); got != [3]int{} {
+	running := hold()
+	h.finish(t, w)
+	pending := hold()
+	_, err := h.merge.PromoteOverlay(t.Context(), coordinator, w.task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "promote", err)
+	landed := hold()
+	if got := running(); got != [3]int{} {
 		t.Fatalf("a snapshot taken before the result reads %v", got)
 	}
-	if got := counts(fresh); got != [3]int{1, 1, 1} {
-		t.Fatalf("a later snapshot reads %v", got)
+	if got := pending(); got != [3]int{1, 1, 1} {
+		t.Fatalf("a snapshot taken before the landing reads %v", got)
+	}
+	if got := landed(); got[1] != 0 || got[2] != 0 {
+		t.Fatalf("a landed result still waits to land: %v", got)
 	}
 }
