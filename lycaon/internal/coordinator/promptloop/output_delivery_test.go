@@ -151,8 +151,8 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 	testutil.FailErr(t, "marshal sensitive diff", err)
 	sess := &api.Session{ID: "screened-git", ProjectID: testdbseed.DefaultProjectID}
 	got := toolInvocation{content: raw}
-	if reject := loop.Batch.admitToolOutput(t.Context(), sess, api.ToolCall{ID: "call-1", Name: "git_diff"}, &got); reject != nil {
-		t.Fatalf("screened diff rejected: %+v", reject)
+	if admitted := loop.Batch.admitToolOutput(t.Context(), sess, api.ToolCall{ID: "call-1", Name: "git_diff"}, &got); admitted.reject != nil {
+		t.Fatalf("screened diff rejected: %+v", admitted.reject)
 	}
 	exposure.Absent(t, got.content, storageBoundarySecret)
 	for _, rel := range tooloutput.SpillPaths(got.content) {

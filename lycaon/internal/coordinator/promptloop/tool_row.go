@@ -196,7 +196,8 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 		if fit.reject != nil {
 			// A result that already is a refusal keeps its own code.
 			if !out.refused() {
-				l.refuseToolRow(ctx, sessionID, sess, out, row, fit, st)
+				call, toolCtx := out.call()
+				l.refuseToolRow(ctx, sessionID, sess, out, row, l.Tools.refuseOutputDelivery(ctx, sess, call, toolCtx, out.run, fit.reject.Code, fit.reject.Data), st)
 			}
 			row.raw = nil
 			if !projectsWithin(row.stored, maxBytes) {
@@ -220,6 +221,15 @@ func (out *toolCallOutcome) refused() bool {
 	return out.endTurn != nil || out.toolMsg.ToolResult == nil || out.toolMsg.ToolResult.Outcome == api.ToolResultOutcomeRejected
 }
 
+// call is the finished call and the context it ran in.
+func (out *toolCallOutcome) call() (api.ToolCall, tools.ToolContext) {
+	call := api.ToolCall{ID: out.toolMsg.ToolResult.ToolCallID, Name: out.toolName, Args: out.toolArgs}
+	if out.toolCtx == nil {
+		return call, tools.ToolContext{}
+	}
+	return call, *out.toolCtx
+}
+
 // rowCode is the code a row is cut to: its own, or the refusal's.
 func (l *toolInvocations) rowCode(ctx context.Context, sessionID string, row *resultRow, fit outputFit) policycode.Code {
 	if result := row.stored.ToolResult; result != nil && len(result.Codes) > 0 {
@@ -230,13 +240,8 @@ func (l *toolInvocations) rowCode(ctx context.Context, sessionID string, row *re
 
 // refuseToolRow replaces a result that cannot be shortened with a refusal. The
 // call ran and its evidence stands, so the row keeps its handles.
-func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, fit outputFit, st *promptLoopTurnState) {
-	call := api.ToolCall{ID: out.toolMsg.ToolResult.ToolCallID, Name: out.toolName, Args: out.toolArgs}
-	var toolCtx tools.ToolContext
-	if out.toolCtx != nil {
-		toolCtx = *out.toolCtx
-	}
-	run := l.Tools.refuseOutputDelivery(ctx, sess, call, toolCtx, out.run, fit.reject.Code, fit.reject.Data)
+func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, run toolInvocation, st *promptLoopTurnState) {
+	call, _ := out.call()
 	refused := l.settleRejectedInvocation(ctx, sess, sessionID, call, out.toolMsg.ToolResult.AssistantMessageID, run)
 	refused.index, refused.toolArgs, refused.toolCtx = out.index, out.toolArgs, out.toolCtx
 	refused.toolMsg.CreatedAt = out.toolMsg.CreatedAt
