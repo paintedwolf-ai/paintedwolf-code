@@ -343,11 +343,14 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	stale, reused := partitionStaleFiles(broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion)
 	maxBytes := req.MaxFileBytes
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
+	stale, reused := partitionStaleFiles(
+		osRoot, opener, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion,
+		m.stampOf, maxBytes,
+	)
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
@@ -389,12 +392,16 @@ func (m *Manager) reconcileStore(
 }
 
 func partitionStaleFiles(
+	osRoot *os.Root,
+	opener *rootFileOpener,
 	broadFiles []DiscoveredFile,
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
 	existing map[string]fileRecord,
 	dirty dirtySnapshot,
 	parserVersion string,
+	stampOf func(os.FileInfo) FileStamp,
+	maxBytes int64,
 ) ([]DiscoveredFile, int) {
 	var stale []DiscoveredFile
 	reused := 0
@@ -411,13 +418,39 @@ func partitionStaleFiles(
 			f.RevisionKey != "" &&
 			rec.parserVersion == parserVersion &&
 			rec.verifiedSeq >= reqSeq &&
-			declRevisionMatches(rec.revisionKey, f) {
+			canReuseFileRecord(osRoot, opener, f, rec, stampOf, maxBytes) {
 			reused++
 			continue
 		}
 		stale = append(stale, f)
 	}
 	return stale, reused
+}
+
+func canReuseFileRecord(
+	osRoot *os.Root,
+	opener *rootFileOpener,
+	f DiscoveredFile,
+	rec fileRecord,
+	stampOf func(os.FileInfo) FileStamp,
+	maxBytes int64,
+) bool {
+	if rec.contentSHA256 == "" {
+		return false
+	}
+	if f.CatalogMetaOnly {
+		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
+			return false
+		}
+	} else {
+		if rec.revisionKey != f.RevisionKey {
+			return false
+		}
+		if f.ContentSHA256 != "" {
+			return rec.contentSHA256 == f.ContentSHA256
+		}
+	}
+	return fileMatchesPersistedDigest(osRoot, opener, f.Path, rec.revisionKey, rec.contentSHA256, stampOf, maxBytes)
 }
 
 func computeTombstones(

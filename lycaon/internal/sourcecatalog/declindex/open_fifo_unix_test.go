@@ -112,7 +112,7 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 				state:      DeclarationStateComplete,
 				openedInfo: openedInfo,
 				readBytes:  int64(len(recheckContent)),
-			}, mgr.stampOf)
+			}, mgr.stampOf, maxDeclarationFileBytes)
 			if !recheckHookRan {
 				t.Fatal("expected beforeOpen hook to run between Lstat and Open in recheckFileBeforePublish")
 			}

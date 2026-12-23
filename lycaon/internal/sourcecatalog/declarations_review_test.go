@@ -664,8 +664,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen)
-		 VALUES(?, 'rev1', 'scale-v1', 'complete', '', 0, 1)`)
+		`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
+		 VALUES(?, 'rev1', 'rev1-sha', 'scale-v1', 'complete', '', 0, 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
@@ -677,7 +677,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	files := make([]declindex.DiscoveredFile, 0, totalFiles)
 	for i := range totalFiles {
 		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
-		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1"})
+		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1", ContentSHA256: "rev1-sha"})
 		var name string
 		switch {
 		case i < 10:
