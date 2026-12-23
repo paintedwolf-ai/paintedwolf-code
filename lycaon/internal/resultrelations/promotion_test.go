@@ -95,7 +95,7 @@ func TestPromotableIsWhatThePromotionAccepts(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		// arrange returns the result asked about and what holds it back.
-		arrange    func(t *testing.T, h *host) (handle, blockedBy string)
+		arrange func(t *testing.T, h *host) (handle, blockedBy string)
 		// settled reports a result with nothing left to land, which has no row.
 		settled    bool
 		promotable bool
