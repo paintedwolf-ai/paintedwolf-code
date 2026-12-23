@@ -171,7 +171,6 @@ func (m *Service) persistTurnClock(ctx context.Context, root string) {
 	}
 }
 
-// restoreTurnClock seeds an unclocked root from its newest durable clock.
 // resumeTurnClock restores the durable clock for a run about to accrue to it.
 // The run goes ahead without it.
 func (m *Service) resumeTurnClock(ctx context.Context, root string) {
@@ -180,6 +179,7 @@ func (m *Service) resumeTurnClock(ctx context.Context, root string) {
 	}
 }
 
+// restoreTurnClock seeds an unclocked root from its newest durable clock.
 func (m *Service) restoreTurnClock(ctx context.Context, root string) error {
 	if m == nil || (m.sessionStore == nil || m.turnStore == nil) || root == "" {
 		return nil

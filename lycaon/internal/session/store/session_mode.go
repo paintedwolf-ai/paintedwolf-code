@@ -64,13 +64,7 @@ func (a RootAuthority) WithModeIntent(intent *api.SessionMode) (api.SessionMode,
 	return *intent, nil
 }
 
-// modeRecords uses the caller's transaction or memory lock for reads and writes.
-type modeRecords interface {
-	ReadAuthority(context.Context, string) (RootAuthority, error)
-	StoreAuthority(context.Context, RootAuthority) error
-}
-
-func applyModeIntent(ctx context.Context, records modeRecords, id string, intent *api.SessionMode, start bool, validate func(api.SessionMode) error) error {
+func applyModeIntent(ctx context.Context, records sqlModeRecords, id string, intent *api.SessionMode, start bool, validate func(api.SessionMode) error) error {
 	root, err := records.ReadAuthority(ctx, id)
 	if err != nil {
 		return err
