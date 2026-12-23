@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 )
 
 // Invariant I2 and store enforcement: every read must name an existing message
@@ -80,7 +81,7 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	bigBody := strings.Repeat("x", 500)
 	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "append big", err)
-	bigFramed := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: big.Seq, Body: bigBody}, "")
+	bigFramed := recordstest.StockFraming(t).Worker.Bytes(len(bigBody))
 	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed - 1})
 	testutil.FailErr(t, "hard byte bound", err)
 	if len(bounded.Messages) != 0 || !bounded.More {
@@ -298,42 +299,26 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 	}
 }
 
-// A message at the 8,192-byte framed send limit fits whole inside the delivery
-// page budget under ListOutstanding's hard byte bound.
-func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
+// The largest message fits whole inside a delivery page, and a page takes no
+// message that would pass its byte bound.
+func TestListOutstandingFitsTheLargestMessage(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "bounded", "child-1", "job-1")
 
-	const maxFramedBytes = workerrecords.MaxMessageBodyBytes
 	artifactRef := "artifacts/note-001.md"
-	overhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 1, Body: "a", ArtifactRef: artifactRef}, "") - 1
-	body := strings.Repeat("a", maxFramedBytes-overhead)
-	rec, err := f.store.AppendMessage(t.Context(), f.coord, op("max-framed"), w.WorkerID, workerrecords.MessageSpec{
-		Body:        body,
-		ArtifactRef: artifactRef,
+	rec, err := f.store.AppendMessage(t.Context(), f.coord, op("largest"), w.WorkerID, workerrecords.MessageSpec{
+		Body: strings.Repeat("a", workerrecords.MaxMessageBodyBytes-len(artifactRef)), ArtifactRef: artifactRef,
 	})
-	testutil.FailErr(t, "append max framed message", err)
+	testutil.FailErr(t, "append the largest message", err)
 
-	for _, budget := range []int{workerrecords.MaxHistoryPageBytes, maxFramedBytes} {
+	framed := recordstest.StockFraming(t).Worker.Bytes(workerrecords.MaxMessageBodyBytes)
+	for budget, fits := range map[int]bool{workerrecords.MaxHistoryPageBytes: true, framed: true, framed - 1: false} {
 		page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
-			Limit:    workerrecords.MaxPageMessages,
-			MaxBytes: budget,
+			Limit: workerrecords.MaxPageMessages, MaxBytes: budget,
 		})
 		testutil.FailErr(t, fmt.Sprintf("list outstanding budget=%d", budget), err)
-		if len(page.Messages) != 1 || page.Messages[0].Seq != rec.Seq || page.More {
-			t.Fatalf("budget=%d returned len=%d more=%v, want 1 message (seq %d) whole", budget, len(page.Messages), page.More, rec.Seq)
+		if got := len(page.Messages) == 1; got != fits || page.More == fits || page.Bytes > budget {
+			t.Fatalf("budget=%d returned %d messages in %d bytes, more=%v; want seq %d to fit: %v", budget, len(page.Messages), page.Bytes, page.More, rec.Seq, fits)
 		}
-		if got := workerrecords.FramedMessageBytes(page.Messages[0], ""); got != maxFramedBytes {
-			t.Fatalf("budget=%d returned framed %d bytes, want %d", budget, got, maxFramedBytes)
-		}
-	}
-
-	under, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
-		Limit:    workerrecords.MaxPageMessages,
-		MaxBytes: maxFramedBytes - 1,
-	})
-	testutil.FailErr(t, "list outstanding under framed size", err)
-	if len(under.Messages) != 0 || !under.More {
-		t.Fatalf("budget=%d returned len=%d more=%v, want 0 (more=true)", maxFramedBytes-1, len(under.Messages), under.More)
 	}
 }

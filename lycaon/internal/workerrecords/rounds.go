@@ -170,7 +170,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, err
 	}
 	if spec.Instruction != "" {
-		if err := checkMessageSize(Message{Seq: w.NextMessageSeq, Body: spec.Instruction}, ""); err != nil {
+		if err := checkMessageSize(Message{Body: spec.Instruction}); err != nil {
 			return RoundReceipt{}, err
 		}
 	}
@@ -221,7 +221,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	var opening OutstandingPage
 	if spec.Instruction == "" {
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = openingInstructions(w, 0).page(ctx, q, s.framing)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -251,7 +251,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		opening, err = openingInstructions(w, 0).page(ctx, q, s.framing)
 		if err != nil {
 			return RoundReceipt{}, err
 		}

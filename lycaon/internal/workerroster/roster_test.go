@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "roster.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
-	f := &fixture{db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
+	f := &fixture{db: sqlDB, records: recordstest.New(t, sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.source = workerroster.Source{Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec}, Touches: f.touches, Shown: workerroster.NewShownQuestions()}
 	return f

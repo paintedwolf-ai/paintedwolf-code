@@ -9,7 +9,9 @@ schema:
       description: Result handle from the worker notice or roster.
     resolutions:
       type: array
-      description: One object per conflicting path; put action, content or hunks beside path
+      description: >-
+        One object per conflicting path; put action, content or hunks beside path. Only
+        `needs_review` paths need your choice; a `path_class` of artifact cannot be merged.
       items:
         type: object
         additionalProperties: false

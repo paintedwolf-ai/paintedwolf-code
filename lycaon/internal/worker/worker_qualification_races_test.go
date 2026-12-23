@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -153,7 +154,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	mgr.WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	ls := &mutableLaneState{inner: workerlane.NewM14State(queue)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)

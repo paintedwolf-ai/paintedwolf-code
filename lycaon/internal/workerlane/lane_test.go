@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -86,7 +87,7 @@ func newLaneFixture(t *testing.T) *laneFixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "lanes.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
 	testutil.FailErr(t, "create worker", err)

@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -94,7 +95,7 @@ func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID,
 	t.Helper()
 	reading, err := h.Sessions.Manager.Workers.State.ReadParent(ctx, &api.Session{ID: sessID, ProjectID: projectID})
 	testutil.FailErr(t, "read parent worker state for durable unaccounted handles", err)
-	recStore := workerrecords.New(h.DB)
+	recStore := recordstest.New(t, h.DB)
 	seen := map[string]bool{}
 	var handles []any
 	for _, jobID := range reading.Obligations().UnaccountedJobIDs {

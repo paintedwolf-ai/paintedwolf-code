@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,7 +77,7 @@ func TestRoundFrameMatchesExactRoundOpeningsAcrossRestartAndAllStartedBy(t *test
 
 	assertExactOpening(f.store, 2, []int64{c1.Seq, c2.Seq})
 	// Fresh store simulates restart + cold cache (equivalent to post-compaction re-read).
-	restarted := workerrecords.New(f.db)
+	restarted := recordstest.New(t, f.db)
 	assertExactOpening(restarted, 2, []int64{c1.Seq, c2.Seq})
 
 	// No reads recorded by admission.

@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -94,7 +95,7 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 	testutil.FailErr(t, "insert child session", err)
 
 	q := worker.NewSQLServices(sqlDB, 4).Queue
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	worker.SetSettlementContinuation(q, records, nil)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{

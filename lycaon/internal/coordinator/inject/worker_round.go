@@ -32,35 +32,17 @@ type WorkerRoundFrame struct {
 	CarriedSubscriptions []string
 }
 
-// RenderWorkerCharter renders one worker charter whole through the pack's
-// worker-charter template.
-func RenderWorkerCharter(ctx context.Context, renderer *prompts.InjectRenderer, charter api.WorkerTaskCharter) (string, error) {
-	rows := spawn.CharterRows(trimWorkerCharter(charter))
-	if len(rows) == 0 {
-		return "", nil
-	}
-	if renderer == nil {
-		return "", fmt.Errorf("worker charter inject renderer not configured")
-	}
-	rendered, err := anchor.RenderInform(ctx, anchor.InjectWorkerCharter, anchor.MatchContext{Surface: "worker"}, renderer, map[string]any{"charter": rows})
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(rendered), nil
-}
-
 // RenderWorkerRoundBlock renders host framing for the round and, as a
 // separate part, the charter and instructions the coordinator wrote.
 func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) (WorkerMessagesBlock, error) {
-	brief, err := RenderWorkerCharter(ctx, renderer, frame.Charter)
-	if err != nil {
-		return WorkerMessagesBlock{}, fmt.Errorf("render worker round charter: %w", err)
-	}
-	if brief == "" && len(frame.Instructions) == 0 {
+	charter := spawn.CharterRows(trimWorkerCharter(frame.Charter))
+	if len(charter) == 0 && len(frame.Instructions) == 0 {
 		return WorkerMessagesBlock{}, nil
 	}
-	if renderer == nil {
-		return WorkerMessagesBlock{}, fmt.Errorf("worker round inject renderer not configured")
+	render := sessionInforms(renderer, sessionID)
+	content, err := renderRoundContent(ctx, render, charter, frame.Instructions)
+	if err != nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("render worker round content: %w", err)
 	}
 	resultsAhead := frame.ResultsAhead
 	if resultsAhead < 0 {
@@ -76,8 +58,8 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 			carried = append(carried, s)
 		}
 	}
-	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
-		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
+	header, err := render(ctx, anchor.InjectWorkerRound, RecipientWorker, map[string]any{
+		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": len(charter) > 0, "instruction_count": len(frame.Instructions),
 		"workspace": frame.Workspace, "prior_change": frame.PriorChange, "earlier_results": frame.EarlierResults,
 		"results_ahead": resultsAhead, "unhandled_results": unhandled,
 		"next_result_reaches_limit": unhandled >= resultsAhead,
@@ -90,12 +72,13 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 	if header == "" {
 		return WorkerMessagesBlock{}, fmt.Errorf("worker round header rendered empty")
 	}
-	var data []string
-	if brief != "" {
-		data = append(data, "Brief:\n"+brief)
-	}
-	if len(frame.Instructions) > 0 {
-		data = append(data, "Instructions this round:\n"+workerMessageData(frame.Instructions, false))
-	}
-	return WorkerMessagesBlock{Header: header, Messages: strings.Join(data, "\n\n")}, nil
+	return WorkerMessagesBlock{Header: header, Messages: content}, nil
+}
+
+// renderRoundContent renders a round's brief and instructions through the pack.
+func renderRoundContent(ctx context.Context, render informRenderer, charter []map[string]any, instructions []WorkerMessageLine) (string, error) {
+	out, err := render(ctx, anchor.InjectWorkerRoundContent, RecipientWorker, map[string]any{
+		"charter": charter, "messages": messageRows(instructions, false),
+	})
+	return strings.TrimRight(out, "\n"), err
 }

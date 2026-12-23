@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,7 +58,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 	testutil.FailErr(t, "insert child", err)
 	services := NewSQLServices(database, 1)
 	f := &workerToolsFixture{
-		db: database, queue: services.Queue, promotions: services.Promotions, records: workerrecords.New(database),
+		db: database, queue: services.Queue, promotions: services.Promotions, records: recordstest.New(t, database),
 		decisions: sessiondecisions.NewSQL(database), reg: tools.NewDefaultRegistry(),
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
 		root:  t.TempDir(),

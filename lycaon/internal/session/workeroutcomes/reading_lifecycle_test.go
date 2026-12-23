@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,7 +81,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	return &lifecycleFixture{
 		db:           sqlDB,
 		queue:        svcs.Queue,
-		records:      workerrecords.New(sqlDB),
+		records:      recordstest.New(t, sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
 		recovery:     map[string]bool{},

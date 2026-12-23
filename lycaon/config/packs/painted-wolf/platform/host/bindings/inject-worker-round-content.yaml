@@ -1,7 +1,7 @@
-# Inform Binding — assembly-only worker charter.
-'on': inject.worker_charter
+# Inform Binding — assembly-only brief and instructions of a worker round.
+'on': inject.worker_round_content
 effect: inform
-render: worker-charter
+render: worker-round-content
 tier: builtin
 when: 'true'
 invariants:

@@ -1,0 +1,1 @@
+This worker's scope includes a linked worktree or submodule, and its private workspace has no version control access there. Read history yourself or through a read-scoped worker, and do branch work yourself.

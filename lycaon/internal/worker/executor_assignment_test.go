@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -108,7 +109,7 @@ func newSettlementFixture(t *testing.T, maxRunning int) *settlementFixture {
 	testutil.FailErr(t, "insert child session", err)
 
 	q := NewSQLServices(sqlDB, maxRunning).Queue
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	f := &settlementFixture{
 		db:      sqlDB,
 		q:       q,
@@ -691,7 +692,7 @@ func TestSettlementWithOutstandingInstructionsTable(t *testing.T) {
 			name:            "max-size instruction fits opening and starts round (I15)",
 			legStatus:       "complete",
 			sendInstruction: true,
-			instructionBody: strings.Repeat("x", workerrecords.MaxMessageBodyBytes-workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 1}, "")),
+			instructionBody: strings.Repeat("x", workerrecords.MaxMessageBodyBytes),
 			wantNextRound:   2,
 			wantStartedBy:   api.WorkerRoundStartedByInstruction,
 		},

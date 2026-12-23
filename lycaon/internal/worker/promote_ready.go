@@ -16,7 +16,6 @@ func buildReadyResolutions(assessment PromoteAssessment) []api.WorkerReadyResolu
 			Status:    api.WorkerPromotePathOutcomeClean,
 			PathClass: "text",
 			Action:    api.WorkerPromoteResolutionActionKeepBoth,
-			Advisory:  "Compatible path — lands when the whole promotion can commit.",
 		})
 	}
 	for _, c := range assessment.Conflicts {
@@ -35,7 +34,6 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-			Advisory:     "Binary/opaque path — keep_ours or drop skips the worker's bytes.",
 		}
 	}
 	proposed, reconciled := ProposeReconciledContent(c)
@@ -51,11 +49,9 @@ func readyResolutionForConflict(c PromoteConflict) api.WorkerReadyResolution {
 		ready.ProposedContent = proposed
 		ready.ProposedReconciled = true
 		ready.NeedsReview = false
-		ready.Advisory = "Both sides merge cleanly — keep_both lands the union (auto-applied by default)."
 	} else {
 		// Unreconciled content requires an explicit choice.
 		ready.NeedsReview = true
-		ready.Advisory = "Overlapping edits — supply merged content or hunks with keep_both, or choose keep_theirs, keep_ours, or drop."
 	}
 	return ready
 }

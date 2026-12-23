@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -188,7 +189,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		database := testdbfixture.Open(t, "aff-compacted-old.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
+		records := recordstest.New(t, database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 		seedWorkerRound(t, database, services.Queue, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
 
@@ -220,7 +221,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		database := testdbfixture.Open(t, "aff-compacted-mixed.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
+		records := recordstest.New(t, database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 		seedWorkerRound(t, database, services.Queue, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
 		seedWorkerRound(t, database, services.Queue, records, coord, "w-cur", "child-cur", "job-cur", "complete", t3, true)
@@ -270,7 +271,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		database := testdbfixture.Open(t, "aff-compacted-cont.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
+		records := recordstest.New(t, database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 		seedWorkerRound(t, database, services.Queue, records, coord, "w-1", "child-1", "job-1", "partial", t1, true)
 
@@ -301,7 +302,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 		database := testdbfixture.Open(t, "aff-planfree.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
+		records := recordstest.New(t, database)
 		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 		seedWorkerRound(t, database, services.Queue, records, coord, "w-pf", "child-pf", "job-pf", "partial", t1, true)
 
@@ -345,7 +346,7 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", root)
 
 	services := worker.NewSQLServices(database, 1)
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	now := time.Now().UTC()
 

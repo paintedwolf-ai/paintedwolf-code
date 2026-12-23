@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,7 +53,7 @@ func TestCloseoutGatesPassedAnchoredSecurityEvidence(t *testing.T) {
 	coord := scantest.Coordinator(t, store, fixedHeadSHA("closeout-head"))
 	proactive := scancfg.DefaultGatesConfig().Gates.ProactiveCategories
 
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	actor := workerrecords.Actor{SessionID: "sess-closeout", Role: workerrecords.RoleCoordinator, PrincipalID: "sess-closeout"}
 	planned, err := records.CreateWorker(context.Background(), actor, workerrecords.Op{ID: "create-leg-1"}, workerrecords.WorkerSpec{
 		Name:           "leg-1",

@@ -44,7 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
-	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -519,7 +519,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	rootDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
 	repos := sessionstore.NewSQL(database)
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	clock := testutil.NewFakeClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{

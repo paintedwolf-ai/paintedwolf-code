@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -198,7 +199,7 @@ func (f *replayFixture) mountHostServices() {
 
 	svcs := worker.NewSQLServices(f.sqlDB, 8)
 	f.queue = svcs.Queue
-	f.records = workerrecords.New(f.sqlDB)
+	f.records = recordstest.New(t, f.sqlDB)
 	f.opsReader = workerops.NewReader(f.records, replayWorkerJobs{queue: f.queue}, nil, nil)
 	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{

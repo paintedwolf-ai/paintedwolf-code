@@ -26,6 +26,9 @@ const DefaultResultsAhead int64 = 8
 
 const maxNameLen = 64
 
+// MaxNameBytes is the most bytes a worker name takes.
+const MaxNameBytes = maxNameLen * utf8.UTFMax
+
 // Worker is one stored worker.
 type Worker struct {
 	ID                string                `json:"id"`

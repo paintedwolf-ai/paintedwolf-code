@@ -39,7 +39,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err := deps.Queue.ReleaseAdmitted(ctx, prior.ID); err != nil {
 		return "", true, err
 	}
-	out, err := taskEnqueueOutput(tctx, scope, *prior, name, "")
+	out, err := taskEnqueueOutput(ctx, tctx, scope, *prior, name, "")
 	return out, true, err
 }
 

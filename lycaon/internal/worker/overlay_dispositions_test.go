@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -354,7 +355,7 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		t.Context(), `SELECT id FROM project_roots WHERE project_id = ? AND path = ? LIMIT 1`,
 		testdbseed.DefaultProjectID, f.primary,
 	).Scan(&rootID))
-	records := workerrecords.New(f.sqlDB)
+	records := recordstest.New(t, f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},

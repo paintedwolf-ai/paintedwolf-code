@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -212,7 +213,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err
 		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName, reviewedStoppedWorker)
+		return taskEnqueueOutput(ctx, tctx, projScope, task, workerName, reviewedStoppedWorker)
 	})
 }
 
@@ -238,7 +239,7 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker, reviewedStoppedWorker string) (string, error) {
+func taskEnqueueOutput(ctx context.Context, tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker, reviewedStoppedWorker string) (string, error) {
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -271,7 +272,12 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		if taskIncludesLinkedCheckout(tctx, scope, task) {
 			out["linked_checkout"] = true
 			out["vcs_access"] = false
-			out["vcs_note"] = "Scope includes a linked worktree or submodule without VCS access in this workspace; route history or branch work to a read-scoped leg or the coordinator."
+			// The worker is already running, so missing copy cannot fail the call.
+			if note, err := guidance.RenderGuidance(ctx, "enrich/linked-checkout-dispatch", nil); err != nil {
+				taskToolLog.Warn("linked checkout guidance", "job_id", jobID, "error", err)
+			} else {
+				out["guidance"] = note
+			}
 		}
 	} else {
 		out["workspace_kind"] = "primary"

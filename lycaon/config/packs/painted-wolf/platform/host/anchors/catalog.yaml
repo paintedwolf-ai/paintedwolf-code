@@ -674,17 +674,31 @@ anchors:
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
 
-  - id: inject.worker_charter
-    title: Worker charter inject
+  - id: inject.worker_message_content
+    title: Worker message content inject
     description: >-
-      A worker's standing brief and optional coordinator supplement, rendered
-      through the pack's shared charter template.
+      The messages of one page, kept apart from the host's framing so each
+      body has its sender's authority and trust. A message carries number and
+      body, and when they apply worker, reply_to, needs_reply and artifact.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
-        charter: { type: "object[]", required: true }
+        messages: { type: "object[]", required: true }
+
+  - id: inject.worker_round_content
+    title: Worker round content inject
+    description: >-
+      The brief and instructions a worker's coordinator wrote for its running
+      round, kept apart from the host's framing of the round.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        charter: { type: "object[]" }
+        messages: { type: "object[]" }
 
   - id: inject.worker_round
     title: Worker round inject

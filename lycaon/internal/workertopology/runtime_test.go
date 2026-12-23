@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,7 +43,7 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 	insertWorkflowRun(t, sqlDB, runID, sessionID)
 
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	queue := worker.NewSQLServices(sqlDB, 8).Queue
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
 	rt := workertopology.New(records, queue)
@@ -120,7 +121,7 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	const sessionID = "coord-topo-fail"
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	queue := worker.NewSQLServices(sqlDB, 4).Queue
 	rt := workertopology.New(records, queue)
 	ctx := t.Context()
