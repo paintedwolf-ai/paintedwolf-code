@@ -36,7 +36,7 @@ func collectSuiteResult(ctx context.Context, client *liveClient, opts SuiteOptio
 			return fail(err)
 		}
 	}
-	profile, profileErr := ProfileFromCaptureSession(opts.CaptureDir, sessID)
+	profile, profileErr := ProfileFromCaptureSession(readCtx, opts.CaptureDir, sessID)
 	if profileErr == nil {
 		result.Profile = &profile
 	}

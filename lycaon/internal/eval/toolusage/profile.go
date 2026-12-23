@@ -23,27 +23,17 @@ type Profile struct {
 	ToolCalls            map[string]int            `json:"tool_calls"`
 	ToolCallsByAgentType map[string]map[string]int `json:"tool_calls_by_agent_type"`
 	ToolCallsBySurface   map[string]map[string]int `json:"tool_calls_by_surface"`
+	// ProgramCommands counts the catalog commands written in command programs.
+	ProgramCommands map[string]int `json:"program_commands"`
 
 	Read   ReadMetrics   `json:"read"`
 	Search SearchMetrics `json:"search"`
-	Survey SurveyMetrics `json:"survey"`
 	Visual VisualMetrics `json:"visual"`
 
 	TokenSpend  TokenSpend   `json:"token_spend"`
 	Cache       CacheMetrics `json:"cache"`
 	TaskSuccess TaskSuccess  `json:"task_success"`
 	Aggregates  *Aggregates  `json:"aggregates,omitempty"`
-}
-
-// SurveyMetrics describes summarize call sequences.
-type SurveyMetrics struct {
-	SummarizeCalls                  int `json:"summarize_calls"`
-	SummarizeBatches                int `json:"summarize_batches"`
-	MaxSummariesInBatch             int `json:"max_summaries_in_batch"`
-	MixedSurveyBatches              int `json:"mixed_survey_batches"`
-	ConsecutiveSummarizeCalls       int `json:"consecutive_summarize_calls"`
-	RepeatedSummarizeScopes         int `json:"repeated_summarize_scopes"`
-	TargetedInspectionsAfterSummary int `json:"targeted_inspections_after_summary"`
 }
 
 // VisualMetrics counts capture attempts, not successful receipts or presentation.
@@ -55,7 +45,7 @@ type VisualMetrics struct {
 	PageCaptureCalls          int `json:"page_capture_calls"`
 }
 
-// ReadMetrics covers read whole-file vs scoped and re-read behavior.
+// ReadMetrics covers file reads written in command programs.
 type ReadMetrics struct {
 	TotalReads     int     `json:"total_reads"`
 	WholeFileReads int     `json:"whole_file_reads"`
@@ -65,12 +55,10 @@ type ReadMetrics struct {
 	ReReadRatio    float64 `json:"re_read_ratio"`
 }
 
-// SearchMetrics holds search tool cardinality samples.
+// SearchMetrics counts searches written in command programs.
 type SearchMetrics struct {
-	GrepCalls             int   `json:"grep_calls"`
-	GrepMatchCardinality  []int `json:"grep_match_cardinality"`
-	FindCalls             int   `json:"find_calls"`
-	FindResultCardinality []int `json:"find_result_cardinality"`
+	GrepCalls int `json:"grep_calls"`
+	FindCalls int `json:"find_calls"`
 }
 
 // TokenSpend sums prompt and completion tokens across captured LLM calls.
@@ -105,9 +93,6 @@ type Aggregates struct {
 	CompletionTokens        StatSummary `json:"completion_tokens"`
 	CacheHitRate            StatSummary `json:"cache_hit_rate"`
 	WorkersComplete         StatSummary `json:"workers_complete"`
-	SummarizeCalls          StatSummary `json:"summarize_calls"`
-	MixedSurveyBatches      StatSummary `json:"mixed_survey_batches"`
-	RepeatedSummarizeScopes StatSummary `json:"repeated_summarize_scopes"`
 	SealedTerminalCalls     StatSummary `json:"sealed_terminal_calls"`
 	HeldSnapshotCalls       StatSummary `json:"held_snapshot_calls"`
 	HeldScreenCalls         StatSummary `json:"held_screen_calls"`
@@ -139,8 +124,7 @@ func normalizeProfile(p Profile) Profile {
 	p.ToolCalls = sortedIntMap(p.ToolCalls)
 	p.ToolCallsByAgentType = sortedNestedIntMap(p.ToolCallsByAgentType)
 	p.ToolCallsBySurface = sortedNestedIntMap(p.ToolCallsBySurface)
-	sort.Ints(p.Search.GrepMatchCardinality)
-	sort.Ints(p.Search.FindResultCardinality)
+	p.ProgramCommands = sortedIntMap(p.ProgramCommands)
 	return p
 }
 
@@ -161,14 +145,14 @@ func (p Profile) RenderTable(w io.Writer) {
 	for _, row := range sortedToolCallRows(p.ToolCalls) {
 		fmt.Fprintf(w, "  %-16s %d\n", row.name, row.count)
 	}
+	fmt.Fprintln(w, "program commands:")
+	for _, row := range sortedToolCallRows(p.ProgramCommands) {
+		fmt.Fprintf(w, "  %-16s %d\n", row.name, row.count)
+	}
 	fmt.Fprintf(w, "\nread: total=%d whole_file=%d scoped=%d ratio=%.3f re_read_paths=%d re_read_ratio=%.3f\n",
 		p.Read.TotalReads, p.Read.WholeFileReads, p.Read.ScopedReads, p.Read.WholeFileRatio,
 		p.Read.ReReadPaths, p.Read.ReReadRatio)
 	fmt.Fprintf(w, "search: grep=%d find=%d\n", p.Search.GrepCalls, p.Search.FindCalls)
-	fmt.Fprintf(w, "survey: summarize=%d batches=%d max_batch=%d mixed_batches=%d consecutive=%d repeated_scopes=%d followup_inspections=%d\n",
-		p.Survey.SummarizeCalls, p.Survey.SummarizeBatches, p.Survey.MaxSummariesInBatch,
-		p.Survey.MixedSurveyBatches, p.Survey.ConsecutiveSummarizeCalls,
-		p.Survey.RepeatedSummarizeScopes, p.Survey.TargetedInspectionsAfterSummary)
 	fmt.Fprintf(w, "tokens: prompt=%d completion=%d\n", p.TokenSpend.PromptTokens, p.TokenSpend.CompletionTokens)
 	fmt.Fprintf(w, "visual attempts (not verdicts): sealed_terminal=%d sealed_with_capability=%d held_snapshot=%d held_screen=%d page_capture=%d\n",
 		p.Visual.SealedTerminalCalls, p.Visual.SealedWithCapabilityCalls,

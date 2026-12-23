@@ -1,25 +1,15 @@
 package toolusage
 
 import (
-	"encoding/json"
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/logview"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
-type readArgs struct {
-	Path   string `json:"path"`
-	Range  string `json:"range"`
-	Symbol string `json:"symbol"`
-	Offset *int   `json:"offset"`
-	Full   bool   `json:"full"`
-	Mode   string `json:"mode"`
-}
-
 // AnalyzeCapture builds a profile from decoded capture rows.
-func AnalyzeCapture(mode, captureDir string, sessions []logview.SessionRecord, llm []logview.LLMRecord) Profile {
+func AnalyzeCapture(ctx context.Context, mode, captureDir string, sessions []logview.SessionRecord, llm []logview.LLMRecord) Profile {
 	tree := logview.BuildSessionTree(sessions, llm)
 	p := Profile{
 		SchemaVersion:        SchemaVersion,
@@ -29,6 +19,7 @@ func AnalyzeCapture(mode, captureDir string, sessions []logview.SessionRecord, l
 		ToolCalls:            map[string]int{},
 		ToolCallsByAgentType: map[string]map[string]int{},
 		ToolCallsBySurface:   map[string]map[string]int{},
+		ProgramCommands:      map[string]int{},
 	}
 	p.Model, p.ProviderID = coordinatorModel(tree)
 	pathReads := map[string]int{}
@@ -39,7 +30,6 @@ func AnalyzeCapture(mode, captureDir string, sessions []logview.SessionRecord, l
 			p.TaskSuccess.CoordinatorSeen = true
 		}
 		events := agent.ToolEvents()
-		analyzeSurveySequence(&p.Survey, events)
 		analyzeVisualCalls(&p.Visual, events)
 		for _, event := range events {
 			name := strings.TrimSpace(event.Name)
@@ -49,27 +39,27 @@ func AnalyzeCapture(mode, captureDir string, sessions []logview.SessionRecord, l
 			p.ToolCalls[name]++
 			incNested(p.ToolCallsByAgentType, agentType, name)
 			incNested(p.ToolCallsBySurface, surface, name)
-			switch name {
-			case "read":
-				p.Read.TotalReads++
-				path, whole := classifyRead(event.Args)
-				if whole {
-					p.Read.WholeFileReads++
-				} else {
-					p.Read.ScopedReads++
-				}
-				if path != "" {
-					pathReads[path]++
-				}
-			case "grep":
-				p.Search.GrepCalls++
-				if n, ok := survey.GrepResultEntries(event.Result); ok {
-					p.Search.GrepMatchCardinality = append(p.Search.GrepMatchCardinality, n)
-				}
-			case "find":
-				p.Search.FindCalls++
-				if n, ok := survey.FindResultEntries(event.Result); ok {
-					p.Search.FindResultCardinality = append(p.Search.FindResultCardinality, n)
+			if name != toolreach.ProgramTool {
+				continue
+			}
+			for _, stage := range programStages(ctx, event.Args) {
+				p.ProgramCommands[stage.command]++
+				switch stage.kind {
+				case stageRead:
+					p.Read.TotalReads += len(stage.paths)
+					if stage.whole {
+						p.Read.WholeFileReads += len(stage.paths)
+					} else {
+						p.Read.ScopedReads += len(stage.paths)
+					}
+					for _, path := range stage.paths {
+						pathReads[path]++
+					}
+				case stageSearch:
+					p.Search.GrepCalls++
+				case stageFind:
+					p.Search.FindCalls++
+				case stageOther:
 				}
 			}
 		}
@@ -139,96 +129,6 @@ func coordinatorModel(tree *logview.SessionTree) (string, string) {
 		return fallback.Model, fallback.ProviderID
 	}
 	return "", ""
-}
-
-func analyzeSurveySequence(metrics *SurveyMetrics, events []logview.ToolEvent) {
-	if metrics == nil || len(events) == 0 {
-		return
-	}
-	type batchState struct {
-		summaries int
-		mixed     bool
-	}
-	batches := map[int]*batchState{}
-	scopes := map[string]int{}
-	for i, event := range events {
-		name := strings.TrimSpace(event.Name)
-		if name == "summarize" {
-			metrics.SummarizeCalls++
-			state := batches[event.Batch]
-			if state == nil {
-				state = &batchState{}
-				batches[event.Batch] = state
-			}
-			state.summaries++
-			if scope := toolPath(event.Args); scope != "" {
-				scopes[scope]++
-			}
-			if i > 0 && strings.TrimSpace(events[i-1].Name) == "summarize" {
-				metrics.ConsecutiveSummarizeCalls++
-			}
-			if i+1 < len(events) && isTargetedInspection(events[i+1].Name) {
-				metrics.TargetedInspectionsAfterSummary++
-			}
-		}
-	}
-	for _, event := range events {
-		state := batches[event.Batch]
-		if state == nil || strings.TrimSpace(event.Name) == "summarize" {
-			continue
-		}
-		if isSurveyTool(event.Name) {
-			state.mixed = true
-		}
-	}
-	for _, state := range batches {
-		metrics.SummarizeBatches++
-		if state.summaries > metrics.MaxSummariesInBatch {
-			metrics.MaxSummariesInBatch = state.summaries
-		}
-		if state.mixed {
-			metrics.MixedSurveyBatches++
-		}
-	}
-	for _, count := range scopes {
-		if count > 1 {
-			metrics.RepeatedSummarizeScopes += count - 1
-		}
-	}
-}
-
-func isSurveyTool(name string) bool {
-	return toolcontract.IsClass(name, toolcontract.ClassSurveyTool)
-}
-
-func isTargetedInspection(name string) bool {
-	return toolcontract.IsClass(name, toolcontract.ClassTargetedInspection)
-}
-
-func toolPath(args json.RawMessage) string {
-	if len(args) == 0 {
-		return ""
-	}
-	var value struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(args, &value); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(value.Path)
-}
-
-func classifyRead(args json.RawMessage) (path string, wholeFile bool) {
-	if len(args) == 0 {
-		return "", true
-	}
-	var a readArgs
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", true
-	}
-	path = strings.TrimSpace(a.Path)
-	scoped := a.Range != "" || a.Symbol != "" || a.Offset != nil || a.Full || strings.EqualFold(a.Mode, "content")
-	return path, !scoped
 }
 
 func cacheHitRate(prompt, cacheRead int) float64 {
