@@ -53,7 +53,7 @@ func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error
 	}
 	for _, id := range ids {
 		if h.blocked[id] {
-			return errors.New("root revoked")
+			return fail(UnknownObject, "root revoked")
 		}
 	}
 	return publish()
@@ -61,7 +61,7 @@ func (h *testHost) Guard(ctx context.Context, ids []string, publish func() error
 func (h *testHost) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
 	id := h.roots[op]
 	if id == "" || h.blocked[id] {
-		return nil, errors.New("unknown root")
+		return nil, fail(UnknownObject, "unknown root")
 	}
 	h.holds++
 	valid := func(ctx context.Context, id string) error {

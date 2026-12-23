@@ -397,7 +397,7 @@ func TestActivationNeverReplacesExistingOrLostState(t *testing.T) {
 		testutil.FailErr(t, "remove", err)
 	}
 	for _, disk := range []bool{true, false} {
-		if _, err := open(disk); !errors.Is(err, workspace.ErrUnavailable) {
+		if _, err := open(disk); shell.Kind(err) != shell.Recovery {
 			t.Fatal("replaced missing workspace", err)
 		}
 	}

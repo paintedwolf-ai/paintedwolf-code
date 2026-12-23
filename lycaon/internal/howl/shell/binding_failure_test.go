@@ -77,6 +77,8 @@ func (b *strikingBroker) Open(ctx context.Context, operand string, readonly bool
 	return l, nil
 }
 
+func admitAll(context.Context, Write) error { return nil }
+
 // What the broker decided is what the caller learns, whichever call decided it
 // and whatever the caller was doing. Nothing on the way gives a changed
 // assignment, a busy database or a failed read another meaning.
@@ -140,7 +142,7 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 				h := graphHost(t)
 				seed := func(path, sql string) {
 					t.Helper()
-					_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path})
+					_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path, AdmitWrite: admitAll})
 					testutil.FailErr(t, "seed", err)
 				}
 				seed(mainPath, "CREATE TABLE kept(i); INSERT INTO kept VALUES(1)")
@@ -150,7 +152,7 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 					cause = fmt.Errorf("read binding: %w", context.Canceled)
 				}
 				b := &strikingBroker{Broker: h, at: at, cause: cause}
-				err := route(t.Context(), Invocation{Broker: b, Budget: h, OperationID: "route"})
+				err := route(t.Context(), Invocation{Broker: b, Budget: h, OperationID: "route", AdmitWrite: admitAll})
 				if b.struck == "" {
 					if err != nil {
 						t.Errorf("%s: %v", name, err)
@@ -178,10 +180,10 @@ func TestResumeFollowsTheCommitThatFailed(t *testing.T) {
 	for unit, want := range units {
 		for _, after := range []bool{false, true} {
 			h := graphHost(t)
-			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, "CREATE TABLE kept(i)"}, Broker: h, Budget: h, OperationID: "seed"})
+			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, "CREATE TABLE kept(i)"}, Broker: h, Budget: h, OperationID: "seed", AdmitWrite: admitAll})
 			testutil.FailErr(t, "seed", err)
 			b := &publishFault{Broker: h, at: unit + 1, after: after}
-			res, err := Run(t.Context(), Invocation{Args: []string{mainPath}, Stdin: strings.NewReader(script), Broker: b, Budget: h, OperationID: "run"})
+			res, err := Run(t.Context(), Invocation{Args: []string{mainPath}, Stdin: strings.NewReader(script), Broker: b, Budget: h, OperationID: "run", AdmitWrite: admitAll})
 			var stop *StatementError
 			if !errors.As(err, &stop) {
 				t.Fatalf("unit %d after=%t: %v", unit, after, err)
