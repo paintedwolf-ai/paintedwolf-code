@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -373,7 +374,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	// Host-boundary check: all visible roots + records.db are authorized in order.
 	allTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&allTC)
 	allRoots := make([]pythondocuments.HostRootConfig, 0, len(allTC.Source.Roots))
@@ -467,7 +468,7 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 	}
 	narrowTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&narrowTC)
 	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
@@ -526,7 +527,7 @@ print("narrow-ok")
 	defer func() { _ = os.Remove(shadow) }()
 	shadowTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
 	if projectpaths.WorkspaceImportAvailable(ctx, shadowTC, f.Boundary) {
@@ -573,42 +574,18 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
 	requireRecordsReadOnly(t, "rootless live recovery", ddlOut, *observed)
 
-	// Real Portable Python guest in truly rootless session (no host roots mounted)
-	// with exact typed sqlite3.DatabaseError codes and structured refusal counts.
-	rootlessCode := `import os, sqlite3
-from pathlib import Path
-with sqlite3.connect(Path(os.environ["db"]) / "records.db") as rec:
-    assert rec.execute("SELECT 19").fetchone() == (19,)
-    rec.execute("CREATE TEMP TABLE t(x)")
-    rec.execute("INSERT INTO t VALUES (11)")
-    assert rec.execute("SELECT x FROM t").fetchone() == (11,)
-    try:
-        rec.execute("CREATE TABLE forbidden_rootless(x)")
-        raise AssertionError("rootless records.db accepted write in python")
-    except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
-    assert rec.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_rootless'").fetchall() == []
-    try:
-        rec.execute("SELECT 1 FROM calls")
-        raise AssertionError("rootless records.db exposed source relation")
-    except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("unknown_object",), repr(err)
-    try:
-        rec.execute("ATTACH DATABASE ? AS unauth", (str(Path(os.environ["db"]) / "root.db"),))
-        raise AssertionError("rootless records.db attached unauthorized root.db")
-    except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("execution",), repr(err)
-print("rootless-ok")
-`
-	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": rootlessCode}); out.Stdout != "rootless-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 3 {
-		t.Fatalf("rootless python guest: %+v", out)
+	// Python code needs a folder to run in, so without one it is refused and
+	// only modules of the image run.
+	var refusal *toolrejection.ToolReject
+	if _, err := f.Invoke(t, ctx, "python", map[string]any{"code": "print(1)"}, runner.Run); !errors.As(err, &refusal) || refusal.Code != policycode.CwdOutOfScope {
+		t.Fatalf("python code without a folder = %v, want %s", err, policycode.CwdOutOfScope)
 	}
 	// Structured guidance consistency: buildPortablePythonRequest omits database help
 	// when no workspace root is matched, authorizes only records.db, and
 	// portablepython.help sqlite3 emits only the ordinary manifest help.
 	rootlessHelpTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: noRootFrame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
 	}
 	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
 	if req.Databases.Help != nil || req.Databases.Open == nil {
