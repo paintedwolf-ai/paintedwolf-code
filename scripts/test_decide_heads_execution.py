@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("stage_heads", Path(__file__).with_name("stage-decide-heads.py"))
 staging = importlib.util.module_from_spec(spec)
@@ -22,7 +23,7 @@ class DecisionReleaseTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.source = self.root / "source"
         self.source.mkdir()
-        self.destination = self.root / "engine" / "heads"
+        self.destination = self.root / "engine" / "decide" / "heads"
         self.destination.mkdir(parents=True)
         (self.destination / "prior-release").write_text("preserve on failure")
         self.manifest = self.root / "release.json"
@@ -42,7 +43,7 @@ class DecisionReleaseTests(unittest.TestCase):
     def setup_fixture(self):
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("setup-dev.sh", "stage-decide-heads.py"):
+        for name in ("setup-dev.sh", "stage-decide-heads.py", "stage-decide-heads.sh", "artifact_paths.py"):
             shutil.copyfile(Path(__file__).with_name(name), scripts / name)
         (scripts / "ci_policy").mkdir()
         (scripts / "ci_policy/__init__.py").write_text("")
@@ -66,7 +67,7 @@ class DecisionReleaseTests(unittest.TestCase):
         (self.root / ".bun-version").write_text("1.0.0")
         (self.root / ".node-version").write_text("20.0.0")
         (self.root / "rust-toolchain.toml").write_text('channel = "1.99.0"\n')
-        self.cache = self.root / "bin/decide-heads"
+        self.heads = self.root / "bin/decide-heads"
         self.calls = self.root / "requests"
         (scripts / "artifact-paths.sh").write_text('export PW_BIN_DIR="$PWD/bin"\n')
         (scripts / "lint-go.sh").write_text("exit 0\n")
@@ -88,16 +89,18 @@ class DecisionReleaseTests(unittest.TestCase):
             ),
             "../task": (
                 'test "$1" = browser:ensure\n'
-                'python3 scripts/stage-decide-heads.py --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json '
-                '--source "${BIALY_HEADS_DIR:-$PW_BIN_DIR/decide-heads}" --destination engine/heads'
+                'bash scripts/stage-decide-heads.sh engine'
             ),
-            "../bin/task": "exit 0",
         }.items():
             tool = tools / name
             tool.parent.mkdir(exist_ok=True)
             tool.write_text("#!/bin/bash\nset -eu\n" + code + "\n")
             tool.chmod(0o755)
         self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+
+    def cached(self):
+        with patch.dict(os.environ, {"PW_BIN_DIR": str(self.root / "bin")}):
+            return staging.cache_dir(staging.read_manifest(self.manifest))
 
     def setup_dev(self):
         return subprocess.run(["bash", "scripts/setup-dev.sh"], env=self.env, cwd=self.root,
@@ -120,20 +123,36 @@ class DecisionReleaseTests(unittest.TestCase):
 
     def test_invalid_download_preserves_previous_release_until_refresh_succeeds(self):
         self.setup_fixture()
-        staging.stage(self.manifest, self.source, self.cache)
-        prior = {p.name: p.read_bytes() for p in self.cache.iterdir()}
+        cached = self.cached()
+        staging.stage(self.manifest, self.source, cached)
+        prior = {p.name: p.read_bytes() for p in cached.iterdir()}
         artifact = self.source / "turn-load.safetensors"
         data = artifact.read_bytes() + b"new weights"
         self.release["heads"]["turn-load"]["sha256"] = hashlib.sha256(data).hexdigest()
         self.save()
         self.assertNotEqual(self.setup_dev().returncode, 0)
         self.assertTrue(self.calls.exists())
-        self.assertEqual(prior, {p.name: p.read_bytes() for p in self.cache.iterdir()})
+        self.assertEqual(prior, {p.name: p.read_bytes() for p in cached.iterdir()})
         self.assertTrue((self.destination / "prior-release").exists())
         artifact.write_bytes(data)
         result = self.setup_dev()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.destination / artifact.name).read_bytes(), data)
+
+    def test_checkouts_of_different_releases_keep_their_own_heads(self):
+        self.setup_fixture()
+        self.assertEqual(self.setup_dev().returncode, 0)
+        first, first_heads = self.manifest.read_bytes(), self.cached()
+        artifact = self.source / "turn-load.safetensors"
+        artifact.write_bytes(artifact.read_bytes() + b"new weights")
+        self.release["heads"]["turn-load"]["sha256"] = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        self.release["release"] = self.release["source"]["heads"]["tag"] = "next"
+        self.save()
+        result = self.setup_dev()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.cached(), first_heads)
+        self.manifest.write_bytes(first)
+        staging.stage(self.manifest, self.cached(), self.destination)
 
     def test_unpinned_or_unsafe_origin_is_rejected_before_contacting_the_network(self):
         self.setup_fixture()
@@ -154,7 +173,7 @@ class DecisionReleaseTests(unittest.TestCase):
         self.assertTrue((self.destination / "release.json").exists())
         (self.source / "unit-rank.safetensors").unlink()
         self.assertNotEqual(self.setup_dev().returncode, 0)
-        self.assertFalse(self.cache.exists())
+        self.assertFalse(self.heads.exists())
         self.assertFalse(self.calls.exists())
 
     def test_complete_release_replaces_old_stage_and_records_manifest(self):

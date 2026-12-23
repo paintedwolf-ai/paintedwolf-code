@@ -3,8 +3,6 @@ version: '3'
 vars:
   GO_DIR: lycaon
   SCRIPTS_DIR: '{{.ROOT_DIR}}/scripts'
-  BIN_DIR:
-    sh: python3 {{.SCRIPTS_DIR}}/artifact_paths.py bin {{.ROOT_DIR}}
   BUILD_DIR:
     sh: python3 {{.SCRIPTS_DIR}}/artifact_paths.py build {{.ROOT_DIR}}
   COMPILER_CACHE_DIR:
@@ -775,7 +773,7 @@ tasks:
     dir: lycaon/internal/decide/native
     env:
       CARGO_TARGET_DIR: '{{.COMPILER_CACHE_DIR}}/decide'
-      MLX_RS_METAL_PATH: '{{.BIN_DIR}}/mlx-metal'
+      MLX_RS_METAL_PATH: '{{.COMPILER_CACHE_DIR}}/mlx-metal'
     preconditions:
       - sh: command -v cargo
         msg: cargo required — install rustup from https://rustup.rs; rust-toolchain.toml selects the version
@@ -844,7 +842,7 @@ tasks:
     cmds:
       # Preflight reports browser provisioning failures after startup.
       - cmd: |
-          if ! '{{.BIN_DIR}}/task' browser:ensure; then
+          if ! '{{.TASK_EXE}}' browser:ensure; then
             echo 'warning: browser provisioning failed; retry when the host is online with ./task browser:ensure' >&2
           fi
       # Preflight reports missing dependencies after startup.

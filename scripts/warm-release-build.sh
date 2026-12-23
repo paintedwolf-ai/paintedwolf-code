@@ -11,17 +11,7 @@ fi
 # shellcheck source=toolchain/rust-path-remap.sh
 source "${ROOT}/scripts/toolchain/rust-path-remap.sh"
 rust_path_remap "${ROOT}"
-bin="$(python3 scripts/artifact_paths.py bin "${ROOT}")"
-mkdir -p "${bin}"
-if [[ ! -x "${bin}/cargo-about" ]]; then
-  version="$(sed -n 's/^CARGO_ABOUT_VERSION="\(.*\)"/\1/p' scripts/licenses-notices.sh)"
-  cargo install cargo-about --version "${version}" --locked --features cli --root "${RUNNER_TEMP}/cargo-about-root"
-  mv -f "${RUNNER_TEMP}/cargo-about-root/bin/cargo-about" "${bin}/cargo-about"
-fi
-if [[ ! -x "${bin}/go-licenses" ]]; then
-  version="$(sed -n 's/^GO_LICENSES_VERSION="\(.*\)"/\1/p' scripts/licenses-notices.sh)"
-  (cd lycaon && GOBIN="${bin}" go install "github.com/google/go-licenses/v2@${version}")
-fi
+bash scripts/licenses-notices.sh --tools
 
 export MACOSX_DEPLOYMENT_TARGET="$(tr -d '[:space:]' < lycaon/internal/platformfloor/macos_floor.txt)"
 export CGO_ENABLED=1

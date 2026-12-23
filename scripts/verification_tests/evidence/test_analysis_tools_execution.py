@@ -1,12 +1,15 @@
 from contextlib import redirect_stdout
 import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import analysis_tools as tools
+from ci_policy import go_retry
 
 
 class AnalysisToolsTests(unittest.TestCase):
@@ -15,7 +18,7 @@ class AnalysisToolsTests(unittest.TestCase):
         self.assertEqual(tools.SETS["all"], ["task", "sqlc", "golangci-lint", "deadcode", "actionlint", "govulncheck"])
         for name in tools.TOOLS:
             package, module, version = tools.pin(name)
-            self.assertTrue(package.startswith(module + "/"))
+            self.assertTrue(package == module or package.startswith(module + "/"))
             self.assertRegex(version, r"^v\d+\.\d+\.\d+$")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -77,10 +80,10 @@ class AnalysisToolsTests(unittest.TestCase):
                 (cwd / "golangci-lint").write_text("new tool")
 
             with patch.object(tools, "matches", side_effect=[False, True]) as matches, \
-                    patch.object(tools, "run_go", side_effect=install):
+                    patch.object(go_retry, "run_go", side_effect=install):
                 binary = tools.ensure("golangci-lint", directory=bin_dir)
             self.assertEqual(binary.read_text(), "new tool")
-            self.assertEqual(list(bin_dir.iterdir()), [binary])
+            self.assertEqual(list(binary.parent.iterdir()), [binary])
             self.assertEqual(matches.call_args.args[-1], {"golang.org/x/tools": reader})
 
         output = io.StringIO()
@@ -88,15 +91,16 @@ class AnalysisToolsTests(unittest.TestCase):
             tools.main()
         self.assertEqual(
             output.getvalue().strip(),
-            f"{compiler}-golangci-lint-{version}-golang.org_x_tools-{reader}",
+            f"golangci-lint-{version}-golang.org_x_tools-{reader}-{compiler}",
         )
 
     def test_install_validates_before_replacing_a_previous_tool(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             destination = root / "bin"
-            destination.mkdir()
-            binary = destination / "deadcode"
+            with patch.object(tools, "pin", return_value=("", "", "v0.33.0")):
+                binary = tools.path("deadcode", root, destination, "go1.26.8")
+            binary.parent.mkdir(parents=True)
             binary.write_text("old tool")
 
             def install(command, **kwargs):
@@ -115,7 +119,53 @@ class AnalysisToolsTests(unittest.TestCase):
                             tools.ensure("deadcode", root, destination, "go1.26.8")
                         self.assertEqual(binary.read_text(), "old tool")
             self.assertEqual(binary.read_text(), "new tool")
-            self.assertEqual(list(destination.iterdir()), [binary])
+            self.assertEqual(list(binary.parent.iterdir()), [binary])
+
+    def test_checkouts_with_different_pins_each_run_their_own_version(self):
+        source = Path(tools.__file__).parent
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            shared, stubs = directory / "shared", directory / "stubs"
+            stubs.mkdir()
+            # A fixture tool reports its version, then on input starts itself again from its own path.
+            (stubs / "go").write_text(f"""#!{sys.executable}
+import os, pathlib, sys
+if sys.argv[1] == "version":
+    version = pathlib.Path(sys.argv[3]).read_text().split("# ")[1].strip()
+    print(f"{{sys.argv[3]}}: {{os.environ['GOTOOLCHAIN']}}\\n\\tmod\\tgithub.com/go-task/task/v3\\t{{version}}")
+else:
+    version = sys.argv[2].split("@")[1]
+    tool = pathlib.Path(os.environ["GOBIN"], "task")
+    tool.write_text(f'#!/bin/sh\\necho {{version}}\\n[ -n "$1" ] || {{{{ read -r _; exec "$0" again; }}}}\\n# {{version}}\\n')
+    tool.chmod(0o755)
+""")
+            (stubs / "go").chmod(0o755)
+            checkouts = {}
+            for version, compiler in (("v1.2.3", "1.26.8"), ("v1.3.0", "1.26.8"), ("v1.2.3", "1.27.0")):
+                root = directory / f"checkout-{version}-{compiler}"
+                for name in ("analysis_tools.py", "artifact_paths.py", "ci_policy/__init__.py", "ci_policy/go_retry.py"):
+                    target = root / "scripts" / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes((source / name).read_bytes())
+                (root / "scripts/task.sh").write_text(f'TASK_VERSION="{version}"\n')
+                (root / "lycaon").mkdir()
+                (root / "lycaon/go.mod").write_text(f"module fixture\n\ngo {compiler}\n")
+                checkouts[root] = version, {**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                                            "PW_BIN_DIR": str(shared), "GOTOOLCHAIN": f"go{compiler}"}
+
+            def command(root, operation):
+                return [sys.executable, str(root / "scripts/analysis_tools.py"), operation, "task"]
+
+            running = {}
+            for root, (version, env) in checkouts.items():
+                subprocess.run(command(root, "ensure"), env=env, check=True, capture_output=True)
+                binary = subprocess.check_output(command(root, "path"), env=env, text=True).strip()
+                running[root] = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(running[root].stdout.readline().strip(), version)
+            # Every checkout now has its tool running, and all the installations are done.
+            for root, (version, _) in checkouts.items():
+                output, _ = running[root].communicate("again\n", timeout=30)
+                self.assertEqual((running[root].returncode, output.strip()), (0, version))
 
     def test_matching_cache_does_not_install(self):
         with patch.object(tools, "matches", return_value=True), patch.object(tools.subprocess, "run") as install:

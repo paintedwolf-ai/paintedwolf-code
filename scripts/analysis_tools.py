@@ -1,4 +1,8 @@
-"""Install pinned Go tools and validate cached binaries against their build metadata."""
+"""Install pinned tools, each at a path that names its version and toolchain.
+
+Checkouts share one tool directory, so a tool built from one checkout's pins must
+never take the place of a tool another checkout is running.
+"""
 
 import argparse
 import os
@@ -8,7 +12,6 @@ import subprocess
 import tempfile
 
 from artifact_paths import bin_dir
-from ci_policy.go_retry import run_go
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = {
@@ -18,6 +21,8 @@ TOOLS = {
     "govulncheck": ("scripts/govulncheck-gate.py", "GOVULNCHECK_VERSION", "golang.org/x/vuln/cmd/govulncheck", "golang.org/x/vuln"),
     "actionlint": ("scripts/workflow_lint/__init__.py", "ACTIONLINT_VERSION", "github.com/rhysd/actionlint/cmd/actionlint", "github.com/rhysd/actionlint"),
     "sqlc": ("scripts/sqlc-version.sh", "SQLC_VERSION", "github.com/sqlc-dev/sqlc/cmd/sqlc", "github.com/sqlc-dev/sqlc"),
+    "oasdiff": ("scripts/diff-openapi.sh", "OASDIFF_VERSION", "github.com/oasdiff/oasdiff", "github.com/oasdiff/oasdiff"),
+    "go-licenses": ("scripts/licenses-notices.sh", "GO_LICENSES_VERSION", "github.com/google/go-licenses/v2", "github.com/google/go-licenses/v2"),
 }
 SETS = {
     "base": ["task", "sqlc"],
@@ -60,14 +65,28 @@ def matches(binary, module, version, compiler, requirements=None):
     )
 
 
+def identity(name, root=ROOT, compiler=None):
+    """Everything that decides which build of a tool a checkout gets."""
+    parts = [f"{name}-{pin(name, root)[2]}"]
+    parts.extend(f"{module.replace('/', '_')}-{version}"
+                 for module, version in BUILD_REQUIREMENTS.get(name, {}).items())
+    return "-".join([*parts, compiler or toolchain(root)])
+
+
+def path(name, root=ROOT, directory=None, compiler=None):
+    return (directory or bin_dir(root)) / "tools" / identity(name, root, compiler) / name
+
+
 def ensure(name, root=ROOT, directory=None, compiler=None):
-    directory = directory or bin_dir(root)
     compiler = compiler or toolchain(root)
     package, module, version = pin(name, root)
-    binary = directory / name
+    binary = path(name, root, directory, compiler)
     requirements = BUILD_REQUIREMENTS.get(name, {})
     if matches(binary, module, version, compiler, requirements):
         return binary
+    from ci_policy.go_retry import run_go
+
+    directory = binary.parent
     directory.mkdir(parents=True, exist_ok=True)
     print(f"Installing {name} {version} with {compiler}", flush=True)
     with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=directory) as temporary:
@@ -93,17 +112,15 @@ def ensure(name, root=ROOT, directory=None, compiler=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["ensure", "key"])
+    parser.add_argument("command", choices=["ensure", "key", "path"])
     parser.add_argument("tools", choices=[*TOOLS, *SETS])
     args = parser.parse_args()
     names = SETS.get(args.tools, [args.tools])
     if args.command == "key":
-        parts = [toolchain()]
+        print("-".join(identity(name) for name in names))
+    elif args.command == "path":
         for name in names:
-            parts.append(f"{name}-{pin(name)[2]}")
-            parts.extend(f"{module.replace('/', '_')}-{version}"
-                         for module, version in BUILD_REQUIREMENTS.get(name, {}).items())
-        print("-".join(parts))
+            print(path(name))
     else:
         for name in names:
             ensure(name)

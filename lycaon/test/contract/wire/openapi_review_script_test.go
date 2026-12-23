@@ -31,7 +31,7 @@ func TestOpenAPIReviewReport(t *testing.T) {
 		{name: "breaking changes", stdout: "error: endpoint removed\n"},
 		{name: "invalid specification", stderr: "cannot parse specification\n", toolStatus: 2, wantStatus: 2},
 		{name: "tool failure", stderr: "report unavailable\n", toolStatus: 7, wantStatus: 7},
-		{name: "installation failure", installStatus: 37, wantStatus: 37},
+		{name: "installation failure", installStatus: 37, wantStatus: 1},
 		{name: "missing baseline", missing: "docs/openapi/baseline-bundle.yaml", wantStatus: 1},
 		{name: "missing bundle", missing: "docs/openapi.yaml", wantStatus: 1},
 	} {
@@ -57,9 +57,10 @@ func TestOpenAPIReviewReport(t *testing.T) {
 			if tc.installStatus != 0 && !strings.Contains(stderr, "installation unavailable") {
 				t.Errorf("installation diagnostic lost: %q", stderr)
 			}
-			_, err := os.Stat(filepath.Join(paths.Bin, "oasdiff.version"))
-			if stamped := !os.IsNotExist(err); stamped != (tc.missing == "" && tc.installStatus == 0) {
-				t.Errorf("installation stamp present=%v after preparation: %v", stamped, err)
+			installed, err := filepath.Glob(filepath.Join(paths.Bin, "tools", "*", "oasdiff"))
+			contractcheck.FailErr(t, "find the installed tool", err)
+			if (len(installed) == 1) != (tc.missing == "" && tc.installStatus == 0) {
+				t.Errorf("installed tools after preparation: %v", installed)
 			}
 			if tc.missing == "" && tc.installStatus == 0 {
 				reportDir := filepath.Join(paths.Artifacts, "ci", "compatibility")
@@ -123,8 +124,11 @@ func openAPIReviewFixture(t *testing.T) (string, contractcheck.ArtifactPaths, ma
 		"docs/openapi/baseline-bundle.yaml": "previous bundle\n",
 	}
 	files := map[string]string{
-		"scripts/diff-openapi.sh": contractcheck.ReadRepoFile(t, contractcheck.RepoRoot(t), "scripts/diff-openapi.sh"),
-		"lycaon/go.mod":           "module fixture\n\ngo 1.26.0\n",
+		"scripts/diff-openapi.sh":       contractcheck.ReadRepoFile(t, contractcheck.RepoRoot(t), "scripts/diff-openapi.sh"),
+		"scripts/analysis_tools.py":     contractcheck.ReadRepoFile(t, contractcheck.RepoRoot(t), "scripts/analysis_tools.py"),
+		"scripts/ci_policy/__init__.py": "",
+		"scripts/ci_policy/go_retry.py": contractcheck.ReadRepoFile(t, contractcheck.RepoRoot(t), "scripts/ci_policy/go_retry.py"),
+		"lycaon/go.mod":                 "module fixture\n\ngo 1.26.0\n",
 		"bin/git": `#!/bin/sh
 case "$*" in
   'rev-parse HEAD') printf '%040d\n' 0 | tr 0 a ;;
@@ -134,6 +138,10 @@ esac
 `,
 		"bin/go": `#!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == version ]]; then
+  printf '%s: go1.26.0\n\tmod\tgithub.com/oasdiff/oasdiff\t%s\n' "$3" "$(sed -n 's/^OASDIFF_VERSION="\(.*\)"$/\1/p' "$(dirname "$0")/../scripts/diff-openapi.sh")"
+  exit 0
+fi
 if [[ "${INSTALL_STATUS:-0}" != 0 ]]; then
   echo 'installation unavailable' >&2
   exit "$INSTALL_STATUS"

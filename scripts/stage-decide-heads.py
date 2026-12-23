@@ -15,6 +15,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from artifact_paths import bin_dir
 from ci_policy.download import download_file
 
 REQUIRED = {"turn-load", "unit-rank", "code-rank"}
@@ -69,13 +70,21 @@ def read_manifest(manifest_path):
     return manifest
 
 
+def cache_dir(manifest):
+    """This release's copy in the tool directory that checkouts of other releases share."""
+    release, revision = manifest["release"], manifest["source"]["heads"]["revision"]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", release):
+        raise ValueError(f"release {release!r} cannot name a directory")
+    return bin_dir() / "decide-heads" / f"{release}-{revision}"
+
+
 def verify(manifest, source, prepared=None):
     preload = manifest["preload"]
     for name, pin in manifest["heads"].items():
         expected = pin["sha256"]
         artifact = source / f"{name}.safetensors"
         if not artifact.is_file():
-            raise ValueError(f"{artifact}: required head missing; restore the release bundle or set BIALY_HEADS_DIR")
+            raise ValueError(f"{artifact}: required head missing; run ./task setup-dev or set BIALY_HEADS_DIR")
         if prepared is not None:
             shutil.copyfile(artifact, prepared / artifact.name)
             artifact = prepared / artifact.name
@@ -109,16 +118,17 @@ def stage(manifest_path, source, destination):
     return manifest["release"]
 
 
-def provision(manifest_path, cache):
+def provision(manifest_path):
     """Only setup may fetch. An explicit local bundle must stand on its own."""
     manifest = read_manifest(manifest_path)
+    cache = cache_dir(manifest)
     override = os.environ.get("BIALY_HEADS_DIR")
     if override:
         verify(manifest, Path(override))
         return manifest["release"]
 
     cache.parent.mkdir(parents=True, exist_ok=True)
-    with cache.with_suffix(".lock").open("a") as lock:
+    with (cache.parent / f"{cache.name}.lock").open("a") as lock:
         if os.name != "nt":
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -147,7 +157,7 @@ def download_heads(manifest, cache):
             )
         verify(manifest, download)
         (download / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        # Keep unrelated local heads. Never publish bytes from an incomplete download.
+        # Never publish bytes from an incomplete download.
         cache.mkdir(exist_ok=True)
         for name in manifest["heads"]:
             artifact = download / f"{name}.safetensors"
@@ -160,12 +170,18 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source", type=Path)
     mode.add_argument("--provision", action="store_true")
-    for name in ("manifest", "destination"):
-        parser.add_argument("--" + name, type=Path, required=True)
+    mode.add_argument("--cache-dir", action="store_true", help="print where --provision keeps this release")
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--destination", type=Path)
     args = parser.parse_args()
+    if (args.source is None) != (args.destination is None):
+        parser.error("--source and --destination go together")
     try:
+        if args.cache_dir:
+            print(cache_dir(read_manifest(args.manifest)))
+            return
         if args.provision:
-            release = provision(args.manifest, args.destination)
+            release = provision(args.manifest)
         else:
             release = stage(args.manifest, args.source, args.destination)
     except (ValueError, OSError) as error:

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPTS="${ROOT}/scripts"
 cd "$ROOT"
 
 # shellcheck source=artifact-paths.sh
@@ -22,8 +23,6 @@ if [[ -n "${BASELINE_REF}" ]]; then
   BASELINE="${REPORT_DIR}/openapi-baseline.yaml"
   git show "${BASELINE_REF}:docs/openapi.yaml" >"${BASELINE}"
 fi
-BIN_DIR="${PW_BIN_DIR}"
-OASDIFF="${BIN_DIR}/oasdiff"
 OASDIFF_VERSION="v1.26.1"
 
 if [[ ! -f "${BASELINE}" ]]; then
@@ -36,13 +35,8 @@ if [[ ! -f "${SPEC}" ]]; then
 fi
 
 export GOTOOLCHAIN="go$(grep '^go ' "${ROOT}/lycaon/go.mod" | awk '{print $2}')"
-OASDIFF_STAMP="${BIN_DIR}/oasdiff.version"
-if [[ ! -x "${OASDIFF}" || "$(cat "${OASDIFF_STAMP}" 2>/dev/null)" != "${OASDIFF_VERSION}" ]]; then
-  echo "Installing oasdiff ${OASDIFF_VERSION} to ${BIN_DIR} (toolchain ${GOTOOLCHAIN})..." >&2
-  mkdir -p "${BIN_DIR}"
-  (cd "${ROOT}/lycaon" && GOBIN="${BIN_DIR}" go install "github.com/oasdiff/oasdiff@${OASDIFF_VERSION}")
-  printf '%s\n' "${OASDIFF_VERSION}" >"${OASDIFF_STAMP}"
-fi
+python3 "${SCRIPTS}/analysis_tools.py" ensure oasdiff >&2
+OASDIFF="$(python3 "${SCRIPTS}/analysis_tools.py" path oasdiff)"
 
 mkdir -p "${REPORT_DIR}"
 python3 - "${BASELINE}" "${SPEC}" "${REPORT_DIR}/openapi-inputs.json" "${BASELINE_REF}" <<'PYREPORT'

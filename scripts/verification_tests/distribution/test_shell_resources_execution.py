@@ -90,17 +90,23 @@ class ShellResourcesTests(unittest.TestCase):
 
     def test_tools_mode_installs_both_tools_and_stops_before_generation(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             scripts, tools, bin_dir = root / "scripts", root / "tools", root / "bin"
             scripts.mkdir()
             tools.mkdir()
             shutil.copyfile(Path(__file__).resolve().parents[2] / "licenses-notices.sh", scripts / "licenses-notices.sh")
-            (scripts / "artifact-paths.sh").write_text(f'PW_BIN_DIR="{bin_dir}"\n')
+            for name in ("artifact_paths.py", "analysis_tools.py", "ci_policy/__init__.py", "ci_policy/go_retry.py"):
+                (scripts / name).parent.mkdir(exist_ok=True)
+                shutil.copyfile(Path(__file__).resolve().parents[2] / name, scripts / name)
+            (scripts / "artifact-paths.sh").write_text(f'export PW_BIN_DIR="{bin_dir}"\n')
             (root / "lycaon").mkdir()
             (root / "lycaon/go.mod").write_text("module fixture\n\ngo 1.26.0\n")
             calls = root / "calls"
             for name, body in {
-                "go": 'if [[ "$1" == env ]]; then echo /goroot; else touch "$GOBIN/go-licenses"; chmod +x "$GOBIN/go-licenses"; fi',
+                "go": 'case "$1" in env) echo /goroot ;; '
+                      'version) version="$(sed -n \'s/^GO_LICENSES_VERSION="\\(.*\\)"$/\\1/p\' "$(dirname "$0")/../scripts/licenses-notices.sh")"; '
+                      'printf "%s: go1.26.0\\n\\tmod\\tgithub.com/google/go-licenses/v2\\t%s\\n" "$3" "$version" ;; '
+                      '*) touch "$GOBIN/go-licenses"; chmod +x "$GOBIN/go-licenses" ;; esac',
                 "cargo": 'mkdir -p "${@: -1}/bin"; touch "${@: -1}/bin/cargo-about"; chmod +x "${@: -1}/bin/cargo-about"',
                 "bun": "exit 97",
             }.items():
@@ -109,7 +115,11 @@ class ShellResourcesTests(unittest.TestCase):
             result = subprocess.run(["bash", str(scripts / "licenses-notices.sh"), "--tools"], text=True,
                                     capture_output=True, env={**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"})
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(os.access(bin_dir / "go-licenses", os.X_OK))
-            self.assertTrue(os.access(bin_dir / "cargo-about", os.X_OK))
-            self.assertEqual([line.split()[0] for line in calls.read_text().splitlines()], ["go", "go", "cargo"])
+            named = subprocess.run(["bash", str(scripts / "licenses-notices.sh"), "--tool-paths"], text=True,
+                                   capture_output=True, check=True).stdout.splitlines()
+            self.assertEqual([Path(path).name for path in named], ["go-licenses", "cargo-about"])
+            for path in named:
+                self.assertTrue(Path(path).is_relative_to(bin_dir) and os.access(path, os.X_OK), path)
+            self.assertEqual([line.split()[1] for line in calls.read_text().splitlines() if "install" in line],
+                             ["install", "install"])
 

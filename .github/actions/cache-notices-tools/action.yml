@@ -14,22 +14,20 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Resolve tool directory
+    - name: Resolve tool paths
       id: paths
       shell: bash
-      run: printf 'bin=%s\n' "$(python3 scripts/artifact_paths.py bin "${GITHUB_WORKSPACE}")" >> "${GITHUB_OUTPUT}"
+      run: |
+        set -euo pipefail
+        printf 'tools<<END\n%s\nEND\n' "$(bash scripts/licenses-notices.sh --tool-paths)" >> "${GITHUB_OUTPUT}"
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/cargo-about
-          ${{ steps.paths.outputs.bin }}/go-licenses
+        path: ${{ steps.paths.outputs.tools }}
         key: notices-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/licenses-notices.sh', 'rust-toolchain.toml', 'lycaon/go.mod') }}
         lookup-only: ${{ inputs.lookup-only == 'true' || inputs.save == 'true' }}
     - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.paths.outputs.bin }}/cargo-about
-          ${{ steps.paths.outputs.bin }}/go-licenses
+        path: ${{ steps.paths.outputs.tools }}
         key: notices-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/licenses-notices.sh', 'rust-toolchain.toml', 'lycaon/go.mod') }}

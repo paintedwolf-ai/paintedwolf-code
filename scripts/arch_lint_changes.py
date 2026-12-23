@@ -24,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 
-from artifact_paths import bin_dir
+import analysis_tools
 import change_report
 from change_report import Finding
 from verification_lifecycle.go_flags import cgo_analysis_environment
@@ -190,7 +190,7 @@ def prepare_den_dependencies(root, policy, work):
 
 def golangci_lint(root):
     run([sys.executable, str(root / "scripts" / "analysis_tools.py"), "ensure", "golangci-lint"])
-    return bin_dir(root) / "golangci-lint"
+    return analysis_tools.path("golangci-lint", root)
 
 
 def changed_go_packages(root, paths):

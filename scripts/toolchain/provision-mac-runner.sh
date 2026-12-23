@@ -21,7 +21,7 @@ manifest="$stage/decision-release.json"
 git show "$commit:lycaon/config/packs/painted-wolf/platform/host/decision-release.json" > "$manifest"
 python3 scripts/stage-decide-heads.py \
 	--manifest "$manifest" \
-	--source "${BIALY_HEADS_DIR:-$(python3 scripts/artifact_paths.py bin "$PWD")/decide-heads}" \
+	--source "${BIALY_HEADS_DIR:-$(python3 scripts/stage-decide-heads.py --cache-dir --manifest "$manifest")}" \
 	--destination "$stage/heads"
 
 # The basename is interpolated into remote commands. Accept only our own template.

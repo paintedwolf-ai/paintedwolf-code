@@ -13,8 +13,7 @@ if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
 fi
 # shellcheck source=artifact-paths.sh
 source "$(dirname "$0")/artifact-paths.sh"
-BIN_DIR="${PW_BIN_DIR}"
-DEADCODE="${BIN_DIR}/deadcode"
+DEADCODE="$(python3 "${ROOT}/scripts/analysis_tools.py" path deadcode)"
 GO_DIR="${ROOT}/lycaon"
 EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"
 DEADCODE_VERSION="v0.53.0"
@@ -24,8 +23,6 @@ export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"
 export GOMEMLIMIT="${GOMEMLIMIT:-10GiB}"
 CGO_CFLAGS="$(PYTHONPATH="${ROOT}/scripts${PYTHONPATH:+:${PYTHONPATH}}" python3 -m verification_lifecycle.go_flags cgo-cflags "${GO_DIR}")"
 export CGO_CFLAGS
-mkdir -p "${BIN_DIR}"
-
 python3 "${ROOT}/scripts/analysis_tools.py" ensure deadcode
 
 cd "${GO_DIR}"
