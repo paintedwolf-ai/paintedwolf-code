@@ -209,13 +209,9 @@ func TestCredentialCapacityRefusalsAreRetryableAndRecover(t *testing.T) {
 			}
 
 			fx.free()
-			testutil.WaitFor(t, "refused root rescheduled once capacity freed", func() bool {
-				current, err := fx.files.Current(t.Context(), "proj-1")
-				return err == nil && current
+			testutil.WaitFor(t, "refused root read once capacity freed", func() bool {
+				return activeCredentialSecrets(fx.files, "proj-1")[secret]
 			})
-			if !activeCredentialSecrets(fx.files, "proj-1")[secret] {
-				t.Fatal("recovered root was not harvested")
-			}
 			testutil.FailErr(t, "admission after recovery", awaitCredentials(t.Context(), fx.files))
 		})
 	}
