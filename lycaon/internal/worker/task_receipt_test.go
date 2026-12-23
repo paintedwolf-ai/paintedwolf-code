@@ -226,3 +226,52 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		t.Fatal("expected BindWorkflowTask on planned worker instruction")
 	}
 }
+
+// closeWhenQueued closes the session's one worker once its job is queued.
+type closeWhenQueued struct {
+	worker.WorkerQueue
+	queued func(jobID string)
+}
+
+func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+	id, err := q.WorkerQueue.Enqueue(ctx, task)
+	if err == nil {
+		q.queued(id)
+	}
+	return id, err
+}
+
+// A worker closed while its first job is being queued leaves no job behind and
+// reports no outcome beyond the task call's own refusal.
+func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
+	sqlDB := taskStore(t, t.TempDir(), "parent-1")
+	records := workerrecords.New(sqlDB)
+	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
+	var queue worker.WorkerQueue
+	var queued string
+	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
+		queue = q
+		return closeWhenQueued{q, func(jobID string) {
+			queued = jobID
+			w, err := records.Resolve(t.Context(), actor, "surveyor")
+			testutil.FailErr(t, "resolve worker", err)
+			_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close"}, w.ID, "no longer needed")
+			testutil.FailErr(t, "close worker", err)
+		}}
+	}, worker.TaskToolDeps{})
+	_, err := reg.Run(t.Context(), "task", map[string]any{
+		"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
+	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-1"}})
+	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
+		t.Fatalf("task err = %v, want the closed worker's refusal", err)
+	}
+	job, ok := queue.Get(queued)
+	if !ok || job.Status != api.WorkerStatusCanceled {
+		t.Fatalf("queued job = %+v, want it ended", job)
+	}
+	pending, err := queue.ListPendingOutcomes(t.Context())
+	testutil.FailErr(t, "pending outcomes", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending outcomes = %+v, want none", pending)
+	}
+}
