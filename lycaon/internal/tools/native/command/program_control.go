@@ -132,6 +132,14 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	})
 }
 
+func (d *ProgramDispatcher) bindHostStage(ctx context.Context, definition toolcontract.OperationDefinition, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) (toolcontract.BoundOperation, error) {
+	if request.EffectMode == toolcontract.HelpEffectMode {
+		return toolcontract.BindHelp(definition, request.Invocation, spec.Name, d.effects.effectSet(ctx, spec, request.EffectMode, request))
+	}
+	mode := selectEffectMode(spec, request.EffectMode)
+	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
+}
+
 func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
@@ -142,8 +150,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return ownerFailure(err), err
 	}
 	definition := definitions[spec.Name]
-	mode := selectEffectMode(spec, request.EffectMode)
-	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
+	bound, err := d.bindHostStage(ctx, definition, spec, request)
 	if err != nil {
 		return ownerFailure(err), err
 	}
