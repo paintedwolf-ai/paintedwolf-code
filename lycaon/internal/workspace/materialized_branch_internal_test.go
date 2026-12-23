@@ -330,7 +330,12 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 	}
 
 	// A rebuilt branch is as evictable as the first one.
+	journal, err := mgr.recovery.LoadWorkerJournal("job-evict")
+	testutil.FailErr(t, "read journal", err)
 	testutil.FailErr(t, "evict rebuilt", mgr.EvictWorkerBranch(t.Context(), root))
+	if _, err := os.Stat(journal.BackingDir); !os.IsNotExist(err) {
+		t.Fatalf("the rebuilt view's storage %q survived eviction: %v", journal.BackingDir, err)
+	}
 	rebuilt, err = mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
 	testutil.FailErr(t, "rebuild again", err)
 	if !rebuilt {
