@@ -13,8 +13,8 @@ inputs:
     default: verification
     required: false
   ci-input-profile:
-    description: Pinned offline inputs with or without the Python test environments
-    default: verification
+    description: Shared offline inputs by default. Script suite lanes request verification for Python environments.
+    default: go-tests
   runtime-engines:
     description: Provision Git and OCR engines used by host behavior checks
     default: 'true'
