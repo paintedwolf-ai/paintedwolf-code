@@ -165,6 +165,16 @@ func (c *combinedOrigins) originReexport(origin decl, name string) (reexport, bo
 	return reexport{}, false
 }
 
+func (c *combinedOrigins) originStars(origin decl) []string {
+	if c.local.docByPath[origin.file] != nil {
+		return c.local.originStars(origin)
+	}
+	if c.index != nil {
+		return c.index.originStars(origin)
+	}
+	return nil
+}
+
 func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certainty, string) {
 	if set, leftOut := c.local.leftOut.pythonLeftOut(); leftOut {
 		return pythonUnknown, uncertainLeftOut, set

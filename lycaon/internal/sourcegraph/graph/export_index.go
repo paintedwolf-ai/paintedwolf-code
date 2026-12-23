@@ -33,6 +33,7 @@ type exportFile struct {
 	rootDecl    summaryDecl
 	decls       []summaryDecl
 	reexports   []reexportEntry
+	stars       []string
 }
 
 type pass1DefCapture struct {
@@ -194,11 +195,15 @@ func (tx *exportCopyTx) rollback() {
 
 func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *exportFile) error {
 	f := m.exports.file
+	// Besides what is exported, keep what a re-export competes with or names.
 	var reexportKeys map[symbol]bool
-	if has("javascript typescript", f.Lang) && len(m.exports.reexports) > 0 {
-		reexportKeys = make(map[symbol]bool, len(m.exports.reexports))
+	if len(m.exports.reexports) > 0 {
+		reexportKeys = make(map[symbol]bool, 2*len(m.exports.reexports))
 		for _, r := range m.exports.reexports {
 			reexportKeys[symbol{r.scope, r.alias}] = true
+			if r.module == "" {
+				reexportKeys[symbol{r.scope, r.name}] = true
+			}
 		}
 	}
 	for _, d := range m.exports.decls {
@@ -256,6 +261,12 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 			return err
 		}
 		ef.reexports = append(ef.reexports, copied)
+	}
+	for _, module := range m.exports.stars {
+		if err := tx.v.charge(ctx, tx.chargeDst, exportAliasBaseBytes+int64(len(module))); err != nil {
+			return err
+		}
+		ef.stars = append(ef.stars, strings.Clone(module))
 	}
 	return nil
 }

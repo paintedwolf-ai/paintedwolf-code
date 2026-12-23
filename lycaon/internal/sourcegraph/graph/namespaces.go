@@ -146,8 +146,16 @@ func (d *document) importOrigins(module string) ([]decl, certainty) {
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
-	matched, cert, _ := lookup(d.unit.file.Lang, module)
+	matched, cert, _ := lookup(d.importLang(), module)
 	return matched, cert
+}
+
+// importLang is the language whose modules this file's imports name.
+func (d *document) importLang() string {
+	if d.unit.file.Lang == "vue" {
+		return "javascript"
+	}
+	return d.unit.file.Lang
 }
 
 // localModule is the Rust module of that name written inline in this file.

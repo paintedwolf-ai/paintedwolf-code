@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -36,9 +37,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			d.slots(i)
 		}
 		a.writes.include(d.modifiedModules())
-		if d.unit.file.Lang == "python" {
-			d.finalizePythonExports()
-		}
+		d.finalizeExports()
 	}
 	for _, d := range a.docs {
 		if d.unit.malformed {
@@ -103,7 +102,7 @@ func (u *unit) target(i int) string {
 // left out: its classes and functions share one namespace, so the name of the
 // type binds as any other callee does.
 func (u *unit) constructs(i int) bool {
-	if has("javascript typescript vue", u.file.Lang) {
+	if has(webLanguages, u.file.Lang) {
 		return false
 	}
 	const kinds = "object_creation_expression new_expression instance_expression"
@@ -192,11 +191,18 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				return nil, relation.ReasonWildcardImport
 			}
 		}
+		web := has(webLanguages, d.unit.file.Lang)
+		if web && d.definitions[owner].kind == "class" {
+			continue
+		}
 		k := symbol{owner, head}
 		if d.pyWrites[k] || d.shadowed(k, i) {
 			return nil, relation.ReasonShadowedBinding
 		}
 		local := d.symbols[k]
+		if web {
+			local = slices.DeleteFunc(slices.Clone(local), func(b binding) bool { return !d.unit.webVisible(b.index, i) })
+		}
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
 			if imp, ok := d.imports[k]; ok {
 				if len(local) > 0 {
@@ -258,7 +264,7 @@ func declsFor(d *document, list []binding) []decl {
 
 func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if imp.invalid {
-		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
+		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.importLang(), nil, certain, "", imp.name)
 	}
 	name := imp.name
 	if qualified {
@@ -276,7 +282,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
+	*deferred = deferredRef{kind: deferImport, lang: d.importLang(), module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 
@@ -489,6 +495,9 @@ func (d *document) shadowed(k symbol, site int) bool {
 	}
 	if d.unit.file.Lang == "go" {
 		return d.unit.goShadowed(masks, site)
+	}
+	if has(webLanguages, d.unit.file.Lang) {
+		return d.unit.webShadowed(masks, site)
 	}
 	if d.unit.file.Lang != "lua" {
 		return masks[0] <= site || d.unit.file.Lang == "python"

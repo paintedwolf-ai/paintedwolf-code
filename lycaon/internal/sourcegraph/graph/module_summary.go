@@ -72,6 +72,7 @@ type fileExports struct {
 	goPackage   string
 	decls       []summaryDecl
 	reexports   []reexportEntry
+	stars       []string
 }
 
 // fileSites holds the call-site payload needed only while binding this file's calls.
@@ -116,7 +117,7 @@ func (m *fileSummary) caller() caller {
 
 func (m *fileSummary) bytes() int64 {
 	n := int64(768 + len(m.context) + len(m.exports.file.Path) + len(m.exports.file.Lang) + len(m.exports.file.Digest) + len(m.exports.module) + len(m.exports.root.Kind) + len(m.exports.root.Field))
-	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24 + cap(m.exports.gaps)*32)
+	n += int64(cap(m.exports.modules)*16 + cap(m.exports.modified)*16 + cap(m.exports.packages)*24 + cap(m.exports.goFunctions)*56 + cap(m.exports.decls)*208 + cap(m.exports.reexports)*72 + cap(m.exports.stars)*16 + cap(m.sites.calls)*288 + cap(m.sites.unresolved)*24 + cap(m.exports.gaps)*32)
 	for _, mod := range m.exports.modules {
 		n += int64(len(mod))
 	}
@@ -144,6 +145,9 @@ func (m *fileSummary) bytes() int64 {
 	}
 	for _, r := range m.exports.reexports {
 		n += int64(len(r.alias) + len(r.module) + len(r.name))
+	}
+	for _, module := range m.exports.stars {
+		n += int64(len(module))
 	}
 	for _, c := range m.sites.calls {
 		n += int64(len(c.use) + len(c.deferred.lang) + len(c.deferred.module) + len(c.deferred.name) + len(c.deferred.dir) + len(c.deferred.pkg) + cap(c.deferred.args.labels)*16 + cap(c.deferred.args.literal)*16)
@@ -212,9 +216,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	}
 	m.exports.py = d.py
 	m.exports.modified = d.modifiedModules()
-	if d.unit.file.Lang == "python" {
-		d.finalizePythonExports()
-	}
+	d.finalizeExports()
 	for i, n := range d.unit.nodes {
 		if dec, ok := d.decls[i]; ok {
 			slots[i] = len(m.exports.decls)
@@ -263,6 +265,9 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			module:  strings.Clone(imp.module),
 			name:    strings.Clone(imp.name),
 		})
+	}
+	for _, module := range d.stars {
+		m.exports.stars = append(m.exports.stars, strings.Clone(module))
 	}
 	for i, n := range d.unit.nodes {
 		if err := ctx.Err(); err != nil {

@@ -232,8 +232,9 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 // importedMember selects the exported declarations an import's origins give
 // name. Full analysis and file summaries both decide through it.
 func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
-	if has("javascript typescript", lang) {
-		return resolveWebOrigin(o, noteLeftOut, lang, matched, cert, leftOutSet, name)
+	if has(webLanguages, lang) {
+		web := webExports{origins: o, noteLeftOut: noteLeftOut, lang: lang, passed: map[string]bool{}}
+		return web.find(matched, cert, leftOutSet, name, 0)
 	}
 	switch cert {
 	case uncertainLeftOut:
@@ -384,6 +385,13 @@ func (v *summaryView) originReexport(origin decl, name string) (reexport, bool) 
 		}
 	}
 	return reexport{}, false
+}
+
+func (v *summaryView) originStars(origin decl) []string {
+	if ef := v.byPath[origin.file]; ef != nil {
+		return ef.stars
+	}
+	return nil
 }
 
 func (v *summaryView) pythonModuleKind(module string) (pythonModule, certainty, string) {

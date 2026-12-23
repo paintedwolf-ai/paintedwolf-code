@@ -184,7 +184,6 @@ var unboundImports = map[string][]string{
 	"scheme":     {"module", "wildcard"},
 	"solidity":   {"module", "wildcard"},
 	"swift":      {"module", "wildcard"},
-	"vue":        {"module", "named"},
 }
 
 // ImportReason is the registry reason for imports in a grammar whose

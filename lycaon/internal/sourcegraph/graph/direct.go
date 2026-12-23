@@ -238,6 +238,8 @@ func directImportLeaf(u *unit, i int) bool {
 		return directSchemeLeaf(u, i)
 	case "commonlisp":
 		return directCommonLispLeaf(u, i)
+	case "vue":
+		return u.ancestor(i, "import_statement") > 0
 	}
 	return false
 }
@@ -866,8 +868,6 @@ func unboundImportLeaf(u *unit, i int) bool {
 		return lispTopForm(u, i, "list", "import")
 	case "solidity":
 		return u.ancestor(i, "import_directive") > 0
-	case "vue":
-		return u.ancestor(i, "import_statement") > 0
 	}
 	return false
 }

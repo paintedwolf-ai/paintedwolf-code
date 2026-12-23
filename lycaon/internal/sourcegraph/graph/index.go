@@ -18,8 +18,10 @@ type document struct {
 	directProof   bool
 	directImports bool
 	// goImports holds the paths of the imports that are written without a name.
-	goImports   []string
-	reexports   map[symbol]imported
+	goImports []string
+	reexports map[symbol]imported
+	// stars holds the modules this one exports with export *.
+	stars       []string
 	packageName string
 	aliases     map[string]string
 	unit        *unit

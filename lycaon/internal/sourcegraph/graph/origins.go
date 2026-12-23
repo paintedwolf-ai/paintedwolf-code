@@ -45,7 +45,8 @@ type decl struct {
 	params    paramShape
 }
 
-// reexport records an explicit JavaScript or TypeScript re-export hop.
+// reexport says where a JavaScript or TypeScript module takes a name it
+// exports from. Without a module it is a declaration of its own.
 type reexport struct {
 	invalid      bool
 	module, name string
@@ -61,6 +62,8 @@ type origins interface {
 	goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string)
 	originDecls(origin decl, name string) []decl
 	originReexport(origin decl, name string) (reexport, bool)
+	// originStars lists the modules whose exports a module passes on.
+	originStars(origin decl) []string
 	pythonModuleKind(module string) (pythonModule, certainty, string)
 }
 
@@ -471,6 +474,13 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 		return reexport{}, false
 	}
 	return reexport{invalid: imp.invalid, module: imp.module, name: imp.name}, true
+}
+
+func (a *analysis) originStars(origin decl) []string {
+	if d := a.docByPath[origin.file]; d != nil {
+		return d.stars
+	}
+	return nil
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
