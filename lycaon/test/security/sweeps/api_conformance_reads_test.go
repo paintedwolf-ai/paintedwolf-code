@@ -221,6 +221,8 @@ type hostEffects struct {
 	events <-chan wire.EventEnvelope
 	pump   *eventPump
 	settle func(context.Context) error
+	// track names a wait in the report of a stalled run.
+	track func(step string) func()
 	// settleWatcher defaults to repochange.SettleRootStatus; tests override it to
 	// exercise watcher settle outcomes deterministically.
 	settleWatcher func(context.Context, string, time.Duration) repochange.SettleStatus
@@ -266,6 +268,7 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 	deadline, hasDeadline := testutil.WaitDeadline(t)
 	return &hostEffects{
 		conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h),
+		track:      func(step string) func() { return testutil.TrackWait(t, step) },
 		projectDir: canonicalWatchDir(projectDir), deadline: deadline, hasDeadline: hasDeadline,
 	}
 }
@@ -401,6 +404,7 @@ func (e *hostEffects) awaitWatcherBarrier(ctx context.Context, paths ...string) 
 	for _, p := range paths {
 		remaining[p] = true
 	}
+	defer e.track("the watcher reports the barrier file")()
 	for len(remaining) > 0 {
 		select {
 		case envelope, ok := <-e.events:
@@ -655,6 +659,7 @@ func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *
 	}
 	step := 1
 	writeBarrier(step)
+	defer testutil.TrackWait(t, "the source watcher reports the first barrier file")()
 	for {
 		select {
 		case envelope := <-ch:

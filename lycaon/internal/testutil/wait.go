@@ -17,7 +17,7 @@ const waitForPollInterval = 5 * time.Millisecond
 // the run's backstop reports a wait that never finishes by its test and step.
 func WaitFor(t testing.TB, step string, cond func() bool) {
 	t.Helper()
-	defer trackWait(t, step)()
+	defer TrackWait(t, step)()
 	ticker := time.NewTicker(waitForPollInterval)
 	defer ticker.Stop()
 	for !cond() {
@@ -32,7 +32,7 @@ func WaitFor(t testing.TB, step string, cond func() bool) {
 // Receive returns the next channel value.
 func Receive[T any](t testing.TB, step string, ch <-chan T) T {
 	t.Helper()
-	defer trackWait(t, step)()
+	defer TrackWait(t, step)()
 	select {
 	case value, ok := <-ch:
 		if !ok {
@@ -53,7 +53,7 @@ var ErrNotStarted = errors.New("work settled before the expected step started")
 // the caller. settled must include any work handed off to another goroutine.
 func WaitForStart(t testing.TB, step string, started <-chan struct{}, settled <-chan error) error {
 	t.Helper()
-	defer trackWait(t, step)()
+	defer TrackWait(t, step)()
 	select {
 	case <-started:
 		return nil
@@ -70,7 +70,7 @@ func WaitForStart(t testing.TB, step string, started <-chan struct{}, settled <-
 // AwaitClosed returns once ch closes or delivers a value.
 func AwaitClosed[T any](t testing.TB, step string, ch <-chan T) {
 	t.Helper()
-	defer trackWait(t, step)()
+	defer TrackWait(t, step)()
 	select {
 	case <-ch:
 	case <-t.Context().Done():
@@ -87,8 +87,9 @@ var pendingWaits = struct {
 	out io.Writer
 }{entries: map[uint64]string{}}
 
-// trackWait lists a wait as pending until the returned function runs.
-func trackWait(t testing.TB, step string) func() {
+// TrackWait lists a wait as pending until the returned function runs. A test
+// that waits on its own select calls it so that a stalled run names the wait.
+func TrackWait(t testing.TB, step string) func() {
 	pendingWaits.Lock()
 	defer pendingWaits.Unlock()
 	if pendingWaits.out == nil {

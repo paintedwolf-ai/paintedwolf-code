@@ -129,7 +129,7 @@ func TestSessionWalkerHeldPaths(t *testing.T) {
 func TestListenerLiteralState(t *testing.T) {
 	const value = "ä<&>\x00\n\"\\"
 	state := map[string]any{"query": value}
-	handler := buildHostListenerHandler(HostListenerConfig{OnState: func() map[string]any { return state }}, fzf.HostListenAddr{}, nil)
+	handler := (&hostListener{}).handler(hostListenerConfig{OnState: func() map[string]any { return state }}, func(context.Context) error { return nil })
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
