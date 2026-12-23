@@ -164,7 +164,7 @@ func createTaskWorker(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 }
 
 // startWorkerRound admits the task's job as its worker's first round, bound
-// to subject for a reviewer, and returns the worker's name. A replayed task
+// to subject for a reviewer, and returns the worker. A replayed task
 // call finds the worker and round its first call created.
 func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (workerrecords.WorkerReceipt, error) {
 	actor := coordinatorActor(tctx)
