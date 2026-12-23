@@ -2,12 +2,16 @@ package anchor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 )
+
+// ErrNoInformBinding reports an inform no pack in the catalog renders.
+var ErrNoInformBinding = errors.New("anchor: no inform Binding")
 
 // ResolveInformRender returns the template stem for an inform binding.
 func ResolveInformRender(ctx context.Context, id ID, match MatchContext) (string, error) {
@@ -19,7 +23,10 @@ func ResolveInformRender(ctx context.Context, id ID, match MatchContext) (string
 }
 
 func resolveInform(ctx context.Context, id ID, match MatchContext) (ResolvedInform, error) {
-	reg := RegistryFor(ctx, match.SessionID)
+	return resolveInformIn(RegistryFor(ctx, match.SessionID), id, match)
+}
+
+func resolveInformIn(reg *Registry, id ID, match MatchContext) (ResolvedInform, error) {
 	if reg == nil {
 		return ResolvedInform{}, fmt.Errorf("anchor: Binding registry not installed")
 	}
@@ -28,7 +35,7 @@ func resolveInform(ctx context.Context, id ID, match MatchContext) (ResolvedInfo
 		return ResolvedInform{}, err
 	}
 	if b == nil {
-		return ResolvedInform{}, fmt.Errorf("anchor: no inform Binding for %s", id)
+		return ResolvedInform{}, fmt.Errorf("%w for %s", ErrNoInformBinding, id)
 	}
 	return ResolvedInform{Binding: b, Registry: reg}, nil
 }
@@ -97,7 +104,13 @@ func RenderInform(
 	inj *prompts.InjectRenderer,
 	vars map[string]any,
 ) (string, error) {
-	resolved, err := resolveInform(ctx, id, match)
+	return RegistryFor(ctx, match.SessionID).RenderInform(ctx, id, match, inj, vars)
+}
+
+// RenderInform renders a reader-free inform binding of this registry, which
+// need not be the one in force.
+func (r *Registry) RenderInform(ctx context.Context, id ID, match MatchContext, inj *prompts.InjectRenderer, vars map[string]any) (string, error) {
+	resolved, err := resolveInformIn(r, id, match)
 	if err != nil {
 		return "", err
 	}

@@ -13,6 +13,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"compaction/session-summary-system": readerfactspec.ReaderFreeKind("utility"),
 	"curator/system":                    readerfactspec.ReaderFreeKind("utility"),
 	"curator/user":                      readerfactspec.ReaderFreeKind("utility"),
+	"enrich/linked-checkout-dispatch":   readerfactspec.ReaderFreeKind("structural_guidance"),
 	"enrich/overlay-parent-rejected":    readerfactspec.ReaderFreeKind("structural_guidance"),
 	"execution-state":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"reject/_reject":                    readerfactspec.ReaderFreeKind("structural_guidance"),
@@ -41,7 +42,8 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"utility/worker-result-system":      readerfactspec.ReaderFreeKind("utility"),
 	"utility/worker-result-user":        readerfactspec.ReaderFreeKind("utility"),
 	"view-context":                      readerfactspec.ReaderFreeKind("structural_inject"),
-	"worker-charter":                    readerfactspec.ReaderFreeKind("structural_inject"),
+	"worker-message-content":            readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-messages":                   readerfactspec.ReaderFreeKind("structural_inject"),
 	"worker-round":                      readerfactspec.ReaderFreeKind("structural_inject"),
+	"worker-round-content":              readerfactspec.ReaderFreeKind("structural_inject"),
 }

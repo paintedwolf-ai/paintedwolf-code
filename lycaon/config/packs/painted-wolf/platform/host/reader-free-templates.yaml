@@ -24,6 +24,7 @@ templates:
   utility/verify-detect-system: utility
   utility/worker-result-system: utility
   utility/worker-result-user: utility
+  enrich/linked-checkout-dispatch: structural_guidance
   enrich/overlay-parent-rejected: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
@@ -39,6 +40,7 @@ templates:
   scan-guidance-ephemeral: structural_inject
   synthesis-evidence: structural_inject
   view-context: structural_inject
-  worker-charter: structural_inject
+  worker-message-content: structural_inject
   worker-messages: structural_inject
   worker-round: structural_inject
+  worker-round-content: structural_inject

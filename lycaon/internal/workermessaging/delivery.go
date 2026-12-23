@@ -81,18 +81,9 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			out.More = true
 			break
 		}
-		sep := 0
-		if len(out.Lines) > 0 {
-			sep = 1
-		}
-		avail := remBytes - sep
-		if avail <= 0 {
-			out.More = true
-			break
-		}
 		remWorkers := len(pending) - i
 		lineQuota := max(1, remLines/remWorkers)
-		byteQuota := min(max(1, remBytes/remWorkers), avail)
+		byteQuota := max(1, remBytes/remWorkers)
 		prevMore := out.More
 		addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
 			Limit:    lineQuota,
@@ -101,23 +92,22 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
-		if addedBytes == 0 && byteQuota < avail {
+		if addedBytes == 0 && byteQuota < remBytes {
 			out.More = prevMore
 			addedBytes, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
 				Limit:    lineQuota,
-				MaxBytes: avail,
+				MaxBytes: remBytes,
 			}, &out)
 			if err != nil {
 				return assembly.MessageDelivery{}, err
 			}
 		}
-		if addedBytes > 0 {
-			usedBytes += sep + addedBytes
-		}
+		usedBytes += addedBytes
 	}
 	return out, nil
 }
 
+// collectOutstanding adds one worker's page to out and returns the bytes it takes.
 func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
 	page, err := d.Records.ListOutstanding(ctx, actor, workerID, opts)
 	if err != nil {
@@ -126,19 +116,7 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 	if page.More {
 		out.More = true
 	}
-	if len(page.Messages) == 0 {
-		return 0, nil
-	}
-	framedName := ""
-	if out.Recipient == inject.RecipientCoordinator {
-		framedName = workerName
-	}
-	addedBytes := 0
-	for i, m := range page.Messages {
-		if i > 0 {
-			addedBytes++
-		}
-		addedBytes += workerrecords.FramedMessageBytes(m, framedName)
+	for _, m := range page.Messages {
 		out.Lines = append(out.Lines, inject.WorkerMessageLine{
 			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,
@@ -149,7 +127,7 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 			Recipient: out.Recipient,
 		})
 	}
-	return addedBytes, nil
+	return page.Bytes, nil
 }
 
 // CommitMessages records read facts for the exact messages shown in an
@@ -209,7 +187,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	}
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{
-			Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef,
+			Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), NeedsReply: m.NeedsReply, Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
 			WorkerID:  frame.WorkerID,

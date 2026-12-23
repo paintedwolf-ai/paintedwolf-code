@@ -3,6 +3,7 @@ package catalogview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
@@ -24,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 // View holds registries derived from one EffectiveCatalog.
@@ -46,6 +49,9 @@ type View struct {
 	// VocabularyNotes name a rule whose remedy another author's profile cannot
 	// reach. The authoring gate prints them; nothing here fails for one.
 	VocabularyNotes []string
+	// MessageFraming is what this catalog writes around worker messages. It is
+	// nil when no pack in the catalog shows them.
+	MessageFraming *workerrecords.MessageFraming
 
 	// Detection packs compile only when requested.
 	detectionOnce  sync.Once
@@ -85,6 +91,7 @@ func (v *View) WithRules(rules *oar.RuleSet) *View {
 		Contributions:   v.Contributions,
 		CredentialSlots: v.CredentialSlots,
 		VocabularyNotes: v.VocabularyNotes,
+		MessageFraming:  v.MessageFraming,
 	}
 }
 
@@ -109,6 +116,7 @@ func (v *View) WithToolProfiles(profiles []sandbox.ToolProfile) *View {
 		Contributions:   v.Contributions,
 		CredentialSlots: v.CredentialSlots,
 		VocabularyNotes: v.VocabularyNotes,
+		MessageFraming:  v.MessageFraming,
 	}
 }
 
@@ -126,7 +134,6 @@ func (v *View) Get(id string) (agentdef.Profile, error) {
 
 // Build constructs one complete catalog view.
 func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalog) (*View, error) {
-	_ = ctx
 	if eff == nil {
 		return nil, fmt.Errorf("catalogview: nil effective catalog")
 	}
@@ -168,6 +175,11 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 	anchors, err := anchor.LoadRegistryFromConfigRootWithCatalogAndRules(eff, rules)
 	if err != nil {
 		return nil, fmt.Errorf("catalogview anchors: %w", err)
+	}
+
+	framing, err := messageFraming(ctx, moduleRoot, eff, anchors)
+	if err != nil {
+		return nil, fmt.Errorf("catalogview worker message framing: %w", err)
 	}
 
 	toolProfiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
@@ -235,6 +247,7 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 		Contributions:   contributions,
 		CredentialSlots: credentialSlots,
 		VocabularyNotes: vocabNotes,
+		MessageFraming:  framing,
 	}, nil
 }
 
@@ -370,4 +383,21 @@ func unitProvenance(eff *extpacks.EffectiveCatalog) toolvocab.Provenance {
 		ToolProfile: func(id string) string { return author("tools/profiles/" + id) },
 		Rule:        func(id string) string { return author("policy/" + id) },
 	}
+}
+
+func messageFraming(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalog, anchors *anchor.Registry) (*workerrecords.MessageFraming, error) {
+	engine, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
+		ModuleRoot: moduleRoot, Site: prompts.SitePromptFilesDir(moduleRoot), Catalog: eff,
+	}).Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	framing, err := inject.MeasureMessageFraming(ctx, anchors, prompts.NewInjectRenderer(engine))
+	if errors.Is(err, anchor.ErrNoInformBinding) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &framing, nil
 }

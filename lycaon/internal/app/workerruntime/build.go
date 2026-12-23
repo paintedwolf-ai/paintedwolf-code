@@ -49,6 +49,9 @@ type Dependencies struct {
 func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.SetDependencies(deps)
 
+	framing := packMessageFraming(&deps.Sessions.Manager.Catalog)
+	r.Records.SetMessageFraming(framing)
+	deps.Sessions.Manager.WorkerRecords.SetMessageFraming(framing)
 	r.InjectRenderer = prompts.NewInjectRenderer(deps.Sessions.PromptEngine)
 	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.Workers.Cancel, deps.Sessions.Manager.Workers.Cancellations)
 	r.Executor.Waits = &awaitstore.Store{DB: deps.Storage.Database}

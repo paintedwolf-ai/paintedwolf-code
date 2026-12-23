@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,7 +38,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Wire the parser"})
 	testutil.FailErr(t, "create child", err)
 	testutil.FailErr(t, "set child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
-	records := workerrecords.New(h.DB)
+	records := recordstest.New(t, h.DB)
 	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-parser"}, workerrecords.WorkerSpec{
 		Name: "parser", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "fixture"}, ChildSessionID: child.ID,

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 	testutil.FailErr(t, "insert child", err)
 
 	q := worker.NewSQLServices(sqlDB, 4).Queue
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	worker.SetSettlementContinuation(q, records, nil)
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}

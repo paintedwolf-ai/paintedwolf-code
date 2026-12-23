@@ -134,12 +134,12 @@ func (s *SQLStore) settleWorkerRoundTx(
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {
-		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
+		opening, err = s.records.NextOpeningTx(ctx, tx, w.ID, 0)
 		if err != nil {
 			return settlementOutcome{}, err
 		}
 		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
-			postStop, err := s.records.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
+			postStop, err := s.records.NextOpeningTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64)
 			if err != nil {
 				return settlementOutcome{}, err
 			}

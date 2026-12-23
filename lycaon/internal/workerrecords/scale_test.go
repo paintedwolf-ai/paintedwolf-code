@@ -56,11 +56,10 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		_, err := f.store.AppendMessage(t.Context(), f.coord, op(fmt.Sprintf("steer-121-%02d", i)), w.WorkerID, workerrecords.MessageSpec{Body: body})
 		testutil.FailErr(t, "append steer", err)
 	}
-	// Worker sends unread messages including one at the maximum framed limit.
+	// Worker sends unread messages including one at the size limit.
 	_, err = f.store.AppendMessage(t.Context(), child, op("worker-note-1"), w.WorkerID, workerrecords.MessageSpec{Body: "small unread note"})
 	testutil.FailErr(t, "worker note 1", err)
-	bigOverhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 202}, "long-runner")
-	bigBody := strings.Repeat("B", workerrecords.MaxMessageBodyBytes-bigOverhead)
+	bigBody := strings.Repeat("B", workerrecords.MaxMessageBodyBytes)
 	_, err = f.store.AppendMessage(t.Context(), child, op("worker-note-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "worker note big", err)
 

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -65,7 +66,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "lane-reconcile.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 
 	sandboxRoot := t.TempDir()

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 )
 
 type fixture struct {
@@ -33,7 +34,7 @@ func newFixture(t *testing.T) *fixture {
 	insertSession(t, sqlDB, otherSession, "")
 	return &fixture{
 		db:    sqlDB,
-		store: workerrecords.New(sqlDB),
+		store: recordstest.New(t, sqlDB),
 		coord: workerrecords.Actor{SessionID: coordSession, Role: workerrecords.RoleCoordinator, PrincipalID: coordSession},
 		other: workerrecords.Actor{SessionID: otherSession, Role: workerrecords.RoleCoordinator, PrincipalID: otherSession},
 	}

@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -26,7 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,7 +85,7 @@ func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worke
 	if wrap != nil {
 		queue = wrap(queue)
 	}
-	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
+	deps.Queue, deps.WorkerRecords = queue, recordstest.New(t, sqlDB)
 	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: queue}}
 	if deps.Agents == nil {
 		deps.Agents = orchestrationtest.Registry(t)
@@ -220,6 +222,8 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	testutil.FailErr(t, "write worktree .git", os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /real/repo/.git/worktrees/wt\n"), 0o644))
 	testutil.FailErr(t, "write worktree file", os.WriteFile(filepath.Join(wt, "pkg", "a.go"), []byte("package pkg\n"), 0o644))
 
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
 	var enqueued api.WorkerTask
 	reg := taskTool(t, taskStore(t, root, "parent-wt"), capture(&enqueued), worker.TaskToolDeps{})
 
@@ -243,9 +247,11 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	if receipt["linked_checkout"] != true || receipt["vcs_access"] != false {
 		t.Fatalf("expected dispatch receipt to report linked_checkout=true and vcs_access=false, got: %#v", receipt)
 	}
-	note, _ := receipt["vcs_note"].(string)
-	if strings.TrimSpace(note) == "" || receipt["workspace_kind"] != "private_snapshot" {
-		t.Fatalf("expected dispatch receipt vcs_note, got: %#v", receipt)
+	if receipt["workspace_kind"] != "private_snapshot" {
+		t.Fatalf("write leg workspace: %#v", receipt)
+	}
+	if note, _ := receipt["guidance"].(string); note == "" {
+		t.Fatalf("dispatch receipt does not say what the linked checkout means: %#v", receipt)
 	}
 
 	// Read-scoped leg in the same linked worktree does not set the write-isolation fact.
@@ -261,7 +267,7 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	if readReceipt["workspace_kind"] != "primary" {
 		t.Fatalf("unexpected read workspace: %v", readReceipt)
 	}
-	for _, key := range []string{"linked_checkout", "vcs_access", "vcs_note"} {
+	for _, key := range []string{"linked_checkout", "vcs_access", "guidance"} {
 		if _, has := readReceipt[key]; has {
 			t.Fatalf("read receipt includes write restriction %s: %v", key, readReceipt)
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -44,7 +45,7 @@ func newMultiWorkerMessagingFixture(t *testing.T) *multiWorkerMessagingFixture {
 			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, id, testdbseed.DefaultProjectID, now, now, now)
 		testutil.FailErr(t, "insert child "+id, err)
 	}
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	f := &multiWorkerMessagingFixture{
 		sqlDB:   sqlDB,
 		records: records,
@@ -111,7 +112,7 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	// Simulate provider failure (no CommitMessages) + history inspection + coordinator restart.
 	_, err = f.records.History(t.Context(), f.coord, f.betaID, 0, 5)
 	testutil.FailErr(t, "history beta", err)
-	restartedRecords := workerrecords.New(f.sqlDB)
+	restartedRecords := recordstest.New(t, f.sqlDB)
 	restartedDelivery := &workermessaging.Delivery{Records: restartedRecords}
 
 	replayed, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
@@ -161,7 +162,7 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 	}
 
 	// Provider failure + restart replays page 1 identically; CommitMessages records reads through seq 64.
-	restarted := &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}
+	restarted := &workermessaging.Delivery{Records: recordstest.New(t, f.sqlDB)}
 	replay1, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "replay worker page 1", err)
 	if len(replay1.Pending) != len(page1.Pending) || replay1.Pending[0] != page1.Pending[0] {

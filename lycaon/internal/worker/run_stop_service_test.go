@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -257,7 +258,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 func TestRunStopServiceWithdrawsUnstartedRunWorkersAndKeepsStarted(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "run_stop.db")
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-stop-1", "coord-1", testdbseed.DefaultProjectID)
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	actor := workerrecords.Actor{SessionID: "coord-1", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-1"}
 
 	unstarted, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-unstarted"}, workerrecords.WorkerSpec{
