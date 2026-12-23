@@ -239,7 +239,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	}
 	knobs := []casegen.Knob{
 		repKnob([]string{"can_recall_history", "can_recall_history_record", "can_recall_query"}, 2, func(i int) string { return []string{"recall", "none"}[i] }),
-		indexKnob("record", []string{"through_ord"}, []string{"summary", "references", "revision"}),
+		indexKnob("record", []string{"through_ord", "s.record_call"}, []string{"summary", "references", "revision"}),
 		indexKnob("source", []string{"s.handles", "s.tool"}, []string{"message", "handles", "message-without-tool"}),
 	}
 	return []guidanceCase{{

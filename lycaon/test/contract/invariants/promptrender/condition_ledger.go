@@ -395,7 +395,7 @@ func harnessWithoutUnits(ctx context.Context, s *Stock, units []string) (*oarpro
 func (g *oarCaseGenerator) derived(site interactions.ConditionSite, recipient string) independence.Constraints {
 	var c independence.Constraints
 	if site.Family != "oar" {
-		return guidanceDerived(site, recipient)
+		return independence.Constraints{}
 	}
 	logic := g.producer.Logic(site.ID)
 	if logic == nil {

@@ -68,6 +68,13 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config, root archlint.R
 	for _, rel := range declarations {
 		plumbing[filepath.ToSlash(filepath.Clean(rel))] = true
 	}
+	inDeclaration := func(pos token.Pos) bool {
+		if !pos.IsValid() || len(plumbing) == 0 {
+			return false
+		}
+		rel, ok := root.Rel(prog.Fset.Position(pos).Filename)
+		return ok && plumbing[filepath.ToSlash(rel)]
+	}
 	installed := installedBindingArrays(prog, res)
 	keys := make(map[*ssa.Global]string)
 	published := make(map[*ssa.Global]bool)
@@ -81,19 +88,14 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config, root archlint.R
 				if !pos.IsValid() {
 					pos = fn.Pos()
 				}
-				var declaring bool
-				if pos.IsValid() && len(plumbing) > 0 {
-					if rel, ok := root.Rel(prog.Fset.Position(pos).Filename); ok {
-						declaring = plumbing[filepath.ToSlash(rel)]
-					}
-				}
+				declaring := inDeclaration(pos)
 				if declaring {
 					recordProvider(providers, instr)
 				}
 				switch in := instr.(type) {
 				case *ssa.Store:
 					if fn.Name() == "init" {
-						if key, name := declaredFactKey(in, prog, plumbing); key != nil {
+						if key, name := declaredFactKey(in, inDeclaration); key != nil {
 							keys[key] = name
 						}
 					}
@@ -348,9 +350,9 @@ func stringConst(v ssa.Value) (string, bool) {
 // The string in a generated FactKey initializer is a declaration. Only count
 // a key when its global also reaches a typed producer in the shipped program.
 // SSA visits functions in arbitrary order, so join by global identity last.
-func declaredFactKey(store *ssa.Store, prog *ssa.Program, plumbing map[string]bool) (*ssa.Global, string) {
+func declaredFactKey(store *ssa.Store, inDeclaration func(token.Pos) bool) (*ssa.Global, string) {
 	global, ok := store.Addr.(*ssa.Global)
-	if !ok || global.Object() == nil || !plumbing[prog.Fset.Position(global.Pos()).Filename] {
+	if !ok || global.Object() == nil || !inDeclaration(global.Pos()) {
 		return nil, ""
 	}
 	call, ok := store.Val.(*ssa.Call)
