@@ -133,8 +133,13 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 			}
 			if !workspace.BranchTreePresent(root) {
 				if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
-					if _, rErr := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID); rErr != nil {
-						return fmt.Errorf("%w: rebuild evicted lane: %w", ErrWorkerBranchClaimFailed, rErr)
+					if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
+						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, err)
+					}
+					if rebuilt, rErr := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID); rErr != nil {
+						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, rErr)
+					} else if !rebuilt {
+						return fmt.Errorf("%w: rebuild lane: %w", ErrWorkerBranchClaimFailed, ErrWorkerBranchGone)
 					}
 				}
 			}

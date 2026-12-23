@@ -468,7 +468,7 @@ func executeI9Sequence(t *testing.T, seed uint64, initial map[string][]byte, rou
 			deferredLand = nil
 		}
 		assertTreeByteIdentical(t, fmt.Sprintf("seed %d r%d workspace", seed, r+1), snapshotWorkingFiles(t, refDir), snapshotWorkingFiles(t, task.WorkspaceRoot))
-		if changed, _, handled, cErr := workspace.HasBranchChangesSinceCheckpoint(t.Context(), task.WorkspaceRoot); cErr != nil {
+		if changed, _, handled, cErr := workspace.HasBranchChangesSinceCheckpoint(t.Context(), task.WorkspaceRoot, nil); cErr != nil {
 			t.Fatalf("seed %d r%d HasBranchChangesSinceCheckpoint err: %v", seed, r+1, cErr)
 		} else if handled && changed {
 			t.Fatalf("seed %d r%d reported unsaved changes immediately after sealing", seed, r+1)
@@ -628,14 +628,7 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 		// Round 2 runs on the retained lane, edits b.txt, and is canceled keeping its checkpoint.
 		r2 := f.startRound(t, "job-s2", false)
 		testutil.FailErr(t, "r2 b.txt", os.WriteFile(filepath.Join(r2.WorkspaceRoot, "b.txt"), []byte("b2\n"), 0o644))
-		keptCP := f.queue.Branches.keptCheckpoint(t.Context(), r2)
-		if keptCP == "" {
-			t.Fatal("expected kept checkpoint for canceled round 2")
-		}
-		won, err := f.queue.store.CancelJob(t.Context(), r2.ID, nil, keptCP)
-		if err != nil || !won {
-			t.Fatalf("cancel r2: won=%v err=%v", won, err)
-		}
+		testutil.FailErr(t, "cancel r2", f.queue.FinishCanceled(t.Context(), r2.ID, nil))
 
 		// Landing the canceled round 2 composes shelved r1 + r2 cleanly.
 		out, err := f.merge.PromoteOverlay(t.Context(), "coord", r2.ID, api.PromoteOverlayInput{})

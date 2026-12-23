@@ -376,8 +376,11 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
+		t.Fatalf("published work also went to the recovery folder: %+v err=%v", records, err)
+	}
+	if got, _ := f.engine.Tasks.Get(task.ID); got.MergeStatus != api.WorkerMergeStatusPending || !slices.Equal(got.Result.ChangeReport.ChangedPaths, []string{"app.txt"}) {
+		t.Fatalf("changes of the stopped worker: %s %+v", got.MergeStatus, got.Result.ChangeReport)
 	}
 }
 
