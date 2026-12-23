@@ -27,10 +27,10 @@ import {
   workerRoundDisposition,
   workerRoundNextLabel,
   workerRoundStartedByLabel,
+  workerRoundStatusLabel,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
 import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
-import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scroll.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
@@ -263,7 +263,11 @@ export function WorkerHistorySection(props: {
         onSelect={props.onSelect}
       >
       <Show when={resultsAheadLabel()}>
-        {(label) => <p class="den-worker-history-body" data-testid="worker-results-ahead">{label()}</p>}
+        {(label) => (
+          <section class="den-worker-history-group">
+            <p class="den-worker-history-body" data-testid="worker-results-ahead">{label()}</p>
+          </section>
+        )}
       </Show>
       <Show when={hasMoreEarlier()}>
         <button
@@ -357,8 +361,8 @@ export function WorkerHistorySection(props: {
                             </span>
                           )}
                         </Show>
-                        <Show when={round.status}>
-                          {(st) => <span class="den-worker-fact-badge">{formatSentenceCase(st())}</span>}
+                        <Show when={workerRoundStatusLabel(round)}>
+                          {(label) => <span class="den-worker-fact-badge" data-testid="worker-round-status">{label()}</span>}
                         </Show>
                         <Show when={disp()} keyed>
                           {(d) => (
