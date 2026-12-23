@@ -96,7 +96,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 			RawArgs: map[string]any{"code": code},
 			CallID:  "f25-guest", Actor: "agent", View: "primary", Surface: "agent",
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
-			Databases: func(context.Context, string) (Databases, error) {
+			Databases: DatabaseAccess{Open: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace: "db",
 					Order:     []string{"records.db"},
@@ -107,7 +107,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 					CopyState: cs,
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute guest", err)
 		return resp
