@@ -86,50 +86,8 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *def
 	if !valid {
 		return nil, "dynamic_receiver"
 	}
-	if deferred != nil {
-		*deferred = child
-		return nil, "import_binding"
-	}
-	var leftOut, outsideScope bool
-	var leftOutSet string
-	find := func(mod string) pythonModule {
-		kind, cert, set := d.analysis.origins.pythonModuleKind(mod)
-		switch cert {
-		case uncertainLeftOut:
-			leftOut = true
-			leftOutSet = set
-		case uncertainOutsideScope:
-			outsideScope = true
-		default:
-		}
-		return kind
-	}
-	if !childEligible(d.module, child.module, child.relative, find) {
-		if leftOut {
-			d.analysis.noteLeftOut("python", leftOutSet)
-			return nil, "origin_left_out"
-		}
-		if outsideScope {
-			return nil, "outside_scope"
-		}
-		return nil, "unproven_submodule"
-	}
-	mods, cert, set := d.analysis.origins.moduleOrigins("python", child.module)
-	if cert == uncertainLeftOut {
-		d.analysis.noteLeftOut("python", set)
-		return nil, "origin_left_out"
-	}
-	if cert == uncertainOutsideScope {
-		return nil, "outside_scope"
-	}
-	if cert != certain || len(mods) != 1 {
-		return nil, "unproven_submodule"
-	}
-	opts := d.analysis.origins.originDecls(mods[0], suffix)
-	if len(opts) != 1 || !opts[0].exported || !opts[0].direct {
-		return nil, "unproven_submodule"
-	}
-	return opts, "import_binding"
+	*deferred = child
+	return nil, "import_binding"
 }
 
 func (d *document) fromChild(imp imported, i int, suffix string) (deferredRef, bool) {

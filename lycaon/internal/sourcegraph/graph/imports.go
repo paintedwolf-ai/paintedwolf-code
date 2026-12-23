@@ -13,8 +13,6 @@ type imported struct {
 	invalid        bool
 	module, name   string
 	origins        []decl
-	certainty      certainty
-	leftOutSet     string
 }
 
 func (d *document) loadImport(i int) {
@@ -170,7 +168,7 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	matched, cert, leftOutSet := d.importOrigins(module)
+	matched, cert := d.importOrigins(module)
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
@@ -188,7 +186,7 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, nameNode, invalid, module, name, matched, cert, leftOutSet}
+	table[key] = imported{i, nameNode, invalid, module, name, matched}
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -277,7 +275,7 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	full := strings.Join(segs, ".")
-	if matched, _, _ := d.importOrigins(full); len(matched) > 0 {
+	if matched, _ := d.importOrigins(full); len(matched) > 0 {
 		if alias == "" {
 			alias = segs[len(segs)-1]
 		}

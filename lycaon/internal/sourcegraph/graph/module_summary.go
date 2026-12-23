@@ -251,27 +251,16 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 			continue
 		}
 		m.sites.sites++
-		target := d.unit.target(i)
-		args := d.unit.args(i)
-		recv, member := d.unit.receiver(i)
-		if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
-			target = d.unit.name(recv) + "." + d.unit.name(member)
-		}
-		if recv >= 0 && d.dynamicReceiver(i, recv) {
-			m.sites.leave("dynamic_receiver")
-			continue
-		}
-		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
-		options, basis := d.lookup(i, target, &site.deferred)
+		ref := d.callReference(i)
+		options, basis := ref.options, ref.basis
+		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1, deferred: ref.deferred}
 		if site.deferred.kind != deferNone {
 			site.deferred.lang = strings.Clone(site.deferred.lang)
 			site.deferred.module = strings.Clone(site.deferred.module)
 			site.deferred.name = strings.Clone(site.deferred.name)
 			site.deferred.dir = strings.Clone(site.deferred.dir)
 			site.deferred.pkg = strings.Clone(site.deferred.pkg)
-			site.deferred.args = d.unit.argShape(args)
 		} else {
-			options = d.narrow(options, args)
 			if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
 				site.target = slots[options[0].index]
 			} else {

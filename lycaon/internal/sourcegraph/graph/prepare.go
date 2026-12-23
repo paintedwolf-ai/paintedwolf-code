@@ -4,44 +4,33 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// A lease pins each unit once. Later statements derive only newly requested
-// rows from those units. Older exported slices are never reused as builders.
+// analyze keeps one analysis, built for exactly the relations, files and room
+// asked for. It is never extended: a statement gets the rows it would get alone.
 func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
 	var ext *summaryView
 	if s.prefixBind != nil {
 		ext = s.prefixBind.index
 	}
-	if navigation == nil && s.live != nil && !s.live.answers(want, prefix, ext, relation.Room(ctx)) {
-		// A differently scoped analysis spends the budget differently, so
-		// reusing it would make one statement's rows depend on earlier ones.
-		// Once call navigation is pinned, extend monotonically unless the
-		// prefix or export-index scope itself changed.
-		if s.calls == nil || s.live.prefix != prefix || s.live.extIndex != ext {
-			s.dropLive()
-		}
-	}
-	missing := demand{}
-	for _, rel := range semantic {
-		if want[rel] && (navigation != nil || s.live == nil || !s.live.request[rel]) {
-			missing[rel] = true
-		}
-	}
-	if len(missing) == 0 {
+	if navigation == nil && s.live != nil && s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		return nil
 	}
-	mark := len(s.liveReleases)
-	prior := s.live
+	s.dropLive()
 	defer func() {
-		if s.live == prior {
-			rollbackSlice(&s.liveReleases, mark)
+		if s.live == nil {
+			rollbackSlice(&s.liveReleases, 0)
 		}
 	}()
-	a := newAnalysis(make(rows), missing)
+	request := demand{}
+	for _, rel := range semantic {
+		if want[rel] {
+			request[rel] = true
+		}
+	}
+	a := newAnalysis(make(rows), request)
 	a.prefix = prefix
 	a.extIndex = ext
 	a.room = relation.Room(ctx)
@@ -51,19 +40,13 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	} else {
 		maps.Copy(a.layout, s.outer)
 	}
-	for rel := range missing {
+	for rel := range request {
 		a.rows[rel] = nil
 	}
-	if prior == nil {
-		if err := s.cold(ctx, a); err != nil {
-			return err
-		}
-	} else {
-		if err := s.extend(ctx, a, prior); err != nil {
-			return err
-		}
+	if err := s.cold(ctx, a); err != nil {
+		return err
 	}
-	if missing[packageRelation] {
+	if request[packageRelation] {
 		a.requirements = s.requirements
 		if err := a.packageEvidence(ctx); err != nil {
 			return err
@@ -89,9 +72,6 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		}
 	}
 	s.callRowsBuilt += uint64(len(a.rows["calls"]))
-	if prior != nil {
-		a.include(prior)
-	}
 	a.finish()
 	s.live = a
 	return nil
@@ -213,47 +193,6 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		s.cache.remember(ctx, e, a.docs[len(a.docs)-1])
 	}
 	return nil
-}
-
-func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
-	for _, gap := range prior.omissions {
-		if gap.file.Path != "" {
-			a.omit(gap.file, gap.reason)
-		}
-	}
-	for _, d := range prior.docs {
-		// Old rows stay charged. Scratch used for the new projection is admitted
-		// before rebuilding transient bindings from the pinned syntax.
-		if err := s.chargeTo(ctx, &s.liveReleases, a.request.estimate(d.unit)); err != nil {
-			return err
-		}
-		if err := a.index(ctx, fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version), d.unit); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (a *analysis) include(prior *analysis) {
-	if !a.request.bindings() && prior.request.bindings() {
-		for i, d := range prior.docs {
-			a.docs[i].returns = d.returns
-		}
-	}
-	for rel := range prior.request {
-		a.rows[rel] = prior.rows[rel]
-		a.request[rel] = true
-	}
-	for k, v := range prior.counts {
-		if k.relation != "files" && slices.Contains(semantic, k.relation) {
-			a.counts[k] = v
-		}
-	}
-	for _, row := range prior.rows["diagnostics"] {
-		if row[2] != "files" {
-			a.rows["diagnostics"] = append(a.rows["diagnostics"], row)
-		}
-	}
 }
 
 type omission struct {

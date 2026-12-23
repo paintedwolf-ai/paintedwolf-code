@@ -132,17 +132,19 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty, string) {
+func (d *document) importOrigins(module string) ([]decl, certainty) {
 	if module == "" {
-		return nil, certain, ""
-	}
-	if d.provider.module.declared() {
-		return d.analysis.origins.packageOrigins(d.unit.file.Lang, module)
+		return nil, certain
 	}
 	if local := d.localModule(module); local != nil {
-		return local, certain, ""
+		return local, certain
 	}
-	return d.analysis.origins.moduleOrigins(d.unit.file.Lang, module)
+	lookup := d.analysis.origins.moduleOrigins
+	if d.provider.module.declared() {
+		lookup = d.analysis.origins.packageOrigins
+	}
+	matched, cert, _ := lookup(d.unit.file.Lang, module)
+	return matched, cert
 }
 
 // localModule is the Rust module of that name written inline in this file.

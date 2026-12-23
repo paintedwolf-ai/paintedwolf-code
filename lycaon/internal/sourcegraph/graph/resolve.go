@@ -104,6 +104,8 @@ func (u *unit) callee(i int) int {
 	return j
 }
 
+// lookup binds target within its own file. A target other files decide is left
+// in deferred for bindDeferred.
 func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, string) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
@@ -146,50 +148,27 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if deferred != nil {
-				if imp, ok := d.imports[k]; ok {
-					if len(local) > 0 {
-						return nil, "conflicting_binding"
-					}
-					return d.analysis.lookupImport(d, imp, i, "", false, deferred)
-				}
-				*deferred = deferredRef{
-					kind: deferGoPackage,
-					lang: "go",
-					dir:  path.Dir(d.unit.file.Path),
-					pkg:  d.packageName,
-					name: head,
-				}
-				return nil, "lexical_binding"
-			}
-			fns, cert, leftOutSet := d.analysis.origins.goPackageFunctions(path.Dir(d.unit.file.Path), d.packageName, head)
-			if cert == uncertainLeftOut {
-				d.analysis.noteLeftOut("go", leftOutSet)
-				return nil, "origin_left_out"
-			}
-			if cert == uncertainOutsideScope {
-				return nil, "outside_scope"
-			}
-			if cert != certain {
-				return nil, "incomplete_package"
-			}
 			if imp, ok := d.imports[k]; ok {
-				if len(fns) > 0 {
+				if len(local) > 0 {
 					return nil, "conflicting_binding"
 				}
-				return d.analysis.lookupImport(d, imp, i, "", false, deferred)
+				return d.lookupImport(imp, i, "", false, deferred)
 			}
-			if len(fns) > 0 {
-				return fns, "lexical_binding"
+			*deferred = deferredRef{
+				kind: deferGoPackage,
+				lang: "go",
+				dir:  path.Dir(d.unit.file.Path),
+				pkg:  d.packageName,
+				name: head,
 			}
-			break
+			return nil, "lexical_binding"
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
 			return nil, "conflicting_binding"
 		}
 		if ok {
-			return d.analysis.lookupImport(d, imp, i, suffix, qualified, deferred)
+			return d.lookupImport(imp, i, suffix, qualified, deferred)
 		}
 		if len(local) > 0 {
 			if qualified {
@@ -219,9 +198,9 @@ func declsFor(d *document, list []binding) []decl {
 	return out
 }
 
-func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, string) {
 	if imp.invalid {
-		return importedMember(a.origins, a.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
+		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
 	}
 	name := imp.name
 	if qualified {
@@ -231,13 +210,10 @@ func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string,
 		name = suffix
 	}
 	if d.usesModulePaths() {
-		return a.lookupPath(d, imp, name, qualified, deferred)
+		return d.lookupPath(imp, name, qualified, deferred)
 	}
-	if deferred != nil {
-		*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
-		return nil, "import_binding"
-	}
-	return importedMember(a.origins, a.noteLeftOut, d.unit.file.Lang, imp.origins, imp.certainty, imp.leftOutSet, name)
+	*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
+	return nil, "import_binding"
 }
 
 // usesModulePaths reports a language whose import names one path that can be
@@ -246,7 +222,7 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
-func (a *analysis) lookupPath(d *document, imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookupPath(imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, string) {
 	full := imp.module
 	if imp.name != "" {
 		full += "." + imp.name
@@ -260,31 +236,50 @@ func (a *analysis) lookupPath(d *document, imp imported, name string, qualified 
 		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
 	}
 	matched := d.localModule(ref.module)
-	if matched == nil && deferred != nil {
+	if matched == nil {
 		*deferred = ref
 		return nil, "import_binding"
 	}
-	if matched == nil {
-		return bindDeferred(a.origins, a.noteLeftOut, d.module, ref)
+	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, matched, certain, "", ref.name)
+}
+
+// callReference is what a call site names, as its own file reads it. When
+// deferred is set, bindDeferred supplies the options instead.
+type callReference struct {
+	target   string
+	args     []int
+	options  []decl
+	basis    string
+	deferred deferredRef
+}
+
+func (d *document) callReference(i int) callReference {
+	c := callReference{target: d.unit.target(i), args: d.unit.args(i)}
+	recv, member := d.unit.receiver(i)
+	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, d.unit.nodes[i].Kind) {
+		c.target = d.unit.name(recv) + "." + d.unit.name(member)
 	}
-	return importedMember(a.origins, a.noteLeftOut, ref.lang, matched, certain, "", ref.name)
+	if recv >= 0 && d.dynamicReceiver(i, recv) {
+		c.basis = "dynamic_receiver"
+		return c
+	}
+	c.options, c.basis = d.lookup(i, c.target, &c.deferred)
+	if c.deferred.kind != deferNone {
+		c.deferred.args = d.unit.argShape(c.args)
+	} else {
+		c.options = d.narrow(c.options, c.args)
+	}
+	return c
 }
 
 func (d *document) invoke(i int) {
 	n := d.unit.nodes[i]
-	target := d.unit.target(i)
 	owner := d.definitions[d.owner[i]]
-	args := d.unit.args(i)
-	recv, member := d.unit.receiver(i)
-	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
-		target = d.unit.name(recv) + "." + d.unit.name(member)
+	site := d.callReference(i)
+	target, candidates, basis := site.target, site.options, site.basis
+	if site.deferred.kind != deferNone {
+		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.module, site.deferred)
 	}
-	if recv >= 0 && d.dynamicReceiver(i, recv) {
-		d.unresolved(i, target, nil, "dynamic_receiver")
-		return
-	}
-	candidates, basis := d.lookup(i, target, nil)
-	candidates = d.narrow(candidates, args)
 	if len(candidates) != 1 || candidates[0].kind != "function" {
 		d.unresolved(i, target, candidates, basis)
 		return
@@ -307,7 +302,7 @@ func (d *document) invoke(i int) {
 	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
 		if b, ok := d.analysis.bindingOf(dec); ok {
-			d.connect(i, b, args)
+			d.connect(i, b, site.args)
 		}
 	}
 }

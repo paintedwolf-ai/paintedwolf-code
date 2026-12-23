@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"path"
@@ -207,6 +208,95 @@ func TestPathAnalysisKeepsDefinitionIdentity(t *testing.T) {
 				testutil.FailErr(t, "load "+file, err)
 				if got, want := factsAt(t, snap, file).definitions, factsAt(t, whole, file).definitions; !maps.Equal(got, want) {
 					t.Errorf("%s: got %+v\nwhole documents: %+v", file, got, want)
+				}
+			}
+		})
+	}
+}
+
+// pathView lists single paths, but has no listing of its own for a prefix.
+type pathView struct{ workspace }
+
+func (v pathView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
+	all, err := v.Files(ctx)
+	return graph.SelectFiles(all, paths), err
+}
+
+// everyThree orders n steps so that each three of them follow one another once.
+func everyThree(n int) []int {
+	order := []int{0, 0}
+	seen := map[[3]int]bool{}
+	for {
+		last := [2]int(order[len(order)-2:])
+		next := n - 1
+		for next >= 0 && seen[[3]int{last[0], last[1], next}] {
+			next--
+		}
+		if next < 0 {
+			return order
+		}
+		seen[[3]int{last[0], last[1], next}] = true
+		order = append(order, next)
+	}
+}
+
+// A statement answers as it does alone whatever ran before it, also where a
+// file outside its prefix makes a name ambiguous.
+func TestIdentityIgnoresEarlierStatements(t *testing.T) {
+	fixtures := identityFixtures()
+	fixtures["python module in two roots"] = identityFixture{workspace{
+		"app/x.py":         "def f():\n    return 1\n",
+		"pkg/src/app/x.py": "def f():\n    return 2\n",
+		"pkg/src/main.py":  "from app.x import f\ndef g():\n    return f()\n",
+	}, "pkg/src/main.py", nil}
+	for name, fx := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			under, _, _ := strings.Cut(fx.caller, "/")
+			statements := []func(*graph.Source) (relation.Snapshot, error){
+				func(s *graph.Source) (relation.Snapshot, error) {
+					return s.LoadPath(t.Context(), []string{"definitions"}, fx.caller)
+				},
+				func(s *graph.Source) (relation.Snapshot, error) {
+					return s.LoadPrefix(t.Context(), []string{"definitions"}, under)
+				},
+				func(s *graph.Source) (relation.Snapshot, error) {
+					return s.LoadPrefix(t.Context(), []string{"calls", "unresolved_calls"}, under)
+				},
+				func(s *graph.Source) (relation.Snapshot, error) {
+					return s.Load(t.Context(), []string{"calls"})
+				},
+				func(s *graph.Source) (relation.Snapshot, error) {
+					return s.Load(t.Context(), []string{"imports"})
+				},
+			}
+			cache, parser := graph.NewCacheWithBudget(nil), New()
+			defer func() { testutil.FailErr(t, "close cache", cache.Close()) }()
+			for view, v := range map[string]graph.View{"paths": pathView{fx.files}, "prefixes": prefixView{workspace: fx.files}} {
+				answer := func(s *graph.Source, k int) string {
+					snap, err := statements[k](s)
+					testutil.FailErr(t, "load", err)
+					return fmt.Sprint(snap.Tables)
+				}
+				open := func() *graph.Source { return graph.NewSourceWithBudget(cache, v, parser, nil) }
+				var alone []string
+				for k := range statements {
+					s := open()
+					alone = append(alone, answer(s, k))
+					testutil.FailErr(t, "close source", s.Close())
+				}
+				for _, prepared := range []bool{false, true} {
+					s := open()
+					if prepared {
+						testutil.FailErr(t, "prepare calls", s.PrepareCalls(t.Context()))
+					}
+					for at, k := range everyThree(len(statements)) {
+						if got := answer(s, k); got != alone[k] {
+							t.Errorf("%s, prepared %t, step %d, statement %d: %.800s\nalone: %.800s", view, prepared, at, k, got, alone[k])
+							break
+						}
+					}
+					testutil.FailErr(t, "close source", s.Close())
 				}
 			}
 		})
