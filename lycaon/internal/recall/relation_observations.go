@@ -30,8 +30,8 @@ type observation struct {
 	exitCode                               sql.NullInt64
 
 	untrusted, truncated, verified bool
-	// removed: a tombstone names it. hostMade: the host records the kind
-	// itself, so no tool message holds it.
+	// removed: a tombstone names it. hostMade: the host recorded it itself,
+	// so no tool message holds it.
 	removed, hostMade bool
 }
 
@@ -55,7 +55,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 	where, args = append(append(where, "TRUE"), pushed...), append(args, pushedArgs...)
 	rows, err := r.db.QueryContext(ctx, `
 		WITH recorded AS MATERIALIZED (
-			SELECT er.*, s.agent_type, w.id AS worker_id, w.leg_id, w.workflow_run_id AS worker_run_id
+			SELECT er.*, COALESCE(json_extract(er.line_ranges,'$.minted_with'), er.handle) AS delivered_as, s.agent_type, w.id AS worker_id, w.leg_id, w.workflow_run_id AS worker_run_id
 			FROM evidence_records er JOIN sessions s ON s.id = er.session_id
 			LEFT JOIN workers w ON w.child_session_id = er.session_id
 			WHERE `+strings.Join(where, " AND ")+`
@@ -78,8 +78,8 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			json_extract(held.result,'$.command_program.status_code'),
 			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0)
 		FROM recorded r
-		LEFT JOIN held ON held.session_id = r.session_id AND held.handle = r.handle
-		LEFT JOIN projected p ON p.session_id = r.session_id AND p.handle = r.handle
+		LEFT JOIN held ON held.session_id = r.session_id AND held.handle = r.delivered_as
+		LEFT JOIN projected p ON p.session_id = r.session_id AND p.handle = r.delivered_as
 		ORDER BY r.session_id, r.ordinal, r.handle`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read recorded results: %w", err)
@@ -97,7 +97,11 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
-		o.hostMade = hostKinds[o.kind]
+		// A secret exposure marks the session; it is not a result.
+		if evidence.RecordMarksSecretExposure(evidence.Record{Handle: o.handle}) {
+			continue
+		}
+		o.hostMade = hostKinds[o.kind] || evidence.IsUntrustedLedgerMarker(o.handle)
 		out = append(out, o)
 	}
 	return out, rows.Err()

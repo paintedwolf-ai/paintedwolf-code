@@ -11,8 +11,11 @@ type Record struct {
 	SourceDelivery *SourceDelivery // exact delivered native window; never execution input
 	RecordID       string          `json:"record_id,omitempty"`
 	Handle         string          // kind#ordinal, e.g. read#3
-	Kind           string
-	Shape          string // evidence shape id (file_region, url, …)
+	// MintedWith is the handle on the message that delivered this record, when
+	// one result was recorded under several handles.
+	MintedWith string `json:"-"`
+	Kind       string
+	Shape      string // evidence shape id (file_region, url, …)
 	// Fidelity describes capture quality, independent of content trust.
 	Fidelity   string
 	SourceTool string // registry tool name that produced this record
