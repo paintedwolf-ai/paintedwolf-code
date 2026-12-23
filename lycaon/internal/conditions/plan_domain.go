@@ -8,17 +8,11 @@ import (
 )
 
 func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
-	_ = deps
 	if !ctx.PhaseDeclaresHumanApproval || !DotPathTruthy(ctx.Vars, "human_approval.active") {
 		return false, nil
 	}
-	if DotPathTruthy(ctx.Vars, "human_approval.issued") && DotPathTruthy(ctx.Vars, "human_approval.ready") {
-		hash, _ := dotPathString(ctx.Vars, "human_approval.blueprint_hash")
-		if strings.TrimSpace(hash) != "" {
-			return false, nil
-		}
-	}
-	return true, nil
+	approved, err := humanApprovalSatisfied(ctx, deps)
+	return !approved && err == nil, err
 }
 
 const (

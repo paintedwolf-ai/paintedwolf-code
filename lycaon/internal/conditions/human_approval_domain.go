@@ -23,9 +23,6 @@ func humanApprovalSatisfied(ec EvalContext, deps RegistryDeps) (bool, error) {
 	if !DotPathTruthy(ec.Vars, "human_approval.issued") {
 		return false, nil
 	}
-	if !DotPathTruthy(ec.Vars, "human_approval.ready") {
-		return false, nil
-	}
 	blueprintPath, _ := dotPathString(ec.Vars, "human_approval.blueprint_path")
 	if strings.TrimSpace(blueprintPath) == "" {
 		return false, nil

@@ -103,8 +103,8 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
 		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
-			Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
-			Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry,
+			SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
+			Vars: vars, BlueprintPath: run.BlueprintPath,
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
 		if err != nil {

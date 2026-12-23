@@ -103,8 +103,8 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		BlueprintPath:   blueprintPath,
 	}
 	vars, err := workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: parent.SessionID, Manifest: childManifest,
-		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath, Registry: m.Registry,
+		SessionID: parent.SessionID, Manifest: childManifest,
+		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
 	if err != nil {
