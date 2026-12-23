@@ -60,7 +60,7 @@ func TestRecordWritesProfileContractExplicitGrantsAndEmptyPersistence(t *testing
 		if !ok {
 			t.Fatalf("RecordsReach returned !ok for %s", id)
 		}
-		for _, k := range recordrelations.Kinds {
+		for _, k := range recordrelations.Kinds() {
 			if reach.AllowedWriteKind(k) {
 				t.Fatalf("profile %s without explicit write grant allowed %s", id, k)
 			}

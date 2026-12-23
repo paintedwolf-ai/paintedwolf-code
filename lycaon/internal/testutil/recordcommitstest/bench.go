@@ -186,7 +186,7 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
 		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, coalesce(body,''), ref FROM bench_findings ORDER BY rowid`)
+			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings ORDER BY rowid`)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +219,7 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 		recordrelations.SharedFindings: {
 			OwnRows: true,
 			Columns: map[string]recordrelations.WriteColumnSpec{
-				"finding_id": {Authority: host}, "seq": {Authority: host}, "worker_id": {Authority: host}, "agent": {Authority: host},
+				"finding_id": {Authority: host}, "seq": {Authority: host}, "agent": {Authority: host},
 				"summary": {Authority: agent}, "body": {Authority: agent}, "ref": {Authority: agent}, "created_at": {Authority: host},
 			},
 			Operations: []recordrelations.WriteOperation{{
@@ -227,7 +227,7 @@ func Relations(edit ...func(map[recordrelations.Name]*recordrelations.WriteSpec)
 				Forms:   []recordrelations.WriteFormSpec{{Kind: recordrelations.WriteFormInsert}, {Kind: recordrelations.WriteFormInsertSelect}},
 				Settles: recordrelations.SettleCommit, Effect: recordrelations.EffectHostState, Service: Findings,
 				StableKey: []string{"finding_id"}, IDColumn: "finding_id", PermanentRows: true,
-				Defaults: map[string]any{"seq": int64(0), "created_at": ""},
+				Defaults: map[string]any{"seq": int64(0), "ref": "", "created_at": ""},
 			}},
 		},
 		recordrelations.HostResources: {

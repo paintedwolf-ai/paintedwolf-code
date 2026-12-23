@@ -344,7 +344,6 @@ relations:
       columns:
         finding_id: host
         seq: host
-        worker_id: host
         agent: host
         summary: agent
         body: agent
@@ -362,6 +361,7 @@ relations:
           id_column: finding_id
           permanent_rows: true
           immutable_rows: true
+          defaults: { ref: "" }
           released_tools: [record_finding]
 
   review_runs:

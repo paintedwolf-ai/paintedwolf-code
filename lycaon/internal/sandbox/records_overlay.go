@@ -357,7 +357,7 @@ func sortedKinds(set map[recordrelations.Kind]bool) []recordrelations.Kind {
 	// Always return a non-nil slice so explicit empty ([]Kind{}) is preserved
 	// distinctly from omitted (nil).
 	out := make([]recordrelations.Kind, 0, len(set))
-	for _, k := range recordrelations.Kinds {
+	for _, k := range recordrelations.Kinds() {
 		if set[k] {
 			out = append(out, k)
 		}

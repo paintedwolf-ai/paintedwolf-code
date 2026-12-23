@@ -91,7 +91,7 @@ func TestProjectLoaderRecordsOverlayPersistenceAndFrozenLiveIntersection(t *test
 		if !ok {
 			t.Fatal("RecordsReach returned !ok")
 		}
-		for _, k := range recordrelations.Kinds {
+		for _, k := range recordrelations.Kinds() {
 			if reach.AllowedWriteKind(k) {
 				t.Fatalf("frozen empty record_writes allowed %s after live widening", k)
 			}
