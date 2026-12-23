@@ -46,7 +46,8 @@ type decl struct {
 }
 
 // reexport says where a JavaScript or TypeScript module takes a name it
-// exports from. Without a module it is a declaration of its own.
+// exports from, as it writes it. Without a module it is a declaration of its
+// own.
 type reexport struct {
 	invalid      bool
 	module, name string
@@ -57,7 +58,7 @@ type reexport struct {
 type origins interface {
 	moduleOrigins(lang, module string) ([]decl, certainty, string)
 	packageOrigins(lang, pkg string) ([]decl, certainty, string)
-	locateGo(from, importPath string) (string, goPlace)
+	locate(lang, from, written string) importTarget
 	goPackage(dir string) ([]goFile, certainty, string)
 	goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string)
 	originDecls(origin decl, name string) []decl
@@ -192,7 +193,7 @@ func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceL
 		l.byGoDir[dir] = append(l.byGoDir[dir], o)
 		undo.goDirs = append(undo.goDirs, dir)
 	case pathModule:
-		for _, name := range layout.moduleNames(f) {
+		for _, name := range layout.moduleKeys(f) {
 			k := moduleKey(f.Lang, name)
 			l.byModule[k] = append(l.byModule[k], o)
 			undo.modules = append(undo.modules, k)
@@ -217,6 +218,15 @@ func (l *leftOutIndex) moduleLeftOut(lang, module string) (string, bool) {
 		return module, true
 	}
 	return "", false
+}
+
+// certainPlace doubts that a script's import leads elsewhere when the listing
+// is incomplete: a file it leaves out can be what the specifier names.
+func (l *leftOutIndex) certainPlace(lang string, to importTarget) importTarget {
+	if l.partial && lang != "go" && to.place == placeElsewhere {
+		to.place, to.name = placeUnread, "*"
+	}
+	return to
 }
 
 func (l *leftOutIndex) packageLeftOut(lang, pkg string) (string, bool) {
@@ -430,8 +440,8 @@ func (a *analysis) packageOrigins(lang, pkg string) ([]decl, certainty, string) 
 	return a.packages[namespace{lang, pkg}], certain, ""
 }
 
-func (a *analysis) locateGo(from, importPath string) (string, goPlace) {
-	return a.layout.golang.locate(from, importPath)
+func (a *analysis) locate(lang, from, written string) importTarget {
+	return a.leftOut.certainPlace(lang, a.layout.locate(lang, from, written))
 }
 
 func (a *analysis) goPackage(dir string) ([]goFile, certainty, string) {

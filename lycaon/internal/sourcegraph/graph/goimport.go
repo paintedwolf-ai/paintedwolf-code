@@ -4,6 +4,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
@@ -20,6 +21,7 @@ func (d *document) goImport(i int) {
 		return
 	case name == "":
 		d.goImports = append(d.goImports, importPath)
+		d.goImportNodes = append(d.goImportNodes, i)
 	case name == "_" || name == ".":
 	default:
 		if taken {
@@ -38,9 +40,9 @@ func (d *document) goImportRow(i int, importPath, name string) {
 	o := d.analysis.origins
 	var target any
 	resolution, gap := "unresolved", "unresolved_import"
-	dir, place := o.locateGo(d.unit.file.Path, importPath)
-	switch place {
-	case goHere:
+	to := o.locate("go", d.unit.file.Path, importPath)
+	switch dir := to.name; to.place {
+	case placeHere:
 		files, cert, _ := o.goPackage(dir)
 		if cert != certain || len(files) == 0 {
 			break
@@ -59,16 +61,16 @@ func (d *document) goImportRow(i int, importPath, name string) {
 				d.analysis.emit("edges", d.ids[i], f.root, relation.EdgeImports, "proven", d.ids[i])
 			}
 		}
-	case goNoModule:
+	case placeNoModule:
 		gap = "missing_manifest"
-	case goUnread:
+	case placeUnread:
 		gap = "unread_manifest"
 	default:
 	}
 	if gap != "" {
 		d.gap(i, "imports", gap)
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), strings.ReplaceAll(importPath, "/", "."), nullable(name), target, resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), importPath, "", nullable(name), target, nullable(to.requirement), resolution)
 }
 
 // bindGoImport finds the function that ref names as package.function. Of the
@@ -82,17 +84,18 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 	basis := relation.ReasonUnresolvedTarget
 	leftOut := ""
 	for _, importPath := range paths {
-		dir, place := o.locateGo(from.path, importPath)
-		if place == goUnread {
-			leftOut = dir
+		to := o.locate("go", from.path, importPath)
+		if to.place == placeUnread {
+			leftOut = to.name
 			continue
 		}
 		if basis == relation.ReasonUnresolvedTarget {
 			basis = relation.ReasonImportBinding
 		}
-		if place != goHere {
+		if to.place != placeHere {
 			continue
 		}
+		dir := to.name
 		files, cert, set := o.goPackage(dir)
 		switch cert {
 		case uncertainLeftOut:
@@ -194,4 +197,53 @@ func (u *unit) goShadowed(masks []int, site int) bool {
 		at := u.nodes[site].Start
 		return start <= at && at < u.nodes[block].End
 	})
+}
+
+// goImportNamed is the import without a name of its own by which the file
+// refers to package pkg, or -1. A package outside the inventory shows no
+// package clause, and is known by the name that Go's own tools assume for its
+// path.
+func (d *document) goImportNamed(pkg string) int {
+	o := d.analysis.origins
+	var unseen []int
+	for k, importPath := range d.goImports {
+		to := o.locate("go", d.unit.file.Path, importPath)
+		if to.place == placeHere {
+			if files, _, _ := o.goPackage(to.name); len(files) > 0 {
+				if clause, ok := goImportable(files); ok && clause == pkg {
+					return d.goImportNodes[k]
+				}
+				continue
+			}
+		}
+		unseen = append(unseen, k)
+	}
+	found := -1
+	for _, k := range unseen {
+		if goAssumedName(d.goImports[k]) != pkg {
+			continue
+		}
+		if found >= 0 {
+			return -1
+		}
+		found = d.goImportNodes[k]
+	}
+	return found
+}
+
+// goAssumedName is the package name that goimports and gopls assume for an
+// import path: its last element, without a major version, a go- prefix, or
+// what follows the first character that no name can have.
+func goAssumedName(importPath string) string {
+	base := path.Base(importPath)
+	if len(base) > 1 && base[0] == 'v' && strings.Trim(base[1:], "0123456789") == "" {
+		if dir := path.Dir(importPath); dir != "." {
+			base = path.Base(dir)
+		}
+	}
+	base = strings.TrimPrefix(base, "go-")
+	if i := strings.IndexFunc(base, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }); i >= 0 {
+		base = base[:i]
+	}
+	return base
 }

@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"path"
 	"slices"
 	"strings"
 
@@ -17,7 +16,7 @@ const webDefault = "default"
 func (d *document) webImport(i int) {
 	u := d.unit
 	if source := u.field(i, "source"); source >= 0 {
-		d.webNames(i, d.webModule(u.name(source)))
+		d.webNames(i, u.name(source))
 		return
 	}
 	if u.nodes[i].Kind == "export_statement" {
@@ -27,20 +26,9 @@ func (d *document) webImport(i int) {
 	// import name = require("module")
 	for c := u.first[i]; c != 0; c = u.next[c] {
 		if source := u.field(c, "source"); source >= 0 {
-			d.bind(c, d.webModule(u.name(source)), "", u.name(u.firstName(c)))
+			d.bind(c, u.name(source), "", u.name(u.firstName(c)))
 		}
 	}
-}
-
-// webModule names the module that a specifier in this file refers to.
-func (d *document) webModule(specifier string) string {
-	if strings.HasPrefix(specifier, ".") {
-		specifier = path.Clean(path.Join(path.Dir(d.unit.file.Path), specifier))
-		if ext := path.Ext(specifier); has(".js .ts .tsx .jsx", ext) {
-			specifier = strings.TrimSuffix(specifier, ext)
-		}
-	}
-	return strings.ReplaceAll(specifier, "/", ".")
 }
 
 // webNames binds what an import or a re-export takes from a module.
@@ -73,7 +61,7 @@ func (d *document) webNames(i int, module string) {
 		}
 		named = true
 		if typeOnly || strings.HasPrefix(u.raw(j), "type ") {
-			d.importRow(j, module, alias)
+			d.importRow(j, module, symbol, alias)
 			d.mask(j, alias)
 			continue
 		}
@@ -82,7 +70,7 @@ func (d *document) webNames(i int, module string) {
 	if named {
 		return
 	}
-	d.importRow(i, module, "")
+	d.importRow(i, module, "", "")
 	if u.nodes[i].Kind == "export_statement" {
 		d.stars = append(d.stars, module)
 	}
@@ -219,6 +207,9 @@ func (u *unit) webExported(i int) bool {
 		}
 		return u.nodes[p].Kind == "export_statement"
 	}
+	if u.nodes[i].Kind == "variable_declarator" && p >= 0 {
+		p = u.nodes[p].Parent
+	}
 	return p >= 0 && u.nodes[p].Kind == "export_statement" && !u.exportsDefault(p)
 }
 
@@ -263,38 +254,55 @@ type webExports struct {
 	passed map[string]bool
 }
 
-func (w *webExports) find(matched []decl, cert certainty, leftOutSet, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
-	for ; hops < MaxCandidates; hops++ {
-		switch {
-		case cert == uncertainLeftOut:
-			w.noteLeftOut(w.lang, leftOutSet)
-			return nil, relation.ReasonOriginLeftOut
-		case cert == uncertainOutsideScope:
-			return nil, relation.ReasonOutsideScope
-		case cert != certain || len(matched) != 1:
-			return nil, relation.ReasonAmbiguousModule
-		}
-		origin := matched[0]
-		direct := w.origins.originDecls(origin, name)
-		to, ok := w.origins.originReexport(origin, name)
-		switch {
-		case !ok:
-			visible := slices.DeleteFunc(direct, func(dec decl) bool { return !dec.exported })
-			if len(visible) == 0 && name != "" && name != webDefault {
-				return w.behindStars(origin, name, hops+1)
-			}
-			return visible[:min(len(visible), MaxCandidates+1)], relation.ReasonImportBinding
-		case to.invalid:
-			return nil, relation.ReasonAmbiguousModule
-		case to.module == "":
-			return w.origins.originDecls(origin, to.name), relation.ReasonImportBinding
-		case slices.ContainsFunc(direct, func(dec decl) bool { return dec.exported }):
-			return nil, relation.ReasonConflictingExport
-		}
-		matched, cert, leftOutSet = w.origins.moduleOrigins(w.lang, to.module)
-		name = to.name
+// find looks for the export name of the module that a specifier in the file
+// from refers to.
+func (w *webExports) find(from, specifier, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
+	if hops >= MaxCandidates {
+		return nil, relation.ReasonReexportLimit
 	}
-	return nil, relation.ReasonReexportLimit
+	to := w.origins.locate(w.lang, from, specifier)
+	switch to.place {
+	case placeHere:
+	case placeUnread:
+		w.noteLeftOut(w.lang, to.name)
+		return nil, relation.ReasonOriginLeftOut
+	case placeOutsideScope:
+		return nil, relation.ReasonOutsideScope
+	default:
+		return nil, relation.ReasonAmbiguousModule
+	}
+	matched, cert, leftOutSet := w.origins.moduleOrigins(w.lang, to.name)
+	switch {
+	case cert == uncertainLeftOut:
+		w.noteLeftOut(w.lang, leftOutSet)
+		return nil, relation.ReasonOriginLeftOut
+	case cert == uncertainOutsideScope:
+		return nil, relation.ReasonOutsideScope
+	case cert != certain || len(matched) != 1:
+		return nil, relation.ReasonAmbiguousModule
+	}
+	return w.exported(matched[0], name, hops)
+}
+
+// exported looks for an export name in the module origin.
+func (w *webExports) exported(origin decl, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
+	direct := w.origins.originDecls(origin, name)
+	to, ok := w.origins.originReexport(origin, name)
+	switch {
+	case !ok:
+		visible := slices.DeleteFunc(direct, func(dec decl) bool { return !dec.exported })
+		if len(visible) == 0 && name != "" && name != webDefault {
+			return w.behindStars(origin, name, hops+1)
+		}
+		return visible[:min(len(visible), MaxCandidates+1)], relation.ReasonImportBinding
+	case to.invalid:
+		return nil, relation.ReasonAmbiguousModule
+	case to.module == "":
+		return w.origins.originDecls(origin, to.name), relation.ReasonImportBinding
+	case slices.ContainsFunc(direct, func(dec decl) bool { return dec.exported }):
+		return nil, relation.ReasonConflictingExport
+	}
+	return w.find(origin.file, to.module, to.name, hops+1)
 }
 
 // behindStars looks through every export * of a module. In a program that runs,
@@ -307,8 +315,7 @@ func (w *webExports) behindStars(origin decl, name string, hops int) ([]decl, re
 	var found []decl
 	basis := relation.ReasonImportBinding
 	for _, module := range w.origins.originStars(origin) {
-		matched, cert, leftOutSet := w.origins.moduleOrigins(w.lang, module)
-		decls, reason := w.find(matched, cert, leftOutSet, name, hops)
+		decls, reason := w.find(origin.file, module, name, hops)
 		for _, dec := range decls {
 			if !slices.ContainsFunc(found, func(have decl) bool { return have.file == dec.file && have.index == dec.index }) {
 				found = append(found, dec)

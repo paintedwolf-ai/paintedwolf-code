@@ -218,6 +218,10 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 		return importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
 
 	case deferImport:
+		if has(webLanguages, ref.lang) {
+			web := webExports{origins: o, noteLeftOut: noteLeftOut, lang: ref.lang, passed: map[string]bool{}}
+			return web.find(from.path, ref.module, ref.name, 0)
+		}
 		lookup := o.moduleOrigins
 		if moduleIdentityOf(ref.lang).declared() {
 			lookup = o.packageOrigins
@@ -232,10 +236,6 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 // importedMember selects the exported declarations an import's origins give
 // name. Full analysis and file summaries both decide through it.
 func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
-	if has(webLanguages, lang) {
-		web := webExports{origins: o, noteLeftOut: noteLeftOut, lang: lang, passed: map[string]bool{}}
-		return web.find(matched, cert, leftOutSet, name, 0)
-	}
 	switch cert {
 	case uncertainLeftOut:
 		noteLeftOut(lang, leftOutSet)
@@ -334,8 +334,8 @@ func (v *summaryView) packageOrigins(lang, pkg string) ([]decl, certainty, strin
 	return out, certain, ""
 }
 
-func (v *summaryView) locateGo(from, importPath string) (string, goPlace) {
-	return v.layout.golang.locate(from, importPath)
+func (v *summaryView) locate(lang, from, written string) importTarget {
+	return v.leftOut.certainPlace(lang, v.layout.locate(lang, from, written))
 }
 
 func (v *summaryView) goPackage(dir string) ([]goFile, certainty, string) {

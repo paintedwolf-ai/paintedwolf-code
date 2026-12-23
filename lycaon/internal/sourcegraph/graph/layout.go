@@ -23,13 +23,16 @@ type layoutRoot struct{ lang, dir string }
 type sourceLayout struct {
 	marks  map[layoutRoot]bool
 	golang goModules
+	web    webLayout
+	rows   *packageRows
 	// unread gives the reason why a manifest could not be used.
 	unread map[string]string
 }
 
 func layoutOf(files []File) sourceLayout {
 	unread := map[string]string{}
-	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(unread), unread: unread}
+	rows := &packageRows{}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), rows: rows, unread: unread}
 	for _, f := range files {
 		l.mark(f)
 	}
@@ -52,6 +55,7 @@ func (l sourceLayout) mark(f File) {
 	if path.Join(path.Base(dir), base) == goVendored {
 		l.golang.vendors[path.Dir(dir)] = true
 	}
+	l.web.mark(f)
 }
 
 // markersAbove lists the paths outside f that can decide its names and, with
@@ -103,6 +107,14 @@ func (l sourceLayout) moduleNames(f File) []string {
 		return []string{whole}
 	}
 	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
+}
+
+// moduleKeys lists the names that imports find a file by.
+func (l sourceLayout) moduleKeys(f File) []string {
+	if has(webLanguages, f.Lang) {
+		return []string{webModule(f)}
+	}
+	return l.moduleNames(f)
 }
 
 // crateRoot is the directory, as path segments, that crate:: names for a Rust

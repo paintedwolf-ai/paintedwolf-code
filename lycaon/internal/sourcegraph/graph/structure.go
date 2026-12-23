@@ -323,13 +323,13 @@ func (idx *structuralIndex) linkMessageTypes(d *document) {
 		file := d.unit.name(d.unit.field(i, "path"))
 		target := idx.byPath[file]
 		if target == nil {
-			d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, nil, "unresolved")
+			d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, "", nil, nil, nil, "unresolved")
 			d.gap(i, "imports", "missing_import")
 			d.gap(i, "refs", "missing_import")
 			d.gap(i, "edges", "missing_import")
 			continue
 		}
-		d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, target.unit.file.Path, "resolved")
+		d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, "", nil, target.unit.file.Path, nil, "resolved")
 		visible[target] = true
 	}
 	for i, n := range d.unit.nodes {

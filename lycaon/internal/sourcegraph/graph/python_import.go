@@ -83,12 +83,12 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+func (d *document) lookupChild(imp imported, i int, suffix string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
 	child, valid := d.fromChild(imp, i, suffix)
 	if !valid {
 		return nil, relation.ReasonDynamicReceiver
 	}
-	*deferred = child
+	c.deferred = child
 	return nil, relation.ReasonImportBinding
 }
 

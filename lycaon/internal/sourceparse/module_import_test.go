@@ -866,7 +866,7 @@ func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	}
 	importOK := false
 	for _, imp := range after.Tables["imports"] {
-		if imp[1] == tc.caller && imp[4] == wantImportAlias && imp[5] == tc.provider && imp[6] == "resolved" {
+		if imp[1] == tc.caller && imp[5] == wantImportAlias && imp[6] == tc.provider && imp[8] == "resolved" {
 			importOK = true
 		}
 	}

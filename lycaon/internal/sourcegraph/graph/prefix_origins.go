@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -95,8 +96,19 @@ func (c *combinedOrigins) packageOrigins(lang, pkg string) ([]decl, certainty, s
 	return out, certain, ""
 }
 
-func (c *combinedOrigins) locateGo(from, importPath string) (string, goPlace) {
-	return c.local.locateGo(from, importPath)
+// locate cannot tell without the index which files outside the prefix a
+// script's import could name.
+func (c *combinedOrigins) locate(lang, from, written string) importTarget {
+	to := c.local.locate(lang, from, written)
+	if c.index != nil || lang == "go" || to.place == placeUnread {
+		return to
+	}
+	if webRelative(written) {
+		if target, ok := within(path.Dir(from), written); ok && relation.MatchesPrefix(target, c.prefix) {
+			return to
+		}
+	}
+	return importTarget{place: placeOutsideScope, requirement: to.requirement}
 }
 
 func (c *combinedOrigins) goPackage(dir string) ([]goFile, certainty, string) {
@@ -215,6 +227,9 @@ func (c *combinedOrigins) pythonModuleKind(module string) (pythonModule, certain
 func moduleConfinedToPrefix(lang, module, prefix string) bool {
 	if moduleIdentityOf(lang) == pythonLayout || module == "" || prefix == "" {
 		return false
+	}
+	if has(webLanguages, lang) {
+		return relation.MatchesPrefix(module, prefix)
 	}
 	if len(prefix) > len(module) {
 		return false

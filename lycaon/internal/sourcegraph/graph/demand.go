@@ -32,7 +32,14 @@ func closure(tables []string) demand {
 func (d demand) calls() bool {
 	return d["edges"] || d["refs"] || d["calls"] || d["unresolved_calls"] || d["call_candidates"] || d["arguments"]
 }
-func (d demand) bindings() bool { return d.calls() || d["parameters"] || d["returns"] || d["imports"] }
+func (d demand) bindings() bool {
+	return d.calls() || d["parameters"] || d["returns"] || d["imports"] || d["exports"]
+}
+
+// syntax reports whether any relation needs source files parsed.
+func (d demand) syntax() bool {
+	return slices.ContainsFunc(syntactic, func(rel string) bool { return d[rel] })
+}
 
 func (a *analysis) emit(name string, row ...any) {
 	if !a.request[name] {

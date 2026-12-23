@@ -375,6 +375,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		}
 		a.omit(f, reason)
 	}
+	a.gap(File{}, "packages", "resource_limit", "parse", nil, nil, nil)
 	a.finish()
 	if err := s.valid(ctx); err != nil {
 		return relation.Snapshot{}, err

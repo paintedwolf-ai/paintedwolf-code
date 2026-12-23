@@ -9,9 +9,9 @@ type goFunction struct{ dir, pkg, name string }
 
 type namespace struct{ lang, name string }
 
-// Only JavaScript and TypeScript share a source-module namespace.
+// JavaScript, TypeScript and Vue share a source-module namespace.
 func moduleKey(lang, module string) namespace {
-	if lang == "typescript" {
+	if has("typescript vue", lang) {
 		lang = "javascript"
 	}
 	return namespace{lang, module}
@@ -135,19 +135,29 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty) {
+// importOrigins finds what an import of module refers to, and the requirement
+// that decides it.
+func (d *document) importOrigins(module string) ([]decl, certainty, string) {
 	if module == "" {
-		return nil, certain
+		return nil, certain, ""
+	}
+	requirement := ""
+	if has(webLanguages, d.unit.file.Lang) {
+		to := d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
+		if to.place != placeHere {
+			return nil, certain, to.requirement
+		}
+		module, requirement = to.name, to.requirement
 	}
 	if local := d.localModule(module); local != nil {
-		return local, certain
+		return local, certain, ""
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
 		lookup = d.analysis.origins.packageOrigins
 	}
 	matched, cert, _ := lookup(d.importLang(), module)
-	return matched, cert
+	return matched, cert, requirement
 }
 
 // importLang is the language whose modules this file's imports name.

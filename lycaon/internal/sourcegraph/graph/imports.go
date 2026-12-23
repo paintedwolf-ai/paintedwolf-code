@@ -116,7 +116,7 @@ func (d *document) bind(i int, module, name, alias string) {
 }
 
 func bindNamed(d *document, i, nameNode int, module, name, alias string) {
-	matched := d.importRow(i, module, alias)
+	matched := d.importRow(i, module, name, alias)
 	invalid := module == "" || alias == "" || alias == "*"
 	if invalid {
 		matched = nil
@@ -134,9 +134,10 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	d.imports[key] = imp
 }
 
-// importRow reports an import of module and returns its origins.
-func (d *document) importRow(i int, module, alias string) []decl {
-	matched, cert := d.importOrigins(module)
+// importRow reports an import of a module, or of the member name in it, and
+// returns the module's origins.
+func (d *document) importRow(i int, module, name, alias string) []decl {
+	matched, cert, requirement := d.importOrigins(module)
 	var target any
 	resolution := "unresolved"
 	if cert == certain && len(matched) == 1 {
@@ -149,7 +150,7 @@ func (d *document) importRow(i int, module, alias string) []decl {
 	} else {
 		d.gap(i, "imports", "unresolved_import")
 	}
-	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, name, nullable(alias), target, nullable(requirement), resolution)
 	return matched
 }
 
@@ -184,7 +185,7 @@ func bindRustCairoUse(d *document, i int) {
 		return
 	}
 	full := strings.Join(segs, ".")
-	if matched, _ := d.importOrigins(full); len(matched) > 0 {
+	if matched, _, _ := d.importOrigins(full); len(matched) > 0 {
 		if alias == "" {
 			alias = segs[len(segs)-1]
 		}

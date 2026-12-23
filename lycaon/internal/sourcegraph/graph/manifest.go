@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 )
 
 // MaxManifestBytes bounds one manifest.
@@ -14,10 +15,14 @@ const MaxManifestBytes = 64 << 10
 // manifestReader takes what a manifest says about module names into the
 // layout. It reports false for a file its ecosystem would not accept.
 type manifestReader struct {
-	lang string
+	// langs are the languages whose modules it decides, the first of which its
+	// gaps are reported for.
+	langs string
 	// binding marks a manifest that only imports are looked up by. The others
 	// also decide the qualified names of definitions.
 	binding bool
+	// work is what reading it takes at once, per byte of the file.
+	work int64
 	// read is nil when the presence of the file is all it says.
 	read func(l sourceLayout, name string, data []byte) bool
 }
@@ -25,19 +30,35 @@ type manifestReader struct {
 // manifests names the files that decide how a language's modules are named, by
 // base name or, below a directory of a fixed name, by both.
 var manifests = map[string]manifestReader{
-	"go.mod": {"go", true, func(l sourceLayout, name string, data []byte) bool {
+	"go.mod": {"go", true, 48, func(l sourceLayout, name string, data []byte) bool {
 		return l.golang.readModule(name, data)
 	}},
-	"go.work": {"go", true, func(l sourceLayout, name string, data []byte) bool {
+	"go.work": {"go", true, 48, func(l sourceLayout, name string, data []byte) bool {
 		return l.golang.readWorkspace(name, data)
 	}},
-	goVendored: {"go", true, nil},
+	goVendored: {"go", true, 0, nil},
+	"package.json": {webLanguages, true, 8, func(l sourceLayout, name string, data []byte) bool {
+		return l.web.readPackage(name, data)
+	}},
+	"pnpm-workspace.yaml": {webLanguages, true, 48, func(l sourceLayout, name string, data []byte) bool {
+		return l.web.readWorkspace(name, data)
+	}},
+	"tsconfig.json": {webLanguages, true, 8, readWebConfig},
+	"jsconfig.json": {webLanguages, true, 8, readWebConfig},
+}
+
+func readWebConfig(l sourceLayout, name string, data []byte) bool {
+	return l.web.readConfig(name, data)
 }
 
 func manifestOf(name string) (manifestReader, bool) {
 	base := path.Base(name)
 	if m, ok := manifests[base]; ok {
 		return m, true
+	}
+	// The parts of a split TypeScript configuration are named tsconfig.*.json.
+	if strings.HasPrefix(base, "tsconfig.") && path.Ext(base) == ".json" {
+		return manifests["tsconfig.json"], true
 	}
 	m, ok := manifests[path.Join(path.Base(path.Dir(name)), base)]
 	return m, ok
@@ -51,7 +72,7 @@ func isManifest(name string) bool {
 func manifestsOf(lang string, bindings bool) []string {
 	var out []string
 	for name, m := range manifests {
-		if m.lang == lang && (bindings || !m.binding) {
+		if has(m.langs, lang) && (bindings || !m.binding) {
 			out = append(out, name)
 		}
 	}
@@ -75,6 +96,7 @@ func (s *Source) layoutFrom(ctx context.Context, files []File, bindings bool, ds
 			l.unread[f.Path] = reason
 		}
 	}
+	l.web.settle()
 	return l, nil
 }
 
@@ -83,7 +105,7 @@ func (s *Source) readManifest(ctx context.Context, l sourceLayout, m manifestRea
 		return "oversized", nil
 	}
 	mark := len(*dst)
-	err := s.chargeTo(ctx, dst, 4<<10+f.Size*48)
+	err := s.chargeTo(ctx, dst, 4<<10+f.Size*m.work)
 	var data []byte
 	if err == nil {
 		data, err = s.view.Read(ctx, f)
@@ -112,8 +134,9 @@ func (s *Source) readManifest(ctx context.Context, l sourceLayout, m manifestRea
 func (a *analysis) unreadManifests() {
 	for _, name := range slices.Sorted(maps.Keys(a.layout.unread)) {
 		m, _ := manifestOf(name)
-		for _, rel := range []string{"refs", "imports", "calls", "unresolved_calls", "call_candidates", "edges"} {
-			a.gap(File{Path: name, Lang: m.lang}, rel, a.layout.unread[name], "parse", nil, nil, nil)
+		lang, _, _ := strings.Cut(m.langs, " ")
+		for _, rel := range []string{"refs", "imports", "calls", "unresolved_calls", "call_candidates", "edges", "packages", "exports"} {
+			a.gap(File{Path: name, Lang: lang}, rel, a.layout.unread[name], "parse", nil, nil, nil)
 		}
 	}
 }

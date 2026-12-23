@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 )
@@ -14,7 +15,11 @@ import (
 type goModule struct {
 	path     string
 	replaced []goReplacement
+	requires []goRequirement
 }
+
+// goRequirement is the packages row of a required module path.
+type goRequirement struct{ path, row string }
 
 // goReplacement gives a module path the directory of another module. The
 // directory is empty when the module is not in this inventory.
@@ -32,6 +37,7 @@ type goModules struct {
 	workspaces map[string]*goWorkspace
 	// vendors holds the directories that have a vendor tree.
 	vendors map[string]bool
+	rows    *packageRows
 	// unread is the layout's record of manifests that could not be used.
 	unread map[string]string
 }
@@ -40,8 +46,8 @@ type goModules struct {
 // workspace above it.
 const goVendored = "vendor/modules.txt"
 
-func newGoModules(unread map[string]string) goModules {
-	return goModules{modules: map[string]*goModule{}, workspaces: map[string]*goWorkspace{}, vendors: map[string]bool{}, unread: unread}
+func newGoModules(rows *packageRows, unread map[string]string) goModules {
+	return goModules{modules: map[string]*goModule{}, workspaces: map[string]*goWorkspace{}, vendors: map[string]bool{}, rows: rows, unread: unread}
 }
 
 // keepVersion accepts branch names, which the go command replaces by versions
@@ -54,7 +60,18 @@ func (g goModules) readModule(name string, data []byte) bool {
 		return false
 	}
 	dir := path.Dir(name)
-	g.modules[dir] = &goModule{f.Module.Mod.Path, localReplacements(dir, f.Replace)}
+	m := &goModule{path: f.Module.Mod.Path, replaced: localReplacements(dir, f.Replace)}
+	g.modules[dir] = m
+	g.rows.add(packageRow{path: name, line: f.Module.Syntax.Start.Line, declares: true, ecosystem: ecosystem.Go, name: m.path})
+	for _, r := range f.Require {
+		row := packageRow{path: name, line: r.Syntax.Start.Line, ecosystem: ecosystem.Go, name: r.Mod.Path, version: r.Mod.Version}
+		for _, to := range m.replaced {
+			if to.path == r.Mod.Path {
+				row.local = to.dir
+			}
+		}
+		m.requires = append(m.requires, goRequirement{r.Mod.Path, g.rows.add(row)})
+	}
 	return true
 }
 
@@ -116,35 +133,45 @@ func (g goModules) workspaceRoot(dir string) (string, bool) {
 	return nearest(dir, func(d string) bool { return g.workspaces[d] != nil || g.unread[path.Join(d, "go.work")] != "" })
 }
 
-type goPlace uint8
-
-const (
-	// goElsewhere is the standard library or a module outside the inventory.
-	goElsewhere goPlace = iota
-	// goHere is a directory of this inventory.
-	goHere
-	// goNoModule is a file that belongs to no module.
-	goNoModule
-	// goUnread is decided by a go.mod or go.work that could not be used.
-	goUnread
-)
-
-// locate finds the directory that an import path names in a Go file. For
-// goUnread it returns the manifest instead.
-func (g goModules) locate(from, importPath string) (string, goPlace) {
+func (g goModules) locate(from, importPath string) importTarget {
 	main, ok := g.moduleRoot(path.Dir(from))
 	if !ok {
-		return "", goNoModule
+		return importTarget{place: placeNoModule}
 	}
+	var target importTarget
+	target.name, target.place = g.directory(main, from, importPath)
+	if target.place == placeUnread {
+		return target
+	}
+	longest := g.modules[main].path
+	if !goBelow(longest, importPath) {
+		longest = ""
+	}
+	for _, r := range g.modules[main].requires {
+		if len(r.path) > len(longest) && goBelow(r.path, importPath) {
+			longest, target.requirement = r.path, r.row
+		}
+	}
+	return target
+}
+
+// goBelow reports whether importPath is in the module of that path.
+func goBelow(module, importPath string) bool {
+	return importPath == module || strings.HasPrefix(importPath, module+"/")
+}
+
+// directory finds the package that an import path names in a file of the module
+// in main.
+func (g goModules) directory(main, from, importPath string) (string, importPlace) {
 	if g.modules[main] == nil {
-		return path.Join(main, "go.mod"), goUnread
+		return path.Join(main, "go.mod"), placeUnread
 	}
 	mains, vendor := []string{main}, main
 	var replaced []goReplacement
 	if root, ok := g.workspaceRoot(main); ok {
 		w := g.workspaces[root]
 		if w == nil {
-			return path.Join(root, "go.work"), goUnread
+			return path.Join(root, "go.work"), placeUnread
 		}
 		if slices.Contains(w.members, main) {
 			mains, vendor = w.members, root
@@ -154,7 +181,7 @@ func (g goModules) locate(from, importPath string) (string, goPlace) {
 	var best goReplacement
 	ours := false
 	consider := func(r goReplacement, main bool) {
-		if len(r.path) > len(best.path) && (importPath == r.path || strings.HasPrefix(importPath, r.path+"/")) {
+		if len(r.path) > len(best.path) && goBelow(r.path, importPath) {
 			best, ours = r, main
 		}
 	}
@@ -163,7 +190,7 @@ func (g goModules) locate(from, importPath string) (string, goPlace) {
 	for _, dir := range mains {
 		m := g.modules[dir]
 		if m == nil {
-			return path.Join(dir, "go.mod"), goUnread
+			return path.Join(dir, "go.mod"), placeUnread
 		}
 		consider(goReplacement{m.path, dir}, true)
 	}
@@ -176,20 +203,20 @@ func (g goModules) locate(from, importPath string) (string, goPlace) {
 		}
 	}
 	if !goInternal(g.importPathOf(main, path.Dir(from)), importPath) {
-		return "", goElsewhere
+		return "", placeElsewhere
 	}
 	if !ours && g.vendors[vendor] {
-		return path.Join(vendor, "vendor", importPath), goHere
+		return path.Join(vendor, "vendor", importPath), placeHere
 	}
 	if best.dir == "" {
-		return "", goElsewhere
+		return "", placeElsewhere
 	}
 	dir := path.Join(best.dir, strings.TrimPrefix(importPath, best.path))
 	// A directory below another go.mod belongs to that module.
 	if root, _ := g.moduleRoot(dir); root != best.dir {
-		return "", goElsewhere
+		return "", placeElsewhere
 	}
-	return dir, goHere
+	return dir, placeHere
 }
 
 // importPathOf is the path that the package in dir is imported by, where main is

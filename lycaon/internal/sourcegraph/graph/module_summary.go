@@ -181,7 +181,7 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	d := a.docs[0]
 	var clonedNames []string
 	if d.provider.module != goDirectory {
-		for _, name := range layout.moduleNames(d.unit.file) {
+		for _, name := range layout.moduleKeys(d.unit.file) {
 			clonedNames = append(clonedNames, strings.Clone(name))
 		}
 		clonedNames = slices.Clip(clonedNames)

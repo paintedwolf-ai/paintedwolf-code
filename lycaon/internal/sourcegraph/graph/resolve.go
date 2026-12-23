@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -65,6 +66,7 @@ func (a *analysis) resolve(ctx context.Context, s *Source) error {
 			}
 		}
 	}
+	a.emitExports()
 	return nil
 }
 
@@ -154,8 +156,8 @@ func (u *unit) callee(i int) int {
 }
 
 // lookup binds target within its own file. A target other files decide is left
-// in deferred for bindDeferred.
-func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+// in c.deferred for bindDeferred.
+func (d *document) lookup(i int, target string, c *callReference) ([]decl, relation.UnresolvedCallReason) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
@@ -208,9 +210,9 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				if len(local) > 0 {
 					return nil, relation.ReasonConflictingBinding
 				}
-				return d.lookupImport(imp, i, "", false, deferred)
+				return d.lookupImport(imp, i, "", false, c)
 			}
-			*deferred = deferredRef{
+			c.deferred = deferredRef{
 				kind: deferGoPackage,
 				lang: "go",
 				dir:  path.Dir(d.unit.file.Path),
@@ -224,7 +226,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 			return nil, relation.ReasonConflictingBinding
 		}
 		if ok {
-			return d.lookupImport(imp, i, suffix, qualified, deferred)
+			return d.lookupImport(imp, i, suffix, qualified, c)
 		}
 		if len(local) > 0 {
 			if qualified {
@@ -244,7 +246,7 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		}
 	}
 	if d.unit.file.Lang == "go" && qualified && len(d.goImports) > 0 {
-		*deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
+		c.deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
 		return nil, relation.ReasonImportBinding
 	}
 	return nil, relation.ReasonUnresolvedTarget
@@ -262,27 +264,31 @@ func declsFor(d *document, list []binding) []decl {
 	return out
 }
 
-func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	c.through, c.member = imp.node, cmp.Or(imp.name, firstSegment(suffix))
 	if imp.invalid {
-		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.importLang(), nil, certain, "", imp.name)
+		if has(webLanguages, d.unit.file.Lang) {
+			return nil, relation.ReasonAmbiguousModule
+		}
+		return nil, relation.ReasonImportBinding
 	}
 	name := imp.name
 	if qualified {
 		if name != "" && !d.usesModulePaths() {
-			return d.lookupChild(imp, i, suffix, deferred)
+			return d.lookupChild(imp, i, suffix, c)
 		}
 		name = suffix
 	}
 	if d.usesModulePaths() {
-		return d.lookupPath(imp, name, qualified, deferred)
+		return d.lookupPath(imp, name, qualified, c)
 	}
 	if d.unit.file.Lang == "go" {
 		if qualified {
-			*deferred = deferredRef{kind: deferGoImport, lang: "go", module: imp.module, name: name}
+			c.deferred = deferredRef{kind: deferGoImport, lang: "go", module: imp.module, name: name}
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	*deferred = deferredRef{kind: deferImport, lang: d.importLang(), module: imp.module, name: name}
+	c.deferred = deferredRef{kind: deferImport, lang: d.importLang(), module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 
@@ -292,7 +298,7 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
-func (d *document) lookupPath(imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
+func (d *document) lookupPath(imp imported, name string, qualified bool, c *callReference) ([]decl, relation.UnresolvedCallReason) {
 	full := imp.module
 	if imp.name != "" {
 		full += "." + imp.name
@@ -307,7 +313,7 @@ func (d *document) lookupPath(imp imported, name string, qualified bool, deferre
 	}
 	matched := d.localModule(ref.module)
 	if matched == nil {
-		*deferred = ref
+		c.deferred = ref
 		return nil, relation.ReasonImportBinding
 	}
 	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, matched, certain, "", ref.name)
@@ -321,10 +327,19 @@ type callReference struct {
 	options  []decl
 	basis    relation.UnresolvedCallReason
 	deferred deferredRef
+	// through is the import that the target begins with, or -1, and member the
+	// export it reaches there.
+	through int
+	member  string
+}
+
+func firstSegment(name string) string {
+	name, _, _ = strings.Cut(name, ".")
+	return name
 }
 
 func (d *document) callReference(i int) callReference {
-	c := callReference{target: d.unit.target(i), args: d.unit.args(i)}
+	c := callReference{target: d.unit.target(i), args: d.unit.args(i), through: -1}
 	if d.unit.constructs(i) {
 		c.basis = relation.ReasonConstructorCall
 		return c
@@ -337,7 +352,7 @@ func (d *document) callReference(i int) callReference {
 		c.basis = relation.ReasonDynamicReceiver
 		return c
 	}
-	c.options, c.basis = d.lookup(i, c.target, &c.deferred)
+	c.options, c.basis = d.lookup(i, c.target, &c)
 	if c.deferred.kind != deferNone {
 		c.deferred.args = d.unit.argShape(c.args)
 	} else {
@@ -355,7 +370,7 @@ func (d *document) invoke(i int) {
 		candidates, basis = bindDeferred(d.analysis.origins, d.analysis.noteLeftOut, d.caller(), site.deferred)
 	}
 	if len(candidates) != 1 || candidates[0].kind != "function" {
-		d.unresolved(i, target, candidates, basis)
+		d.unresolved(i, site, candidates, basis)
 		return
 	}
 	dec := candidates[0]
@@ -397,7 +412,18 @@ func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) re
 	}
 }
 
-func (d *document) unresolved(i int, name string, options []decl, basis relation.UnresolvedCallReason) {
+// reached is the import and the export of it that a call goes through. The
+// import is -1 when the call goes through none.
+func (d *document) reached(site callReference) (int, string) {
+	if site.deferred.kind == deferGoImport && site.deferred.module == "" {
+		if i := d.goImportNamed(site.deferred.pkg); i >= 0 {
+			return i, firstSegment(site.deferred.name)
+		}
+	}
+	return site.through, site.member
+}
+
+func (d *document) unresolved(i int, site callReference, options []decl, basis relation.UnresolvedCallReason) {
 	r := d.analysis
 	n := d.unit.nodes[i]
 	limit := min(len(options), MaxCandidates, d.candidateRemaining)
@@ -410,8 +436,9 @@ func (d *document) unresolved(i int, name string, options []decl, basis relation
 	} else if reason == relation.ReasonCandidateOverflow {
 		d.gap(i, "call_candidates", string(reason))
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
+	through, member := d.reached(site)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(site.target), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded), d.id(through), nullable(member))
+	r.emit("refs", d.ids[i], site.target, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
 	for _, dec := range options[:limit] {
 		d.observe(i, dec.id, true)
 		r.emit("call_candidates", d.ids[i], dec.id, string(basis))

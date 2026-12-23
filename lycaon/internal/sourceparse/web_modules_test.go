@@ -67,5 +67,76 @@ func webLayouts() map[string]identityFixture {
 			"src/Door.vue": "<template><b>x</b></template>\n<script setup lang=\"ts\">\nimport start, { close } from './store'\nfunction run() { start(); close() }\n</script>\n",
 		}, "src/Door.vue", []string{"src/store.ts", "src/store.ts"}},
 	})
+	maps.Copy(fixtures, npmLayouts())
 	return fixtures
+}
+
+// npmLayouts are projects in which package.json or tsconfig.json decides what a
+// specifier names. A package of another workspace, or one that nothing asks
+// for, exports the same function.
+func npmLayouts() map[string]identityFixture {
+	const app = "apps/shop/src/main.ts"
+	const price = "export function price() {}\n"
+	workspaces := func(main string, more workspace) workspace {
+		w := workspace{
+			"package.json":                `{"name": "root", "workspaces": ["apps/*", "packages/*"]}`,
+			"apps/shop/package.json":      `{"name": "shop", "dependencies": {"@acme/till": "workspace:*"}}`,
+			app:                           main,
+			"packages/till/package.json":  `{"name": "@acme/till", "main": "./dist/index.js"}`,
+			"packages/till/tsconfig.json": `{"compilerOptions": {"outDir": "dist", "rootDir": "src"}}`,
+			"packages/till/src/index.ts":  price,
+			"packages/other/package.json": `{"name": "till"}`,
+			"packages/other/index.ts":     price,
+			"elsewhere/till/package.json": `{"name": "@acme/till"}`,
+			"elsewhere/till/index.ts":     price,
+		}
+		maps.Copy(w, more)
+		return w
+	}
+	const use = "import { price } from '@acme/till';\nexport function run() { price(); }\n"
+	till := []string{"packages/till/src/index.ts"}
+	none := []string{}
+	pnpm := workspaces(use, workspace{"package.json": `{"name": "root"}`, "pnpm-workspace.yaml": "packages:\n  - apps/*\n  - 'packages/**'\n"})
+	alone := workspaces(use, workspace{"package.json": `{"name": "root"}`})
+	single := func(config, specifier string, more workspace) workspace {
+		w := workspace{
+			"tsconfig.json": config, "src/main.ts": "import { price } from '" + specifier + "';\nexport function run() { price(); }\n",
+			"src/lib/price.ts": price, "lib/price.ts": price,
+		}
+		maps.Copy(w, more)
+		return w
+	}
+	const main = "src/main.ts"
+	lib := []string{"src/lib/price.ts"}
+	return map[string]identityFixture{
+		"npm workspace":          {workspaces(use, nil), app, till},
+		"npm pnpm workspace":     {pnpm, app, till},
+		"npm without workspaces": {alone, app, none},
+		"npm dependency by path": {workspaces(use, workspace{
+			"package.json": `{"name": "root"}`, "apps/shop/package.json": `{"dependencies": {"@acme/till": "file:../../elsewhere/till"}}`,
+		}), app, []string{"elsewhere/till/index.ts"}},
+		"npm subpath export": {workspaces("import { price } from '@acme/till/coins';\nexport function run() { price(); }\n", workspace{
+			"packages/till/package.json": `{"name": "@acme/till", "exports": {".": "./src/index.ts", "./*": {"types": "./dist/*.d.ts", "default": "./dist/*.js"}}}`,
+			"packages/till/src/coins.ts": price,
+		}), app, []string{"packages/till/src/coins.ts"}},
+		"npm path that is not exported": {workspaces("import { price } from '@acme/till/src/index';\nexport function run() { price(); }\n", workspace{
+			"packages/till/package.json": `{"name": "@acme/till", "exports": "./src/index.ts"}`,
+		}), app, none},
+		"npm own import": {workspaces("import { price } from '#coins';\nexport function run() { price(); }\n", workspace{
+			"apps/shop/package.json": `{"imports": {"#coins": "./src/coins.ts"}}`, "apps/shop/src/coins.ts": price,
+		}), app, []string{"apps/shop/src/coins.ts"}},
+		"npm directory with an index": {workspace{
+			main: "import { price } from './lib';\nexport function run() { price(); }\n", "src/lib/index.ts": price, "lib/index.ts": price,
+		}, main, []string{"src/lib/index.ts"}},
+		"npm directory whose name has a dot": {workspace{
+			main: "import { price } from './a.b';\nexport function run() { price(); }\n", "src/a.b.ts": price, "src/a/b.ts": price,
+		}, main, []string{"src/a.b.ts"}},
+		"npm tsconfig paths": {single("{\n  // written by hand\n  \"compilerOptions\": {\"paths\": {\"@/*\": [\"./src/*\"]},},\n}\n", "@/lib/price", nil), main, lib},
+		"npm tsconfig base":  {single(`{"compilerOptions": {"baseUrl": "src"}}`, "lib/price", nil), main, lib},
+		"npm tsconfig extended": {single(`{"extends": "./tsconfig.base.json"}`, "@/lib/price",
+			workspace{"tsconfig.base.json": `{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}`}), main, lib},
+		"npm tsconfig references": {single(`{"files": [], "references": [{"path": "./tsconfig.app.json"}]}`, "@/lib/price",
+			workspace{"tsconfig.app.json": `{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}`}), main, lib},
+		"npm tsconfig malformed": {single(`{"compilerOptions": {`, "@/lib/price", nil), main, none},
+	}
 }
