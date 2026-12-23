@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,81 +35,66 @@ func (b *syncedLogBuffer) String() string {
 	return b.buf.String()
 }
 
-func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.T) {
+// The producer comes from the sources of the changes, except where a resync or
+// a collapse has a reason that no source names.
+func TestProducerNamesWhereABurstComesFromWithoutItsPaths(t *testing.T) {
 	buf := &syncedLogBuffer{}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	root := t.TempDir()
-	var mu sync.Mutex
-	var events []Event
-	stop := RegisterObserver(func(_ context.Context, ev Event) {
-		if rootKey(ev.ProjectDir) == rootKey(root) {
+	resync := []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}
+	edit := func(path string) []WorktreeChange {
+		return []WorktreeChange{{Path: path, Kind: WorktreeChangeContent}}
+	}
+	type report struct {
+		changes []WorktreeChange
+		source  Source
+		cause   ProducerCause
+	}
+	for want, reports := range map[Producer][]report{
+		ProducerWatcherEvent:    {{edit("a"), SourceWatcher, ""}, {edit("b"), SourceWatcher, ""}},
+		ProducerMutationEvent:   {{edit("a"), SourceMutation, ""}},
+		ProducerGitHostEvent:    {{edit("a"), SourceGitHost, ""}},
+		ProducerMixed:           {{edit("a"), SourceMutation, ""}, {edit("b"), SourceWatcher, ""}},
+		ProducerWatcherResync:   {{edit("a"), SourceWatcher, ""}, {resync, SourceWatcher, ""}},
+		ProducerMutationResync:  {{resync, SourceMutation, ""}},
+		ProducerOpeningBind:     {{resync, SourceWatcher, CauseOpeningBind}, {edit("a"), SourceMutation, ""}, {resync, SourceWatcher, CauseOpeningBind}},
+		ProducerCoverageResync:  {{edit("a"), SourceWatcher, ""}, {resync, SourceWatcher, CauseCoverageResync}},
+		ProducerWatcherOverflow: {{resync, SourceWatcher, CauseOpeningBind}, {resync, SourceWatcher, CauseWatcherOverflow}},
+		ProducerWatcherDrop:     {{resync, SourceWatcher, CauseWatcherDrop}},
+		ProducerDebounceCollapse: {
+			{edit("a"), SourceWatcher, ""}, {edit("b"), SourceWatcher, ""}, {edit("c"), SourceWatcher, ""}, {edit("d"), SourceWatcher, ""},
+		},
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			root := t.TempDir()
+			var mu sync.Mutex
+			var got []Producer
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+				if rootKey(ev.ProjectDir) == rootKey(root) {
+					mu.Lock()
+					got = append(got, ev.Producer())
+					mu.Unlock()
+				}
+			}))
+			d := newDebouncer(time.Hour)
+			d.maxPaths = 3
+			var done <-chan struct{}
+			for _, r := range reports {
+				done = d.NotifyWorktreeChangesWithCause(t.Context(), root, r.changes, r.source, r.cause)
+			}
+			d.flush(t.Context())
+			<-done
 			mu.Lock()
-			events = append(events, ev)
-			mu.Unlock()
-		}
-	})
-	defer stop()
-
-	d := newDebouncer(15 * time.Millisecond)
-	defer func() { _ = d.retire(context.Background()) }()
-
-	// Single cause: opening bind
-	done1 := d.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
-	<-done1
-
-	// Equal path, different producer: mutation resync
-	done2 := d.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceMutation, CauseMutationResync)
-	<-done2
-
-	// Mixed burst: watcher event + coverage resync
-	d.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: "status.md", Kind: WorktreeChangeContent}}, SourceWatcher, CauseWatcherEvent)
-	done3 := d.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseCoverageResync)
-	<-done3
-
-	// Second resync folding after-events: resync A -> ordinary B -> resync A must stay mixed.
-	dLong := newDebouncer(500 * time.Millisecond)
-	defer func() { _ = dLong.retire(context.Background()) }()
-	dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
-	dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: "status.md", Kind: WorktreeChangeContent}}, SourceMutation, CauseMutationEvent)
-	done4 := dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
-	dLong.flush(t.Context())
-	<-done4
-
-	// Cap collapse after ordinary input must stay identifiable as debounce_collapse (not generic mixed).
-	dCap := newDebouncer(500 * time.Millisecond)
-	dCap.maxPaths = 3
-	defer func() { _ = dCap.retire(context.Background()) }()
-	dCap.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{
-		{Path: "a.txt", Kind: WorktreeChangeContent},
-		{Path: "b.txt", Kind: WorktreeChangeContent},
-		{Path: "c.txt", Kind: WorktreeChangeContent},
-	}, SourceWatcher, CauseWatcherEvent)
-	done5 := dCap.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{
-		{Path: "d.txt", Kind: WorktreeChangeContent},
-	}, SourceWatcher, CauseWatcherEvent)
-	dCap.flush(t.Context())
-	<-done5
-
-	mu.Lock()
-	got := append([]Event(nil), events...)
-	mu.Unlock()
-	if len(got) != 5 {
-		t.Fatalf("got %d events, want 5", len(got))
-	}
-	if got[0].ProducerCause != CauseOpeningBind || got[1].ProducerCause != CauseMutationResync || got[2].ProducerCause != CauseMixed {
-		t.Fatalf("causes[0:3] = [%q %q %q], want [%q %q %q]", got[0].ProducerCause, got[1].ProducerCause, got[2].ProducerCause, CauseOpeningBind, CauseMutationResync, CauseMixed)
-	}
-	if got[3].ProducerCause != CauseMixed {
-		t.Fatalf("resync A -> ordinary B -> resync A cause = %q, want %q", got[3].ProducerCause, CauseMixed)
-	}
-	if got[4].ProducerCause != CauseDebounceCollapse || !got[4].DebounceCollapsed {
-		t.Fatalf("cap collapse event = {cause:%q collapsed:%v}, want {%q true}", got[4].ProducerCause, got[4].DebounceCollapsed, CauseDebounceCollapse)
-	}
-	if strings.Contains(buf.String(), root) {
-		t.Fatalf("repochange publication log leaked raw root path")
+			defer mu.Unlock()
+			if !slices.Equal(got, []Producer{want}) {
+				t.Fatalf("producers = %q, want one event from %q", got, want)
+			}
+			if strings.Contains(buf.String(), root) {
+				t.Fatal("the publication log names the project folder")
+			}
+		})
 	}
 }
 

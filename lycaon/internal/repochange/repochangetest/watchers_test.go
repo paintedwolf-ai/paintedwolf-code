@@ -197,7 +197,7 @@ func TestSettleWatchDrainsHealthySetupAndRejectsInterruptedOrIncompleteStreams(t
 	})
 	t.Cleanup(unregister)
 
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root, []repochange.WorktreeChange{{Path: "setup.go", Kind: repochange.WorktreeChangeContent}}, repochange.SourceMutation, repochange.CauseMutationEvent)
+	repochange.NotifyWorktreeChangesDebounced(t.Context(), root, []repochange.WorktreeChange{{Path: "setup.go", Kind: repochange.WorktreeChangeContent}}, repochange.SourceMutation)
 	SettleWatch(t, root)
 	mu.Lock()
 	gotDelivered := append([]string(nil), delivered...)

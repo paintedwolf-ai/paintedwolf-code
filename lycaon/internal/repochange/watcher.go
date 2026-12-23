@@ -449,12 +449,12 @@ func (w *worktreeWatcher) notifyDir() string {
 func (w *worktreeWatcher) notifyResync() {
 	dir := w.notifyDir()
 	if w.debounce != nil {
-		w.debounce.NotifyWorktreeChangesWithCause(w.loopContext, dir, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+		w.debounce.NotifyWorktreeChanges(w.loopContext, dir, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 		return
 	}
 	Notify(w.loopContext, Event{
 		ProjectDir: dir, Kind: WorktreeChanged,
-		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherResync,
+		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher,
 	})
 }
 
@@ -557,7 +557,7 @@ func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 				return
 			}
 			w.bumpLossEpoch()
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addRefDir)
 		case ack := <-w.syncCh:
 			status := w.drainPending(ctx)

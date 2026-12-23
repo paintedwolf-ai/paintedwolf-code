@@ -143,7 +143,7 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 				return SettleUnsettled
 			}
 			w.bumpLossEpoch()
-			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 			w.refs.reconcile(ctx, w.addRefDir)
 		default:
 			return status

@@ -34,7 +34,7 @@ func logPublicationEvent(ctx context.Context, stream string, ev Event, pubSeq ui
 		"root_hash", observability.OpaqueRootHash(ev.ProjectDir),
 		"kind", eventKindName(ev.Kind),
 		"sources", ev.Sources(),
-		"producer_cause", string(ev.ProducerCause),
+		"producer", string(ev.Producer()),
 		"debounce_collapsed", ev.DebounceCollapsed,
 		"epoch_boot_id", ev.EpochBootID,
 		"first_epoch", ev.FirstWorktreeEpoch,

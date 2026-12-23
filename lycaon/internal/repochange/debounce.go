@@ -48,7 +48,6 @@ type debounceEntry struct {
 	// stay paths so observers can apply them after the resync.
 	resyncEpoch Epoch
 	after       map[reportedPath]WorktreeChangeKind
-	afterCause  ProducerCause
 	afterGap    bool
 }
 
@@ -126,9 +125,10 @@ func NotifyWorktreeDebounced(ctx context.Context, dir string, paths []string, so
 	processWatchers().debounce.NotifyWorktree(ctx, dir, paths, source)
 }
 
-// NotifyWorktreeChangesDebouncedWithCause merges structured path changes with an explicit diagnostic cause.
-func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
-	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
+// NotifyWorktreeChangesDebounced merges structured path changes like NotifyWorktreeDebounced.
+// The channel closes once the burst that holds them is delivered.
+func NotifyWorktreeChangesDebounced(ctx context.Context, dir string, changes []WorktreeChange, source Source) <-chan struct{} {
+	return processWatchers().debounce.NotifyWorktreeChanges(ctx, dir, changes, source)
 }
 
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
@@ -215,21 +215,19 @@ func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarna
 	reserved := d.bus.epochs.advance(key)
 	gap := reserved.Value != ent.epoch.Value+1
 	ent.epoch = reserved
-	ent.cause = mergeProducerCause(mergeProducerCause(ent.cause, ent.afterCause), CauseOpeningBind)
+	ent.cause = CauseOpeningBind
 	ent.epochGap = ent.epochGap || ent.afterGap || gap
 	clear(ent.changes)
 	ent.changes[reportedPath{path: ".", source: SourceWatcher}] = WorktreeChangeResync
 	// Merging into an already-pending burst forfeits pure-opening proof.
 	ent.opening = OpeningProvenance{}
-	ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = reserved, nil, "", false
+	ent.resyncEpoch, ent.after, ent.afterGap = reserved, nil, false
 	return ent.done, reserved
 }
 
-// NotifyWorktreeChangesWithCause schedules a coalesced WorktreeChanged preserving diagnostic producer provenance.
+// NotifyWorktreeChangesWithCause schedules a coalesced WorktreeChanged whose
+// resync has a cause that source does not name.
 func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
-	if cause == "" {
-		cause = defaultProducerCause(source, changes)
-	}
 	if d == nil {
 		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source, ProducerCause: cause})
 		return nil
@@ -268,10 +266,8 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 		gap := epoch.Value != ent.epoch.Value+1
 		if ent.resyncEpoch.Value != 0 {
 			ent.afterGap = ent.afterGap || gap
-			ent.afterCause = mergeProducerCause(ent.afterCause, cause)
 		} else {
 			ent.epochGap = ent.epochGap || gap
-			ent.cause = mergeProducerCause(ent.cause, cause)
 		}
 		ent.epoch = epoch
 	}
@@ -297,16 +293,13 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 			ent.changes[root] = WorktreeChangeResync
 			// Merging any real resync or collapse clears pure-opening proof.
 			ent.opening = OpeningProvenance{}
-			// Fold represented after-causes before clearing so resync A -> ordinary B -> resync A stays mixed.
-			ent.cause = mergeProducerCause(ent.cause, ent.afterCause)
-			if collapsed {
-				ent.collapsed = true
-				ent.cause = CauseDebounceCollapse
-			} else if !ent.collapsed {
-				ent.cause = mergeProducerCause(ent.cause, cause)
+			ent.collapsed = ent.collapsed || collapsed
+			// The latest resync covers the earlier ones, so it says why.
+			if cause != "" {
+				ent.cause = cause
 			}
 			ent.epochGap = ent.epochGap || ent.afterGap
-			ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = ent.epoch, nil, "", false
+			ent.resyncEpoch, ent.after, ent.afterGap = ent.epoch, nil, false
 			return ent.done
 		}
 		if previous, found := pending[key]; found {
@@ -378,8 +371,8 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	// removed the alias during the resync delivery.
 	d.bus.notify(ctx, Event{
 		ProjectDir: debounceDeliveryDir(ent.root, ent.projectDir), Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
-		ProducerCause: ent.afterCause, FirstWorktreeEpoch: first,
-		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
+		FirstWorktreeEpoch: first,
+		WorktreeEpoch:      ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
 }
 

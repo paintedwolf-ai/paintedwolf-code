@@ -19,63 +19,16 @@ const (
 	IndexChanged
 )
 
-// ProducerCause is a bounded diagnostic enum identifying where a change signal originated.
-// It is strictly diagnostic and never authorizes skipping a required scan.
+// ProducerCause is why the host asked for a resync that no single report names.
+// It is diagnostic and never authorizes skipping a required scan.
 type ProducerCause string
 
 const (
-	CauseUnknown          ProducerCause = "unknown"
-	CauseOpeningBind      ProducerCause = "opening_bind"
-	CauseCoverageResync   ProducerCause = "coverage_resync"
-	CauseMutationResync   ProducerCause = "mutation_resync"
-	CauseWatcherOverflow  ProducerCause = "watcher_overflow"
-	CauseWatcherDrop      ProducerCause = "watcher_drop"
-	CauseWatcherResync    ProducerCause = "watcher_resync"
-	CauseDebounceCollapse ProducerCause = "debounce_collapse"
-	CauseWatcherEvent     ProducerCause = "watcher_event"
-	CauseMutationEvent    ProducerCause = "mutation_event"
-	CauseGitHostEvent     ProducerCause = "git_host_event"
-	CauseTTLEvent         ProducerCause = "ttl_event"
-	CauseMixed            ProducerCause = "mixed"
+	CauseOpeningBind     ProducerCause = "opening_bind"
+	CauseCoverageResync  ProducerCause = "coverage_resync"
+	CauseWatcherOverflow ProducerCause = "watcher_overflow"
+	CauseWatcherDrop     ProducerCause = "watcher_drop"
 )
-
-func mergeProducerCause(existing, incoming ProducerCause) ProducerCause {
-	if incoming == "" {
-		return existing
-	}
-	if existing == "" || existing == incoming {
-		return incoming
-	}
-	return CauseMixed
-}
-
-func defaultProducerCause(source Source, changes []WorktreeChange) ProducerCause {
-	hasResync := false
-	for _, ch := range changes {
-		if ch.Kind == WorktreeChangeResync {
-			hasResync = true
-			break
-		}
-	}
-	switch source {
-	case SourceWatcher:
-		if hasResync {
-			return CauseWatcherResync
-		}
-		return CauseWatcherEvent
-	case SourceMutation:
-		if hasResync {
-			return CauseMutationResync
-		}
-		return CauseMutationEvent
-	case SourceGitHost:
-		return CauseGitHostEvent
-	case SourceTTL:
-		return CauseTTLEvent
-	default:
-		return CauseUnknown
-	}
-}
 
 type Event struct {
 	// ProjectDir is the repo root (absolute) whose state changed.
@@ -89,7 +42,8 @@ type Event struct {
 	// state it here for all its changes; delivery then moves it onto each
 	// change, because one delivered event can join several producers.
 	Source Source
-	// ProducerCause is a bounded diagnostic origin tag for this event.
+	// ProducerCause is set only where the sources of the changes cannot say
+	// where the event comes from; Producer answers for every event.
 	ProducerCause ProducerCause
 	// DebounceCollapsed reports that the debouncer hit its per-flush path cap and collapsed to a root resync.
 	DebounceCollapsed bool
@@ -137,6 +91,57 @@ func (ev Event) Sources() []Source {
 	}
 	slices.Sort(sources)
 	return sources
+}
+
+// Producer names where a worktree change comes from, for diagnostics.
+type Producer string
+
+const (
+	ProducerUnknown          Producer = "unknown"
+	ProducerMixed            Producer = "mixed"
+	ProducerDebounceCollapse Producer = "debounce_collapse"
+	ProducerOpeningBind               = Producer(CauseOpeningBind)
+	ProducerCoverageResync            = Producer(CauseCoverageResync)
+	ProducerWatcherOverflow           = Producer(CauseWatcherOverflow)
+	ProducerWatcherDrop               = Producer(CauseWatcherDrop)
+	ProducerWatcherEvent     Producer = "watcher_event"
+	ProducerWatcherResync    Producer = "watcher_resync"
+	ProducerMutationEvent    Producer = "mutation_event"
+	ProducerMutationResync   Producer = "mutation_resync"
+	ProducerGitHostEvent     Producer = "git_host_event"
+)
+
+func (ev Event) Producer() Producer {
+	if ev.DebounceCollapsed {
+		return ProducerDebounceCollapse
+	}
+	if ev.ProducerCause != "" {
+		return Producer(ev.ProducerCause)
+	}
+	sources := ev.Sources()
+	if len(sources) > 1 {
+		return ProducerMixed
+	}
+	if len(sources) == 0 {
+		return ProducerUnknown
+	}
+	resync := slices.ContainsFunc(ev.Changes, func(change WorktreeChange) bool { return change.Kind == WorktreeChangeResync })
+	switch sources[0] {
+	case SourceWatcher:
+		if resync {
+			return ProducerWatcherResync
+		}
+		return ProducerWatcherEvent
+	case SourceMutation:
+		if resync {
+			return ProducerMutationResync
+		}
+		return ProducerMutationEvent
+	case SourceGitHost:
+		return ProducerGitHostEvent
+	case SourceTTL:
+	}
+	return ProducerUnknown
 }
 
 type StructuralPathSet struct {

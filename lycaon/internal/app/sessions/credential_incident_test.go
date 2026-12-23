@@ -440,14 +440,14 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	// Control debouncer delivery explicitly with a long window + explicit flush on restore,
 	// so slow scheduling can never split the intended single or mixed burst.
 	restoreMut := repochange.UseDebounce(t.Context(), 10*time.Second)
-	mutDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	mutDone := repochange.NotifyWorktreeChangesDebounced(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation)
 	restoreMut()
 	testutil.AwaitClosed(t, "debounced mutation resync delivered", mutDone)
 	testutil.FailErr(t, "settle mutation resync", awaitCredentials(t.Context(), files))
 
 	restoreMix := repochange.UseDebounce(t.Context(), 10*time.Second)
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
-	mixDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	repochange.NotifyWorktreeChangesDebounced(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
+	mixDone := repochange.NotifyWorktreeChangesDebounced(t.Context(), root1, []repochange.WorktreeChange{{Path: "notes.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceMutation)
 	restoreMix()
 	testutil.AwaitClosed(t, "debounced mixed burst delivered", mixDone)
 	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
@@ -468,7 +468,7 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	}
 	injectDot(repochange.CauseOpeningBind, false)
 	injectDot(repochange.CauseWatcherOverflow, false)
-	injectDot(repochange.CauseWatcherEvent, true)
+	injectDot("", true)
 
 	stepMu.Lock()
 	recorded := append([]credentialStepRecord(nil), steps...)

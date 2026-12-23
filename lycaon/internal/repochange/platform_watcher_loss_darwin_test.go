@@ -4,7 +4,6 @@ package repochange
 
 import (
 	"context"
-	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -79,7 +78,7 @@ func TestFSEventsMixedLossReachesWorktreeOnce(t *testing.T) {
 	root := absClean(t.TempDir())
 	var seen atomic.Int64
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && slices.Contains(ev.Sources(), SourceWatcher) && ev.ProducerCause == CauseWatcherResync && StructuralPaths(ev).Full {
+		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && ev.Producer() == ProducerWatcherResync && StructuralPaths(ev).Full {
 			seen.Add(1)
 		}
 	}))

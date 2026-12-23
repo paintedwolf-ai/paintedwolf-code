@@ -251,7 +251,7 @@ func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 		}
 		// The producer cause is diagnostic; the provenance decides.
 		resync.Opening = OpeningProvenance{Incarnation: 3, Epoch: Epoch{BootID: "boot-1", Value: 5}}
-		resync.ProducerCause = CauseMixed
+		resync.ProducerCause = CauseWatcherOverflow
 		if _, ok := resync.PureOpening(); !ok {
 			t.Fatal("typed opening provenance was rejected for its diagnostic cause")
 		}

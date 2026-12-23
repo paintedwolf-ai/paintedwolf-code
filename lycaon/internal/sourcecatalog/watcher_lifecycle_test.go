@@ -91,8 +91,8 @@ func watchOpeningWalk(t *testing.T, modules, files int, bindFirst bool) {
 	// The walk already listed this directory, so only a delta can add the file.
 	added := walked + "/added.py"
 	writeIndexFile(t, root.Path, added, "value = 2\n")
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root.Path,
-		[]repochange.WorktreeChange{{Path: added, Kind: repochange.WorktreeChangeStructural}}, repochange.SourceMutation, repochange.CauseMutationEvent)
+	repochange.NotifyWorktreeChangesDebounced(t.Context(), root.Path,
+		[]repochange.WorktreeChange{{Path: added, Kind: repochange.WorktreeChangeStructural}}, repochange.SourceMutation)
 	deliver()
 	releaseWalk()
 	waitIndex(t, c, root)
