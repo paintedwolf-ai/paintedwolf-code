@@ -1,12 +1,16 @@
 package confine_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -135,12 +139,37 @@ func runRuled(t *testing.T, helper string, program ruledProgram, rules confine.W
 	for _, tree := range program.trees {
 		c.GrantedWriteRoots = append(c.GrantedWriteRoots, filepath.Join(root, tree))
 	}
-	code, out, stderr := confinedStdout(t, helper, c, "/bin/sh", "-c",
-		`cd "$1" && SCRATCH=$2 && if ( eval "$3" ) >/dev/null; then echo worked; else echo failed; fi`, "sh", root, scratch, line)
-	if code != 0 {
-		t.Fatalf("%s: the shell did not run: %s", line, stderr)
-	}
+	out, stderr := startedIn(t, helper, root, c, `SCRATCH=$1; if ( eval "$2" ) >/dev/null; then echo worked; else echo failed; fi`, scratch, line)
 	return strings.TrimSpace(out) == "worked", stderr
+}
+
+// startedIn runs a shell script in dir through the handoff every prepared
+// launch takes, which hands the program its working directory.
+func startedIn(t *testing.T, helper, dir string, c confine.Confinement, script string, args ...string) (stdout, stderr string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	limits, err := confine.NativeVectorLimits()
+	testutil.FailErr(t, "read launch limits", err)
+	inputs, err := confine.CaptureProcessInputs(ctx, "/bin/sh", confine.NativeLaunchPaths(dir), limits)
+	testutil.FailErr(t, "capture launch inputs", err)
+	defer func() { _ = inputs.Close() }()
+	argv := append([]string{"-c", script, "sh"}, args...)
+	c.Roots = liveBoundaryRoots(c.Roots...)
+	cmd, cleanup, err := confinetest.Command(ctx, helper, "/bin/sh", argv, c)
+	testutil.FailErr(t, "build confined command", err)
+	defer cleanup()
+	release, err := confine.BindProcessInputs(ctx, cmd, inputs, "/bin/sh", "/bin/sh", argv, os.Environ(), func(context.Context) error { return nil })
+	testutil.FailErr(t, "bind launch inputs", err)
+	defer release()
+	var out, errs strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	testutil.FailErr(t, "start "+script, cmd.Start())
+	confirmed := confine.ConfirmProcessLaunch(ctx, cmd)
+	if err := errors.Join(confirmed, cmd.Wait()); err != nil {
+		t.Fatalf("%v: the shell did not run: %v: %s", args, err, errs.String())
+	}
+	return out.String(), errs.String()
 }
 
 // A program the host only starts keeps every file rule, for files that exist

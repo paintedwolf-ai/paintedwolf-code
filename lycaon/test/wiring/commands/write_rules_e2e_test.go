@@ -249,7 +249,10 @@ func TestOpenedTerminalKeepsWriteRules(t *testing.T) {
 func TestGitUnderWriteRules(t *testing.T) {
 	p := ruledHost(t)
 	const commit = "printf after > notes.txt && git add notes.txt && git commit -q -m agent"
-	external := "external -- /bin/sh -c 'printf after > notes.txt; git add notes.txt; git commit -q -m agent'"
+	// Git's own folder holds the program itself; the one on a macOS PATH is a
+	// launcher that writes elsewhere first.
+	external := "external -- /bin/sh -c 'PATH=" + strings.TrimSpace(gittest.Run(t, t.TempDir(), "--exec-path")) +
+		":$PATH; printf after > notes.txt; git add notes.txt; git commit -q -m agent'"
 	for _, tc := range []struct {
 		name, rule, command string
 		works, commits      bool
