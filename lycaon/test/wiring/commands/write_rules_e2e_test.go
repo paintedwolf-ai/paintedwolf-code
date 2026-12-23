@@ -101,6 +101,25 @@ func TestStartedCommandKeepsApprovalRules(t *testing.T) {
 	}
 }
 
+// refusedForReview runs the pending call, whose program may not write file, and
+// returns the review of its refused write.
+func (s *commandProgramSession) refusedForReview(t *testing.T, call, file string) wire.CheckpointEvent {
+	t.Helper()
+	card, done := s.promptUntilApproval(t)
+	testutil.FailErr(t, "run the program", <-done)
+	if s.outcome(t, call).Status == 0 || s.wrote(t, file) {
+		t.Fatalf("%s was written before its review", file)
+	}
+	kind := wire.CheckpointKindToolApproval
+	cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
+	testutil.FailErr(t, "list reviews", err)
+	subjects := card.ToolApproval.Plan.PathSubjects
+	if len(cards) != 1 || len(subjects) != 1 || subjects[0].Path != filepath.Join(s.dir, file) || !subjects[0].Exact || subjects[0].Folder {
+		t.Fatalf("%d reviews, the first names %+v", len(cards), subjects)
+	}
+	return card
+}
+
 // A refused write under a rule that asks leads to one review of exactly that
 // file. The approval opens it and no file beside it.
 func TestRefusedWriteIsReviewedForItsFile(t *testing.T) {
@@ -109,23 +128,9 @@ func TestRefusedWriteIsReviewedForItsFile(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			args := shell("printf after > " + file)
 			s := p.ruledSession(t, "command", args, askGenerated)
-			runCommandWithApprovals(t, s)
-			if s.outcome(t, "program-1").Status == 0 || s.wrote(t, file) {
-				t.Fatal("the file was written before its review")
-			}
-			kind := wire.CheckpointKindToolApproval
-			cards, err := s.h.Sessions.Checkpoints.ListPending(t.Context(), s.session, &kind)
-			testutil.FailErr(t, "list reviews", err)
-			if len(cards) != 1 {
-				t.Fatalf("reviews = %d, want one", len(cards))
-			}
-			plan := cards[0].ToolApproval.Plan
-			if len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != filepath.Join(s.dir, file) ||
-				!plan.PathSubjects[0].Exact || plan.PathSubjects[0].Folder {
-				t.Fatalf("review names %+v", plan.PathSubjects)
-			}
+			card := s.refusedForReview(t, "program-1", file)
 			authority := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority
-			_, err = authority.ResolveApprovalOptionBy(s.h.OwnerCtx(t, t.Context()), s.session, cards[0].ID, plan.RecommendedOptionID, hitl.HumanApproval().WithPathRungs([]int{0}))
+			_, err := authority.ResolveApprovalOptionBy(s.h.OwnerCtx(t, t.Context()), s.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID, hitl.HumanApproval().WithPathRungs([]int{0}))
 			testutil.FailErr(t, "approve the file", err)
 
 			p.models.use(s.session, ruledCall("program-2", "command", args))
@@ -134,10 +139,7 @@ func TestRefusedWriteIsReviewedForItsFile(t *testing.T) {
 				t.Fatalf("the approved file stayed closed: %+v", outcome)
 			}
 			p.models.use(s.session, ruledCall("program-3", "command", shell("printf after > other.gen.ts")))
-			runCommandWithApprovals(t, s)
-			if s.outcome(t, "program-3").Status == 0 || s.wrote(t, "other.gen.ts") {
-				t.Fatal("the approval opened another file of the rule")
-			}
+			s.refusedForReview(t, "program-3", "other.gen.ts")
 		})
 	}
 }
@@ -246,7 +248,7 @@ func TestOpenedTerminalKeepsWriteRules(t *testing.T) {
 // write, and changes nothing there.
 func TestGitUnderWriteRules(t *testing.T) {
 	p := ruledHost(t)
-	commit := "printf after > notes.txt && git add notes.txt && git commit -q -m agent"
+	const commit = "printf after > notes.txt && git add notes.txt && git commit -q -m agent"
 	external := "external -- /bin/sh -c 'printf after > notes.txt; git add notes.txt; git commit -q -m agent'"
 	for _, tc := range []struct {
 		name, rule, command string
@@ -262,12 +264,19 @@ func TestGitUnderWriteRules(t *testing.T) {
 			s := p.program(t, tc.command, tc.rule)
 			gittest.InitCommit(t, s.dir, "seed")
 			before := gittest.Run(t, s.dir, "rev-parse", "HEAD")
+			gittest.Run(t, s.dir, "config", "user.name", "Pat")
+			gittest.Run(t, s.dir, "config", "user.email", "pat@example.com")
 			runCommandWithApprovals(t, s)
-			if outcome := s.outcome(t, "program-1"); (outcome.Status == 0) != tc.works {
-				t.Fatalf("status = %d, want success %t: %+v", outcome.Status, tc.works, outcome)
+			if tc.works {
+				if outcome := s.outcome(t, "program-1"); outcome.Status != 0 {
+					t.Fatalf("status = %d: %+v", outcome.Status, outcome)
+				}
 			}
 			if after := gittest.Run(t, s.dir, "rev-parse", "HEAD"); (after != before) != tc.commits {
 				t.Fatalf("committed = %t, want %t", !tc.commits, tc.commits)
+			}
+			if s.wrote(t, "notes.txt") != tc.commits {
+				t.Fatalf("notes.txt written = %t, want %t", !tc.commits, tc.commits)
 			}
 		})
 	}

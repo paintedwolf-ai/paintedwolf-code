@@ -161,10 +161,11 @@ var sandboxRefusalSets = [][]confine.SandboxRefusal{
 	{{Operation: "file-read-data", Target: "/etc/pw-ctrl", Process: "cat", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorReadControlPlane}},
 }
 
-// generatedRefusalSets add the control-plane write refusal, whose path is
-// terminal, to the matrix's refusal observations.
+// generatedRefusalSets add the write refusals whose path is terminal, by the
+// control plane and by a rule, to the matrix's refusal observations.
 var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
+	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/api.gen.ts", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorRuleRefused, Rule: "*.gen.ts"}},
 )
 
 // credentialValues are assigned literals whose secretmint measurements

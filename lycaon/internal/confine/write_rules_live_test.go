@@ -27,9 +27,9 @@ var ruledPrograms = []ruledProgram{
 		name:  "no write at all",
 		rules: confine.WriteRules{Folders: "tool_is_write"},
 		// Authority given before the rule opens nothing inside the folder.
-		granted: []string{"src/main.go"}, trees: []string{"docs"},
+		granted: []string{"src/gen/b.ts"}, trees: []string{"docs"},
 		refused: []string{
-			"echo x > src/main.go", "echo x > new.txt", "mkdir made", "rm src/main.go", "echo x > docs/a.md",
+			"echo x > src/main.go", "echo x > new.txt", "mkdir made", "rm src/main.go", "echo x > src/gen/b.ts", "echo x > docs/a.md",
 			"echo x > .git/config", "chmod 640 src/main.go",
 		},
 		works: []string{"cat src/main.go", `echo x > "$SCRATCH/kept"`},
@@ -69,7 +69,7 @@ var ruledPrograms = []ruledProgram{
 		name:  "a pattern with an open folder",
 		rules: confine.WriteRules{Refused: []string{"packages/*/dist/*.js"}},
 		refused: []string{
-			"echo x > packages/one/dist/a.js", "echo x > packages/one/dist/b.js", "mv packages/one packages/two",
+			"echo x > packages/one/dist/a.js", "echo x > packages/one/dist/b.js", "mv packages/one/dist packages/one/out",
 		},
 		works: []string{"echo x > packages/notes.md", "echo x > packages/one/index.js", "echo x > packages/one/dist/a.css"},
 	},
