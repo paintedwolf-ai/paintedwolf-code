@@ -2,7 +2,6 @@ import { type Nav, type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { For, Show, createEffect, createSignal } from "solid-js";
-import { type Project } from "../../api/types.ts";
 import { moveSessionPin, setSessionPinned } from "../../chat/session/session-retirement.ts";
 import { draftCount, type HomeSection } from "../../home/home-model.ts";
 import { type NoticeStore } from "../../notices/notice-store.ts";
