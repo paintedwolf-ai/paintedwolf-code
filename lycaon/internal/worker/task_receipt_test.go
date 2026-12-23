@@ -244,7 +244,8 @@ func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (stri
 // A worker closed while its first job is being queued leaves no job behind and
 // reports no outcome beyond the task call's own refusal.
 func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
-	sqlDB := taskStore(t, t.TempDir(), "parent-1")
+	dir := t.TempDir()
+	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
 	var queue worker.WorkerQueue
@@ -259,9 +260,11 @@ func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
 			testutil.FailErr(t, "close worker", err)
 		}}
 	}, worker.TaskToolDeps{})
+	tctx := toolContext("parent-1", dir)
+	tctx.Identity.ToolCallID = "call-1"
 	_, err := reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
-	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-1"}})
+	}, tctx)
 	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
 		t.Fatalf("task err = %v, want the closed worker's refusal", err)
 	}

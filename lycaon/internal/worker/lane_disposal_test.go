@@ -1115,6 +1115,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		testutil.FailErr(t, "update b1", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-b1'`, now, round1.CheckpointID)
 		testutil.FailErr(t, "settle b1", err)
+		testutil.FailErr(t, "deliver outcome b1", f.queue.MarkOutcomeDelivered(t.Context(), "job-b1"))
 
 		// job-b2 is still running (unsealed, no checkpoint yet) on b2Root (different root from b1Root).
 		testutil.FailErr(t, "insert job-b2", f.queue.store.InsertTask(t.Context(), api.WorkerTask{

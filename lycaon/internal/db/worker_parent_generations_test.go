@@ -143,6 +143,7 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 		{"workers results_ahead", `UPDATE workers SET results_ahead = results_ahead + 1 WHERE id = 'w1'`},
 		{"workers stop_requested_at", `UPDATE workers SET stop_requested_at = '2026-01-02T03:04:05Z' WHERE id = 'w1'`},
 		{"workers stop_requested_seq", `UPDATE workers SET stop_requested_seq = 7 WHERE id = 'w1'`},
+		{"workers stopped_by_coordinator", `UPDATE workers SET stopped_by_coordinator = 1 WHERE id = 'w1'`},
 	} {
 		_, err = store.ExecContext(ctx, change.query)
 		testutil.FailErr(t, change.label, err)

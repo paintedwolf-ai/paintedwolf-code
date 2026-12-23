@@ -96,7 +96,7 @@ func TestDeliverOutcomeConcurrentDuplicateDeliversOnce(t *testing.T) {
 	ctx := t.Context()
 	queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
 	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
+		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", AgentType: "implementer",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -169,7 +169,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 		queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
 		queue.failureCatalog = stubFailureRenderer{}
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
+			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", AgentType: "implementer",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "enqueue", err)
@@ -196,7 +196,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 		queue := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
 		queue.failureCatalog = stubFailureRenderer{}
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
+			Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent", AgentType: "implementer",
 			ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "enqueue", err)

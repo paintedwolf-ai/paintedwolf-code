@@ -66,7 +66,7 @@ func TestExecuteRetrySendsTheAssignmentUnlessItsRowIsDeclared(t *testing.T) {
 				t.Fatalf("kind %q attempt %d: spawns=%v prompts=%+v", kind, attempt, runner.spawnCalls, runner.promptCalls)
 			}
 			sent := runner.promptCalls[0].text != ""
-			if want := kind != api.MessageKindWorkerAssignment; sent != want {
+			if want := kind != api.MessageKindWorkerAssignment && kind != api.MessageKindWorkerContinuation; sent != want {
 				t.Errorf("kind %q attempt %d: assignment sent %v, want %v", kind, attempt, sent, want)
 			}
 		}

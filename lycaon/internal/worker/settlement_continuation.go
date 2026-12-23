@@ -191,9 +191,9 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}); err != nil {
 			return settlementOutcome{}, err
 		}
-		// Only the coordinator's own stop records a stop request, so it already
-		// knows how this round ended. A refused instruction is news to it.
-		if facts.JobCanceled && facts.StopRequested && decision.Refused == "" {
+		// The coordinator knows how a round it stopped itself ended. A refused
+		// instruction is news to it.
+		if facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == "" {
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {

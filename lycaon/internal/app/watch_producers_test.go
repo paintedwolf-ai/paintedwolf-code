@@ -522,7 +522,16 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	records := workerrecords.New(database)
 	clock := testutil.NewFakeClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
-	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: repos.Sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+			}
+		},
+	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
 	res := newRuntimeResources()
@@ -818,6 +827,13 @@ func settleGeneratedWatchStep(
 	}
 }
 
+func projectWatchAuthority(t *testing.T, database *db.Store) watch.Authority {
+	t.Helper()
+	authority, err := watch.ProjectAuthority(t.Context(), database, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "read project watch authority", err)
+	return authority
+}
+
 // A settled round's subscription belongs to the first unsettled round its
 // settlement led to, through rounds stopped before they ran, and to nobody when
 // there is none.
@@ -886,11 +902,13 @@ func TestSettledRoundSubscriptionsFollowTheAssignment(t *testing.T) {
 			wireWatchProducers(b, ws)
 			bridge := &worker.SessionOutcomeBridge{}
 			bindWorkerOutcomeWatches(b, bridge)
+			authority := projectWatchAuthority(t, database)
 			sub, err := ws.Register(t.Context(), watch.RegisterRequest{
 				Owner:      watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-1"},
+				Authority:  authority,
 				Delivery:   watch.DeliveryCollect,
 				Repeat:     true,
-				Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+				Conditions: []awaitstore.Condition{{Kind: "file_change", Root: authority.Roots[0].RootID, Path: "src"}},
 			})
 			testutil.FailErr(t, "register worker subscription", err)
 
@@ -993,11 +1011,13 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 
 	r1Owner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-fault-1"}
 	r2Owner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-fault-2"}
+	authority := projectWatchAuthority(t, database)
 	sub, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:      r1Owner,
+		Authority:  authority,
 		Delivery:   watch.DeliveryCollect,
 		Repeat:     true,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: authority.Roots[0].RootID, Path: "src"}},
 	})
 	testutil.FailErr(t, "register subscription", err)
 
@@ -1114,11 +1134,13 @@ func TestBuildRoundOpeningNamesCarriedSubscriptions(t *testing.T) {
 	if ws == nil {
 		t.Fatal("expected watch store wired by Build")
 	}
+	authority := projectWatchAuthority(t, sqlDB)
 	sub, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:      watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: childID, WorkerJobID: "job-open-1"},
+		Authority:  authority,
 		Delivery:   watch.DeliveryCollect,
 		Repeat:     true,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: authority.Roots[0].RootID, Path: "src"}},
 	})
 	testutil.FailErr(t, "register round 1 subscription", err)
 	_, err = ws.TransferJobWatches(t.Context(), childID, "job-open-1", "job-open-2")

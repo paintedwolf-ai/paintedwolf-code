@@ -200,6 +200,7 @@ func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
 	}
 	_, err := reg.Run(t.Context(), InstructWorkerTool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-brief-1"},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	})

@@ -2,6 +2,7 @@ package submissions
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -37,6 +38,9 @@ func TestPromptWorkerContinuationUsesHostSignal(t *testing.T) {
 
 	if len(seen) != 2 {
 		t.Fatalf("captured %d inputs, want 2", len(seen))
+	}
+	for i, in := range seen {
+		testutil.FailErr(t, fmt.Sprintf("input %d opens a turn", i), in.Validate())
 	}
 	first := seen[0]
 	if first.WorkerAssignment || first.WorkerJobID != "job-2" || first.HostSignal == nil ||

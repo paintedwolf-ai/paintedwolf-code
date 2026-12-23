@@ -68,6 +68,8 @@ func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 	store, clock, database, coordOwner := openTestWatchStore(t)
 	workerSessID := "worker-sess-i33"
 	testdbseed.InsertProjectRootWithID(t, database, coordOwner.ProjectID, "repo", t.TempDir())
+	authority, err := ProjectAuthority(t.Context(), database, coordOwner.ProjectID)
+	testutil.FailErr(t, "read project authority", err)
 	testdbseed.InsertChildSession(t, database, workerSessID, coordOwner.SessionID)
 	for _, jobID := range []string{"job-r1", "job-r2", "job-r3"} {
 		seedWorkerJobForWatch(t, database, workerSessID, jobID)
@@ -80,11 +82,12 @@ func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 	expiry := clock.Now().Add(2 * time.Hour).UTC()
 	subReceipt, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      r1Owner,
+		Authority:  authority,
 		Delivery:   DeliveryCollect,
 		Repeat:     true,
 		ExpiresAt:  expiry,
 		Cursors:    map[string]string{"pos": "v0"},
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "src"}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "src"}},
 	})
 	testutil.FailErr(t, "register round 1 subscription", err)
 
@@ -93,6 +96,7 @@ func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 	testutil.FailErr(t, "handoff derived command", err)
 	procOut, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      r1Owner,
+		Authority:  authority,
 		Delivery:   DeliveryCollect,
 		Repeat:     true,
 		Conditions: []awaitstore.Condition{{Kind: "process_output", Handles: []string{"cmd-r1"}}},
@@ -240,6 +244,8 @@ func TestTransferJobWatchesCarriesOneShotPendingMatchAndRetiresUnboundLeases(t *
 	store, _, database, coordOwner := openTestWatchStore(t)
 	workerSessID := "worker-sess-oneshot"
 	testdbseed.InsertProjectRootWithID(t, database, coordOwner.ProjectID, "repo", t.TempDir())
+	authority, err := ProjectAuthority(t.Context(), database, coordOwner.ProjectID)
+	testutil.FailErr(t, "read project authority", err)
 	testdbseed.InsertChildSession(t, database, workerSessID, coordOwner.SessionID)
 	seedWorkerJobForWatch(t, database, workerSessID, "job-o1")
 	seedWorkerJobForWatch(t, database, workerSessID, "job-o2")
@@ -250,9 +256,10 @@ func TestTransferJobWatchesCarriesOneShotPendingMatchAndRetiresUnboundLeases(t *
 	// One-shot subscription matches right before settlement, leaving an undelivered pending match.
 	oneShot, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      r1Owner,
+		Authority:  authority,
 		Delivery:   DeliveryCollect,
 		Repeat:     false,
-		Conditions: []awaitstore.Condition{{Kind: "file_change", Path: "one.go"}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "one.go"}},
 	})
 	testutil.FailErr(t, "register one-shot watch", err)
 	_, inserted, err := store.RecordMatch(t.Context(), oneShot.WatchID, MatchInput{
