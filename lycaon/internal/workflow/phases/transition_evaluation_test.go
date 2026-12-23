@@ -630,7 +630,7 @@ func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
 	}
 }
 
-// Naming a target answers for that target alone, and only a real next step
+// Naming a target answers for that target alone, as its best route does, and only a real next step
 // completes the run. An edge is no route for an actor it never admits, except
 // that a person's edge waits for that person.
 func TestTransitionTargets(t *testing.T) {
@@ -638,9 +638,12 @@ func TestTransitionTargets(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			h := newTransitionHarness(t, manifest)
 			for _, phase := range manifest.PhaseDefs {
-				run := h.start(t, transitionRoute{manifest: manifest, phase: phase})
-				for _, actor := range []string{workflowdef.TransitionActorHuman, workflowdef.TransitionActorCoordinator} {
-					h.requireTargets(t, run, manifest, phase, actor)
+				for _, status := range []api.WorkflowRunStatus{api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused} {
+					run := h.start(t, transitionRoute{manifest: manifest, phase: phase},
+						transitionFault{apply: func(c *transitionCase) { c.status = status }})
+					for _, actor := range []string{workflowdef.TransitionActorHuman, workflowdef.TransitionActorCoordinator} {
+						h.requireTargets(t, run, manifest, phase, actor)
+					}
 				}
 			}
 		})
@@ -649,7 +652,7 @@ func TestTransitionTargets(t *testing.T) {
 
 func (h *transitionHarness) requireTargets(t *testing.T, run *api.WorkflowRun, manifest workflowdef.Manifest, phase workflowdef.PhaseDef, actor string) {
 	t.Helper()
-	reachable := map[string]bool{}
+	reachable, taken := map[string]bool{}, map[string]bool{}
 	for _, route := range routesOf(manifest) {
 		if route.phase.ID != phase.ID || route.child {
 			continue
@@ -657,6 +660,11 @@ func (h *transitionHarness) requireTargets(t *testing.T, run *api.WorkflowRun, m
 		if route.edge == nil || slices.Contains(route.edge.Actors, actor) || slices.Contains(route.edge.Actors, workflowdef.TransitionActorHuman) {
 			reachable[route.target] = true
 		}
+		request := workflowphases.TransitionRequest{Actor: actor}
+		if route.edge != nil {
+			request.EdgeID = route.edge.ID
+		}
+		taken[route.target] = taken[route.target] || h.mgr.Phases.EvaluateTransition(t.Context(), run, request).Met()
 	}
 	targets := []string{workflowphases.TransitionTargetComplete, "no-such-phase"}
 	for _, other := range manifest.PhaseDefs {
@@ -666,6 +674,9 @@ func (h *transitionHarness) requireTargets(t *testing.T, run *api.WorkflowRun, m
 		got := h.mgr.Phases.EvaluateTransition(t.Context(), run, workflowphases.TransitionRequest{Target: target, Actor: actor})
 		if found := got.Reason != workflowphases.ReasonTargetNotFound; found != reachable[target] {
 			t.Errorf("%s: %s -> %s: %s/%s, reachable %v", actor, phase.ID, target, got.State, got.Reason, reachable[target])
+		}
+		if got.Met() != taken[target] {
+			t.Errorf("%s run, %s: %s -> %s: %s/%s, but taking a route there is %v", run.Status, actor, phase.ID, target, got.State, got.Reason, taken[target])
 		}
 		if got.Basis.Target != target {
 			t.Errorf("%s: %s -> %s answered for %q", actor, phase.ID, target, got.Basis.Target)

@@ -19,8 +19,19 @@ const (
 	TopologyObligation = "topology"
 )
 
-// runChecks verifies the run itself: its revision, status, and child run.
-func (m *Service) runChecks(ctx context.Context, run *api.WorkflowRun, request TransitionRequest) []TransitionCheck {
+// childRunRead is the run's latest child as one evaluation read it.
+type childRunRead struct {
+	run *api.WorkflowRun
+	err error
+}
+
+func (c childRunRead) open() bool {
+	return c.err == nil && c.run != nil && !c.run.Status.IsTerminal()
+}
+
+// runChecks verifies the run itself: its revision, status, and child run. A
+// person may advance a paused run; a choice or the host may not.
+func runChecks(run *api.WorkflowRun, child childRunRead, request TransitionRequest, choice bool) []TransitionCheck {
 	var checks []TransitionCheck
 	if request.ExpectedRevision > 0 {
 		revision := metCheck(CheckRevision, ScopeHost, run.CurrentPhase, run.ID)
@@ -30,26 +41,23 @@ func (m *Service) runChecks(ctx context.Context, run *api.WorkflowRun, request T
 		checks = append(checks, revision)
 	}
 	notRunnable := &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
-	child, err := m.Runs.LatestChildByParentRunID(ctx, run.ID)
-	childOpen := err == nil && child != nil && !child.Status.IsTerminal()
-
 	status := metCheck(CheckRunStatus, ScopeHost, run.CurrentPhase, run.ID)
 	runnable := run.Status == api.WorkflowRunStatusRunning
-	if !request.Automatic && request.EdgeID == "" {
+	if !request.Automatic && !choice {
 		runnable = run.Status.IsControllable()
 	}
 	// A parent paused on its open child is held by that child, not by its status.
-	if !runnable && (run.Status != api.WorkflowRunStatusPausedOnChild || !childOpen) {
+	if !runnable && (run.Status != api.WorkflowRunStatusPausedOnChild || !child.open()) {
 		status = unmetCheck(CheckRunStatus, ScopeHost, run.CurrentPhase, run.ID, ReasonNotRunnable, notRunnable)
 	}
 	checks = append(checks, status)
 	switch {
-	case err != nil:
-		checks = append(checks, unmetCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, run.ID, ReasonEvaluationFailed, err))
-	case childOpen:
-		checks = append(checks, unmetCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, child.ID, ReasonChildRunOpen, notRunnable))
-	case child != nil:
-		checks = append(checks, metCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, child.ID))
+	case child.err != nil:
+		checks = append(checks, unmetCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, run.ID, ReasonEvaluationFailed, child.err))
+	case child.open():
+		checks = append(checks, unmetCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, child.run.ID, ReasonChildRunOpen, notRunnable))
+	case child.run != nil:
+		checks = append(checks, metCheck(CheckChildRun, ScopeChildRun, run.CurrentPhase, child.run.ID))
 	}
 	return checks
 }
