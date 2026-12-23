@@ -366,7 +366,7 @@ func TestEveryHeldCallIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T)
 			registry.DisposeSession("s", processruns.ReasonSessionEnded)
 		}, processruns.Stopped(processruns.ReasonSessionEnded)},
 		{"app quits", func(registry *Registry, _ string, _ chan struct{}) { _ = registry.Close(context.Background()) },
-			processruns.Stopped(processruns.ReasonStoppedByHost)},
+			processruns.Stopped(processruns.ReasonAppQuit)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec, ledger := &recorder{settledCh: make(chan string, 1)}, &runLedger{}

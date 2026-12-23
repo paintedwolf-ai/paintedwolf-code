@@ -79,7 +79,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 		return processruns.ReasonHostStopping
 	case stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
 		return processruns.ReasonStartCanceled
-	case stopped == TerminationRootDetached, stopped.IsStopped() && stopped.RunReason() == processruns.ReasonSessionEnded,
+	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
 		return processruns.ReasonTeardown
 	case errors.As(cause, &refused) && refused.Code != "":
@@ -121,16 +121,25 @@ func (r *Registry) recordEnd(ctx context.Context, proc *Process, end processruns
 	}
 }
 
-// RunReason is the stop's cause in a durable run record.
+// RunReason is the stop's cause in a durable run record, and empty for a job
+// nothing stopped.
 func (r TerminationReason) RunReason() processruns.Reason {
 	switch r {
 	case TerminationStoppedByAgent:
 		return processruns.ReasonStoppedByAgent
+	case TerminationStoppedByUser:
+		return processruns.ReasonStoppedByUser
+	case TerminationTimedOut:
+		return processruns.ReasonTimedOut
+	case TerminationRootDetached:
+		return processruns.ReasonRootDetached
+	case TerminationAppQuit:
+		return processruns.ReasonAppQuit
 	case TerminationChatDeleted, TerminationProjectDeleted, TerminationWorkerCompleted, TerminationWorkerCancelled:
 		return processruns.ReasonSessionEnded
-	case TerminationExited, TerminationTimedOut, TerminationStoppedByUser, TerminationRootDetached, TerminationAppQuit:
+	case TerminationExited:
 	}
-	return processruns.ReasonStoppedByHost
+	return ""
 }
 
 // ScreenCommand returns a run's command line as it may be stored and shown.
