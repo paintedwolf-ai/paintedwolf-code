@@ -241,6 +241,10 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	tc.Host.Databases = frame
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
 	tc.Turn.TurnOfferedToolNames = offered
+	tc.Turn.TurnOfferedToolBindings = map[string]string{}
+	for _, name := range offered {
+		tc.Turn.TurnOfferedToolBindings[name] = ""
+	}
 	tc.Turn.TurnToolPlan = spec.Auth.Plan
 
 	return rt.Executor.Invoke(callCtx, exec.Tool, args, tc)

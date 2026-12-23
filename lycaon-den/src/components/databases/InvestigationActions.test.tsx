@@ -165,7 +165,9 @@ describe("worker investigations", () => {
     let calls = 0;
     const pending = mount(async () => { throw calls++ ? error : new Error("reply lost"); });
     await copy();
-    fireEvent.click(await screen.findByRole("button", { name: "Check copy receipt" }));
+    const check = await screen.findByRole("button", { name: "Check copy receipt" });
+    await vi.waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(check);
     await vi.waitFor(() => expect(calls).toBe(2));
     await vi.waitFor(() => expect(screen.getByRole("textbox").hasAttribute("disabled")).toBe(!checkSettled));
     expect(pending.size).toBe(checkSettled ? 0 : 1);

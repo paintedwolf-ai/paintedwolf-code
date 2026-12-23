@@ -2,6 +2,7 @@ import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { DatabaseGap, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import { DATABASE_GAP_SCOPE } from "../../api/vocab.generated.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseGapCopy } from "./database-gap-copy.ts";
@@ -118,7 +119,7 @@ export function SessionDatabasesPanel(props: Props) {
         <Show when={!busy() && !error() && !entries().length && !gaps().length}><p>No available databases</p></Show>
         <For each={gaps()}>{(gap) => (
           <p>
-            <strong>{gap.name}</strong> · {gap.label} · {gap.scope === "plans" ? "Reviews not shown." : "Not shown."}
+            <strong>{gap.name}</strong> · {gap.label} · {gap.scope === DATABASE_GAP_SCOPE.PLANS ? "Reviews not shown." : "Not shown."}
             {" "}{databaseGapCopy[gap.reason]}
           </p>
         )}</For>
