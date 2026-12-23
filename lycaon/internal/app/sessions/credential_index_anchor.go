@@ -174,12 +174,6 @@ func (a *pinnedRootAnchor) releaseOwner() {
 	}
 }
 
-func releasePinnedAnchors(anchors []*pinnedRootAnchor) {
-	for _, a := range anchors {
-		a.release()
-	}
-}
-
 func releaseOwnerAnchors(anchors []*pinnedRootAnchor) {
 	for _, a := range anchors {
 		a.releaseOwner()

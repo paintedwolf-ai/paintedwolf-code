@@ -35,6 +35,7 @@ func credentialFilesFixture(t *testing.T, managed ...string) *credentialFiles {
 		exposure: func(context.Context, string, string) error { return nil },
 	}
 	files.index = newCredentialIndex(files, nil)
+	files.index.watch = func(context.Context, string) {}
 	return files
 }
 

@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -33,7 +32,7 @@ func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 				t.Fatalf("no pinned root: %v", err)
 			}
 			t.Cleanup(anchor.releaseOwner)
-			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base), nil)
+			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, nil)
 			scanner := files.index.scanner()
 			before := descriptors.Process().Snapshot().ByClass[descriptors.Scan]
 			leases := 0

@@ -100,7 +100,6 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		i.mu.Lock()
 		curOwner := root.trace.owner
 		curStep := root.trace.stepSeq
-		qSize := root.pending.len() + root.credPending.len()
 		i.mu.Unlock()
 		return []any{
 			"joined_job_id", root.joinedJobID(curOwner.jobSeq),
@@ -110,7 +109,6 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 			"owner_role", curOwner.role,
 			"directories", root.directories.Load(),
 			"credential_candidates", root.credentialFiles.Load(),
-			"queue_size", qSize,
 		}
 	},
 		"project_id", root.projectID,

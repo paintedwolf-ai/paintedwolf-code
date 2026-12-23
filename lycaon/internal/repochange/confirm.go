@@ -41,8 +41,9 @@ func (e *Evidence) ReadFolder(rel string, folder *os.File) error {
 	return nil
 }
 
-// ReadFile records a file as it was before its bytes were read. floor was
-// taken before info.
+// ReadFile records a file whose bytes are about to be read. floor was taken
+// before info. Recorded first, a comparison during the read sees either what
+// the read used or no record of a file that is still to be read.
 func (e *Evidence) ReadFile(rel string, info fs.FileInfo, floor fspath.ChangeFloor) {
 	e.record(rel, info, floor, false)
 }
@@ -106,6 +107,17 @@ func (e *Evidence) KeepChildren(folder string, keep func(child string) bool) {
 // no longer support the answer, in order. None means that the answer was
 // current when Confirm ran.
 func (e *Evidence) Confirm(ctx context.Context, root string) ([]string, error) {
+	return e.compare(ctx, root, true)
+}
+
+// Moved returns the paths that visibly differ from the disk. It is for a caller
+// that knows every read began after the request: a path read too soon after its
+// last change to prove it unchanged since then was still read in time.
+func (e *Evidence) Moved(ctx context.Context, root string) ([]string, error) {
+	return e.compare(ctx, root, false)
+}
+
+func (e *Evidence) compare(ctx context.Context, root string, proven bool) ([]string, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var changed []string
@@ -115,7 +127,7 @@ func (e *Evidence) Confirm(ctx context.Context, root string) ([]string, error) {
 			return nil, ctx.Err()
 		}
 		checked++
-		if path.settled {
+		if path.settled || !proven {
 			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 			if err == nil && fspath.ObserveFile(info) == path.seen {
 				continue
