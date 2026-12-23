@@ -444,7 +444,7 @@ CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, mes
 ## records.observation_lines
 
 ```sql
-CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session_id,handle_id,line_no));
+CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id,line_no));
 ```
 
 ## records.held_calls

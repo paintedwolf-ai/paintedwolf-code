@@ -275,10 +275,14 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	return true, nil
 }
 
-// CheckWidening validates a requested hidden scope value on observations.
+// widens reports a relation whose hidden scope column may ask for results
+// beyond the session.
+func widens(rel Name) bool { return rel == Observations || rel == ObservationLines }
+
+// CheckWidening validates the hidden scope value a relation that widens was asked for.
 // Root sessions may request "subtree", "project" or "all"; workers are refused.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
-	if rel != Observations {
+	if !widens(rel) {
 		return nil
 	}
 	s := strings.TrimSpace(scopeVal)
@@ -324,7 +328,7 @@ func filterPermitted[R any](r Reach, rel Name, rows []R, values func(R) []any, s
 		assignment: slices.Index(meta.Columns, "assignment_id"),
 		sandbox:    slices.Index(meta.Columns, "sandbox_id"),
 	}
-	widened := rel == Observations && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
+	widened := widens(rel) && !r.Topology.IsWorker && (scopeVal == "project" || scopeVal == "all")
 	out := make([]R, 0, len(rows))
 	for _, row := range rows {
 		if r.rowPermitted(meta, values(row), cols, widened) {

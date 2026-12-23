@@ -6,17 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -589,4 +593,67 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 	expect("delivered", map[string]string{program: "available", shared: "available", undelivered: "unknown"})
 	tr.rewind(t, anchor.ID)
 	expect("rewound", map[string]string{program: "removed", shared: "available", undelivered: "unknown"})
+}
+
+// Every result a scope lists can be read with the same scope, and a worker is
+// held to its own session by either relation.
+func TestLinesReachWhatObservationsList(t *testing.T) {
+	tr := newTranscript(t)
+	testdbseed.InsertSession(t, tr.db, "other-chat", projectID)
+	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","content":"mine"}`)
+	tr.deliver(t, workerSession, "read", `{"path":"notes.txt","content":"worker"}`)
+	tr.deliver(t, "other-chat", "read", `{"path":"notes.txt","content":"other"}`)
+	for scope, want := range map[string]int{"session": 1, "subtree": 2, "project": 3, "all": 3} {
+		listed := tr.observations(t, map[string]any{"scope": scope})
+		if len(listed) != want {
+			t.Errorf("scope %s lists %d results, want %d", scope, len(listed), want)
+		}
+		for key, row := range listed {
+			lines, _, err := tr.readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{
+				"handle_id": row.HandleId, "session_id": row.SessionId, "scope": scope,
+			}})
+			testutil.FailErr(t, "read lines of "+key, err)
+			if len(lines) == 0 {
+				t.Errorf("scope %s lists %s without lines", scope, key)
+			}
+		}
+	}
+	// Control: the default scope does not reach the other chat.
+	lines, _, err := tr.readers.ObservationLines(t.Context(), recordrelations.Request{Equal: map[string]any{"handle_id": "read#1", "session_id": "other-chat"}})
+	testutil.FailErr(t, "read other chat by default", err)
+	if len(lines) != 0 {
+		t.Error("the default scope read another chat")
+	}
+}
+
+// A v1.0.2 store has no link from a further handle to its message, so such a
+// record says that nothing is known, while a delivered one still resolves.
+func TestReleasedRecordsWithoutALinkReadAsUnknown(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.2", "store.db"))
+	testutil.FailErr(t, "read released store", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released store", os.WriteFile(path, raw, 0o600))
+	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(t.Context(), path))
+	opened, err := db.Open(path)
+	testutil.FailErr(t, "open released store", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close released store", opened.Close()) })
+	var session, project string
+	testutil.FailErr(t, "find released record", opened.QueryRowContext(t.Context(),
+		`SELECT session_id, project_id FROM evidence_records WHERE handle = 'read#1'`).Scan(&session, &project))
+	// The release stored a further handle as a record of the same layout.
+	_, err = opened.ExecContext(t.Context(), `INSERT INTO evidence_records (session_id, project_id, handle, kind, ordinal, line_ranges, fidelity, source_tool)
+		SELECT session_id, project_id, 'read#2', kind, 2, line_ranges, fidelity, source_tool FROM evidence_records WHERE handle = 'read#1'`)
+	testutil.FailErr(t, "store further handle", err)
+
+	readers := &recordrelations.Readers{}
+	recall.NewService(opened, filepath.Dir(path)).BindRelations(readers, recall.RelationCaller{ProjectID: project, Topology: recordrelations.Topology{SessionID: session}})
+	rows, _, err := readers.Observations(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read observations", err)
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.HandleId] = row.Resolution
+	}
+	if want := map[string]string{"read#1": "available", "read#2": "unknown"}; !maps.Equal(got, want) {
+		t.Errorf("released results = %v, want %v", got, want)
+	}
 }

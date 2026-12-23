@@ -166,7 +166,7 @@ type Entry struct {
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
 	Disambiguates []Require `yaml:"disambiguates,omitempty"`
-	Fields              []Field             `yaml:"fields,omitempty"`
+	Fields        []Field   `yaml:"fields,omitempty"`
 	// ResultUntypedUntil marks a relation whose reader builds its result from
 	// maps, so no field can be accounted until that card types it.
 	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
