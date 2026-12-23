@@ -306,6 +306,11 @@ func (c CommandSpecification) validateDeclarations() error {
 	} else if c.ModeSelector != "" || (len(c.Effects) == 1 && len(c.Effects[0].When) > 0) {
 		return fmt.Errorf("command %q declares mode selection with a single mode", c.Name)
 	}
+	for _, effect := range c.Effects {
+		if c.OpensExactFiles && (!effect.DeliversFileContent || !slices.Equal(effect.Requires, []string{"read"})) {
+			return fmt.Errorf("command %q opens exact files in mode %q, which does more than deliver what it reads", c.Name, effect.Mode)
+		}
+	}
 	var whens [][]ModeCondition
 	for _, effect := range c.Effects {
 		whens = append(whens, effect.When)
@@ -467,6 +472,18 @@ func ExternalLaunchForm() string {
 		return ""
 	}
 	return lang.ProgramSelector()
+}
+
+// OpensExactFiles reports whether the catalog declares command as an exact file
+// reader.
+func OpensExactFiles(command string) bool {
+	language, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(language.Commands, func(spec CommandSpecification) bool {
+		return spec.Name == command && spec.OpensExactFiles
+	})
 }
 
 // IsExternalLaunchForm reports whether name is the external launch form.

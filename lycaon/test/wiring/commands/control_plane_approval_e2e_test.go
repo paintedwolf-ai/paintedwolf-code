@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,10 +81,6 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
 		},
 		{
-			name: "native read", script: "cat '" + target + "'",
-			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
-		},
-		{
 			name: "native read via symlinked parent", script: "cat '" + aliasedTarget + "'",
 			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
 		},
@@ -128,6 +126,47 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 				t.Fatalf("protected fixture = %q, want %q", body, tc.contents)
 			}
 		})
+	}
+}
+
+// Each command the catalog declares as an exact file reader opens a protected
+// file after its review, and refuses a form it lacks instead of starting the
+// installed program of the same name.
+func TestExactFileReadersOpenReviewedFilesThemselves(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
+	p := newProgramHost(t, gate.PostureBalanced)
+	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
+	state, err := configdir.Root()
+	testutil.FailErr(t, "resolve isolated host state", err)
+	target := filepath.Join(state, "exact-reader-fixture")
+	testutil.FailErr(t, "seed host fixture", os.WriteFile(target, []byte("original\n"), 0o600))
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "read command catalog", err)
+	readers := 0
+	for _, spec := range catalog.Commands {
+		if !spec.OpensExactFiles {
+			continue
+		}
+		readers++
+		t.Run(spec.Name, func(t *testing.T) {
+			s := p.program(t, spec.Name+" '"+target+"'", "")
+			if cards := runCommandWithApprovals(t, s, "recommended"); len(cards) != 1 {
+				t.Errorf("reviewed read raised %d questions, want 1", len(cards))
+			}
+			if outcome := s.outcome(t, "program-1"); outcome.Status != 0 || !strings.Contains(outcome.Stdout, "original") {
+				t.Errorf("reviewed read: %+v", outcome)
+			}
+			s = p.program(t, spec.Name+" "+spec.Unsupported.Words[0]+" '"+target+"'", "")
+			runCommandWithApprovals(t, s, "recommended")
+			if outcome := s.outcome(t, "program-1"); outcome.Refusal == nil || outcome.NativeGaps != 0 || strings.Contains(outcome.Stdout, "original") {
+				t.Errorf("form the reader lacks: %+v", outcome)
+			}
+		})
+	}
+	if readers == 0 {
+		t.Fatal("the catalog declares no exact file reader")
 	}
 }
 

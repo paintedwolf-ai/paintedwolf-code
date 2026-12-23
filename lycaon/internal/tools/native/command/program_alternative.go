@@ -202,7 +202,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 
 func nativeReviewPathTargets(ctx context.Context, tc tools.ToolContext, command, cwd string, targets []commandprogram.PathTarget) []commandprogram.PathTarget {
 	resolved := absolutePathTargets(cwd, tc.Host.SessionScratchDir, targets)
-	if !tools.SupportsNativeControlPlaneRead(command) {
+	if !toolcontract.OpensExactFiles(command) {
 		return resolved
 	}
 	for i, target := range targets {

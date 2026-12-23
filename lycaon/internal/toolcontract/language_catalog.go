@@ -75,6 +75,11 @@ type CommandSpecification struct {
 	Reuse                ReuseReference      `json:"reuse"`
 	Unsupported          RejectionFixture    `json:"unsupported"`
 	FixtureIDs           []string            `json:"fixture_ids"`
+	// OpensExactFiles marks a read-only command whose native form opens each file
+	// it names through a held descriptor, so it can read a protected file a
+	// person approved and its text is an edit base. An installed program can do
+	// neither, so a form the native reader lacks refuses instead of starting one.
+	OpensExactFiles bool `json:"opens_exact_files,omitempty"`
 	// ProgramSelector marks the command whose operands name a program the
 	// host launches confined. External-exec effects alone do not make one.
 	ProgramSelector bool `json:"program_selector,omitempty"`
