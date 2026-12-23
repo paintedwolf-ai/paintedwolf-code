@@ -152,7 +152,7 @@ func (h *transitionHarness) requirePromptGates(t *testing.T, manifest workflowde
 			if gate.Blocks() != (state != workflowphases.CheckMet && !gate.Dormant) {
 				t.Fatalf("%s gate %+v lets the phase complete while %s", phase.ID, gate, state)
 			}
-			if exit := snapshot.PhaseExit; slices.Contains(exit.OpenGates, gate.ID) && state != workflowphases.CheckOpen {
+			if exit := snapshot.PhaseExit; exit != nil && slices.Contains(exit.OpenGates, gate.ID) && state != workflowphases.CheckOpen {
 				t.Fatalf("%s gate %s is called open and was evaluated %s", phase.ID, gate.ID, state)
 			}
 		}

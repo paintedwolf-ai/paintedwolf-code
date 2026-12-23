@@ -173,7 +173,6 @@ func (m *RunManager) SetConditionRegistry(reg *conditions.ConditionRegistry) {
 	}
 	m.Phases.Registry = reg
 	m.Approvals.Registry = reg
-	m.Children.Registry = reg
 	if reg != nil {
 		gates := RegistryGateEvaluator{Registry: reg, Sessions: m.Policy.Sessions}
 		m.Phases.Gates = gates
