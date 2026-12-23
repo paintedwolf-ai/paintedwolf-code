@@ -15,13 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
-// TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument verifies:
-//  1. An earlier disk OperationPending is never retried through an editor that
-//     happens to be open on reopen.
-//  2. An earlier editor OperationPending pinned to DocumentID "doc-old" fails
-//     closed if a replacement document ("doc-new") is open on reopen.
-//  3. Replaying an existing OperationID with mismatched operation, target, or
-//     normalized inputs is rejected with OperationMismatchError.
+// A pending file change is retried only through the disk or the editor document
+// it started with, and only with the same inputs.
 func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.T) {
 	t.Run("disk_pending_with_editor_open_now", func(t *testing.T) {
 		receiptDir := t.TempDir()
@@ -197,14 +192,8 @@ open("x:move_write", "w").write("literal-body")
 	}
 }
 
-// TestPreEffectFailuresAndChangedDstOnPartialMove verifies:
-//  1. A pre-effect RevisionConflictError in PythonMutationDoor records
-//     OperationRejected and returns typed RevisionConflictError on replay.
-//  2. A pre-effect context cancellation records OperationNotApplied and allows
-//     a subsequent fresh-service retry to succeed.
-//  3. A modified move whose destination is externally edited after :move_write
-//     and before :move_delete recovers cleanly without overwriting the
-//     external destination edit.
+// A failure before any effect can be tried again or is reported as a conflict.
+// A move stopped half way never overwrites a later edit of its destination.
 func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 	t.Run("pre_effect_conflict_preserves_typed_conflict", func(t *testing.T) {
 		receiptDir := t.TempDir()
@@ -494,13 +483,8 @@ func (b *intervalSwitchingEditorBridge) PublishDraft(_ context.Context, opID, _,
 	return pythondocuments.DocumentRevision{}, false, nil
 }
 
-// TestEditorDispatchBindingAndClosedEditorReceipts verifies:
-//  1. Replacement or closure between CaptureDraft and PublishDraft on initial
-//     delivery refuses with RevisionConflictError and NEVER falls back to disk.
-//  2. Replacement or closure between CaptureDraft and PublishDraft on pending
-//     replay refuses with OperationOutcomeUnresolvedError and NEVER falls back.
-//  3. Committed and rejected editor receipts recover cleanly across fresh
-//     stores when the editor is no longer open, retaining exactly one edit.
+// When the editor closes or its document is replaced, the change is refused and
+// never written to disk instead. A finished edit is still known afterwards.
 func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}
 

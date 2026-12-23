@@ -22,12 +22,9 @@ type diskUsage struct {
 	writers         map[string]bool
 	total, reserved int64
 	audits          int
-	// staged charges each staged image's growth over its base. stagedCopies
-	// separately reserves each staged image's logical base copy against
-	// remaining staged-byte capacity before creation. Staged writer slots are
-	// separate, so they never block a committed audit.
-	// stagedRoots names the root each image publishes to: publication replaces
-	// that growth, so it must not count against the root twice.
+	// staged holds each image's growth over its base, and stagedCopies the
+	// base copy reserved before the image exists. stagedRoots names the root an
+	// image publishes to, so its growth is not charged to that root twice.
 	staged          map[string]int64
 	stagedRoots     map[string]string
 	stagedWriters   map[string]bool

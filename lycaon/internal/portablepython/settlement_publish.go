@@ -13,14 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// settleAll executes the 6-step settlement contract across staged databases
-// and the file overlay:
-//  1. Revalidate authority, mode, and root visibility.
-//  2. Compute the change set from each staged namespace against its base.
-//  3. Preflight authority, quotas, generation, file-overlay conflicts, and supported shapes across the whole call.
-//  4. Approve every changed root before any root is imported.
-//  5. Persist durable intent, then import each prepared root through shell.CommitStaged with receipt and durable outbox.
-//  6. Publish the file overlay stepwise from that outbox entry with persisted per-file progress.
+// settleAll publishes what a program staged. Every root is checked and approved
+// before the first is imported, so a refusal known in advance changes nothing.
+// Intent is saved before each import and progress after each file, so a stop
+// at any point can be finished or reported.
 func (s *workspaceSession) settleAll(
 	ctx context.Context,
 	clean bool,

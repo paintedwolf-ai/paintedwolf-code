@@ -597,13 +597,8 @@ func TestStagedReviewRetainedAndPeakMemoryBudget(t *testing.T) {
 	}
 }
 
-// TestStagedReviewPeakScratchAndOverlappingRoots proves:
-//  1. A tight budget covering raw row bytes but insufficient for screening
-//     scratch fails safely with BudgetExceeded before materialization and
-//     leaves zero held bytes.
-//  2. Wide escaped values succeed via bounded streaming without JSON blowup.
-//  3. Two overlapping roots sharing one constrained budget contend on retained
-//     + peak memory and release cleanly on every exit.
+// A review charges its working memory as well as the rows. One that does not fit
+// fails before it holds anything, and two that share a budget both release it.
 func TestStagedReviewPeakScratchAndOverlappingRoots(t *testing.T) {
 	escapedWide := strings.Repeat(`"\"\\`+"\n", 5000) // ~25 KiB raw, expands heavily if JSON-escaped
 	seed := "CREATE TABLE wide(id INTEGER PRIMARY KEY, body TEXT)"

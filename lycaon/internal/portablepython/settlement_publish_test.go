@@ -400,14 +400,9 @@ func setupMultiRootStaged(t *testing.T, reverseOrder bool) (string, *workspace.F
 	return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
 }
 
-// TestMultiRootWholeCallPreflightAndCommitTimeFailure verifies two distinct
-// multi-root boundaries:
-//  1. A knowable preflight/approval denial on either root (exercised in BOTH
-//     root orders [A, B] and [B, A]) refuses the entire call before any root
-//     is imported, leaving ALL destination generations and files unchanged.
-//  2. A genuine commit-time failure on root B AFTER whole-call preflight
-//     succeeded (concurrent generation bump on B before B commits) preserves
-//     root A's commit with restore offered and classifies B separately.
+// A refusal known before the first import leaves every root unchanged, in either
+// order. A conflict that appears during the imports keeps the roots already
+// saved.
 func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
 	// 1. Knowable approval denial on the second root in BOTH root orders leaves
 	// ALL generations and files unchanged.

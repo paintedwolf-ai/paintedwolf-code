@@ -310,12 +310,8 @@ func TestExternalConflictPreservedEvenWithEqualBytes(t *testing.T) {
 	}
 }
 
-// TestOutboxPreservedOnFailedConflictSaveAndDeletedOnReplay verifies both:
-//  1. When saving a conflict partial_settlement receipt fails, main.howl_outbox
-//     is NEVER deleted (payload preserved until the decision is durable).
-//  2. When interruption occurs strictly after a terminal receipt save (success
-//     or conflict) and before DeleteOverlayOutbox, replay deletes the outbox
-//     without republishing file mutations.
+// The outbox entry outlives a failed receipt save. A stop between the save and
+// the deletion is finished on replay without writing the files again.
 func TestOutboxPreservedOnFailedConflictSaveAndDeletedOnReplay(t *testing.T) {
 	t.Run("conflict_save_failure_preserves_outbox", func(t *testing.T) {
 		receiptDir := t.TempDir()
@@ -446,13 +442,8 @@ open("a.txt", "w").write("agent-edit")
 	}
 }
 
-// TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire verifies:
-//  1. Database authority/setup errors in attachWorkspaceSettlement fail closed
-//     and never bypass durable settlement or execute Python.
-//  2. Permitted file-only execution (empty database set) stays under durable
-//     fileOnlySettlement.
-//  3. Acquire enforces duplicate exclusion across independent Service/store
-//     instances sharing the same SettlementReceiptDir.
+// A program does not run when its database authority cannot be loaded, or while
+// another service holds the same call.
 func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T) {
 	t.Run("database_authority_error_fails_closed", func(t *testing.T) {
 		receiptDir := t.TempDir()

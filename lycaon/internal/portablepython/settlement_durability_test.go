@@ -30,13 +30,8 @@ func newDurablePortablePythonService(t *testing.T, receiptDir string) *portablep
 	return svc
 }
 
-// TestProductionRestartDurabilityScopeBindingAndSerialization verifies that:
-//  1. A Service configured via ServiceConfig.SettlementReceiptDir (with NO
-//     injected req.Settlement.Store) persists durable receipts for file-only
-//     and database calls across a full Service restart.
-//  2. Replay is bound to project, session, operation, and authorized targets.
-//  3. Corrupt or unreadable receipts fail closed and NEVER re-execute Python.
-//  4. Concurrent duplicate calls sharing an ExecutionID serialize and run once.
+// A call's result survives a restart and is given back only to the same session
+// and targets. A receipt that cannot be read never runs the program again.
 func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 	receiptDir := t.TempDir()
 	memStore := pythondocuments.NewMemoryDocumentStore()
@@ -365,12 +360,9 @@ open("/workspace/after.txt", "w").write("delivered-on-reconcile")
 	}
 }
 
-// TestRetryPendingOverlayFailClosedAndTwoFileProgress verifies that:
-//  1. RetryPendingOverlay fails closed when broker, operand, or outbox entry is
-//     missing or authority is revoked, never inferring delivery from absence.
-//  2. A two-file overlay interrupted after file 1 persists progress so retry
-//     skips file 1 (never misclassifying our own first write as an external
-//     conflict) and publishes file 2 cleanly.
+// A retry that lacks its evidence or authority fails: absence never proves
+// delivery. After a stop between two files, the first is not taken for someone
+// else's edit.
 func TestRetryPendingOverlayFailClosedAndTwoFileProgress(t *testing.T) {
 	receiptDir := t.TempDir()
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
@@ -502,13 +494,8 @@ func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service
 	}
 }
 
-// TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure verifies that
-// failing to persist a terminal DatabasePartialSettlement receipt during replay
-// (from both interrupted DatabaseCommitting and already-pending
-// DatabaseOverlayPending states, for mixed and file-only calls) propagates the
-// persistence failure, never deletes the pending mixed outbox before the
-// terminal receipt is durable, preserves external edits, and recovers cleanly
-// on a fresh Service once persistence succeeds.
+// The pending outbox entry is deleted only after the final receipt is saved, so
+// a failed save can still be recovered.
 func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) {
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
@@ -687,13 +674,8 @@ func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
 	}
 }
 
-// TestReceiptIsolationOnFailedTerminalTransition verifies that a failed
-// terminal save in RetryPendingOverlay leaves both the returned pending
-// decision and previously stored root evidence intact (including
-// RestoreAvailable == false on a published non-destructive root), preserves
-// actual file progress applied before the conflict, isolates Load/Save slices
-// at the store boundary, and recovers cleanly once persistence succeeds —
-// covering both memory and disk stores.
+// When saving the final receipt fails, the stored and returned decisions keep
+// what was true before, and files already written stay recorded.
 func TestReceiptIsolationOnFailedTerminalTransition(t *testing.T) {
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 

@@ -28,14 +28,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// TestDatabaseAuthorityMatrixParity exercises actual Python sqlite3 statements
-// and independently provisioned command sqlite3 statements across every
-// AskMode × SourceReadOnly × ProfileMutation × PythonWrites × {rw, ro, records}
-// cell using an independent expected-decision truth table, verifying permitted
-// committed effects, exact refusal classes, explicit records.db presence, and
-// absence of staged or committed effects on refusal.
-// ProtectedCopy is kept false here and reserved for joint SD07 verification;
-// independent request-table commits are coordinated with PW04.
+// Python and shell statements must get the same decision in every combination
+// of ask mode, source access, profile permission and database. The expected
+// decision comes from a separate truth table.
 func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 	image, err := portablepython.DiscoverImageDir()
 	testutil.FailErr(t, "discover verified guest", err)
@@ -105,7 +100,7 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 						profMut:  profMut,
 						pyWrites: pyWrites,
 					}
-					name := fmt.Sprintf("ask=%t/srcRO=%t/profMut=%t/pyW=%t/copy=%t", cell.askMode, cell.srcRO, cell.profMut, cell.pyWrites, cell.protectedCopy)
+					name := fmt.Sprintf("ask=%t/srcRO=%t/profMut=%t/pyW=%t", cell.askMode, cell.srcRO, cell.profMut, cell.pyWrites)
 					t.Run(name, func(t *testing.T) {
 						verifyAuthorityMatrixCell(t, reachCtx, py, boundary, memory, frame, private, workDir, roots, rwEntry, roEntry, cell, name)
 					})
@@ -116,12 +111,11 @@ func TestDatabaseAuthorityMatrixParity(t *testing.T) {
 }
 
 type authorityMatrixCell struct {
-	id            int
-	askMode       bool
-	srcRO         bool
-	profMut       bool
-	pyWrites      bool
-	protectedCopy bool // Reserved false here; joint SD07 verification covers protected-copy states.
+	id       int
+	askMode  bool
+	srcRO    bool
+	profMut  bool
+	pyWrites bool
 }
 
 type committedDBSnapshot struct {

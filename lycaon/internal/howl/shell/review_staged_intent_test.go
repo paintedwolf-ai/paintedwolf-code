@@ -244,12 +244,8 @@ func (f stagedIntentFixture) verifyTriggerRefused(t *testing.T) {
 	}
 }
 
-// TestStagedReviewIntentIsolation verifies typed intent isolation across
-// schema classification, staging, review, and publication from the single
-// howl/schema intent inventory: request-only and uppercase variants stay
-// excluded, mixed ordinary edits and quoted whitespace lookalikes publish with
-// invariant digests while leaving the pre-stage destination intent state
-// unchanged, and triggers writing declared intent relations are refused.
+// Request relations never enter a review or its digest, whatever the case or
+// quoting of their names. Triggers that write them are refused.
 func TestStagedReviewIntentIsolation(t *testing.T) {
 	const seed = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
 	for _, intentObj := range loadDeclaredIntents(t) {
