@@ -148,6 +148,74 @@ func ConfirmNumberedWindow(path, numbered, responseID, deliveryID string) (Deliv
 	return out, nil
 }
 
+// ParseRecordSourcePin parses a "record:<relation>/<identity>" source pin ID.
+func ParseRecordSourcePin(sourceID string) (relation, identity string, ok bool) {
+	if !strings.HasPrefix(sourceID, "record:") {
+		return "", "", false
+	}
+	rest := strings.TrimPrefix(sourceID, "record:")
+	relation, identity, ok = strings.Cut(rest, "/")
+	if !ok || relation == "" || identity == "" {
+		return "", "", false
+	}
+	return relation, identity, true
+}
+
+// ConfirmDeliveredRecord confirms an exact delivered record row against its
+// provenance pin. Any cut, screening, or byte modification fails digest or
+// span validation and earns no credit.
+func ConfirmDeliveredRecord(relation, identity, kind string, pin toolcontract.SourcePin, delivered []byte, mapping toolcontract.StreamSourceMapping, responseID, deliveryID string) (DeliveredSourceObservation, error) {
+	var out DeliveredSourceObservation
+	if relation == "" || identity == "" || kind == "" || responseID == "" || deliveryID == "" {
+		return out, fmt.Errorf("delivered record requires relation, identity, kind, and delivery identity")
+	}
+	if len(delivered) == 0 || len(delivered) > EvidenceCaptureBodyCapBytes {
+		return out, fmt.Errorf("delivered record bytes out of bounds")
+	}
+	expectedID := "record:" + relation + "/" + identity
+	if pin.SourceID != expectedID || pin.StartByte != 0 || pin.EndByte != int64(len(delivered)) || mapping.Source != pin {
+		return out, fmt.Errorf("delivered record pin mismatch")
+	}
+	if pin.Representation != toolcontract.UTF8SourceBytes || !utf8.Valid(delivered) {
+		return out, fmt.Errorf("delivered record is not exact UTF-8 text")
+	}
+	if mapping.SourceStartByte != 0 || mapping.SourceEndByte != pin.EndByte || mapping.OutputStartByte != 0 || mapping.OutputEndByte != int64(len(delivered)) {
+		return out, fmt.Errorf("delivered record row was cut before delivery")
+	}
+	digest := sha256.Sum256(delivered)
+	if pin.SHA256 != hex.EncodeToString(digest[:]) || pin.Revision == "" {
+		return out, fmt.Errorf("delivered record bytes were modified or screened")
+	}
+	binding := ActiveBinding()
+	shape := binding.KindShape(kind)
+	if shape == "" {
+		return out, fmt.Errorf("unknown record evidence kind %q", kind)
+	}
+	lines := strings.Split(string(delivered), "\n")
+	if len(lines) > 1 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	fact := SourceDelivery{
+		ResponseID:      responseID,
+		DeliveryID:      deliveryID,
+		Source:          pin,
+		SourceStartByte: 0,
+		SourceEndByte:   pin.EndByte,
+		StartLine:       1,
+		EndLine:         len(lines),
+	}
+	out.record = Record{
+		Kind:           kind,
+		Shape:          shape,
+		Survey:         binding.IsSurveyKind(kind),
+		Fidelity:       FidelityStructured,
+		SourceTool:     "command",
+		Body:           lines,
+		SourceDelivery: &fact,
+	}
+	return out, nil
+}
+
 // RecordStateBytes measures the detached observation copy without allocating it.
 // Delivery consumers reserve this before Record; input capture and the original
 // opaque observation remain independently retained by their producing owner.

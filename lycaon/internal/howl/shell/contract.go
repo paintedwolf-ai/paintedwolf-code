@@ -105,7 +105,17 @@ type Result struct {
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
 	// Coverage holds typed incompleteness entries reported by record readers.
-	Coverage []recordrelations.CoverageEntry
+	Coverage              []recordrelations.CoverageEntry
+	UncreditedRecordReads []UncreditedRecordRead
+}
+
+// UncreditedRecordRead records an evidence relation read that did not earn
+// delivery credit and the typed reason why.
+type UncreditedRecordRead struct {
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	DirectQuery  string
 }
 
 // StatementResult holds one completed statement's typed identity, status,
