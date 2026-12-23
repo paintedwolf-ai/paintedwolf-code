@@ -17,7 +17,7 @@ type BoardFieldHome struct {
 
 var (
 	allBoardLevels    = api.AllBoardDetailLevelValues()
-	workerBoardLevels = []api.BoardDetailLevel{api.BoardDetailLevelCompact, api.BoardDetailLevelFull, api.BoardDetailLevelForensic}
+	workerBoardLevels = api.BoardDetailLevelListsWorkersValues()
 	forensicOnly      = []api.BoardDetailLevel{api.BoardDetailLevelForensic}
 )
 

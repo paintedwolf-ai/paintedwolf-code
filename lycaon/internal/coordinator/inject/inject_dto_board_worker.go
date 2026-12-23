@@ -292,8 +292,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"root_omitted_count":    data.RootOmittedCount,
 		"workers_omitted":       data.WorkersOmitted,
 		"lines":                 lines,
-		"can_read_root_records": data.CanReadRootRecords,
-		"scan_coverage_query":   data.ScanCoverageQuery,
+		"scan_coverage_query": data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }

@@ -286,6 +286,18 @@ func runCoordinatorInjectRenders(
 	return renderStructuralInjectVariants(ctx, s, injRenderer, cReps[0], sum)
 }
 
+// scanLimitedBoard is a board whose current scan assessment could not analyze
+// everything it covered.
+func scanLimitedBoard() api.BoardSnapshot {
+	return api.BoardSnapshot{
+		Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10},
+		Scans: &api.BoardScansSlice{CurrentAssessment: &api.BoardScanSummary{
+			AssessmentID:   "pass-limited",
+			WarningSummary: []api.ScanWarningSummary{{Kind: api.ScanWarningKind("timed_out"), Count: 1}},
+		}},
+	}
+}
+
 func renderRemainingCoordInjectsForRep(
 	ctx context.Context,
 	s *Stock,
@@ -322,6 +334,7 @@ func renderRemainingCoordInjectsForRep(
 			legend: false,
 			snap:   api.BoardSnapshot{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 10}},
 		},
+		{snap: scanLimitedBoard()},
 	}
 	for _, sb := range snaps {
 		bText, err := inject.RenderBoardOrientationInject(ctx, injRenderer, cr.auth.Reader, "sess-b", sb.snap, packboard.InjectScopeFull, false, sb.legend, now)
