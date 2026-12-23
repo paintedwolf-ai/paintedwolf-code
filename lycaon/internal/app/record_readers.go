@@ -19,6 +19,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,7 +66,7 @@ func (r recordReaders) bindGit(ctx context.Context, tctx tools.ToolContext, root
 	}
 	root := tctx.Source.Roots[i]
 	sourcerelations.BindGit(ctx, readers, tctx, root, rootReadable(r.host, tctx, root))
-	rootSession := tctx.RecordTopology().RootSessionID
+	rootSession := tctx.ChatSessionID()
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{GitWorktree: func(ctx context.Context) (*api.BoardGitWorktree, error) {
 		binding, bound, err := r.sessions.Manager.Workspace.SessionBinding(ctx, rootSession)
 		if err != nil || !bound {
@@ -140,7 +141,7 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if readers == nil {
 		return
 	}
-	top := tctx.RecordTopology()
+	top := recordaccess.Topology(tctx)
 	rootSession := top.RootSessionID
 	var activeRunID string
 	activeRun, activeRunErr := r.activeWorkflowRun(ctx, rootSession)

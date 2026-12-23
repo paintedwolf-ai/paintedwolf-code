@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
@@ -611,7 +612,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		t.Helper()
 		readers := &recordrelations.Readers{}
 		b.recordReaders().bindCoordination(ctx, tctx, readers)
-		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, tctx.RecordTopology())
+		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, recordaccess.Topology(tctx))
 		if !ok {
 			t.Fatalf("RecordsReach returned ok=false for %s", tctx.Identity.SessionID)
 		}
