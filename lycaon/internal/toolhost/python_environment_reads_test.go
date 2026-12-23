@@ -270,7 +270,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	})
 	testutil.FailErr(t, "publish @scratch/"+literalRel, err)
 	savedSummary := scratchexport.SummaryFromReceipt(extReceipt)
-	if savedSummary.Path != "@scratch/"+literalRel || savedSummary.RelPath != literalRel || savedSummary.PythonPath != "/workspace/@scratch/"+literalRel {
+	if savedSummary.Path != "@scratch/"+literalRel || savedSummary.RelPath != literalRel {
 		t.Fatalf("saved receipt missing literal reader paths: %+v", savedSummary)
 	}
 	// Verify bounded envelope formatting with a long nested legal path stays valid JSON.
@@ -397,7 +397,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		}
 	}
 
-	// 5. Real portable Python reader reading the literal savedSummary.PythonPath
+	// 5. Real portable Python reader evaluating savedSummary.PythonPath
 	// (whitespace + $ sign) sets RetrievedFrom to the external source URL!
 	image, imgErr := portablepython.DiscoverImageDir()
 	if imgErr != nil {
@@ -414,7 +414,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	services.SetPortablePython(pySvc)
 	var pyEffects *tools.ToolInvocationOut
 	rawPy, pyRunErr := f.Invoke(t, ctx, "python", map[string]any{
-		"code": "print(open(" + strconv.Quote(savedSummary.PythonPath) + ").read().strip())",
+		"code": "import os\nprint(open(" + savedSummary.PythonPath + ").read().strip())",
 	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionScratchExportMetaDir = metaDir

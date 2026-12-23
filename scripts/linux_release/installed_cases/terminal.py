@@ -34,6 +34,7 @@ raise SystemExit(0 if value == 'wolf-🐺' else 73)
 READS = tuple(f'terminal-fixture-read-{index}' for index in range(3))
 SAVED = 'terminal-fixture-saved'
 SAVED_NAME = 'installed-terminal-settled.json'
+SAVED_PYTHON = f'os.path.join(os.environ["scratch"], "{SAVED_NAME}")'
 CALL_TOOLS = {'terminal-fixture-open': 'terminal_open', 'terminal-fixture-send': 'terminal_send',
               **{read: 'terminal_read' for read in READS}, SAVED: 'terminal_read',
               'terminal-fixture-close': 'terminal_close'}
@@ -162,7 +163,7 @@ def _saved(raw: str, identifier: str) -> dict:
     saved = value.get('saved')
     if (set(value) != {'id', 'running', 'saved'} or value['id'] != identifier or value['running'] is not False
             or not isinstance(saved, dict) or saved.get('path') != '@scratch/' + SAVED_NAME
-            or saved.get('rel_path') != SAVED_NAME or saved.get('python_path') != '/workspace/@scratch/' + SAVED_NAME
+            or saved.get('rel_path') != SAVED_NAME or saved.get('python_path') != SAVED_PYTHON
             or saved.get('format') != 'json' or saved.get('complete') is not True
             or saved.get('producer_truncated', False) is not False or saved.get('export_truncated', False) is not False
             or type(saved.get('bytes')) is not int or not 0 < saved['bytes'] <= READ_LIMITS['max_bytes'] << 1):

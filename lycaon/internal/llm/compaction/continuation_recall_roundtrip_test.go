@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -29,23 +29,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var (
-	recallQueryCallRE   = regexp.MustCompile("`recall\\(query=\"([^\"]+)\"\\)`")
-	recallHistoryCallRE = regexp.MustCompile("`recall\\(history=(\\{[^`]+\\})\\)`")
-)
-
 func parseRenderedRecallCall(t *testing.T, line string) map[string]any {
 	t.Helper()
-	if m := recallQueryCallRE.FindStringSubmatch(line); len(m) == 2 {
-		return map[string]any{"query": m[1]}
+	calls, err := hostsyntaxtest.CallsTo(line, recall.ToolName)
+	testutil.FailErr(t, "parse rendered recall call", err)
+	if len(calls) == 0 {
+		t.Fatalf("no executable recall call found on line: %s", line)
 	}
-	if m := recallHistoryCallRE.FindStringSubmatch(line); len(m) == 2 {
-		var hist map[string]any
-		testutil.FailErr(t, "parse rendered recall history call", json.Unmarshal([]byte(m[1]), &hist))
-		return map[string]any{"history": hist}
-	}
-	t.Fatalf("no executable recall call found on line: %s", line)
-	return nil
+	return calls[0]
 }
 
 func lineContaining(t *testing.T, text, needle string) string {

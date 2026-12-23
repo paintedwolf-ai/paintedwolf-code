@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -746,7 +747,7 @@ type saveAsRecordingGate struct {
 	seenActions []hitl.ProposedAction
 	deny        bool
 	askOnce     bool
-	grantedKeys map[string]bool
+	grantedKeys map[identitykey.Key]bool
 }
 
 func (g *saveAsRecordingGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
@@ -756,7 +757,7 @@ func (g *saveAsRecordingGate) Evaluate(_ context.Context, action hitl.ProposedAc
 	if g.deny {
 		return &hitl.ApprovalResult{
 			Denied:   true,
-			DenyCode: "APPROVAL_RULE_DENIED",
+			DenyCode: policycode.ApprovalRuleDenied,
 		}, nil
 	}
 	if g.askOnce {
@@ -839,7 +840,7 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 
 	askGate := &saveAsRecordingGate{
 		askOnce:     true,
-		grantedKeys: make(map[string]bool),
+		grantedKeys: make(map[identitykey.Key]bool),
 	}
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	askPolicy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), askGate)

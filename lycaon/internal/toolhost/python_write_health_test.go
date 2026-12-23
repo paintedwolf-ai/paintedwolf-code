@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -123,7 +124,7 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 
 		report, err := overlay.Settle(context.Background(), true)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "MUTATION_REPAIR_NOT_IMPROVED" {
+		if !errors.As(err, &reject) || reject.Code != policycode.MutationRepairNotImproved {
 			t.Fatalf("err = %v, want MUTATION_REPAIR_NOT_IMPROVED", err)
 		}
 		if reject.Data["tool"] != "python" || reject.Data["mutation_new_path"] != false {
@@ -384,7 +385,7 @@ func TestCT11RebaseCapableEditorReplacedDocumentIDAndAbsentDraft(t *testing.T) {
 
 		report2, err2 := overlay2.Settle(context.Background(), true)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err2, &reject) || reject.Code != "MUTATION_REPAIR_NOT_IMPROVED" {
+		if !errors.As(err2, &reject) || reject.Code != policycode.MutationRepairNotImproved {
 			t.Fatalf("err = %v, want MUTATION_REPAIR_NOT_IMPROVED", err2)
 		}
 		if reject.Data["mutation_new_path"] != false {
@@ -471,7 +472,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 			[]byte("package p\nfunc A( { return 1 }\n"),
 		)
 		reject := toolrejection.AsToolReject(syntaxReject)
-		if reject == nil || reject.Code != "MUTATION_BROKE_PARSE" {
+		if reject == nil || reject.Code != policycode.MutationBrokeParse {
 			t.Fatalf("expected MUTATION_BROKE_PARSE, got %v", syntaxReject)
 		}
 
@@ -481,7 +482,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 			ExitCode:        0,
 			CleanCompletion: false,
 			Stop: &pythonruntime.TerminalStop{
-				Code:   pythonruntime.StopCode(reject.Code),
+				Code:   reject.Code,
 				Reason: reject.Error(),
 			},
 			Settlement: &pythonruntime.SettlementReport{
@@ -501,7 +502,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 		}
 
 		direct := pythonTerminalRejectionForTurn(resp, tools.ToolContext{})
-		if direct.Code != "MUTATION_BROKE_PARSE" {
+		if direct.Code != policycode.MutationBrokeParse {
 			t.Fatalf("direct code = %q, want MUTATION_BROKE_PARSE", direct.Code)
 		}
 		if direct.Data["tool"] != "python" || direct.Data["path"] != "second.go" || direct.Data["prior_completed_effects"] != 1 {
@@ -521,7 +522,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 			[]byte("package p\nfunc A( { return 1 }\n"),
 		)
 		cmdReject := cloneSettlementRejectForCommand(resp, toolrejection.AsToolReject(cmdRejectSource))
-		if cmdReject.Code != "MUTATION_BROKE_PARSE" || cmdReject.Data["tool"] != "command" || cmdReject.Data["path"] != "second.go" || cmdReject.Data["prior_completed_effects"] != 1 {
+		if cmdReject.Code != policycode.MutationBrokeParse || cmdReject.Data["tool"] != "command" || cmdReject.Data["path"] != "second.go" || cmdReject.Data["prior_completed_effects"] != 1 {
 			t.Fatalf("command settlement reject lost facts: %+v", cmdReject)
 		}
 		if cmdReject.Data["syntax_diagnostic"] == nil || cmdReject.Data["parse_error"] == "" {
@@ -541,7 +542,7 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 			ExitCode:        0,
 			CleanCompletion: false,
 			Stop: &pythonruntime.TerminalStop{
-				Code:   pythonruntime.StopRevisionConflict,
+				Code:   policycode.CommandRevisionConflict,
 				Reason: "workspace settlement detected 1 revision conflict(s)",
 			},
 			Settlement: &pythonruntime.SettlementReport{
@@ -562,8 +563,8 @@ func TestCT11StopPathPreservesPartialEffectsAndFactsForDirectAndCommand(t *testi
 		}
 
 		direct := pythonTerminalRejectionForTurn(resp, tools.ToolContext{})
-		if direct.Code != string(pythonruntime.StopRevisionConflict) {
-			t.Fatalf("direct conflict code = %q, want %q", direct.Code, pythonruntime.StopRevisionConflict)
+		if direct.Code != policycode.CommandRevisionConflict {
+			t.Fatalf("direct conflict code = %q, want %q", direct.Code, policycode.CommandRevisionConflict)
 		}
 		if direct.Data["path"] != "second.go" || direct.Data["prior_completed_effects"] != 1 || direct.Data["revision_change_observed"] != true {
 			t.Fatalf("direct conflict facts lost partial/conflict info: %+v", direct.Data)
@@ -587,7 +588,7 @@ func TestCT11ManagedCommandPytestPreservesPartialEffectsForSyntaxAndConflict(t *
 		},
 	}, syntaxReject)
 	conflictStop := &toolrejection.ToolReject{
-		Code: string(pythonruntime.StopRevisionConflict),
+		Code: policycode.CommandRevisionConflict,
 		Data: map[string]any{
 			"tool":                     "command",
 			"python_guest":             true,
@@ -603,10 +604,10 @@ func TestCT11ManagedCommandPytestPreservesPartialEffectsForSyntaxAndConflict(t *
 	for _, tc := range []struct {
 		name     string
 		stop     *toolrejection.ToolReject
-		wantCode string
+		wantCode policycode.Code
 	}{
-		{"syntax_reject", syntaxStop, "MUTATION_BROKE_PARSE"},
-		{"revision_conflict", conflictStop, string(pythonruntime.StopRevisionConflict)},
+		{"syntax_reject", syntaxStop, policycode.MutationBrokeParse},
+		{"revision_conflict", conflictStop, policycode.CommandRevisionConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := programtest.New(t, programtest.Options{})
@@ -620,7 +621,7 @@ func TestCT11ManagedCommandPytestPreservesPartialEffectsForSyntaxAndConflict(t *
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode ProgramOutcome", json.Unmarshal([]byte(raw), &out))
-			if out.Refusal == nil || out.Refusal.Code != tc.wantCode {
+			if out.Refusal == nil || out.Refusal.Code != tc.wantCode.String() {
 				t.Fatalf("refusal = %+v, want %q", out.Refusal, tc.wantCode)
 			}
 			if out.Refusal.Details["tool"] != "command" || out.Refusal.Details["path"] != "second.go" {
@@ -683,7 +684,7 @@ with open("third.go", "w") as f:
 `
 		raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": code}, runner.Run)
 		testutil.FailErr(t, "invoke direct Python", err)
-		if directStop == nil || directStop.Code != "MUTATION_BROKE_PARSE" {
+		if directStop == nil || directStop.Code != policycode.MutationBrokeParse {
 			t.Fatalf("direct stop = %+v, want MUTATION_BROKE_PARSE", directStop)
 		}
 		if directStop.Data["tool"] != "python" || directStop.Data["path"] != "second.go" || directStop.Data["prior_completed_effects"] != 1 {
@@ -728,7 +729,7 @@ def test_partial_write():
 		testutil.FailErr(t, "invoke managed pytest", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode ProgramOutcome", json.Unmarshal([]byte(raw), &out))
-		if out.Refusal == nil || out.Refusal.Code != "MUTATION_BROKE_PARSE" {
+		if out.Refusal == nil || out.Refusal.Code != policycode.MutationBrokeParse.String() {
 			t.Fatalf("managed pytest refusal = %+v, want MUTATION_BROKE_PARSE", out.Refusal)
 		}
 		if out.Refusal.Details["tool"] != "command" || out.Refusal.Details["path"] != "second.go" {

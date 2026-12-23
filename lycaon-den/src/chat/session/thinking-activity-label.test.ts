@@ -123,7 +123,7 @@ describe("thinking-activity-label", () => {
     expect(resolveThinkingActivityLabel({
       messages,
       activities: [{
-        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["output_idle"],
       }],
     })).toBe("Waiting for command output to settle...");
@@ -1037,12 +1037,12 @@ describe("thinking-activity-label", () => {
           messages: turn("restore_version", { path: "chat-utilities.css" }),
         }),
       ).toBe("Restoring file · chat-utilities.css...");
-      // Retired edit falls back cleanly as a historical uncatalogued tool.
+      // A retired tool reads as its successor.
       expect(
         resolveThinkingActivityLabel({
           messages: turn("edit", { path: "chat-utilities.css" }),
         }),
-      ).toBe("Using a tool...");
+      ).toBe("Running command...");
     });
 
     it("falls back to the standalone verb when no object resolves", () => {

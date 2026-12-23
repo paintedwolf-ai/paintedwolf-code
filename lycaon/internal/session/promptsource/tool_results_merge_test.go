@@ -56,7 +56,7 @@ func TestMergePostToolFactsOverReplacementsAndCodeOnlyFacts(t *testing.T) {
 						post.Codes = append(post.Codes, e.code)
 					}
 					post.Rendered = append(post.Rendered, e.code)
-					post = post.WithReplacedFeedback(e.code, e.subject)
+					post = post.WithReplacedFeedback(e.code.String(), e.subject)
 				}
 				for _, code := range codeOnly {
 					if !slices.Contains(post.Codes, code) {

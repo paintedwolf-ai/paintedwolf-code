@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -582,6 +583,7 @@ func runCT02WorkerIsolation(t *testing.T) {
 	testutil.FailErr(t, "insert worker_jobs row", err)
 
 	_, err = h.Sessions.Manager.Submissions.Input(t.Context(), child.ID, promptinput.Input{
+		TurnKind:         turnkind.User,
 		Text:             "run worker isolation probe",
 		WorkerJobID:      "ct02-worker-iso-job",
 		WorkerAssignment: true,

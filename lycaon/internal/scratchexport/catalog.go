@@ -137,10 +137,8 @@ type SavedSummary struct {
 }
 
 // SummaryFromReceipt projects Receipt into the compact model-facing SavedSummary.
-// Path fields carry pure literal path data (never executable shell syntax):
-// Path is the virtual @scratch/<rel> address, RelPath is the literal relative
-// path under $SCRATCH_DIR, and PythonPath is the literal /workspace/@scratch/<rel>
-// mount path for Portable Python.
+// Path is the virtual @scratch/<rel> address, RelPath the literal path under
+// $SCRATCH_DIR, and PythonPath the Python expression that opens the same file.
 func SummaryFromReceipt(r Receipt) SavedSummary {
 	rel := strings.TrimSpace(r.RelPath)
 	if rel == "" && strings.HasPrefix(r.SavedPath, scratchVirtualPrefix) {
@@ -148,7 +146,9 @@ func SummaryFromReceipt(r Receipt) SavedSummary {
 	}
 	var pyPath string
 	if rel != "" {
-		pyPath = "/workspace/@scratch/" + rel
+		if python, ok := toolreach.PythonPath(scratchVirtualPrefix + rel); ok {
+			pyPath = python.String()
+		}
 	}
 	return SavedSummary{
 		Path:              r.SavedPath,

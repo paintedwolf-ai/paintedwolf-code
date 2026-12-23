@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -240,7 +241,7 @@ rules:
 // TestProjectRuleBlocksPytestMutationModeInProductionWiring verifies the
 // embedded Python production route through the effective portablePythonRunner:
 //  1. Under when: tool_is_write, `command` running `pytest -q` (mutation-bound)
-//     is denied with PROJECT_DENY_WRITE before invoking the runner, leaving the
+//     is denied with APPROVAL_RULE_DENIED before invoking the runner, leaving the
 //     target path absent in both parent and worker effective roots.
 //  2. Under the exact same rule, `command` running `markdown-it note.txt`
 //     (read-only embedded Python via ExecuteCommand) executes through the
@@ -345,8 +346,8 @@ rules:
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
 	testutil.FailErr(t, "read messages", err)
 	deniedMsg := findToolCallMessage(t, messages, "pytest-denied")
-	if r := deniedMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeRejected || !slices.Equal(r.Codes, []string{"PROJECT_DENY_WRITE"}) {
-		t.Fatalf("pytest mutation-mode result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
+	if r := deniedMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeRejected || !slices.Equal(r.Codes, []string{policycode.ApprovalRuleDenied.String()}) {
+		t.Fatalf("pytest mutation-mode result = %+v, want exact code [APPROVAL_RULE_DENIED]", r)
 	}
 	if got := runnerCalls.Load(); got != 0 {
 		t.Fatalf("denied pytest invoked embedded runner %d times, want 0", got)
@@ -431,7 +432,7 @@ func (r deterministicPythonRuntime) Execute(ctx context.Context, inv pythonrunti
 	}
 	if writePath != "" {
 		f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "/workspace/" + writePath,
+			Path:  path.Join(inv.CWD, writePath),
 			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
 			Mode:  0o644,
 		})
@@ -459,7 +460,7 @@ func (r deterministicPythonRuntime) Execute(ctx context.Context, inv pythonrunti
 		return res, nil
 	}
 	f, errno := inv.Workspace.Open(ctx, pythonruntime.OpenRequest{
-		Path:  "/workspace/" + readPath,
+		Path:  path.Join(inv.CWD, readPath),
 		Flags: pythonruntime.OpenRead,
 	})
 	if errno != pythonruntime.ErrnoSuccess {
@@ -495,7 +496,7 @@ func (deterministicPythonRuntime) Close(context.Context) error                  
 // promptloop EvaluateEffectRules -> toolhost portablePythonRunner ->
 // AdmissionObserver -> buildPythonSessionPolicy -> PythonMutationDoor) that:
 //  1. A direct python workspace write (including a legal filename with leading
-//     space) is denied with PROJECT_DENY_WRITE before any commit.
+//     space) is denied with APPROVAL_RULE_DENIED before any commit.
 //  2. A direct python workspace read under the same rule succeeds with exact bytes.
 //  3. Removing the project rule proves the exact write path is otherwise viable.
 func TestProjectRuleBlocksDirectPythonWriteInProductionWiring(t *testing.T) {
@@ -568,14 +569,14 @@ rules:
 	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
 	workerCtx := workercontext.WithJob(ctx, jobID)
 
-	// 1. Direct python write denied with PROJECT_DENY_WRITE; file absent in parent & worker root.
+	// 1. Direct python write denied with APPROVAL_RULE_DENIED; file absent in parent & worker root.
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:py_write_denied]] attempt python write")
 	testutil.FailErr(t, "prompt denied python write", err)
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
 	testutil.FailErr(t, "read denied python messages", err)
 	deniedMsg := findToolCallMessage(t, messages, "py-write-denied")
-	if r := deniedMsg.ToolResult; r.Tool != "python" || !slices.Contains(r.Codes, "PROJECT_DENY_WRITE") {
-		t.Fatalf("project-denied python write result = %+v, want code PROJECT_DENY_WRITE", r)
+	if r := deniedMsg.ToolResult; r.Tool != "python" || !slices.Contains(r.Codes, policycode.ApprovalRuleDenied.String()) {
+		t.Fatalf("project-denied python write result = %+v, want code APPROVAL_RULE_DENIED", r)
 	}
 	assertPathAbsent(t, "denied python write in project dir", filepath.Join(projectDir, spacedFile))
 	assertPathAbsent(t, "denied python write in worker scope", filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), spacedFile))

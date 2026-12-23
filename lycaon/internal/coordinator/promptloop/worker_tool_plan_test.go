@@ -899,7 +899,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 		},
 	}
 	var rej *toolrejection.ToolReject
-	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "fetch_url", "out.txt"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "fetch_url", "out.txt"); !errors.As(err, &rej) || rej.Code != policycode.ScratchExportWriteDenied {
 		t.Fatalf("stale/unoffered save_as err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 
@@ -1011,7 +1011,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 	}
 	wrapTurnScratchWriteAuthorizer(roPolicy, workerSess, &staleTC)
 	var rej *toolrejection.ToolReject
-	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "command_output", "stale.json"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "command_output", "stale.json"); !errors.As(err, &rej) || rej.Code != policycode.ScratchExportWriteDenied {
 		t.Fatalf("stale save_as on explore_readonly err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 
@@ -1065,7 +1065,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 			}
 			wrapTurnScratchWriteAuthorizer(tcCase.pol, workerSess, &tcFailClosed)
 			var failRej *toolrejection.ToolReject
-			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "command_output", "fail.json"); !errors.As(err, &failRej) || failRej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "command_output", "fail.json"); !errors.As(err, &failRej) || failRej.Code != policycode.ScratchExportWriteDenied {
 				t.Fatalf("%s err = %v, want SCRATCH_EXPORT_WRITE_DENIED", tcCase.name, err)
 			}
 		})

@@ -44,7 +44,7 @@ def settled(start=END, text='', **fields):
 
 
 def saved(*, size=None, **fields):
-    body = {'path': SAVED_PATH, 'rel_path': terminal.SAVED_NAME, 'python_path': '/workspace/' + SAVED_PATH,
+    body = {'path': SAVED_PATH, 'rel_path': terminal.SAVED_NAME, 'python_path': terminal.SAVED_PYTHON,
             'format': 'json', 'bytes': len(settled().encode()) if size is None else size, 'complete': True}
     body.update(fields)
     return json.dumps({'id': ID, 'running': False, 'saved': body})

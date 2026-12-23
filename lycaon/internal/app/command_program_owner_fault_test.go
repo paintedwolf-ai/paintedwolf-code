@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -70,13 +69,13 @@ func TestProgramProjectWritesChangeBytesOrRefuseWithACode(t *testing.T) {
 				outcome := callDocumentProgram(t, f, write.source)
 				disk, err := os.ReadFile(filepath.Join(f.Dir, "target.txt"))
 				testutil.FailErr(t, "target after write", err)
-				if refusal.code == "" {
+				if refusal.code.IsZero() {
 					if outcome.Status != 0 || outcome.Refusal != nil || string(disk) != write.want {
 						t.Fatalf("accepted write did not change bytes: outcome=%+v disk=%q", outcome, disk)
 					}
 					return
 				}
-				if outcome.Refusal == nil || outcome.Refusal.Code != refusal.code || outcome.Status == 0 || string(disk) != "before\n" {
+				if outcome.Refusal == nil || outcome.Refusal.Code != refusal.code.String() || outcome.Status == 0 || string(disk) != "before\n" {
 					t.Fatalf("write settled without its code: outcome=%+v disk=%q", outcome, disk)
 				}
 			})

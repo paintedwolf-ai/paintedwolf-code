@@ -3,6 +3,7 @@ package hostsyntaxtest
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -54,6 +55,31 @@ func ParseToolCall(text string) (ParsedCall, error) {
 		}
 	}
 	return call, nil
+}
+
+// CallsTo returns the arguments of every complete backticked call to tool in
+// text, decoded as a tool receives them.
+func CallsTo(text, tool string) ([]map[string]any, error) {
+	var calls []map[string]any
+	for _, span := range regexp.MustCompile("`"+regexp.QuoteMeta(tool)+"\\([^`]*\\)`").FindAllString(text, -1) {
+		call, err := ParseToolCall(span)
+		if err != nil {
+			return nil, err
+		}
+		if call.Partial {
+			continue
+		}
+		raw, err := json.Marshal(call.Args)
+		if err != nil {
+			return nil, err
+		}
+		var args map[string]any
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+		calls = append(calls, args)
+	}
+	return calls, nil
 }
 
 type callParser struct {

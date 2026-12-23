@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type pointerPair struct{ long, short string }
@@ -141,7 +140,7 @@ func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, complete := extractAdvisoryList(policycode.EditorConfigMismatch.String(), tc.data)
+			got, complete := extractAdvisoryList(policycode.EditorconfigMismatch.String(), tc.data)
 			if !slices.Equal(got.items, tc.wantItems) {
 				t.Fatalf("items = %#v, want %#v", got.items, tc.wantItems)
 			}
@@ -181,7 +180,7 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		{policycode.SourceAnalysisUnavailable.String(), map[string]any{
 			"parse_paths": hostile, "parse_failure_count": len(hostile),
 		}},
-		{policycode.EditorConfigMismatch.String(), map[string]any{
+		{policycode.EditorconfigMismatch.String(), map[string]any{
 			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
 			"editorconfig_lines": strings.Join(hostile, "; "),
 		}},

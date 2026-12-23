@@ -55,7 +55,6 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	allFactRefs := []string{
 		"paintedwolf.command_loader_call",
 		"paintedwolf.uncompressed_reader_call",
-		"paintedwolf.admitted_process_capability_fields",
 		"paintedwolf.command_loadable_without_schema",
 		"paintedwolf.admitted_stream_edit_forms",
 		"paintedwolf.stream_edit_forms_loadable_without_schema",
@@ -129,9 +128,6 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	gotCallable := assemble(callableReq)
 	if gotCallable["command_loader_call"] != "" || gotCallable["uncompressed_reader_call"] != "" {
 		t.Fatalf("callable loader/reader = %v / %v", gotCallable["command_loader_call"], gotCallable["uncompressed_reader_call"])
-	}
-	if !slices.Equal(gotCallable["admitted_process_capability_fields"].([]string), []string{"capability_request.process_control"}) {
-		t.Fatalf("admitted_process_capability_fields = %v", gotCallable["admitted_process_capability_fields"])
 	}
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])

@@ -38,13 +38,11 @@ func TestRemovedReleasedRejectionCodesStayReadable(t *testing.T) {
 	}
 	sort.Strings(removed)
 
-	var catalog struct {
-		Vocabularies map[string]map[string]json.RawMessage `json:"vocabularies"`
-	}
-	contractcheck.FailErr(t, "decode retirement catalog",
-		json.Unmarshal(mustReadFile(t, filepath.Join(root, "schemas", "agent-public-retirements.json")), &catalog))
+	retired, err := policycode.ParseRetired(mustReadFile(t, filepath.Join(root,
+		"lycaon", "config", "packs", "painted-wolf", "platform", "host", "retired-policy-codes.yaml")))
+	contractcheck.FailErr(t, "decode retired policy codes", err)
 	for _, code := range removed {
-		if _, ok := catalog.Vocabularies["rejection_codes"][code]; !ok {
+		if _, ok := retired[code]; !ok {
 			t.Errorf("released code %s was removed without a retirement record", code)
 		}
 	}

@@ -50,9 +50,9 @@ func ChildArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecif
 var backtickedSpan = regexp.MustCompile("`([^`\n]+)`")
 
 // MutatingMixedModeInvocationsIn scans backticked command invocations in
-// corpus and returns the canonical names of commands with several effect
-// modes whose concrete words select a mutating mode on a surface without
-// mutation, sorted. The answer describes the text alone, so caller
+// corpus and returns the canonical names of commands whose concrete words
+// select a mutating mode on a surface without mutation, sorted. A command
+// that only mutates is named like one with several effect modes. The answer describes the text alone, so caller
 // cancellation must not shorten it.
 func MutatingMixedModeInvocationsIn(corpus string) []string {
 	ctx := context.Background()
@@ -82,9 +82,6 @@ func mutatingMixedModeCommand(ctx context.Context, words []string, depth int) st
 		return ""
 	}
 	spec := loadCatalogLookup().specs[inv.Command]
-	if len(spec.Effects) < 2 {
-		return ""
-	}
 	effect, _ := spec.Effect(inv.Mode)
 	if effect.Mutates() {
 		return spec.Name

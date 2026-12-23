@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,7 +46,11 @@ rules:
 	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return trusted }
 
 	eng := NewEngine(EngineDeps{
-		Rules: ruleEngine,
+		ToolLister: overlayTestToolLister(),
+		Rules:      ruleEngine,
+		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			return []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}}, nil
+		},
 		OverlayRootPaths: func(context.Context, *api.Session) []string {
 			return []string{projectDir}
 		},
@@ -192,7 +197,7 @@ rules:
 
 	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
 	testutil.FailErr(t, "build posture rule engine", err)
-	ruleEngine.Overlay = rules.NewProjectRulesOverlay(reg, sessionCatalog{})
+	ruleEngine.Overlay = rules.NewProjectRulesOverlay(reg, declaringCatalog("sess-ctx", "PROJECT_CTX_PROPAGATED"))
 	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return true }
 
 	callerCtx := context.WithValue(t.Context(), ctxKey{}, "caller-token")

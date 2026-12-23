@@ -301,8 +301,8 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 	out := &tools.ToolInvocationOut{
 		OwnerInvoked: true,
 		Facts: guidance.ToolResultFacts{}.
-			WithFeedback("NON_NAV_DIAGNOSTIC", map[string]any{"k": "v"}, nil).
-			WithRendered("NON_NAV_DIAGNOSTIC").
+			WithFeedback(policycode.GrepStoppedFiles, map[string]any{"k": "v"}, nil).
+			WithRendered(policycode.GrepStoppedFiles).
 			WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "exec-1"}),
 	}
 	out.Facts.SourceNav = guidance.SourceNavObservation{
@@ -323,7 +323,7 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 	if enrichCalls != 1 {
 		t.Fatalf("expected EnrichToolOutput called once, got %d", enrichCalls)
 	}
-	if len(seenFacts.Codes) != 1 || seenFacts.Codes[0] != "NON_NAV_DIAGNOSTIC" ||
+	if len(seenFacts.Codes) != 1 || seenFacts.Codes[0] != policycode.GrepStoppedFiles ||
 		len(seenFacts.Feedback) != 1 || len(seenFacts.Rendered) != 1 ||
 		len(seenFacts.PythonUnresolvedPlaces) != 1 || seenFacts.PythonUnresolvedPlaces[0].ExecutionID != "exec-1" {
 		t.Fatalf("non-navigation facts not merged cleanly once: %+v", seenFacts)

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -252,7 +253,7 @@ def test_read_repaired_output_view():
 
 	// 3. When EnsureSessionViews fails, actual Portable Python guest (both direct
 	// and embedded command/pytest with pre-populated output env) cannot see
-	// stale/unverified output (neither env nor guest mount /workspace/@output)
+	// stale/unverified output (neither env nor the output mount)
 	// while unaffected workspace file reads still succeed, and EnsureSessionViews
 	// is invoked exactly once per launch.
 	testutil.FailErr(t, "write workspace file", os.WriteFile(filepath.Join(f.Dir, "ok.txt"), []byte("workspace-ok"), 0o600))
@@ -263,8 +264,8 @@ def test_read_repaired_output_view():
 	}
 	pyFailCheck := `import os
 print("has_output=" + str("output" in os.environ))
-print("mount_exists=" + str(os.path.exists("/workspace/@output")))
-print("file_exists=" + str(os.path.exists("/workspace/@output/` + view.RelPath + `")))
+print("mount_exists=" + str(os.path.exists(` + hostsyntax.PythonString(f.OutputDir).String() + `)))
+print("file_exists=" + str(os.path.exists(` + hostsyntax.PythonString(filepath.Join(f.OutputDir, view.RelPath)).String() + `)))
 print("ws=" + open("ok.txt").read().strip())`
 	rawPyFail, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyFailCheck}, runner.Run)
 	testutil.FailErr(t, "run direct Portable Python guest with withheld @output", err)
@@ -286,7 +287,7 @@ print("ws=" + open("ok.txt").read().strip())`
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: injectedErr, calls: &embeddedCalls}
 	}
-	if _, err := f.Call(t, t.Context(), "output=/workspace/@output pytest -s -q test_output_view_a6.py"); !errors.Is(err, injectedErr) {
+	if _, err := f.Call(t, t.Context(), "output="+hostsyntax.ShellWord(f.OutputDir).String()+" pytest -s -q test_output_view_a6.py"); !errors.Is(err, injectedErr) {
 		t.Fatalf("command pre-launch EnsureSessionViews failure = %v, want %v", err, injectedErr)
 	}
 	if embeddedCalls != 1 {
@@ -317,12 +318,12 @@ print("ws=" + open("ok.txt").read().strip())`
 		Mode:    "code",
 		Code: `import os
 print("has_output=" + str("output" in os.environ))
-print("mount_exists=" + str(os.path.exists("/workspace/@output")))
-print("file_exists=" + str(os.path.exists("/workspace/@output/` + view.RelPath + `")))
+print("mount_exists=" + str(os.path.exists(` + hostsyntax.PythonString(f.OutputDir).String() + `)))
+print("file_exists=" + str(os.path.exists(` + hostsyntax.PythonString(filepath.Join(f.OutputDir, view.RelPath)).String() + `)))
 print("keep=" + os.environ.get("KEEP", ""))
 print("ws=" + open("ok.txt").read().strip())`,
 		CWD:    "",
-		Env:    map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
+		Env:    map[string]string{"output": f.OutputDir, "KEEP": "yes"},
 		RootID: "r1",
 	})
 	testutil.FailErr(t, "run direct ExecuteCommand with pre-populated output env", err)
@@ -518,8 +519,8 @@ print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().
 	}
 	probeCode := `import os
 print("has_output=" + str("output" in os.environ))
-print("mount_exists=" + str(os.path.exists("/workspace/@output")))
-print("file_exists=" + str(os.path.exists("/workspace/@output/` + view.RelPath + `")))
+print("mount_exists=" + str(os.path.exists(` + hostsyntax.PythonString(f.OutputDir).String() + `)))
+print("file_exists=" + str(os.path.exists(` + hostsyntax.PythonString(filepath.Join(f.OutputDir, view.RelPath)).String() + `)))
 print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().strip())`
 
 	// Direct Python on same session with revoked output authority.
@@ -542,7 +543,7 @@ print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().
 		ToolCtx: revokedTC,
 		Mode:    "code",
 		Code:    probeCode,
-		Env:     map[string]string{"output": "/workspace/@output"},
+		Env:     map[string]string{"output": f.OutputDir},
 		RootID:  "r1",
 	})
 	testutil.FailErr(t, "embedded ExecuteCommand after output authority removal", err)
