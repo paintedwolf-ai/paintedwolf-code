@@ -330,7 +330,7 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
 	claimed := tb03ClaimNext(t, q)
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "tb03-child-decision"))
-	seedTestWorkerRoundForJob(t, database, jobID)
+	testdbseed.InsertWorkerRound(t, database, jobID)
 
 	decisions := sessiondecisions.NewSQL(database)
 	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{

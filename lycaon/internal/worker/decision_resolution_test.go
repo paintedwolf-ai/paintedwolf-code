@@ -28,7 +28,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 		VALUES (?, ?, ?, ?, 'implementer', 'held', 'fixture', 'fixture', ?)`,
 		"job-1", testdbseed.DefaultProjectID, "parent-1", "child-1", time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker job", err)
-	seedTestWorkerRoundForJob(t, database, "job-1")
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 	decisions := sessiondecisions.NewSQL(database)
 	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: "job-1", Question: "Choose one", Options: []string{"A", "B"},
@@ -93,7 +93,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 		result_json = '{"summary":"needs a choice"}', completed_at = ? WHERE id = 'job-1'`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "seed durable worker progress", err)
-	seedTestWorkerRoundForJob(t, database, "job-1")
+	testdbseed.InsertWorkerRound(t, database, "job-1")
 
 	decisions := sessiondecisions.NewSQL(database)
 	decision := api.WorkerDecisionRequest{

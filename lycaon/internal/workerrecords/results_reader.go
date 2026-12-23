@@ -35,6 +35,40 @@ type WorkerResultRow struct {
 	CompletedAt     string
 }
 
+const workerResultSelect = `
+	SELECT
+		j.id,
+		COALESCE(w.id, ''),
+		COALESCE(w.name, j.agent_type, ''),
+		COALESCE(j.parent_session_id, ''),
+		COALESCE(j.child_session_id, ''),
+		COALESCE(rd.ordinal, 1),
+		COALESCE(
+			NULLIF(json_extract(CASE WHEN json_valid(r.result_json) THEN r.result_json ELSE '{}' END, '$.status'), ''),
+			NULLIF(json_extract(CASE WHEN json_valid(j.result_json) THEN j.result_json ELSE '{}' END, '$.status'), ''),
+			CASE j.status
+				WHEN 'completed' THEN 'complete'
+				ELSE j.status
+			END
+		) AS summary_status,
+		COALESCE(r.id, ''),
+		CASE WHEN j.workspace_overlay_id IS NOT NULL AND j.workspace_overlay_id != '' THEN 1 ELSE 0 END AS has_overlay,
+		CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
+		COALESCE(j.merge_status, ''),
+		COALESCE(disp.change_state, ''),
+		COALESCE(disp.shelve_reason, ''),
+		COALESCE(rd.checkpoint_id, ''),
+		COALESCE(disp.accounted_at, ''),
+		COALESCE(rd.brief, ''),
+		COALESCE(rd.execution_target, 'local'),
+		COALESCE(j.started_at, ''),
+		COALESCE(j.completed_at, '')
+	FROM worker_jobs j
+	LEFT JOIN worker_rounds rd ON rd.job_id = j.id
+	LEFT JOIN workers w ON w.id = rd.worker_id
+	LEFT JOIN worker_results r ON r.worker_job_id = j.id
+	LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id`
+
 // ReadWorkerResultsTx reads worker jobs, rounds, results, and dispositions
 // inside tx so computed relations and revision checks observe one snapshot.
 // When isWorker is true, only rows belonging to actorSessionID as child session
@@ -48,44 +82,10 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 	if actorSessionID == "" {
 		return nil, nil
 	}
-	scopeCol := "j.parent_session_id"
+	query := workerResultSelect + ` WHERE j.parent_session_id = ?`
 	if isWorker {
-		scopeCol = "j.child_session_id"
+		query = workerResultSelect + ` WHERE j.child_session_id = ?`
 	}
-	query := fmt.Sprintf(`
-		SELECT
-			j.id,
-			COALESCE(w.id, ''),
-			COALESCE(w.name, j.agent_type, ''),
-			COALESCE(j.parent_session_id, ''),
-			COALESCE(j.child_session_id, ''),
-			COALESCE(rd.ordinal, 1),
-			COALESCE(
-				NULLIF(json_extract(CASE WHEN json_valid(r.result_json) THEN r.result_json ELSE '{}' END, '$.status'), ''),
-				NULLIF(json_extract(CASE WHEN json_valid(j.result_json) THEN j.result_json ELSE '{}' END, '$.status'), ''),
-				CASE j.status
-					WHEN 'completed' THEN 'complete'
-					ELSE j.status
-				END
-			) AS summary_status,
-			COALESCE(r.id, ''),
-			CASE WHEN j.workspace_overlay_id IS NOT NULL AND j.workspace_overlay_id != '' THEN 1 ELSE 0 END AS has_overlay,
-			CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
-			COALESCE(j.merge_status, ''),
-			COALESCE(disp.change_state, ''),
-			COALESCE(disp.shelve_reason, ''),
-			COALESCE(rd.checkpoint_id, ''),
-			COALESCE(disp.accounted_at, ''),
-			COALESCE(rd.brief, ''),
-			COALESCE(rd.execution_target, 'local'),
-			COALESCE(j.started_at, ''),
-			COALESCE(j.completed_at, '')
-		FROM worker_jobs j
-		LEFT JOIN worker_rounds rd ON rd.job_id = j.id
-		LEFT JOIN workers w ON w.id = rd.worker_id
-		LEFT JOIN worker_results r ON r.worker_job_id = j.id
-		LEFT JOIN worker_result_dispositions disp ON disp.result_id = r.id
-		WHERE %s = ?`, scopeCol)
 	args := []any{actorSessionID}
 	if id := strings.TrimSpace(jobID); id != "" {
 		query += ` AND j.id = ?`

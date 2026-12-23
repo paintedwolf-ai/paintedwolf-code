@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/harnessfixture"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -68,6 +69,8 @@ type serveBuilder struct {
 	processes     *processes.Runtime
 	git           gitRuntime
 	worker        workerCoordination
+	presentations *questionledgers.TaskPresenter
+	redelivery    *PresentationRedelivery
 	server        server.Runtime
 }
 

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -755,9 +756,11 @@ func (o *tb04OutcomeTracker) Terminal(context.Context, string, string) {
 }
 
 func (o *tb04OutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *tb04OutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
-func (o *tb04OutcomeTracker) ShouldNudge(context.Context, string, string, string) bool       { return false }
-func (o *tb04OutcomeTracker) Arm(context.Context, string, string)                            {}
+func (o *tb04OutcomeTracker) NudgeLegFinished(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket {
+	return nil
+}
+func (o *tb04OutcomeTracker) ShouldNudge(context.Context, string, string, string) bool { return false }
+func (o *tb04OutcomeTracker) Arm(context.Context, string, string)                      {}
 
 type tb04FailAckQueue struct {
 	*SQLQueue

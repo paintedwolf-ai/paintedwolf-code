@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -22,7 +21,7 @@ import (
 
 type failingTxDB struct {
 	fail atomic.Bool
-	real PresentationTxDB
+	real questionledgers.PresentationTxDB
 }
 
 func (f *failingTxDB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
@@ -63,11 +62,7 @@ type recordingLegWakes struct {
 	envs   []anchor.Envelope
 }
 
-func (r *recordingLegWakes) NudgeLegFinished(_ context.Context, _ string, _ time.Time, legID string) {
-	r.legIDs = append(r.legIDs, legID)
-}
-
-func (r *recordingLegWakes) NudgeLegFinishedWithEnvelope(_ context.Context, _ string, _ time.Time, legID string, env anchor.Envelope) *actionoutcome.Ticket {
+func (r *recordingLegWakes) NudgeLegFinished(_ context.Context, _, legID string, env anchor.Envelope) *actionoutcome.Ticket {
 	r.legIDs = append(r.legIDs, legID)
 	r.envs = append(r.envs, env)
 	return nil
@@ -101,7 +96,7 @@ type stubNoopClosure struct{}
 
 func (stubNoopClosure) Arm(context.Context, string, string) {}
 
-func settleClaimInTest(t *testing.T, ctx context.Context, db PresentationTxDB, claim *kick.PresentationClaim, receipt string) {
+func settleClaimInTest(t *testing.T, ctx context.Context, db questionledgers.PresentationTxDB, claim *kick.PresentationClaim, receipt string) {
 	t.Helper()
 	if claim == nil {
 		t.Fatal("expected non-nil PresentationClaim carried on envelope")
@@ -134,11 +129,11 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 			},
 		}
 		bridge := &SessionOutcomeBridge{
-			Workers: term,
-			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
-			State:   stubAlwaysNudge{},
-			Closure: stubNoopClosure{},
-			Arbiter: faultDB,
+			Workers:       term,
+			Results:       &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
+			State:         stubAlwaysNudge{},
+			Closure:       stubNoopClosure{},
+			Presentations: questionledgers.NewTaskPresenter(faultDB, nil),
 		}
 		err := bridge.OnWorkerComplete(ctx, "job-tx-fail", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
 		if err == nil {
@@ -164,11 +159,11 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 	t.Run("refusal_does_not_consume_claim_and_mismatched_occurrence_rejected", func(t *testing.T) {
 		term := &countingTerminalEvents{} // does NOT admit
 		bridge := &SessionOutcomeBridge{
-			Workers: term,
-			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
-			State:   stubAlwaysNudge{},
-			Closure: stubNoopClosure{},
-			Arbiter: database,
+			Workers:       term,
+			Results:       &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
+			State:         stubAlwaysNudge{},
+			Closure:       stubNoopClosure{},
+			Presentations: questionledgers.NewTaskPresenter(database, nil),
 		}
 		testutil.FailErr(t, "dispatch refused", bridge.OnWorkerComplete(ctx, "job-refused", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
 		if term.count() != 1 || term.claims[0] == nil {
@@ -208,9 +203,9 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 				ProjectID:       testdbseed.DefaultProjectID,
 				LegID:           "leg-distinct-A",
 			}},
-			State:   stubAlwaysNudge{},
-			Closure: stubNoopClosure{},
-			Arbiter: database,
+			State:         stubAlwaysNudge{},
+			Closure:       stubNoopClosure{},
+			Presentations: questionledgers.NewTaskPresenter(database, nil),
 		}
 		testutil.FailErr(t, "leg complete", bridge.OnWorkerComplete(ctx, "job-distinct-42", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
 		if len(legs.envs) != 1 || legs.envs[0].PresentationClaim == nil {
@@ -234,11 +229,11 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 			settleClaimInTest(t, ctx, database, env.PresentationClaim, "msg-concurrent")
 		}
 		bridge = &SessionOutcomeBridge{
-			Workers: term,
-			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
-			State:   stubAlwaysNudge{},
-			Closure: stubNoopClosure{},
-			Arbiter: database,
+			Workers:       term,
+			Results:       &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
+			State:         stubAlwaysNudge{},
+			Closure:       stubNoopClosure{},
+			Presentations: questionledgers.NewTaskPresenter(database, nil),
 		}
 		testutil.FailErr(t, "primary callback", bridge.OnWorkerComplete(ctx, "job-concurrent", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
 		testutil.FailErr(t, "nested concurrent callback", nestedErr)
@@ -274,10 +269,9 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
 			State:   stubAlwaysNudge{},
 			Closure: stubNoopClosure{},
-			Arbiter: database,
-			DurableAdmissionReceipt: func(context.Context, string, string, bool) (string, bool, error) {
+			Presentations: questionledgers.NewTaskPresenter(database, func(context.Context, string, questionledgers.OccurrenceIdentity) (string, bool, error) {
 				return "msg-durable-crash", true, nil
-			},
+			}),
 		}
 		testutil.FailErr(t, "recover after crash", bridge.OnWorkerComplete(ctx, "job-crash", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
 		if term.count() != 0 {
@@ -293,7 +287,7 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 		}
 	})
 
-	// 6. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
+	// 6. Crash after reservation, BEFORE admission: the admission lookup
 	// returns admitted=false, so a restarted bridge recovers with a bumped
 	// claim_generation, fences the dead pre-crash owner, and delivers once.
 	t.Run("restart_between_reservation_and_admission_recovers_with_fenced_generation", func(t *testing.T) {
@@ -325,10 +319,9 @@ func TestOutcomeBridgePresentationArbiterFailsClosedConcurrentAndRecovers(t *tes
 			Results: &stubArbiterResults{task: workeroutcomes.SummaryInput{ParentSessionID: "coord-1", ProjectID: testdbseed.DefaultProjectID}},
 			State:   stubAlwaysNudge{},
 			Closure: stubNoopClosure{},
-			Arbiter: database,
-			DurableAdmissionReceipt: func(context.Context, string, string, bool) (string, bool, error) {
+			Presentations: questionledgers.NewTaskPresenter(database, func(context.Context, string, questionledgers.OccurrenceIdentity) (string, bool, error) {
 				return "", false, nil
-			},
+			}),
 		}
 		testutil.FailErr(t, "recover unadmitted reservation", bridge.OnWorkerComplete(ctx, "job-crash-pre-admit", api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}))
 		if term.count() != 1 {

@@ -204,6 +204,20 @@ func ClearOpenDecisionsForChildTx(ctx context.Context, tx *sql.Tx, childSessionI
 	return nil
 }
 
+// decisionLogSelect reads each opened decision with its furthest transition
+// and the time that transition was recorded.
+const decisionLogSelect = `
+	SELECT o.decision_id, o.parent_session_id, o.child_session_id, o.job_id,
+	       o.question, o.options_json, o.blocker_class, o.artifact_ids_json,
+	       COALESCE(o.retry_of, ''), o.created_at, latest.transition, latest.created_at
+	FROM worker_decision_log o
+	JOIN worker_decision_log latest ON latest.decision_id = o.decision_id
+	 AND latest.transition = COALESCE(
+	       (SELECT 'answered' FROM worker_decision_log t WHERE t.decision_id = o.decision_id AND t.transition = 'answered'),
+	       (SELECT 'cleared' FROM worker_decision_log t WHERE t.decision_id = o.decision_id AND t.transition = 'cleared'),
+	       'opened')
+	WHERE o.transition = 'opened'`
+
 // ListDecisionsTx returns decisions visible to sessionID (all parent_session
 // decisions for a coordinator, or own child_session decisions for a worker)
 // inside the caller's read transaction.
@@ -215,32 +229,10 @@ func ListDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, isWorker
 	if sessionID == "" {
 		return nil, nil
 	}
-	scopeCol := "o.parent_session_id"
+	query := decisionLogSelect + ` AND o.parent_session_id = ?`
 	if isWorker {
-		scopeCol = "o.child_session_id"
+		query = decisionLogSelect + ` AND o.child_session_id = ?`
 	}
-	query := fmt.Sprintf(`
-		SELECT o.decision_id, o.parent_session_id, o.child_session_id, o.job_id,
-		       o.question, o.options_json, o.blocker_class, o.artifact_ids_json,
-		       COALESCE(o.retry_of, ''), o.created_at,
-		       COALESCE((
-		           SELECT t.transition FROM worker_decision_log t
-		           WHERE t.decision_id = o.decision_id
-		           ORDER BY CASE t.transition
-		               WHEN 'answered' THEN 3
-		               WHEN 'cleared' THEN 2
-		               ELSE 1
-		           END DESC
-		           LIMIT 1
-		       ), 'opened') AS latest_state,
-		       COALESCE((
-		           SELECT t.created_at FROM worker_decision_log t
-		           WHERE t.decision_id = o.decision_id
-		           ORDER BY t.created_at DESC
-		           LIMIT 1
-		       ), o.created_at) AS updated_at
-		FROM worker_decision_log o
-		WHERE o.transition = 'opened' AND %s = ?`, scopeCol)
 	args := []any{sessionID}
 	if id := strings.TrimSpace(decisionIDFilter); id != "" {
 		query += ` AND o.decision_id = ?`

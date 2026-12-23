@@ -7,25 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resultID, summaryStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
-	var parentSessionID, childSessionID, legID, delegationID string
-	var round int64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(j.parent_session_id, ''),
-		       COALESCE(j.child_session_id, ''),
-		       COALESCE(j.leg_id, ''),
-		       COALESCE(j.delegation_id, ''),
-		       COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id LIMIT 1), 0)
-		FROM worker_jobs j WHERE j.id = ?`,
-		jobID,
-	).Scan(&parentSessionID, &childSessionID, &legID, &delegationID, &round); err != nil {
+func appendWorkerCompletionEventsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, jobID, resultID, summaryStatus string, hasOverlay bool, mergeStatus api.WorkerMergeStatus) error {
+	subject, err := qtx.GetWorkerCompletionSubject(ctx, jobID)
+	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(parentSessionID) == "" && strings.TrimSpace(childSessionID) == "" {
+	if strings.TrimSpace(subject.ParentSessionID) == "" && strings.TrimSpace(subject.ChildSessionID) == "" {
 		return nil
 	}
 
@@ -43,7 +35,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 		Kind:           "worker_finished",
 		TaskID:         jobID,
-		Round:          round,
+		Round:          subject.Round,
 		SourceRecordID: resultID,
 		TaskOutcome:    string(mapped.Outcome),
 		CreatedAt:      now,
@@ -55,7 +47,7 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "result_published",
 			TaskID:         jobID,
-			Round:          round,
+			Round:          subject.Round,
 			SourceRecordID: resultID,
 			CreatedAt:      now,
 		}); err != nil {
@@ -63,12 +55,12 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		}
 	}
 
-	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(parentSessionID) != "" {
+	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(subject.ParentSessionID) != "" {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:             "promotion_opened",
 			TaskID:           jobID,
 			RequirementID:    "promotion:" + resultID,
-			Round:            round,
+			Round:            subject.Round,
 			SourceRecordID:   resultID,
 			RequirementState: string(questionledgers.ReqOpen),
 			CreatedAt:        now,
@@ -77,15 +69,15 @@ func appendWorkerCompletionEventsTx(ctx context.Context, tx *sql.Tx, jobID, resu
 		}
 	}
 
-	if strings.TrimSpace(legID) != "" || strings.TrimSpace(delegationID) != "" {
-		legSource := strings.TrimSpace(legID)
+	if strings.TrimSpace(subject.LegID) != "" || strings.TrimSpace(subject.DelegationID) != "" {
+		legSource := strings.TrimSpace(subject.LegID)
 		if legSource == "" {
-			legSource = strings.TrimSpace(delegationID)
+			legSource = strings.TrimSpace(subject.DelegationID)
 		}
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind:           "leg_finished",
 			TaskID:         jobID,
-			Round:          round,
+			Round:          subject.Round,
 			SourceRecordID: "leg:" + legSource + ":" + resultID,
 			CreatedAt:      now,
 		}); err != nil {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -143,8 +142,9 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
+	if task, ok := m.TaskByID(jobID); ok {
+		env.CompletedAt = task.CompletedAt
+	}
 	if digest := m.digests.Take(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}

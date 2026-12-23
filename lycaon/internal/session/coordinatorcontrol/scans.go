@@ -2,7 +2,6 @@ package coordinatorcontrol
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -23,20 +22,19 @@ type ScanEvidenceRuns interface {
 	ActiveRunOwnsScanEvidence(context.Context, string) bool
 }
 type Scans struct {
-	Sessions                ScanSessions
-	Runtime                 *coordinator.Runtime
-	Wait                    ScanWaitState
-	Evidence                ScanEvidenceRuns
-	Arbiter                 interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
-	DurableAdmissionReceipt func(ctx context.Context, sessionID, scanID string) (receiptID string, admitted bool, err error)
-	OnArbitrationError      func(ctx context.Context, sessionID, scanID string, err error)
-	ScanLookup              func(ctx context.Context, scanID string) (*api.CodeScan, error)
-	RecoverDeliver          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
-	WatchSessions           func(ctx context.Context) ([]string, error)
-	OnWatchScanFinished     func(ctx context.Context, sessionID string, scan api.CodeScan) bool
+	Sessions ScanSessions
+	Runtime  *coordinator.Runtime
+	Wait     ScanWaitState
+	Evidence ScanEvidenceRuns
+	// Presentations claims each wake once per session, across restarts.
+	Presentations       *questionledgers.TaskPresenter
+	OnArbitrationError  func(ctx context.Context, sessionID, scanID string, err error)
+	ScanLookup          func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	Redeliver           func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
+	WatchSessions       func(ctx context.Context) ([]string, error)
+	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
 
 	mu           sync.Mutex
-	inFlight     map[string]struct{}
 	pendingRetry map[string]api.CodeScan
 }
 
@@ -114,23 +112,14 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
 			continue
 		}
-		proceed, claim, release, err := m.arbitrateScanPresentation(ctx, sessionID, scan.ID)
-		if err != nil {
+		if err := m.presentFirst(ctx, loop.Nudges, sessionID, scan); err != nil {
 			errs = append(errs, err)
 			if m.OnArbitrationError != nil {
 				m.OnArbitrationError(ctx, sessionID, scan.ID, err)
 			}
 			continue
 		}
-		if !proceed {
-			wokeWait[sessionID] = true
-			continue
-		}
 		wokeWait[sessionID] = true
-		env := scanFinishedEnvelope(scan)
-		env.PresentationClaim = claim
-		_ = loop.Nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, env)
-		release()
 	}
 	if m.WatchSessions != nil && m.OnWatchScanFinished != nil {
 		if ids, err := m.WatchSessions(ctx); err == nil {
@@ -144,94 +133,46 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 	}
 	return errors.Join(errs...)
 }
-func (m *Scans) arbitrateScanPresentation(ctx context.Context, sessionID, scanID string) (bool, *kick.PresentationClaim, func(), error) {
-	noop := func() {}
-	if m.Arbiter == nil {
-		return true, nil, noop, nil
-	}
-	occ, claimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationScanDone, scanID)
-	if err != nil {
-		return false, nil, noop, err
-	}
-	claimant := questionledgers.Claimant{
-		Kind:      questionledgers.ClaimantAmbient,
-		ID:        claimID,
-		ReceiptID: claimID,
-	}
-	if m.DurableAdmissionReceipt != nil {
-		durableReceipt, admitted, err := m.DurableAdmissionReceipt(ctx, sessionID, scanID)
-		if err != nil {
-			return false, nil, noop, fmt.Errorf("check durable scan admission for %s: %w", scanID, err)
-		}
-		if admitted {
-			tx, err := m.Arbiter.BeginTx(ctx, nil)
-			if err != nil {
-				return false, nil, noop, fmt.Errorf("begin durable scan admission tx for %s: %w", scanID, err)
-			}
-			defer func() { _ = tx.Rollback() }()
-			if _, err := questionledgers.ConfirmDurableAdmissionTx(ctx, tx, occ, sessionID, claimant, durableReceipt); err != nil {
-				return false, nil, noop, fmt.Errorf("confirm durable scan admission for %s: %w", scanID, err)
-			}
-			if err := tx.Commit(); err != nil {
-				return false, nil, noop, fmt.Errorf("commit durable scan admission for %s: %w", scanID, err)
-			}
-			return false, nil, noop, nil
-		}
-	}
-	flightKey := sessionID + "|" + occ.TaskID
-	alreadyInFlight := false
-	m.mu.Lock()
-	if m.inFlight == nil {
-		m.inFlight = make(map[string]struct{})
-	}
-	if _, ok := m.inFlight[flightKey]; ok {
-		alreadyInFlight = true
-	} else {
-		m.inFlight[flightKey] = struct{}{}
-	}
-	m.mu.Unlock()
-	releaseFlight := func() {
-		if alreadyInFlight {
-			return
-		}
-		m.mu.Lock()
-		delete(m.inFlight, flightKey)
-		m.mu.Unlock()
-	}
-	claimant.AllowRecovery = !alreadyInFlight
 
-	reserved, granted, err := questionledgers.ReservePresentation(ctx, m.Arbiter, occ, sessionID, claimant)
+// presentFirst wakes the session when this delivery wins the scan's claim.
+func (m *Scans) presentFirst(ctx context.Context, nudges *loopwake.Nudges, sessionID string, scan api.CodeScan) error {
+	if m.Presentations == nil {
+		_ = nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, scanFinishedEnvelope(scan, nil))
+		return nil
+	}
+	reserved, done, err := m.Presentations.Claim(ctx, questionledgers.TaskPresentationScanDone, scan.ID, sessionID)
 	if err != nil {
-		releaseFlight()
-		return false, nil, noop, fmt.Errorf("scan presentation for %s: %w", scanID, err)
+		return fmt.Errorf("scan presentation for %s: %w", scan.ID, err)
 	}
-	if !granted {
-		releaseFlight()
-		return false, nil, noop, nil
+	if reserved == nil {
+		return nil
 	}
-	return true, kick.PresentationClaimFromReserved(reserved), releaseFlight, nil
+	defer done()
+	_ = nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, scanFinishedEnvelope(scan, kick.PresentationClaimFromReserved(*reserved)))
+	return nil
 }
 
-func scanFinishedEnvelope(scan api.CodeScan) anchor.Envelope {
+func scanFinishedEnvelope(scan api.CodeScan, claim *kick.PresentationClaim) anchor.Envelope {
 	return anchor.Envelope{
 		Subject:           scan.ID,
 		ScanID:            scan.ID,
 		ScanStatus:        string(scan.Status),
 		ScanCategories:    scanCategoriesLabel(scan.Categories),
 		ScanFindingsCount: scan.FindingsCount,
+		PresentationClaim: claim,
 	}
 }
 
-// RecoverPresentation recovers an abandoned unadmitted scan_done reservation
+// RedeliverPresentation recovers an abandoned unadmitted scan_done reservation
 // using the same ScanLookup, occurrence codec, and scanFinishedEnvelope path as
 // first delivery. If authoritative scan facts are unavailable or do not match
 // the reserved scan identity, it returns an error before mutating arbitration
 // or committing any message so the claim stays recoverable.
-func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
+func (m *Scans) RedeliverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
 	if m == nil {
 		return false, nil
 	}
-	kind, scanID, occ, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
+	kind, scanID, _, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
 	if !ok || kind != questionledgers.TaskPresentationScanDone {
 		return false, nil
 	}
@@ -248,27 +189,19 @@ func (m *Scans) RecoverPresentation(ctx context.Context, p questionledgers.Pendi
 	if strings.TrimSpace(scan.ID) != scanID {
 		return true, fmt.Errorf("scan recovery lookup mismatch: got %q, want %q", scan.ID, scanID)
 	}
-	if m.Arbiter == nil || m.RecoverDeliver == nil {
-		return true, fmt.Errorf("scan recovery for %s: arbiter or delivery owner unavailable", scanID)
+	if m.Redeliver == nil {
+		return true, fmt.Errorf("scan recovery for %s: delivery owner unavailable", scanID)
 	}
-	reserved, granted, err := questionledgers.ReservePresentation(
-		ctx, m.Arbiter, occ, p.DestinationSessionID,
-		questionledgers.Claimant{
-			Kind:          p.ClaimantKind,
-			ID:            p.ClaimantID,
-			ReceiptID:     p.ReceiptID,
-			AllowRecovery: true,
-		},
-	)
+	reserved, done, err := m.Presentations.Reclaim(ctx, p)
 	if err != nil {
 		return true, fmt.Errorf("scan recovery arbitration for %s: %w", scanID, err)
 	}
-	if !granted {
+	if reserved == nil {
 		return true, nil
 	}
-	env := scanFinishedEnvelope(*scan)
-	env.PresentationClaim = kick.PresentationClaimFromReserved(reserved)
-	if err := m.RecoverDeliver(ctx, p.DestinationSessionID, anchor.ScanFinished, env); err != nil {
+	defer done()
+	env := scanFinishedEnvelope(*scan, kick.PresentationClaimFromReserved(*reserved))
+	if err := m.Redeliver(ctx, p.DestinationSessionID, anchor.ScanFinished, env); err != nil {
 		return true, fmt.Errorf("deliver recovered scan %s: %w", scanID, err)
 	}
 	return true, nil

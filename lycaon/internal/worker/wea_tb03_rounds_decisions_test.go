@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"os"
 	"path/filepath"
 	"sync"
@@ -1011,7 +1012,9 @@ func (h *tb03OutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID s
 	h.terminals[jobID]++
 }
 
-func (h *tb03OutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (h *tb03OutcomeBridgeHarness) NudgeLegFinished(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket {
+	return nil
+}
 
 func (h *tb03OutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()

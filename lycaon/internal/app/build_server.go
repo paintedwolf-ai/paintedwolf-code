@@ -363,9 +363,6 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		wfVars = b.workflows.Manager.Policy
 	}
 	b.sessions.Manager.ToolContext.SetRecordReadersForReach(newHostRecordReadersFactory(b.storage.Database, wfVars))
-	if b.sessions.Manager.Coordinator.Scans != nil {
-		b.sessions.Manager.Coordinator.Scans.Arbiter = b.storage.Database
-	}
 	if b.sessions.Manager.Coordinator.Workers != nil {
 		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
 	}
@@ -422,13 +419,12 @@ func (b *serveBuilder) wireOrchestrator() error {
 		return err
 	}
 	workerOutcomes := &worker.SessionOutcomeBridge{
-		Workers:                 b.sessions.Manager.Coordinator.Workers,
-		Loop:                    b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
-		Results:                 b.sessions.Manager.Workers.Results,
-		State:                   b.sessions.Manager.Workers.State,
-		Closure:                 b.sessions.Manager.Coordinator.ProgressClosure,
-		Arbiter:                 b.storage.Database,
-		DurableAdmissionReceipt: durableWorkerAdmissionLookup(b.storage.Database),
+		Workers:       b.sessions.Manager.Coordinator.Workers,
+		Loop:          b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges,
+		Results:       b.sessions.Manager.Workers.Results,
+		State:         b.sessions.Manager.Workers.State,
+		Closure:       b.sessions.Manager.Coordinator.ProgressClosure,
+		Presentations: b.presentations,
 		TaskLookup: func(_ context.Context, jobID string) (*wire.WorkerTask, error) {
 			task, ok := b.workerRuntime.Tasks.Get(jobID)
 			if !ok || task == nil {
@@ -436,18 +432,13 @@ func (b *serveBuilder) wireOrchestrator() error {
 			}
 			return task, nil
 		},
-		RecoverDeliver: guidanceRecoverDeliver(b.sessions.Manager.Coordinator.Guidance),
+		Redeliver: guidanceRedeliver(b.sessions.Manager.Coordinator.Guidance),
 	}
-	if b.startup.resources != nil {
-		recoveryOwner := &PresentationRecoveryOwner{
-			Database: b.storage.Database,
-			Scans:    b.sessions.Manager.Coordinator.Scans,
-			Recoverers: []PresentationRecoverer{
-				b.sessions.Manager.Coordinator.Scans,
-				workerOutcomes,
-			},
-		}
-		b.startup.resources.Track("presentation-recovery", 90, recoveryOwner.Start(b.startup.ctx))
+	b.redelivery = &PresentationRedelivery{
+		Database:      b.storage.Database,
+		Presentations: b.presentations,
+		Scans:         b.sessions.Manager.Coordinator.Scans,
+		Redeliverers:  []PresentationRedeliverer{b.sessions.Manager.Coordinator.Scans, workerOutcomes},
 	}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor

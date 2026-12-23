@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
@@ -73,24 +73,19 @@ func ReadEvents(ctx context.Context, rc ReaderContext, req recordrelations.Reque
 }
 
 func readMaterializedEventsTx(ctx context.Context, tx *sql.Tx, visEpoch, activeLedgerEpoch string, allowedKinds []string) ([]recordrelations.EventsRow, error) {
-	placeholders := make([]string, len(allowedKinds))
 	args := make([]any, 0, 2+len(allowedKinds))
 	args = append(args, visEpoch, activeLedgerEpoch)
-	for i, k := range allowedKinds {
-		placeholders[i] = "?"
-		args = append(args, k)
+	for _, kind := range allowedKinds {
+		args = append(args, kind)
 	}
-
-	query := fmt.Sprintf(`
+	rows, err := tx.QueryContext(ctx, `
 		SELECT vs.seq, vs.visible_epoch, e.kind, e.task_id, e.requirement_id,
 		       e.task_outcome, e.requirement_state, e.reason
 		FROM event_log_visible_seq vs
 		JOIN event_log e ON e.global_seq = vs.global_seq
 		WHERE vs.visible_epoch = ? AND e.epoch = ?
-		  AND e.kind IN (%s)
-		ORDER BY vs.seq ASC`, strings.Join(placeholders, ", "))
-
-	rows, err := tx.QueryContext(ctx, query, args...)
+		  AND e.kind IN (`+db.INPlaceholders(len(allowedKinds))+`)
+		ORDER BY vs.seq ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read events: %w", err)
 	}

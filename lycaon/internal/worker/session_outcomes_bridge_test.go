@@ -3,9 +3,9 @@ package worker
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -63,7 +63,9 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (s *proofCountSessions) NudgeLegFinished(context.Context, string, string, anchor.Envelope) *actionoutcome.Ticket {
+	return nil
+}
 
 func (s *proofCountSessions) ShouldNudge(context.Context, string, string, string) bool {
 	return s.shouldNudge

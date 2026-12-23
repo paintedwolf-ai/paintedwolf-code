@@ -16,7 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
+
+// presentationRedeliveryInterval bounds how long a refused wake waits for its
+// next attempt.
+const presentationRedeliveryInterval = 2 * time.Second
 
 // lookupDurableDestinationAdmission queries destination-and-occurrence-keyed
 // durable admission evidence:
@@ -27,13 +32,15 @@ import (
 //  3. Committed watch_deliveries / watch_matches.source_occurrence_id.
 //
 // It never accepts a job-only row without matching destination and kind.
-func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, sessionID, occTaskID string) (string, bool, error) {
-	if database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(occTaskID) == "" {
-		return "", false, nil
+func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, sessionID string, occ questionledgers.OccurrenceIdentity) (string, bool, error) {
+	occKey, err := occ.Key()
+	if err != nil {
+		return "", false, err
 	}
 	sessionID = strings.TrimSpace(sessionID)
-	occTaskID = strings.TrimSpace(occTaskID)
-	occKey := "task:" + occTaskID
+	if database == nil || sessionID == "" {
+		return "", false, nil
+	}
 
 	if detMsgID := questionledgers.DeterministicPresentationMessageID(sessionID, occKey); detMsgID != "" {
 		var committedMsgID string
@@ -51,7 +58,7 @@ func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, 
 	}
 
 	var admittedReceipt string
-	err := database.QueryRowContext(ctx, `
+	err = database.QueryRowContext(ctx, `
 		SELECT receipt_id FROM presentation_admissions
 		WHERE occurrence_key = ? AND destination_session_id = ?`,
 		occKey, sessionID,
@@ -72,7 +79,7 @@ func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, 
 		  AND wm.source_occurrence_id = ?
 		  AND wd.state = 'committed'
 		LIMIT 1`,
-		sessionID, occTaskID,
+		sessionID, occ.TaskID,
 	).Scan(&deliveryID)
 	if err == nil && strings.TrimSpace(deliveryID) != "" {
 		return deliveryID, true, nil
@@ -83,38 +90,17 @@ func lookupDurableDestinationAdmission(ctx context.Context, database *db.Store, 
 	return "", false, nil
 }
 
-// durableWorkerAdmissionLookup checks destination-and-occurrence-keyed durable
-// evidence for worker_terminal:<jobID> or worker_leg:<jobID>.
-func durableWorkerAdmissionLookup(database *db.Store) func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
-	return func(ctx context.Context, parentSessionID, jobID string, isLeg bool) (string, bool, error) {
-		kind := questionledgers.TaskPresentationWorkerTerminal
-		if isLeg {
-			kind = questionledgers.TaskPresentationWorkerLeg
-		}
-		occ, _, err := questionledgers.TaskOccurrence(kind, jobID)
-		if err != nil {
-			return "", false, nil
-		}
-		return lookupDurableDestinationAdmission(ctx, database, parentSessionID, occ.TaskID)
-	}
+// newTaskPresenter claims scan and worker presentations against the host store.
+func newTaskPresenter(database *db.Store) *questionledgers.TaskPresenter {
+	return questionledgers.NewTaskPresenter(database, func(ctx context.Context, sessionID string, occ questionledgers.OccurrenceIdentity) (string, bool, error) {
+		return lookupDurableDestinationAdmission(ctx, database, sessionID, occ)
+	})
 }
 
-// durableScanAdmissionLookup checks destination-and-occurrence-keyed durable
-// evidence for scan_done:<scanID>.
-func durableScanAdmissionLookup(database *db.Store) func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
-	return func(ctx context.Context, sessionID, scanID string) (string, bool, error) {
-		occ, _, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationScanDone, scanID)
-		if err != nil {
-			return "", false, nil
-		}
-		return lookupDurableDestinationAdmission(ctx, database, sessionID, occ.TaskID)
-	}
-}
-
-// guidanceRecoverDeliver binds recovery delivery to the real guidancedelivery
+// guidanceRedeliver binds recovery delivery to the real guidancedelivery
 // admission owner so recovered wakes commit through the same transcript path as
 // first delivery.
-func guidanceRecoverDeliver(guidance *guidancedelivery.Service) func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
+func guidanceRedeliver(guidance *guidancedelivery.Service) func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
 	return func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
 		if guidance == nil {
 			return errors.New("guidance delivery service unavailable")
@@ -181,13 +167,14 @@ func settleAdmittedKickPresentation(
 	return nil
 }
 
-// RecoverPendingPresentations scans durable reserved presentation_arbitrations
+// RedeliverPendingPresentations scans durable reserved presentation_arbitrations
 // independently of in-memory queues or waiter maps. Rows with durable
 // destination admission evidence are reconciled to presented without another
 // delivery; unadmitted rows are handed to redispatch for fenced recovery.
-func RecoverPendingPresentations(
+func RedeliverPendingPresentations(
 	ctx context.Context,
 	database *db.Store,
+	presentations *questionledgers.TaskPresenter,
 	redispatch func(context.Context, questionledgers.PendingPresentation) error,
 ) error {
 	if database == nil {
@@ -205,35 +192,15 @@ func RecoverPendingPresentations(
 
 	var errs []error
 	for _, p := range pending {
-		_, _, occ, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey)
-		if !ok {
+		if _, _, _, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey); !ok {
 			continue
 		}
-		durableReceipt, admitted, err := lookupDurableDestinationAdmission(ctx, database, p.DestinationSessionID, occ.TaskID)
+		settled, err := presentations.SettleAdmitted(ctx, p)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if admitted {
-			tx, err := database.BeginTx(ctx, nil)
-			if err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			_, confirmErr := questionledgers.ConfirmDurableAdmissionTx(
-				ctx, tx, occ,
-				p.DestinationSessionID,
-				questionledgers.Claimant{Kind: p.ClaimantKind, ID: p.ClaimantID, ReceiptID: p.ReceiptID},
-				durableReceipt,
-			)
-			if confirmErr != nil {
-				_ = tx.Rollback()
-				errs = append(errs, confirmErr)
-				continue
-			}
-			if err := tx.Commit(); err != nil {
-				errs = append(errs, err)
-			}
+		if settled {
 			continue
 		}
 		if redispatch != nil {
@@ -245,26 +212,27 @@ func RecoverPendingPresentations(
 	return errors.Join(errs...)
 }
 
-// PresentationRecoverer is implemented by each typed outcome owner (scans,
+// PresentationRedeliverer is implemented by each typed outcome owner (scans,
 // worker outcomes) so restart recovery reuses the exact same fact lookup and
 // envelope construction as first delivery without a duplicate prefix table.
-type PresentationRecoverer interface {
-	RecoverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (handled bool, err error)
+type PresentationRedeliverer interface {
+	RedeliverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (handled bool, err error)
 }
 
-// PresentationRecoveryOwner is the production owner that reconciles durable
+// PresentationRedelivery reconciles durable
 // admitted presentations and delegates unadmitted reservations to the same
 // typed outcome owners that perform first delivery, surfacing all failures.
-type PresentationRecoveryOwner struct {
-	Database   *db.Store
-	Scans      *coordinatorcontrol.Scans
-	Recoverers []PresentationRecoverer
-	OnError    func(error)
+type PresentationRedelivery struct {
+	Database      *db.Store
+	Presentations *questionledgers.TaskPresenter
+	Scans         *coordinatorcontrol.Scans
+	Redeliverers  []PresentationRedeliverer
+	OnError       func(error)
 }
 
-// RecoverOnce runs one recovery pass across pending scan retries and durable
+// Pass runs one recovery pass across pending scan retries and durable
 // reserved presentations, returning any failures.
-func (o *PresentationRecoveryOwner) RecoverOnce(ctx context.Context) error {
+func (o *PresentationRedelivery) Pass(ctx context.Context) error {
 	if o == nil {
 		return nil
 	}
@@ -275,7 +243,7 @@ func (o *PresentationRecoveryOwner) RecoverOnce(ctx context.Context) error {
 		}
 	}
 	if o.Database != nil {
-		if err := RecoverPendingPresentations(ctx, o.Database, o.redispatchUnadmitted); err != nil {
+		if err := RedeliverPendingPresentations(ctx, o.Database, o.Presentations, o.redispatchUnadmitted); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -289,12 +257,12 @@ func (o *PresentationRecoveryOwner) RecoverOnce(ctx context.Context) error {
 	return err
 }
 
-func (o *PresentationRecoveryOwner) redispatchUnadmitted(ctx context.Context, p questionledgers.PendingPresentation) error {
-	for _, r := range o.Recoverers {
+func (o *PresentationRedelivery) redispatchUnadmitted(ctx context.Context, p questionledgers.PendingPresentation) error {
+	for _, r := range o.Redeliverers {
 		if r == nil {
 			continue
 		}
-		handled, err := r.RecoverPresentation(ctx, p)
+		handled, err := r.RedeliverPresentation(ctx, p)
 		if err != nil {
 			return err
 		}
@@ -305,31 +273,20 @@ func (o *PresentationRecoveryOwner) redispatchUnadmitted(ctx context.Context, p 
 	return nil
 }
 
-// Start runs an immediate startup recovery pass followed by a bounded periodic
-// loop, surfacing errors via slog and OnError.
-func (o *PresentationRecoveryOwner) Start(ctx context.Context) func(context.Context) error {
-	if o == nil {
-		return func(context.Context) error { return nil }
-	}
-	loopCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = o.RecoverOnce(loopCtx)
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-loopCtx.Done():
-				return
-			case <-ticker.C:
-				_ = o.RecoverOnce(loopCtx)
-			}
+// Run makes a pass at once and then every presentationRedeliveryInterval. A
+// failed pass is surfaced and tried again; it never holds up serving.
+func (o *PresentationRedelivery) Run(ctx context.Context) error {
+	ticker := time.NewTicker(presentationRedeliveryInterval)
+	defer ticker.Stop()
+	tick := workcount.StartPeriodic("app.PresentationRedelivery", presentationRedeliveryInterval)
+	defer tick.Stop()
+	for {
+		_ = o.Pass(ctx)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			tick.Wake()
 		}
-	}()
-	return func(context.Context) error {
-		cancel()
-		<-done
-		return nil
 	}
 }

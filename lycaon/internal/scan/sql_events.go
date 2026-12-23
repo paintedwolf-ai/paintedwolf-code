@@ -44,8 +44,8 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 	if err := publishScanSummary(ctx, qtx, scan); err != nil {
 		return err
 	}
-	var boundSessions int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_scan_bindings WHERE scan_id = ?`, scan.ID).Scan(&boundSessions); err != nil {
+	boundSessions, err := qtx.CountScanSessions(ctx, scan.ID)
+	if err != nil {
 		return err
 	}
 	if boundSessions > 0 {

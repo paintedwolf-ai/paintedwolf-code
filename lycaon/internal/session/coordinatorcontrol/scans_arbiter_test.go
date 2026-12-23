@@ -23,7 +23,9 @@ import (
 
 type failingScanArbiter struct {
 	fail atomic.Bool
-	db   interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
+	db   interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	}
 }
 
 func (f *failingScanArbiter) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
@@ -92,8 +94,8 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	arb := &failingScanArbiter{db: database}
 	arb.fail.Store(true)
 	scans := &Scans{
-		Runtime: rt,
-		Arbiter: arb,
+		Runtime:       rt,
+		Presentations: questionledgers.NewTaskPresenter(arb, nil),
 		Wait: ScanWaitState{
 			Requested: func(_ context.Context, sessionID, _ string) bool {
 				return sessionID == "coord-scan"
@@ -150,12 +152,12 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	}
 	testutil.FailErr(t, "commit restart reserve", tx.Commit())
 
-	scans.DurableAdmissionReceipt = func(_ context.Context, sessionID, scanID string) (string, bool, error) {
-		if sessionID == "coord-scan" && scanID == "scan-restart" {
+	scans.Presentations = questionledgers.NewTaskPresenter(arb, func(_ context.Context, sessionID string, occ questionledgers.OccurrenceIdentity) (string, bool, error) {
+		if sessionID == "coord-scan" && occ.TaskID == "scan_done:scan-restart" {
 			return "msg-scan-restart", true, nil
 		}
 		return "", false, nil
-	}
+	})
 	beforeRestartWakes := wakeCount
 	sleep()
 	testutil.FailErr(t, "restart recovery scan finished", scans.FinishedErr(ctx, api.CodeScan{ID: "scan-restart", Status: api.CodeScanStatusComplete}))
@@ -170,7 +172,7 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 		t.Fatalf("settled scan row = (%q, %q), want (presented, msg-scan-restart)", state, receipt)
 	}
 
-	// 5. Crash after reservation, BEFORE admission: DurableAdmissionReceipt
+	// 5. Crash after reservation, BEFORE admission: the admission lookup
 	// returns admitted=false, so a restarted Scans recovers with bumped
 	// claim_generation and delivers once.
 	occPre := questionledgers.OccurrenceIdentity{Kind: "task", TaskID: "scan_done:scan-pre-admit"}
@@ -185,12 +187,9 @@ func TestScansFinishedArbiterFailsClosedAndRecoversDurableAdmission(t *testing.T
 	testutil.FailErr(t, "commit pre-admit reserve", txPre.Commit())
 
 	restartedScans := &Scans{
-		Runtime: rt,
-		Arbiter: arb,
-		Wait:    scans.Wait,
-		DurableAdmissionReceipt: func(context.Context, string, string) (string, bool, error) {
-			return "", false, nil
-		},
+		Runtime:       rt,
+		Presentations: questionledgers.NewTaskPresenter(arb, nil),
+		Wait:          scans.Wait,
 	}
 	beforePreWakes := wakeCount
 	sleep()

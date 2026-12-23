@@ -79,6 +79,9 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 			}}
 		}
 	}
+	if b.redelivery != nil {
+		byName["presentation-redelivery"] = registration{run: b.redelivery.Run}
+	}
 	if b.worker.poller != nil {
 		byName["worker-poller"] = registration{run: b.worker.poller.Run}
 	}

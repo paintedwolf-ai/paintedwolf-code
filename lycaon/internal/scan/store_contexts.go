@@ -151,29 +151,9 @@ func bindScanContextsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID
 	return changed, nil
 }
 
-func attachTransferredScanAudienceTx(ctx context.Context, tx *sql.Tx, scanID string) error {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT session_id FROM session_scan_bindings WHERE scan_id = ?`,
-		scanID,
-	)
+func attachTransferredScanAudienceTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID string) error {
+	sessions, err := qtx.ListScanSessionIDs(ctx, scanID)
 	if err != nil {
-		return err
-	}
-	var sessions []string
-	for rows.Next() {
-		var sid string
-		if err := rows.Scan(&sid); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if sid = strings.TrimSpace(sid); sid != "" {
-			sessions = append(sessions, sid)
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, sid := range sessions {

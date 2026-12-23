@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -33,12 +34,17 @@ func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDec
 	return req, ok, nil
 }
 
+type finishedTask struct{ task *api.WorkerTask }
+
+func (f finishedTask) Get(id string) (*api.WorkerTask, bool) { return f.task, id == f.task.ID }
+
 // EnvelopeForTerminal carries job identity, completion time, and digest ref,
 // without freezing worker_result at completion time.
 func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	digests := workeroutcomes.NewDigests()
 	digests.Put("job-1", "digest-body")
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests})
+	finished := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: digests, Tasks: finishedTask{&api.WorkerTask{ID: "job-1", CompletedAt: &finished}}})
 	called := false
 	results.SetResultNotices(func(_ context.Context, jobID string) (map[string]any, bool, error) {
 		called = true
@@ -51,8 +57,8 @@ func TestTerminalEnvelopeCarriesIdentityNotFrozenResultNotice(t *testing.T) {
 	if env.Subject != "job-1" {
 		t.Fatalf("Subject = %q, want %q", env.Subject, "job-1")
 	}
-	if env.CompletedAt == nil || env.CompletedAt.IsZero() {
-		t.Fatal("CompletedAt must be set")
+	if env.CompletedAt == nil || !env.CompletedAt.Equal(finished) {
+		t.Fatalf("CompletedAt = %v, want the task's %v", env.CompletedAt, finished)
 	}
 	if env.WorkerDigest != "digest-body" {
 		t.Fatalf("WorkerDigest = %q, want %q", env.WorkerDigest, "digest-body")

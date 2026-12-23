@@ -157,6 +157,7 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 	job, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, child.ID))
+	testdbseed.InsertWorkerRound(t, database, jobID)
 	if _, putErr := sessiondecisions.NewSQL(database).Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: child.ID, WorkerID: jobID, Question: "Choose the implementation", Options: []string{"A", "B"},
 	}); putErr != nil {

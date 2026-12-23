@@ -5541,6 +5541,9 @@ CREATE TABLE IF NOT EXISTS task_event_watermarks (
     PRIMARY KEY (task_id, session_id, ledger_epoch)
 ) STRICT, WITHOUT ROWID;
 
+CREATE INDEX IF NOT EXISTS idx_task_event_watermarks_session
+    ON task_event_watermarks(session_id);
+
 -- Per-visible-epoch captured high-water bounds so pruning never alters
 -- started_seq or settled_seq within a visibility basis.
 CREATE TABLE IF NOT EXISTS task_visible_watermarks (
@@ -5551,6 +5554,11 @@ CREATE TABLE IF NOT EXISTS task_visible_watermarks (
     settled_seq INTEGER CHECK (settled_seq IS NULL OR settled_seq >= started_seq),
     PRIMARY KEY (task_id, session_id, visible_epoch)
 ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_session
+    ON task_visible_watermarks(session_id);
+CREATE INDEX IF NOT EXISTS idx_task_visible_watermarks_epoch
+    ON task_visible_watermarks(visible_epoch);
 
 -- Immutable decision requests and lifecycle transitions (opened, answered, cleared).
 CREATE TABLE IF NOT EXISTS worker_decision_log (
@@ -5604,7 +5612,10 @@ CREATE TABLE IF NOT EXISTS presentation_admissions (
     receipt_id             TEXT NOT NULL CHECK (receipt_id != ''),
     admitted_at            TEXT NOT NULL,
     PRIMARY KEY (occurrence_key, destination_session_id)
-) STRICT;
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_presentation_admissions_destination
+    ON presentation_admissions(destination_session_id);
 
 CREATE TABLE IF NOT EXISTS presentation_reference_matches (
     match_id TEXT PRIMARY KEY CHECK (match_id != ''),
