@@ -145,3 +145,28 @@ func nonceOf(t *testing.T, framed string) string {
 	}
 	return framed[open+1 : closeIdx]
 }
+
+// Only the host's own last words before the closing delimiter are replaced;
+// the same words inside retrieved content stay as they were retrieved.
+func TestReplaceTrailingSuffixLeavesRetrievedContentAlone(t *testing.T) {
+	t.Parallel()
+	const notice = "[full result: pending]"
+	framed := Frame("fetch_url · example.com", "page says "+notice+"\nend\n"+notice, at)
+	got, ok := ReplaceTrailingSuffix(framed, notice, "[full result: read#1]")
+	if !ok {
+		t.Fatalf("the host suffix was not found in %q", framed)
+	}
+	body, unwrapped := Unwrap(got)
+	if !unwrapped || body != "page says "+notice+"\nend\n[full result: read#1]" {
+		t.Fatalf("body = %q, unwrapped=%t", body, unwrapped)
+	}
+	for name, text := range map[string]string{
+		"unframed":         "page " + notice,
+		"unclosed":         strings.TrimSuffix(framed, "⟫"),
+		"suffix elsewhere": Frame("fetch_url · example.com", notice+"\nend", at),
+	} {
+		if got, ok := ReplaceTrailingSuffix(text, notice, "x"); ok || got != text {
+			t.Errorf("%s: replaced=%t text=%q", name, ok, got)
+		}
+	}
+}

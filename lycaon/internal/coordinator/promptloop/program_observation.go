@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -24,9 +25,22 @@ func (l *toolBatch) tagProgramObservation(ctx context.Context, sessionID, tool s
 			msg.EvidenceHandles = append(msg.EvidenceHandles, handle)
 		}
 	}
+	tagProgramRow(msg)
+	return nil
+}
+
+// tagProgramRow leads a program's row with a tag for each of its handles.
+func tagProgramRow(msg *api.Message) {
 	msg.Content = prependEvidenceHandles(msg.Content, msg.EvidenceHandles)
 	msg.ToolResult.Content = prependEvidenceHandles(msg.ToolResult.Content, msg.EvidenceHandles)
-	return nil
+}
+
+func deliveryCoverage(deliveries []tools.SourceDeliveryTag) map[string]string {
+	coverage := make(map[string]string, len(deliveries))
+	for _, delivery := range deliveries {
+		coverage[delivery.Handle] = delivery.Coverage
+	}
+	return coverage
 }
 
 func deliveryHandles(deliveries []tools.SourceDeliveryTag) []string {
@@ -45,19 +59,23 @@ func (st *promptLoopTurnState) noteDeliveryCoverage(deliveries []tools.SourceDel
 	if st.deliveryCoverage == nil {
 		st.deliveryCoverage = make(map[string]string, len(deliveries))
 	}
-	for _, delivery := range deliveries {
-		st.deliveryCoverage[delivery.Handle] = delivery.Coverage
-	}
+	maps.Copy(st.deliveryCoverage, deliveryCoverage(deliveries))
 }
 
 // stateDeliveryCoverage writes coverage into a tagged row's leading tags.
 func (st *promptLoopTurnState) stateDeliveryCoverage(msg *api.Message) {
-	if st == nil || len(st.deliveryCoverage) == 0 {
+	if st != nil {
+		stateCoverage(msg, st.deliveryCoverage)
+	}
+}
+
+func stateCoverage(msg *api.Message, coverage map[string]string) {
+	if len(coverage) == 0 {
 		return
 	}
-	msg.Content = withTagCoverage(msg.Content, st.deliveryCoverage)
+	msg.Content = withTagCoverage(msg.Content, coverage)
 	if msg.ToolResult != nil {
-		msg.ToolResult.Content = withTagCoverage(msg.ToolResult.Content, st.deliveryCoverage)
+		msg.ToolResult.Content = withTagCoverage(msg.ToolResult.Content, coverage)
 	}
 }
 

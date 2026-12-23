@@ -828,6 +828,46 @@ func TestApplySaveAsProjectionGating(t *testing.T) {
 	}
 }
 
+// The recorded offer is the one the request carries, with and without save_as,
+// and a turn that gains or loses the option says why the schema changed.
+func TestSaveAsOfferIsRecordedAsDispatched(t *testing.T) {
+	input := tools.ToolMeta{Name: "fetch_url", ArgsSchema: map[string]any{
+		"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}},
+	}}
+	project := func(writeAllowed bool) *modelcall.PromptProvenance {
+		selection := modelcall.ToolSelection{}
+		selection.Decide(input, input, modelcall.ToolSurface, "", nil)
+		turn := TurnTools{selection: selection, Metas: []tools.ToolMeta{input, {Name: "command", ArgsSchema: map[string]any{"type": "object"}}}}
+		frame := inject.CoordinatorTurnFrame{}
+		frame.Machine.Surface.SessionScratchDir = "/tmp/scratch-session"
+		reader := toolreach.TableFromPrograms(func(name string) bool { return name == "cat" })
+		applySaveAsProjection(&turn, &api.Session{Mode: api.SessionModeAgent}, frame, reader, false, writeAllowed)
+		prov := modelcall.BuildPromptProvenance(nil, turn.Metas, "session", "coordinator", "same")
+		prov.ToolSelection = turn.selection
+		return prov
+	}
+	source := func(prov *modelcall.PromptProvenance) modelcall.PromptSourceEntry {
+		for _, src := range prov.Sources {
+			if src.SourceID == "tool:fetch_url" {
+				return src
+			}
+		}
+		t.Fatal("the request carries no fetch_url source")
+		return modelcall.PromptSourceEntry{}
+	}
+	for _, allowed := range []bool{true, false} {
+		from, to := project(allowed), project(!allowed)
+		before := source(from)
+		if recorded := from.ToolSelection["tool:fetch_url"].Offered; recorded != before.ContentDigest {
+			t.Fatalf("save_as offered=%t: recorded offer %x is not the dispatched %x", allowed, recorded, before.ContentDigest)
+		}
+		got := to.ToolSelection.TransitionReceipts(from.ToolSelection, map[string]modelcall.PromptSourceEntry{before.SourceID: before}, to.Sources)
+		if len(got) != 1 || got[0].SourceID != before.SourceID || got[0].Reason != string(modelcall.ToolSaveAs) {
+			t.Fatalf("save_as offered=%t: transition receipts = %+v", allowed, got)
+		}
+	}
+}
+
 func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 	makeSchema := func() map[string]any {
 		return map[string]any{

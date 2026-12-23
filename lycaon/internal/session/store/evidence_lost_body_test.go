@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
@@ -147,5 +151,72 @@ func TestLedgerReadErrorDoesNotConsumeDamageDiagnostic(t *testing.T) {
 	testutil.FailErr(t, "load damaged", err)
 	if !ledger.BodyUnavailable("read#1") || store.core.lostBodies.Len() != 1 {
 		t.Fatal("damage diagnostic lost")
+	}
+}
+
+// A handle stands for the full text only while its record is complete, its
+// stored body is readable, and its bytes are the ones the caller holds.
+func TestEvidenceHandleResolvesOnlyItsCompleteStoredText(t *testing.T) {
+	store, sessionID, bodyPath := lostBodyFixture(t)
+	ctx := t.Context()
+	const detail = "first finding\nsecond finding"
+	digest := func(text string) string {
+		sum := sha256.Sum256([]byte(text))
+		return hex.EncodeToString(sum[:])
+	}
+	whole, err := store.Evidence.CommitAdvisoryDetail(ctx, sessionID, "", "command", detail, false)
+	testutil.FailErr(t, "commit whole detail", err)
+	cut, err := store.Evidence.CommitAdvisoryDetail(ctx, sessionID, "", "command", detail, true)
+	testutil.FailErr(t, "commit cut detail", err)
+	ledger, err := store.Evidence.LoadLedger(ctx, sessionID)
+	testutil.FailErr(t, "LoadLedger", err)
+	if rec, ok := evidence.ResolveHandle(ledger, whole); !ok || rec.Path != "" || strings.Join(rec.Body, "\n") != detail {
+		t.Fatalf("stored detail = %+v, found=%t", rec, ok)
+	}
+	size := int64(len(detail))
+	for name, tc := range map[string]struct {
+		session, handle, digest string
+		bytes                   int64
+		full                    bool
+	}{
+		"complete":        {sessionID, whole, digest(detail), size, true},
+		"truncated":       {sessionID, cut, digest(detail), size, false},
+		"other text":      {sessionID, whole, digest("other"), size, false},
+		"other length":    {sessionID, whole, digest(detail), size + 1, false},
+		"other session":   {"other-session", whole, digest(detail), size, false},
+		"unknown handle":  {sessionID, "advisory#99", digest(detail), size, false},
+		"no digest given": {sessionID, whole, "", size, false},
+	} {
+		if got := store.Evidence.ResolveEvidenceHandleFull(ctx, tc.session, tc.handle, tc.digest, tc.bytes); got != tc.full {
+			t.Errorf("%s: full=%t, want %t", name, got, tc.full)
+		}
+	}
+	const read = "42| token check"
+	if !store.Evidence.ResolveEvidenceHandleFull(ctx, sessionID, "read#1", digest(read), int64(len(read))) {
+		t.Error("a complete read does not stand for its text")
+	}
+	testutil.FailErr(t, "remove body file", os.Remove(bodyPath))
+	if store.Evidence.ResolveEvidenceHandleFull(ctx, sessionID, "read#1", digest(read), int64(len(read))) {
+		t.Error("a handle whose stored body is gone still stands for its text")
+	}
+}
+
+func TestAdvisoryDetailNeedsASessionAndALiveRequest(t *testing.T) {
+	store, sessionID, _ := lostBodyFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	if _, err := store.Evidence.CommitAdvisoryDetail(ctx, " ", "", "command", "detail", false); err == nil {
+		t.Error("detail was stored without a session")
+	}
+	if _, err := store.Evidence.CommitAdvisoryDetail(ctx, "missing-session", "", "command", "detail", false); err == nil {
+		t.Error("detail was stored for a session that does not exist")
+	}
+	cancel()
+	if _, err := store.Evidence.CommitAdvisoryDetail(ctx, sessionID, "", "command", "detail", false); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled commit = %v", err)
+	}
+	ledger, err := store.Evidence.LoadLedger(t.Context(), sessionID)
+	testutil.FailErr(t, "LoadLedger", err)
+	if _, ok := evidence.ResolveHandle(ledger, "advisory#1"); ok {
+		t.Error("a refused commit left a record")
 	}
 }
