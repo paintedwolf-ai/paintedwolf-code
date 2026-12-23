@@ -1418,6 +1418,101 @@
         "plans"
       ]
     },
+    "DatabaseReviewAction": {
+      "values": [
+        "inspect",
+        "apply",
+        "cancel",
+        "reconcile",
+        "authorize",
+        "decline"
+      ]
+    },
+    "DatabaseReviewOperation": {
+      "values": [
+        "rename",
+        "retarget",
+        "sql"
+      ]
+    },
+    "DatabaseReviewReason": {
+      "values": [
+        "stale_snapshot",
+        "invalid_selection",
+        "incomplete_inventory",
+        "incomplete_source",
+        "unsafe_rename",
+        "unsafe_retarget",
+        "invalid_edits",
+        "overlapping_or_stale",
+        "binding_changed",
+        "incomplete_recheck",
+        "preview_too_large",
+        "cannot_validate_source",
+        "destination_scope",
+        "destination_revision_unavailable",
+        "destination_changed",
+        "destination_unavailable",
+        "source_changed",
+        "no_publication",
+        "inspect_source_ledger"
+      ]
+    },
+    "DatabaseReviewState": {
+      "values": [
+        "pending",
+        "ready",
+        "refused",
+        "canceled",
+        "applying",
+        "applied",
+        "partial",
+        "failed",
+        "awaiting_approval",
+        "authorized",
+        "declined"
+      ]
+    },
+    "DatabaseWriteEffect": {
+      "values": [
+        "drop_table",
+        "drop_view",
+        "drop_index",
+        "drop_column",
+        "alter_table",
+        "create_table",
+        "create_view",
+        "create_index",
+        "insert_or_update",
+        "replace",
+        "delete_or_update",
+        "delete_all",
+        "delete_filtered",
+        "delete",
+        "update_or_replace",
+        "update_all",
+        "update_filtered",
+        "update",
+        "insert",
+        "schema_change"
+      ],
+      "groups": {
+        "destructive": [
+          "drop_table",
+          "drop_column",
+          "insert_or_update",
+          "replace",
+          "delete_or_update",
+          "delete_all",
+          "delete_filtered",
+          "delete",
+          "update_or_replace",
+          "update_all",
+          "update_filtered",
+          "update"
+        ]
+      }
+    },
     "DetectionPackRejectCode": {
       "values": [
         "project_unknown_id",

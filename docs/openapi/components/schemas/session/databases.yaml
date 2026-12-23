@@ -7,7 +7,7 @@ components:
       required: [table, effect, existing_rows]
       properties:
         table: {type: string}
-        effect: {$ref: ../database-write-effect.generated.yaml#/components/schemas/DatabaseWriteEffect}
+        effect: {x-go-type: "string", $ref: ../database-write-effect.generated.yaml#/components/schemas/DatabaseWriteEffect}
         existing_rows: {type: integer, format: int64}
     DatabasePlan:
       type: object
@@ -17,14 +17,14 @@ components:
       properties:
         proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID}
         digest: {type: string}
-        operation: {$ref: ../database-review-operation.generated.yaml#/components/schemas/DatabaseReviewOperation}
-        state: {$ref: ../database-review-state.generated.yaml#/components/schemas/DatabaseReviewState}
+        operation: {x-go-type: "string", $ref: ../database-review-operation.generated.yaml#/components/schemas/DatabaseReviewOperation}
+        state: {x-go-type: "string", $ref: ../database-review-state.generated.yaml#/components/schemas/DatabaseReviewState}
         files: {type: integer}
-        reason: {$ref: ../database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason}
+        reason: {x-go-type: "string", $ref: ../database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason}
         allowed_actions:
           type: array
           description: What this caller can do with the proposal now. The review route refuses anything else.
-          items: {$ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
+          items: {x-go-type: "string", $ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
         generation: {type: integer, format: int64}
         parameter_count: {type: integer}
         impacts:
@@ -90,7 +90,7 @@ components:
         root_id: {type: string, format: uuid, x-go-name: RootID}
         proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID, minLength: 64, maxLength: 64}
         digest: {type: string, minLength: 64, maxLength: 64}
-        action: {$ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
+        action: {x-go-type: "string", $ref: ../database-review-action.generated.yaml#/components/schemas/DatabaseReviewAction}
     DatabaseReviewResult:
       type: object
       x-go-generate: true

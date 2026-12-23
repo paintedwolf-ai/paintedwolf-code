@@ -163,7 +163,7 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
 	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
 	// A review shows at most 8 KiB of names.
-	shell.ReviewDenied:   {script: `sqlite3 "$db/root.db" 'CREATE TABLE "` + strings.Repeat("n", 9000) + `"(i); DROP TABLE "` + strings.Repeat("n", 9000) + `"'`},
+	shell.ReviewDenied:   {script: strings.ReplaceAll(`sqlite3 "$db/root.db" 'CREATE TABLE NAME(i); INSERT INTO NAME VALUES(1); DROP TABLE NAME'`, "NAME", `"`+strings.Repeat("n", 9000)+`"`)},
 	shell.Admission:      {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
 	shell.Execution:      {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
 	shell.BudgetExceeded: {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},

@@ -876,7 +876,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Inspect, explicitly apply or cancel one source edit proposal by digest */
+        /** Inspect, apply, cancel or reconcile one source proposal, or authorize or decline one SQL command, by digest */
         post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
@@ -9713,28 +9713,55 @@ export interface components {
         };
         DatabaseImpact: {
             table: string;
-            effect: string;
+            effect: components["schemas"]["DatabaseWriteEffect"];
             /** Format: int64 */
             existing_rows: number;
         };
         DatabasePlan: {
             proposal_id: string;
             digest: string;
-            operation: string;
-            state: string;
+            operation: components["schemas"]["DatabaseReviewOperation"];
+            state: components["schemas"]["DatabaseReviewState"];
             files: number;
-            reason: string;
+            reason?: components["schemas"]["DatabaseReviewReason"];
+            /** @description What this caller can do with the proposal now. The review route refuses anything else. */
+            allowed_actions: components["schemas"]["DatabaseReviewAction"][];
             /** Format: int64 */
             generation: number;
             parameter_count: number;
             impacts: components["schemas"]["DatabaseImpact"][];
         };
+        /**
+         * @description What a person can do with a proposal.
+         * @enum {string}
+         */
+        DatabaseReviewAction: "inspect" | "apply" | "cancel" | "reconcile" | "authorize" | "decline";
+        /**
+         * @description What a proposal waiting for a person would do.
+         * @enum {string}
+         */
+        DatabaseReviewOperation: "rename" | "retarget" | "sql";
+        /**
+         * @description Why a source proposal came to nothing, or to less than it proposed.
+         * @enum {string}
+         */
+        DatabaseReviewReason: "stale_snapshot" | "invalid_selection" | "incomplete_inventory" | "incomplete_source" | "unsafe_rename" | "unsafe_retarget" | "invalid_edits" | "overlapping_or_stale" | "binding_changed" | "incomplete_recheck" | "preview_too_large" | "cannot_validate_source" | "destination_scope" | "destination_revision_unavailable" | "destination_changed" | "destination_unavailable" | "source_changed" | "no_publication" | "inspect_source_ledger";
+        /**
+         * @description How far a proposal has come.
+         * @enum {string}
+         */
+        DatabaseReviewState: "pending" | "ready" | "refused" | "canceled" | "applying" | "applied" | "partial" | "failed" | "awaiting_approval" | "authorized" | "declined";
+        /**
+         * @description What a statement does to one table.
+         * @enum {string}
+         */
+        DatabaseWriteEffect: "drop_table" | "drop_view" | "drop_index" | "drop_column" | "alter_table" | "create_table" | "create_view" | "create_index" | "insert_or_update" | "replace" | "delete_or_update" | "delete_all" | "delete_filtered" | "delete" | "update_or_replace" | "update_all" | "update_filtered" | "update" | "insert" | "schema_change";
         DatabaseReviewRequest: {
             /** Format: uuid */
             root_id: string;
             proposal_id: string;
             digest: string;
-            action: string;
+            action: components["schemas"]["DatabaseReviewAction"];
         };
         DatabaseReviewResult: {
             plan: components["schemas"]["DatabasePlan"];
@@ -22435,6 +22462,7 @@ export interface operations {
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["UnprocessableContent"];
+            429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
@@ -35651,6 +35679,11 @@ export type DatabaseGapScope = components["schemas"]["DatabaseGapScope"];
 export type SessionDatabase = components["schemas"]["SessionDatabase"];
 export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
 export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewAction = components["schemas"]["DatabaseReviewAction"];
+export type DatabaseReviewOperation = components["schemas"]["DatabaseReviewOperation"];
+export type DatabaseReviewReason = components["schemas"]["DatabaseReviewReason"];
+export type DatabaseReviewState = components["schemas"]["DatabaseReviewState"];
+export type DatabaseWriteEffect = components["schemas"]["DatabaseWriteEffect"];
 export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
 export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
