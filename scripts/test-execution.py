@@ -320,9 +320,11 @@ class Queue:
 
 class Lease:
     def __init__(self, queue, name, workers, metadata=None):
+        from verification_lifecycle.thinmint import scheduler_revision
         self.queue = queue
         self.entry = {"pid": os.getpid(), "owner_identity": owner_identity(os.getpid()),
                       "name": name, "source": os.getcwd(), "workers": workers,
+                      "scheduler_revision": scheduler_revision(),
                       "state": "queued", "queued_at": time.time()}
         self.entry.update(metadata or {})
         self.path = None
@@ -416,15 +418,24 @@ def bounded_go_arguments(arguments, environment):
     return env, result
 
 
-def run(queue, name, command, spec=EXCLUSIVE, record=False):
+def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
     if queue.inherited():
         os.execvpe(command[0], command, os.environ)
+    from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
     ceiling = worker_budget(os.environ)
-    with Lease(queue, name, ceiling, {"kind": "invocation"}) as lease, \
+    if thinmint_plan is not None:
+        ceiling = admission_ceiling(thinmint_plan, ceiling)
+    metadata = {"kind": "invocation", "scheduler_revision": scheduler_revision()}
+    if label is not None:
+        metadata["label"] = label
+    source = lock_source(name, spec)
+    if source is not None:
+        metadata["lock_source"] = source
+    with Lease(queue, name, ceiling, metadata) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
-                        order_of(lease.entry)) as reservation, \
+                        order_of(lease.entry), metadata=metadata) as reservation, \
             contextlib.ExitStack() as leases, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
@@ -434,7 +445,11 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
         lease.acquire(reservation)
-        env = foreground_git_environment(bounded_environment(os.environ, workers))
+        if thinmint_plan is not None:
+            child_env, command = prepare_execution(thinmint_plan, command, os.environ, workers)
+            env = foreground_git_environment(child_env)
+        else:
+            env = foreground_git_environment(bounded_environment(os.environ, workers))
         env.pop("PW_TEST_STAGE_PROGRESS", None)
         progress = lease.path.with_suffix(".progress") if spec.get("progress") else None
         if progress is not None:
@@ -520,11 +535,17 @@ def main():
                                           "go-arguments", "backstop", "plan", "batch-supervise", "batch-execute",
                                           "job-supervise"])
     parser.add_argument("--name", default="verification")
+    parser.add_argument("--label", default=None)
     parser.add_argument("--reason", default="Paused by request")
     arguments = sys.argv[1:]
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     args = parser.parse_args(arguments[:separator])
     command = arguments[separator + 1:]
+    if args.label is not None:
+        if args.action != "run":
+            raise ValueError("--label is only supported for run")
+        from verification_lifecycle.thinmint import validate_label
+        validate_label(args.label)
     if args.action == "go-arguments":
         env, bounded = bounded_go_arguments(command, os.environ)
         values = [env[name] for name in ("GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS")]
@@ -632,7 +653,11 @@ def main():
     if task_request:
         # A selection measures part of a target, so only a whole-target run joins its history.
         return reported_run(queue, args.name, command, spec, record="--" not in task_request[2])
-    return run(queue, args.name, command, spec)
+    thinmint_plan = None
+    if args.action == "run" and args.name == "thinmint":
+        from verification_lifecycle.thinmint import validate_command
+        thinmint_plan = validate_command(command, os.environ)
+    return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 
 def reported_run(queue, name, command, spec, record):

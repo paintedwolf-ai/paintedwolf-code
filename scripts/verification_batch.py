@@ -14,7 +14,8 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history
 from verification_plan import compatibility, outcome_exit
-from verification_resources import blocked_reason, foreground_git_environment, order_of
+from verification_resources import blocked_reason, explain_block, foreground_git_environment, order_of
+from verification_lifecycle.grants import minimum
 from verification_health import annotate, identity, owner_identity, report
 from artifact_paths import artifact_root
 from verification_state import read_json, read_optional, write_json
@@ -83,10 +84,15 @@ def waiting_admissions(entry):
             for spec in admissions(entry)]
 
 
+def admission_block(entry, records):
+    """A request can make progress once any of its stages could start; the detail explains its first wait."""
+    details = [explain_block({**spec, "ticket": "~"}, records) for spec in waiting_admissions(entry)]
+    return None if None in details else details[0]
+
+
 def admission_blocked(entry, records):
-    """A request can make progress once any of its stages could start; the reason names its first stage's wait."""
-    reasons = [blocked_reason({**spec, "ticket": "~"}, records) for spec in waiting_admissions(entry)]
-    return None if None in reasons else reasons[0]
+    detail = admission_block(entry, records)
+    return detail["reason"] if detail is not None else None
 
 
 def batch_prefix(entries, operations):
@@ -124,6 +130,22 @@ def status_details(queue):
     reservations = {operation.get("batch"): operation for operation in status["operations"]}
     label = lambda entry: f"{entry['name']} ({entry['ticket']})"
     for entry in status["runs"]:
+        entry["scheduler_revision"] = entry.get("scheduler_revision") or "unknown"
+        reservation = reservations.get(entry["ticket"])
+        if reservation is not None:
+            if "label" in reservation and "label" not in entry:
+                entry["label"] = reservation["label"]
+            entry["requested_max"] = reservation.get("requested_max", entry.get("workers"))
+            entry["effective_min"] = minimum(reservation)
+            entry["current_grant"] = (reservation.get("admitted_workers", reservation.get("workers"))
+                                      if entry["state"] == "running" else None)
+            if reservation.get("lock_source") is not None:
+                entry["lock_source"] = reservation["lock_source"]
+        elif entry.get("admission"):
+            admission = entry["admission"]
+            entry["requested_max"] = entry.get("workers")
+            entry["effective_min"] = minimum(admission)
+            entry["current_grant"] = admission.get("workers") if entry["state"] == "running" else None
         if entry.get("kind") == "batch":
             entry["progress"] = read_optional(Path(entry["directory"]) / "progress.json")
             continue
@@ -132,23 +154,39 @@ def status_details(queue):
             entry.update(state="sharing", batch=assigned)
             continue
         if entry["state"] != "queued":
+            if reservation is not None and reservation.get("locks"):
+                entry.setdefault("relevant_lock", reservation["locks"][0])
             continue
+        detail = None
         if status["paused"]:
             reason = "paused"
         elif entry.get("kind") != "request":
-            reason = (reservations.get(entry["ticket"]) or {}).get("blocked_on")
+            if reservation is not None:
+                detail = explain_block(reservation, status["operations"])
+                reason = detail["reason"] if detail is not None else reservation.get("blocked_on")
+            else:
+                reason = None
         elif len(active) >= MAX_ACTIVE_BATCHES:
             reason = "active batch limit"
         elif entry not in eligible:
             earlier = waiting[:waiting.index(entry)]
             older = [spec for run in earlier for spec in waiting_admissions(run)]
-            reason = admission_blocked(entry, [*older, *status["operations"]])
+            detail = admission_block(entry, [*older, *status["operations"]])
+            reason = detail["reason"] if detail is not None else None
             if reason is None and earlier:
                 reason = "earlier request: " + label(earlier[0])
+                detail = {"reason": reason, "blocking_ticket": earlier[0]["ticket"],
+                          "earlier_operation": {"ticket": earlier[0]["ticket"], "name": earlier[0]["name"]}}
         else:
-            reason = blocked_reason({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
-                                    status["operations"])
+            detail = explain_block({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
+                                   status["operations"])
+            reason = detail["reason"] if detail is not None else None
         entry["blocked_on"] = reason
+        if detail is not None:
+            for key in ("blocking_ticket", "relevant_lock", "lock_source",
+                        "required_workers", "free_workers", "earlier_operation"):
+                if detail.get(key) is not None:
+                    entry[key] = detail[key]
     return advisories.observe(queue, annotate(queue, status))
 
 
