@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,9 +59,7 @@ VALUES (?,?,?,?,'pending',?,'notes.txt','{}','[]',?,'',?)`, id, session, project
 	testutil.FailErr(t, "close released store", released.Close())
 
 	testutil.FailErr(t, "upgrade released store", db.UpgradeStaged(ctx, path))
-	store, err := db.Open(path)
-	testutil.FailErr(t, "open upgraded store", err)
-	t.Cleanup(func() { _ = store.Close() })
+	store := testdbfixture.OpenPath(t, path)
 	calls := invocation.NewSQLRecorder(store)
 	_, err = calls.InterruptRunning(ctx)
 	testutil.FailErr(t, "settle calls of the stopped host", err)

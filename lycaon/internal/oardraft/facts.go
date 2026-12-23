@@ -99,6 +99,11 @@ func upgradeFacts(doc *yaml.Node) error {
 	}
 	// The rule loader reports a condition that does not lex.
 	if when := value(doc, "when"); when != nil && when.Kind == yaml.ScalarNode {
+		// The candidate asked this of a tool by name, and only the tool of the
+		// call could answer yes. OAR 1.0 states it of the call.
+		if stated, err := oarcore.ReplaceConditionCalls(when.Value, "path_outside_scope", "(path_outside_scope && tool == (", "))"); err == nil {
+			when.Value = stated
+		}
 		if renamed, err := oarcore.RenameConditionReferences(when.Value, keep("when")); err == nil {
 			when.Value = renamed
 		}

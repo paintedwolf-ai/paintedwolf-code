@@ -74,6 +74,18 @@ func TestUpgradeRenamesTheToolSelector(t *testing.T) {
 	}
 }
 
+func TestUpgradeStatesAPathOutsideScopeOfTheCall(t *testing.T) {
+	out, _, err := oardraft.Upgrade([]byte("oar: '1.0'\nid: X\nkind: policy\nanchor: tool.pre_invoke\neffect: block\nwhen: 'path_outside_scope(tool) || (size(tool) > 9 && !path_outside_scope(\"read\"))'\n"))
+	testutil.FailErr(t, "upgrade", err)
+	doc := decode(t, out)
+	if doc["when"] != `(path_outside_scope && tool == (tool)) || (size(tool) > 9 && !(path_outside_scope && tool == ("read")))` {
+		t.Errorf("condition = %v", doc["when"])
+	}
+	if !reflect.DeepEqual(doc["requires_facts"], []any{"path_outside_scope"}) {
+		t.Errorf("facts = %v", doc["requires_facts"])
+	}
+}
+
 func TestUpgradeKeepsJSONDocumentsJSON(t *testing.T) {
 	out, upgraded, err := oardraft.Upgrade([]byte(`{"oar":"1.0","id":"X","kind":"policy","anchor":"tool.rejected","effect":"warn"}`))
 	testutil.FailErr(t, "upgrade", err)

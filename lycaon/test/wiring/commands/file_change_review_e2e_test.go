@@ -95,6 +95,9 @@ func (r *reviewScopeRun) promptAnswering(t *testing.T, ctx context.Context, appr
 			beforeAnswer()
 			decision := &hitl.DecisionResult{Approved: approve}
 			var content *hitl.ContentApplyResolve
+			if approve && card.ToolApproval != nil {
+				decision.OptionID = card.ToolApproval.Plan.RecommendedOptionID
+			}
 			if card.Kind == wire.CheckpointKindContentApply {
 				decision, content = nil, &hitl.ContentApplyResolve{Decision: wire.ContentApplyReject}
 				if approve {
