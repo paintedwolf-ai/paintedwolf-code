@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -271,5 +272,45 @@ func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
 	c.Close()
 	if c.Stats().Bytes != 0 {
 		t.Fatal("prefix charges survived close")
+	}
+}
+
+type comparedLease struct {
+	*lease
+	base *lease
+}
+
+func (l comparedLease) Base(context.Context) (View, error) { return l.base, nil }
+
+// A comparison knows how much it left out exactly when it left out nothing.
+func TestComparisonStatesWhatItOmits(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		live, base := fixture(map[string]string{"a.py": "after"}), fixture(map[string]string{"a.py": "before"})
+		base.id.SnapshotID, base.incomplete = "zero", partial
+		c := NewCacheWithBudget(nil)
+		s := NewSourceWithBudget(c, comparedLease{live, base}, &countedParser{}, c.memory.external)
+		r, err := s.Load(t.Context(), historical)
+		if err != nil {
+			t.Fatalf("compare: %v", err)
+		}
+		seen, known := 0, false
+		for _, row := range r.Tables["coverage"] {
+			if !slices.Contains(historical, row[1].(string)) {
+				continue
+			}
+			seen++
+			complete := row[2] == int64(1)
+			known = known || complete
+			if (row[4] == int64(0)) != complete || (row[4] == nil) == complete {
+				t.Errorf("partial base %t: %v", partial, row)
+			}
+		}
+		if seen != len(historical) || known == partial {
+			t.Errorf("partial base %t: %d of %d relations covered, any complete %t", partial, seen, len(historical), known)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		c.Close()
 	}
 }

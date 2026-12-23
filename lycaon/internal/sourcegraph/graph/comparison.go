@@ -82,7 +82,12 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 				}
 			}
 		}
-		out.add("coverage", "", name, bit(certain), int64(len(out[name])), nil)
+		// Nothing is known to be missing, or the amount missing is unknown.
+		var omitted any
+		if certain {
+			omitted = int64(0)
+		}
+		out.add("coverage", "", name, bit(certain), int64(len(out[name])), omitted)
 	}
 	if err := view.Validate(ctx); err != nil {
 		return err

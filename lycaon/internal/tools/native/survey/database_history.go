@@ -102,12 +102,17 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		return true
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, raw []byte) error {
-		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
+		if len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
+		}
+		if _, dup := b.base.files[name]; dup {
+			partial = true
+			return nil
 		}
 		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
 		if err != nil || len(text) > graph.MaxFileBytes {
-			return graph.ErrLimit
+			partial = true
+			return nil
 		}
 		release, err := v.Memory.ReserveProgramState(ctx, int64(len(text)))
 		if err != nil {
@@ -117,7 +122,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		b.base.files[name] = databaseCapture{file, text, release}
 		files = append(files, file)
 		return nil
-	})
+	}, func(string) { partial = true })
 	return b.base.remember(ctx, files, partial || err != nil)
 }
 
