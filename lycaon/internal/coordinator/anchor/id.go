@@ -64,6 +64,7 @@ const (
 	InjectTurnState               ID = "inject.turn_state"
 	InjectCommandJobs             ID = "inject.command_jobs"
 	InjectWorkerMessages          ID = "inject.worker_messages"
+	InjectWorkerCharter           ID = "inject.worker_charter"
 	InjectWorkerRound             ID = "inject.worker_round"
 	InjectToolProcedures          ID = "inject.tool_procedures"
 	InjectSkillProcedure          ID = "inject.skill_procedure"

@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -69,6 +71,52 @@ func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	}}, nil
 }
 
+// workerCharterCases renders inject.RenderWorkerCharter over each charter
+// section present or absent and with or without a coordinator supplement.
+func workerCharterCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
+	knobs := []casegen.Knob{
+		indexKnob("known_facts", []string{"part.known_facts"}, []string{"none", "two"}),
+		indexKnob("constraints", []string{"part.constraints"}, []string{"none", "two"}),
+		indexKnob("done_when", []string{"part.done_when"}, []string{"none", "two"}),
+		indexKnob("context_refs", []string{"part.context_refs"}, []string{"none", "two"}),
+		indexKnob("shared_context", []string{"part.shared_context"}, []string{"none", "set"}),
+		indexKnob("supplement", []string{"part.supplement"}, []string{"none", "set"}),
+	}
+	return []guidanceCase{{
+		unit: "guidance/worker-charter", recipient: unscopedRecipient, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			charter := api.WorkerTaskCharter{Goal: "Fix the parser."}
+			if knobValue[int](knobs, set, "known_facts") == 1 {
+				charter.KnownFacts = []string{"Fact A", "Fact B"}
+			}
+			if knobValue[int](knobs, set, "constraints") == 1 {
+				charter.Constraints = []string{"Stay in scope", "Keep public API"}
+			}
+			if knobValue[int](knobs, set, "done_when") == 1 {
+				charter.DoneWhen = []string{"Tests pass", "Diff reviewed"}
+			}
+			if knobValue[int](knobs, set, "context_refs") == 1 {
+				charter.ContextRefs = []string{"parser.go", "lexer.go"}
+			}
+			if knobValue[int](knobs, set, "shared_context") == 1 {
+				charter.SharedContext = "Shared interface contract."
+			}
+			if knobValue[int](knobs, set, "supplement") == 1 {
+				charter.Supplement = &api.WorkerTaskCharter{
+					Goal:       "Focus on edge cases.",
+					KnownFacts: []string{"Empty input panics"},
+					DoneWhen:   []string{"Empty input returns error"},
+				}
+			}
+			text, err := inject.RenderWorkerCharter(ctx, e.inj, charter)
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return e.unscopedRender(text), nil
+		},
+	}}, nil
+}
+
 // workerRoundCases renders inject.RenderWorkerRoundBlock over the round
 // frames workerrecords produces: the first round, and later rounds that
 // retained, refreshed or reset the workspace after the prior change settled.
@@ -107,7 +155,10 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
 			}
-			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
+			block, err := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
+			if err != nil {
+				return guidanceRender{}, err
+			}
 			return e.unscopedRender(block.Header), nil
 		},
 	}}, nil
@@ -546,6 +597,8 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		indexKnob("mode", []string{"scope_mode", "scope_has_git", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),
+		indexKnob("charter", []string{"charter", "part.supplement"}, []string{"minimal", "full-supplement"}),
+		indexKnob("elisions", []string{"elisions", "note.list"}, []string{"none", "all"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-task-assignment", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -570,6 +623,42 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			}
 			if knobValue[int](knobs, set, "paths") == 1 {
 				in.Scope.Paths = []string{"overlay_skills.go"}
+			}
+			if knobValue[int](knobs, set, "charter") == 1 {
+				in.Charter = api.WorkerTaskCharter{
+					Goal: "Complete the assigned slice.", SharedContext: "Shared context.",
+					KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
+					DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
+					Supplement: &api.WorkerTaskCharter{
+						Goal: "Extra focus.", DoneWhen: []string{"Edge cases covered"},
+					},
+				}
+			}
+			if knobValue[int](knobs, set, "elisions") == 1 {
+				over := func(n int, prefix string) []string {
+					out := make([]string, n)
+					for i := range out {
+						out[i] = fmt.Sprintf("%s-%d", prefix, i)
+					}
+					return out
+				}
+				in.ProjectDir = "../../../.."
+				in.Scope.Paths = append([]string{"pkg/api/types.generated.go"}, over(inject.MaxScopePaths, "pkg/path")...)
+				in.Attachments = make([]promptattach.ForwardedAttachment, inject.MaxForwardedAttachments+1)
+				for i := range in.Attachments {
+					in.Attachments[i] = promptattach.ForwardedAttachment{
+						Filename: fmt.Sprintf("a%d.txt", i), MIME: "text/plain",
+						Path: fmt.Sprintf("prompt-attachments/x/a%d.txt", i), Kind: promptattach.ForwardedPayload,
+					}
+				}
+				fields := make([]inject.RecordedVerdictField, inject.MaxRecordedVerdictFields+1)
+				for i := range fields {
+					fields[i] = inject.RecordedVerdictField{Name: fmt.Sprintf("f%d", i), Value: "ok"}
+				}
+				in.RecordedVerdicts = make([]inject.RecordedVerdict, inject.MaxRecordedVerdicts+1)
+				for i := range in.RecordedVerdicts {
+					in.RecordedVerdicts[i] = inject.RecordedVerdict{Phase: "claims", EvidenceKey: fmt.Sprintf("k%d", i), Fields: fields}
+				}
 			}
 			switch knobValue[int](knobs, set, "coverage") {
 			case 1:
@@ -596,6 +685,7 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
+		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/worker-leg", recipient: interactions.RecipientWorker, knobs: knobs,
@@ -608,6 +698,36 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"
+			}
+			if knobValue[int](knobs, set, "partial") == 1 {
+				over := pongoplain.MaxCollectionItems + 1
+				stringsOf := func(prefix string) []string {
+					out := make([]string, over)
+					for i := range out {
+						out[i] = fmt.Sprintf("%s-%d", prefix, i)
+					}
+					return out
+				}
+				lc.Checklist = stringsOf("step")
+				lc.FailedLeaves = stringsOf("leaf")
+				lc.CompletionCriteria = stringsOf("criterion")
+				lc.ScanDigest = stringsOf("finding")
+				lc.LayoutTopLevel = stringsOf("dir")
+				if len(wr.auth.Offered) > 0 {
+					tools := make([]string, over)
+					for i := range tools {
+						tools[i] = wr.auth.Offered[i%len(wr.auth.Offered)]
+					}
+					lc.LegTools = tools
+				}
+				lc.SiblingNotes = make([]inject.SiblingNote, over)
+				for i := range lc.SiblingNotes {
+					lc.SiblingNotes[i] = inject.SiblingNote{ID: int64(i + 1), Agent: "explorer", Summary: fmt.Sprintf("note %d", i)}
+				}
+				lc.ReservedPaths = make([]inject.ReservedPath, over)
+				for i := range lc.ReservedPaths {
+					lc.ReservedPaths[i] = inject.ReservedPath{Path: fmt.Sprintf("pkg/f%d.go", i), Worker: "w-1"}
+				}
 			}
 			text, err := inject.RenderWorkerLegInject(ctx, e.inj, wr.auth.Reader, "wsess-leg", lc)
 			if err != nil {

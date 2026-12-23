@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -84,6 +85,11 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 	}
 	if err != nil {
 		return SeedResult{}, err
+	}
+	for _, leg := range legs {
+		if err := checkLegCharter(leg, tool, path); err != nil {
+			return SeedResult{}, err
+		}
 	}
 	revision := blueprint.ContentDigest(planDoc.Content)
 	existing, err := s.records.ByBlueprint(ctx, req.Actor, path)
@@ -221,11 +227,36 @@ func (s *Service) reconcileBlueprintLegs(
 	}, nil
 }
 
+func legCharter(leg LegSpec) api.WorkerTaskCharter {
+	return api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria}
+}
+
+// checkLegCharter refuses a task whose charter dispatch would refuse, so
+// planning never creates a worker that cannot start.
+func checkLegCharter(leg LegSpec, tool, path string) error {
+	charter := legCharter(leg)
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		reject := blueprintReject(tool, "brief_list_too_long", path)
+		reject.Data["task"] = leg.WorkID
+		reject.Data["field"] = field
+		reject.Data["count"] = count
+		reject.Data["max_items"] = spawn.MaxTaskCharterItems
+		return reject
+	}
+	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
+		reject := blueprintReject(tool, "brief_too_long", path)
+		reject.Data["task"] = leg.WorkID
+		reject.Data["max_runes"] = spawn.MaxTaskCharterRunes
+		return reject
+	}
+	return nil
+}
+
 func legWorkerSpec(leg LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
 	return workerrecords.WorkerSpec{
 		AgentType:         leg.AgentType,
 		ScopeMode:         leg.ScopeMode,
-		Charter:           api.WorkerTaskCharter{Goal: leg.Goal, DoneWhen: leg.Criteria},
+		Charter:           legCharter(leg),
 		WorkflowRunID:     runID,
 		WorkflowPhase:     phase,
 		WorkflowWorkID:    leg.WorkID,
