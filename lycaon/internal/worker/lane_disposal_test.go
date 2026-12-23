@@ -256,16 +256,12 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 			{kind: i9OpDelete, file: "swap"}, {kind: i9OpWrite, file: "swap", body: "plain\n"},
 			{kind: i9OpDelete, file: "tracked"}, {kind: i9OpWrite, file: "tracked", body: "t0\n"},
 		}
-		rounds := [][]i9Op{asDir, asFile, asDir}
-		for i, action := range []i9BetweenAction{i9BetweenNormal, i9BetweenNoOpRound, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals} {
-			t.Run(fmt.Sprintf("between-%d", action), func(t *testing.T) {
-				between := []i9BetweenAction{action, action}
-				seed := uint64(100 + i)
-				seq := executeI9Sequence(t, seed, initial, rounds, between, true)
-				finalOnly := executeI9Sequence(t, seed, initial, rounds, between, false)
-				assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
-			})
-		}
+		// Each change of kind meets a live, a rebuilt, a twice rebuilt and a reopened workspace.
+		between := []i9BetweenAction{i9BetweenNormal, i9BetweenEvictRebuild, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals}
+		rounds := [][]i9Op{asDir, asFile, asDir, asFile, asDir, asFile}
+		seq := executeI9Sequence(t, 100, initial, rounds, between, true)
+		finalOnly := executeI9Sequence(t, 100, initial, rounds, between, false)
+		assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
 	})
 }
 
