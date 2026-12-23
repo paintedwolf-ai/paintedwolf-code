@@ -57,6 +57,18 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 `web_search` and `fetch_url` read documents; downloads are `curl`. Providers, endpoints and enablement live in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml). Results are untrusted content, marked as data before they reach the model; outbound destination and secret policy still apply ([Privacy](privacy.md)).
 
+## Kept results
+
+`fetch_url`, `web_search`, `page_snapshot`, `terminal_snapshot` and every terminal read always keep their whole result as a file under `@output/results`, and the reply names its path. The tool hands the result over with `KeepResult`; [`kept_result.go`](../lycaon/internal/coordinator/promptloop/kept_result.go) keeps it.
+
+- **The reply may be shorter than the file.** A page or a list of search hits above 8,000 bytes comes back as a short view, with the rest in the file. A terminal read is kept because it moves the position: nothing returns that text a second time.
+- **The file holds only what the agent may read.** Screening and the policy for tool results see the whole text before the file is made. A result that policy withholds is not kept.
+- **Its origin comes first.** Where the text came from is recorded under the file's path before the file appears, in the record that commands use. A reply that names no path was not kept; the cause is logged.
+- **Copies keep the origin.** `cp`, `mv`, a redirect, `command` and Python carry it to what they write, also after a restart. A file made from several sources has all of them. For what a Python program writes, that is everything it read.
+- **The same text from the same source is one file**, however often it is read.
+
+To change a kept result, copy it into the project or `$scratch` with `cp`.
+
 ## Saved results
 
 A tool whose catalog entry declares `save_as` can write its full result to a new file in session scratch. [`internal/scratchexport`](../lycaon/internal/scratchexport/errors.go) owns the write.
