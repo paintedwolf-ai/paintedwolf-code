@@ -130,6 +130,11 @@ func fileRuleSpecs(layer FloorLayer, pattern, root string, work []string) []Hard
 	}
 	var out []HardDenyWriteSpec
 	add := func(glob string, folder bool) bool {
+		layer := layer
+		if folder {
+			// An approval opens one file, never the folder it lies in.
+			layer = FloorRuleRefused
+		}
 		expression, err := pathglob.Expression(glob, root)
 		if errors.Is(err, pathglob.ErrInexpressible) {
 			return false
@@ -142,7 +147,12 @@ func fileRuleSpecs(layer FloorLayer, pattern, root string, work []string) []Hard
 		}
 		return true
 	}
-	for _, below := range pathglob.Below(pattern, root) {
+	globs := pathglob.Below(pattern, root)
+	// A rule may name its files from the attached folder, as calls do.
+	if relative := filepath.ToSlash(pattern); !strings.HasPrefix(relative, "/") && strings.Contains(relative, "/") && !slices.Contains(globs, relative) {
+		globs = append(globs, relative)
+	}
+	for _, below := range globs {
 		if !add(below, false) {
 			return []HardDenyWriteSpec{whole}
 		}

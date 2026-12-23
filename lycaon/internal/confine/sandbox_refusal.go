@@ -45,7 +45,10 @@ func (r SandboxRefusal) ReviewsDirectoryCreation() bool {
 		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline)
 }
 
-const fileWriteCreateOperation = "file-write-create"
+const (
+	fileWriteCreateOperation = "file-write-create"
+	fileWriteUnlinkOperation = "file-write-unlink"
+)
 
 // RefusalRecovery identifies the capability that permits a refused operation.
 type RefusalRecovery string

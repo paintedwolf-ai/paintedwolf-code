@@ -1,8 +1,8 @@
 package linuxsandbox
 
 import (
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/pathglob"
@@ -102,9 +102,15 @@ func (f creationFloors) mayRefuseCreate(base string) bool {
 		return true
 	}
 	for _, r := range f.ruled {
-		// Only the last segment of a pattern reads the entry itself.
-		if last := path.Base(r.Glob); last == "**" || pathglob.Match(last, base) {
-			return true
+		// The last segment of a pattern reads the entry itself, and the others
+		// name the folders on the way.
+		for _, segment := range strings.Split(r.Glob, "/") {
+			if segment == "**" && !strings.HasSuffix(r.Glob, "**") {
+				continue
+			}
+			if segment == "**" || pathglob.Match(segment, base) {
+				return true
+			}
 		}
 	}
 	return false
@@ -191,6 +197,31 @@ func (f creationFloors) ruledFile(path string) bool {
 		}
 	}
 	return false
+}
+
+// ruledDifferently returns the rules that may answer differently for a file
+// below from once it lies at the same place below to.
+func (f creationFloors) ruledDifferently(from, to string) []RuledFiles {
+	var out []RuledFiles
+	for _, r := range f.ruled {
+		old, moved := r.relative(from), r.relative(to)
+		same := old != "" && moved != "" && slices.Equal(pathglob.Under(r.Glob, old), pathglob.Under(r.Glob, moved)) &&
+			!slices.ContainsFunc(r.Except, func(except string) bool { return atOrUnderFold(except, from) || atOrUnderFold(except, to) }) &&
+			(!r.Reviewed || !slices.ContainsFunc(f.grants, func(grant string) bool { return atOrUnderFold(grant, from) || atOrUnderFold(grant, to) }))
+		if !same && (old != "" || moved != "") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// leadsToRuled reports a folder that a rule's pattern spells out on the way to
+// its files. A symlink there would answer for them with other files.
+func (f creationFloors) leadsToRuled(path string) bool {
+	return slices.ContainsFunc(f.ruled, func(r RuledFiles) bool {
+		rel := r.relative(path)
+		return rel != "" && slices.ContainsFunc(pathglob.Folders(r.Glob), func(folder string) bool { return pathglob.Match(folder, rel) })
+	})
 }
 
 // granted reports an approved write at or above path inside protected p.

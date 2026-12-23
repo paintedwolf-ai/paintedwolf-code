@@ -28,18 +28,9 @@ func Below(pattern, dir string) []string {
 	if pattern == "*" || pattern == "**" {
 		return []string{"**"}
 	}
-	segments := strings.Split(pattern, "/")
-	var out []string
-	add := func(rest []string) {
-		if joined := strings.Join(rest, "/"); joined != "" && !slices.Contains(out, joined) {
-			out = append(out, joined)
-		}
-	}
-	for _, rest := range consume(segments, strings.Split(filepath.ToSlash(filepath.Clean(dir)), "/")) {
-		add(rest)
-	}
+	out := Under(pattern, dir)
 	// A base name is one segment, so only a pattern that needs one can name it.
-	name := segments
+	name := strings.Split(pattern, "/")
 	for len(name) > 1 && name[0] == "**" {
 		name = name[1:]
 	}
@@ -47,7 +38,22 @@ func Below(pattern, dir string) []string {
 		if name[0] == "**" {
 			return []string{"**"}
 		}
-		add([]string{"**", name[0]})
+		if anywhere := "**/" + name[0]; !slices.Contains(out, anywhere) {
+			out = append(out, anywhere)
+		}
+	}
+	return out
+}
+
+// Under returns the patterns that say, for the paths below dir, what pattern
+// says about them: Match(pattern, dir/rel) holds exactly when one of them
+// matches rel.
+func Under(pattern, dir string) []string {
+	var out []string
+	for _, rest := range consume(strings.Split(pattern, "/"), strings.Split(filepath.ToSlash(filepath.Clean(dir)), "/")) {
+		if joined := strings.Join(rest, "/"); joined != "" && !slices.Contains(out, joined) {
+			out = append(out, joined)
+		}
 	}
 	return out
 }

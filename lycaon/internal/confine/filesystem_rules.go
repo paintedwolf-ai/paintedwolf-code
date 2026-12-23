@@ -2,6 +2,7 @@ package confine
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -115,7 +116,7 @@ func (op fsOperation) sbpl() string {
 	case opWriteData:
 		return "file-write-data"
 	case opUnlink:
-		return "file-write-unlink"
+		return fileWriteUnlinkOperation
 	default:
 		return "file-write*"
 	}
@@ -190,14 +191,18 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 			b.WriteString("(" + effect + " " + rule.op.sbpl() + modifier + ")\n")
 			continue
 		}
-		b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
-		for _, m := range rule.matches {
-			m.render(b, "  ")
+		folders, files := partitionFolders(rule.matches)
+		if len(files) > 0 {
+			b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
+			for _, m := range files {
+				m.render(b, "  ")
+			}
+			if modifier != "" {
+				b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
+			}
+			b.WriteString(")\n")
 		}
-		if modifier != "" {
-			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
-		}
-		b.WriteString(")\n")
+		renderFolderEntries(b, folders, strings.TrimSpace(modifier))
 	}
 	if denyDir == "" {
 		return
@@ -287,6 +292,34 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 	}
 }
 
+func partitionFolders(matches []fsMatch) (folders, files []fsMatch) {
+	for _, m := range matches {
+		if m.folder {
+			folders = append(folders, m)
+		} else {
+			files = append(files, m)
+		}
+	}
+	return folders, files
+}
+
+// renderFolderEntries holds the entries of folders that a pattern spells out:
+// one may not be moved away, nor a folder or a link put in its place. A file
+// with that name, and everything in the folder, stays writable. The system
+// does not tell a new folder from one moved there, so both are refused.
+func renderFolderEntries(b *strings.Builder, folders []fsMatch, modifier string) {
+	for _, m := range folders {
+		b.WriteString("(deny file-write-create file-write-unlink\n  (require-all\n")
+		b.WriteString("    (require-any (vnode-type DIRECTORY) (vnode-type SYMLINK))\n")
+		m.render(b, "    ")
+		b.WriteString("  )\n")
+		if modifier != "" {
+			b.WriteString("  " + modifier + "\n")
+		}
+		b.WriteString(")\n")
+	}
+}
+
 func (m fsMatch) render(b *strings.Builder, indent string) {
 	switch {
 	case m.literal != "":
@@ -348,7 +381,7 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 		verdict = FloorVerdict{Layer: FloorOutsideWriteRoots}
 	}
 	for _, rule := range r.rules {
-		matchUnlink := operation == "file-write-unlink" && rule.op == opUnlink
+		matchUnlink := operation == fileWriteUnlinkOperation && rule.op == opUnlink
 		matchWriteData := access == AccessWrite && operation == "file-write-data" && rule.op == opWriteData
 		if rule.op != op && !matchUnlink && !matchWriteData {
 			continue
@@ -358,7 +391,7 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 			continue
 		}
 		for _, m := range rule.matches {
-			if !r.matches(m, path) {
+			if !r.matches(m, path) || m.folder && !changesFolderEntry(path, operation) {
 				continue
 			}
 			if rule.allow {
@@ -370,6 +403,16 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 		}
 	}
 	return verdict
+}
+
+// changesFolderEntry reports whether operation creates or removes a folder or
+// link at path, as opposed to a file.
+func changesFolderEntry(path, operation string) bool {
+	if operation != fileWriteCreateOperation && operation != fileWriteUnlinkOperation {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0
 }
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {

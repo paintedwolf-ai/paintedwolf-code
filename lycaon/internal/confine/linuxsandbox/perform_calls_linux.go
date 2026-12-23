@@ -292,7 +292,7 @@ func (f creationFloors) create(dirfd int, call pathCall) pathResult {
 	if call.Op == callMkdir {
 		kind = createDirectory
 	}
-	if f.refuses(kind, p.path) {
+	if f.refuses(kind, p.path) || call.Op == callSymlink && f.leadsToRuled(p.path) {
 		return refusal(refusalCreate, p)
 	}
 	switch call.Op {
@@ -416,6 +416,8 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 		return refusal(refusalCreate, target)
 	case f.dirMovesRuledFile(old, target.path), exchange && f.dirMovesRuledFile(target, old.path):
 		return refusal(refusalUnlink, old)
+	case isSymlinkAt(old.fd, old.base) && f.leadsToRuled(target.path), exchange && isSymlinkAt(target.fd, target.base) && f.leadsToRuled(old.path):
+		return refusal(refusalCreate, target)
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
 	return f.writeResult(err, refusalCreate, target, old)
@@ -432,17 +434,9 @@ func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
 // dirMovesRuledFile reports whether p names a directory whose move to dest
 // takes a file out of a rule's reach or brings one into it.
 func (f creationFloors) dirMovesRuledFile(p parent, dest string) bool {
-	var decided []RuledFiles
-	for _, r := range f.ruled {
-		// A pattern of one name follows its file wherever the rule reaches.
-		name, anywhere := strings.CutPrefix(r.Glob, "**/")
-		if !anywhere || strings.ContainsRune(name, '/') || (r.relative(p.path) == "") != (r.relative(dest) == "") {
-			decided = append(decided, r)
-		}
-	}
 	moved := f
-	moved.ruled = decided
-	return len(decided) > 0 && dirHolds(p, func(path string) bool {
+	moved.ruled = f.ruledDifferently(p.path, dest)
+	return len(moved.ruled) > 0 && dirHolds(p, func(path string) bool {
 		return moved.ruledFile(path) != moved.ruledFile(dest+strings.TrimPrefix(path, p.path))
 	})
 }
@@ -581,11 +575,14 @@ func (f creationFloors) metadata(dir int, call pathCall) pathResult {
 		defer func() { _ = unix.Close(handle) }()
 		fd = handle
 	}
-	if !readOnlyMount(fd, "") {
+	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+	if err != nil {
 		return pathResult{}
 	}
-	path, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
-	if err != nil || !f.outsideWriteGrants(path) {
+	if f.ruledFile(path) {
+		return pathResult{Errno: int(unix.EACCES), Refusal: &Refusal{Operation: call.Content, Target: path}}
+	}
+	if !readOnlyMount(fd, "") || !f.outsideWriteGrants(path) {
 		return pathResult{}
 	}
 	return pathResult{Errno: int(unix.EROFS), Refusal: &Refusal{Operation: call.Content, Target: path}}
