@@ -29,7 +29,7 @@ components:
         max_tool_result_bytes:
           type: [integer, "null"]
           minimum: 0
-          description: Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
+          description: Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies, and a smaller one is applied as 4096.
         coordinator_loop:
           x-go-pointer: true
           type: [boolean, "null"]
@@ -109,7 +109,7 @@ components:
           description: Iteration cap for coordinator overlay promote surface.
         max_tool_result_bytes:
           type: integer
-          description: Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
+          description: Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. Never below 4096.
         coordinator_loop:
           x-go-pointer: true
           type: boolean

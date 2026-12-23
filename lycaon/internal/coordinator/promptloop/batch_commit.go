@@ -191,15 +191,13 @@ func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *a
 	return cutRefusal(row, reject.Code, maxBytes)
 }
 
-// storeToolRow writes the receipt and the row in one transaction. A receipt the
-// ledger refuses leaves neither; the call is then answered with a host fault.
+// storeToolRow writes the receipt and the row in one transaction. When the
+// ledger refuses the receipt neither is stored, and a host fault answers the
+// call without a settlement: its receipt stays open for recovery to close.
 func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow) error {
 	receipt := out.run.receipt
 	if receipt == nil || l.Tools.Deps.Invocations == nil {
-		rows := []api.Message{row.stored}
-		err := l.Projection.persistStorageSafeMessages(ctx, sessionID, rows)
-		row.stored = rows[0]
-		return err
+		return l.appendToolRow(ctx, sessionID, row)
 	}
 	var refused error
 	stored, err := l.Projection.appendSettledResult(ctx, sessionID, row.stored, func(tx *sql.Tx) error {
@@ -211,15 +209,13 @@ func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *ap
 		return err
 	}
 	assistantMessageID := ""
-	callID := receipt.ToolCallID
 	if out.toolMsg.ToolResult != nil {
 		assistantMessageID = out.toolMsg.ToolResult.AssistantMessageID
 	}
-	fault := l.settlementHostFault(api.ToolCall{ID: callID, Name: out.toolName, Args: out.toolArgs}, assistantMessageID, out.run, refused)
+	fault := l.settlementHostFault(api.ToolCall{ID: receipt.ToolCallID, Name: out.toolName, Args: out.toolArgs}, assistantMessageID, out.run, refused)
 	fault.index, fault.toolArgs, fault.toolCtx = out.index, out.toolArgs, out.toolCtx
 	fault.toolMsg.CreatedAt = out.toolMsg.CreatedAt
-	*out = fault
-	*row = toolRow{}
+	*out, *row = fault, toolRow{}
 	row.stored, _ = l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	row.content = messageText(row.stored)
 	if maxBytes, _ := l.toolResultLimits(ctx, sess); maxBytes > 0 && !projectsWithin(row.stored, maxBytes) {
@@ -227,7 +223,14 @@ func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *ap
 			return err
 		}
 	}
-	return l.storeToolRow(ctx, sessionID, sess, out, row)
+	return l.appendToolRow(ctx, sessionID, row)
+}
+
+func (l *toolBatch) appendToolRow(ctx context.Context, sessionID string, row *toolRow) error {
+	rows := []api.Message{row.stored}
+	err := l.Projection.persistStorageSafeMessages(ctx, sessionID, rows)
+	row.stored = rows[0]
+	return err
 }
 
 func toolArgsForEnrich(msg api.Message, args map[string]any) map[string]any {
