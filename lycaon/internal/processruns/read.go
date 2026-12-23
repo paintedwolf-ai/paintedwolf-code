@@ -3,7 +3,6 @@ package processruns
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -19,7 +18,6 @@ const (
 // Task is one handle's row, read from its current attempt.
 type Task struct {
 	ID             string
-	Kind           Kind
 	State          TaskState
 	SubState       SubState
 	Outcome        Outcome
@@ -40,18 +38,15 @@ type Details struct {
 	ID          string
 	Incarnation string
 	Mode        string
-	// Tool is the tool a held call runs, and empty for a process.
-	Tool     string
-	Command  string
-	ExitCode *int
-	Signal   string
+	Command     string
+	ExitCode    *int
+	Signal      string
 	// Refusals is nil for a running job whose host no longer tracks it.
-	Refusals       *int
-	Reason         Reason
-	Failure        string
-	RejectionCodes []string
-	StartedAt      time.Time
-	EndedAt        *time.Time
+	Refusals  *int
+	Reason    Reason
+	Failure   string
+	StartedAt time.Time
+	EndedAt   *time.Time
 	// Quiet is nil before the program first writes and when no host knows.
 	Quiet *time.Duration
 }
@@ -67,7 +62,7 @@ const currentAttempts = `
 // Tasks reads the session's handles in start order.
 func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, attempt, kind, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
+		SELECT handle, attempt, phase = 'ended', COALESCE(sub_state, ''), COALESCE(outcome, ''), COALESCE(reason, '')`+
 		currentAttempts, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read process tasks: %w", err)
@@ -77,7 +72,7 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
 	for rows.Next() {
 		task := Task{State: TaskRunning}
 		var ended bool
-		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &task.Kind, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
+		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
 			return nil, fmt.Errorf("read process task: %w", err)
 		}
 		if ended {
@@ -92,8 +87,8 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string) ([]Task, error) {
 // host that is running the jobs, on one monotonic clock.
 func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Live, now time.Duration) ([]Details, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT handle, incarnation, COALESCE(mode, ''), COALESCE(tool, ''), command, exit_code, COALESCE(signal, ''), refusals,
-			COALESCE(reason, ''), COALESCE(failure, ''), rejection_codes, started_at, ended_at, kind, COALESCE(sub_state, '')`+
+		SELECT handle, incarnation, mode, command, exit_code, COALESCE(signal, ''), refusals,
+			COALESCE(reason, ''), COALESCE(failure, ''), started_at, ended_at, COALESCE(sub_state, '')`+
 		currentAttempts, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("read process details: %w", err)
@@ -106,13 +101,11 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 			exitCode  sql.NullInt64
 			recorded  int
 			startedAt string
-			rejected  sql.NullString
 			endedAt   sql.NullString
-			kind      Kind
 			subState  SubState
 		)
-		if err := rows.Scan(&d.ID, &d.Incarnation, &d.Mode, &d.Tool, &d.Command, &exitCode, &d.Signal, &recorded,
-			&d.Reason, &d.Failure, &rejected, &startedAt, &endedAt, &kind, &subState); err != nil {
+		if err := rows.Scan(&d.ID, &d.Incarnation, &d.Mode, &d.Command, &exitCode, &d.Signal, &recorded,
+			&d.Reason, &d.Failure, &startedAt, &endedAt, &subState); err != nil {
 			return nil, fmt.Errorf("read process detail: %w", err)
 		}
 		if exitCode.Valid {
@@ -129,14 +122,9 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 			}
 			d.EndedAt = &at
 		}
-		if rejected.Valid {
-			if err := json.Unmarshal([]byte(rejected.String), &d.RejectionCodes); err != nil {
-				return nil, fmt.Errorf("read rejection codes of %s: %w", d.ID, err)
-			}
-		}
 		run, tracked := live[d.ID]
 		switch {
-		case endedAt.Valid || kind == KindHeldCall:
+		case endedAt.Valid:
 			d.Refusals = &recorded
 		case tracked:
 			d.Refusals = &run.Refusals

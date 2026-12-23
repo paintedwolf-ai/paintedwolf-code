@@ -1,19 +1,10 @@
-// Package processruns keeps the durable record of every command, background and
-// held-call handle, so a restart can tell a run it lost from a handle that
-// never existed.
+// Package processruns keeps the durable record of every command job, so a restart
+// can tell a run it lost from a handle that never existed.
 package processruns
 
 import (
 	"context"
 	"time"
-)
-
-// Kind is what a handle runs.
-type Kind string
-
-const (
-	KindProcess  Kind = "process"
-	KindHeldCall Kind = "held_call"
 )
 
 // Phase is how far an attempt has come. A started process is running only once
@@ -74,11 +65,7 @@ const (
 type Start struct {
 	Handle                              string
 	SessionID, RootSessionID, ProjectID string
-	Kind                                Kind
-	// Mode is empty for a held call.
-	Mode string
-	// Tool is the tool a held call runs, and empty for a process.
-	Tool string
+	Mode                                string
 	// Command is screened by the recorder before it is stored.
 	Command   string
 	StartedAt time.Time
@@ -99,9 +86,7 @@ type End struct {
 	Reason   Reason
 	// Failure is the screened error text behind Reason.
 	Failure string
-	// RejectionCodes are the codes a held call was refused with, in feedback order.
-	RejectionCodes []string
-	// ExitCode is nil without an exit status, as for a held call.
+	// ExitCode is nil without an exit status.
 	ExitCode *int
 	// Signal names the signal that ended the process.
 	Signal   string
