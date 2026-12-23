@@ -84,6 +84,9 @@ func (r *Runtime) wireGroundingCoordinators() error {
 
 func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
+	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
+		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
+	}
 	r.deps.Sessions.Manager.Workers.Notes.SetFindings(r.Findings)
 	r.deps.Sessions.Manager.SetPeerRejectionFeed(workeroutcomes.NewPeerRejectionFeed())
 	if r.deps.Workers.Cancel != nil {

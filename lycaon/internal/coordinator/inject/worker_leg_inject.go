@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // RenderWorkerLegInject renders inject/worker-leg.md for worker L3 prepend.
@@ -15,7 +16,9 @@ func RenderWorkerLegInject(ctx context.Context, renderer *prompts.InjectRenderer
 		return "", fmt.Errorf("inject renderer not configured")
 	}
 	data := BuildWorkerLegInjectData(legCtx)
-	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, WorkerLegInjectToMap(data))
+	vars := WorkerLegInjectToMap(data)
+	vars["can_read_shared_findings"] = reader.CanReadRecordRelation(recordrelations.SharedFindings)
+	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerLeg, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, reader, vars)
 	if err != nil {
 		return "", err
 	}

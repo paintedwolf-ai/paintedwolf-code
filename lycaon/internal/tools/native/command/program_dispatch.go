@@ -15,6 +15,7 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -227,6 +228,12 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
+			reject := recordsScopeReject(spec.Name, reach.ReaderRole())
+			return d.refuseArgv(ctx, spec, request, reject, streams)
+		}
+	}
 	switch {
 	case launches:
 		result, err = d.invokeExternal(ctx, request, streams)
@@ -334,9 +341,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if len(argv) == 0 {
 		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": external, "reason": "requires a program"})
 	}
-	if missingDatabaseNamespace(request.Argv) || projectpaths.DatabaseMention(d.paths, argv) || !d.paths.DeviceDatabaseAllowed(ctx, argv) {
-		reject := toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
-		return d.refuseArgv(ctx, spec, request, reject, streams)
+	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
+		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)
+	}
+	if err := d.paths.CheckDeviceDatabase(ctx, argv); err != nil {
+		if toolrejection.AsToolReject(err) == nil {
+			err = toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		}
+		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
@@ -393,10 +405,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					if !d.paths.DeviceDatabaseAllowed(ctx, externalArgv(execution.Argv.Values())) {
-						return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+					if err := d.paths.CheckDeviceDatabase(ctx, externalArgv(execution.Argv.Values())); err != nil {
+						reject := toolrejection.AsToolReject(err)
+						if reject == nil {
+							reject = toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+						}
+						return refusedResult(reject.Code), reject
 					}
-					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{Boundary: d.run.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
 			}}, nil
 		},
@@ -451,6 +467,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
+		if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+			return d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reach.ReaderRole()), streams)
+		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
 			return d.invokeExternal(ctx, request, streams)
@@ -472,6 +491,11 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
+	if reach, ok := recordsScopeReach(ctx, d); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reach); scopeErr != nil {
+			return d.refuseArgv(ctx, spec, request, scopeErr, streams)
+		}
+	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
@@ -669,6 +693,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 	}
 	rejection := argvRejection(spec, cause)
 	reject := toolrejection.AsToolReject(rejection)
+	projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
 	d.writeStatementRefusal(streams, spec.Name, rejection)
 	result := refusedResult(reject.Code)
 	child, err := d.prepare(ctx, spec, request, nil)
@@ -707,6 +732,9 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 			reject.Data = map[string]any{}
 		}
 		reject.Data["command"] = command
+		if spec, ok := d.run.catalogCommand(command); ok {
+			projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
+		}
 		span := request.Invocation.Span
 		reject.Data["source_start_byte"], reject.Data["source_end_byte"] = span.StartByte, span.EndByte
 		reject.Data["source_line"], reject.Data["source_column"] = span.Line, span.Column
@@ -846,4 +874,15 @@ func joinSettle(err, settle error) error {
 		return settle
 	}
 	return errors.Join(err, settle)
+}
+
+// externalDatabaseWord returns the argv word that addresses the database
+// namespace, including a word whose namespace variable was unset.
+func externalDatabaseWord(paths *projectpaths.ProgramPaths, fields commandprogram.Fields, argv []string) (string, bool) {
+	for _, field := range fields {
+		if projectpaths.MissingDatabaseNamespace(field) {
+			return field.Value, true
+		}
+	}
+	return projectpaths.DatabaseMentioned(paths, argv)
 }

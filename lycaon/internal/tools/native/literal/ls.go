@@ -74,6 +74,8 @@ type lsEntry struct {
 	name  string
 	stat  fseffect.EntryStat
 	bound projectpaths.BoundPath
+	// database is the namespace address a virtual entry was listed under.
+	database string
 }
 
 func runLs(inv *invocation) error {
@@ -140,6 +142,9 @@ func runLs(inv *invocation) error {
 			return err
 		}
 		entry := lsEntry{name: operand, stat: st, bound: bound}
+		if _, managed := inv.listings[operand]; managed {
+			entry.database = operand
+		}
 		if typeLetter(st.Mode) == 'd' && !opts.directory {
 			dirs = append(dirs, dir{label: operand, entry: entry})
 		} else {
@@ -375,6 +380,10 @@ func (inv *invocation) listEntries(entries []lsEntry, opts lsOptions, total bool
 	rows := make([][]string, len(entries))
 	widths := make([]int, 5)
 	for i, entry := range entries {
+		if !entry.stat.POSIX && entry.database != "" {
+			// Managed databases have no owner or link metadata to show.
+			return projectpaths.DatabaseRejection(inv.paths, entry.database, projectpaths.DatabaseMetadata)
+		}
 		if !entry.stat.POSIX {
 			return platformUnavailable("ls", "POSIX owner and link metadata")
 		}

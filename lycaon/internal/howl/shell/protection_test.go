@@ -47,6 +47,27 @@ func TestProtectedManifest(t *testing.T) {
 		deny("ALTER TABLE temp.shadow RENAME TO " + name)
 		deny("CREATE INDEX " + name + " ON user_data(calls)")
 		switch o.Kind {
+		case schema.Record:
+			// Every write form ends in the records code, including column
+			// changes SQLite refuses before authorizing and drops from the
+			// read-only peer.
+			for _, db := range []string{"", "main.", "other."} {
+				target := db + name
+				for _, q := range []string{
+					"DROP TABLE " + target, "DROP TABLE IF EXISTS " + target,
+					"ALTER TABLE " + target + " RENAME TO renamed_record",
+					"ALTER TABLE " + target + " ADD COLUMN extra",
+					"ALTER TABLE " + target + " DROP COLUMN " + o.Columns[0].Name,
+					"DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES",
+					"UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL",
+				} {
+					deny(q)
+					s.statements = 0
+					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != RecordsReadOnly {
+						t.Errorf("%q ended in %s, want %s", q, Kind(err), RecordsReadOnly)
+					}
+				}
+			}
 		case schema.Graph, schema.View, schema.Intent:
 			for _, db := range []string{"", "main.", "other."} {
 				target := db + name

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 // Workspaces prepares and evicts workspace branches for a lane.
@@ -42,11 +43,16 @@ type Binding struct {
 	Action     Action `json:"action"`
 }
 
+// SourceSnapshotter captures one consistent indexed trunk snapshot before a
+// lane branch is created or refreshed from trunk.
+type SourceSnapshotter func(ctx context.Context, projectID string) (*workspacebaseline.SourceSnapshot, error)
+
 // Service keeps lanes. One worker's admissions run one at a time.
 type Service struct {
-	workspaces Workspaces
-	records    *workerrecords.Store
-	locks      sync.Map
+	workspaces  Workspaces
+	records     *workerrecords.Store
+	snapshotter SourceSnapshotter
+	locks       sync.Map
 	// afterBranchCreated is an optional test hook invoked after workspace
 	// branch creation returns and before durable preparation is recorded.
 	afterBranchCreated func(viewID, root string)
@@ -55,6 +61,15 @@ type Service struct {
 // New returns a lane service.
 func New(workspaces Workspaces, records *workerrecords.Store) *Service {
 	return &Service{workspaces: workspaces, records: records}
+}
+
+// SetSnapshotter installs the trunk source-snapshot provider invoked before
+// creating or refreshing a trunk-based lane branch.
+func (s *Service) SetSnapshotter(fn SourceSnapshotter) {
+	if s == nil {
+		return
+	}
+	s.snapshotter = fn
 }
 
 // lock serializes one worker's lane operations.
@@ -69,6 +84,7 @@ func (s *Service) lock(workerID string) func() {
 type Request struct {
 	Actor        workerrecords.Actor
 	Op           workerrecords.Op
+	ProjectID    string
 	WorkerID     string
 	Facts        Facts
 	Roots        []projectroot.RootRef
@@ -179,6 +195,13 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, fmt.Errorf("prepare lane generation %d: %w", generation, err)
 	}
 	defer releasePrep()
+	var snap *workspacebaseline.SourceSnapshot
+	if sel.FromCheckpoint == "" && s.snapshotter != nil && strings.TrimSpace(req.ProjectID) != "" {
+		snap, err = s.snapshotter(ctx, req.ProjectID)
+		if err != nil {
+			return Binding{}, fmt.Errorf("prepare lane generation %d snapshot: %w", generation, err)
+		}
+	}
 	var binding *workspace.Binding
 	if sel.FromCheckpoint != "" {
 		binding, _, err = s.workspaces.CreateStackedWorkerBranch(ctx, req.Roots, req.ActiveRootID, viewID, sel.FromCheckpoint)
@@ -190,6 +213,10 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return Binding{}, fmt.Errorf("prepare lane generation %d: no branch root", generation)
+	}
+	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
+		_ = s.workspaces.EvictWorkerBranch(context.WithoutCancel(ctx), binding.Root)
+		return Binding{}, fmt.Errorf("prepare lane generation %d persist snapshot: %w", generation, err)
 	}
 	if s.afterBranchCreated != nil {
 		s.afterBranchCreated(viewID, binding.Root)
