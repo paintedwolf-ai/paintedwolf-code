@@ -122,7 +122,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	testutil.FailErr(t, "shelve the failed round's changes", err)
 
 	f.claimRound(t, "job-2")
-	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, "checkpoint-2")
+	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, "checkpoint-2", nil)
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}

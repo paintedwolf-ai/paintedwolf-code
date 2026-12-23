@@ -7224,8 +7224,8 @@ type Project struct {
 	IsDraft bool `json:"is_draft"`
 	// Durable save-to-folder progress, or null when no transition is active.
 	Promotion *ProjectPromotion `json:"promotion"`
-	// Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
-	PromotionResidual *ProjectPromotionResidual `json:"promotion_residual,omitempty"`
+	// The project's old draft folder while it holds files that saving to a folder left there. Absent otherwise.
+	LeftoverDraftPath string `json:"leftover_draft_path,omitempty"`
 	// Product-render VisualArtifact id for the home-page project card (capture or render).
 	CoverArtifactID *string `json:"cover_artifact_id,omitempty"`
 	// Root session id for fetching cover bytes via GET /v1/sessions/{id}/artifacts/{artifact_id}.
@@ -7404,14 +7404,7 @@ type ProjectPromotion struct {
 	Phase           string `json:"phase"`
 	// Typed recovery state when a promotion step stopped and kept its phase.
 	RecoveryCode string    `json:"recovery_code,omitempty"`
-	LastError    string    `json:"last_error"`
 	UpdatedAt    time.Time `json:"updated_at"`
-}
-
-// ProjectPromotionResidual
-type ProjectPromotionResidual struct {
-	Code string `json:"code"`
-	Path string `json:"path"`
 }
 
 // ProjectRemovalAssessment
