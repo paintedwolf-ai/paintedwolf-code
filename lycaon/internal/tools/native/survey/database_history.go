@@ -27,7 +27,14 @@ func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
 	if v.Memory == nil || v.Boundary.AssertReadScope(ctx, v.Root.Path, ".git", v.Tools.ProfileID()) != nil {
 		return nil, errors.New("repository history unavailable")
 	}
-	release, err := v.Memory.Reserve(ctx, 5*graph.MaxFileBytes)
+	// Objects are read here, once. Only the open tree and the captures outlive
+	// this call, so nothing is taken from the working account of later queries.
+	scratch, err := v.Memory.Reserve(ctx, 5*graph.MaxFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer scratch()
+	release, err := v.Memory.ReserveProgramState(ctx, git.LocalTreeCacheBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +50,15 @@ func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
 	// uses the current lease, without copying live editor and catalog handles.
 	base := DatabaseView{IdentityValue: id}
 	v.history = &historyView{base: base, tree: tree, live: v, release: release}
+	v.history.list(ctx)
 	return v.history, nil
+}
+
+func (b *historyView) close() {
+	b.live.history = nil
+	b.base.Close()
+	_ = b.tree.Close()
+	b.release()
 }
 
 func (b *historyView) Identity() graph.Identity { return b.base.IdentityValue }
@@ -88,10 +103,13 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 	if err := b.Validate(ctx); err != nil {
 		return nil, err
 	}
+	return b.base.inventory(ctx)
+}
+
+// list captures the pinned commit's sources. What it could not capture leaves
+// the inventory partial.
+func (b *historyView) list(ctx context.Context) {
 	v := b.live
-	if b.base.files != nil {
-		return b.base.inventory(ctx)
-	}
 	b.base.files = map[string]databaseCapture{}
 	var files []graph.File
 	partial := false
@@ -125,7 +143,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		files = append(files, file)
 		return nil
 	})
-	return b.base.remember(ctx, files, partial || err != nil)
+	_, _ = b.base.remember(ctx, files, partial || err != nil)
 }
 
 // Path lookup must use the historical inventory, including for new files.

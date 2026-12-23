@@ -559,9 +559,6 @@ func (v *DatabaseView) Close() {
 	v.resetScan()
 	v.ignored = nil
 	if v.history != nil {
-		v.history.base.Close()
-		_ = v.history.tree.Close()
-		v.history.release()
-		v.history = nil
+		v.history.close()
 	}
 }

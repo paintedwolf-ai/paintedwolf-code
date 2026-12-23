@@ -60,10 +60,16 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 	if !slices.Equal(changes, []string{"added:tracked.draft", "removed:tracked.base"}) {
 		t.Fatalf("wrong base or live revisions: %v %v", changes, snapshot.Tables["diagnostics"])
 	}
+	src.Trim()
+	v.history.close()
+	before := v.Memory.InUse().Working
 	var base graph.View
 	for range 2 {
 		base, err = v.Base(t.Context())
 		testutil.FailErr(t, "pinned base", err)
+		if working := v.Memory.InUse().Working; working != before {
+			t.Fatalf("history holds %d working bytes, %d before it", working, before)
+		}
 		if _, ok := base.(graph.History); ok {
 			t.Fatal("historical view acquired nested history authority")
 		}

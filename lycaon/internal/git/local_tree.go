@@ -17,6 +17,9 @@ import (
 
 var errLocalTree = errors.New("local revision unavailable")
 
+// LocalTreeCacheBytes is what an open tree keeps between reads.
+const LocalTreeCacheBytes = 1 << 20
+
 // LocalTree reads one pinned tree from the repository's own object store.
 // It has no revision expression, transport, checkout or hook execution path.
 type LocalTree struct {
@@ -39,7 +42,7 @@ func OpenLocalTree(root string, maxBytes int64) (*LocalTree, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := filesystem.NewStorageWithOptions(files, cache.NewObjectLRU(1<<20), filesystem.Options{LargeObjectThreshold: maxBytes, AlternatesFS: memfs.New()})
+	store := filesystem.NewStorageWithOptions(files, cache.NewObjectLRU(LocalTreeCacheBytes), filesystem.Options{LargeObjectThreshold: maxBytes, AlternatesFS: memfs.New()})
 	t := &LocalTree{store: store, files: files, max: maxBytes}
 	success := false
 	defer func() {
