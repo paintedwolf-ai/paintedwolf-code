@@ -24,6 +24,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: python
       database_python: true
+      database_discovery: '"$db/app.db"'
       database_visible: ['"$db/app.db"']
     expect_contains:
       - '"$db/app.db"'
