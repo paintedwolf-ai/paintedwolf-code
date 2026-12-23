@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -322,7 +323,7 @@ func (r *programRun) isolateEvaluationEffects() {
 	r.tc.Effects.Out = &tools.ToolInvocationOut{}
 	r.tc.Effects.GitNoRepository = &atomic.Bool{}
 	r.tc.Effects.GrepStops = &tools.GrepStops{}
-	r.tc.Effects.DatabaseLimits = &tools.DatabaseLimits{}
+	r.tc.Effects.DatabaseLimits = &workspace.StatementLimits{}
 }
 
 func buildProgramEvaluationPorts(
