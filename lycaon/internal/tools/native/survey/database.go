@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -29,6 +30,7 @@ type DatabaseView struct {
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
 	Capture       func(context.Context, string) (string, func(), error)
+	PinnedAt      time.Time
 	files         map[string]databaseCapture
 	loaded        bool
 	narrow        map[string]error
@@ -40,9 +42,31 @@ type DatabaseView struct {
 	index         []graph.File
 	indexErr      error
 	ignored       *sourcescope.Scope
+	meta          *graph.SnapshotMeta
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
+
+// SnapshotMeta reads the file index status once, without waiting for discovery.
+func (v *DatabaseView) SnapshotMeta(ctx context.Context) graph.SnapshotMeta {
+	if v.meta != nil {
+		return *v.meta
+	}
+	meta := graph.SnapshotMeta{}
+	if !v.PinnedAt.IsZero() {
+		meta.GeneratedAt = v.PinnedAt.UTC().Format(time.RFC3339)
+	}
+	if v.Catalog != nil {
+		status, err := v.Catalog.Trees.IndexStatus(ctx, v.Tools.Identity.ProjectID, sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path})
+		if err == nil {
+			refreshing := status.Error == "" && (!status.Complete || status.Refreshing)
+			meta.Refreshing = &refreshing
+		}
+	}
+	v.meta = &meta
+	return meta
+}
+
 func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil || scope.Key != v.Scope.Key {

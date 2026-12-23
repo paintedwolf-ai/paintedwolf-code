@@ -54,7 +54,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, cache *s
 		for lvl, n := range rec.FindingsByLevel {
 			counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
 		}
-		for _, sev := range ClosedSeverities {
+		for _, sev := range closedSeverities {
 			n, ok := counts[sev]
 			if !ok {
 				continue
@@ -157,7 +157,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		for lvl, n := range s.FindingsByLevel {
 			counts[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
 		}
-		for _, sev := range ClosedSeverities {
+		for _, sev := range closedSeverities {
 			n, ok := counts[sev]
 			if !ok {
 				continue

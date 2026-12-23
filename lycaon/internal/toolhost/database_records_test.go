@@ -228,7 +228,7 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 	} {
 		for _, script := range group.scripts {
 			raw, err := f.Call(t, t.Context(), script)
-			requireDatabasePathRefusal(t, script, raw, err, group.code)
+			programtest.RequirePathRefusal(t, script, raw, err, group.code)
 			if seen := f.Executions(t)["command"]; seen != "" || launches.Load() != 0 {
 				t.Fatalf("%s reached external dispatch %q launches=%d", script, seen, launches.Load())
 			}
@@ -426,8 +426,8 @@ print("all-ok")
 	if !ok {
 		t.Fatalf("rooted sqlite3 help did not append workspace guidance after ordinary help")
 	}
-	helpHeader := databasePythonHeader(t, managedHelp)
-	helpBlocks := databaseBlocks(t, managedHelp)["python"]
+	helpHeader := programtest.PythonHeader(t, managedHelp)
+	helpBlocks := programtest.CodeBlocks(t, managedHelp)["python"]
 	if len(helpBlocks) != 1 || helpHeader == "" {
 		t.Fatalf("rooted sqlite3 help missing single executable Python block: %q", managedHelp)
 	}

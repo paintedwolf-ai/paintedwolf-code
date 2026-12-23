@@ -67,6 +67,8 @@ type Effect struct {
 	Turn            int
 	CaptureQuality  string
 	Ordinal         int64
+	Epoch           string
+	ChangeClass     string
 	TS              time.Time
 }
 

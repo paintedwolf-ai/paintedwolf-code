@@ -258,11 +258,8 @@ func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.Code
 	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
 		return false
 	}
-	var rawRoots string
-	if err := s.tx.db.QueryRowContext(ctx,
-		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`,
-		passID,
-	).Scan(&rawRoots); err != nil {
+	rawRoots, err := s.tx.queries.GetFullPassRequiredRoots(ctx, passID)
+	if err != nil {
 		return false
 	}
 	var parsed []RequiredRoot

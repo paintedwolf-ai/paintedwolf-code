@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,8 +28,7 @@ import (
 func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "multiroot-gate.db")
-	rawDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
+	rawDB := testdbfixture.OpenPath(t, dbPath)
 
 	// Seed two overlapping projects and three workflow runs / recipients.
 	testdbseed.InsertWorkflowRun(t, rawDB, "wf-p1-a", "sess-a", testdbseed.DefaultProjectID)
@@ -222,9 +221,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	// 5. Reopen DB from disk (simulating restart after the transient proof write
 	//    failure on root-p1-app).
 	testutil.FailErr(t, "close db", rawDB.Close())
-	reopened, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db", err)
-	t.Cleanup(func() { _ = reopened.Close() })
+	reopened := testdbfixture.OpenPath(t, dbPath)
 	reopenedSvc, reopenedStore := newTestCadenceOn(t, clock, reopened)
 	wireProjectRoots(reopenedSvc)
 

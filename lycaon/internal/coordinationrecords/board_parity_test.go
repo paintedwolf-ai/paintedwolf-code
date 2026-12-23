@@ -132,13 +132,13 @@ func build45WorkerFixture() *stubWorkerSource {
 	return src
 }
 
-// TestPackBoardFieldTableParity validates PackBoardFieldTable and verifies
+// TestPackBoardFieldTableParity validates packBoardFieldTable and verifies
 // stable worker IDs are never substituted with display names.
 func TestPackBoardFieldTableParity(t *testing.T) {
-	if len(PackBoardFieldTable) == 0 {
-		t.Fatal("PackBoardFieldTable must not be empty")
+	if len(packBoardFieldTable) == 0 {
+		t.Fatal("packBoardFieldTable must not be empty")
 	}
-	for _, entry := range PackBoardFieldTable {
+	for _, entry := range packBoardFieldTable {
 		if len(entry.Levels) == 0 {
 			t.Errorf("field %s has no detail levels", entry.Field)
 		}

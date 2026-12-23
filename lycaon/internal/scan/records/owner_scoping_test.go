@@ -19,6 +19,7 @@ import (
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,9 +54,7 @@ func (c *countingPassStore) PassScans(ctx context.Context, passID string) ([]api
 
 func openRealScanRecordsStore(t *testing.T) (db.Handle, *scanbase.SQLStore, *scanbase.CoordinatorImpl) {
 	t.Helper()
-	store, err := db.Open(filepath.Join(t.TempDir(), "scan_records.db"))
-	testutil.FailErr(t, "open db", err)
-	t.Cleanup(func() { _ = store.Close() })
+	store := testdbfixture.Open(t, "scan_records.db")
 	sqlStore := scanbase.NewSQLStore(store)
 	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
 	return store, sqlStore, coord
@@ -414,8 +413,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "bounded_work.db")
-	initStore, err := db.Open(dbPath)
-	testutil.FailErr(t, "init db", err)
+	initStore := testdbfixture.OpenPath(t, dbPath)
 	testutil.FailErr(t, "close init db", initStore.Close())
 
 	rawDB, err := sql.Open("sqlite", dbPath)

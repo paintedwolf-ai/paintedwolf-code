@@ -7,24 +7,22 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -97,7 +95,7 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	return commandmode.SelectDatabaseMode(bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
@@ -168,7 +166,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
 				execution := request.Invocation.Identity.ExecutionID
-				bindRecordsAuthority(&tc, getGate, getReviews)
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
 				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
@@ -309,7 +306,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}
@@ -326,13 +323,12 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			return nil, err
 		}
 	}
-	denied, asked, err := evaluateRecordsApprovalRules(parent, tc)
+	reach, err := tc.RecordsReach(parent, boundary)
+	if errors.Is(err, tools.ErrRecordsUnavailable) {
+		return nil, workspace.ErrUnavailable
+	}
 	if err != nil {
 		return nil, err
-	}
-	reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, tc.RecordTopology())
-	if !ok {
-		return nil, workspace.ErrUnavailable
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
@@ -345,63 +341,6 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		}
 		return tc.Host.RootRecordReaders(entry.RootID(), incarnation)
 	})
-}
-
-func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {
-	if tc.Host.RecordsApprovalGate == nil && getGate != nil {
-		tc.Host.RecordsApprovalGate = getGate()
-	}
-	if tc.Host.RecordsAdmitAsk == nil && getReviews != nil {
-		if rev := getReviews(); rev != nil {
-			snapshot := *tc
-			tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
-				return rev.ApproveRecordsKinds(ctx, snapshot, kinds, rels)
-			}
-		}
-	}
-}
-
-func evaluateRecordsApprovalRules(ctx context.Context, tc tools.ToolContext) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
-	gate := tc.Host.RecordsApprovalGate
-	if gate == nil {
-		return nil, nil, workspace.ErrUnavailable
-	}
-	var denied, asked map[recordrelations.Kind]bool
-	for _, kind := range recordrelations.Kinds {
-		action := hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Tool: "sqlite3"},
-			Scope: hitl.ActionScope{
-				ProjectID:     tc.Identity.ProjectID,
-				SessionID:     tc.Identity.SessionID,
-				RootSessionID: tc.ChatSessionID(),
-			},
-			Resources: hitl.ActionResources{
-				ApprovalCategory: string(settings.ApprovalCategoryRecords),
-				ApprovalSubject:  string(kind),
-			},
-		}
-		res, err := gate.Evaluate(ctx, action)
-		if err != nil {
-			return nil, nil, err
-		}
-		if res == nil {
-			continue
-		}
-		if res.Denied {
-			if denied == nil {
-				denied = map[recordrelations.Kind]bool{}
-			}
-			denied[kind] = true
-			continue
-		}
-		if res.Required() && !hitl.CurrentActionReviewCovers(action, res.Decision, res.DetectionCitation, res.MatchedRules) {
-			if asked == nil {
-				asked = map[recordrelations.Kind]bool{}
-			}
-			asked[kind] = true
-		}
-	}
-	return denied, asked, nil
 }
 
 // One invocation can acquire the same verified root more than once. Each

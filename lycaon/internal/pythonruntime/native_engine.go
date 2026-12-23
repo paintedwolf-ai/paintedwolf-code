@@ -615,13 +615,14 @@ func (r *NativeEngineRuntime) buildPreopens(
 	var wsFS *WorkspaceSysFS
 	if inv.Workspace != nil {
 		wsFS = NewWorkspaceSysFS(WorkspaceSysFSConfig{
-			Context:     execCtx,
-			ExecutionID: inv.ExecutionID,
-			Namespace:   NamespaceWorkspace,
-			Adapter:     inv.Workspace,
-			Observer:    inv.Observer,
-			Latch:       latch,
-			Meter:       meter,
+			Context:                execCtx,
+			ExecutionID:            inv.ExecutionID,
+			Namespace:              NamespaceWorkspace,
+			Adapter:                inv.Workspace,
+			Observer:               inv.Observer,
+			Latch:                  latch,
+			Meter:                  meter,
+			MaterializeVersionFile: inv.MaterializeVersionFile,
 		})
 		out = append(out, nativePreopen{guestPath: r.workspaceMount, fs: wsFS})
 	}

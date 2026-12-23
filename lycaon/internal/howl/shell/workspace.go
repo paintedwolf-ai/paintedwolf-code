@@ -125,7 +125,8 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	s.unregister = cs.RegisterDiscard(func() {
-		s.rollbackUncommitted(ctx)
+		// The refusal that triggers this also stops finish, which reports a failed rollback.
+		_ = s.rollbackUncommitted(ctx)
 	})
 	ok := false
 	defer func() {

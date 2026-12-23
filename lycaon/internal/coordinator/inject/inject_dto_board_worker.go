@@ -170,7 +170,10 @@ func boardScanOptionsFromReader(reader prompts.Reader, snap api.BoardSnapshot) p
 	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
 		return packboard.ScanBoardOptions{}
 	}
-	facts := reader.Facts()
+	facts, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return packboard.ScanBoardOptions{}
+	}
 	roots, _ := facts["workspace_roots"].([]map[string]any)
 	if len(roots) == 0 {
 		return packboard.ScanBoardOptions{}

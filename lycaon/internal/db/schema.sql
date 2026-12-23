@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS projects (
     -- Density-pass progress marker. 'cold' means every content_blob_objects
     -- row for this project has already been recompressed; reads are identical
     -- either way. Reopening the project (last_opened_at advancing) resets it.
-    storage_tier TEXT NOT NULL DEFAULT 'hot' CHECK (storage_tier IN ('hot', 'cold'))
+    storage_tier TEXT NOT NULL DEFAULT 'hot' CHECK (storage_tier IN ('hot', 'cold')),
+    source_history_epoch TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Retained configuration bytes are loaded only for Trust, never the project list.
@@ -3592,9 +3593,11 @@ CREATE TABLE IF NOT EXISTS source_effects (
     entry_kind TEXT NOT NULL CHECK (entry_kind IN ('file', 'directory', 'link')),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
-    created_ts TEXT NOT NULL
+    created_ts TEXT NOT NULL,
+    epoch TEXT NOT NULL DEFAULT '',
+    change_class TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, ordinal);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_source_effects_project_ordinal ON source_effects(project_id, epoch, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_file ON source_effects(file_id, ordinal DESC);
 CREATE INDEX IF NOT EXISTS idx_source_effects_operation ON source_effects(operation_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_source_effects_session_lens ON source_effects(project_id, ordinal DESC, file_id);

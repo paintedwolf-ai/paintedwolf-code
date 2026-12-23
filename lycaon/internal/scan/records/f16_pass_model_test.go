@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,8 +19,7 @@ import (
 func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "passes.db")
-	store, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
+	store := testdbfixture.OpenPath(t, dbPath)
 	scanStore := scanbase.NewSQLStore(store)
 
 	t0 := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
@@ -52,9 +51,7 @@ func TestF16DurablePassLifecycleAndWorkflowGateProofs(t *testing.T) {
 
 	// Reopen DB to prove frozen required roots and start order survive restart.
 	testutil.FailErr(t, "close db", store.Close())
-	reopened, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db", err)
-	t.Cleanup(func() { _ = reopened.Close() })
+	reopened := testdbfixture.OpenPath(t, dbPath)
 	scanStore = scanbase.NewSQLStore(reopened)
 
 	// Query through real FullPassStore -> scan_current_assessment() must stay P1,

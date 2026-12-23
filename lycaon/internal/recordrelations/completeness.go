@@ -19,8 +19,7 @@ const (
 	ReasonBudget                 IncompleteReason = "budget"
 )
 
-// IncompleteReasons lists every valid records_incomplete_reason value.
-var IncompleteReasons = []IncompleteReason{
+var incompleteReasons = []IncompleteReason{
 	ReasonSettling,
 	ReasonUnrecordedHistory,
 	ReasonShallowHistory,
@@ -31,7 +30,7 @@ var IncompleteReasons = []IncompleteReason{
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
 func ValidIncompleteReason(r IncompleteReason) bool {
-	return slices.Contains(IncompleteReasons, r)
+	return slices.Contains(incompleteReasons, r)
 }
 
 // Allows reports whether a relation with completeness rule c may report reason r.

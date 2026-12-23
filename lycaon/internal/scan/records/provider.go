@@ -14,10 +14,11 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// ClosedSeverities is the closed severity vocabulary emitted by scan_status.
-var ClosedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
+// closedSeverities is the closed severity vocabulary emitted by scan_status.
+var closedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
 
 // RootScope binds a root database's scan readers to one root's identity and
 // visibility state.
@@ -199,7 +200,7 @@ func marshalJSONPtr(v any) *string {
 	if v == nil {
 		return nil
 	}
-	raw, err := json.Marshal(v)
+	raw, err := literaljson.Marshal(v)
 	if err != nil || len(raw) == 0 || string(raw) == "null" || string(raw) == "[]" {
 		return nil
 	}

@@ -92,16 +92,27 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
-func (s *session) rollbackUncommitted(ctx context.Context) {
+// rollbackUncommitted drops work not yet committed and frees the writer.
+func (s *session) rollbackUncommitted(ctx context.Context) error {
 	if s == nil || s.store.c == nil {
-		return
+		return nil
 	}
+	var err error
 	if !s.store.autocommit() {
-		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	}
 	s.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
+	return err
+}
+
+// rollbackAfter rolls back because of cause and keeps a failed rollback with it.
+func (s *session) rollbackAfter(ctx context.Context, cause error) error {
+	if err := s.rollbackUncommitted(ctx); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
@@ -130,13 +141,11 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 			return err
 		}
 		if err := s.store.pin(ctx); err != nil {
-			s.rollbackUncommitted(ctx)
-			return err
+			return s.rollbackAfter(ctx, err)
 		}
 		s.store.tx.requests = append(s.store.tx.requests, frozen)
 		if err := s.finish(ctx, "COMMIT"); err != nil {
-			s.rollbackUncommitted(ctx)
-			return err
+			return s.rollbackAfter(ctx, err)
 		}
 		return nil
 	}
@@ -146,8 +155,7 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 
 func (s *session) finish(ctx context.Context, sql string) error {
 	if ref, refused := s.copyState.Refused(); refused {
-		s.rollbackUncommitted(ctx)
-		return classify(RecordsCopyRefused, ref)
+		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
 	}
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {

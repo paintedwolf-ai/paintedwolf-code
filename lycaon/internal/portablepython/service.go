@@ -453,8 +453,9 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Databases              func(context.Context, string) (Databases, error)
+	MaterializeVersionFile func(context.Context, string) error
+	WorkspaceHelp          func(context.Context, string, string) (string, error)
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -722,7 +723,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
-		HTTPBridgePath: GuestHTTPBridgePath,
+		HTTPBridgePath:         GuestHTTPBridgePath,
+		MaterializeVersionFile: req.MaterializeVersionFile,
 	}
 	var workspace *workspaceDevice
 	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {

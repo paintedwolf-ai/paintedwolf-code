@@ -21,9 +21,9 @@ var (
 	forensicOnly      = []api.BoardDetailLevel{api.BoardDetailLevelForensic}
 )
 
-// PackBoardFieldTable is the typed mapping of every field returned by
+// packBoardFieldTable is the typed mapping of every field returned by
 // pack_board across status, compact, full, and forensic detail levels.
-var PackBoardFieldTable = []BoardFieldHome{
+var packBoardFieldTable = []BoardFieldHome{
 	// View envelope
 	{Section: "view", Field: "session_id", Levels: allBoardLevels, NotNeeded: "internal_scope"},
 	{Section: "view", Field: "summary", Levels: allBoardLevels, NotNeeded: "derived_from_typed_rows", DerivedBy: "tasks,requirements,overlay_conflicts"},

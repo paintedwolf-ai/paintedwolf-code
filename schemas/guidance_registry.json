@@ -2180,10 +2180,10 @@
       "summary": "Writing **{{ paintedwolf.path }}** is not allowed: this work is read-only."
     },
     "READ_PATH_NOT_FOUND": {
-      "branch_instruction": "Correct the path from observed evidence, or report the missing input",
+      "branch_instruction": "{% if paintedwolf.version_not_retained %}List retained versions in source_changes for this path{% else %}Correct the path from observed evidence, or report the missing input{% endif %}",
       "category": "recoverable",
       "emit": "guard:read",
-      "summary": "{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders."
+      "summary": "{% if paintedwolf.version_not_retained %}{{ tool }} could not open {{ paintedwolf.version_path }} — the source ledger did not retain bytes for that version of {{ paintedwolf.path }}.{% else %}{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.{% endif %}"
     },
     "READ_REVIEW_INVALID": {
       "branch_instruction": "Pass a valid view selector; ask the coordinator if no assignment is available.",
