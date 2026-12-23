@@ -9,10 +9,9 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import type { PendingRequests } from "./pending-requests.ts";
 
-type Pending = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult };
 // A review stays bound to the database it showed. Once submitted, only its
 // receipt can be checked, whatever the database has become.
-type ArchiveReview = Pending & { name: string; submitted: boolean };
+type ArchiveReview = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult; name: string; submitted: boolean };
 export type ArchiveReviews = PendingRequests<ArchiveReview>;
 
 type Props = { pending: ArchiveReviews; projectId: string; client: LycaonClient; sessionId: string; row: SessionDatabase };
@@ -31,7 +30,7 @@ export function DatabaseArchiveActions(props: Props) {
   if (!resumed) reviews.delete(key);
   const [open, setOpen] = createSignal(!!kept);
   const [table, setTable] = createSignal("");
-  const [pending, setPending] = createSignal<Pending | undefined>(resumed);
+  const [pending, setPending] = createSignal<ArchiveReview | undefined>(resumed);
   const [busy, setBusy] = createSignal(false);
   const [status, setStatus] = createSignal(
     !kept ? "" : !resumed ? "The database changed after this review. Review it again before continuing."
@@ -78,8 +77,9 @@ export function DatabaseArchiveActions(props: Props) {
       const result = await client.reviewSessionDatabaseArchive(session, request);
       current();
       if (result.generation !== row.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
-      reviews.set(key, { request, result, name: row.name, submitted: false });
-      setPending({ request, result });
+      const reviewed = { request, result, name: row.name, submitted: false };
+      reviews.set(key, reviewed);
+      setPending(reviewed);
     } catch {
       setStatus("Review unavailable. Check the table name, file and database generation.");
     } finally {
@@ -87,7 +87,7 @@ export function DatabaseArchiveActions(props: Props) {
     }
   }
 
-  async function confirm(item: Pending) {
+  async function confirm(item: ArchiveReview) {
     if (busy() || item !== pending()) return;
     setBusy(true);
     const request = item.request;
@@ -117,7 +117,7 @@ export function DatabaseArchiveActions(props: Props) {
         setStatus("SQLite file sent to the chosen destination.");
       } else {
         current();
-        reviews.set(key, { ...item, request: { ...request, image: "" }, name: row.name, submitted: true });
+        reviews.set(key, { ...item, request: { ...request, image: "" }, submitted: true });
         const receipt = await submit();
         reset();
         setStatus(`Committed at generation ${receipt.generation}. Refresh to see current tables.`);
@@ -153,7 +153,7 @@ export function DatabaseArchiveActions(props: Props) {
         <DenButton compact variant="secondary" disabled={busy()} onClick={() => void inspect("restore")}>Review recovery</DenButton>
       </Show>
       <Show when={pending()} keyed>{(item) => <>
-        <p>{item.request.action} · {row.name} · generation {item.result.generation} · tables {item.result.tables.join(", ")}</p>
+        <p>{item.request.action} · {item.name} · generation {item.result.generation} · tables {item.result.tables.join(", ")}</p>
         <p>Inputs {item.result.sources.join(", ")} {item.result.source_generation ? `at generation ${item.result.source_generation}` : ""}</p>
         <Show when={item.result.partial}><p>Coverage is incomplete.</p></Show>
         <Show when={item.request.action === "restore"}><p>Replace {item.result.replaced_rows} current rows with the saved checkpoint.</p></Show>
