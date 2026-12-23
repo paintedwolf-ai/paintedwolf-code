@@ -138,7 +138,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("register command: %v", err)
 	}
 	execNoCheckpoints := toolexecution.NewExecutor(batch4AskPolicy{}, askReg, "implement")
-	_, err = execNoCheckpoints.Invoke(ctx, "command", map[string]any{"program": "ls"}, baseTC)
+	_, err = execNoCheckpoints.Invoke(ctx, "command", map[string]any{"command": "ls"}, baseTC)
 	witnesses.record(t,
 		"approval required without checkpoints",
 		err,

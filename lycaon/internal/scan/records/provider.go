@@ -18,7 +18,7 @@ import (
 )
 
 // closedSeverities is the closed severity vocabulary emitted by scan_status.
-var closedSeverities = []string{"critical", "high", "medium", "low", "info", "unknown"}
+var closedSeverities = api.AllFindingLevelValues()
 
 // RootScope binds a root database's scan readers to one root's identity and
 // visibility state.

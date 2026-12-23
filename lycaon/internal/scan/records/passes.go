@@ -196,7 +196,8 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(closedSeverities))
 	for _, pass := range passes {
 		counts := countsByPass[pass.PassID]
-		for _, sev := range closedSeverities {
+		for _, level := range closedSeverities {
+			sev := string(level)
 			rows = append(rows, recordrelations.ScanStatusRow{
 				PassId:            pass.PassID,
 				StartedAt:         pass.StartedAt,
