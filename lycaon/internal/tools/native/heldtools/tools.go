@@ -24,12 +24,6 @@ const MaxAwait = 30 * time.Second
 // ResultTool reports a held call's state and, once settled, its result.
 type ResultTool struct {
 	Registry *heldcall.Registry
-	Records  Records
-}
-
-// Records reads a held call's record, which says how it ended.
-type Records interface {
-	HeldCall(ctx context.Context, sessionID, handle string) (processruns.HeldCall, bool, error)
 }
 
 type resultPayload struct {
@@ -57,13 +51,6 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	if err != nil {
 		return "", err
 	}
-	record, found, err := t.Records.HeldCall(ctx, tctx.Identity.SessionID, status.Handle)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		return "", notFound(handle)
-	}
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = handle
 	}
@@ -72,8 +59,8 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		Handle: status.Handle, Tool: status.Tool, State: "running",
 		ElapsedMs: status.Elapsed.Milliseconds(), Stopped: status.Stopped,
 	}
-	if settled := status.Settled; settled != nil && record.State != processruns.HeldRunning {
-		payload.State, payload.Stopped = "settled", record.StopAsked
+	if settled := status.Settled; settled != nil {
+		payload.State = "settled"
 		payload.Outcome = string(settled.Outcome)
 		payload.Codes = policycode.Strings(settled.Facts.Codes)
 		payload.Result = encodeResult(settled.Content)
@@ -135,8 +122,8 @@ func notFound(handle string) error {
 }
 
 // Register adds the held-call tools to a registry.
-func Register(reg *tools.DefaultRegistry, held *heldcall.Registry, records Records) error {
-	if err := reg.Register("held_result", (&ResultTool{Registry: held, Records: records}).Run); err != nil {
+func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
+	if err := reg.Register("held_result", (&ResultTool{Registry: held}).Run); err != nil {
 		return err
 	}
 	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)

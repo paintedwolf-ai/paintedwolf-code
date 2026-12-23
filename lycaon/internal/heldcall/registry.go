@@ -66,10 +66,6 @@ type Spec struct {
 	ToolCallID   string
 	Tool         string
 	ArgsDigest   string
-	// Record stores the result of a held call that completed, before its end is
-	// recorded, so a call that reads as settled has its result. For any other
-	// outcome it returns the result's text as it may be stored. May be nil.
-	Record func(ctx context.Context, handle string, result Settled) (failure string, err error)
 	// Budget is how long the caller waits before the call is held.
 	Budget time.Duration
 }
@@ -114,7 +110,6 @@ type StopResult struct {
 
 type call struct {
 	displayTitle string
-	record       func(ctx context.Context, handle string, result Settled) (string, error)
 	handle       string
 	tool         string
 	toolCallID   string
@@ -131,8 +126,6 @@ type call struct {
 	run        processruns.Run
 	cancel     context.CancelFunc
 	done       chan struct{}
-	// recorded is closed once the end of a held call is recorded.
-	recorded chan struct{}
 	// lifecycle orders the running event before the exit event: promote holds
 	// it from marking the call held until the running event is published.
 	lifecycle sync.Mutex
@@ -224,10 +217,10 @@ func (r *Registry) start(ctx context.Context, spec Spec, fn Func) (*call, error)
 	}
 	opCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &call{
-		displayTitle: spec.DisplayTitle, record: spec.Record,
-		handle: "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
+		displayTitle: spec.DisplayTitle,
+		handle:       "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
 		projectID: spec.ProjectID, digest: spec.ArgsDigest, started: r.now(),
-		cancel: cancel, done: make(chan struct{}), recorded: make(chan struct{}),
+		cancel: cancel, done: make(chan struct{}),
 	}
 	state.calls[c.handle] = c
 	r.wg.Add(1)
@@ -254,43 +247,32 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	r.mu.Lock()
 	c.settled = &result
 	c.settledAt = r.now()
-	held, stopReason := c.held || c.promoting, c.stopReason
+	held := c.held || c.promoting
 	r.pruneLocked(sessionID)
 	r.mu.Unlock()
 	close(c.done)
 	c.cancel()
-	held = held && r.settleHeld(ctx, sessionID, c, result, stopReason)
-	close(c.recorded)
-	if held && r.onSettle != nil {
+	if held && r.settleHeld(ctx, sessionID, c, result) && r.onSettle != nil {
 		r.onSettle(sessionID, c.handle)
 	}
 }
 
 // settleHeld records and publishes a held call's end. It reports false when the
 // call never became a handle.
-func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, result Settled, stopReason processruns.Reason) bool {
+func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, result Settled) bool {
 	c.lifecycle.Lock()
 	defer c.lifecycle.Unlock()
 	r.mu.Lock()
-	held, settledAt := c.held, c.settledAt
+	held, stopReason, settledAt := c.held, c.stopReason, c.settledAt
 	r.mu.Unlock()
 	if !held {
 		return false
 	}
 	completed := result.Outcome == api.ToolResultOutcomeCompleted
-	var failure string
-	if c.record != nil {
-		var err error
-		if failure, err = c.record(context.WithoutCancel(ctx), c.handle, result); err != nil {
-			slog.ErrorContext(ctx, "record held call result", "session_id", sessionID, "handle", c.handle, "err", err)
-		}
-	}
 	end := processruns.Exited(completed)
 	if stopReason != "" && !completed {
 		end = processruns.Stopped(stopReason)
 	}
-	// A completed call keeps the reason of a stop that came too late.
-	end.Reason, end.Failure = stopReason, failure
 	end.At, end.RejectionCodes = settledAt, policycode.Strings(result.Facts.Codes)
 	if _, err := r.runs.End(ctx, c.run, end); err != nil {
 		slog.ErrorContext(ctx, "record held call end", "session_id", sessionID, "handle", c.handle, "err", err)
@@ -442,7 +424,7 @@ func (r *Registry) Status(sessionID, handle string) (Status, error) {
 	return status, nil
 }
 
-// Await waits up to d for the handle's end to be recorded and returns its state. A
+// Await waits up to d for the handle to settle and returns its state. A
 // canceled ctx or an elapsed d returns the state as it stands.
 func (r *Registry) Await(ctx context.Context, sessionID, handle string, d time.Duration) (Status, error) {
 	if r == nil {
@@ -458,7 +440,7 @@ func (r *Registry) Await(ctx context.Context, sessionID, handle string, d time.D
 		timer := time.NewTimer(d)
 		defer timer.Stop()
 		select {
-		case <-c.recorded:
+		case <-c.done:
 		case <-timer.C:
 		case <-ctx.Done():
 		}

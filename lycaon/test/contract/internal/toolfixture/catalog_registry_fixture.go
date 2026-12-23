@@ -281,7 +281,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	if err := native.RegisterTerminalSessionTools(rt.Registry, bgReg); err != nil {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
 	}
-	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil, processruns.Discard), nil); err != nil {
+	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil, processruns.Discard)); err != nil {
 		contractcheck.FailErr(t, "heldtools.Register failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)

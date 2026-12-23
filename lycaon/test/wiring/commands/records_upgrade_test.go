@@ -24,9 +24,8 @@ import (
 // one is refused, never answered with no rows.
 var unanswered = []recordrelations.Name{
 	recordrelations.CommandResults, recordrelations.Diagnostics, recordrelations.EndpointReadiness, recordrelations.Grants,
-	recordrelations.HeldCalls, recordrelations.HostResources, recordrelations.ListeningPorts, recordrelations.MessageParts,
-	recordrelations.Messages, recordrelations.ObservationLines, recordrelations.Observations, recordrelations.Processes,
-	recordrelations.SandboxRoots, recordrelations.SystemInfo,
+	recordrelations.HostResources, recordrelations.ListeningPorts, recordrelations.Processes, recordrelations.SandboxRoots,
+	recordrelations.SystemInfo,
 }
 
 // everyRelation reads each relation from its own database and prints the

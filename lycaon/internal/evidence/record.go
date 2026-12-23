@@ -1,11 +1,5 @@
 package evidence
 
-import (
-	"slices"
-
-	"github.com/lycaon/lycaon/internal/toolcontract"
-)
-
 // LineRange is an inclusive 1-based line interval observed by a read tool.
 type LineRange struct {
 	Start int
@@ -24,11 +18,8 @@ type Record struct {
 	MintedIn string `json:"-"`
 	// Program is the command program that recorded this while it ran.
 	Program string `json:"-"`
-	// HeldCall is the held call that settled with this result, which no message
-	// delivered.
-	HeldCall string `json:"-"`
-	Kind     string
-	Shape    string // evidence shape id (file_region, url, …)
+	Kind    string
+	Shape   string // evidence shape id (file_region, url, …)
 	// Fidelity describes capture quality, independent of content trust.
 	Fidelity   string
 	SourceTool string // registry tool name that produced this record
@@ -40,10 +31,7 @@ type Record struct {
 	RootID       string // root ID of Path; empty for unrooted tokens
 	LineRanges   []LineRange
 	Body         []string // result lines for excerpt verification
-	// ResultAt marks a stored body that ends with the whole result; the entries
-	// before it are the lines excerpts verify against.
-	ResultAt *int   `json:"-"`
-	URL      string // primary observed URL
+	URL          string   // primary observed URL
 
 	Surface          string // dom | tui | http
 	ArtifactID       string
@@ -71,21 +59,11 @@ type Record struct {
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
 }
 
-// HoldsResult reports whether Body has everything the result said. Some results
-// keep only the part that excerpts verify against.
+// HoldsResult reports whether Body has everything the result said. The record
+// of a summary keeps only its task line.
 func (rec Record) HoldsResult() bool {
-	partial := rec.SourceTool == toolcontract.ToolSummarize && rec.MintedWith == ""
+	partial := rec.SourceTool == "summarize" && rec.MintedWith == ""
 	return len(rec.Body) > 0 && !rec.Truncated && !partial
-}
-
-// WithResult returns the form of the record that stores its whole result.
-func (rec Record) WithResult(content string) Record {
-	if rec.HoldsResult() || content == "" {
-		return rec
-	}
-	at := len(rec.Body)
-	rec.ResultAt, rec.Body = &at, append(slices.Clone(rec.Body), content)
-	return rec
 }
 
 // recordPathRoots is the root identity of a record's indexed paths.

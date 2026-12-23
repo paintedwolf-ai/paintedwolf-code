@@ -101,19 +101,6 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		}
 		return handle, patched, err
 	}
-	deps.CommitHeldToolResult = func(ctx context.Context, sess *api.Session, heldCall, toolName string, args map[string]any, content string) error {
-		projectDir, err := m.Workspace.ActivePath(ctx, sess)
-		if err != nil {
-			return err
-		}
-		handle, err := m.EvidenceStore.CommitHeldToolResult(ctx, sess.ID, projectDir, toolName, args, content, heldCall)
-		if err != nil || handle == "" {
-			return err
-		}
-		return m.shareCustodyWithChat(ctx, sess.ID, projectDir, toolName, args, content, evidence.ProgramHTTPProvenance{
-			MintedIn: sess.ID, MintedWith: handle, HeldCall: heldCall,
-		})
-	}
 	deps.RecordSourceRunEvidence = m.Verification.RecordSourceRunEvidence
 	deps.PolicyCode = m.Catalog.PolicyCode
 

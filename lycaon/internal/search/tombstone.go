@@ -12,7 +12,6 @@ import (
 func TombstoneRemovedResults(ctx context.Context, tx *sql.Tx, sessionID string, ord int64) error {
 	const removed = `WITH gone AS (
 			SELECT ts, COALESCE(NULLIF(evidence_handles_json,''),'[]') AS handles,
-				json_extract(NULLIF(tool_result_json,''),'$.process.handle') AS held_call,
 				json_extract(NULLIF(tool_result_json,''),'$.command_program.id') AS program
 			FROM messages WHERE session_id = ?1 AND ord >= ?2 AND role = 'tool'
 		), listed AS (
@@ -22,9 +21,6 @@ func TombstoneRemovedResults(ctx context.Context, tx *sql.Tx, sessionID string, 
 			SELECT er.session_id, er.handle, listed.ts FROM evidence_records er
 				JOIN listed ON json_extract(er.line_ranges,'$.minted_with') = listed.handle
 			WHERE er.session_id = ?1 AND json_extract(er.line_ranges,'$.minted_in') IS NULL UNION
-			SELECT er.session_id, er.handle, gone.ts FROM evidence_records er
-				JOIN gone ON json_extract(er.line_ranges,'$.held_call') = gone.held_call
-			WHERE er.session_id = ?1 UNION
 			SELECT er.session_id, er.handle, gone.ts FROM evidence_records er
 				JOIN gone ON json_extract(er.line_ranges,'$.program') = gone.program
 			WHERE er.session_id IN (SELECT f.id FROM sessions f JOIN sessions s ON f.root_session_id = s.root_session_id WHERE s.id = ?1)

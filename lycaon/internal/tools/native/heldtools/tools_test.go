@@ -3,7 +3,6 @@ package heldtools
 import (
 	"context"
 	"encoding/json"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,38 +19,6 @@ import (
 )
 
 func TestMain(m *testing.M) { resourceguard.VerifyNoLeaks(m, func() {}) }
-
-// records keeps the held calls' records in memory.
-type records struct {
-	processruns.Recorder
-	mu    sync.Mutex
-	calls map[string]processruns.HeldCall
-}
-
-func newRecords() *records {
-	return &records{Recorder: processruns.Discard, calls: map[string]processruns.HeldCall{}}
-}
-
-func (r *records) Start(ctx context.Context, start processruns.Start) (processruns.Run, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls[start.Handle] = processruns.HeldCall{State: processruns.HeldRunning}
-	return r.Recorder.Start(ctx, start)
-}
-
-func (r *records) End(_ context.Context, run processruns.Run, end processruns.End) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls[run.Handle] = processruns.HeldCall{State: processruns.HeldSettled, Outcome: end.Outcome, StopAsked: end.Reason != ""}
-	return true, nil
-}
-
-func (r *records) HeldCall(_ context.Context, _, handle string) (processruns.HeldCall, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	call, found := r.calls[handle]
-	return call, found, nil
-}
 
 func holdCall(t *testing.T, registry *heldcall.Registry, fn heldcall.Func) string {
 	t.Helper()
@@ -83,8 +50,7 @@ func run(t *testing.T, tool interface {
 }
 
 func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
-	runs := newRecords()
-	registry := heldcall.New(nil, nil, runs)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	handle := holdCall(t, registry, func(ctx context.Context) heldcall.Settled {
 		select {
@@ -93,7 +59,7 @@ func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
 		}
 		return heldcall.Settled{Content: `{"results":["a.rs"]}`, Outcome: api.ToolResultOutcomeCompleted}
 	})
-	tool := &ResultTool{Registry: registry, Records: runs}
+	tool := &ResultTool{Registry: registry}
 
 	running, err := run(t, tool, map[string]any{"handle": handle})
 	if err != nil {
@@ -119,14 +85,13 @@ func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
 
 func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		runs := newRecords()
-		registry := heldcall.New(nil, nil, runs)
+		registry := heldcall.New(nil, nil, processruns.Discard)
 		handle := holdCall(t, registry, func(context.Context) heldcall.Settled {
 			time.Sleep(20 * time.Millisecond)
 			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid)
 			return heldcall.Settled{Content: "Rejected: SURVEY_GLOB_INVALID", Outcome: api.ToolResultOutcomeRejected, Facts: facts}
 		})
-		payload, err := run(t, &ResultTool{Registry: registry, Records: runs}, map[string]any{"handle": handle, "wait_ms": 2000})
+		payload, err := run(t, &ResultTool{Registry: registry}, map[string]any{"handle": handle, "wait_ms": 2000})
 		if err != nil {
 			testutil.FailErr(t, "read", err)
 		}
@@ -141,11 +106,10 @@ func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 }
 
 func TestUnknownHandleRejectsWithAStructuredCode(t *testing.T) {
-	runs := newRecords()
-	registry := heldcall.New(nil, nil, runs)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	for name, tool := range map[string]interface {
 		Run(context.Context, map[string]any, tools.ToolContext) (string, error)
-	}{"held_result": &ResultTool{Registry: registry, Records: runs}, "held_stop": &StopTool{Registry: registry}} {
+	}{"held_result": &ResultTool{Registry: registry}, "held_stop": &StopTool{Registry: registry}} {
 		_, err := run(t, tool, map[string]any{"handle": "held-9"})
 		reject := toolrejection.AsToolReject(err)
 		if reject == nil || reject.Code != policycode.HeldCallNotFound || reject.Data["handle"] != "held-9" {
@@ -155,8 +119,7 @@ func TestUnknownHandleRejectsWithAStructuredCode(t *testing.T) {
 }
 
 func TestCallStopCancelsARunningCallAndReportsItSettled(t *testing.T) {
-	runs := newRecords()
-	registry := heldcall.New(nil, nil, runs)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	handle := holdCall(t, registry, func(ctx context.Context) heldcall.Settled {
 		<-ctx.Done()
 		return heldcall.Settled{Content: "canceled", Outcome: api.ToolResultOutcomeError}
@@ -168,7 +131,7 @@ func TestCallStopCancelsARunningCallAndReportsItSettled(t *testing.T) {
 	if stop["stop_requested"] != true || stop["running"] != true {
 		t.Fatalf("stop payload = %v", stop)
 	}
-	settled, err := run(t, &ResultTool{Registry: registry, Records: runs}, map[string]any{"handle": handle, "wait_ms": 2000})
+	settled, err := run(t, &ResultTool{Registry: registry}, map[string]any{"handle": handle, "wait_ms": 2000})
 	if err != nil {
 		testutil.FailErr(t, "read", err)
 	}

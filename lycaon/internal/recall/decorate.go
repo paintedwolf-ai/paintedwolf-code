@@ -3,10 +3,12 @@ package recall
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -89,10 +91,9 @@ func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits [
 			continue
 		}
 		var projectID, sha string
-		var resultAt int64
 		err := s.db.QueryRowContext(ctx,
-			`SELECT project_id, content_blob_sha256, COALESCE(json_extract(line_ranges,'$.result_at'),0) FROM evidence_records WHERE session_id = ? AND handle = ?`,
-			session, handle).Scan(&projectID, &sha, &resultAt)
+			`SELECT project_id, content_blob_sha256 FROM evidence_records WHERE session_id = ? AND handle = ?`,
+			session, handle).Scan(&projectID, &sha)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -103,9 +104,14 @@ func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits [
 		if sha == "" {
 			continue
 		}
-		body, err := s.storedBody(projectID, sha, resultAt)
+		raw, err := contentblob.Read(contentblob.StoreFor(s.dataDir, projectID), sha)
 		if err != nil {
 			issues = append(issues, fmt.Sprintf("%s: read recorded body: %v", handle, err))
+			continue
+		}
+		var body []string
+		if err := json.Unmarshal(raw, &body); err != nil {
+			issues = append(issues, fmt.Sprintf("%s: decode recorded body: %v", handle, err))
 			continue
 		}
 		if len(body) > BodyMaxLines {

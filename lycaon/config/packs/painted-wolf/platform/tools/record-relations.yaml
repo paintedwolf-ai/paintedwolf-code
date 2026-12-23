@@ -151,19 +151,6 @@ relations:
       - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
     fields:
       - { field: recall.Hit.body, column: text }
-  held_calls:
-    database: records
-    kind: session
-    owner: held_calls
-    evidence: { kind: none }
-    untrusted: []
-    persistable: false
-    completeness: delivery_only
-    fields:
-      - { field: heldtools.resultPayload.handle, column: held_id }
-      - { field: heldtools.resultPayload.codes, column: rejection_codes }
-      - { field: heldtools.resultPayload.result, column: result_handle }
-
   source_files:
     database: root
     kind: root

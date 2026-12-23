@@ -136,10 +136,8 @@ type ToolsDeps struct {
 	HeldCalls                   HeldCallRunner
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
-	// CommitHeldToolResult records the result a held call settled with.
-	CommitHeldToolResult     func(ctx context.Context, sess *api.Session, heldCall, toolName string, args map[string]any, content string) error
-	CommitEvidenceToolResult func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
-	RecordSourceRunEvidence  func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
+	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
 	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)

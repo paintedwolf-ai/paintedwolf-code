@@ -27,10 +27,8 @@ type observation struct {
 	sha, rootID, agentType, workerID       string
 	legID, runID, messageID, createdAt     string
 	outcome, code                          string
-	heldCall, mintedWith, deliveredIn      string
+	mintedWith                             string
 	exitCode                               sql.NullInt64
-	// resultAt is set when the stored body ends with the whole result.
-	resultAt sql.NullInt64
 
 	untrusted, truncated, verified bool
 	// removed: a tombstone names it. hostMade: the host recorded it itself,
@@ -44,7 +42,7 @@ func (o observation) resolution() string {
 		return resolutionAvailable
 	case o.removed:
 		return resolutionRemoved
-	case o.hostMade, o.heldCall != "":
+	case o.hostMade:
 		return resolutionAvailable
 	default:
 		return resolutionUnknown
@@ -64,7 +62,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			FROM evidence_records er JOIN sessions s ON s.id = er.session_id
 			LEFT JOIN workers w ON w.child_session_id = er.session_id
 			WHERE `+strings.Join(where, " AND ")+`
-		), held AS MATERIALIZED (
+		), delivering AS MATERIALIZED (
 			SELECT m.session_id, h.value AS handle, MIN(m.ord), m.id, m.ts, m.workflow_run_id, NULLIF(m.tool_result_json,'') AS result
 			FROM messages m, json_each(COALESCE(NULLIF(m.evidence_handles_json,''),'[]')) h
 			WHERE m.role = 'tool' AND m.search_visible AND m.session_id IN (SELECT delivered_in FROM recorded)
@@ -82,15 +80,15 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			GROUP BY session_id, handle
 		)
 		SELECT r.handle, r.session_id, r.project_id, r.kind, r.fidelity,
-			COALESCE(NULLIF(r.source_tool,''), json_extract(COALESCE(held.result,program.result),'$.tool'), ''), r.path, r.url, r.line_ranges,
+			COALESCE(NULLIF(r.source_tool,''), json_extract(COALESCE(delivering.result,program.result),'$.tool'), ''), r.path, r.url, r.line_ranges,
 			r.content_blob_sha256, r.root_id, COALESCE(r.agent_type,''), COALESCE(r.worker_id,''), COALESCE(r.leg_id,''),
-			COALESCE(held.workflow_run_id, program.workflow_run_id, r.worker_run_id, ''), COALESCE(held.id, program.id, ''), COALESCE(held.ts, program.ts, p.ts, ''),
-			COALESCE(json_extract(COALESCE(held.result,program.result),'$.outcome'),''), COALESCE(json_extract(COALESCE(held.result,program.result),'$.codes[0]'),''),
-			json_extract(COALESCE(held.result,program.result),'$.command_program.status_code'),
+			COALESCE(delivering.workflow_run_id, program.workflow_run_id, r.worker_run_id, ''), COALESCE(delivering.id, program.id, ''), COALESCE(delivering.ts, program.ts, p.ts, ''),
+			COALESCE(json_extract(COALESCE(delivering.result,program.result),'$.outcome'),''), COALESCE(json_extract(COALESCE(delivering.result,program.result),'$.codes[0]'),''),
+			json_extract(COALESCE(delivering.result,program.result),'$.command_program.status_code'),
 			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0),
-			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),''), r.delivered_in, json_extract(r.line_ranges,'$.result_at')
+			COALESCE(json_extract(r.line_ranges,'$.minted_with'),'')
 		FROM recorded r
-		LEFT JOIN held ON held.session_id = r.delivered_in AND held.handle = r.delivered_as
+		LEFT JOIN delivering ON delivering.session_id = r.delivered_in AND delivering.handle = r.delivered_as
 		LEFT JOIN program ON program.program = r.program
 		LEFT JOIN projected p ON p.session_id = r.delivered_in AND p.handle = r.delivered_as
 		ORDER BY r.session_id, r.ordinal, r.handle`, args...)
@@ -107,8 +105,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		var o observation
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.fidelity, &o.tool, &o.path, &o.url, &o.spans,
 			&o.sha, &o.rootID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.messageID, &o.createdAt,
-			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified,
-			&o.heldCall, &o.mintedWith, &o.deliveredIn, &o.resultAt); err != nil {
+			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified, &o.mintedWith); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.
@@ -121,7 +118,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read recorded results: %w", err)
 	}
-	return r.settledOnly(ctx, out)
+	return out, nil
 }
 
 // bodyWithheld reports a result whose text covers a root this caller cannot see.
@@ -148,8 +145,8 @@ func (r relationReader) readable(o observation) (lines []string, complete bool, 
 	if withheld, err := r.bodyWithheld(o); withheld || err != nil {
 		return nil, false, err
 	}
-	lines, retained, err := r.recordedLines(o.projectID, o.sha, o.resultAt.Int64)
-	whole := o.resultAt.Valid || evidence.Record{SourceTool: o.tool, MintedWith: o.mintedWith, Body: lines, Truncated: o.truncated}.HoldsResult()
+	lines, retained, err := r.recordedLines(o.projectID, o.sha)
+	whole := evidence.Record{SourceTool: o.tool, MintedWith: o.mintedWith, Body: lines, Truncated: o.truncated}.HoldsResult()
 	return lines, retained && whole, err
 }
 

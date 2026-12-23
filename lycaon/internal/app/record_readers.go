@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -38,13 +37,12 @@ type recordReaders struct {
 	security  *security.Runtime
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
-	calls     *heldcall.Registry
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
-		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs, calls: b.interactions.Calls,
+		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
 	}
 }
 
@@ -65,13 +63,7 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 	if r.boards == nil || r.boards.Recall == nil {
 		return
 	}
-	r.boards.Recall.BindRelations(readers, recall.RelationCaller{
-		ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx),
-		Stopping: func(heldID string) bool {
-			status, err := r.calls.Status(tctx.Identity.SessionID, heldID)
-			return err == nil && status.Stopped
-		},
-	})
+	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
 }
 
 // bindGit attaches one visible root's Git history and status, read from
