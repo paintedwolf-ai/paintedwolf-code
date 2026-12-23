@@ -147,7 +147,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		if !exists || scratchDir == "" {
 			return 0, nil
 		}
-		return scratchexport.MeasureScratchDirBytesContext(ctx, scratchDir)
+		return scratchexport.MeasureScratchDirBytes(ctx, scratchDir)
 	})
 	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
 		scratchQuota,

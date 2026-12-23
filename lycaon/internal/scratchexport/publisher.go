@@ -234,7 +234,7 @@ func (p *Publisher) framePublishPayload(ctx context.Context, req PublishRequest)
 func (p *Publisher) stageAndPrepareReadyIntent(
 	ctx context.Context,
 	req PublishRequest,
-	dest Destination,
+	dest scratch.Destination,
 	framed FramedPayload,
 	payloadBytes int64,
 ) (string, PublicationIntent, bool, error) {
@@ -465,7 +465,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 func (p *Publisher) finalizePublishedRename(
 	ctx context.Context,
 	req PublishRequest,
-	dest Destination,
+	dest scratch.Destination,
 	intentRel string,
 	intent PublicationIntent,
 	settledQuota *bool,

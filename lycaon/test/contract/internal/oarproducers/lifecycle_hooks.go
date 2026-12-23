@@ -395,7 +395,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if hasCmd || cell.IsBoundary {
-			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable} {
+			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
 					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com"}}},

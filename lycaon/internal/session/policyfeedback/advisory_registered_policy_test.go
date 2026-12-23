@@ -154,12 +154,6 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 				"editorconfig_lines":            strings.Join(items, "; "),
 			}
 		}, true},
-		{policycode.SourceAnalysisUnavailable, func(items []string, total int, _ bool) map[string]any {
-			return map[string]any{
-				"parse_paths":         items,
-				"parse_failure_count": total,
-			}
-		}, true},
 		{policycode.SecretReferenceNotResolved, func(items []string, total int, complete bool) map[string]any {
 			places := make([]map[string]any, len(items))
 			for i, item := range items {

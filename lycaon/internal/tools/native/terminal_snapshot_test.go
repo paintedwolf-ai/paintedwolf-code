@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -251,7 +252,7 @@ func TestTerminalSnapshotSaveAsRealCapturePreservesVisualCustodyReplayAndLateFai
 				SessionScratchExportMetaDir: hostMetaDir,
 				ScratchExport:               svc,
 				MaxToolSpillBytes:           maxSpill,
-				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+				AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}, out

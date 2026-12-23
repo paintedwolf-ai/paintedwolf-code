@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -186,17 +187,17 @@ func TestDestinationPlatformEscapesAndEffectIdentity(t *testing.T) {
 		`@scratch/a\b.txt`,
 		"C:out.txt",
 	} {
-		if _, err := NormalizeDestination(bad); err == nil {
+		if _, err := scratch.NormalizeDestination(bad); err == nil {
 			t.Errorf("NormalizeDestination(%q) succeeded, want rejection", bad)
 		}
-		if _, err := BuildDestinationEffect("search", bad); err == nil {
+		if _, err := scratch.BuildDestinationEffect("search", bad); err == nil {
 			t.Errorf("BuildDestinationEffect(%q) succeeded, want rejection", bad)
 		}
 	}
 
-	effA, err := BuildDestinationEffect("search", "@scratch/reports/out.json")
+	effA, err := scratch.BuildDestinationEffect("search", "@scratch/reports/out.json")
 	testutil.FailErr(t, "build effect A", err)
-	effB, err := BuildDestinationEffect("search", "reports/out.json")
+	effB, err := scratch.BuildDestinationEffect("search", "reports/out.json")
 	testutil.FailErr(t, "build effect B", err)
 	if effA.NormalizedPath != "@scratch/reports/out.json" || effA.RelPath != "reports/out.json" {
 		t.Fatalf("unexpected effect A: %+v", effA)
@@ -204,7 +205,7 @@ func TestDestinationPlatformEscapesAndEffectIdentity(t *testing.T) {
 	if effA.BatchConflictKey != effB.BatchConflictKey || effA.GrantIdentity != effB.GrantIdentity {
 		t.Fatalf("equivalent destinations diverged: A=%+v B=%+v", effA, effB)
 	}
-	effDistinct, err := BuildDestinationEffect("search", "@scratch/reports/other.json")
+	effDistinct, err := scratch.BuildDestinationEffect("search", "@scratch/reports/other.json")
 	testutil.FailErr(t, "build distinct effect", err)
 	if effA.BatchConflictKey == effDistinct.BatchConflictKey || effA.GrantIdentity == effDistinct.GrantIdentity {
 		t.Fatalf("distinct destinations collided: A=%+v distinct=%+v", effA, effDistinct)

@@ -59,18 +59,12 @@ type Quota interface {
 	Settle(ctx context.Context, sessionID, occurrenceID string, finalBytes int64) error
 }
 
-// MeasureScratchDirBytes sums regular file sizes currently occupied inside
-// scratchRoot, skipping symlinks, non-regular entries, and the private
-// InternalDirName staging area so in-flight staged files are not double-counted
-// against active reservations or holds.
-func MeasureScratchDirBytes(scratchRoot string) (int64, error) {
-	return MeasureScratchDirBytesContext(context.Background(), scratchRoot)
-}
-
-// MeasureScratchDirBytesContext sums regular file sizes inside scratchRoot
-// while respecting ctx cancellation. A missing scratchRoot is a proven empty
-// root (0, nil); any other walk or stat failure is returned as an error.
-func MeasureScratchDirBytesContext(ctx context.Context, scratchRoot string) (int64, error) {
+// MeasureScratchDirBytes sums the sizes of the regular files inside scratchRoot.
+// It skips symlinks, other entries, and the private InternalDirName staging
+// area, so staged files are not counted against active reservations or holds as
+// well. A missing scratchRoot is a proven empty root (0, nil); any other walk or
+// stat failure is returned as an error.
+func MeasureScratchDirBytes(ctx context.Context, scratchRoot string) (int64, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return 0, ctx.Err()
 	}

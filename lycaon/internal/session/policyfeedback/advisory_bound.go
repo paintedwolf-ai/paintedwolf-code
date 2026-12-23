@@ -416,11 +416,6 @@ func extractAdvisoryList(code policycode.Code, data map[string]any) (advisoryLis
 		total := intFromAny(data["paths_total"], len(items))
 		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
-	case policycode.SourceAnalysisUnavailable:
-		items := stringSliceFromAny(data["parse_paths"])
-		total := intFromAny(data["parse_failure_count"], len(items))
-		complete := len(items) >= total
-		return advisoryListInfo{items: items, total: total}, complete
 	case policycode.EditorconfigMismatch:
 		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
 			items := stringSliceFromAny(data["editorconfig_entries"])

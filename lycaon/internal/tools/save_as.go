@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -59,26 +60,26 @@ func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 // the recorded ExportOutcome (preserving full bounded response, continuation,
 // metadata, warnings, and post-consumption export failures) without repeating
 // the producer or recreating a deleted working copy.
-func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratchexport.DestinationEffect, *scratchexport.ExportOutcome, error) {
+func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratch.DestinationEffect, *scratchexport.ExportOutcome, error) {
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
-		return scratchexport.DestinationEffect{}, nil, &toolrejection.ToolReject{
+		return scratch.DestinationEffect{}, nil, &toolrejection.ToolReject{
 			Code:         policycode.SessionScratchUnavailable,
 			BeforeEffect: true,
 			Data:         map[string]any{"path": scratchexport.SafeScratchDestDisplay(rawDest)},
 		}
 	}
 	if tc.Source.AskMode || tc.Source.ReadOnly {
-		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
+		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
 	}
 	// Reject stale or unoffered save_as when the turn's offered schema is frozen.
 	if toolName != "" && len(tc.Turn.TurnOfferedToolSchemas) > 0 {
 		if !offeredSchemaAllowsSaveAs(tc.Turn.TurnOfferedToolSchemas[toolName]) {
-			return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
+			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
 		}
 	}
 	invID, err := TrustedSaveAsInvocationID(tc)
 	if err != nil {
-		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
 	}
 	dest, replayedOutcome, replayed, replayErr := tc.Host.ScratchExport.LookupReplay(
 		ctx,
@@ -90,12 +91,12 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		tc.Host.AuthorizeScratchWrite,
 	)
 	if replayErr != nil {
-		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, replayErr)
+		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, replayErr)
 	}
 	if replayed {
-		effect, effErr := scratchexport.BuildDestinationEffect(toolName, dest.RelPath)
+		effect, effErr := scratch.BuildDestinationEffect(toolName, dest.RelPath)
 		if effErr != nil {
-			return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, effErr)
+			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, effErr)
 		}
 		if tc.Effects.Out != nil {
 			tc.Effects.Out.mu.Lock()
@@ -114,11 +115,11 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		tc.Host.AuthorizeScratchWrite,
 	)
 	if err != nil {
-		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
 	}
-	effect, err := scratchexport.BuildDestinationEffect(toolName, dest.RelPath)
+	effect, err := scratch.BuildDestinationEffect(toolName, dest.RelPath)
 	if err != nil {
-		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
 	}
 	if tc.Effects.Out != nil {
 		tc.Effects.Out.mu.Lock()

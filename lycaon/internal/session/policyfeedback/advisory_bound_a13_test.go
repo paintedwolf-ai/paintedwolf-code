@@ -155,10 +155,6 @@ func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
 			"secret_unresolved_places_total":   12,
 			"secret_unresolved_places_omitted": 10,
 		},
-		policycode.SourceAnalysisUnavailable: {
-			"parse_paths":         longItems,
-			"parse_failure_count": len(longItems),
-		},
 		policycode.SyntaxCheckOverridden: {
 			"paths": longItems,
 		},

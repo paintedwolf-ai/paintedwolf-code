@@ -2,7 +2,6 @@ package contract
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/releasecontract/releasecontracttest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -522,17 +522,8 @@ func loadRetiredToolNames(t *testing.T) []string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "schemas", "agent-public-retirements.json"))
 	contractcheck.FailErr(t, "read retirement catalog", err)
-	var catalog struct {
-		Vocabularies struct {
-			Tools map[string]json.RawMessage `json:"tools"`
-		} `json:"vocabularies"`
-	}
-	contractcheck.FailErr(t, "decode retirement catalog", json.Unmarshal(raw, &catalog))
-	names := make([]string, 0, len(catalog.Vocabularies.Tools))
-	for name := range catalog.Vocabularies.Tools {
-		names = append(names, name)
-	}
-	slices.Sort(names)
+	names, err := releasecontracttest.RetiredToolNames(raw)
+	contractcheck.FailErr(t, "decode retirement catalog", err)
 	return names
 }
 

@@ -378,7 +378,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		if rel == "" {
 			continue
 		}
-		lang, eligible, _ := classifyReachFile(ctx, file, rel, build.family)
+		lang, eligible := classifyReachFile(ctx, file, rel, build.family)
 		if !eligible {
 			excludedFam++
 			continue

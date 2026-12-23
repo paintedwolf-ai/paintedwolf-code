@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -87,7 +88,7 @@ type ProgramRuntime struct {
 	ScratchExport         *scratchexport.Service
 	VerifyOrigin          scratchexport.VerifyOriginLookup
 	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
-	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratch.Destination) error
 	PathRefusals          PathRefusalReviewer
 	SourceRuns            SourceRunRecorder
 	FailureTracker        *CommandFailureTracker

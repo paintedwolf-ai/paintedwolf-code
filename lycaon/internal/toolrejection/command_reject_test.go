@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/linuxsandboxtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -64,7 +65,7 @@ func TestHTTPRefusalFactsComeFromNativeConstructors(t *testing.T) {
 // its guidance can state the step that makes the sandbox available.
 func TestConfinementRefusalNamesItsPlatformRemedy(t *testing.T) {
 	reasons := []linuxsandbox.Unavailability{{Code: linuxsandbox.UnavailableHelper}}
-	for _, remedy := range linuxsandbox.Remedies() {
+	for _, remedy := range linuxsandboxtest.Remedies() {
 		reasons = append(reasons, linuxsandbox.Unavailability{Code: "reported", Remedy: remedy, Profile: "profile-" + string(remedy)})
 	}
 	for _, reason := range reasons {
@@ -73,7 +74,7 @@ func TestConfinementRefusalNamesItsPlatformRemedy(t *testing.T) {
 		if reject == nil || reject.Code != policycode.ConfinementUnavailable || reject.Data["confinement_remedy"] != string(reason.Remedy) || reject.Data["confinement_profile"] != reason.Profile {
 			t.Fatalf("%q: reject = %+v", reason.Remedy, reject)
 		}
-		for _, remedy := range linuxsandbox.Remedies() {
+		for _, remedy := range linuxsandboxtest.Remedies() {
 			if named, _ := reject.Data["confinement_remedy_"+string(remedy)].(bool); named != (remedy == reason.Remedy) {
 				t.Fatalf("%q refusal names remedy %q = %v", reason.Remedy, remedy, named)
 			}

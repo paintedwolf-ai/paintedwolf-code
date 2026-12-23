@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -133,7 +134,7 @@ type ToolInvocationOut struct {
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
 	// SaveAsEffect records the normalized scratch export destination validated before execution.
-	SaveAsEffect *scratchexport.DestinationEffect
+	SaveAsEffect *scratch.DestinationEffect
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.

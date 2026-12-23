@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
-	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -151,28 +150,6 @@ func TestSetTitleWinsRaceVsIfUnset(t *testing.T) {
 	testutil.FailErr(t, "get", err)
 	if got.Title != "User wins" {
 		t.Fatalf("title = %q", got.Title)
-	}
-}
-
-func TestSourceAnalysisFailureAnnotatesPartialResult(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-source-analysis"}
-	failure := &tsparse.Failure{Reason: "timeout", Language: "swift", TimeoutMS: 5000, ElapsedMS: 5001, SourceBytes: 6236, ParsedBytes: 4000}
-	data := failure.Facts("source")
-	data["path"], data["parse_failure_count"], data["parse_paths"] = "Level.swift", 1, []string{"Level.swift"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SourceAnalysisUnavailable, data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
-	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn($A)", "structural": true}, "partial matches", 1, raised)
-	for _, want := range []string{"partial matches", "Code: SOURCE_ANALYSIS_UNAVAILABLE", "Level.swift", "timeout", "5000"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("feedback missing %q: %s", want, out)
-		}
-	}
-	if !facts.HasCode(policycode.SourceAnalysisUnavailable) {
-		t.Fatalf("feedback code missing: %+v", facts)
-	}
-	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn"}, "no matches", 1, guidance.ToolResultFacts{})
-	if strings.Contains(plain, policycode.SourceAnalysisUnavailable.String()) {
-		t.Fatalf("invented parser failure: %s", plain)
 	}
 }
 

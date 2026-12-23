@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/releasecontract"
+	"github.com/lycaon/lycaon/internal/releasecontract/releasecontracttest"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -76,13 +77,12 @@ var retirementRules = []invariants.Invariant{{
 		invariants.File(generatedContractsPath),
 		invariants.File(generatedHTTPArgsPath),
 		invariants.Func("internal/releasecontract", "CheckCompatibility"),
-		invariants.Func("internal/releasecontract", "RetiredToolNames"),
 	},
 	Check: func(r *invariants.Run) {
 		moduleRoot := configlayout.FindModuleRoot()
 		repoRoot := filepath.Dir(moduleRoot)
 
-		retiredNames, err := releasecontract.RetiredToolNames(r.Bytes(retirementsSchemaPath))
+		retiredNames, err := releasecontracttest.RetiredToolNames(r.Bytes(retirementsSchemaPath))
 		must(r, "parse retired tool names", err)
 		r.Expect(len(retiredNames), "authoritative retired tool entries")
 

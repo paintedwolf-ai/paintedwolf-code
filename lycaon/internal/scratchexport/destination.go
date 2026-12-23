@@ -25,29 +25,20 @@ const (
 	scratchVirtualPrefix = "@scratch/"
 )
 
-// Destination is a lexically validated relative target inside session scratch.
-type Destination = scratch.Destination
-
-// NormalizeDestination validates and normalizes a save_as path without touching
-// the filesystem using the shared neutral scratch destination contract.
-func NormalizeDestination(raw string) (Destination, error) {
-	return scratch.NormalizeDestination(raw)
-}
-
 // PreflightDestination performs lexical validation followed by a rooted,
 // descriptor-safe filesystem check under scratchRoot without following symlinks.
 // It fails if any intermediate component is a symlink, if the parent directory
 // does not already exist as a real directory, or if anything already occupies
 // the destination (regular file, symlink, directory, FIFO, device, socket, or
 // hard-link alias).
-func PreflightDestination(scratchRoot, raw string) (Destination, error) {
-	dest, err := NormalizeDestination(raw)
+func PreflightDestination(scratchRoot, raw string) (scratch.Destination, error) {
+	dest, err := scratch.NormalizeDestination(raw)
 	if err != nil {
-		return Destination{}, err
+		return scratch.Destination{}, err
 	}
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
-		return Destination{}, fmt.Errorf("open scratch root: %w", err)
+		return scratch.Destination{}, fmt.Errorf("open scratch root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 
@@ -63,18 +54,18 @@ func PreflightDestination(scratchRoot, raw string) (Destination, error) {
 			st, statErr := root.Stat(prefix, false, nil)
 			if statErr != nil {
 				if errors.Is(statErr, fs.ErrNotExist) {
-					return Destination{}, fmt.Errorf("%w: %s", ErrParentMissing, prefix)
+					return scratch.Destination{}, fmt.Errorf("%w: %s", ErrParentMissing, prefix)
 				}
 				if errors.Is(statErr, fseffect.ErrSymlink) {
-					return Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, prefix)
+					return scratch.Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, prefix)
 				}
-				return Destination{}, fmt.Errorf("inspect parent %q: %w", prefix, statErr)
+				return scratch.Destination{}, fmt.Errorf("inspect parent %q: %w", prefix, statErr)
 			}
 			if st.Mode&fs.ModeSymlink != 0 {
-				return Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, prefix)
+				return scratch.Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, prefix)
 			}
 			if !st.Mode.IsDir() {
-				return Destination{}, fmt.Errorf("%w: %s", ErrParentNotDirectory, prefix)
+				return scratch.Destination{}, fmt.Errorf("%w: %s", ErrParentNotDirectory, prefix)
 			}
 		}
 	}
@@ -85,11 +76,11 @@ func PreflightDestination(scratchRoot, raw string) (Destination, error) {
 			return dest, nil
 		}
 		if errors.Is(statErr, fseffect.ErrSymlink) {
-			return Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, dest.RelPath)
+			return scratch.Destination{}, fmt.Errorf("%w: %s", ErrSymlinkComponent, dest.RelPath)
 		}
-		return Destination{}, fmt.Errorf("inspect destination %q: %w", dest.RelPath, statErr)
+		return scratch.Destination{}, fmt.Errorf("inspect destination %q: %w", dest.RelPath, statErr)
 	}
-	return Destination{}, classifyExistingTarget(dest.RelPath, st)
+	return scratch.Destination{}, classifyExistingTarget(dest.RelPath, st)
 }
 
 func classifyExistingTarget(relPath string, st fseffect.EntryStat) error {

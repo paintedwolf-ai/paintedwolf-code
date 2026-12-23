@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -157,7 +158,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 			SourceTool:        "fetch_url",
 			SourceURLs:        []string{"https://untrusted.example.test/py"},
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("python external bytes"), Complete: true}, nil
 		},
@@ -176,7 +177,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 			ExternalUntrusted: true,
 			SourceTool:        mixedProducer,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatJSON, Bytes: []byte(`{"hits":[]}`), Complete: true}, nil
 		},
@@ -263,7 +264,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 			SourceURLs:        []string{"https://untrusted.example.test/spec"},
 			ExactMappingValid: true,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted web body\n"), Complete: true}, nil
 		},
@@ -460,7 +461,7 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 			SourceURLs:        []string{wantURL},
 			ExactMappingValid: true,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted installed body\n"), Complete: true}, nil
 		},
@@ -567,7 +568,7 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 			SourceURLs:        []string{wantURL},
 			ExactMappingValid: true,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted installed body\n"), Complete: true}, nil
 		},
@@ -643,7 +644,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 			SourceURLs:        []string{wantURL},
 			ExactMappingValid: true,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte(largePayload), Complete: true}, nil
 		},
@@ -773,7 +774,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 			SourceURLs:        nil,
 			ExactMappingValid: false,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte(urlLessPayload), Complete: true}, nil
 		},

@@ -48,7 +48,7 @@ func TestHistoricalOrientationCitationsGroundRecallCompactAndRender(t *testing.T
 	patchedNative := "[summarize#3]\n" + string(nativePayload)
 
 	// The records the release stored for those anchors: the excerpt, then the
-	// rest of the window around it.
+	// window around it, with the line each text was delivered at.
 	anchorRecords := []evidence.Record{
 		{
 			Handle: "summarize#1", Kind: "summarize", Shape: evidence.ShapeFileRegion, SourceTool: "summarize",
@@ -65,6 +65,11 @@ func TestHistoricalOrientationCitationsGroundRecallCompactAndRender(t *testing.T
 	}
 
 	// Persist released anchors, separated delivered windows, and a survey_repo record.
+	storedLines := func(rec *evidence.Record, lines map[int]string) {
+		evidence.ApplyRecordAux(rec, evidence.RecordAux{GrepLines: map[string]map[int]string{"audit.go": lines}})
+	}
+	storedLines(&anchorRecords[0], map[int]string{4: "func Alpha(n int) int {", 5: "return n + 1"})
+	storedLines(&anchorRecords[1], map[int]string{11: "func Gamma() int {", 12: "return Alpha(1)", 13: "}"})
 	for _, rec := range anchorRecords {
 		testutil.FailErr(t, "store anchor "+rec.Handle, st.Evidence.UpsertEvidenceRecord(t.Context(), coordinatorSession, rec))
 	}

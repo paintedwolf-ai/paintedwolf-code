@@ -26,19 +26,6 @@ func parentGrammar(lang string) string {
 	return norm
 }
 
-// IsNavigationSupported reports whether lang is a supported product language
-// or recognized dialect participating in source navigation.
-func IsNavigationSupported(lang string) bool {
-	norm := strings.ToLower(strings.TrimSpace(lang))
-	if norm == "" {
-		return false
-	}
-	if _, ok := supportedDialects[norm]; ok {
-		return true
-	}
-	return supportFor(norm).StructuralNavigation
-}
-
 // LanguageFamily returns the interoperating language family for reach matching.
 // Dialects that interoperate across files share one family; all other languages
 // default to their normalized grammar name.

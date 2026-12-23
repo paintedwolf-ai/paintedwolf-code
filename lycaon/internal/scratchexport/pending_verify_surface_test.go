@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -43,7 +44,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 			SessionDirs: func(context.Context, string) (string, string, bool, error) {
 				return scratchDir, metaDir, true, nil
 			},
-			AuthorizeWrite: func(authCtx context.Context, sessionID string, _ Destination) error {
+			AuthorizeWrite: func(authCtx context.Context, sessionID string, _ scratch.Destination) error {
 				return allowFn(authCtx, sessionID)
 			},
 			WithSurface: withSurface,

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -895,7 +896,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 			SessionScratchDir:           scratchDir,
 			SessionScratchExportMetaDir: metaDir,
 			ScratchExport:               svc,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 		},
 	}
 	var rej *toolrejection.ToolReject
@@ -1006,7 +1007,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 			SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
 			SessionScratchExportMetaDir: t.TempDir(),
 			ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 		},
 	}
 	wrapTurnScratchWriteAuthorizer(roPolicy, workerSess, &staleTC)
@@ -1060,7 +1061,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 					SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
 					SessionScratchExportMetaDir: t.TempDir(),
 					ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
-					AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+					AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 				},
 			}
 			wrapTurnScratchWriteAuthorizer(tcCase.pol, workerSess, &tcFailClosed)
@@ -1106,7 +1107,7 @@ func (l surfaceRecordingLister) ProfileScratchWriteAllowed(_ context.Context, fi
 func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T) {
 	cat, err := surfacecatalog.Load()
 	testutil.FailErr(t, "surfacecatalog.Load", err)
-	dest, err := scratchexport.NormalizeDestination("coord.json")
+	dest, err := scratch.NormalizeDestination("coord.json")
 	testutil.FailErr(t, "NormalizeDestination", err)
 	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
 	const ambient = "ambient_surface_from_caller"
@@ -1117,7 +1118,7 @@ func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T)
 			prevCalls := 0
 			tctx := tools.ToolContext{
 				Turn: tools.InvocationTurn{TurnSurfaceID: turnSurface},
-				Host: tools.InvocationHost{AuthorizeScratchWrite: func(context.Context, scratchexport.Destination) error {
+				Host: tools.InvocationHost{AuthorizeScratchWrite: func(context.Context, scratch.Destination) error {
 					prevCalls++
 					return nil
 				}},

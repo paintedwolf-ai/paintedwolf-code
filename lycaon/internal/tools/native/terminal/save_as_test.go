@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -50,7 +51,7 @@ func TestTerminalSaveAsPreflightAndReplayPrecedeTheRead(t *testing.T) {
 					SessionScratchExportMetaDir: t.TempDir(),
 					ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes),
 					MaxToolSpillBytes:           64 << 20,
-					AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+					AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 				},
 				Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			}

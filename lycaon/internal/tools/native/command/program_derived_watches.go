@@ -86,8 +86,3 @@ func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatch
 	}
 	return reserved
 }
-
-func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
-	wc := h.WaitCondition
-	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
-}

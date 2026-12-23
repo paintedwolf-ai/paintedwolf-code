@@ -4,19 +4,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/linuxsandboxtest"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // TestConfinementRemedyProjectionMatchesLinuxSandboxRemedies verifies
-// bidirectional parity between linuxsandbox.Remedies() and the OAR profile's
+// bidirectional parity between linuxsandboxtest.Remedies() and the OAR profile's
 // paintedwolf.confinement_remedy_* declarations, and proves ProjectActivation
 // projects exact boolean values for matching and unrelated inputs.
 func TestConfinementRemedyProjectionMatchesLinuxSandboxRemedies(t *testing.T) {
 	t.Parallel()
-	remedies := linuxsandbox.Remedies()
+	remedies := linuxsandboxtest.Remedies()
 	if len(remedies) == 0 {
-		t.Fatal("linuxsandbox.Remedies() returned empty")
+		t.Fatal("linuxsandboxtest.Remedies() returned empty")
 	}
 
 	env, err := InstalledEngineDeclaration().Environment()
@@ -38,7 +38,7 @@ func TestConfinementRemedyProjectionMatchesLinuxSandboxRemedies(t *testing.T) {
 	}
 	for name := range env.Facts {
 		if strings.HasPrefix(name, "paintedwolf.confinement_remedy_") && !expected[name] {
-			t.Errorf("OAR profile declares %s with no matching linuxsandbox.Remedies() entry", name)
+			t.Errorf("OAR profile declares %s with no matching linuxsandboxtest.Remedies() entry", name)
 		}
 	}
 

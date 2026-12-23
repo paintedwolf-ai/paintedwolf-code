@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -90,7 +91,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: hostMetaRoot,
 			ScratchExport:               svc,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 			MaxToolSpillBytes:           64 << 20,
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
@@ -262,7 +263,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 
 	// 6d. Authorization remains enforced even on same-occurrence replay!
 	revokedReplayCtx := baseCtx
-	revokedReplayCtx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+	revokedReplayCtx.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error {
 		return scratchexport.ErrWriteNotAuthorized
 	}
 	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
@@ -342,7 +343,7 @@ func TestFetchURLImageSaveAsReturnsExplicitExportFailureWithoutLosingVisual(t *t
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: metaRoot,
 			ScratchExport:               svc,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 			MaxToolSpillBytes:           64 << 20,
 		},
 	}

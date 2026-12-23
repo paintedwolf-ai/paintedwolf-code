@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -86,7 +87,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		tc.Host.SessionScratchExportMetaDir = hostMetaDir
 		tc.Host.ScratchExport = svc
 		tc.Host.MaxToolSpillBytes = curMaxSpill
-		tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+		tc.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error { return nil }
 	}
 
 	// 1. Preflight traversal refusal rejects BEFORE executing verify (0 persistent execution records).
@@ -361,7 +362,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(_ context.Context, sessionID string, _ scratchexport.Destination) error {
+	f.Runtime.AuthorizeScratchWrite = func(_ context.Context, sessionID string, _ scratch.Destination) error {
 		if sessionID != f.Session || !authAllowed.Load() {
 			return scratchexport.ErrWriteNotAuthorized
 		}
@@ -377,7 +378,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 			tc.Host.SessionScratchExportMetaDir = useMetaDir
 			tc.Host.ScratchExport = svc
 			tc.Host.MaxToolSpillBytes = 64 << 20
-			tc.Host.AuthorizeScratchWrite = func(_ context.Context, _ scratchexport.Destination) error {
+			tc.Host.AuthorizeScratchWrite = func(_ context.Context, _ scratch.Destination) error {
 				if !authAllowed.Load() {
 					return scratchexport.ErrWriteNotAuthorized
 				}
@@ -456,7 +457,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 
 	// Restart replay through fresh file outcomes returns the exact settled response.
 	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(dataDir))
-	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratchexport.Destination) error { return nil })
+	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratch.Destination) error { return nil })
 	testutil.FailErr(t, "restart LookupReplay parked verify", err)
 	if !found1 || !replayed1.Succeeded || replayed1.ResponseBody != settled1 {
 		t.Fatalf("restart replay mismatch: found=%v out=%+v", found1, replayed1)
@@ -614,7 +615,7 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 	verifyTool := &native.VerifyTool{Programs: f.Runtime}
 	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
@@ -648,7 +649,7 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 			tc.Host.SessionScratchDir = scratchDir
 			tc.Host.SessionScratchExportMetaDir = metaDir
 			tc.Host.ScratchExport = exportSvc
-			tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+			tc.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error { return nil }
 			return f.Runtime.Executor.Invoke(runCtx, "verify", args, tc)
 		})
 		bgCh <- bgStartRes{raw: raw, err: runErr}
@@ -740,7 +741,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 		}
 		return "", "", false, nil
 	}
-	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 	verifyContract, ok := toolcontract.Lookup("verify")
 	if !ok {
@@ -885,7 +886,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 			}
 			return "", "", false, nil
 		}
-		f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+		f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratch.Destination) error { return nil }
 
 		verifyTool := &native.VerifyTool{Programs: f.Runtime}
 		testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
@@ -920,7 +921,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 				tc.Host.SessionScratchDir = scratchDir
 				tc.Host.SessionScratchExportMetaDir = metaDir
 				tc.Host.ScratchExport = exportSvc
-				tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+				tc.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error { return nil }
 				return f.Runtime.Executor.Invoke(runCtx, "verify", args, tc)
 			})
 			resCh <- runRes{raw: raw, err: err}

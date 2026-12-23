@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -24,7 +25,7 @@ func TestNormalizeDestination(t *testing.T) {
 		{"a/b/c.txt", "a/b/c.txt", "@scratch/a/b/c.txt", "a/b"},
 	}
 	for _, tc := range valid {
-		got, err := NormalizeDestination(tc.in)
+		got, err := scratch.NormalizeDestination(tc.in)
 		testutil.FailErr(t, "NormalizeDestination "+tc.in, err)
 		if got.RelPath != tc.wantRel || got.DisplayPath != tc.wantDis || got.ParentRel != tc.wantPar {
 			t.Fatalf("NormalizeDestination(%q) = %+v, want rel=%q display=%q parent=%q", tc.in, got, tc.wantRel, tc.wantDis, tc.wantPar)
@@ -60,7 +61,7 @@ func TestNormalizeDestination(t *testing.T) {
 		{"sub/.lycaon-tmp-1234", ErrReservedPath},
 	}
 	for _, tc := range invalid {
-		_, err := NormalizeDestination(tc.in)
+		_, err := scratch.NormalizeDestination(tc.in)
 		if !errors.Is(err, tc.want) {
 			t.Errorf("NormalizeDestination(%q) err = %v, want %v", tc.in, err, tc.want)
 		}

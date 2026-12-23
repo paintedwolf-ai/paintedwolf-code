@@ -611,11 +611,11 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 		},
 	}
 
-	validDest, err := scratchexport.NormalizeDestination("out.json")
+	validDest, err := scratch.NormalizeDestination("out.json")
 	testutil.FailErr(t, "normalize dest", err)
 
 	// 1. Invalid destination rejected.
-	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}, policy); err == nil {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", scratch.Destination{RelPath: "../escape.json"}, policy); err == nil {
 		t.Fatal("expected invalid destination rejection")
 	}
 	// 2. Ask-mode root session denied.
@@ -698,7 +698,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			Sessions: sessionstore.NewSQL(database),
 		},
 	}
-	validDest, err := scratchexport.NormalizeDestination("stale.json")
+	validDest, err := scratch.NormalizeDestination("stale.json")
 	testutil.FailErr(t, "normalize dest", err)
 
 	routingCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_routing")
@@ -722,7 +722,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			SessionScratchDir:           coordScratch,
 			SessionScratchExportMetaDir: coordMeta,
 			ScratchExport:               coordSvc,
-			AuthorizeScratchWrite: func(authCtx context.Context, d scratchexport.Destination) error {
+			AuthorizeScratchWrite: func(authCtx context.Context, d scratch.Destination) error {
 				return b.authorizeScratchWriteWithPolicy(authCtx, "sess-coord", d, policy)
 			},
 		},
@@ -776,7 +776,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 					SessionScratchDir:           scratchDir,
 					SessionScratchExportMetaDir: metaDir,
 					ScratchExport:               svc,
-					AuthorizeScratchWrite: func(authCtx context.Context, d scratchexport.Destination) error {
+					AuthorizeScratchWrite: func(authCtx context.Context, d scratch.Destination) error {
 						return b.authorizeScratchWriteWithPolicy(authCtx, tcCase.sessionID, d, policy)
 					},
 				},
@@ -823,7 +823,7 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 				SessionDirs: func(context.Context, string) (string, string, bool, error) {
 					return sDir, mDir, true, nil
 				},
-				AuthorizeWrite: func(authCtx context.Context, sessionID string, d scratchexport.Destination) error {
+				AuthorizeWrite: func(authCtx context.Context, sessionID string, d scratch.Destination) error {
 					return b.authorizeScratchWriteWithPolicy(authCtx, sessionID, d, policy)
 				},
 				WithSurface: toolpolicy.ReplaceCoordinatorSurface,

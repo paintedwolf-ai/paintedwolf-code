@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -554,7 +555,7 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 // authorizeScratchWrite enforces verified root authority (via
 // ResolveEffectiveMode), destination validity, and worker write restrictions
 // without calling ToolContext.Build or provisioning session directories.
-func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratchexport.Destination) error {
+func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratch.Destination) error {
 	var policy toolpolicy.Engine
 	if b != nil && b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Guards != nil {
 		policy = b.sessions.Manager.Coordinator.Guards.Policy()
@@ -562,8 +563,8 @@ func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID stri
 	return b.authorizeScratchWriteWithPolicy(ctx, sessionID, dest, policy)
 }
 
-func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sessionID string, dest scratchexport.Destination, policy toolpolicy.Engine) error {
-	if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
+func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sessionID string, dest scratch.Destination, policy toolpolicy.Engine) error {
+	if _, err := scratch.NormalizeDestination(dest.RelPath); err != nil {
 		return err
 	}
 	if b == nil || b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {

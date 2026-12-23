@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -114,7 +115,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 		ScratchRoot:  scratchRoot,
 		HostMetaRoot: hostMetaRoot,
 		Destination:  "out.json",
-		AuthorizeWrite: func(context.Context, Destination) error {
+		AuthorizeWrite: func(context.Context, scratch.Destination) error {
 			return ErrWriteNotAuthorized
 		},
 		Frame: func(limit int64) (FramedPayload, error) {
@@ -130,7 +131,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	}
 
 	// Traversal destination fails preflight before authorization/producer.
-	allowAll := func(context.Context, Destination) error { return nil }
+	allowAll := func(context.Context, scratch.Destination) error { return nil }
 	if _, err := svc.Preflight(context.Background(), scratchRoot, hostMetaRoot, "../escape.json", allowAll); !errors.Is(err, ErrInvalidDestination) {
 		t.Fatalf("traversal err = %v, want ErrInvalidDestination", err)
 	}
@@ -138,14 +139,14 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
 	// Every producer's effect names its own tool in the grant identity.
 	for producer := range producers() {
-		eff, err := BuildDestinationEffect(producer, "@scratch/reports/findings.jsonl")
+		eff, err := scratch.BuildDestinationEffect(producer, "@scratch/reports/findings.jsonl")
 		testutil.FailErr(t, "BuildDestinationEffect "+producer, err)
 		if eff.GrantIdentity != "save_as:"+producer+":@scratch/reports/findings.jsonl" ||
 			!strings.Contains(eff.ApprovalPreview, producer) || eff.AuditFields["save_as_tool"] != producer {
 			t.Fatalf("%s: unexpected DestinationEffect: %+v", producer, eff)
 		}
 	}
-	eff, err := BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
+	eff, err := scratch.BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
 	testutil.FailErr(t, "BuildDestinationEffect", err)
 	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
 		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||

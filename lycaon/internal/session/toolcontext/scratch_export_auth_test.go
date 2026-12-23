@@ -68,7 +68,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	execMgr.SetScratch(folders)
 	limSvc := &limits.Service{}
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
-	dest := scratchexport.Destination{RelPath: "out.json", DisplayPath: "@scratch/out.json"}
+	dest := scratch.Destination{RelPath: "out.json", DisplayPath: "@scratch/out.json"}
 
 	compiled := inject.Machine{ProfileID: "implementer"}
 

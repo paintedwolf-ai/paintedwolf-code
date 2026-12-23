@@ -177,9 +177,6 @@ func TestExtractAdvisoryListHostileDelimitersAllCodes(t *testing.T) {
 		{policycode.SyntaxCheckOverridden, map[string]any{
 			"paths": hostile, "paths_total": len(hostile), "paths_complete": true,
 		}},
-		{policycode.SourceAnalysisUnavailable, map[string]any{
-			"parse_paths": hostile, "parse_failure_count": len(hostile),
-		}},
 		{policycode.EditorconfigMismatch, map[string]any{
 			"editorconfig_entries": hostile, "editorconfig_entries_total": len(hostile), "editorconfig_entries_complete": true,
 			"editorconfig_lines": strings.Join(hostile, "; "),

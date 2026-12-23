@@ -306,6 +306,22 @@
       "version": 1,
       "summary": "Host fact of type string; retired edit-family old_string length is no longer produced after edit-family retirement, as edits run through command or python."
     },
+    "paintedwolf.max_len": {
+      "version": 1,
+      "summary": "Host fact of type string; the pattern length limit of the retired search tools. grep reports its limits through paintedwolf.limit_id, observed and maximum."
+    },
+    "paintedwolf.parse_failure_count": {
+      "version": 1,
+      "summary": "Host fact of type string; the number of files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.parse_paths": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; the files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.source_analysis_unavailable": {
+      "version": 1,
+      "summary": "Part of a retired source survey had no analysis. Replay retains the original code, content and feedback."
+    },
     "paintedwolf.structural_languages": {
       "version": 1,
       "summary": "Host fact of type list<string>; retired code_rewrite structural language list is no longer produced after code_rewrite retirement, as structural edits run through command or python."
@@ -780,6 +796,22 @@
       },
       "paintedwolf.old_string_chars": {
         "content_contract": "paintedwolf.old_string_chars",
+        "version": 1
+      },
+      "paintedwolf.max_len": {
+        "content_contract": "paintedwolf.max_len",
+        "version": 1
+      },
+      "paintedwolf.parse_failure_count": {
+        "content_contract": "paintedwolf.parse_failure_count",
+        "version": 1
+      },
+      "paintedwolf.parse_paths": {
+        "content_contract": "paintedwolf.parse_paths",
+        "version": 1
+      },
+      "paintedwolf.source_analysis_unavailable": {
+        "content_contract": "paintedwolf.source_analysis_unavailable",
         "version": 1
       },
       "paintedwolf.structural_languages": {

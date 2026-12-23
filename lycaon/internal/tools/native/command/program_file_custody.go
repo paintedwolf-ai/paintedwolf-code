@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -23,7 +24,7 @@ func (r *programRun) scratchRelPath(normPath string) (string, bool) {
 	}
 	for _, prefix := range []string{"@scratch/", "$scratch/"} {
 		if strings.HasPrefix(trimmed, prefix) {
-			dest, err := scratchexport.NormalizeDestination(strings.TrimPrefix(trimmed, prefix))
+			dest, err := scratch.NormalizeDestination(strings.TrimPrefix(trimmed, prefix))
 			if err != nil {
 				return "", false
 			}
@@ -40,7 +41,7 @@ func (r *programRun) scratchRelPath(normPath string) (string, bool) {
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
-	dest, err := scratchexport.NormalizeDestination(filepath.ToSlash(rel))
+	dest, err := scratch.NormalizeDestination(filepath.ToSlash(rel))
 	if err != nil {
 		return "", false
 	}

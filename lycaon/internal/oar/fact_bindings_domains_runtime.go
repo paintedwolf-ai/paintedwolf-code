@@ -70,8 +70,6 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Source.EditorConfigMismatch }),
 		bindScalar(KeyGitNoRepositoryOnWriteLeg, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.GitNoRepositoryOnWriteLeg }),
-		bindScalar(KeySourceAnalysisUnavailable, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Source.SourceAnalysisUnavailable }),
 		bindScalar(KeySyntaxCheckOverridden, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.SyntaxCheckOverridden }),
 		bindScalar(KeyReproducedSourceLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,

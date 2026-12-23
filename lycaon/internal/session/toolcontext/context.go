@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -127,7 +128,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 				sessionID = sess.ID
 			}
 			sessionStore := m.sessionStore
-			tctx.Host.AuthorizeScratchWrite = func(authCtx context.Context, _ scratchexport.Destination) error {
+			tctx.Host.AuthorizeScratchWrite = func(authCtx context.Context, _ scratch.Destination) error {
 				if sessionID == "" || sessionStore == nil {
 					return scratchexport.ErrWriteNotAuthorized
 				}

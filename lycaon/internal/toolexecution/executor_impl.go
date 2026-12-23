@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -241,7 +241,7 @@ func (e *Executor) validateInvocation(
 		}
 		return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 	} else if hasSaveAs {
-		if _, err := scratchexport.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
+		if _, err := scratch.BuildDestinationEffect(qualifiedName, rawSaveAs); err != nil {
 			return toolrejection.AsToolReject(tools.MapSaveAsReject(rawSaveAs, err))
 		}
 	}

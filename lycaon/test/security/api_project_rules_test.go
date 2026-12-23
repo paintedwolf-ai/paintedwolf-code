@@ -277,21 +277,17 @@ func TestProjectRuleBlocksPytestMutationModeInProductionWiring(t *testing.T) {
 		0o600,
 	))
 	var runnerCalls atomic.Int32
-	h.Commands.SetPortablePython(portablepython.NewServiceForRuntimeWithCatalog(
-		deterministicPythonRuntime{
-			calls:         &runnerCalls,
-			cliWriteFile:  spacedFile,
-			cliWriteBytes: "pytest-written\n",
-		},
-		cliImageDir,
-		pythoncatalog.ImageManifest{
-			PackagesRoot: "packages",
-			Distributions: []pythoncatalog.DistributionRecord{{
-				DistInfoPath:   distRel,
-				ConsoleScripts: []string{"pytest", "markdown-it"},
-			}},
-		},
-	))
+	h.Commands.SetPortablePython(deterministicPythonService(t, deterministicPythonRuntime{
+		calls:         &runnerCalls,
+		cliWriteFile:  spacedFile,
+		cliWriteBytes: "pytest-written\n",
+	}, cliImageDir, pythoncatalog.ImageManifest{
+		PackagesRoot: "packages",
+		Distributions: []pythoncatalog.DistributionRecord{{
+			DistInfoPath:   distRel,
+			ConsoleScripts: []string{"pytest", "markdown-it"},
+		}},
+	}))
 	srv := h.Server
 	projectDir := t.TempDir()
 	testutil.FailErr(t, "seed note", os.WriteFile(filepath.Join(projectDir, "note.txt"), []byte(readSentinel), 0o644))
@@ -396,6 +392,18 @@ rules:
 	if string(got) != "pytest-written\n" {
 		t.Fatalf("control pytest write bytes = %q, want %q", string(got), "pytest-written\n")
 	}
+}
+
+func deterministicPythonService(t *testing.T, rt pythonruntime.Runtime, imageDir string, catalog pythoncatalog.ImageManifest) *portablepython.Service {
+	t.Helper()
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
+		ImageDir: imageDir,
+		Prepared: &portablepython.PreparedRuntime{
+			Runtime: rt, Image: &pythonruntime.ImageManifest{ImageID: "deterministic"}, Catalog: catalog,
+		},
+	})
+	testutil.FailErr(t, "create deterministic Python service", err)
+	return svc
 }
 
 type deterministicPythonRuntime struct {
@@ -519,7 +527,7 @@ func TestProjectRuleBlocksDirectPythonWriteInProductionWiring(t *testing.T) {
 		)
 	recording := llmtest.NewRecordingClient(mock)
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
-	h.Commands.SetPortablePython(portablepython.NewServiceForRuntime(deterministicPythonRuntime{}))
+	h.Commands.SetPortablePython(deterministicPythonService(t, deterministicPythonRuntime{}, "", pythoncatalog.ImageManifest{}))
 	srv := h.Server
 
 	projectDir := t.TempDir()

@@ -237,7 +237,7 @@ func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginReco
 	if strings.TrimSpace(hostMetaRoot) == "" {
 		return OriginRecord{}, false, ErrHostMetaUnavailable
 	}
-	dest, err := NormalizeDestination(relPath)
+	dest, err := scratch.NormalizeDestination(relPath)
 	if err != nil {
 		return OriginRecord{}, false, err
 	}
@@ -282,7 +282,7 @@ func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath s
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return CustodyAssessment{}, err
 	}
-	dest, err := NormalizeDestination(relPath)
+	dest, err := scratch.NormalizeDestination(relPath)
 	if err != nil {
 		return CustodyAssessment{}, err
 	}
@@ -496,7 +496,7 @@ func hashReader(r io.Reader) (string, error) {
 // rooted descriptor and returns its FileVersion, SHA-256 hex digest, and byte
 // length. Symlinks and non-regular files are rejected.
 func InspectFileVersionAndDigest(scratchRoot, relPath string) (FileVersion, string, int64, error) {
-	dest, err := NormalizeDestination(relPath)
+	dest, err := scratch.NormalizeDestination(relPath)
 	if err != nil {
 		return FileVersion{}, "", 0, err
 	}

@@ -121,7 +121,7 @@ func TestSessionQuotaLiveDiskAccountingDeletionRestartAndTeardown(t *testing.T) 
 		if !ok {
 			return 0, nil
 		}
-		return MeasureScratchDirBytesContext(ctx, dir)
+		return MeasureScratchDirBytes(ctx, dir)
 	}
 
 	// Pre-existing files in sess-a (40 bytes) and sess-b (30 bytes), plus a
@@ -207,7 +207,7 @@ func TestSessionQuotaStaleScanCannotOverwriteConcurrentSettlement(t *testing.T) 
 			<-releaseScan
 			return 0, nil
 		}
-		return MeasureScratchDirBytesContext(ctx, root)
+		return MeasureScratchDirBytes(ctx, root)
 	})
 
 	// 1. First occurrence reserves 70 bytes (scan #1 sees empty dir).
@@ -436,7 +436,7 @@ func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
 	makePublisher := func() (*Publisher, *SessionQuota) {
 		q := NewSessionQuota(100)
 		q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
-			return MeasureScratchDirBytesContext(ctx, scratchRoot)
+			return MeasureScratchDirBytes(ctx, scratchRoot)
 		})
 		return &Publisher{
 			Quota:      q,

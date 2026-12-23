@@ -1022,7 +1022,10 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
 				for n := range 6 {
 					handle := fmt.Sprintf("job-%02d", n)
-					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+					watch := watchBound(handle)
+					facts.backgroundJobs = append(facts.backgroundJobs, ProgramBackgroundJob{
+						Handle: handle, WatchHandle: watch.WatchHandle, WaitCondition: &watch.WaitCondition, OutputCursor: watch.OutputCursor,
+					})
 				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)

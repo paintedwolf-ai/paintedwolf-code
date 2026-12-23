@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -200,7 +201,7 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 	if !ok || raw == "" {
 		return "", false
 	}
-	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
+	effect, err := scratch.BuildDestinationEffect(tool, raw)
 	if err != nil || effect.NormalizedPath == "" {
 		return "", false
 	}

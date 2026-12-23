@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -226,7 +227,7 @@ func AttachExportFailure(originalResult, dest string, exportErr error) string {
 // SafeScratchDestDisplay returns the normalized @scratch/<rel> destination when
 // valid, or a static placeholder without reflecting invalid raw input or host paths.
 func SafeScratchDestDisplay(raw string) string {
-	if norm, err := NormalizeDestination(raw); err == nil && norm.DisplayPath != "" {
+	if norm, err := scratch.NormalizeDestination(raw); err == nil && norm.DisplayPath != "" {
 		return norm.DisplayPath
 	}
 	return "@scratch/<invalid>"

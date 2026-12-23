@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 const pendingVerifySubdir = "pending-verify"
@@ -149,7 +150,7 @@ type PendingVerifyCoordinator struct {
 	Service        *Service
 	OriginLookup   VerifyOriginLookup
 	SessionDirs    func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
-	AuthorizeWrite func(ctx context.Context, sessionID string, dest Destination) error
+	AuthorizeWrite func(ctx context.Context, sessionID string, dest scratch.Destination) error
 	WithSurface    func(ctx context.Context, surfaceID string) context.Context
 }
 
@@ -187,7 +188,7 @@ func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req Persis
 	if metaDir == "" || scratchDir == "" || sessionID == "" || invID == "" || c.OriginLookup == nil {
 		return fmt.Errorf("%w: missing host metadata or occurrence identity for pending verify save_as", ErrOutcomePersistence)
 	}
-	dest, err := NormalizeDestination(destRel)
+	dest, err := scratch.NormalizeDestination(destRel)
 	if err != nil {
 		return err
 	}
@@ -219,7 +220,7 @@ type SettleVerifyRequest struct {
 	SurfaceID      string
 	SettledRaw     string
 	Meta           map[string]any
-	CallAuthorizer func(context.Context, Destination) error
+	CallAuthorizer func(context.Context, scratch.Destination) error
 }
 
 // SettlePending publishes or replays one parked/backgrounded verify export once.
@@ -263,7 +264,7 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 	if !found {
 		return settledRaw
 	}
-	dest, destErr := NormalizeDestination(rec.DestRel)
+	dest, destErr := scratch.NormalizeDestination(rec.DestRel)
 	if destErr != nil {
 		return AttachExportFailure(settledRaw, "", destErr)
 	}
@@ -283,9 +284,9 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
 }
 
-func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth func(context.Context, Destination) error) func(context.Context, Destination) error {
+func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth func(context.Context, scratch.Destination) error) func(context.Context, scratch.Destination) error {
 	if c.AuthorizeWrite != nil {
-		return func(ctx context.Context, dest Destination) error {
+		return func(ctx context.Context, dest scratch.Destination) error {
 			if callAuth != nil {
 				if err := callAuth(ctx, dest); err != nil {
 					return err
@@ -297,7 +298,7 @@ func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth f
 	if callAuth != nil {
 		return callAuth
 	}
-	return func(context.Context, Destination) error {
+	return func(context.Context, scratch.Destination) error {
 		return ErrWriteNotAuthorized
 	}
 }
@@ -319,7 +320,7 @@ func (c PendingVerifyCoordinator) settleOnce(
 	spillCeiling int64,
 	settledRaw string,
 	meta map[string]any,
-	auth func(context.Context, Destination) error,
+	auth func(context.Context, scratch.Destination) error,
 ) string {
 	if c.Service == nil {
 		return AttachExportFailure(settledRaw, destRel, ErrScratchUnavailable)

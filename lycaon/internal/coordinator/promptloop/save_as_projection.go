@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -90,7 +91,7 @@ func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, to
 	}
 	turnSurface := strings.TrimSpace(toolCtx.Turn.TurnSurfaceID)
 	prevAuth := toolCtx.Host.AuthorizeScratchWrite
-	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratchexport.Destination) error {
+	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratch.Destination) error {
 		checkCtx := toolpolicy.ReplaceCoordinatorSurface(authCtx, turnSurface)
 		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID) {
 			return scratchexport.ErrWriteNotAuthorized

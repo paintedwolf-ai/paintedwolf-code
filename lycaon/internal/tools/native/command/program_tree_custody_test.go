@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -104,7 +105,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 			SourceURLs:        []string{"https://untrusted.example.test/data"},
 			ExactMappingValid: true,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted web body\n"), Complete: true}, nil
 		},
@@ -124,7 +125,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 			SourceTool:        mixedProducer,
 			ExactMappingValid: false,
 		},
-		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		AuthorizeWrite: func(context.Context, scratch.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{Format: scratchexport.FormatJSON, Bytes: []byte(`{"hits":[]}`), Complete: true}, nil
 		},

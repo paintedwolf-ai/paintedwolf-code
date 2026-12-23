@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -258,7 +259,7 @@ type ProgramServices struct {
 	ScratchExport         *scratchexport.Service
 	VerifyOrigin          scratchexport.VerifyOriginLookup
 	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
-	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratch.Destination) error
 }
 
 func (r *CommandServices) programs() *command.ProgramRuntime {

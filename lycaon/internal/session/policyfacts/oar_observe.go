@@ -262,10 +262,6 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if gc == nil {
 		return
 	}
-	if raised.HasCode(policycode.SourceAnalysisUnavailable) {
-		gc.Source.SourceAnalysisUnavailable = true
-		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable).Details)
-	}
 	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
 		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))

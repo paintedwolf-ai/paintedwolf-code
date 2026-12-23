@@ -80,23 +80,6 @@ type SecretUsageChannels struct {
 	ArgumentTools []string
 }
 
-type secretTurnChannels struct {
-	commandTools    []string
-	hasTerminalOpen bool
-	hasTerminalSend bool
-	hasArgumentTool bool
-}
-
-func resolveSecretTurnChannels(reach toolreach.Request) secretTurnChannels {
-	ch := secretChannelsForReach(reach)
-	return secretTurnChannels{
-		commandTools:    ch.ProgramTools,
-		hasTerminalOpen: ch.TerminalOpen,
-		hasTerminalSend: ch.TerminalSend,
-		hasArgumentTool: len(ch.ArgumentTools) > 0,
-	}
-}
-
 func secretChannelsForReach(reach toolreach.Request) SecretUsageChannels {
 	if !reach.Known() {
 		return SecretUsageChannels{}

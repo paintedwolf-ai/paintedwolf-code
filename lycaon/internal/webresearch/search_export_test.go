@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -60,7 +61,7 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 			SessionScratchExportMetaDir: metaDir,
 			MaxToolSpillBytes:           1 << 20,
 			ScratchExport:               svc,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
@@ -73,7 +74,7 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 	}
 	deniedCtx := baseCtx
 	deniedCtx.Invocation.ID = "inv-search-denied"
-	deniedCtx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+	deniedCtx.Host.AuthorizeScratchWrite = func(context.Context, scratch.Destination) error {
 		return scratchexport.ErrWriteNotAuthorized
 	}
 	if _, err := reg.Run(ctx, SearchToolName, map[string]any{"query": "widget", "save_as": "denied.json"}, deniedCtx); err == nil {

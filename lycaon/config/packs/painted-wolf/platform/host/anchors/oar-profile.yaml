@@ -585,8 +585,6 @@ host_facts:
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
    type: bool
- - name: paintedwolf.source_analysis_unavailable
-   type: bool
  - name: paintedwolf.http_request_web_page
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
@@ -1668,9 +1666,6 @@ host_facts:
  - name: paintedwolf.max_in_flight
    type: string
    diagnostic: true
- - name: paintedwolf.max_len
-   type: string
-   diagnostic: true
  - name: paintedwolf.max_rows
    type: int
    diagnostic: true
@@ -1847,12 +1842,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.parse_config
    type: string
-   diagnostic: true
- - name: paintedwolf.parse_failure_count
-   type: string
-   diagnostic: true
- - name: paintedwolf.parse_paths
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.parse_errors
    type: list<string>

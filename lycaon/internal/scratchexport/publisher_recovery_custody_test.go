@@ -1119,7 +1119,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 		// into the outcome store and returns the recorded failure + bounded fallback!
 		rec.failErr = nil
 		freshSvc := NewService(NewSessionQuota(1<<20), rec)
-		_, replayed, found, replayErr := freshSvc.LookupReplay(ctx, "sess-fbs", "inv-fbs-1", scratchRoot, hostMetaRoot, "too-big.json", func(context.Context, Destination) error { return nil })
+		_, replayed, found, replayErr := freshSvc.LookupReplay(ctx, "sess-fbs", "inv-fbs-1", scratchRoot, hostMetaRoot, "too-big.json", func(context.Context, scratch.Destination) error { return nil })
 		testutil.FailErr(t, "LookupReplay reconciles failBeforeStaging intentFailed", replayErr)
 		if !found || replayed.Succeeded || replayed.ResponseBody != wantFallback {
 			t.Fatalf("replayed failBeforeStaging outcome mismatch: found=%v out=%+v", found, replayed)

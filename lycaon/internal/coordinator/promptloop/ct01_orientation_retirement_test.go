@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/releasecontract"
+	"github.com/lycaon/lycaon/internal/releasecontract/releasecontracttest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -54,7 +54,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 	retirementsPath := filepath.Join(filepath.Dir(configlayout.FindModuleRoot()), "schemas", "agent-public-retirements.json")
 	raw, err := os.ReadFile(retirementsPath)
 	testutil.FailErr(t, "read agent-public-retirements.json", err)
-	allRetired, err := releasecontract.RetiredToolNames(raw)
+	allRetired, err := releasecontracttest.RetiredToolNames(raw)
 	testutil.FailErr(t, "parse agent-public-retirements.json", err)
 	if len(allRetired) == 0 {
 		t.Fatal("expected non-empty retired tool catalog")

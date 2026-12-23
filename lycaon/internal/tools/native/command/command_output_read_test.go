@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -283,7 +284,7 @@ func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
 					MetaRoot: func(context.Context, string) (string, error) { return metaDir, nil },
 				}),
 				MaxToolSpillBytes:     64 << 20,
-				AuthorizeScratchWrite: func(context.Context, scratchexport.Destination) error { return nil },
+				AuthorizeScratchWrite: func(context.Context, scratch.Destination) error { return nil },
 			},
 			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		}
@@ -395,7 +396,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: metaRoot,
 			ScratchExport:               svc,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 			MaxToolSpillBytes:           64 << 20,
 		},
 	}

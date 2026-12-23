@@ -19,13 +19,6 @@ func FormCommand(tool string, args map[string]any) (string, bool) {
 	return hostsyntax.ShellCommand(argv(args)...).String(), true
 }
 
-// ProgramBacked reports whether a live callable tool evaluates a portable program.
-// Delegates to the canonical toolcontract.ProgramResultTool owner (replay of
-// retired form tools uses FormCommand / HistoricalCommandFormTool separately).
-func ProgramBacked(tool string) bool {
-	return toolcontract.ProgramResultTool(tool)
-}
-
 var historicalFormArgv = map[string]func(map[string]any) []string{
 	"summarize":    SummarizeArgv,
 	"survey_repo":  SurveyRepoArgv,

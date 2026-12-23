@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ var ErrScratchUnavailable = errors.New("session scratch is unavailable for expor
 
 // WriteAuthorizer rechecks whether the current invocation may create a new
 // regular file at dest inside session scratch under the active posture.
-type WriteAuthorizer func(ctx context.Context, dest Destination) error
+type WriteAuthorizer func(ctx context.Context, dest scratch.Destination) error
 
 // ServiceRequest describes one tool-level save_as export routed through the
 // authoritative scratch export service.
@@ -53,31 +54,31 @@ func NewService(quota Quota, outcomes OutcomeRecorder) *Service {
 
 // Preflight validates scratch availability, write-door authorization, and the
 // live rooted destination BEFORE invoking any consuming/effectful producer.
-func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawDest string, authorize WriteAuthorizer) (Destination, error) {
+func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawDest string, authorize WriteAuthorizer) (scratch.Destination, error) {
 	if s == nil || s.Publisher == nil {
-		return Destination{}, ErrScratchUnavailable
+		return scratch.Destination{}, ErrScratchUnavailable
 	}
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
 	if scratchRoot == "" {
-		return Destination{}, ErrScratchUnavailable
+		return scratch.Destination{}, ErrScratchUnavailable
 	}
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return Destination{}, err
+		return scratch.Destination{}, err
 	}
-	dest, err := NormalizeDestination(rawDest)
+	dest, err := scratch.NormalizeDestination(rawDest)
 	if err != nil {
-		return Destination{}, err
+		return scratch.Destination{}, err
 	}
 	// Fail closed when no write authorizer is provided.
 	if authorize == nil {
-		return Destination{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+		return scratch.Destination{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
 	}
 	if err := authorize(ctx, dest); err != nil {
 		if errors.Is(err, ErrWriteNotAuthorized) {
-			return Destination{}, err
+			return scratch.Destination{}, err
 		}
-		return Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+		return scratch.Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
 	}
 	return PreflightDestination(scratchRoot, rawDest)
 }
@@ -92,30 +93,30 @@ func (s *Service) LookupReplay(
 	ctx context.Context,
 	sessionID, invocationID, scratchRoot, hostMetaRoot, rawDest string,
 	authorize WriteAuthorizer,
-) (Destination, ExportOutcome, bool, error) {
+) (scratch.Destination, ExportOutcome, bool, error) {
 	if s == nil || s.Publisher == nil {
-		return Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
+		return scratch.Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
 	}
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
 	if scratchRoot == "" {
-		return Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
+		return scratch.Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
 	}
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return Destination{}, ExportOutcome{}, false, err
+		return scratch.Destination{}, ExportOutcome{}, false, err
 	}
-	dest, err := NormalizeDestination(rawDest)
+	dest, err := scratch.NormalizeDestination(rawDest)
 	if err != nil {
-		return Destination{}, ExportOutcome{}, false, err
+		return scratch.Destination{}, ExportOutcome{}, false, err
 	}
 	if authorize == nil {
-		return Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+		return scratch.Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
 	}
 	if err := authorize(ctx, dest); err != nil {
 		if errors.Is(err, ErrWriteNotAuthorized) {
-			return Destination{}, ExportOutcome{}, false, err
+			return scratch.Destination{}, ExportOutcome{}, false, err
 		}
-		return Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+		return scratch.Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	invocationID = strings.TrimSpace(invocationID)
@@ -218,7 +219,7 @@ func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, err
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return Receipt{}, err
 	}
-	dest, err := NormalizeDestination(req.Destination)
+	dest, err := scratch.NormalizeDestination(req.Destination)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -266,7 +267,7 @@ func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src Origin
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return OriginRecord{}, err
 	}
-	dest, err := NormalizeDestination(destRel)
+	dest, err := scratch.NormalizeDestination(destRel)
 	if err != nil {
 		return OriginRecord{}, err
 	}

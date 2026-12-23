@@ -66,6 +66,7 @@ retired_codes:
   REPO_MAP_NO_FILES: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_no_files, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SOURCE_ANALYSIS_UNAVAILABLE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_analysis_unavailable, version: 1}}
   SOURCE_PARSE_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_parse_failed, version: 1}}
   SOURCE_PARSE_INCOMPLETE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_parse_incomplete, version: 1}}
   STRUCTURAL_APPLY_FAILED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}

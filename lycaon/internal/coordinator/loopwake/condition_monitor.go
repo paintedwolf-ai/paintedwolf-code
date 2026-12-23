@@ -72,7 +72,7 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 			process: hasProcess && !now.Before(processNextAt),
 			idle:    hasIdle && !now.Before(idleNextAt),
 		}
-		if reconcileWaitConditionsDue(ctx, loop, store, lease, due) {
+		if reconcileWaitConditions(ctx, loop, store, lease, due) {
 			return
 		}
 		now = loop.clock().Now()
@@ -133,11 +133,7 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 
 // Reconciliation stops only for a terminal lease or a completed settlement.
 // Store failures leave the host monitor alive for a later retry.
-func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease) bool {
-	return reconcileWaitConditionsDue(ctx, loop, store, lease, dueConditionKinds{probe: true, process: true, idle: true})
-}
-
-func reconcileWaitConditionsDue(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease, due dueConditionKinds) bool {
+func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store, lease awaitstore.Lease, due dueConditionKinds) bool {
 	if ctx.Err() != nil {
 		return true
 	}

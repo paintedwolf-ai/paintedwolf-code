@@ -256,7 +256,7 @@ func (idx *CaptureIndex) scanReachManifest(
 			continue
 		}
 
-		lang, eligible, _ := classifyReachFile(ctx, file, rel, family)
+		lang, eligible := classifyReachFile(ctx, file, rel, family)
 		if !eligible {
 			res.Coverage.ExcludedFamilyFiles++
 			continue
@@ -482,17 +482,16 @@ func resolvePinnedFileLanguage(rel, declared string) string {
 }
 
 // classifyReachFile resolves whether file can belong to targetFamily using the
-// shared filekind owner. Extensionless files without a declared language retain
-// unknown eligibility (eligible=true, unknown=true) unless pinned overlay bytes
-// already settle their grammar, so unknown eligibility never silently collapses
-// to a complete zero.
-func classifyReachFile(ctx context.Context, file PinnedFile, rel, family string) (lang string, eligible bool, unknown bool) {
+// shared filekind owner. Extensionless files without a declared language stay
+// eligible, with no language, unless pinned overlay bytes already settle their
+// grammar.
+func classifyReachFile(ctx context.Context, file PinnedFile, rel, family string) (lang string, eligible bool) {
 	lang = resolvePinnedFileLanguage(rel, file.Language)
 	if lang != "" {
-		return lang, filekind.LanguageMatchesFamily(lang, family), false
+		return lang, filekind.LanguageMatchesFamily(lang, family)
 	}
 	if filepath.Ext(filepath.Base(rel)) != "" {
-		return "", false, false
+		return "", false
 	}
 	if file.OverlayBytes != nil {
 		res := filekind.Detect(ctx, filekind.DetectReq{
@@ -502,11 +501,11 @@ func classifyReachFile(ctx context.Context, file PinnedFile, rel, family string)
 		})
 		if res.Grammar != nil {
 			detected := strings.ToLower(res.Grammar.Name)
-			return detected, filekind.LanguageMatchesFamily(detected, family), false
+			return detected, filekind.LanguageMatchesFamily(detected, family)
 		}
-		return "", false, false
+		return "", false
 	}
-	return "", true, true
+	return "", true
 }
 
 func effectiveFileSize(file PinnedFile) int64 {
@@ -726,7 +725,7 @@ func countRemainingEligible(ctx context.Context, files []PinnedFile, family, exc
 				continue
 			}
 		}
-		if _, eligible, _ := classifyReachFile(ctx, file, rel, family); eligible {
+		if _, eligible := classifyReachFile(ctx, file, rel, family); eligible {
 			n++
 		}
 	}

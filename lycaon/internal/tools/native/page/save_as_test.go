@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -86,7 +87,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 				SessionScratchExportMetaDir: hostMetaDir,
 				ScratchExport:               svc,
 				MaxToolSpillBytes:           maxSpill,
-				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+				AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}, out

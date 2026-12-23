@@ -7,17 +7,6 @@ import (
 )
 
 func TestLanguageFamilyAndDialects(t *testing.T) {
-	if !IsNavigationSupported("tsx") {
-		t.Fatal("expected tsx dialect to participate in source navigation")
-	}
-	for _, lang := range SupportedLanguages() {
-		if !IsNavigationSupported(lang) {
-			t.Fatalf("supported language %q not navigation-supported", lang)
-		}
-	}
-	if IsNavigationSupported("markdown") {
-		t.Fatal("markdown must stay separate from supported-language inventory")
-	}
 	if IsCallableLanguage("markdown") {
 		t.Fatal("markdown must not be registered as a callable language")
 	}

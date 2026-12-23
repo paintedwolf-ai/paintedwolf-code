@@ -146,7 +146,7 @@ func buildOriginRecord(intent PublicationIntent, version FileVersion) OriginReco
 	}
 }
 
-func mapPublishError(scratchRoot string, dest Destination, err error) error {
+func mapPublishError(scratchRoot string, dest scratch.Destination, err error) error {
 	if errors.Is(err, fseffect.ErrSymlink) {
 		return fmt.Errorf("%w: %s", ErrSymlinkComponent, dest.RelPath)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
-	"github.com/lycaon/lycaon/internal/releasecontract"
+	"github.com/lycaon/lycaon/internal/releasecontract/releasecontracttest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -55,7 +55,7 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 	}
 	rawRetirements, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "schemas", "agent-public-retirements.json"))
 	contractcheck.FailErr(t, "read retirements", err)
-	retiredNames, err := releasecontract.RetiredToolNames(rawRetirements)
+	retiredNames, err := releasecontracttest.RetiredToolNames(rawRetirements)
 	contractcheck.FailErr(t, "parse retired tools", err)
 
 	// Explicit historic fixtures retained independently of catalog iteration.
