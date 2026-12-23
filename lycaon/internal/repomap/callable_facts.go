@@ -366,6 +366,9 @@ func extractNamedExprCallables(
 			nt := n.Type(lang)
 			if nt == "variable_declarator" || nt == "public_field_definition" || nt == "field_definition" {
 				nameNode := n.ChildByFieldName("name", lang)
+				if nameNode == nil {
+					nameNode = n.ChildByFieldName("property", lang) // JavaScript's name for a field's name
+				}
 				valNode := n.ChildByFieldName("value", lang)
 				if nameNode != nil && valNode != nil {
 					vt := valNode.Type(lang)
@@ -654,6 +657,12 @@ func hashTokensInRange(lang *gotreesitter.Language, src []byte, declNode *gotree
 
 func enclosingLexicalScope(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {
 	var parts []string
+	// A Go method names its type in the receiver and not by enclosing syntax.
+	if receiver := node.ChildByFieldName("receiver", lang); receiver != nil {
+		if name := firstNodeText(lang, receiver, src, "type_identifier"); name != "" {
+			parts = append(parts, name)
+		}
+	}
 	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
 		kind := curr.Type(lang)
 		if !scopeContainerKinds[kind] {
@@ -667,6 +676,18 @@ func enclosingLexicalScope(lang *gotreesitter.Language, node *gotreesitter.Node,
 		parts[i], parts[j] = parts[j], parts[i]
 	}
 	return strings.Join(parts, ".")
+}
+
+func firstNodeText(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string) string {
+	if node.Type(lang) == kind {
+		return strings.TrimSpace(node.Text(src))
+	}
+	for i := 0; i < int(node.NamedChildCount()); i++ {
+		if name := firstNodeText(lang, node.NamedChild(i), src, kind); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 func containerNodeName(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {

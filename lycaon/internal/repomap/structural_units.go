@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -57,6 +58,8 @@ type embeddedAnalysis struct {
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
+	truncated bool
+	failure   *tsparse.Failure
 }
 
 // extractStructuralUnits walks the parsed CST to emit syntax-verified
@@ -112,6 +115,10 @@ func extractStructuralUnits(
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
 			embedded.callables = append(embedded.callables, emb.callables...)
+			embedded.truncated = embedded.truncated || emb.truncated
+			if embedded.failure == nil {
+				embedded.failure = emb.failure
+			}
 		}
 
 		nextPrefix := keyPrefix
@@ -201,7 +208,7 @@ func extractStructuralUnits(
 	units = append(units, embedded.units...)
 
 	normalized, normTruncated := normalizeStructuralUnits(units)
-	return normalized, walkTruncated || normTruncated, embedded
+	return normalized, walkTruncated || normTruncated || embedded.truncated || embedded.failure != nil, embedded
 }
 
 // grammarCommentKinds is the single authoritative set of inert CST comment node
@@ -424,13 +431,12 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 	baseRow := int(rawNode.StartPoint().Row)
 	baseCol := int(rawNode.StartPoint().Column)
 
-	var cache taggerCache
-	parsed := cache.tag(ctx, *entry, embSrc)
+	parsed := bundledTaggers.tag(ctx, *entry, embSrc)
 	if parsed.failure != nil || parsed.noTagger {
-		return embeddedAnalysis{}
+		return embeddedAnalysis{failure: parsed.failure}
 	}
 
-	var out embeddedAnalysis
+	out := embeddedAnalysis{truncated: parsed.unitsTruncated, failure: parsed.embedded}
 	for _, u := range parsed.units {
 		mapped := u
 		mapped.FirstLine += baseRow

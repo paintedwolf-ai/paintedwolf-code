@@ -36,8 +36,7 @@ func DefinitionSpans(ctx context.Context, langName, filename string, src []byte)
 		return nil, "", false, nil
 	}
 	language = entry.Name
-	cache := &taggerCache{}
-	parsed := cache.tag(ctx, *entry, src)
+	parsed := bundledTaggers.tag(ctx, *entry, src)
 	spans, err = parsed.definitions()
 	return spans, language, true, err
 }

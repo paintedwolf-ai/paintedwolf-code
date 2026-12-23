@@ -21,7 +21,11 @@ type FileTagOutcome struct {
 	Callables      []CallableFact
 	Language       string
 	Failure        *tsparse.Failure
-	Skip           SkipStats
+	// EmbeddedFailure reports that a block in another language, such as a
+	// page's script, was not analyzed. The facts of the file around it hold;
+	// those of the block are missing.
+	EmbeddedFailure *tsparse.Failure
+	Skip            SkipStats
 }
 
 func definitionTags(rel, langName string, raw []gotreesitter.Tag) []Tag {
@@ -86,7 +90,7 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 // tagWithRecover returns only complete bounded parses and runs optional
 // single-parse CST extraction before releasing the tree.
 func tagWithRecover(
-	tg *gotreesitter.Tagger,
+	query *gotreesitter.Query,
 	parse func() (*gotreesitter.Tree, error),
 	inspect func(tree *gotreesitter.Tree, raw []gotreesitter.Tag),
 ) (tags []gotreesitter.Tag, err error) {
@@ -100,11 +104,40 @@ func tagWithRecover(
 		return nil, err
 	}
 	defer tree.Release()
-	raw := tg.TagTree(tree)
+	raw := queryTags(query, tree)
 	if inspect != nil {
 		inspect(tree, raw)
 	}
 	return raw, nil
+}
+
+// queryTags reads the tags of a parsed tree. It holds no node once it returns:
+// the tree's memory goes back to the parser.
+func queryTags(query *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+	if tree.RootNode() == nil {
+		return nil
+	}
+	source := tree.Source()
+	var tags []gotreesitter.Tag
+	for _, match := range query.Execute(tree) {
+		var tag gotreesitter.Tag
+		for _, capture := range match.Captures {
+			switch {
+			case capture.Name == "name":
+				tag.Name, tag.NameRange = capture.Node.Text(source), capture.Node.Range()
+			case strings.HasPrefix(capture.Name, "definition."), strings.HasPrefix(capture.Name, "reference."):
+				tag.Kind, tag.Range = capture.Name, capture.Node.Range()
+			}
+		}
+		if tag.Kind == "" {
+			continue
+		}
+		if tag.Name == "" {
+			tag.Name, tag.NameRange = string(source[tag.Range.StartByte:tag.Range.EndByte]), tag.Range
+		}
+		tags = append(tags, tag)
+	}
+	return tags
 }
 
 func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
@@ -126,21 +159,23 @@ func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry gra
 	tags := definitionTags(rel, entry.Name, parsed.tags)
 	if len(tags) == 0 {
 		return FileTagOutcome{
-			Calls:          parsed.calls,
-			Units:          parsed.units,
-			UnitsTruncated: parsed.unitsTruncated,
-			Callables:      parsed.callables,
-			Language:       entry.Name,
-			Skip:           SkipStats{NoTags: 1},
+			Calls:           parsed.calls,
+			Units:           parsed.units,
+			UnitsTruncated:  parsed.unitsTruncated,
+			Callables:       parsed.callables,
+			EmbeddedFailure: parsed.embedded,
+			Language:        entry.Name,
+			Skip:            SkipStats{NoTags: 1},
 		}
 	}
 	return FileTagOutcome{
-		Tags:           tags,
-		Definitions:    defs,
-		Calls:          parsed.calls,
-		Units:          parsed.units,
-		UnitsTruncated: parsed.unitsTruncated,
-		Callables:      parsed.callables,
-		Language:       entry.Name,
+		Tags:            tags,
+		Definitions:     defs,
+		Calls:           parsed.calls,
+		Units:           parsed.units,
+		UnitsTruncated:  parsed.unitsTruncated,
+		Callables:       parsed.callables,
+		EmbeddedFailure: parsed.embedded,
+		Language:        entry.Name,
 	}
 }
