@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
@@ -37,6 +39,7 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 		readResult  *wire.ToolResult
 		writeResult *wire.ToolResult
 		mkdirResult *wire.ToolResult
+		copyResult  *wire.ToolResult
 		projectDir  string
 	}
 	// effectiveWorkerRoot resolves the worker's current root from the queued job.
@@ -67,9 +70,13 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 			toolStep("", call("read-allowed", "command", map[string]any{"command": "cat seed.txt"})),
 			toolStep("", call("write-attempt", "command", map[string]any{"command": "printf x > out.txt"})),
 			toolStep("", call("mkdir-attempt", "command", map[string]any{"command": "mkdir made_dir"})),
+			// The native form has no -L, so the installed cp runs in its place.
+			toolStep("", call("installed-attempt", "command", map[string]any{"command": "cp -L seed.txt copied.txt"})),
 			textStep("Turn finished."),
 		)
 		recording := llmtest.NewRecordingClient(mock)
+		// Nobody is asked, so the project rule alone decides.
+		configtest.Overlay(t, map[config.Rel]string{config.SecurityApprovals: "never_ask: true\nrules: []\n"})
 		h := wiring.BuildForTest(t, wiring.WithLLMClient(recording))
 		srv := h.Server
 		projectDir := t.TempDir()
@@ -146,6 +153,8 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 				out.writeResult = message.ToolResult
 			case "mkdir-attempt":
 				out.mkdirResult = message.ToolResult
+			case "installed-attempt":
+				out.copyResult = message.ToolResult
 			}
 		}
 		return out
@@ -184,6 +193,9 @@ func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 		if info, err := os.Stat(filepath.Join(effectiveWorkerRoot(t, got), "made_dir")); err != nil || !info.IsDir() {
 			t.Fatalf("control worker directory = %v, %v", info, err)
 		}
+		if raw, err := os.ReadFile(filepath.Join(effectiveWorkerRoot(t, got), "copied.txt")); err != nil || string(raw) != seedBody {
+			t.Fatalf("control installed copy = %q, %v; result %+v", raw, err, got.copyResult)
+		}
 	})
 
 	t.Run("undeclared_rule_code_normalizes_to_approval_rule_denied", func(t *testing.T) {
@@ -205,8 +217,12 @@ rules:
 			!slices.Contains(made.Codes, policycode.ApprovalRuleDenied.String()) {
 			t.Fatalf("directory creation under a write rule = %+v, want ApprovalRuleDenied", made)
 		}
+		if copied := got.copyResult; copied == nil || copied.Outcome != wire.ToolResultOutcomeRejected ||
+			!slices.Contains(copied.Codes, policycode.ApprovalRuleDenied.String()) {
+			t.Fatalf("installed copy under a write rule = %+v, want ApprovalRuleDenied", copied)
+		}
 		for _, dir := range []string{effectiveWorkerRoot(t, got), got.projectDir} {
-			for _, name := range []string{"out.txt", "made_dir"} {
+			for _, name := range []string{"out.txt", "made_dir", "copied.txt"} {
 				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 					t.Fatalf("denied change reached %s in %s: %v", name, dir, err)
 				}
@@ -229,7 +245,7 @@ rules:
 			t.Fatalf("registered project-rule write result = %+v, want WriteScopeDenied (not ApprovalRuleDenied)", res)
 		}
 		for _, dir := range []string{effectiveWorkerRoot(t, got), got.projectDir} {
-			for _, name := range []string{"out.txt", "made_dir"} {
+			for _, name := range []string{"out.txt", "made_dir", "copied.txt"} {
 				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 					t.Fatalf("denied change reached %s in %s: %v", name, dir, err)
 				}

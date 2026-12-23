@@ -31,6 +31,20 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.baseEnv}).Installed(request.Argv[0].Value, request.Environment)
 }
 
+// withGapWrites keeps the write a native form declares on the installed program
+// that runs in its place, so the stage answers to the same rules. A form whose
+// mode no owner can select from its argv counts as every mode it declares.
+func withGapWrites(request commandprogram.OperationRequest, native toolcontract.CommandEffects, effects *toolcontract.CommandEffects) *toolcontract.CommandEffects {
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if request.Gap == nil || !native.Allows(mutation) {
+		return effects
+	}
+	if effects != nil {
+		mutation |= *effects
+	}
+	return &mutation
+}
+
 // unsupportedForm is the native gap a typed unsupported-form refusal names;
 // other refusals (operand errors, policy) are not gaps and never fall back.
 func unsupportedForm(spec toolcontract.CommandSpecification, cause error) *toolcontract.NativeGap {
