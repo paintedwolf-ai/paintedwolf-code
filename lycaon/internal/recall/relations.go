@@ -1,8 +1,6 @@
 package recall
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -10,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contentblob"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -35,13 +32,6 @@ func (s *Service) BindRelations(readers *recordrelations.Readers, caller Relatio
 	readers.MessageParts = r.messageParts
 	readers.Observations = recordrelations.CompleteReader(r.observations)
 	readers.ObservationLines = r.observationLines
-}
-
-func (s *Service) beginRead(ctx context.Context) (*sql.Tx, error) {
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		return reader.BeginReadTx(ctx)
-	}
-	return s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 // scope bounds a read of rel to the sessions the caller's topology owns, or to
@@ -79,11 +69,11 @@ func (r relationReader) rootVisible(id string) bool {
 
 // recordedLines returns the physical lines of a stored body. retained is false
 // when the bytes were never stored, or are lost.
-func (s *Service) recordedLines(projectID, sha string) (lines []string, retained bool, err error) {
+func (r relationReader) recordedLines(projectID, sha string) (lines []string, retained bool, err error) {
 	if sha == "" {
 		return nil, false, nil
 	}
-	raw, err := contentblob.Read(contentblob.StoreFor(s.dataDir, projectID), sha)
+	raw, err := contentblob.Read(contentblob.StoreFor(r.dataDir, projectID), sha)
 	if errors.Is(err, contentblob.ErrMissing) || errors.Is(err, contentblob.ErrDamaged) {
 		return nil, false, nil
 	}

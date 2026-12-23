@@ -146,7 +146,7 @@ func (r relationReader) readable(o observation) (lines []string, complete bool, 
 		return nil, false, err
 	}
 	lines, retained, err := r.recordedLines(o.projectID, o.sha)
-	whole := evidence.Record{SourceTool: o.tool, MintedWith: o.mintedWith, Body: lines, Truncated: o.truncated}.HoldsResult()
+	whole := evidence.Record{SourceTool: o.tool, Origin: evidence.Origin{Handle: o.mintedWith}, Body: lines, Truncated: o.truncated}.HoldsResult()
 	return lines, retained && whole, err
 }
 

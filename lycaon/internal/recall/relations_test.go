@@ -478,7 +478,7 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 		return coordinatorSession + "/" + handle
 	}
 	program := record(evidence.ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}})
-	shared := record(evidence.ProgramHTTPProvenance{CustodyPaths: []string{"notes.txt"}, MintedIn: workerSession, MintedWith: workerHandle})
+	shared := record(evidence.ProgramHTTPProvenance{CustodyPaths: []string{"notes.txt"}, Origin: evidence.Origin{SessionID: workerSession, Handle: workerHandle}})
 	undelivered := record(evidence.ProgramHTTPProvenance{ProgramID: "program-2", ObservedURLs: []string{"https://example.com/b"}})
 	testutil.FailErr(t, "append program result", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "done",

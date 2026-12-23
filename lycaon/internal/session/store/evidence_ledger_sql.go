@@ -58,9 +58,9 @@ func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
 		UntrustedContent: aux.UntrustedContent,
 		ExternalCustody:  aux.ExternalCustody,
 		CustodySeq:       aux.CustodySeq,
-		MintedWith:       rec.MintedWith,
-		MintedIn:         rec.MintedIn,
-		Program:          rec.Program,
+		MintedWith:       rec.Origin.Handle,
+		MintedIn:         rec.Origin.SessionID,
+		Program:          rec.Origin.ProgramID,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -98,8 +98,7 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.Surface = payload.Surface
 	rec.ArtifactID = payload.ArtifactID
 	rec.FrameIndex = payload.FrameIndex
-	rec.MintedWith, rec.MintedIn = payload.MintedWith, payload.MintedIn
-	rec.Program = payload.Program
+	rec.Origin = evidence.Origin{Handle: payload.MintedWith, SessionID: payload.MintedIn, ProgramID: payload.Program}
 	return nil
 }
 
