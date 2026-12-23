@@ -8,11 +8,16 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func outputRegistry(t *testing.T, ringBytes int, mono func() time.Duration) *Registry {
 	t.Helper()
-	reg := newTestRegistry(t, Config{RingBufferBytes: ringBytes, Mono: mono}, Hooks{})
+	// Each published write is screened before the next one can evict its start.
+	reg := newTestRegistry(t, Config{RingBufferBytes: ringBytes, Mono: mono}, Hooks{
+		Publish: func(context.Context, string, string, api.BackgroundProcessEvent) {},
+	})
 	reg.Output.SetCaptureProjector(projectionProjector())
 	return reg
 }
