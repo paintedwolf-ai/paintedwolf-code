@@ -8,12 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -29,6 +31,13 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			manifests = workspaceManifestProvider{
 				getSession: b.storage.Sessions.Sessions.Get,
 				getRoots:   b.sessions.Manager.Workspace.Roots,
+				databaseFrame: func(ctx context.Context, sess *api.Session) *workspace.Frame {
+					profile, err := b.sessions.Manager.Profiles.PromptToolProfile(ctx, sess)
+					if err != nil {
+						return nil
+					}
+					return b.sessions.Manager.Workspace.DatabaseFrame(ctx, sess, profile)
+				},
 			}
 			if b.execution.Host != nil && b.execution.Host.Authority != nil {
 				manifests.readPathRules = b.execution.Host.Authority.ReadPathRules

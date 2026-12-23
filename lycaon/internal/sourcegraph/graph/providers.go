@@ -236,6 +236,12 @@ func enumerated(lang, rel string) (string, string, string) {
 	return d.construct, relation.SupportPartial, "incomplete construct enumeration"
 }
 
+// ListsCalls reports whether the calls relation covers a language.
+func ListsCalls(lang string) bool {
+	_, status, _ := capability(lang, "calls")
+	return providers[lang].construct != "" && status != relation.SupportInapplicable
+}
+
 func capabilities(r rows) {
 	for _, lang := range slices.Sorted(maps.Keys(providers)) {
 		for _, rel := range semantic {

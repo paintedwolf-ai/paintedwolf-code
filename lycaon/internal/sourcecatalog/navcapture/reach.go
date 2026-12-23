@@ -3,6 +3,7 @@ package navcapture
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
@@ -40,6 +41,11 @@ type CaptureManifest struct {
 	Files            []PinnedFile
 	// PathRules names the path rules that withheld files were marked by.
 	PathRules string
+}
+
+// WithholdsFiles reports whether a path rule keeps any file from the reader.
+func (m CaptureManifest) WithholdsFiles() bool {
+	return slices.ContainsFunc(m.Files, func(f PinnedFile) bool { return f.Withheld })
 }
 
 // ReachRequest specifies a snapshot-bound reach query over a CaptureManifest.

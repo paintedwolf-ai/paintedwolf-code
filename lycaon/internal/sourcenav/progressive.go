@@ -61,6 +61,9 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	if s.publisher == nil || ctx.Err() != nil {
 		return nil
 	}
+	if provider, ok := s.manifests.(callerQueries); ok && len(list.Declared) > 0 && !req.Manifest.WithholdsFiles() {
+		list.Query = provider.CallerQuery(ctx, req.Manifest)
+	}
 	view := s.publisher.PublishReach(ctx, ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
 		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath, PathRules: req.Manifest.PathRules,
@@ -149,6 +152,9 @@ func (s *Service) followReach(d *reachDelivery) {
 			return
 		}
 		d.request.Manifest = ready
+		if ready.WithholdsFiles() {
+			d.list.Query = nil
+		}
 	}
 	prep := s.captures.StartPreparation(d.ctx, d.request)
 	defer prep.Unsubscribe()

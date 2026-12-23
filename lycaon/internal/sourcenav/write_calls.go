@@ -26,6 +26,18 @@ type writeCandidate struct {
 	primaryChange         repomap.CallableChange
 }
 
+// declaredOnce lists the changed functions that the written file declares and
+// shares with no other declaration of that file.
+func (c writeCandidate) declaredOnce() []string {
+	var out []string
+	for _, change := range c.changes {
+		if change.After != nil && c.remainingDeclarations[filekind.NormalizeIdentifier(c.lang, change.Name)] == 1 {
+			out = append(out, change.Name)
+		}
+	}
+	return out
+}
+
 type collapsedWrite struct {
 	write         guidance.SourceNavCommittedWrite
 	discontinuous bool
@@ -293,6 +305,7 @@ func buildWriteCallsNote(
 			TargetPath:  cand.path,
 			TargetNames: cand.changedNames,
 			Result:      res,
+			Declared:    cand.declaredOnce(),
 		})
 	}
 	if ctx.Err() != nil {

@@ -79,6 +79,17 @@ type ManifestProvider interface {
 	SnapshotManifest(ctx context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool)
 }
 
+// CallerQuery returns the command that lists the resolved callers of the one
+// function a file declares under name, or an empty string when no command
+// answers that.
+type CallerQuery func(path, name string) string
+
+// callerQueries is a ManifestProvider that can also word caller queries for the
+// reader of ctx. It returns nil when that reader cannot run them.
+type callerQueries interface {
+	CallerQuery(ctx context.Context, manifest navcapture.CaptureManifest) CallerQuery
+}
+
 // EvaluateInput binds one post-invoke tool result to its caller, session, turn,
 // typed source observations, and policy enablement state.
 type EvaluateInput struct {

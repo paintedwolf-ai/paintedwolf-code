@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -137,6 +138,7 @@ type workspaceManifestProvider struct {
 	getRoots        func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
 	currentSnapshot func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot
 	readPathRules   func(ctx context.Context, projectID, projectDir string) settings.ReadPathRules
+	databaseFrame   func(ctx context.Context, sess *api.Session) *workspace.Frame
 }
 
 // pathRules returns the rules a session's readers are under. They come from the

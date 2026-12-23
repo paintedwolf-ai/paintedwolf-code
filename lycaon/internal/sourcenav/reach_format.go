@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -21,6 +22,29 @@ type ReachListInput struct {
 	Result      navcapture.ReachResult
 	AreaDir     string
 	Directory   guidance.SourceNavDirectory
+	// Declared holds the changed functions that TargetPath declares once, so
+	// their path and name identify them.
+	Declared []string
+	Query    CallerQuery
+}
+
+// queries returns the commands that separate the callers of the changed
+// functions from those of other functions with the same name.
+func (in ReachListInput) queries() []string {
+	if in.Query == nil {
+		return nil
+	}
+	var out []string
+	for _, name := range in.Result.Ambiguity.AmbiguousNames {
+		if !slices.Contains(in.Declared, name) {
+			continue
+		}
+		// A command that display escaping would change could not be run as shown.
+		if query := in.Query(in.TargetPath, name); query != "" && sanitizeDisplay(query) == query {
+			out = append(out, query)
+		}
+	}
+	return out
 }
 
 // FormatReachList formats one immutable generation of a progressive reach list
@@ -45,6 +69,9 @@ func FormatReachList(in ReachListInput) string {
 		fmt.Fprintf(&b, "gap: %s\n", cov.PartialReason)
 	}
 	fmt.Fprintf(&b, "criterion: %s\n", in.Result.Ambiguity.MatchCriterion)
+	for _, query := range in.queries() {
+		fmt.Fprintf(&b, "callers: %s\n", query)
+	}
 	if in.AreaDir != "" {
 		formatAreaHeader(&b, in)
 	}
