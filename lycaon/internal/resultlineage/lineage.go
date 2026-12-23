@@ -20,7 +20,10 @@ type Result struct {
 	CheckpointID string
 	// StartsFrom is where a round without a checkpoint began.
 	StartsFrom []string
-	Status     api.WorkerMergeStatus
+	// Unread is why StartsFrom could not be read. It fails only the answers
+	// that need it.
+	Unread error
+	Status api.WorkerMergeStatus
 }
 
 // Checkpoint is what a checkpoint records about itself.
@@ -55,9 +58,11 @@ type Obstacle struct {
 
 // Line is what a result carries that the project does not hold.
 type Line struct {
-	// Unlanded lists the carried results that land with this one, nearest first.
-	// Every other checkpoint in the recorded chain is in the project already.
+	// Unlanded lists the other results that land with this one, nearest first.
 	Unlanded []Result
+	// Checkpoints lists every carried checkpoint the project lacks, nearest
+	// first. It already holds the rest of the recorded chain.
+	Checkpoints []string
 	// Obstacle is nil when the result can land with what it carries.
 	Obstacle *Obstacle
 }
@@ -97,7 +102,13 @@ func (l *Lineage) Of(jobID string) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
-	return l.walk(starts)
+	return l.walk(starts, jobID)
+}
+
+// Result returns jobID's result as it was read.
+func (l *Lineage) Result(jobID string) (Result, bool) {
+	r, ok := l.byJob[jobID]
+	return r, ok
 }
 
 // Landed returns the lineage as it reads once jobIDs are in the project.
@@ -147,7 +158,7 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 		if known && carried.Status == api.WorkerMergeStatusMerged {
 			return skipParents, nil
 		}
-		if known && carried.Status == api.WorkerMergeStatusApplying {
+		if known && carried.JobID != jobID && carried.Status == api.WorkerMergeStatusApplying {
 			found = append(found, carried.JobID)
 		}
 		return toParents, nil
@@ -170,25 +181,25 @@ func (l *Lineage) BuildOn(jobID string) (string, error) {
 		return "", err
 	}
 	if r.CheckpointID == "" {
-		return l.wanted(r.StartsFrom)
+		return l.wanted(r.StartsFrom, r.Unread)
 	}
-	return l.wanted([]string{r.CheckpointID})
+	return l.wanted([]string{r.CheckpointID}, nil)
 }
 
 // RestartPoint is BuildOn for a recorded checkpoint. refused reports that
-// checkpointID itself cannot be built on.
+// checkpointID holds rejected work.
 func (l *Lineage) RestartPoint(checkpointID string) (point string, refused bool, err error) {
-	if point, err = l.wanted([]string{checkpointID}); err != nil {
+	if point, err = l.wanted([]string{checkpointID}, nil); err != nil {
 		return "", false, err
 	}
-	if point != "" {
-		return point, point != checkpointID, nil
-	}
-	carried, known, err := l.resultAt(checkpointID)
-	return "", !known || carried.Status != api.WorkerMergeStatusMerged, err
+	line, err := l.walk([]string{checkpointID}, "")
+	return point, line.Obstacle != nil && line.Obstacle.Block == BlockRefused, err
 }
 
-func (l *Lineage) wanted(starts []string) (string, error) {
+func (l *Lineage) wanted(starts []string, unread error) (string, error) {
+	if unread != nil {
+		return "", unread
+	}
 	found := ""
 	err := l.visit(starts, func(checkpointID string, carried Result, known bool) (step, error) {
 		if !known || carried.Status.IsRefused() {
@@ -197,7 +208,7 @@ func (l *Lineage) wanted(starts []string) (string, error) {
 		if carried.Status == api.WorkerMergeStatusMerged {
 			return finish, nil
 		}
-		line, err := l.walk([]string{checkpointID})
+		line, err := l.walk([]string{checkpointID}, "")
 		if err != nil {
 			return finish, err
 		}
@@ -218,9 +229,9 @@ func (l *Lineage) result(jobID string) (Result, error) {
 	return r, nil
 }
 
-// resultAt names the result a checkpoint belongs to: the one that settled on
+// ResultAt names the result a checkpoint belongs to: the one that settled on
 // it, or the job whose own branch published it.
-func (l *Lineage) resultAt(checkpointID string) (Result, bool, error) {
+func (l *Lineage) ResultAt(checkpointID string) (Result, bool, error) {
 	if jobID, ok := l.byPoint[checkpointID]; ok {
 		return l.byJob[jobID], true, nil
 	}
@@ -232,13 +243,17 @@ func (l *Lineage) resultAt(checkpointID string) (Result, bool, error) {
 	return r, ok, nil
 }
 
-func (l *Lineage) walk(starts []string) (Line, error) {
+// walk collects what starts hold for self, whose own earlier checkpoints are
+// part of its changes and never in its way.
+func (l *Lineage) walk(starts []string, self string) (Line, error) {
 	var line Line
 	err := l.visit(starts, func(checkpointID string, carried Result, known bool) (step, error) {
 		block := Block("")
 		switch {
 		case !known:
 			block = BlockUnknown
+		case carried.JobID == self:
+			line.Checkpoints = append(line.Checkpoints, checkpointID)
 		case carried.Status == api.WorkerMergeStatusMerged:
 			return skipParents, nil
 		case carried.Status == api.WorkerMergeStatusApplying:
@@ -246,9 +261,13 @@ func (l *Lineage) walk(starts []string) (Line, error) {
 		case carried.Status.IsRefused():
 			block = BlockRefused
 		case carried.Status == api.WorkerMergeStatusPending, carried.Status == api.WorkerMergeStatusRebasing:
-			line.Unlanded = append(line.Unlanded, carried)
+			line.Checkpoints = append(line.Checkpoints, checkpointID)
+			if !slices.ContainsFunc(line.Unlanded, func(r Result) bool { return r.JobID == carried.JobID }) {
+				line.Unlanded = append(line.Unlanded, carried)
+			}
 		case carried.Status == api.WorkerMergeStatusAborted:
-			// An aborted round changed nothing, so only what it began from counts.
+			// There is no result to settle, but what was built on it needs its content.
+			line.Checkpoints = append(line.Checkpoints, checkpointID)
 		default:
 			block = BlockUnknown
 		}
@@ -260,10 +279,11 @@ func (l *Lineage) walk(starts []string) (Line, error) {
 	return line, err
 }
 
-// yields reports that block says more than o: only an unsettled landing can
-// still resolve by itself, so anything else replaces it.
+// yields reports that block is more final than o's: a rejection stays, a
+// missing record may be found, and a landing settles by itself.
 func (o *Obstacle) yields(block Block) bool {
-	return o == nil || o.Block == BlockLanding && block != BlockLanding
+	finality := []Block{BlockLanding, BlockUnknown, BlockRefused}
+	return o == nil || slices.Index(finality, block) > slices.Index(finality, o.Block)
 }
 
 func (l *Lineage) holds(r Result, wanted func(Result) bool) (bool, error) {
@@ -306,7 +326,7 @@ func (l *Lineage) visit(starts []string, fn func(checkpointID string, carried Re
 			continue
 		}
 		seen[id] = true
-		carried, known, err := l.resultAt(id)
+		carried, known, err := l.ResultAt(id)
 		if err != nil {
 			return err
 		}
@@ -328,7 +348,7 @@ func (l *Lineage) visit(starts []string, fn func(checkpointID string, carried Re
 
 func (l *Lineage) starts(r Result) ([]string, error) {
 	if r.CheckpointID == "" {
-		return r.StartsFrom, nil
+		return r.StartsFrom, r.Unread
 	}
 	recorded, err := l.checkpoint(r.CheckpointID)
 	return recorded.Parents, err

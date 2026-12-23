@@ -348,6 +348,14 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 		} else if !hadPrep && change == workerrecords.ChangeRejected {
 			return api.WorkerRosterWorkspaceStateReset, nil
 		}
+	} else if prep.BindingGeneration > 1 {
+		start, _, err := s.Reader.Records.StartBase(ctx, actor, snap.Worker.ID)
+		if err != nil {
+			return "", err
+		}
+		if start.RejectedBefore(prep.CreatedAt) {
+			return api.WorkerRosterWorkspaceStateReset, nil
+		}
 	}
 	return api.WorkerRosterWorkspaceStateRetained, nil
 }
