@@ -1,5 +1,4 @@
-// Package processrelations reads the session's command and held-call handles
-// as rows of the records database.
+// Package processrelations reads the session's command jobs as rows of the records database.
 package processrelations
 
 import (
@@ -103,7 +102,7 @@ func (s Source) notRetained(ctx context.Context, req recordrelations.Request, re
 	wanted := pinned(req, "task_id")
 	gone := recordrelations.Incomplete{Reason: recordrelations.ReasonUnrecordedHistory}
 	for _, task := range tasks {
-		if task.Kind != processruns.KindProcess || task.State != processruns.TaskDone || task.SubState == processruns.SubStateUnavailable ||
+		if task.State != processruns.TaskDone || task.SubState == processruns.SubStateUnavailable ||
 			slices.Contains(retained, task.ID) || len(wanted) > 0 && !slices.Contains(wanted, task.ID) {
 			continue
 		}

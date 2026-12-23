@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -98,7 +97,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 	if status, err := t.Registry.Status(tctx.Identity.SessionID, handle); err == nil {
 		tctx.SetDisplaySubject(heldSubject(status))
 	}
-	result, err := t.Registry.Stop(tctx.Identity.SessionID, handle, processruns.ReasonStoppedByAgent)
+	result, err := t.Registry.Stop(tctx.Identity.SessionID, handle)
 	if errors.Is(err, heldcall.ErrNotFound) {
 		return "", notFound(handle)
 	}

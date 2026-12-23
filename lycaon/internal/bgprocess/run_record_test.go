@@ -278,7 +278,7 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 // A start that fails after its record ends that record with a typed reason, and
 // a start that cannot be recorded returns no handle.
 func TestFailedStartsLeaveATypedRecordOrNoHandle(t *testing.T) {
-	refused := &toolrejection.ToolReject{Code: policycode.HeldCallNotFound}
+	refused := &toolrejection.ToolReject{Code: policycode.SandboxBoundaryRefused}
 	for _, tc := range []struct {
 		name    string
 		prepare error
