@@ -161,7 +161,36 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
+		inv := shell.Invocation{
+			Args:        []string{q.Root},
+			Broker:      guestBroker{s.access.Broker, s.access},
+			Budget:      s.access.Budget,
+			CopyState:   s.copyState,
+			OperationID: s.access.OperationID,
+		}
+		readOnly := true
+		if reqs := s.access.RecordRequests; reqs != nil {
+			inv.SessionID = reqs.SessionID
+			inv.SessionIncarnation = reqs.SessionIncarnation
+			inv.Principal = reqs.Principal
+			inv.WritableRecords = reqs.WritableRecords
+			inv.ReservedRequestNames = reqs.ReservedRequestNames
+			inv.IDMinter = reqs.IDMinter
+			inv.RequestSettler = reqs.RequestSettler
+			inv.Recovery = reqs.Recovery
+			if s.access.writableRecordsEnabled() && s.access.isRecordsPublicPath(q.Root) {
+				readOnly = false
+			}
+		}
+		var (
+			r   *shell.Reader
+			err error
+		)
+		if readOnly {
+			r, err = shell.OpenReader(s.ctx, inv)
+		} else {
+			r, err = shell.OpenSession(s.ctx, inv, false)
+		}
 		if err != nil {
 			return out, nil, err
 		}

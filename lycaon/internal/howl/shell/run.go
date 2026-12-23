@@ -70,7 +70,18 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	if errors.Is(err, errQuit) {
 		err = nil
-	} else if err != nil {
+	}
+	ownsInvocation := in.RequestState == nil && in.CopyState == nil
+	if ownsInvocation && s.reqState != nil && s.store.in.RequestSettler != nil {
+		endOutcomes, endErr := s.reqState.SettleInvocationEnd(context.WithoutCancel(ctx), s.store.in.RequestSettler)
+		if len(endOutcomes) > 0 {
+			s.result.RequestCommits = append(s.result.RequestCommits, endOutcomes...)
+		}
+		if endErr != nil {
+			err = errors.Join(err, endErr)
+		}
+	}
+	if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
 	}
 	return s.result, err
@@ -146,34 +157,59 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	}
 	metadataOnly := p.Explain != 0 || (len(p.Tokens) > 0 && strings.EqualFold(p.Tokens[0], "pragma"))
 	nonPersistable := nonPersistableRelations(p, deps)
+	var deferredRecordReads []string
 	if p.Persistent() {
 		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
 			return classify(RecordsCopyRefused, copyErr)
 		}
 	} else if !metadataOnly {
 		for _, rel := range nonPersistable {
+			if _, writable := s.store.policy.WritableRecords[rel]; writable {
+				deferredRecordReads = append(deferredRecordReads, rel)
+				continue
+			}
 			s.copyState.RecordRead(rel)
 		}
 	}
+	if err := s.settlement.beginStatement(p, nonPersistable); err != nil {
+		return err
+	}
 	if s.reader != nil && deps.incomplete() {
+		s.settlement.endStatement(ctx, p, false, ErrPartial)
 		return ErrPartial
 	}
 	auto, err := s.beginWrite(ctx, p, deps)
 	if err != nil {
+		s.settlement.endStatement(ctx, p, false, err)
 		return err
 	}
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	s.inStep = true
+	execErr := s.execute(ctx, p, deps)
+	s.inStep = false
+	if s.pendingRollback {
+		s.pendingRollback = false
+		s.rollbackUncommitted(ctx)
+	}
+	if !metadataOnly && !p.HasRequestWrites() {
+		for _, rel := range deferredRecordReads {
+			if s.records.ReadBaseRows(rel) {
+				s.copyState.RecordRead(rel)
+			}
+		}
+	}
+	s.settlement.endStatement(ctx, p, auto, execErr)
+	if execErr != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
 			s.copyState.MarkUntrusted()
 		}
 		if cause := s.records.Failure(); cause != nil {
-			return errors.Join(cause, err)
+			return errors.Join(cause, execErr)
 		}
-		return err
+		return execErr
 	}
 	if s.records.Untrusted() {
 		s.result.Untrusted = true
@@ -242,6 +278,23 @@ func nonPersistableRelations(p *admit.Plan, deps proof) []string {
 		add(src.Relation)
 	}
 	slices.Sort(out)
+	return out
+}
+
+func nonPersistableExcludingTargets(rels []string, targets map[admit.Object]bool) []string {
+	if len(rels) == 0 || len(targets) == 0 {
+		return rels
+	}
+	targetNames := make(map[string]bool, len(targets))
+	for o := range targets {
+		targetNames[o.Name] = true
+	}
+	var out []string
+	for _, r := range rels {
+		if !targetNames[r] {
+			out = append(out, r)
+		}
+	}
 	return out
 }
 

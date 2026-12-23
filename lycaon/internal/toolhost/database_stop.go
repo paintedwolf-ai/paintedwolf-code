@@ -100,6 +100,28 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = "COMMAND_RECORDS_COPY_REFUSED"
+	case shell.DatabaseHostOwned:
+		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
+			data["database_relation"] = hostOwned.Table
+			data["database_column"] = hostOwned.Column
+		}
+		code = "COMMAND_DATABASE_HOST_OWNED"
+	case shell.PlanInvalid:
+		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
+			if invalid.Table != "" {
+				data["database_relation"] = invalid.Table
+			}
+			if invalid.Reason != "" {
+				data["plan_reason"] = invalid.Reason
+			}
+			if invalid.RowID != "" {
+				data["plan_row_id"] = invalid.RowID
+			}
+			if invalid.Trigger != "" {
+				data["database_trigger"] = invalid.Trigger
+			}
+		}
+		code = "COMMAND_PLAN_INVALID"
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

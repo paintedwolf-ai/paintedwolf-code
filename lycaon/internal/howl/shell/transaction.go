@@ -93,13 +93,21 @@ func (tx *transaction) mark(deps proof) {
 }
 
 func (s *session) rollbackUncommitted(ctx context.Context) {
-	if s == nil || s.store.c == nil {
+	if s == nil {
 		return
 	}
-	if !s.store.autocommit() {
-		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if s.records != nil {
+		s.records.DiscardStaged()
 	}
 	s.discard(0)
+	if s.inStep {
+		s.pendingRollback = true
+		s.store.tx.requests = nil
+		return
+	}
+	if s.store.c != nil && !s.store.autocommit() {
+		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	}
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
 }
@@ -144,11 +152,21 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	return nil
 }
 
-func (s *session) finish(ctx context.Context, sql string) error {
+func (s *session) finish(ctx context.Context, sql string) (err error) {
 	if ref, refused := s.copyState.Refused(); refused {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
+	prepared, err := s.settlement.prepare(ctx)
+	if err != nil {
+		s.rollbackUncommitted(ctx)
+		return err
+	}
+	defer func() {
+		if abortErr := s.settlement.abort(ctx, prepared); abortErr != nil {
+			err = errors.Join(err, abortErr)
+		}
+	}()
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
 		if s.store.in.ApplyRequests == nil {
@@ -178,9 +196,15 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		return nil
+		if err := s.settlement.commitRecordsOnly(ctx, prepared); err != nil {
+			return err
+		}
+		return s.settlement.applyCommitted(ctx, prepared)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -214,6 +238,10 @@ func (s *session) finish(ctx context.Context, sql string) error {
 			return err
 		}
 	}
+	witnessOutboxID, err := s.settlement.writeOutboxWitness(ctx, s.store.c, prepared)
+	if err != nil {
+		return err
+	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
@@ -223,6 +251,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			s.settlement.markSQLiteCommitted(prepared)
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
@@ -234,10 +263,20 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
 	s.store.releaseWriter()
+	if err := s.settlement.commitWitness(ctx, prepared); err != nil {
+		return classify(Uncertain, err)
+	}
+	var witnessCleanupErr error
+	if witnessOutboxID != "" {
+		witnessCleanupErr = s.store.deleteOutboxRow(context.WithoutCancel(ctx), s.store.leases["main"].RootID, witnessOutboxID)
+	}
+	if err := s.settlement.applyCommitted(ctx, prepared); err != nil {
+		return errors.Join(err, witnessCleanupErr)
+	}
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
-	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(witnessCleanupErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
@@ -276,6 +315,9 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		saved := proof{}
 		saved.merge(tx.deps)
 		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending), requests: len(tx.requests)})
+		if s.records != nil {
+			s.records.PushSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -285,10 +327,19 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.deps.merge(m.deps)
 		tx.requests = tx.requests[:m.requests]
 		tx.marks = tx.marks[:index+1]
+		if s.records != nil {
+			s.records.RollbackSavepoint(p.Savepoint)
+		}
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
+		if s.records != nil {
+			s.records.ReleaseSavepoint(p.Savepoint)
+		}
 	case "ROLLBACK":
 		s.discard(0)
+		if s.records != nil {
+			s.records.DiscardStaged()
+		}
 		s.store.releaseWriter()
 		*tx = transaction{}
 	case "BEGIN":

@@ -38,6 +38,31 @@ type Invocation struct {
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
+	// SessionID, SessionIncarnation, and Principal bind durable request
+	// reservations and recovery replay to one session incarnation and actor.
+	SessionID          string
+	SessionIncarnation string
+	Principal          string
+	// RequestState optionally shares invocation-wide commit ordinal allocation
+	// and deferred invocation_end settlement across multiple connections.
+	// When nil, CopyState.RequestState() is used.
+	RequestState *RequestInvocationState
+	// WritableRecords declares the record relations writable in this invocation
+	// (empty in Ask mode or for profiles without write reach).
+	WritableRecords map[string]recordrelations.WriteSpec
+	// ReservedRequestNames lists request-relation names that cannot be shadowed
+	// by TEMP or attached objects on any connection of the invocation.
+	ReservedRequestNames []string
+	// IDMinter allocates session-monotonic, never-reused IDs for host-owned ID
+	// columns on INSERT.
+	IDMinter func(ctx context.Context, relation, column string) (any, error)
+	// RequestSettler settles staged record-relation requests at COMMIT (and
+	// invocation_end) through the shared 2-phase reservation/validate/apply seam.
+	RequestSettler RequestSettler
+	// Recovery optionally supplies fenced recovery config for draining
+	// crash-surviving record commit witnesses on writable root reopen.
+	// Ordinary reads never invoke recovery.
+	Recovery *RecoveryConfig
 	// DeadlineAfter optionally supplies statement deadline timers in place of
 	// the wall clock. Production callers leave it nil.
 	DeadlineAfter func(time.Duration) (<-chan time.Time, func())
@@ -95,6 +120,7 @@ type Result struct {
 	// unresolved_calls.
 	UnresolvedCalls int64
 	Commits         []Commit
+	RequestCommits  []SettlementOutcome
 	Evidence        []Source
 }
 

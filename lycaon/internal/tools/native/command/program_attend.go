@@ -63,8 +63,9 @@ type programEvaluation struct {
 	verification   *programVerificationSource
 	failureAttempt *commandFailureAttempt
 	// stages carries the program's external stages into its job if it continues.
-	stages  *stageTracker
-	release func()
+	stages           *stageTracker
+	settleInvocation func(context.Context) error
+	release          func()
 	// callTC is the call's own tool context; evaluation writes its effects to
 	// run.tc's private outcome, which is merged into the call when it returns.
 	callTC tools.ToolContext
@@ -392,7 +393,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
-		settled <- r.settleProgram(ctx, run, result, evaluated, stopped)
+		settled <- errors.Join(e.invokeSettlement(ctx), r.settleProgram(ctx, run, result, evaluated, stopped))
 		lifetime.settled()
 	})
 	var settleErr error
@@ -411,7 +412,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		releaseFeedback()
-		return programSettlement{}, errors.Join(feedbackErr, settleErr)
+		return programSettlement{}, errors.Join(settleEvalErr(evalErr, settleErr), feedbackErr, settleErr)
 	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.
@@ -448,6 +449,20 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func (e *programEvaluation) invokeSettlement(ctx context.Context) error {
+	if e.settleInvocation == nil {
+		return nil
+	}
+	return e.settleInvocation(context.WithoutCancel(ctx))
+}
+
+func settleEvalErr(evalErr, settleErr error) error {
+	if settleErr == nil {
+		return nil
+	}
+	return evalErr
 }
 
 // programLifetime releases a program's plan and frame once both the tool call

@@ -740,7 +740,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		defer guestHTTPAdapter.CloseAll()
 		if workspace != nil {
 			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
+				if closeErr := workspace.close(execCtx); closeErr != nil {
 					runErr = errors.Join(runErr, closeErr)
 				}
 			}()

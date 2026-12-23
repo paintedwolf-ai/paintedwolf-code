@@ -283,6 +283,12 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		return err
 	}
 	for _, r := range pending {
+		if strings.HasPrefix(r.id, recordCommitWitnessPrefix) {
+			if err := s.deliverRecordCommitWitnessOutbox(ctx, r.id, r.payload); err != nil {
+				return err
+			}
+			continue
+		}
 		if strings.HasPrefix(r.id, hostRequestOutboxPrefix) {
 			if err := s.deliverHostRequestOutbox(ctx, r.id, r.payload); err != nil {
 				return err
@@ -297,6 +303,55 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *workspaceStore) deliverRecordCommitWitnessOutbox(ctx context.Context, id, payload string) error {
+	if s.in.RequestSettler == nil {
+		return nil
+	}
+	witness, err := decodeRecordCommitWitness(id, payload)
+	if err != nil {
+		return err
+	}
+	if err := validateWitnessForRecovery(s.in, witness); err != nil {
+		return err
+	}
+	if err := s.leases["main"].Validate(ctx); err != nil {
+		return err
+	}
+	prior, ok, err := s.in.RequestSettler.LookupDecision(ctx, witness.Receipt)
+	if err != nil {
+		return err
+	}
+	if ok {
+		if matchErr := validateReceiptMatch(witness.Receipt, prior.Receipt); matchErr != nil {
+			return matchErr
+		}
+	}
+	if !ok || !prior.CommitDone || !prior.DeferredDone {
+		if _, commitErr := promoteReservation(ctx, s.in.RequestSettler, witness); commitErr != nil {
+			if !errors.Is(commitErr, ErrReservationNotFound) {
+				return commitErr
+			}
+			restorer, canRestore := s.in.RequestSettler.(WitnessRestorer)
+			if !canRestore {
+				return commitErr
+			}
+			restored, restoreErr := restorer.RestoreCommittedWitness(ctx, witness)
+			if restoreErr != nil {
+				return errors.Join(commitErr, restoreErr)
+			}
+			if matchErr := validatePromotedReservation(witness, restored); matchErr != nil {
+				return matchErr
+			}
+		}
+		if s.in.Recovery != nil && s.in.Recovery.Store != nil {
+			if _, recErr := RecoverReservations(ctx, s.in.Recovery.Store, s.in.RequestSettler, s.in.Recovery.Scope); recErr != nil {
+				return recErr
+			}
+		}
+	}
+	return s.deleteOutboxRow(ctx, s.leases["main"].RootID, id)
 }
 
 func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {
