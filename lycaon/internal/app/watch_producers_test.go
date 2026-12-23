@@ -424,9 +424,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
-				},
+				ParentWorkerReading:  watchParentReader(database),
 			}
 		},
 	})
@@ -462,6 +460,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T12:00:00Z')`,
 			job, testdbseed.DefaultProjectID, parent.ID, string(status))
 		testutil.FailErr(t, "insert worker job", err)
+		seedWatchWorkerRound(t, database, parent.ID, job, status.IsTerminal())
 		replayed := outcome(register(job))
 		if !status.IsTerminal() {
 			if replayed != "" {
@@ -475,6 +474,37 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		if got := outcome(receipt); replayed == "" || got != replayed {
 			t.Errorf("%s: replay outcome %q, live outcome %q", status, replayed, got)
 		}
+	}
+}
+
+// watchParentReader reads a coordinator's workers the way the host does.
+func watchParentReader(database *db.Store) func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	queue := worker.NewSQLServices(database, 8).Queue
+	return workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: queue, BoundedLedger: queue.ParentReads,
+		WorkerFacts: workeroutcomes.WorkerFactsPort{
+			Records: workerrecords.New(database), Decisions: sessiondecisions.NewSQL(database),
+		},
+	}).ReadParent
+}
+
+// seedWatchWorkerRound records a worker whose first round runs the given job.
+func seedWatchWorkerRound(t *testing.T, database *db.Store, parentID, jobID string, settled bool) {
+	t.Helper()
+	const at = "2026-05-01T12:00:00Z"
+	q := db.New(database)
+	testutil.FailErr(t, "insert worker for "+jobID, q.InsertWorker(t.Context(), db.InsertWorkerParams{
+		ID: "worker-" + jobID, ProjectID: testdbseed.DefaultProjectID, SessionID: parentID,
+		Name: "worker-" + jobID, AgentType: "implementer", ScopeMode: "write", CharterJson: `{"goal":"work"}`,
+		FilesJson: `[]`, CriteriaJson: `[]`, ResultsAhead: 8, OperationID: "create-" + jobID, CreatedAt: at, UpdatedAt: at,
+	}))
+	testutil.FailErr(t, "insert round for "+jobID, q.InsertWorkerRound(t.Context(), db.InsertWorkerRoundParams{
+		WorkerID: "worker-" + jobID, Ordinal: 1, JobID: jobID, ExecutionTarget: "local",
+		OperationID: "admit-" + jobID, CreatedAt: at, StartedBy: string(api.WorkerRoundStartedByDispatch),
+	}))
+	if settled {
+		_, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(at), JobID: jobID})
+		testutil.FailErr(t, "settle round for "+jobID, err)
 	}
 }
 
@@ -503,7 +533,7 @@ func (*generatedWatchBridgeResults) EnvelopeForTerminal(context.Context, string,
 	return anchor.Envelope{}
 }
 
-// I29: Over generated histories of parts, completions, refusals, failures, and
+// Over generated histories of parts, completions, refusals, failures, and
 // instructions, a next_worker_done watch naming the worker gives the same
 // answer whether it was armed before or after each step.
 func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *testing.T) {
@@ -515,7 +545,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 		api.WorkerRoundNextRefusedWriteOverlap,
 	}
 
-	database := testdbfixture.Open(t, "watch_i29_histories.db")
+	database := testdbfixture.Open(t, "watch_histories.db")
 	rootDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
 	repos := sessionstore.NewSQL(database)
@@ -525,10 +555,8 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
-				GetSession: repos.Sessions.Get,
-				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-					return workeroutcomes.ParentReading{Known: true}, nil
-				},
+				GetSession:          repos.Sessions.Get,
+				ParentWorkerReading: watchParentReader(database),
 			}
 		},
 	})
@@ -574,10 +602,10 @@ func runGeneratedWatchHistory(
 	rng := rand.New(rand.NewSource(seed * 9973))
 	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
-	childID := fmt.Sprintf("child-i29-%d", seed)
+	childID := fmt.Sprintf("child-watch-%d", seed)
 	testdbseed.InsertChildSession(t, database, childID, parent.ID)
 
-	workerID := fmt.Sprintf("worker-i29-%d", seed)
+	workerID := fmt.Sprintf("worker-watch-%d", seed)
 	const workerName = "impl-worker"
 	now := clock.Now().UTC().Format(time.RFC3339)
 	testutil.FailErr(t, "insert worker", q.InsertWorker(ctx, db.InsertWorkerParams{

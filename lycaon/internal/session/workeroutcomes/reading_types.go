@@ -139,6 +139,8 @@ type WorkerReading struct {
 	Reusable            bool
 	Closed              bool
 	Planned             bool
+	// Need is what the latest round asks of the coordinator.
+	Need CoordinatorNeed
 	// job is retained internally for capacity projection compatibility.
 	job *api.WorkerTask
 }

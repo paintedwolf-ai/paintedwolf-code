@@ -104,6 +104,11 @@ func buildRecordWorkerReading(
 			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
 			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
 		}
+		var disp workerrecords.Disposition
+		if summary.LatestResult != nil && summary.LatestResult.JobID == summary.LatestRound.JobID {
+			disp = summary.LatestResultDisp
+		}
+		wr.Need = NeedOf(f.Closed, *summary.LatestRound, latestJob, disp)
 	}
 
 	if f.Latest != nil {
@@ -264,6 +269,11 @@ func buildJobWorkerReading(
 		OutcomeStatus:  outcomeStatusFromJob(task),
 		Reusable:       true,
 		job:            &copied,
+	}
+	// A job outside the worker records has no worker to instruct, so it states
+	// its standing and needs nothing.
+	if task.Status.IsTerminal() {
+		wr.Need.Standing = TaskResultStanding(&copied)
 	}
 
 	if _, ok := pendingDeliveryByJob[task.ID]; ok {

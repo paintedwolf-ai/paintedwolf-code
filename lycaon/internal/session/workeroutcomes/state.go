@@ -65,7 +65,6 @@ type State struct {
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
 	affordances     WorkerAffordances
-	workerRounds    WorkerRoundsReader
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -197,20 +196,6 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 	return scope
 }
 
-// SetWorkerRounds sets the worker-records reader for per-worker coordinator need,
-// open changes, and completion state.
-func (m *State) SetWorkerRounds(read WorkerRoundsReader) { m.workerRounds = read }
-
-// WorkerRounds loads the session's worker round facts from the worker records
-// store when wired.
-func (m *State) WorkerRounds(ctx context.Context, sessionID string) ([]WorkerRoundFact, bool, error) {
-	if m == nil || m.workerRounds == nil {
-		return nil, false, nil
-	}
-	rounds, err := m.workerRounds(ctx, strings.TrimSpace(sessionID))
-	return rounds, true, err
-}
-
 type StatePorts struct {
 	Workers         CycleLedger
 	BoundedLedger   BoundedParentLedger
@@ -223,7 +208,6 @@ type StatePorts struct {
 	Verification    VerificationFacts
 	Workspace       WorkspacePath
 	OverlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
-	WorkerRounds    WorkerRoundsReader
 }
 
 func NewState(ports StatePorts) *State {
@@ -616,16 +600,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	}
 	state.ProgressOpenCount = progressSnapshot.OpenStepCount()
 	state.ProgressMissing = progressSnapshot.Missing()
-	var rounds []WorkerRoundFact
-	if m.workerRounds != nil {
-		if loaded, err := m.workerRounds(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("worker rounds read failed", "session_id", sess.ID, "err", err)
-			state.WorkerReadUnknown = true
-		} else {
-			rounds = loaded
-		}
-	}
-	state.WorkersNeedingCoordinatorNames = WorkersNeedingCoordinatorNames(rounds)
+	state.WorkersNeedingCoordinatorNames = reading.WorkersNeedingCoordinator()
 	if m.sessionStore != nil && m.transcriptStore != nil {
 		msgs, err := m.transcriptStore.GetMessages(ctx, sess.ID)
 		if err == nil {
@@ -638,8 +613,8 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			if m.verification != nil && m.workspace != nil {
 				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
 			}
-			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, rounds, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
-			state.OpenRepairSinceUserIntent = OpenRepair(rounds, verifyRepair)
+			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, reading, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
+			state.OpenRepairSinceUserIntent = OpenRepair(reading, verifyRepair)
 			since := api.UserIntentBoundary(msgs)
 			state.ProgressGatedToolAttemptedSinceIntent = progress.ProgressGatedToolAttemptedSinceBoundary(msgs, since)
 		}

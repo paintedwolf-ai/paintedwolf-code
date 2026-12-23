@@ -334,17 +334,12 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 		rc.BatchSeq = state.BatchSeq
 		rc.WorkersInFlight = state.WorkersInFlight
 		rc.PendingOverlays = len(state.PendingOverlayIDs)
+		rc.WorkersNeedingCoordinator = len(state.WorkersNeedingCoordinatorNames)
+		rc.WorkersNeedingCoordinatorNames = state.WorkersNeedingCoordinatorNames
 	}
 	msgs, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
-	}
-	if m.state != nil {
-		if rounds, _, rErr := m.state.WorkerRounds(ctx, sessionID); rErr == nil {
-			names := workeroutcomes.WorkersNeedingCoordinatorNames(rounds)
-			rc.WorkersNeedingCoordinator = len(names)
-			rc.WorkersNeedingCoordinatorNames = names
-		}
 	}
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
