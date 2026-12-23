@@ -62,9 +62,9 @@ func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
 		old.Revision = "v1"
 		obs := guidance.SourceNavObservation{AreaReads: []guidance.SourceNavAreaRead{old, read, read}}
 		for _, key := range [][3]string{{"a", "primary", "v1"}, {"a", "overlay", "v2"}, {"b", "primary", "v2"}} {
-			obs.StoreReadCache(key[0], key[1], read.Path, key[2], nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": 8}})
+			obs.StoreReadCache(key[0], key[1], read.Path, key[2], 0, nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": 8}})
 		}
-		obs.StoreReadCache("a", "primary", read.Path, "v2", nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": count}})
+		obs.StoreReadCache("a", "primary", read.Path, "v2", 0, nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": count}})
 		pub := &stubPublisher{pointer: "@output/reach/area.txt", ok: true}
 		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 		note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: obs})

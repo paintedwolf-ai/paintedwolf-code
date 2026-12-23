@@ -251,7 +251,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 
 	// Positive controls must be present.
 	if area.directory.Files != 2 || !slices.Contains(area.directory.SampleNames, "helper.go") || !slices.Contains(area.directory.SampleNames, "target.go") {
-		t.Fatalf("positive controls missing: DirectFiles=%d SampleNames=%v", area.directory.Files, area.directory.SampleNames)
+		t.Fatalf("positive controls missing: files=%d SampleNames=%v", area.directory.Files, area.directory.SampleNames)
 	}
 	if len(area.directory.NearestGuides) != 1 || area.directory.NearestGuides[0] != "README.md" {
 		t.Fatalf("NearestGuides = %v, want [README.md] (symlinked pkg/README.md must be excluded)", area.directory.NearestGuides)
@@ -270,7 +270,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	}
 
 	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay
-	// and must mark CountsKnown=false so rendering omits unknown counts instead of printing 0 files.
+	// and must leave the counts unknown, so that rendering omits them instead of printing 0 files.
 	overlayArea, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
@@ -332,7 +332,7 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 		t.Fatalf("expected CountsTruncated=true for >256 siblings, got %+v", area)
 	}
 	if area.directory.Files > maxAreaDirEntries {
-		t.Fatalf("DirectFiles exceeded bound %d: %d", maxAreaDirEntries, area.directory.Files)
+		t.Fatalf("files exceeded bound %d: %d", maxAreaDirEntries, area.directory.Files)
 	}
 }
 
@@ -451,7 +451,7 @@ func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, 
 		revision: "rev-a", firstLine: 1, lastLine: 5, captured: fx.aSrc, allowDiskMetadata: false,
 	})
 	if overlayAR.directory.Known {
-		t.Fatalf("expected CountsKnown=false when allowDiskMetadata=false")
+		t.Fatalf("expected unknown counts when allowDiskMetadata=false")
 	}
 	ovCand, okOv := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
 		SessionID:        "sess-overlay",
