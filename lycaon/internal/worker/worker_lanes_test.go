@@ -699,7 +699,7 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)}
+	lanes := &WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)}
 	q.Branches.SetWorkerLanes(lanes)
 
 	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
@@ -724,8 +724,8 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte, multiR
 	}
 
 	merge := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
-		Sessions: q, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
+		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
+		Sessions: q.reads, DataDir: dataDir, Workspace: manager, Lanes: lanes, Projects: projects,
 	}
 	return &retainedLaneFixture{
 		source: source, extraRoot: extraRoot, roots: roots, db: sqlDB, queue: q,
@@ -784,7 +784,7 @@ func (f *retainedLaneFixture) restartEngine(t *testing.T, branchRoot string) {
 	testutil.FailErr(t, "recover worker views after restart", err)
 	f.manager = nextMgr
 	f.queue.Branches.SetWorkerWorkspaceManager(nextMgr)
-	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue)}
+	f.lanes = &WorkerLanes{Lanes: workerlane.New(nextMgr, f.records), Records: f.records, State: workerlane.NewM14State(f.queue.reads)}
 	f.queue.Branches.SetWorkerLanes(f.lanes)
 	f.merge.Workspace = nextMgr
 	f.merge.Lanes = f.lanes

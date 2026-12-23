@@ -522,12 +522,12 @@ func TestProgramDatabaseLimitsAttributeEveryOmission(t *testing.T) {
 		},
 	}
 	noteLimitedFiles(nil, shell.Result{LimitedFiles: 1})
-	if files, prefix := (*tools.DatabaseLimits)(nil).Summary(); files != 0 || prefix {
+	if files, prefix := (*workspace.StatementLimits)(nil).Summary(); files != 0 || prefix {
 		t.Fatalf("nil summary = (%d, %v), want (0, false)", files, prefix)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var limited tools.DatabaseLimits
+			var limited workspace.StatementLimits
 			for _, result := range tc.results {
 				beforeFiles, beforePrefix := limited.Summary()
 				noteLimitedFiles(&limited, result)

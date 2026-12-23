@@ -1008,6 +1008,7 @@ export const APPROVAL_TARGET_KIND = {
   KEY_MATERIAL: "key_material",
   CONTROL_PLANE_READ: "control_plane_read",
   CONTROL_PLANE_WRITE: "control_plane_write",
+  RECORDS: "records",
 } as const satisfies Record<string, ApprovalTargetKind>;
 
 export const ARTIFACT_CHANGE_OP = {

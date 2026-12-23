@@ -109,7 +109,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	r.advanceDatabaseEpochLocked(root.ID)
+	r.databases.advanceEpoch(root.ID)
 	return promotion, nil
 }
 
@@ -315,7 +315,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
-	promotedLabel := deriveUniqueRootLabel(r.databaseLabelsLocked(projectID), promotion.DestinationPath)
+	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
 	retired := r.assignmentReservedLocked(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
 		if retired == nil {
@@ -362,7 +362,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err != nil {
 		return nil, nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, p, after)
+	publish, err := r.databases.record(ctx, q, p, after)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -373,7 +373,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 		return nil, nil, err
 	}
 	publish()
-	r.advanceDatabaseEpochLocked(root.ID)
+	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
 		r.recordRetiredVariableLocked(projectID, root.Variable)
 	}

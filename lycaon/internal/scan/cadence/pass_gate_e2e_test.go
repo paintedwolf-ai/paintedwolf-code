@@ -28,20 +28,11 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 
 	svc, store := newTestCadenceOn(t, clock, rawDB)
-	svc.RootResolver = func(_ context.Context, _, cp string) ([]scanbase.RequiredRoot, error) {
-		if cp == canonical {
-			return []scanbase.RequiredRoot{{RootID: "root-app", Incarnation: "inc-1"}}, nil
-		}
-		return nil, nil
-	}
 	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool) {
 		if cp == canonical {
 			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true
 		}
 		return scanbase.RequiredRoot{}, false
-	}
-	svc.ProofAudience = func(_ context.Context, sessionID, _ string) string {
-		return scanbase.BoundAudience(sessionID, "workflow")
 	}
 
 	testutil.FailErr(t, "BaselineRoot", svc.BaselineRoot(ctx, dir))
@@ -97,8 +88,8 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 				}
 				return "", false
 			},
-			ProofAudience: func(_ context.Context, _ string) string {
-				return scanbase.BoundAudience(sessionID, "workflow")
+			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
+				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
 			},
 		}
 	}
@@ -127,7 +118,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	foundHost := false
 	for _, pr := range storedProofs {
 		switch pr.Audience {
-		case scanbase.BoundAudience("sess-a", "workflow"):
+		case scanbase.SessionProofAudience("sess-a"):
 			orig = pr
 			foundRecipient = true
 		case scanbase.PassCompletionAudience:
