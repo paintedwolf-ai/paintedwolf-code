@@ -68,7 +68,7 @@ type rowFit struct {
 // survey keeps the beginning of its page, JSON stays valid, text is cut, and
 // the whole output is retained and named in a notice. The row is unchanged
 // when it returns a refusal.
-func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow, maxBytes, maxSpillBytes int) rowFit {
+func (l *toolBatch) shortenToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, maxBytes, maxSpillBytes int) rowFit {
 	body, around := row.content, func(text string) string { return text }
 	if marked, ok := datamark.Split(row.content); ok {
 		body, around = marked.Body, marked.With
@@ -138,7 +138,7 @@ func (l *toolInvocations) hostDataDir(sess *api.Session) string {
 }
 
 // handleHoldsAll reports whether recalling the row's handle returns the whole output.
-func (l *toolInvocations) handleHoldsAll(ctx context.Context, sessionID string, row *toolRow) bool {
+func (l *toolInvocations) handleHoldsAll(ctx context.Context, sessionID string, row *resultRow) bool {
 	if sessionID == "" || l.Deps.ResolveEvidenceHandleFull == nil {
 		return false
 	}
@@ -166,7 +166,7 @@ func (l *toolInvocations) clampSurveyRow(ctx context.Context, body string, short
 // rowShortener tries shorter texts in one row. Every text is judged by the
 // row's own projection, so nothing about its size is estimated.
 type rowShortener struct {
-	row      *toolRow
+	row      *resultRow
 	around   func(text string) string
 	maxBytes int
 }
@@ -257,7 +257,7 @@ func cutText(text string, maxBytes int) string {
 
 // cutRefusal fits the host's own refusal text. It gives up feedback details and
 // the tags before the code, which is the last thing the model needs to see.
-func cutRefusal(row *toolRow, code policycode.Code, maxBytes int) error {
+func cutRefusal(row *resultRow, code policycode.Code, maxBytes int) error {
 	shorten := rowShortener{row: row, around: func(text string) string { return text }, maxBytes: maxBytes}
 	notices := truncationIndicators(code)
 	if shorten.text(row.content, code, notices) {

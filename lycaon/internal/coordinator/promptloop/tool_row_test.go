@@ -290,7 +290,7 @@ func TestCodeOnlyNoticeNeedsADeclaredLocator(t *testing.T) {
 	} {
 		text, err := json.Marshal(tc.payload)
 		testutil.FailErr(t, "encode the result", err)
-		row := toolRow{stored: api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-1"}}}
+		row := resultRow{stored: api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-1"}}}
 		shorten := rowShortener{row: &row, around: func(text string) string { return text }, maxBytes: 1024}
 		body := structuredBody{render: func() string { return string(text) }, key: "wire_spill_path", locator: path}
 		if got := shorten.json([]structuredBody{body}, code, notices); got != tc.want {

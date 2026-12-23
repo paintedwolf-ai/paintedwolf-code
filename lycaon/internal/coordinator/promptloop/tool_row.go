@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// toolRow is one tool result as it is stored and as the model reads it.
-type toolRow struct {
+// resultRow is one tool result as it is stored and as the model reads it.
+type resultRow struct {
 	stored api.Message
 	// raw holds the unredacted text the next secret decision reads, nil when
 	// redaction changed nothing.
@@ -50,29 +50,29 @@ func withMessageText(msg api.Message, content string) api.Message {
 	return msg
 }
 
-func (r *toolRow) tagged(content string) string {
+func (r *resultRow) tagged(content string) string {
 	if r.tags == "" {
 		return content
 	}
 	return strings.TrimSpace(r.tags + strings.TrimSpace(content))
 }
 
-func (r *toolRow) write(content string) {
+func (r *resultRow) write(content string) {
 	r.content = content
 	r.stored = withMessageText(r.stored, r.tagged(content))
 }
 
 // shown is the message the model reads next: the raw copy while a secret
 // decision needs it, the stored row otherwise.
-func (r *toolRow) shown() api.Message { return transientMessageFromStored(r.stored, r.raw) }
+func (r *resultRow) shown() api.Message { return transientMessageFromStored(r.stored, r.raw) }
 
-func (r *toolRow) within(maxBytes int) bool {
+func (r *resultRow) within(maxBytes int) bool {
 	return projectsWithin(r.stored, maxBytes) && (r.raw == nil || projectsWithin(r.shown(), maxBytes))
 }
 
 // showStored gives the model the stored text; raw arguments stay for the
 // secret decision.
-func (r *toolRow) showStored() {
+func (r *resultRow) showStored() {
 	if r.raw == nil {
 		return
 	}
@@ -124,9 +124,9 @@ func (l *toolBatch) commitToolOutcome(ctx context.Context, sessionID string, ses
 
 // observeToolRow records the call's evidence from the whole redacted text and
 // builds the row that names it.
-func (l *toolBatch) observeToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, st *promptLoopTurnState) (toolRow, error) {
+func (l *toolBatch) observeToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, st *promptLoopTurnState) (resultRow, error) {
 	stored, raw := l.Projection.storageSafeMessage(ctx, out.toolMsg)
-	row := toolRow{stored: stored, raw: raw, observed: messageText(stored), pinned: out.run.captures.pinsVisibility()}
+	row := resultRow{stored: stored, raw: raw, observed: messageText(stored), pinned: out.run.captures.pinsVisibility()}
 	content, result := row.observed, stored.ToolResult
 	var tagged []string
 	switch {
@@ -171,7 +171,7 @@ func (l *toolBatch) observeToolRow(ctx context.Context, sessionID string, sess *
 }
 
 // addHandle adds the recorded handle to the row's own and returns them all.
-func (r *toolRow) addHandle() []string {
+func (r *resultRow) addHandle() []string {
 	if r.handle != "" {
 		r.stored.EvidenceHandles = append(slices.Clone(r.stored.EvidenceHandles), r.handle)
 	}
@@ -180,7 +180,7 @@ func (r *toolRow) addHandle() []string {
 
 // fitToolRow makes the row fit the session's limit: whole, shortened with a
 // notice, or refused. A row still over the limit is a host error.
-func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow, st *promptLoopTurnState) (agentpresence.OutputLimit, error) {
+func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, st *promptLoopTurnState) (agentpresence.OutputLimit, error) {
 	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
 	if maxBytes > 0 && tooloutput.IsOverlayPromoteTool(out.toolName) {
 		maxBytes = tooloutput.OverlayToolResultMaxBytes(maxBytes)
@@ -211,7 +211,7 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 // refuseToolRow replaces a result that cannot be shortened with a refusal. The
 // call ran and its evidence stands, so the row keeps its handles. A result that
 // already is a refusal keeps its own code and is cut to it.
-func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow, reject *toolrejection.ToolReject, maxBytes int, st *promptLoopTurnState) error {
+func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow, reject *toolrejection.ToolReject, maxBytes int, st *promptLoopTurnState) error {
 	code := reject.Code
 	if result := out.toolMsg.ToolResult; result != nil && len(result.Codes) > 0 && (out.endTurn != nil || result.Outcome == api.ToolResultOutcomeRejected) {
 		code = l.Tools.storedCode(ctx, sessionID, result.Codes[0])
@@ -242,7 +242,7 @@ func (l *toolBatch) refuseToolRow(ctx context.Context, sessionID string, sess *a
 // storeToolRow writes the receipt and the row in one transaction. When the
 // ledger refuses the receipt neither is stored, and a host fault answers the
 // call without a settlement: its receipt stays open for recovery to close.
-func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *toolRow) error {
+func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *api.Session, out *toolCallOutcome, row *resultRow) error {
 	receipt := out.run.receipt
 	if receipt == nil || l.Tools.Deps.Invocations == nil {
 		return l.appendToolRow(ctx, sessionID, row)
@@ -263,7 +263,7 @@ func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *ap
 	fault := l.settlementHostFault(api.ToolCall{ID: receipt.ToolCallID, Name: out.toolName, Args: out.toolArgs}, assistantMessageID, out.run, refused)
 	fault.index, fault.toolArgs, fault.toolCtx = out.index, out.toolArgs, out.toolCtx
 	fault.toolMsg.CreatedAt = out.toolMsg.CreatedAt
-	*out, *row = fault, toolRow{}
+	*out, *row = fault, resultRow{}
 	row.stored, _ = l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	row.content = messageText(row.stored)
 	if maxBytes, _ := l.toolResultLimits(ctx, sess); maxBytes > 0 && !projectsWithin(row.stored, maxBytes) {
@@ -274,7 +274,7 @@ func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *ap
 	return l.appendToolRow(ctx, sessionID, row)
 }
 
-func (l *toolBatch) appendToolRow(ctx context.Context, sessionID string, row *toolRow) error {
+func (l *toolBatch) appendToolRow(ctx context.Context, sessionID string, row *resultRow) error {
 	rows := []api.Message{row.stored}
 	err := l.Projection.persistStorageSafeMessages(ctx, sessionID, rows)
 	row.stored = rows[0]
