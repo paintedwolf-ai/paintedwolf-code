@@ -139,7 +139,7 @@ func TestDatabaseRefusedAddressKeepsTheCommittedPrefix(t *testing.T) {
 		out := n.refused(t, fmt.Sprintf(`sqlite3 "$db/django.db" "INSERT INTO kept VALUES(1); ATTACH '%s' AS p; INSERT INTO kept VALUES(5)"`, address))
 		facts := out.Refusal.Details
 		reached, _ := facts["database_generation"].(float64)
-		if out.CompletedEffects != 1 || facts["database_commits"] != float64(1) || facts["database_resume_line"] != float64(1) || !strings.HasPrefix(fmt.Sprint(facts["database_resume_text"]), "ATTACH '") || reached == 0 || generation != 0 && reached != generation+1 {
+		if out.CompletedEffects != 1 || facts["database_commits"] != float64(1) || facts["database_resume_line"] != float64(1) || !strings.HasPrefix(quoted(t, facts["database_resume_text"]), "ATTACH '") || reached == 0 || generation != 0 && reached != generation+1 {
 			t.Fatalf("%s: prefix %+v %v after generation %v", address, out, facts, generation)
 		}
 		generation = reached
