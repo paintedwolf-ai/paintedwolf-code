@@ -124,7 +124,7 @@ func Kind(err error) ErrorKind {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted
 	}
-	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
+	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, ErrReviewLimit) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {

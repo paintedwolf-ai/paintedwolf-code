@@ -846,11 +846,11 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 	}
 
 	// First attempt through real WriteGate posts a pending challenge carrying the screened review.
-	gate1 := frame.WriteGate(e, []string{"python", "op-gate", e.Name})
+	gate1 := frame.StagedGate("python")
 	gateReq := shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
 			Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "op-gate",
-			AdmitWrite: func(ctx context.Context, w shell.Write) error { return gate1.Admit(ctx, w) },
+			AdmitWrite: func(ctx context.Context, w shell.Write) error { return gate1.Admit(ctx, e, w) },
 		},
 		Stage:  stage,
 		Screen: screener,
@@ -881,8 +881,8 @@ func TestStagedReviewRealWriteGateFlow(t *testing.T) {
 	// Grant the exact challenge and retry preflight + commit.
 	_, err = frame.DecideWrite(t.Context(), e, ch.Generation, ch.ID, ch.Digest, true, h.budget)
 	testutil.FailErr(t, "decide write allow", err)
-	gate2 := frame.WriteGate(e, []string{"python", "op-gate", e.Name})
-	gateReq.Invocation.AdmitWrite = func(ctx context.Context, w shell.Write) error { return gate2.Admit(ctx, w) }
+	gate2 := frame.StagedGate("python")
+	gateReq.Invocation.AdmitWrite = func(ctx context.Context, w shell.Write) error { return gate2.Admit(ctx, e, w) }
 	grantedPrep, err := shell.PreflightStaged(t.Context(), gateReq)
 	testutil.FailErr(t, "preflight after grant", err)
 	if grantedPrep.Summary.Review.Decision != shell.ReviewDecisionGranted {

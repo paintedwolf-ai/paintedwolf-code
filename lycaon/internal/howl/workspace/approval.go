@@ -196,14 +196,14 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 	if !w.Destructive {
 		return nil
 	}
-	if len(w.Peers) > 32 {
-		return ErrUnavailable
+	if len(w.Peers) > 32 || len(w.Objects) > 64 {
+		return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewLimit)
 	}
 	peerAuthority := g.frame.peerStamp(w.Peers)
 	if len(w.Peers) > 0 && peerAuthority == "" {
 		return ErrUnavailable
 	}
-	if len(w.Objects) == 0 || len(w.Objects) > 64 {
+	if len(w.Objects) == 0 {
 		return ErrUnavailable
 	}
 	impacts := make([]WriteImpact, 0, len(w.Objects))
@@ -215,7 +215,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 		}
 		display += len(name) + len(effect)
 		if display > 8192 {
-			return ErrUnavailable
+			return fmt.Errorf("%w: %w", ErrUnavailable, shell.ErrReviewLimit)
 		}
 		impacts = append(impacts, WriteImpact{
 			Table:         strings.Clone(name),
@@ -267,7 +267,15 @@ func (q *writeQueue) add(c WriteChallenge) {
 func (g *WriteGate) Challenged() bool { return g.stopped }
 
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
-	if !g.stopped || len(g.claimed) == 0 || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
+	if !g.stopped || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
+		return
+	}
+	g.restore(ctx)
+}
+
+// restore returns grants this gate claimed for a change that never happened.
+func (g *WriteGate) restore(ctx context.Context) {
+	if len(g.claimed) == 0 {
 		return
 	}
 	_ = g.frame.withWrites(ctx, g.entry, nil, func(q *writeQueue) error {
@@ -285,6 +293,38 @@ func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr erro
 		}
 		return nil
 	})
+	g.claimed = nil
+}
+
+// StagedGate admits the staged changes of one program, which may span
+// databases. Every database is admitted before any is changed, so when one
+// still needs a person, grants already claimed for the others go back.
+type StagedGate struct {
+	frame   *Frame
+	program string
+	gates   map[string]*WriteGate
+}
+
+// StagedGate binds approvals to the program, the database and the exact
+// change. The execution is not part of it: approving asks for the program to
+// run again, and that run has a new one.
+func (f *Frame) StagedGate(program string) *StagedGate {
+	return &StagedGate{frame: f, program: program, gates: map[string]*WriteGate{}}
+}
+
+func (s *StagedGate) Admit(ctx context.Context, e Entry, w shell.Write) error {
+	g := s.gates[e.Key]
+	if g == nil {
+		g = s.frame.WriteGate(e, []string{s.program})
+		s.gates[e.Key] = g
+	}
+	err := g.Admit(ctx, w)
+	if g.Challenged() {
+		for _, claimed := range s.gates {
+			claimed.restore(ctx)
+		}
+	}
+	return err
 }
 
 func (q *writeQueue) refresh(f *Frame) {

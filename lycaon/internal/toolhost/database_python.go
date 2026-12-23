@@ -95,7 +95,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		gates := map[string]*workspace.WriteGate{}
+		gate := f.StagedGate("python")
 		admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
 			entry, ok := entries[rootName]
 			if !write || !ok || !writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
@@ -104,12 +104,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			if err := validate(ctx); err != nil {
 				return err
 			}
-			gate := gates[rootName]
-			if gate == nil {
-				gate = f.WriteGate(entry, []string{"python", execution, rootName})
-				gates[rootName] = gate
-			}
-			return gate.Admit(ctx, w)
+			return gate.Admit(ctx, entry, w)
 		}
 		revisions := native.ExecutionRevisions{Boundary: b, Memory: mem}
 		previews := map[string]shell.Previews{}
