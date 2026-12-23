@@ -81,14 +81,18 @@ func TestCaptureScreensHarvestDuringBootstrapAndDurableValuesAtResolverHandoff(t
 	runtime := New(t.Context(), database, nil, nil, nil)
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
+	const live = "orchard-live-credential"
+	const diagnostic = "diagnostic " + live + " " + retained
+	if control, _ := matcher.RedactLabeledSpansWhere(t.Context(), "", diagnostic, nil); control != diagnostic {
+		t.Fatal("catalog alone matched the evidence fixture")
+	}
 	_, err = runtime.LoadMatcher(t.Context(), matcher)
 	testutil.FailErr(t, "install capture screening", err)
 	t.Cleanup(runtime.ReleaseRedactors)
-	const live = "orchard-live-credential"
 	runtime.Harvest.Remember("root", secretmatch.Remembered{Secret: live, NonDisclosable: true})
-	screen := func() string { return observability.RedactCaptureText("diagnostic " + live + " " + retained) }
+	screen := func() string { return observability.RedactCaptureText(diagnostic) }
 	before := screen()
-	if strings.Contains(before, live) || !strings.Contains(before, retained) {
+	if strings.Contains(before, live) || !strings.Contains(before, "diagnostic") {
 		t.Fatal("initial capture did not isolate harvested evidence")
 	}
 
@@ -99,7 +103,7 @@ func TestCaptureScreensHarvestDuringBootstrapAndDurableValuesAtResolverHandoff(t
 	err = runtime.BuildCapabilities(tools.NewDefaultRegistry(), authority)
 	during := <-concurrent
 	testutil.FailErr(t, "restore capabilities", err)
-	if strings.Contains(during, live) {
+	if strings.Contains(during, live) || !strings.Contains(during, "diagnostic") {
 		t.Fatal("concurrent capture lost harvested evidence")
 	}
 	for _, result := range []string{handoff, screen()} {
