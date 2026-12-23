@@ -123,6 +123,10 @@ Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `intern
 
 Turn briefs, read receipts, edit rejects and `source_history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). A failed lookup or untracked path means no record, never unchanged. `restore_version` writes a retained version forward.
 
+### Navigation notes
+
+After a command or Python program reads or changes source, the host may add one note: the enclosing function of a partial read, what a newly entered folder holds, or the calls of a changed function. The note about calls counts call sites by name, because a name is all that a quick scan can match, and links to the list of them. When several functions share the name, the list names the `sqlite3` query that returns only the calls bound to the changed one. Those come from the workspace database, which is the one place that resolves calls and states which it could not. The query is left out when path and name do not identify one function, and when the session cannot run it or may not read every file.
+
 ### Recall
 
 `recall` returns what a session and its worker legs already observed, as bounded, citable records ([Search](search.md#recall)). Scope derives from session topology, never from the agent's claim: a worker sees its own leg, and a root session may widen to the project. A partial result never proves absence.
