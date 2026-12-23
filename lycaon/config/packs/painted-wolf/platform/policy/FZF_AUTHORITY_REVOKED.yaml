@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_AUTHORITY_REVOKED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_AUTHORITY_REVOKED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_authority_revoked
+message: fzf terminal authority was revoked
+what: '`{{ tool }}()` stopped the interactive fzf session because its host authority was revoked.'
+cause: The owning session closed, canceled, or revoked the authority backing the interactive fzf session.
+why: An interactive fzf session cannot continue after its host authority is revoked.
+fix: Start a new fzf session with active authority if selection is still needed.
+instead: Start a fresh fzf command under an active session
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

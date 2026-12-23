@@ -2,6 +2,7 @@ package repochange_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -25,7 +26,7 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 	}
 	target := filepath.Join(root, "file.go")
 	testutil.FailErr(t, "write initial", os.WriteFile(target, []byte("package p\n"), 0o600))
-	if got := repochange.SettleRootStatus(ctx, root, 2*time.Second); got != wantStatus {
+	if got := repochangetest.SettleRootStatus(t, root); got != wantStatus {
 		t.Fatalf("SettleRootStatus on quiet tree = %v, want %v", got, wantStatus)
 	}
 
@@ -55,7 +56,7 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 	settleCtx, cancel := context.WithCancel(ctx)
 	statusCh := make(chan repochange.SettleStatus, 1)
 	go func() {
-		statusCh <- repochange.SettleRootStatus(settleCtx, root, 2*time.Second)
+		statusCh <- repochange.SettleRootStatus(settleCtx, root, time.Duration(math.MaxInt64))
 	}()
 	repochangetest.AwaitDeliveryHeld(t, entered, func() {
 		select {
@@ -72,7 +73,7 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 
 	close(release)
 	unregister()
-	if got := repochange.SettleRootStatus(ctx, root, 2*time.Second); got != wantStatus {
+	if got := repochangetest.SettleRootStatus(t, root); got != wantStatus {
 		t.Fatalf("SettleRootStatus after blocked delivery was released = %v, want %v", got, wantStatus)
 	}
 }

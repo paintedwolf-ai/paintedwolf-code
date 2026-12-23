@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_POPUP_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_POPUP_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_popup_refused
+message: fzf popup layout is not authorized
+what: '`{{ tool }}()` refused the fzf popup request because popup authority was not granted.'
+cause: The fzf invocation requested `--tmux` or a popup terminal without a host popup grant.
+why: Popup terminal sessions require explicit host popup authorization.
+fix: Run fzf without `--tmux` or request popup authorization before retrying.
+instead: Run fzf in standard interactive or filter mode instead
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

@@ -10,13 +10,13 @@ import (
 )
 
 func (b *serveBuilder) wireSecretCapabilities() error {
-	if b.security.Capabilities != nil {
+	if b.security.Capabilities() != nil {
 		return nil
 	}
 	if err := b.security.BuildCapabilities(b.execution.Host.Registry, b.execution.Host.Executor.Secrets); err != nil {
 		return err
 	}
-	service := b.security.Capabilities
+	service := b.security.Capabilities()
 	service.SetBaseEnvChecker(lycexec.IsBaseLaunchEnvironmentKey)
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Asks.SetSecretCapture(func(ctx context.Context, req workflowinputs.SecretCaptureRequest) (workflowinputs.SecretCaptureResult, error) {

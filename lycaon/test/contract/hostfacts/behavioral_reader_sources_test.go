@@ -68,6 +68,7 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_any_git_read":              "derived_capability",
 	"can_git_commit":                "derived_capability",
 	"can_git_bisect":                "derived_capability",
+	"can_indexed_command_search":    "derived_capability",
 	"can_request_git_read":          "derived_capability",
 	"can_request_git_commit":        "derived_capability",
 	"can_request_git_bisect":        "derived_capability",

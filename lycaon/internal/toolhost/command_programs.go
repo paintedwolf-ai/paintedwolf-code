@@ -34,14 +34,18 @@ import (
 
 // programOwnerTools are the structured tools the command program owners share.
 type programOwnerTools struct {
-	http       httpaction.Deps
-	boundary   *sandbox.Boundary
-	summarize  *survey.SummarizeTool
-	repo       *reposurvey.RepoTool
-	operations mutation.Operations
-	reviewRoot mutation.RedirectRootReview
-	reviewRead mutation.RedirectReadReview
-	catalog    *sourcecatalog.Catalog
+	http                  httpaction.Deps
+	boundary              *sandbox.Boundary
+	summarize             *survey.SummarizeTool
+	repo                  *reposurvey.RepoTool
+	operations            mutation.Operations
+	reviewRoot            mutation.RedirectRootReview
+	reviewRead            mutation.RedirectReadReview
+	catalog               *sourcecatalog.Catalog
+	searchPlanMode        search.PlanMode
+	searchStreamBytes     int64
+	onPipelinePlan        func(commandprogram.TypedPipePlan)
+	onBeforePreloadAccept func()
 	// git is the Git owner; nil leaves git to its unsupported refusal.
 	git *git.Manager
 	// privateGit is the manager worker Git forms run their prepared views through.
@@ -50,6 +54,7 @@ type programOwnerTools struct {
 	// spills wraps each program's textutil spill storage when set.
 	spills   func(textutil.SpillStorage) textutil.SpillStorage
 	startSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
+	clock    commandprogram.Clock
 }
 
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
@@ -84,11 +89,18 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if err != nil {
 		return nil, err
 	}
+	queryOwners.Clock = t.clock
 	searchOwners, err := search.NewOwners(revisions, recorder, search.DeleteRemover{Delete: t.operations.Delete})
 	if err != nil {
 		return nil, err
 	}
 	searchOwners.Catalog = t.catalog
+	searchOwners.PlanMode = t.searchPlanMode
+	if t.searchStreamBytes > 0 {
+		searchOwners.StreamBytes = t.searchStreamBytes
+	}
+	searchOwners.OnPipelinePlan = t.onPipelinePlan
+	searchOwners.OnBeforePreloadAccept = t.onBeforePreloadAccept
 	textOwners, err := textutil.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err
@@ -126,6 +138,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		searchOwners.Spills = spills
+		searchOwners.FzfEffect = &search.HostFzfEffectPort{Cwd: tc.ActiveRootPath()}
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
@@ -203,8 +217,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			tool, _ := searchOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := searchOwners.Prepare(frame, dispatch, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := searchOwners.Prepare(ctx, frame, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}

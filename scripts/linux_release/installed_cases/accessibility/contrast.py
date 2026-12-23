@@ -325,7 +325,7 @@ def _run_contrast_and_reduced_motion(binding: dict) -> tuple[dict, dict[str, byt
 
     a11y.require_owned_guest(binding)
     session = a11y.graphical_session()
-    startup = a11y._ensure_dconf_session_environment(session, binding=binding, restart_portal=True)
+    startup = a11y._ensure_dconf_session_environment(session, binding=binding, restart_service=True, restart_portal=True)
     recoveries: list[dict] = [{"portal_session_start": startup}]
     try:
         contrast_obs = _run_contrast_phase(binding, session, recoveries)

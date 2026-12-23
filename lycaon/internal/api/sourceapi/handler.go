@@ -222,6 +222,7 @@ type Watch struct {
 	SourceInventory      InventoryService
 	WatchNeedsSeed       func(rootPath string) bool
 	CoverageForRoot      func(rootPath string) repochange.WatchCoverage
+	BindProjectWatch     ProjectWatchBinding
 	StartCredentialIndex func(projectID string)
 	background           *taskgroup.Group
 	responses            *httpio.Responder

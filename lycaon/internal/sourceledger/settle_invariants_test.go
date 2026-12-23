@@ -247,7 +247,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		repochangetest.DisableSentinel(t)
 		store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
 
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+		restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 		t.Cleanup(restoreDebounce)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
@@ -312,7 +312,7 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 
 		// Hold debounce so disk writes are not delivered via watcher deltas;
 		// only an authoritative VerifyContent pass can observe them.
-		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+		restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 		t.Cleanup(restoreDebounce)
 
 		pass1Entered := make(chan struct{})
@@ -454,7 +454,7 @@ func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testin
 	roots := onDiskRoots(root)
 
 	// Hold debounce so subsequent disk edits do not advance ChangeToken.
-	restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+	restoreDebounce := repochange.UseDebounce(ctx, time.Hour)
 	t.Cleanup(restoreDebounce)
 
 	beforeToken := sourcesnapshot.ChangeToken(snapshotRoots(roots))
@@ -564,4 +564,89 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 
 	t.Logf("500-file command window start (ordered=%v): first_open=%v repeat_open=%v standalone_anchorStart=%v",
 		repochange.PlatformBarrierOrdered, firstOpenDur, repeatOpenDur, anchorDur)
+}
+
+type recordingInventoryPort struct {
+	commandsInventoryPort
+	mu       sync.Mutex
+	requests []InventoryRequest
+}
+
+func (r *recordingInventoryPort) EnsureInventory(ctx context.Context, req InventoryRequest) error {
+	r.mu.Lock()
+	r.requests = append(r.requests, req)
+	r.mu.Unlock()
+	return r.commandsInventoryPort.EnsureInventory(ctx, req)
+}
+
+func (r *recordingInventoryPort) lastRequest() InventoryRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.requests[len(r.requests)-1]
+}
+
+// TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses proves that every
+// non-quiet repochange.SettleStatus in [0, repochange.SettleStatusCount) fails
+// closed in both anchorStart (Force + VerifyContent) and settleWindowObservations
+// (Force), while SettleQuiet trusts watched coverage without forcing.
+func TestCommandWindowFailsClosedAcrossAllNonQuietSettleStatuses(t *testing.T) {
+	if repochange.SettleStatusCount <= 1 {
+		t.Fatalf("incomplete SettleStatus domain discovery: count=%d", repochange.SettleStatusCount)
+	}
+	ctx := t.Context()
+	ledger := openDiskLedger(t)
+	store := ledger.store
+	root := ledger.root
+	t.Cleanup(func() { _ = store.Snapshots.Close() })
+	writeRootFile(t, root, "seed.go", "package seed\n")
+	repochangetest.Watch(t, root)
+	forceTestPass(t, store, ctx, root)
+
+	rec := &recordingInventoryPort{commandsInventoryPort: store.Commands.inventory}
+	store.Commands.inventory = rec
+	store.Commands.startQuietWait = windowStartQuietWait
+	roots := onDiskRoots(root)
+	trusted := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+
+	checkedNonQuiet := 0
+	for status := repochange.SettleStatus(0); status < repochange.SettleStatusCount; status++ {
+		store.Commands.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return status
+		}
+		_, err := store.Commands.anchorStart(ctx, "p1", roots)
+		testutil.FailErr(t, fmt.Sprintf("anchorStart status=%d", status), err)
+		anchorReq := rec.lastRequest()
+
+		w := &openCommandWindow{projectID: "p1", roots: roots, active: true}
+		release, passErr, lockErr := store.Commands.settleWindowObservations(ctx, w)
+		if release != nil {
+			release()
+		}
+		testutil.FailErr(t, fmt.Sprintf("settleWindowObservations passErr status=%d", status), passErr)
+		testutil.FailErr(t, fmt.Sprintf("settleWindowObservations lockErr status=%d", status), lockErr)
+		settleReq := rec.lastRequest()
+
+		if status == repochange.SettleQuiet {
+			if anchorReq.Verify != "" {
+				t.Fatalf("SettleQuiet anchorStart unexpectedly forced VerifyContent: %+v", anchorReq)
+			}
+			if trusted && anchorReq.Force {
+				t.Fatalf("SettleQuiet anchorStart unexpectedly forced pass on trusted coverage: %+v", anchorReq)
+			}
+			if trusted && settleReq.Force {
+				t.Fatalf("SettleQuiet settleWindowObservations unexpectedly forced pass on trusted coverage: %+v", settleReq)
+			}
+			continue
+		}
+		checkedNonQuiet++
+		if !anchorReq.Force || anchorReq.Verify != sourcesnapshot.VerifyContent {
+			t.Fatalf("non-quiet status %d anchorStart failed open: Force=%v Verify=%v", status, anchorReq.Force, anchorReq.Verify)
+		}
+		if !settleReq.Force {
+			t.Fatalf("non-quiet status %d settleWindowObservations failed open: Force=%v", status, settleReq.Force)
+		}
+	}
+	if checkedNonQuiet != int(repochange.SettleStatusCount)-1 {
+		t.Fatalf("checked %d non-quiet SettleStatus values, want %d", checkedNonQuiet, int(repochange.SettleStatusCount)-1)
+	}
 }

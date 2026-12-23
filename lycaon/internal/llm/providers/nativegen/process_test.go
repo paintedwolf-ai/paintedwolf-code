@@ -228,8 +228,46 @@ func assertCanceledProcessReaped(t *testing.T, method string) {
 func TestMetalAllocationFailureReapsCleanlyAndReleasesReservations(t *testing.T) {
 	child, device, budget := fixtureProcess(t)
 	err := child.call(t.Context(), command{Method: "allocation"}, "loaded", inference.Foreground, true, nil)
+	assertAllocationShutdownOutcome(t, child, device, budget, err)
+}
+
+type readAfterExit struct {
+	io.ReadCloser
+	child *rpcProcess
+	once  sync.Once
+}
+
+func (r *readAfterExit) Read(p []byte) (int, error) {
+	r.child.mu.Lock()
+	isShutdown := r.child.phase == "shutdown"
+	r.child.mu.Unlock()
+	if isShutdown {
+		r.once.Do(func() { <-r.child.done })
+	}
+	return r.ReadCloser.Read(p)
+}
+
+func TestMetalAllocationFailureReadsShutdownReplyAfterChildExit(t *testing.T) {
+	child, device, budget := fixtureProcess(t)
+	child.output = &readAfterExit{ReadCloser: child.output, child: child}
+
+	err := child.call(t.Context(), command{Method: "allocation"}, "loaded", inference.Foreground, true, nil)
+	assertAllocationShutdownOutcome(t, child, device, budget, err)
+}
+
+func assertAllocationShutdownOutcome(t *testing.T, child *rpcProcess, device *inference.Device, budget *inference.MemoryBudget, err error) {
+	t.Helper()
 	var blocked *liveLoadError
-	if !errors.As(err, &blocked) || !child.cmd.ProcessState.Success() || budget.Snapshot().ReservedBytes != 0 || device.Snapshot().Active != nil {
-		t.Fatalf("allocation failure did not finish clean shutdown: %v, %v, %+v", err, child.cmd.ProcessState, budget.Snapshot())
+	if !errors.As(err, &blocked) || blocked.phase != "allocation" {
+		t.Fatalf("allocation failure error = %v, want *liveLoadError(phase=allocation)", err)
+	}
+	if child.cmd.ProcessState == nil || !child.cmd.ProcessState.Success() {
+		t.Fatalf("allocation shutdown child exit = %v, want exit status 0", child.cmd.ProcessState)
+	}
+	if snap := budget.Snapshot(); snap.ReservedBytes != 0 {
+		t.Fatalf("allocation shutdown retained reservation: %+v", snap)
+	}
+	if active := device.Snapshot().Active; active != nil {
+		t.Fatalf("allocation shutdown retained active device work: %+v", active)
 	}
 }

@@ -1,0 +1,199 @@
+// Package fzfhost implements host-isolated interactive terminal and effect
+// adapters for native fzf, shared by the held-terminal argv path and portable
+// command ports.
+package fzfhost
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	fzf "github.com/junegunn/fzf/src"
+)
+
+// RefusalError is a structured host refusal for a disallowed fzf effect.
+type RefusalError struct {
+	Code   string
+	Effect string
+	Reason string
+	Detail string
+}
+
+func (e *RefusalError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("fzf %s refused (%s/%s): %s", e.Effect, e.Code, e.Reason, e.Detail)
+	}
+	return fmt.Sprintf("fzf %s refused (%s/%s)", e.Effect, e.Code, e.Reason)
+}
+
+// effectAuthorizer covers non-file callbacks. Only HostAuthority owns
+// history, option files and walker reads.
+type effectAuthorizer interface {
+	AuthorizeCommand(ctx context.Context, kind string, command string) error
+	AuthorizeListen(ctx context.Context, addr fzf.HostListenAddr, unsafe bool) error
+	AuthorizeClipboard(ctx context.Context) error
+	AuthorizePopup(ctx context.Context, tmuxSpec string) error
+}
+
+// PolicyConfig configures DefaultAuthorizer's live capability grants.
+// Methods on DefaultAuthorizer are concurrency-safe so tests and session
+// controllers can revoke grants mid-session.
+type PolicyConfig struct {
+	AllowedRoot       string
+	AllowExec         bool
+	AllowListen       bool
+	AllowRemoteListen bool
+	AllowListenUnsafe bool
+	AllowClipboard    bool
+	AllowPopup        bool
+}
+
+// DefaultAuthorizer enforces confinement and dynamic reauthorization for fzf
+// effects without consulting ambient process state.
+type DefaultAuthorizer struct {
+	mu  sync.RWMutex
+	cfg PolicyConfig
+}
+
+// NewDefaultAuthorizer creates a thread-safe DefaultAuthorizer.
+func NewDefaultAuthorizer(cfg PolicyConfig) *DefaultAuthorizer {
+	return &DefaultAuthorizer{cfg: cfg}
+}
+
+// Update replaces the active policy atomically (e.g. to test mid-session revocation).
+func (a *DefaultAuthorizer) Update(fn func(*PolicyConfig)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	fn(&a.cfg)
+}
+
+// AuthorizeCommand checks command execution grants.
+func (a *DefaultAuthorizer) AuthorizeCommand(_ context.Context, kind string, command string) error {
+	a.mu.RLock()
+	cfg := a.cfg
+	a.mu.RUnlock()
+
+	trimmed := strings.TrimSpace(command)
+	if trimmed == "" {
+		return &RefusalError{Code: "FZF_EFFECT_REFUSED", Effect: kind, Reason: "empty_command"}
+	}
+	if !cfg.AllowExec {
+		return &RefusalError{
+			Code:   "FZF_EXEC_REFUSED",
+			Effect: kind,
+			Reason: "exec_not_granted",
+			Detail: "command execution capability not granted",
+		}
+	}
+	return nil
+}
+
+// AuthorizeListen checks listener grants, remote-bind policy, and --listen-unsafe.
+func (a *DefaultAuthorizer) AuthorizeListen(_ context.Context, addr fzf.HostListenAddr, unsafe bool) error {
+	a.mu.RLock()
+	cfg := a.cfg
+	a.mu.RUnlock()
+
+	if !cfg.AllowListen {
+		return &RefusalError{
+			Code:   "FZF_LISTEN_REFUSED",
+			Effect: "listen",
+			Reason: "listen_not_granted",
+		}
+	}
+	if !addr.IsLocal() && !cfg.AllowRemoteListen {
+		return &RefusalError{
+			Code:   "FZF_LISTEN_REFUSED",
+			Effect: "listen",
+			Reason: "remote_listen_not_granted",
+		}
+	}
+	if addr.Sock != "" {
+		if _, err := resolveInsideRoot(cfg.AllowedRoot, addr.Sock); err != nil {
+			return &RefusalError{
+				Code:   "FZF_LISTEN_REFUSED",
+				Effect: "listen",
+				Reason: "socket_outside_root",
+				Detail: err.Error(),
+			}
+		}
+	}
+	if unsafe && !cfg.AllowListenUnsafe {
+		return &RefusalError{
+			Code:   "FZF_LISTEN_REFUSED",
+			Effect: "listen-unsafe",
+			Reason: "listen_unsafe_not_granted",
+		}
+	}
+	return nil
+}
+
+// AuthorizeClipboard checks clipboard write grants.
+func (a *DefaultAuthorizer) AuthorizeClipboard(_ context.Context) error {
+	a.mu.RLock()
+	allow := a.cfg.AllowClipboard
+	a.mu.RUnlock()
+	if !allow {
+		return &RefusalError{
+			Code:   "FZF_CLIPBOARD_REFUSED",
+			Effect: "clipboard",
+			Reason: "clipboard_not_granted",
+		}
+	}
+	return nil
+}
+
+// AuthorizePopup checks popup helper (--tmux) grants.
+func (a *DefaultAuthorizer) AuthorizePopup(_ context.Context, _ string) error {
+	a.mu.RLock()
+	allow := a.cfg.AllowPopup
+	a.mu.RUnlock()
+	if !allow {
+		return &RefusalError{
+			Code:   "FZF_POPUP_REFUSED",
+			Effect: "popup",
+			Reason: "popup_not_granted",
+		}
+	}
+	return nil
+}
+
+func resolveInsideRoot(root, target string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", fmt.Errorf("no admitted root configured")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if evalRoot, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
+		absRoot = evalRoot
+	}
+	if strings.HasPrefix(target, "~") {
+		return "", fmt.Errorf("tilde path %q outside admitted root", target)
+	}
+	candidate := target
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(absRoot, candidate)
+	}
+	absTarget, err := filepath.Abs(filepath.Clean(candidate))
+	if err != nil {
+		return "", err
+	}
+	// Resolve parent symlinks when target itself may not exist yet.
+	if evalTarget, evalErr := filepath.EvalSymlinks(absTarget); evalErr == nil {
+		absTarget = evalTarget
+	} else if evalParent, parentErr := filepath.EvalSymlinks(filepath.Dir(absTarget)); parentErr == nil {
+		absTarget = filepath.Join(evalParent, filepath.Base(absTarget))
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return "", err
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes admitted root", target)
+	}
+	return absTarget, nil
+}

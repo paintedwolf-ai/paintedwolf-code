@@ -44,7 +44,7 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 	var mu sync.Mutex
 	var events []Event
 	stop := RegisterObserver(func(_ context.Context, ev Event) {
-		if physicalDir(ev.ProjectDir) == physicalDir(root) {
+		if rootKey(ev.ProjectDir) == rootKey(root) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -136,7 +136,7 @@ func TestWatcherErrorDiagnosticsUseBoundedClassAndRedactPath(t *testing.T) {
 	var mu sync.Mutex
 	var events []Event
 	stop := RegisterObserver(func(_ context.Context, ev Event) {
-		if physicalDir(ev.ProjectDir) == physicalDir(root) {
+		if rootKey(ev.ProjectDir) == rootKey(root) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()

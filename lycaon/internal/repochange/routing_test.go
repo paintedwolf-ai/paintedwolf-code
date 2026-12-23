@@ -30,7 +30,7 @@ func TestDebouncerCoalescesSymlinkAliasesAndPreservesResync(t *testing.T) {
 	var delivered Event
 	var burst []Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if physicalDir(ev.ProjectDir) == physicalDir(realDir) {
+		if rootKey(ev.ProjectDir) == rootKey(realDir) {
 			count.Add(1)
 			delivered = ev
 			burst = append(burst, ev)

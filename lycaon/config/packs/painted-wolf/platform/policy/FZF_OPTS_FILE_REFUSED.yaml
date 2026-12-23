@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_OPTS_FILE_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_OPTS_FILE_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_opts_file_refused
+message: fzf option file access is not authorized
+what: '`{{ tool }}()` refused to read the requested fzf option file.'
+cause: The fzf option file path is outside the allowed read scope or could not be bound safely.
+why: Option files can alter fzf execution semantics and must be read from an authorized path.
+fix: Use an option file inside the authorized workspace or pass explicit flags instead.
+instead: Pass explicit fzf flags or use an authorized option file
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

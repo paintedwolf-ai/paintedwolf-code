@@ -23,6 +23,9 @@ facts:
   - name: can_git_read
     type: bool
     states: Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command.
+  - name: can_indexed_command_search
+    type: bool
+    states: Attached workspace roots exist and portable command admits both indexed search examples (rg --files -0 | fzf --read0 -f and readtags --project-tags -p -ne -).
   - name: can_orient
     type: bool
     states: An inline workspace orientation tool is offered on this turn.

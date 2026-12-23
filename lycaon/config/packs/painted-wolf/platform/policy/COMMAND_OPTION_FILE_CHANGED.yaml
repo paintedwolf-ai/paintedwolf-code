@@ -1,0 +1,27 @@
+spec_version: "1.0"
+id: COMMAND_OPTION_FILE_CHANGED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_OPTION_FILE_CHANGED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_option_file_changed
+message: command option file changed between preparation and execution
+what: '`{{ tool }}()` refused to run because its bound option file changed after approval.'
+cause: The option file bound when the command was prepared no longer matches the bytes on disk when execution began.
+why: Running with modified option-file flags would bypass command classification and approval checks.
+fix: Inspect the updated option file and reissue the command so the host can re-classify and bind the current revision.
+instead: Review the changed option file and retry the command
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: verify_option_file
+    tool: verify
+    vars:
+      tool: verify

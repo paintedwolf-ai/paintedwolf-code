@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -293,6 +294,288 @@ class WatchdogValidationTests(unittest.TestCase):
                     self.assertNotIn("Traceback", result.stderr)
             result = subprocess.run([sys.executable, script, mode, "0.5"], capture_output=True)
             self.assertEqual(result.returncode, 0)
+
+
+class VerificationResultsDiagnosticsTests(unittest.TestCase):
+    def _run_results(self, root, raw_events, process_code, digest_code, *, stderr_text=None, stage_events=None,
+                     go_pgid=None, watchdog_alive=None, timeout_flag=None):
+        script = str(Path(__file__).resolve().parents[2].joinpath("verification_results.py"))
+        raw = root / "go.json"
+        raw.write_text("\n".join(json.dumps(ev) for ev in raw_events) + ("\n" if raw_events else ""))
+        manifest = root / "manifest.json"
+        manifest.write_text(json.dumps({"id": "run-1"}))
+        output = root / "stage.json"
+        argv = [sys.executable, script, str(output), str(raw), str(process_code), str(digest_code), str(manifest)]
+        if stderr_text is not None:
+            stderr_path = root / "go.stderr"
+            stderr_path.write_text(stderr_text)
+            argv += ["--stderr-file", str(stderr_path)]
+        if stage_events is not None:
+            events_path = root / "events.jsonl"
+            events_path.write_text("\n".join(json.dumps(ev) for ev in stage_events) + "\n")
+            argv += ["--events-file", str(events_path)]
+        if go_pgid is not None:
+            argv += ["--go-pgid", str(go_pgid)]
+        if watchdog_alive is not None:
+            argv += ["--watchdog-alive", "1" if watchdog_alive else "0"]
+        if timeout_flag is not None:
+            argv += ["--timeout-flag", "1" if timeout_flag else "0"]
+        proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(output.read_text())
+
+    def test_nonzero_process_exit_without_package_failure_stays_incomplete_and_records_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=1,
+                digest_code=1,
+                stderr_text="",
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=4242,
+                watchdog_alive=True,
+                timeout_flag=False,
+            )
+            self.assertFalse(result["completed"])
+            self.assertEqual(result["process_exit_code"], 1)
+            self.assertEqual(result["packages"], {"example/a": "pass"})
+            self.assertEqual(
+                result["process_diagnostics"],
+                {
+                    "go_pgid": 4242,
+                    "go_stderr_bytes": 0,
+                    "watchdog_alive_before_reap": True,
+                    "timeout_flag_present": False,
+                    "package_events": {"example/a": 0},
+                },
+            )
+
+    def test_nonzero_process_exit_with_stderr_records_bytes_and_feeds_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stderr_payload = "go: downloading example.com/mod v1.0.0\nfatal: diagnostic marker\n"
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=1,
+                digest_code=1,
+                stderr_text=stderr_payload,
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=5151,
+                watchdog_alive=False,
+                timeout_flag=True,
+            )
+            self.assertFalse(result["completed"])
+            self.assertEqual(result["process_diagnostics"]["go_stderr_bytes"], len(stderr_payload.encode()))
+            self.assertFalse(result["process_diagnostics"]["watchdog_alive_before_reap"])
+            self.assertTrue(result["process_diagnostics"]["timeout_flag_present"])
+
+            stderr_path = root / "go.stderr"
+            digest_script = str(Path(__file__).resolve().parents[2].joinpath("test-digest.py"))
+            digest = subprocess.run(
+                [sys.executable, digest_script, "--process-rc", "1", "--stderr-file", str(stderr_path)],
+                input=json.dumps({"Package": "example/a", "Action": "pass"}) + "\n",
+                text=True,
+                capture_output=True,
+                env={**os.environ, "LAST_RUN_DIR": directory},
+                check=False,
+            )
+            self.assertEqual(digest.returncode, 1)
+            self.assertIn("fatal: diagnostic marker", digest.stdout)
+            self.assertNotIn("go: downloading", digest.stdout)
+
+    def test_normal_zero_exit_omits_process_diagnostics_and_completes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=0,
+                digest_code=0,
+                stderr_text="",
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=6060,
+                watchdog_alive=True,
+                timeout_flag=False,
+            )
+            self.assertTrue(result["completed"])
+            self.assertEqual(result["process_exit_code"], 0)
+            self.assertNotIn("process_diagnostics", result)
+
+    def test_watchdog_and_timeout_diagnostic_flags_propagate_both_boolean_states(self):
+        cases = (
+            (True, False),
+            (False, False),
+            (False, True),
+        )
+        for watchdog_alive, timeout_flag in cases:
+            with self.subTest(watchdog_alive=watchdog_alive, timeout_flag=timeout_flag), \
+                    tempfile.TemporaryDirectory() as directory:
+                result = self._run_results(
+                    Path(directory),
+                    [{"Package": "example/a", "Action": "pass"}],
+                    process_code=1,
+                    digest_code=1,
+                    stderr_text="",
+                    stage_events=[{"package": "example/a", "exit_code": 0}],
+                    go_pgid=7070,
+                    watchdog_alive=watchdog_alive,
+                    timeout_flag=timeout_flag,
+                )
+                self.assertFalse(result["completed"])
+                self.assertEqual(result["process_exit_code"], 1)
+                self.assertEqual(
+                    result["process_diagnostics"],
+                    {
+                        "go_pgid": 7070,
+                        "go_stderr_bytes": 0,
+                        "watchdog_alive_before_reap": watchdog_alive,
+                        "timeout_flag_present": timeout_flag,
+                        "package_events": {"example/a": 0},
+                    },
+                )
+
+
+class GoTestDigestWrapperTests(unittest.TestCase):
+    def _run_wrapper(self, root, *, go_rc, stderr_text=""):
+        scripts_src = Path(__file__).resolve().parents[2]
+        scripts_dst = root / "scripts"
+        scripts_dst.mkdir()
+        for name in (
+            "go-test-digest.sh", "test-digest.py", "verification_results.py",
+            "verification_state.py", "verification_timings.py", "test-run-manifest.py",
+            "digest-run-lock.sh", "test-run-isolation.sh",
+            "test-run-lease.py", "artifact-paths.sh", "artifact_paths.py",
+        ):
+            shutil.copy2(scripts_src / name, scripts_dst / name)
+        shutil.copytree(scripts_src / "verification_lifecycle", scripts_dst / "verification_lifecycle")
+        (scripts_dst / "test-source-snapshot.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (scripts_dst / "repo-snapshot-lock.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (scripts_dst / "document-core-env.sh").write_text("#!/usr/bin/env bash\nexport LYCAON_DOCUMENT_CORE_BINARY=/nonexistent\n")
+        timeout_bound = os.environ.get("PW_GO_TEST_TIMEOUT_SECONDS") or "1"
+        (scripts_dst / "test-execution.py").write_text(
+            "import os, sys\n"
+            "action = sys.argv[1]\n"
+            "if action == 'holding':\n"
+            "    raise SystemExit(0)\n"
+            "if action == 'backstop':\n"
+            "    print(os.environ.get('PW_GO_TEST_TIMEOUT_SECONDS') or '1')\n"
+            "    raise SystemExit(0)\n"
+            "if action == 'go-arguments':\n"
+            "    args = sys.argv[sys.argv.index('--') + 1:]\n"
+            "    sys.stdout.buffer.write(('\\0'.join(['1', '1', '1', *args]) + '\\0').encode())\n"
+            "    raise SystemExit(0)\n"
+            "raise SystemExit(2)\n"
+        )
+        (scripts_dst / "process-group-watchdog.py").write_text(
+            "import os, signal, sys\n"
+            "if len(sys.argv) >= 2 and sys.argv[1] == '--validate':\n"
+            "    raise SystemExit(0)\n"
+            "with open(os.environ['STUB_WATCHDOG_READY'], 'w') as fifo:\n"
+            "    fifo.write(f'{os.getpid()}\\n')\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            "signal.pause()\n"
+        )
+        (root / "lycaon").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "--allow-empty", "-qm", "init"], cwd=root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+        ready_fifo = root / "watchdog-ready.fifo"
+        os.mkfifo(ready_fifo)
+
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        fake_go = fake_bin / "go"
+        fake_go.write_text(
+            "#!/usr/bin/env bash\n"
+            "if [[ \"${1:-}\" == \"env\" ]]; then\n"
+            "  case \"${2:-}\" in\n"
+            "    GOROOT) printf '%s\\n' \"${STUB_GOROOT}\" ;;\n"
+            "    *) printf '%s\\n' \"${STUB_GOROOT}/cache\" ;;\n"
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
+            "if [[ \"${1:-}\" != \"test\" ]]; then\n"
+            "  exit 0\n"
+            "fi\n"
+            "read -r _ <\"${STUB_WATCHDOG_READY}\"\n"
+            "printf '%s\\n' '{\"Package\":\"example/a\",\"Test\":\"TestOne\",\"Action\":\"pass\"}'\n"
+            "printf '%s\\n' '{\"Package\":\"example/a\",\"Action\":\"pass\"}'\n"
+            "if [[ -n \"${STUB_GO_EVENTS_FILE:-}\" ]]; then\n"
+            "  printf '%s\\n' '{\"package\":\"example/a\",\"exit_code\":0}' >\"${STUB_GO_EVENTS_FILE}\"\n"
+            "fi\n"
+            "if [[ -n \"${STUB_GO_STDERR:-}\" ]]; then\n"
+            "  printf '%s' \"${STUB_GO_STDERR}\" >&2\n"
+            "fi\n"
+            "exit \"${STUB_GO_RC}\"\n"
+        )
+        fake_go.chmod(0o755)
+
+        stage_result = root / "stage-result.json"
+        stage_raw = root / "stage-raw.json"
+        stage_events = root / "stage-events.jsonl"
+        artifacts = root / "artifacts"
+        env = {
+            **os.environ,
+            "PATH": str(fake_bin) + os.pathsep + os.environ["PATH"],
+            "PW_ARTIFACT_ROOT": str(artifacts),
+            "PW_SOURCE_ROOT_ORIGINAL": str(root),
+            "PW_SOURCE_SNAPSHOT_COMMIT": head,
+            "GO_TEST_P": "1",
+            "GO_TEST_PARALLEL": "1",
+            "PW_GO_TEST_TIMEOUT_SECONDS": timeout_bound,
+            "PW_TEST_STAGE_RESULT": str(stage_result),
+            "PW_TEST_STAGE_RAW": str(stage_raw),
+            "PW_TEST_STAGE_EVENTS": str(stage_events),
+            "STUB_GO_RC": str(go_rc),
+            "STUB_GO_STDERR": stderr_text,
+            "STUB_GO_EVENTS_FILE": str(stage_events),
+            "STUB_GOROOT": str(root),
+            "STUB_WATCHDOG_READY": str(ready_fifo),
+        }
+        env.pop("PW_TEST_REPLAY_MANIFEST", None)
+        proc = subprocess.run(
+            ["bash", str(scripts_dst / "go-test-digest.sh"), "--", "./..."],
+            cwd=root, env=env, capture_output=True, text=True, check=False,
+        )
+        return proc, json.loads(stage_result.read_text()), artifacts
+
+    def test_wrapper_propagates_zero_exit_and_omits_process_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc, result, _ = self._run_wrapper(Path(directory), go_rc=0)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(result["completed"])
+            self.assertEqual(result["process_exit_code"], 0)
+            self.assertEqual(result["packages"], {"example/a": "pass"})
+            self.assertNotIn("process_diagnostics", result)
+
+    def test_wrapper_propagates_nonzero_exit_fail_closed_and_records_diagnostics(self):
+        for stderr_text in ("", "fatal: synthetic wrapper error\n"):
+            with self.subTest(stderr_bytes=len(stderr_text.encode())), tempfile.TemporaryDirectory() as directory:
+                proc, result, artifacts = self._run_wrapper(
+                    Path(directory), go_rc=1, stderr_text=stderr_text,
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertFalse(result["completed"])
+                self.assertEqual(result["process_exit_code"], 1)
+                self.assertEqual(result["packages"], {"example/a": "pass"})
+                diag = result["process_diagnostics"]
+                self.assertIsInstance(diag["go_pgid"], int)
+                self.assertGreater(diag["go_pgid"], 0)
+                self.assertEqual(diag["go_stderr_bytes"], len(stderr_text.encode()))
+                self.assertTrue(diag["watchdog_alive_before_reap"])
+                self.assertFalse(diag["timeout_flag_present"])
+                self.assertEqual(diag["package_events"], {"example/a": 0})
+                failure_rel = (artifacts / "last-run" / "latest-go-failure").read_text().strip()
+                retained_stderr = artifacts / "last-run" / failure_rel / "go-test.stderr"
+                if stderr_text:
+                    self.assertEqual(retained_stderr.read_text(), stderr_text)
+                else:
+                    self.assertFalse(retained_stderr.exists())
 
 
 if __name__ == "__main__":

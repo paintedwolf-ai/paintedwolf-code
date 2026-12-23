@@ -18,7 +18,7 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	root := t.TempDir()
 	reg := newWatcherRegistry()
 	t.Cleanup(reg.CloseAll)
-	key := canonicalDir(root)
+	key := rootKey(root)
 
 	// The opening reservation runs under the shared debouncer's lock; holding
 	// it parks the first binding between publication and reservation.
@@ -58,7 +58,7 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	resyncDone := make(chan struct{})
 	resyncEvent := make(chan Event, 4)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == canonicalDir(root) && ev.ProducerCause == CauseCoverageResync {
+		if ev.ProjectDir == absClean(root) && ev.ProducerCause == CauseCoverageResync {
 			resyncEvent <- ev
 		}
 	}))
@@ -109,7 +109,7 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 	t.Run("pure opening and post-opening after-event", func(t *testing.T) {
 		dir := t.TempDir()
-		wantDir := canonicalDir(dir)
+		wantDir := absClean(dir)
 		var mu sync.Mutex
 		var got []Event
 		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -148,7 +148,7 @@ func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 
 	t.Run("overflow merged with opening clears proof", func(t *testing.T) {
 		dir := t.TempDir()
-		wantDir := canonicalDir(dir)
+		wantDir := absClean(dir)
 		var mu sync.Mutex
 		var got []Event
 		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -177,7 +177,7 @@ func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 
 	t.Run("opening merged into pre-existing burst clears proof", func(t *testing.T) {
 		dir := t.TempDir()
-		wantDir := canonicalDir(dir)
+		wantDir := absClean(dir)
 		var mu sync.Mutex
 		var got []Event
 		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -209,7 +209,7 @@ func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 
 	t.Run("debounce collapse and missing provenance fail PureOpening", func(t *testing.T) {
 		dir := t.TempDir()
-		wantDir := canonicalDir(dir)
+		wantDir := absClean(dir)
 		var mu sync.Mutex
 		var got []Event
 		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -266,7 +266,7 @@ func TestStartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
 	reg.debounce = newDebouncer(time.Hour)
 	t.Cleanup(reg.CloseAll)
 
-	wantDir := canonicalDir(root)
+	wantDir := absClean(root)
 	observerEntered := make(chan struct{})
 	releaseObserver := make(chan struct{})
 	var once sync.Once
@@ -324,7 +324,7 @@ func TestUnregisteredRootFailsClosedAndLifecycleReleasesSubscriptions(t *testing
 
 	// Simulate root watch missing from watched map (unable to register root).
 	reg.mu.Lock()
-	w := reg.byDir[canonicalDir(root)]
+	w := reg.byDir[rootKey(root)]
 	reg.mu.Unlock()
 	w.mu.Lock()
 	savedCost := w.watched[w.root]

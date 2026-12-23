@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: FZF_TERMINAL_REQUIRED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_TERMINAL_REQUIRED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_terminal_required
+message: interactive fzf requires a terminal session
+what: '`{{ tool }}()` refused interactive fzf because no terminal session is attached.'
+cause: The fzf command was invoked in interactive mode without an interactive terminal.
+why: Interactive fzf requires a terminal for TUI rendering and key input.
+fix: Pass `--filter` for non-interactive matching or run inside an interactive terminal session.
+instead: Use `fzf -f QUERY` for non-interactive command execution
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command

@@ -13,6 +13,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_git_bisect",
 	"can_git_commit",
 	"can_git_read",
+	"can_indexed_command_search",
 	"can_name_secret_variable",
 	"can_orient",
 	"can_request_command_verify",
@@ -112,6 +113,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
 	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
+	"can_indexed_command_search":         {Name: "can_indexed_command_search", Type: "bool", States: "Attached workspace roots exist and portable command admits both indexed search examples (rg --files -0 | fzf --read0 -f and readtags --project-tags -p -ne -)."},
 	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
 	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
 	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
@@ -329,6 +331,320 @@ var (
 	ReaderFactWorkerCheckIns                 = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
 	ReaderFactWriteGlobs                     = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 )
+
+// ReaderFacts holds the typed values produced by Reader.Facts().
+type ReaderFacts struct {
+	AgentTools                     []map[string]any
+	CanAnyGitRead                  bool
+	CanAskUserSecret               bool
+	CanCommandExternalSelector     bool
+	CanCommandVerify               bool
+	CanGitBisect                   bool
+	CanGitCommit                   bool
+	CanGitRead                     bool
+	CanIndexedCommandSearch        bool
+	CanNameSecretVariable          bool
+	CanOrient                      bool
+	CanRequestCommandVerify        bool
+	CanRequestGitBisect            bool
+	CanRequestGitCommit            bool
+	CanRequestGitRead              bool
+	CanSpawnImplementer            bool
+	CanSpawnWebResearch            bool
+	CanSpawnWorkers                bool
+	CapsVision                     bool
+	CardEditDeferred               bool
+	CardMayDispatch                bool
+	CardMayEdit                    bool
+	CardMayRun                     bool
+	CardOnlyTools                  []string
+	CommandExternalHidden          bool
+	CommandExternalShown           bool
+	CommandOnFloor                 bool
+	ExecutionMode                  string
+	HasAnyGitRoot                  bool
+	HasFileTools                   bool
+	HasGit                         bool
+	HasWorkspaceRoots              bool
+	IsCoordinator                  bool
+	LaneSSyncTools                 []string
+	MoreToolsLoadable              bool
+	MultiRoot                      bool
+	NativeEditLimitMiB             int
+	OnWorkerBranch                 bool
+	ProfileCanParkCommand          bool
+	ProfileCommandExternalExec     bool
+	ProfileCommandMutation         bool
+	ProfileCommandNetworkEgress    bool
+	ProfileHasCodeRewrite          bool
+	ProfileHasManagedSecrets       bool
+	ProfileHasPageControls         bool
+	ProfileHasRetrieval            bool
+	ProfileHasScanDrilldown        bool
+	ProfileHasSummarize            bool
+	ProfileHasSurveyRepo           bool
+	ProfileHasTerminalCapture      bool
+	ProfileHasWriteTools           bool
+	ProfileMutationCapable         bool
+	ProgressGatedTools             []string
+	ProgressUngatedLifecycleTools  []string
+	PythonResolvesSecrets          bool
+	ReadGlobs                      []string
+	RecallMayWiden                 bool
+	RejectCodes                    []map[string]any
+	RequestableCapabilities        []string
+	ReviewsConfinedWrites          bool
+	RootCount                      int
+	RunnerCapabilityRequestTools   []string
+	RunnerDirectIPTools            []string
+	RunnerHostResourcesTools       []string
+	RunnerInlineWaitSeconds        int
+	RunnerLocalListenTools         []string
+	RunnerLoopbackConnectTools     []string
+	RunnerParkSeconds              int
+	RunnerSecretUseTools           []string
+	RunnerSecretVariableTools      []string
+	RunnerSocketTools              []string
+	RunnerSocksProxyTools          []string
+	RunnerWriteRootTools           []string
+	SecretProcessEnvAdmitted       bool
+	SessionMode                    string
+	SessionScratchDir              string
+	SurfaceCardLabel               string
+	SurfaceCardRule                string
+	SurfaceID                      string
+	SurfacePublishesText           bool
+	ToolCheckScanDrilldownTools    []string
+	ToolCheckSurveyTools           []string
+	ToolCheckVerifyTools           []string
+	ToolCheckWriteTools            []string
+	ToolProfile                    string
+	VisualReviewCadence            string
+	VisualShowAvailable            bool
+	VisualShowNeedsRequest         bool
+	VisualShowPage                 bool
+	VisualShowTerminal             bool
+	VisualShowTerminalNeedsRequest bool
+	WebSearchEnabled               bool
+	WorkerCheckIns                 []map[string]any
+	WriteGlobs                     []string
+	ProfileHas                     map[string]bool
+	ProfileCanRequest              map[string]bool
+	Mints                          map[string]bool
+	ReceiptKind                    map[string]string
+	AgentHasSkill                  map[string]bool
+	CanRun                         map[string]bool
+}
+
+// Map flattens the typed reader facts and family maps into a template variable map.
+func (f ReaderFacts) Map() map[string]any {
+	out := make(map[string]any, 100+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out["agent_tools"] = f.AgentTools
+	out["can_any_git_read"] = f.CanAnyGitRead
+	out["can_ask_user_secret"] = f.CanAskUserSecret
+	out["can_command_external_selector"] = f.CanCommandExternalSelector
+	out["can_command_verify"] = f.CanCommandVerify
+	out["can_git_bisect"] = f.CanGitBisect
+	out["can_git_commit"] = f.CanGitCommit
+	out["can_git_read"] = f.CanGitRead
+	out["can_indexed_command_search"] = f.CanIndexedCommandSearch
+	out["can_name_secret_variable"] = f.CanNameSecretVariable
+	out["can_orient"] = f.CanOrient
+	out["can_request_command_verify"] = f.CanRequestCommandVerify
+	out["can_request_git_bisect"] = f.CanRequestGitBisect
+	out["can_request_git_commit"] = f.CanRequestGitCommit
+	out["can_request_git_read"] = f.CanRequestGitRead
+	out["can_spawn_implementer"] = f.CanSpawnImplementer
+	out["can_spawn_web_research"] = f.CanSpawnWebResearch
+	out["can_spawn_workers"] = f.CanSpawnWorkers
+	out["caps"] = map[string]any{"vision": f.CapsVision}
+	out["card_edit_deferred"] = f.CardEditDeferred
+	out["card_may_dispatch"] = f.CardMayDispatch
+	out["card_may_edit"] = f.CardMayEdit
+	out["card_may_run"] = f.CardMayRun
+	if f.CardOnlyTools != nil {
+		out["card_only_tools"] = append([]string(nil), f.CardOnlyTools...)
+	} else {
+		out["card_only_tools"] = []string(nil)
+	}
+	out["command_external_hidden"] = f.CommandExternalHidden
+	out["command_external_shown"] = f.CommandExternalShown
+	out["command_on_floor"] = f.CommandOnFloor
+	out["execution_mode"] = f.ExecutionMode
+	out["has_any_git_root"] = f.HasAnyGitRoot
+	out["has_file_tools"] = f.HasFileTools
+	out["has_git"] = f.HasGit
+	out["has_workspace_roots"] = f.HasWorkspaceRoots
+	out["is_coordinator"] = f.IsCoordinator
+	if f.LaneSSyncTools != nil {
+		out["lane_s_sync_tools"] = append([]string(nil), f.LaneSSyncTools...)
+	} else {
+		out["lane_s_sync_tools"] = []string(nil)
+	}
+	out["more_tools_loadable"] = f.MoreToolsLoadable
+	out["multi_root"] = f.MultiRoot
+	out["native_edit_limit_mib"] = f.NativeEditLimitMiB
+	out["on_worker_branch"] = f.OnWorkerBranch
+	out["profile_can_park_command"] = f.ProfileCanParkCommand
+	out["profile_command_external_exec"] = f.ProfileCommandExternalExec
+	out["profile_command_mutation"] = f.ProfileCommandMutation
+	out["profile_command_network_egress"] = f.ProfileCommandNetworkEgress
+	out["profile_has_code_rewrite"] = f.ProfileHasCodeRewrite
+	out["profile_has_managed_secrets"] = f.ProfileHasManagedSecrets
+	out["profile_has_page_controls"] = f.ProfileHasPageControls
+	out["profile_has_retrieval"] = f.ProfileHasRetrieval
+	out["profile_has_scan_drilldown"] = f.ProfileHasScanDrilldown
+	out["profile_has_summarize"] = f.ProfileHasSummarize
+	out["profile_has_survey_repo"] = f.ProfileHasSurveyRepo
+	out["profile_has_terminal_capture"] = f.ProfileHasTerminalCapture
+	out["profile_has_write_tools"] = f.ProfileHasWriteTools
+	out["profile_mutation_capable"] = f.ProfileMutationCapable
+	if f.ProgressGatedTools != nil {
+		out["progress_gated_tools"] = append([]string(nil), f.ProgressGatedTools...)
+	} else {
+		out["progress_gated_tools"] = []string(nil)
+	}
+	if f.ProgressUngatedLifecycleTools != nil {
+		out["progress_ungated_lifecycle_tools"] = append([]string(nil), f.ProgressUngatedLifecycleTools...)
+	} else {
+		out["progress_ungated_lifecycle_tools"] = []string(nil)
+	}
+	out["python_resolves_secrets"] = f.PythonResolvesSecrets
+	if f.ReadGlobs != nil {
+		out["read_globs"] = append([]string(nil), f.ReadGlobs...)
+	} else {
+		out["read_globs"] = []string(nil)
+	}
+	out["recall_may_widen"] = f.RecallMayWiden
+	out["reject_codes"] = f.RejectCodes
+	if f.RequestableCapabilities != nil {
+		out["requestable_capabilities"] = append([]string(nil), f.RequestableCapabilities...)
+	} else {
+		out["requestable_capabilities"] = []string(nil)
+	}
+	out["reviews_confined_writes"] = f.ReviewsConfinedWrites
+	out["root_count"] = f.RootCount
+	if f.RunnerCapabilityRequestTools != nil {
+		out["runner_capability_request_tools"] = append([]string(nil), f.RunnerCapabilityRequestTools...)
+	} else {
+		out["runner_capability_request_tools"] = []string(nil)
+	}
+	if f.RunnerDirectIPTools != nil {
+		out["runner_direct_ip_tools"] = append([]string(nil), f.RunnerDirectIPTools...)
+	} else {
+		out["runner_direct_ip_tools"] = []string(nil)
+	}
+	if f.RunnerHostResourcesTools != nil {
+		out["runner_host_resources_tools"] = append([]string(nil), f.RunnerHostResourcesTools...)
+	} else {
+		out["runner_host_resources_tools"] = []string(nil)
+	}
+	out["runner_inline_wait_seconds"] = f.RunnerInlineWaitSeconds
+	if f.RunnerLocalListenTools != nil {
+		out["runner_local_listen_tools"] = append([]string(nil), f.RunnerLocalListenTools...)
+	} else {
+		out["runner_local_listen_tools"] = []string(nil)
+	}
+	if f.RunnerLoopbackConnectTools != nil {
+		out["runner_loopback_connect_tools"] = append([]string(nil), f.RunnerLoopbackConnectTools...)
+	} else {
+		out["runner_loopback_connect_tools"] = []string(nil)
+	}
+	out["runner_park_seconds"] = f.RunnerParkSeconds
+	if f.RunnerSecretUseTools != nil {
+		out["runner_secret_use_tools"] = append([]string(nil), f.RunnerSecretUseTools...)
+	} else {
+		out["runner_secret_use_tools"] = []string(nil)
+	}
+	if f.RunnerSecretVariableTools != nil {
+		out["runner_secret_variable_tools"] = append([]string(nil), f.RunnerSecretVariableTools...)
+	} else {
+		out["runner_secret_variable_tools"] = []string(nil)
+	}
+	if f.RunnerSocketTools != nil {
+		out["runner_socket_tools"] = append([]string(nil), f.RunnerSocketTools...)
+	} else {
+		out["runner_socket_tools"] = []string(nil)
+	}
+	if f.RunnerSocksProxyTools != nil {
+		out["runner_socks_proxy_tools"] = append([]string(nil), f.RunnerSocksProxyTools...)
+	} else {
+		out["runner_socks_proxy_tools"] = []string(nil)
+	}
+	if f.RunnerWriteRootTools != nil {
+		out["runner_write_root_tools"] = append([]string(nil), f.RunnerWriteRootTools...)
+	} else {
+		out["runner_write_root_tools"] = []string(nil)
+	}
+	out["secret_process_env_admitted"] = f.SecretProcessEnvAdmitted
+	out["session_mode"] = f.SessionMode
+	out["session_scratch_dir"] = f.SessionScratchDir
+	out["surface_card_label"] = f.SurfaceCardLabel
+	out["surface_card_rule"] = f.SurfaceCardRule
+	out["surface_id"] = f.SurfaceID
+	out["surface_publishes_text"] = f.SurfacePublishesText
+	if f.ToolCheckScanDrilldownTools != nil {
+		out["tool_check_scan_drilldown_tools"] = append([]string(nil), f.ToolCheckScanDrilldownTools...)
+	} else {
+		out["tool_check_scan_drilldown_tools"] = []string(nil)
+	}
+	if f.ToolCheckSurveyTools != nil {
+		out["tool_check_survey_tools"] = append([]string(nil), f.ToolCheckSurveyTools...)
+	} else {
+		out["tool_check_survey_tools"] = []string(nil)
+	}
+	if f.ToolCheckVerifyTools != nil {
+		out["tool_check_verify_tools"] = append([]string(nil), f.ToolCheckVerifyTools...)
+	} else {
+		out["tool_check_verify_tools"] = []string(nil)
+	}
+	if f.ToolCheckWriteTools != nil {
+		out["tool_check_write_tools"] = append([]string(nil), f.ToolCheckWriteTools...)
+	} else {
+		out["tool_check_write_tools"] = []string(nil)
+	}
+	out["tool_profile"] = f.ToolProfile
+	out["visual_review_cadence"] = f.VisualReviewCadence
+	out["visual_show_available"] = f.VisualShowAvailable
+	out["visual_show_needs_request"] = f.VisualShowNeedsRequest
+	out["visual_show_page"] = f.VisualShowPage
+	out["visual_show_terminal"] = f.VisualShowTerminal
+	out["visual_show_terminal_needs_request"] = f.VisualShowTerminalNeedsRequest
+	out["web_search_enabled"] = f.WebSearchEnabled
+	out["worker_check_ins"] = f.WorkerCheckIns
+	if f.WriteGlobs != nil {
+		out["write_globs"] = append([]string(nil), f.WriteGlobs...)
+	} else {
+		out["write_globs"] = []string(nil)
+	}
+	for k, v := range f.ProfileHas {
+		out["profile_has_"+k] = v
+	}
+	if f.ProfileCanRequest != nil {
+		out["profile_can_request"] = maps.Clone(f.ProfileCanRequest)
+	} else {
+		out["profile_can_request"] = map[string]bool{}
+	}
+	if f.Mints != nil {
+		out["mints"] = maps.Clone(f.Mints)
+	} else {
+		out["mints"] = map[string]bool{}
+	}
+	if f.ReceiptKind != nil {
+		out["receipt_kind"] = maps.Clone(f.ReceiptKind)
+	} else {
+		out["receipt_kind"] = map[string]string{}
+	}
+	for k, v := range f.AgentHasSkill {
+		out["agent_has_skill_"+k] = v
+	}
+	if f.CanRun != nil {
+		out["can_run"] = maps.Clone(f.CanRun)
+	} else {
+		out["can_run"] = map[string]bool{}
+	}
+	return out
+}
 
 // Typed family member accessors generated from platform/host/reader-facts.yaml.
 var (

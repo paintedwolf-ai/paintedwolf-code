@@ -48,6 +48,10 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
+Native search utilities (`rg`, `find`, `fzf`, `readtags`) run in-process over the root-bound source catalog with no host binaries on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` preserves LF filenames; scripts piping matches onward add `--print0` for NUL-aware consumers (`xargs -0`). `readtags --project-tags -p -ne - Name` queries generated project declarations alongside `tags` files and stdin (`-t -`).
+
+Interactive and effect-capable `fzf` options stay behind host-owned ports and fail closed without a grant. Unix-socket `fzf --listen` requires Linux held-parent directory descriptors and refuses on macOS and Windows with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`; TCP `--listen` works across macOS, Linux and Windows under normal loopback/local-listen authorization. Production refuses ungranted clipboard, popup/tmux, preview/callback and history writes; isolated adapter tests inject synthetic grants only for those port contracts.
+
 ### HTTP actions
 
 HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
@@ -129,7 +133,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion verifies evidence, conflicts and syntax health, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest is complete and a spill manifest lists omitted entries ([Changed paths](worker-result-contract.md#changed-paths)). Folder `path` values select subtrees to preview or drop (`dropped` keeps existing project state). `shelve_overlay` preserves an unlanded result with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 

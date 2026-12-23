@@ -32,7 +32,7 @@ func (r *Terminal) RunPTYCapture(
 	winsize lycexec.WinSize,
 	facts confine.SpawnFacts,
 ) (PTYCaptureResult, error) {
-	handle, err := r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, true)
+	handle, err := r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, true, nil)
 	if err != nil {
 		return PTYCaptureResult{}, err
 	}

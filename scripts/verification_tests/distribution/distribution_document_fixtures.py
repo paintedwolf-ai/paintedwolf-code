@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import uuid
 
+from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.release_assembly.disposable import disposable_key
 from scripts.release_distribution_contract.document_signing import prepare
 
@@ -14,9 +15,8 @@ ORIGIN = 'https://distribution.example.invalid'
 
 
 def signing_identity(root):
+    require_repository_tools('distribution fixtures', 'minisign')
     tool = shutil.which('minisign')
-    if not tool:
-        raise RuntimeError('distribution fixtures require minisign; provision repository-tools before verification')
     public = {}
     for role in ('artifact', 'feed'):
         key, secret = root / (role + '.pub'), root / (role + '.key')

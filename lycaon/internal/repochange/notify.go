@@ -134,7 +134,7 @@ func StructuralPaths(ev Event) StructuralPathSet {
 	if opening, ok := ev.PureOpening(); ok {
 		through = opening.Epoch
 	}
-	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
+	changes := normalizeWorktreeChanges(rootKey(ev.ProjectDir), ev.Paths, ev.Changes)
 	if len(changes) == 0 {
 		return StructuralPathSet{Full: true, Through: through}
 	}
@@ -207,7 +207,7 @@ func normalizePathForRoot(dir, path string) string {
 		if rel, ok := relWithinRoot(dir, filepath.Clean(path)); ok {
 			return rel
 		}
-		physDir, physPath := physicalDir(dir), physicalDir(path)
+		physDir, physPath := rootKey(dir), rootKey(path)
 		if physDir != "" && physPath != "" {
 			if rel, ok := relWithinRoot(physDir, physPath); ok {
 				return rel
@@ -255,12 +255,12 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 // PhysicalKey resolves dir to its canonical physical directory key outside
 // caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
 func PhysicalKey(dir string) string {
-	return physicalDir(dir)
+	return rootKey(dir)
 }
 
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	return CurrentEpochByKey(physicalDir(root))
+	return CurrentEpochByKey(rootKey(root))
 }
 
 // CurrentEpochByKey returns the current generation for a pre-resolved physical

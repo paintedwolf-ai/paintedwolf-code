@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_WALKER_LIMIT
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_WALKER_LIMIT"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_walker_limit
+message: fzf default walker exceeded host entry limit
+what: '`{{ tool }}()` stopped the fzf default walker because it exceeded the host entry budget.'
+cause: The directory tree walked by fzf contained more entries than the configured walker limit.
+why: Host walker limits prevent unbounded directory traversal during interactive search.
+fix: Narrow the walker root or pipe a filtered candidate list into fzf.
+instead: Scope the directory or pipe filtered paths into fzf
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

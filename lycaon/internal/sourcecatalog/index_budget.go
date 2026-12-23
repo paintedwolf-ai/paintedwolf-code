@@ -157,11 +157,18 @@ func (r *IndexReader) Coverage(ctx context.Context) (IndexCoverage, error) {
 	err := r.tx.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM nodes WHERE refused<>'' AND refused<>?),
 		(SELECT count(*) FROM faults)`, string(sandbox.BoundaryLazy)).Scan(&coverage.BoundedDirectories, &coverage.FailedDirectories)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	return coverage, err
 }
 
 const metadataWorkBatch = 128
+
+// rootWorkKey names one root's work of kind. A newer epoch supersedes queued work
+// with the same key, and epochs count changes per directory, so the key names
+// the root's directory as well as its project and ID.
+func rootWorkKey(projectID string, root Root, kind string) string {
+	return projectID + ":" + root.ID + ":" + root.Path + ":" + kind
+}
 
 type metadataWorkKey struct{}
 
@@ -204,6 +211,25 @@ func (w *metadataWork) next(ctx context.Context) error {
 	w.release = release
 	w.remaining = metadataWorkBatch - 1
 	return nil
+}
+
+// yieldProactiveBatch gives up the lane before a proactive CPU batch, waits
+// behind foreground work within the broker's share, and readmits the lane.
+// The released lane lets interactive work on the same root run meanwhile.
+func yieldProactiveBatch(ctx context.Context) error {
+	w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork)
+	if !ok {
+		return ctx.Err()
+	}
+	if w.release != nil {
+		w.release()
+		w.release = nil
+	}
+	w.remaining = 0
+	if err := w.broker.Yield(ctx, backgroundwork.ResourceCPU); err != nil {
+		return err
+	}
+	return w.next(ctx)
 }
 
 func nextMetadataEntry(ctx context.Context) error {

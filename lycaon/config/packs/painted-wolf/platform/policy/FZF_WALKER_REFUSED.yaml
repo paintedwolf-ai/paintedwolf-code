@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_WALKER_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_WALKER_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_walker_refused
+message: fzf default walker root is not authorized
+what: '`{{ tool }}()` refused the fzf default walker because the requested root is not authorized.'
+cause: The walker root lies outside the allowed workspace read boundary or is protected.
+why: Interactive walkers may only traverse paths authorized by the host read policy.
+fix: Choose a walker root inside the authorized workspace and retry.
+instead: Specify an authorized workspace directory for fzf
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

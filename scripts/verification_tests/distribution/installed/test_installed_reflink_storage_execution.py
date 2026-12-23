@@ -404,7 +404,8 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
             mock.patch.object(drs, "dismiss_first_run_gate", side_effect=CaseUnavailable("none")),
             mock.patch.object(drs.time, "sleep", return_value=None),
         ):
-            self.assertTrue(drs._observe_opened_fixture_in_ui(_FakeApp(), "storage-fixture-reflink.txt", timeout=0.05))
+            with mock.patch.object(drs.time, "monotonic", return_value=0):
+                self.assertTrue(drs._observe_opened_fixture_in_ui(_FakeApp(), "storage-fixture-reflink.txt"))
 
         # 2. _observe_opened_fixture_in_ui returns False on timeout when unseen
         class _EmptyUI(_FakeUI):
@@ -470,10 +471,13 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                     drs._verify_app_volume_storage_io(_binding(), vol, "ext4")
 
         # 5. UI observer + volume I/O negative controls (broken node, transient windows, unhealthy, mutation).
+        class _StaleApplication(Exception):
+            domain, code = "atspi_error", 0
+
         class _BrokenNode:
             @property
             def name(self):
-                raise RuntimeError("at-spi stale node")
+                raise _StaleApplication("application no longer exists")
 
         class _RetryUI(_FakeUI):
             def __init__(self, app):
@@ -487,16 +491,24 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
                 return [(None, SimpleNamespace(name="win"))]
 
             def descendants(self, _win, _dl):
-                return [_BrokenNode(), node]
+                return [_BrokenNode(), node] if self._calls == 2 else [node]
 
-        ticks = iter([0.0, 1.0, 1.0, 2.0, 2.0])
+        identity = {"pid": 123, "start_time_ticks": 456}
+        app = _FakeApp()
+        app.observations["launch_identity"] = identity
+        ticks = iter(range(12))
         with (
             mock.patch.object(drs, "DesktopUI", _RetryUI),
             mock.patch.object(drs, "dismiss_first_run_gate", return_value=[]),
             mock.patch.object(drs.time, "monotonic", side_effect=lambda: next(ticks)),
             mock.patch.object(drs.time, "sleep", return_value=None),
         ):
-            self.assertTrue(drs._observe_opened_fixture_in_ui(_FakeApp(), "storage-fixture-reflink.txt", timeout=5.0))
+            with mock.patch("linux_release.installed_cases.desktop_ui.process_identity", return_value=identity):
+                self.assertTrue(drs._observe_opened_fixture_in_ui(app, "storage-fixture-reflink.txt"))
+            self.assertEqual(app.observations["desktop_inventory_retry"]["domain"], "atspi_error")
+            with mock.patch("linux_release.installed_cases.desktop_ui.process_identity", return_value={"pid": 321}):
+                with self.assertRaises(CaseFailed):
+                    drs._observe_opened_fixture_in_ui(app, "storage-fixture-reflink.txt")
 
         with tempfile.TemporaryDirectory() as tmp2:
             base2 = Path(tmp2).resolve()

@@ -402,6 +402,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactCanAnyGitRead, deps.bool("can_any_git_read", canAnyGitRead, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitCommit, deps.bool("can_git_commit", canGitCommit, "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanGitBisect, deps.bool("can_git_bisect", canGitBisect, "command")),
+		PublishReaderScalar(buildPub, ReaderFactCanIndexedCommandSearch, deps.bool("can_indexed_command_search", host.RootCount > 0 && holdsAllCommandPrograms(reachHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityIndexedSearch)...), "command")),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitRead, canRequestGitRead),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitCommit, canRequestGitCommit),
 		PublishReaderScalar(buildPub, ReaderFactCanRequestGitBisect, canRequestGitBisect),

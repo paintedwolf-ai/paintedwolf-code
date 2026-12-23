@@ -193,8 +193,8 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 	if r == nil {
 		return func() {}
 	}
-	key, err := filepath.Abs(strings.TrimSpace(root))
-	if err != nil || key == "" {
+	abs, key := absClean(root), rootKey(root)
+	if abs == "" || key == "" {
 		return func() {}
 	}
 	if info, err := os.Stat(key); err != nil || !info.IsDir() {
@@ -221,7 +221,7 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 	r.mu.Unlock()
 
 	if w == nil || w.needsRebind() {
-		r.Ensure(ctx, key)
+		r.Ensure(ctx, abs)
 	} else {
 		w.waitOpeningReservation(ctx)
 	}
@@ -262,7 +262,7 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 
 // CredentialCoverage is the instance form of CredentialCoverage.
 func (r *watcherRegistry) CredentialCoverage(root string) CredentialWatchCoverage {
-	key := canonicalDir(root)
+	key := rootKey(root)
 	out := CredentialWatchCoverage{Root: key}
 	if r == nil || key == "" {
 		return out
@@ -283,7 +283,7 @@ func (r *watcherRegistry) BeginCredentialSeed(root string) uint64 {
 	if r == nil {
 		return 0
 	}
-	key := canonicalDir(root)
+	key := rootKey(root)
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
@@ -304,7 +304,7 @@ func (r *watcherRegistry) EndCredentialSeed(root string, token uint64) {
 	if r == nil || token == 0 {
 		return
 	}
-	key := canonicalDir(root)
+	key := rootKey(root)
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
@@ -324,8 +324,8 @@ func (r *watcherRegistry) SeedCredential(ctx context.Context, root string, direc
 	if r == nil || len(directories) == 0 {
 		return
 	}
-	key, err := filepath.Abs(strings.TrimSpace(root))
-	if err != nil || key == "" {
+	abs, key := absClean(root), rootKey(root)
+	if abs == "" || key == "" {
 		return
 	}
 	r.mu.Lock()
@@ -334,27 +334,29 @@ func (r *watcherRegistry) SeedCredential(ctx context.Context, root string, direc
 	if w == nil {
 		return
 	}
-	r.seedCredentialWatcher(key, w, directories)
+	w.seedCredentialDirs(abs, directories)
 }
 
-func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, directories []WatchDirectory) {
-	if sourcescope.ObservedOnDemand(key) {
+// seedCredentialDirs registers directories the caller names beneath abs, its own
+// spelling of the watched root. Watches carry the spelling the root bound under.
+func (w *worktreeWatcher) seedCredentialDirs(abs string, directories []WatchDirectory) {
+	if sourcescope.ObservedOnDemand(w.root) {
 		return
 	}
-	switch w.addMeasuredDirFor(key, watchConsumerCredential) {
+	switch w.addMeasuredDirFor(w.root, watchConsumerCredential) {
 	case addRegistered:
-		w.clearCredMissing(key)
+		w.clearCredMissing(w.root)
 	case addExhausted:
-		w.recordCredExhausted(key, false)
+		w.recordCredExhausted(w.root, false)
 	default:
-		w.recordCredFailed(key, false)
+		w.recordCredFailed(w.root, false)
 	}
 	if w.recursive {
 		return
 	}
-	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(key))
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(w.root))
 	if err != nil {
-		w.recordCredFailed(key, true)
+		w.recordCredFailed(w.root, true)
 		return
 	}
 	defer func() { _ = rootHandle.Close() }()
@@ -362,21 +364,21 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
 		clean := filepath.Clean(directory.Path)
-		if clean == key {
+		if clean == abs {
 			continue
 		}
-		rel, err := filepath.Rel(key, clean)
+		rel, err := filepath.Rel(abs, clean)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 			continue
 		}
 		if w.credentialExcluded(filepath.ToSlash(rel)) {
 			continue
 		}
-		filtered = append(filtered, WatchDirectory{Path: clean, EntryCount: directory.EntryCount})
+		filtered = append(filtered, WatchDirectory{Path: filepath.Join(w.root, rel), EntryCount: directory.EntryCount})
 	}
-	eligible := watchOrder(key, filtered)
+	eligible := watchOrder(w.root, filtered)
 	for i, directory := range eligible {
-		rel, relErr := filepath.Rel(key, directory.path)
+		rel, relErr := filepath.Rel(w.root, directory.path)
 		if relErr != nil {
 			continue
 		}
@@ -764,10 +766,10 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	isDir := statErr == nil && info.IsDir()
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 		changes := w.adoptCredentialTree(ev.Name, relSlash)
-		w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+		w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), changes, SourceWatcher)
 		return
 	}
-	w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
+	w.cred.debounce.NotifyWorktreeChanges(ctx, w.notifyDir(), []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
 
 // adoptCredentialTree installs credential-consumer watches on a newly created

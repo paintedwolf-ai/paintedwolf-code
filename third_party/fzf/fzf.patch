@@ -1,0 +1,1221 @@
+--- /dev/null
++++ b/hostassets.go
+@@ -0,0 +1,62 @@
++package fzfassets
++
++import (
++	_ "embed"
++	"strings"
++)
++
++//go:embed shell/key-bindings.bash
++var bashKeyBindings []byte
++
++//go:embed shell/completion.bash
++var bashCompletion []byte
++
++//go:embed shell/key-bindings.zsh
++var zshKeyBindings []byte
++
++//go:embed shell/completion.zsh
++var zshCompletion []byte
++
++//go:embed shell/key-bindings.fish
++var fishKeyBindings []byte
++
++//go:embed shell/completion.fish
++var fishCompletion []byte
++
++//go:embed shell/key-bindings.nu
++var nushellKeyBindings []byte
++
++//go:embed shell/completion.nu
++var nushellCompletion []byte
++
++//go:embed man/man1/fzf.1
++var manPage []byte
++
++func formatScript(label string, content []byte) string {
++	return "### " + label + " ###\n" + strings.TrimSpace(string(content)) + "\n### end: " + label + " ###\n"
++}
++
++// BashScript returns the exact upstream fzf --bash shell integration output.
++func BashScript() string {
++	return formatScript("key-bindings.bash", bashKeyBindings) + formatScript("completion.bash", bashCompletion)
++}
++
++// ZshScript returns the exact upstream fzf --zsh shell integration output.
++func ZshScript() string {
++	return formatScript("key-bindings.zsh", zshKeyBindings) + formatScript("completion.zsh", zshCompletion)
++}
++
++// FishScript returns the exact upstream fzf --fish shell integration output.
++func FishScript() string {
++	return formatScript("key-bindings.fish", fishKeyBindings) + formatScript("completion.fish", fishCompletion)
++}
++
++// NushellScript returns the exact upstream fzf --nushell shell integration output.
++func NushellScript() string {
++	return formatScript("key-bindings.nu", nushellKeyBindings) + formatScript("completion.nu", nushellCompletion)
++}
++
++// ManPage returns the exact pinned upstream fzf(1) manual source bytes.
++func ManPage() []byte {
++	return manPage
++}
+--- a/src/algo/algo.go
++++ b/src/algo/algo.go
+@@ -90,8 +90,6 @@
+ 
+ var DEBUG bool
+ 
+-var delimiterChars = "/,:;|"
+-
+ const whiteChars = " \t\n\v\f\r\x85\xA0"
+ 
+ func indexAt(index int, max int, forward bool) int {
+@@ -145,21 +143,14 @@
+ 	bonusFirstCharMultiplier = 2
+ )
+ 
+-var (
+-	// Extra bonus for word boundary after whitespace character or beginning of the string
+-	bonusBoundaryWhite int16 = bonusBoundary + 2
+-
+-	// Extra bonus for word boundary after slash, colon, semi-colon, and comma
+-	bonusBoundaryDelimiter int16 = bonusBoundary + 1
+-
+-	initialCharClass = charWhite
+-
+-	// A minor optimization that can give 15%+ performance boost
+-	asciiCharClasses [unicode.MaxASCII + 1]charClass
+-
+-	// A minor optimization that can give yet another 5% performance boost
+-	bonusMatrix [charNumber + 1][charNumber + 1]int16
+-)
++type Scheme struct {
++	delimiterChars         string
++	initialCharClass       charClass
++	asciiCharClasses       [unicode.MaxASCII + 1]charClass
++	bonusMatrix            [charNumber + 1][charNumber + 1]int16
++	bonusBoundaryDelimiter int16
++	bonusBoundaryWhite     int16
++}
+ 
+ type charClass int
+ 
+@@ -173,25 +164,26 @@
+ 	charNumber
+ )
+ 
+-func Init(scheme string) bool {
++func New(scheme string) *Scheme {
++	sc := &Scheme{delimiterChars: "/,:;|", initialCharClass: charWhite}
+ 	switch scheme {
+ 	case "default":
+-		bonusBoundaryWhite = bonusBoundary + 2
+-		bonusBoundaryDelimiter = bonusBoundary + 1
++		sc.bonusBoundaryWhite = bonusBoundary + 2
++		sc.bonusBoundaryDelimiter = bonusBoundary + 1
+ 	case "path":
+-		bonusBoundaryWhite = bonusBoundary
+-		bonusBoundaryDelimiter = bonusBoundary + 1
++		sc.bonusBoundaryWhite = bonusBoundary
++		sc.bonusBoundaryDelimiter = bonusBoundary + 1
+ 		if os.PathSeparator == '/' {
+-			delimiterChars = "/"
++			sc.delimiterChars = "/"
+ 		} else {
+-			delimiterChars = string([]rune{os.PathSeparator, '/'})
++			sc.delimiterChars = string([]rune{os.PathSeparator, '/'})
+ 		}
+-		initialCharClass = charDelimiter
++		sc.initialCharClass = charDelimiter
+ 	case "history":
+-		bonusBoundaryWhite = bonusBoundary
+-		bonusBoundaryDelimiter = bonusBoundary
++		sc.bonusBoundaryWhite = bonusBoundary
++		sc.bonusBoundaryDelimiter = bonusBoundary
+ 	default:
+-		return false
++		return nil
+ 	}
+ 	for i := 0; i <= unicode.MaxASCII; i++ {
+ 		char := rune(i)
+@@ -204,17 +196,83 @@
+ 			c = charNumber
+ 		} else if strings.ContainsRune(whiteChars, char) {
+ 			c = charWhite
+-		} else if strings.ContainsRune(delimiterChars, char) {
++		} else if strings.ContainsRune(sc.delimiterChars, char) {
+ 			c = charDelimiter
+ 		}
+-		asciiCharClasses[i] = c
++		sc.asciiCharClasses[i] = c
+ 	}
+ 	for i := 0; i <= int(charNumber); i++ {
+ 		for j := 0; j <= int(charNumber); j++ {
+-			bonusMatrix[i][j] = bonusFor(charClass(i), charClass(j))
++			sc.bonusMatrix[i][j] = sc.bonusFor(charClass(i), charClass(j))
+ 		}
+ 	}
+-	return true
++	return sc
++}
++
++var (
++	defaultScheme = New("default")
++	pathScheme    = New("path")
++	historyScheme = New("history")
++)
++
++// SchemeByName returns the pre-initialized immutable Scheme for the named
++// scoring scheme ("default", "path", or "history"), or nil if unknown.
++func SchemeByName(scheme string) *Scheme {
++	switch scheme {
++	case "default", "":
++		return defaultScheme
++	case "path":
++		return pathScheme
++	case "history":
++		return historyScheme
++	default:
++		return nil
++	}
++}
++
++// Init validates the scheme name without mutating any package-global scoring tables.
++func Init(scheme string) bool {
++	switch scheme {
++	case "default", "path", "history":
++		return true
++	default:
++		return false
++	}
++}
++
++// FuzzyMatchV2 performs fuzzy-match v2 using the immutable default scheme.
++func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.FuzzyMatchV2(caseSensitive, normalize, forward, input, pattern, withPos, slab)
++}
++
++// FuzzyMatchV1 performs fuzzy-match v1 using the immutable default scheme.
++func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.FuzzyMatchV1(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// ExactMatchNaive performs exact-match using the immutable default scheme.
++func ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.ExactMatchNaive(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// ExactMatchBoundary performs boundary exact-match using the immutable default scheme.
++func ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.ExactMatchBoundary(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// PrefixMatch performs prefix-match using the immutable default scheme.
++func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.PrefixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// SuffixMatch performs suffix-match using the immutable default scheme.
++func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.SuffixMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
++}
++
++// EqualMatch performs equal-match using the immutable default scheme.
++func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return defaultScheme.EqualMatch(caseSensitive, normalize, forward, text, pattern, withPos, slab)
+ }
+ 
+ func posArray(withPos bool, len int) *[]int {
+@@ -241,7 +299,7 @@
+ 	return offset, make([]int32, size)
+ }
+ 
+-func charClassOfNonAscii(char rune) charClass {
++func (sc *Scheme) charClassOfNonAscii(char rune) charClass {
+ 	if unicode.IsLower(char) {
+ 		return charLower
+ 	} else if unicode.IsUpper(char) {
+@@ -252,28 +310,28 @@
+ 		return charLetter
+ 	} else if unicode.IsSpace(char) {
+ 		return charWhite
+-	} else if strings.ContainsRune(delimiterChars, char) {
++	} else if strings.ContainsRune(sc.delimiterChars, char) {
+ 		return charDelimiter
+ 	}
+ 	return charNonWord
+ }
+ 
+-func charClassOf(char rune) charClass {
++func (sc *Scheme) charClassOf(char rune) charClass {
+ 	if char <= unicode.MaxASCII {
+-		return asciiCharClasses[char]
++		return sc.asciiCharClasses[char]
+ 	}
+-	return charClassOfNonAscii(char)
++	return sc.charClassOfNonAscii(char)
+ }
+ 
+-func bonusFor(prevClass charClass, class charClass) int16 {
++func (sc *Scheme) bonusFor(prevClass charClass, class charClass) int16 {
+ 	if class >= charNonWord {
+ 		switch prevClass {
+ 		case charWhite:
+ 			// Word boundary after whitespace
+-			return bonusBoundaryWhite
++			return sc.bonusBoundaryWhite
+ 		case charDelimiter:
+ 			// Word boundary after a delimiter character
+-			return bonusBoundaryDelimiter
++			return sc.bonusBoundaryDelimiter
+ 		case charNonWord:
+ 			// Word boundary
+ 			return bonusBoundary
+@@ -290,16 +348,16 @@
+ 	case charNonWord, charDelimiter:
+ 		return bonusNonWord
+ 	case charWhite:
+-		return bonusBoundaryWhite
++		return sc.bonusBoundaryWhite
+ 	}
+ 	return 0
+ }
+ 
+-func bonusAt(input *util.Chars, idx int) int16 {
++func (sc *Scheme) bonusAt(input *util.Chars, idx int) int16 {
+ 	if idx == 0 {
+-		return bonusBoundaryWhite
++		return sc.bonusBoundaryWhite
+ 	}
+-	return bonusMatrix[charClassOf(input.Get(idx-1))][charClassOf(input.Get(idx))]
++	return sc.bonusMatrix[sc.charClassOf(input.Get(idx-1))][sc.charClassOf(input.Get(idx))]
+ }
+ 
+ func normalizeRune(r rune) rune {
+@@ -425,7 +483,7 @@
+ 	}
+ }
+ 
+-func FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) FuzzyMatchV2(caseSensitive bool, normalize bool, forward bool, input *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	// Assume that pattern is given in lowercase if case-insensitive.
+ 	// First check if there's a match and calculate bonus for each position.
+ 	// If the input string is too long, consider finding the matching chars in
+@@ -444,7 +502,7 @@
+ 	// Also, we should not allow a very long pattern to avoid 16-bit integer
+ 	// overflow in the score matrix. 1000 is a safe limit.
+ 	if slab != nil && int64(N)*int64(M) > int64(cap(slab.I16)) || M > 1000 {
+-		return FuzzyMatchV1(caseSensitive, normalize, forward, input, pattern, withPos, slab)
++		return sc.FuzzyMatchV1(caseSensitive, normalize, forward, input, pattern, withPos, slab)
+ 	}
+ 
+ 	// Phase 1. Optimized search for ASCII string
+@@ -471,17 +529,17 @@
+ 	// Phase 2. Calculate bonus for each point
+ 	maxScore, maxScorePos := int16(0), 0
+ 	pidx, lastIdx := 0, 0
+-	pchar0, pchar, prevH0, prevClass, inGap := pattern[0], pattern[0], int16(0), initialCharClass, false
++	pchar0, pchar, prevH0, prevClass, inGap := pattern[0], pattern[0], int16(0), sc.initialCharClass, false
+ 	for off, char := range T {
+ 		var class charClass
+ 		if char <= unicode.MaxASCII {
+-			class = asciiCharClasses[char]
++			class = sc.asciiCharClasses[char]
+ 			if !caseSensitive && class == charUpper {
+ 				char += 32
+ 				T[off] = char
+ 			}
+ 		} else {
+-			class = charClassOfNonAscii(char)
++			class = sc.charClassOfNonAscii(char)
+ 			if !caseSensitive && class == charUpper {
+ 				char = unicode.To(unicode.LowerCase, char)
+ 			}
+@@ -491,7 +549,7 @@
+ 			T[off] = char
+ 		}
+ 
+-		bonus := bonusMatrix[prevClass][class]
++		bonus := sc.bonusMatrix[prevClass][class]
+ 		B[off] = bonus
+ 		prevClass = class
+ 
+@@ -648,16 +706,16 @@
+ }
+ 
+ // Implement the same sorting criteria as V2
+-func calculateScore(caseSensitive bool, normalize bool, text *util.Chars, pattern []rune, sidx int, eidx int, withPos bool) (int, *[]int) {
++func (sc *Scheme) calculateScore(caseSensitive bool, normalize bool, text *util.Chars, pattern []rune, sidx int, eidx int, withPos bool) (int, *[]int) {
+ 	pidx, score, inGap, consecutive, firstBonus := 0, 0, false, 0, int16(0)
+ 	pos := posArray(withPos, len(pattern))
+-	prevClass := initialCharClass
++	prevClass := sc.initialCharClass
+ 	if sidx > 0 {
+-		prevClass = charClassOf(text.Get(sidx - 1))
++		prevClass = sc.charClassOf(text.Get(sidx - 1))
+ 	}
+ 	for idx := sidx; idx < eidx; idx++ {
+ 		char := text.Get(idx)
+-		class := charClassOf(char)
++		class := sc.charClassOf(char)
+ 		if !caseSensitive {
+ 			if char >= 'A' && char <= 'Z' {
+ 				char += 32
+@@ -674,7 +732,7 @@
+ 				*pos = append(*pos, idx)
+ 			}
+ 			score += scoreMatch
+-			bonus := bonusMatrix[prevClass][class]
++			bonus := sc.bonusMatrix[prevClass][class]
+ 			if consecutive == 0 {
+ 				firstBonus = bonus
+ 			} else {
+@@ -708,7 +766,7 @@
+ }
+ 
+ // FuzzyMatchV1 performs fuzzy-match
+-func FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) FuzzyMatchV1(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	if len(pattern) == 0 {
+ 		return Result{0, 0, 0}, nil
+ 	}
+@@ -783,7 +841,7 @@
+ 			sidx, eidx = lenRunes-eidx, lenRunes-sidx
+ 		}
+ 
+-		score, pos := calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, withPos)
++		score, pos := sc.calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, withPos)
+ 		return Result{sidx, eidx, score}, pos
+ 	}
+ 	return Result{-1, -1, 0}, nil
+@@ -798,15 +856,15 @@
+ // bonus point, instead of stopping immediately after finding the first match.
+ // The solution is much cheaper since there is only one possible alignment of
+ // the pattern.
+-func ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+-	return exactMatchNaive(caseSensitive, normalize, forward, false, text, pattern, withPos, slab)
++func (sc *Scheme) ExactMatchNaive(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return sc.exactMatchNaive(caseSensitive, normalize, forward, false, text, pattern, withPos, slab)
+ }
+ 
+-func ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+-	return exactMatchNaive(caseSensitive, normalize, forward, true, text, pattern, withPos, slab)
++func (sc *Scheme) ExactMatchBoundary(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++	return sc.exactMatchNaive(caseSensitive, normalize, forward, true, text, pattern, withPos, slab)
+ }
+ 
+-func exactMatchNaive(caseSensitive bool, normalize bool, forward bool, boundaryCheck bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) exactMatchNaive(caseSensitive bool, normalize bool, forward bool, boundaryCheck bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	if len(pattern) == 0 {
+ 		return Result{0, 0, 0}, nil
+ 	}
+@@ -844,24 +902,24 @@
+ 		ok := pchar == char
+ 		if ok {
+ 			if pidx_ == 0 {
+-				bonus = bonusAt(text, index_)
++				bonus = sc.bonusAt(text, index_)
+ 			}
+ 			if boundaryCheck {
+ 				if forward && pidx_ == 0 {
+ 					bbonus = bonus
+ 				} else if !forward && pidx_ == lenPattern-1 {
+ 					if index_ < lenRunes-1 {
+-						bbonus = bonusAt(text, index_+1)
++						bbonus = sc.bonusAt(text, index_+1)
+ 					} else {
+-						bbonus = bonusBoundaryWhite
++						bbonus = sc.bonusBoundaryWhite
+ 					}
+ 				}
+ 				ok = bbonus >= bonusBoundary
+ 				if ok && pidx_ == 0 {
+-					ok = index_ == 0 || charClassOf(text.Get(index_-1)) <= charDelimiter
++					ok = index_ == 0 || sc.charClassOf(text.Get(index_-1)) <= charDelimiter
+ 				}
+ 				if ok && pidx_ == len(pattern)-1 {
+-					ok = index_ == lenRunes-1 || charClassOf(text.Get(index_+1)) <= charDelimiter
++					ok = index_ == lenRunes-1 || sc.charClassOf(text.Get(index_+1)) <= charDelimiter
+ 				}
+ 			}
+ 		}
+@@ -904,9 +962,9 @@
+ 				score -= deduct
+ 			}
+ 			// Add base score so that this can compete with other match types e.g. 'foo' | bar
+-			score += scoreMatch*lenPattern + int(bonusBoundaryWhite)*(lenPattern+1)
++			score += scoreMatch*lenPattern + int(sc.bonusBoundaryWhite)*(lenPattern+1)
+ 		} else {
+-			score, _ = calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, false)
++			score, _ = sc.calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, false)
+ 		}
+ 		return Result{sidx, eidx, score}, nil
+ 	}
+@@ -914,7 +972,7 @@
+ }
+ 
+ // PrefixMatch performs prefix-match
+-func PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) PrefixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	if len(pattern) == 0 {
+ 		return Result{0, 0, 0}, nil
+ 	}
+@@ -941,12 +999,12 @@
+ 		}
+ 	}
+ 	lenPattern := len(pattern)
+-	score, _ := calculateScore(caseSensitive, normalize, text, pattern, trimmedLen, trimmedLen+lenPattern, false)
++	score, _ := sc.calculateScore(caseSensitive, normalize, text, pattern, trimmedLen, trimmedLen+lenPattern, false)
+ 	return Result{trimmedLen, trimmedLen + lenPattern, score}, nil
+ }
+ 
+ // SuffixMatch performs suffix-match
+-func SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) SuffixMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	lenRunes := text.Length()
+ 	trimmedLen := lenRunes
+ 	if len(pattern) == 0 || !unicode.IsSpace(pattern[len(pattern)-1]) {
+@@ -975,12 +1033,12 @@
+ 	lenPattern := len(pattern)
+ 	sidx := trimmedLen - lenPattern
+ 	eidx := trimmedLen
+-	score, _ := calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, false)
++	score, _ := sc.calculateScore(caseSensitive, normalize, text, pattern, sidx, eidx, false)
+ 	return Result{sidx, eidx, score}, nil
+ }
+ 
+ // EqualMatch performs equal-match
+-func EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
++func (sc *Scheme) EqualMatch(caseSensitive bool, normalize bool, forward bool, text *util.Chars, pattern []rune, withPos bool, slab *util.Slab) (Result, *[]int) {
+ 	lenPattern := len(pattern)
+ 	if lenPattern == 0 {
+ 		return Result{-1, -1, 0}, nil
+@@ -1023,8 +1081,8 @@
+ 		match = runesStr == string(pattern)
+ 	}
+ 	if match {
+-		return Result{trimmedLen, trimmedLen + lenPattern, (scoreMatch+int(bonusBoundaryWhite))*lenPattern +
+-			(bonusFirstCharMultiplier-1)*int(bonusBoundaryWhite)}, nil
++		return Result{trimmedLen, trimmedLen + lenPattern, (scoreMatch+int(sc.bonusBoundaryWhite))*lenPattern +
++			(bonusFirstCharMultiplier-1)*int(sc.bonusBoundaryWhite)}, nil
+ 	}
+ 	return Result{-1, -1, 0}, nil
+ }
+--- a/src/options.go
++++ b/src/options.go
+@@ -723,8 +723,12 @@
+ }
+ 
+ func defaultOptions() *Options {
++	return defaultOptionsWithEnv(os.Getenv)
++}
++
++func defaultOptionsWithEnv(getenv func(string) string) *Options {
+ 	var theme, baseTheme *tui.ColorTheme
+-	if os.Getenv("NO_COLOR") != "" {
++	if getenv("NO_COLOR") != "" {
+ 		theme = tui.NoColorTheme
+ 		baseTheme = tui.NoColorTheme
+ 	} else {
+@@ -803,7 +807,7 @@
+ 		Margin:       defaultMargin(),
+ 		Padding:      defaultMargin(),
+ 		Unicode:      true,
+-		Ambidouble:   os.Getenv("RUNEWIDTH_EASTASIAN") == "1",
++		Ambidouble:   getenv("RUNEWIDTH_EASTASIAN") == "1",
+ 		Tabstop:      8,
+ 		BorderLabel:  labelOpts{},
+ 		PreviewLabel: labelOpts{},
+@@ -2524,7 +2528,17 @@
+ 	return false, ""
+ }
+ 
++type hostParseState struct {
++	algoV1        bool
++	historyPath   string
++	hasWalkerFlag bool
++}
++
+ func parseOptions(index *int, opts *Options, allArgs []string) error {
++	return parseOptionsWithHost(index, opts, allArgs, nil)
++}
++
++func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hostParseState) error {
+ 	var err error
+ 	var historyMax int
+ 	if opts.History == nil {
+@@ -2533,6 +2547,11 @@
+ 		historyMax = opts.History.maxSize
+ 	}
+ 	setHistory := func(path string) error {
++		if host != nil {
++			host.historyPath = path
++			opts.History = &History{maxSize: historyMax}
++			return nil
++		}
+ 		h, e := NewHistory(path, historyMax)
+ 		if e != nil {
+ 			return e
+@@ -2599,6 +2618,14 @@
+ 		}
+ 		for i < len(allArgs)-1 {
+ 			arg := allArgs[i+1]
++			if host != nil {
++				if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
++					dirs = append(dirs, arg)
++					i++
++					continue
++				}
++				break
++			}
+ 			if isDir(arg) {
+ 				dirs = append(dirs, arg)
+ 				i++
+@@ -2741,6 +2768,9 @@
+ 			if opts.FuzzyAlgo, err = parseAlgo(str); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.algoV1 = str == "v1"
++			}
+ 		case "--scheme":
+ 			str, err := nextString("scoring scheme required (default|path|history)")
+ 			if err != nil {
+@@ -3103,6 +3133,9 @@
+ 			opts.Sync = false
+ 		case "--no-history":
+ 			opts.History = nil
++			if host != nil {
++				host.historyPath = ""
++			}
+ 		case "--history":
+ 			str, err := nextString("history file path required")
+ 			if err != nil {
+@@ -3430,16 +3463,25 @@
+ 			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--walker-root":
+ 			if opts.WalkerRoot, err = nextDirs(); err != nil {
+ 				return err
+ 			}
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--walker-skip":
+ 			str, err := nextString("directory names to ignore required")
+ 			if err != nil {
+ 				return err
+ 			}
+ 			opts.WalkerSkip = filterNonEmpty(strings.Split(str, ","))
++			if host != nil {
++				host.hasWalkerFlag = true
++			}
+ 		case "--threads":
+ 			if opts.Threads, err = nextInt("number of threads required"); err != nil {
+ 				return err
+--- a/src/pattern.go
++++ b/src/pattern.go
+@@ -67,6 +67,7 @@
+ 	startIndex    int32
+ 	directAlgo    algo.Algo
+ 	directTerm    *term
++	criteria      []criterion
+ }
+ 
+ var _splitRegex *regexp.Regexp
+@@ -75,9 +76,25 @@
+ 	_splitRegex = regexp.MustCompile(" +")
+ }
+ 
++func (p *Pattern) effectiveCriteria() []criterion {
++	if len(p.criteria) > 0 {
++		return p.criteria
++	}
++	return sortCriteria
++}
++
+ // BuildPattern builds Pattern object from the given arguments
+ func BuildPattern(cache *ChunkCache, patternCache map[string]*Pattern, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
+ 	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
++	return buildPatternWithScheme(cache, patternCache, algo.SchemeByName("default"), nil, fuzzy, fuzzyAlgo, extended, caseMode, normalize, forward,
++		withPos, cacheable, nth, delimiter, revision, runes, denylist, startIndex)
++}
++
++func buildPatternWithScheme(cache *ChunkCache, patternCache map[string]*Pattern, scheme *algo.Scheme, criteria []criterion, fuzzy bool, fuzzyAlgo algo.Algo, extended bool, caseMode Case, normalize bool, forward bool,
++	withPos bool, cacheable bool, nth []Range, delimiter Delimiter, revision revision, runes []rune, denylist map[int32]struct{}, startIndex int32) *Pattern {
++	if scheme == nil {
++		scheme = algo.SchemeByName("default")
++	}
+ 
+ 	var asString string
+ 	if extended {
+@@ -150,18 +167,21 @@
+ 		cache:         cache,
+ 		denylist:      denylist,
+ 		startIndex:    startIndex,
++		criteria:      criteria,
+ 	}
+ 
+ 	ptr.cacheKey = ptr.buildCacheKey()
+ 	ptr.directAlgo, ptr.directTerm = ptr.buildDirectAlgo(fuzzyAlgo)
+ 	ptr.procFun[termFuzzy] = fuzzyAlgo
+-	ptr.procFun[termEqual] = algo.EqualMatch
+-	ptr.procFun[termExact] = algo.ExactMatchNaive
+-	ptr.procFun[termExactBoundary] = algo.ExactMatchBoundary
+-	ptr.procFun[termPrefix] = algo.PrefixMatch
+-	ptr.procFun[termSuffix] = algo.SuffixMatch
++	ptr.procFun[termEqual] = scheme.EqualMatch
++	ptr.procFun[termExact] = scheme.ExactMatchNaive
++	ptr.procFun[termExactBoundary] = scheme.ExactMatchBoundary
++	ptr.procFun[termPrefix] = scheme.PrefixMatch
++	ptr.procFun[termSuffix] = scheme.SuffixMatch
+ 
+-	patternCache[asString] = ptr
++	if patternCache != nil {
++		patternCache[asString] = ptr
++	}
+ 	return ptr
+ }
+ 
+@@ -347,9 +367,9 @@
+ 				&chunk.items[idx].text, t.text, p.withPos, slab)
+ 			if res.Start >= 0 {
+ 				bitmap[idx/64] |= uint64(1) << (idx % 64)
+-				matches = append(matches, buildResultFromBounds(
++				matches = append(matches, buildResultFromBoundsWithCriteria(
+ 					&chunk.items[idx], res.Score,
+-					int(res.Start), int(res.End), int(res.End), true))
++					int(res.Start), int(res.End), int(res.End), true, p.effectiveCriteria()))
+ 			}
+ 		}
+ 		return matches, bitmap
+@@ -386,16 +406,17 @@
+ // MatchItem returns the match result if the Item is a match.
+ // A zero-value Result (with item == nil) indicates no match.
+ func (p *Pattern) MatchItem(item *Item, withPos bool, slab *util.Slab) (Result, []Offset, *[]int) {
++	criteria := p.effectiveCriteria()
+ 	if p.extended {
+ 		if offsets, bonus, pos := p.extendedMatch(item, withPos, slab); len(offsets) == len(p.termSets) {
+-			return buildResult(item, offsets, bonus), offsets, pos
++			return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
+ 		}
+ 		return Result{}, nil, nil
+ 	}
+ 	offset, bonus, pos := p.basicMatch(item, withPos, slab)
+ 	if sidx := offset[0]; sidx >= 0 {
+ 		offsets := []Offset{offset}
+-		return buildResult(item, offsets, bonus), offsets, pos
++		return buildResultWithCriteria(item, offsets, bonus, criteria), offsets, pos
+ 	}
+ 	return Result{}, nil, nil
+ }
+@@ -410,7 +431,7 @@
+ 	if p.fuzzy {
+ 		return p.iter(p.fuzzyAlgo, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+ 	}
+-	return p.iter(algo.ExactMatchNaive, input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
++	return p.iter(p.procFun[termExact], input, p.caseSensitive, p.normalize, p.forward, p.text, withPos, slab)
+ }
+ 
+ func (p *Pattern) extendedMatch(item *Item, withPos bool, slab *util.Slab) ([]Offset, int, *[]int) {
+--- a/src/result.go
++++ b/src/result.go
+@@ -30,6 +30,10 @@
+ }
+ 
+ func buildResult(item *Item, offsets []Offset, score int) Result {
++	return buildResultWithCriteria(item, offsets, score, sortCriteria)
++}
++
++func buildResultWithCriteria(item *Item, offsets []Offset, score int, criteria []criterion) Result {
+ 	if len(offsets) > 1 {
+ 		slices.SortFunc(offsets, compareOffsets)
+ 	}
+@@ -48,15 +52,19 @@
+ 		}
+ 	}
+ 
+-	return buildResultFromBounds(item, score, minBegin, minEnd, maxEnd, validOffsetFound)
++	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, criteria)
+ }
+ 
+ // buildResultFromBounds builds a Result from pre-computed offset bounds.
+ func buildResultFromBounds(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool) Result {
++	return buildResultFromBoundsWithCriteria(item, score, minBegin, minEnd, maxEnd, validOffsetFound, sortCriteria)
++}
++
++func buildResultFromBoundsWithCriteria(item *Item, score int, minBegin, minEnd, maxEnd int, validOffsetFound bool, criteria []criterion) Result {
+ 	result := Result{item: item}
+ 	numChars := item.text.Length()
+ 
+-	for idx, criterion := range sortCriteria {
++	for idx, criterion := range criteria {
+ 		val := uint16(math.MaxUint16)
+ 		switch criterion {
+ 		case byScore:
+--- /dev/null
++++ b/src/hostadapter.go
+@@ -0,0 +1,455 @@
++package fzf
++
++import (
++	"errors"
++	"slices"
++	"strings"
++
++	"github.com/junegunn/fzf/src/algo"
++	"github.com/junegunn/fzf/src/util"
++)
++
++// HostOptions holds the parsed fzf options for one isolated host invocation.
++// All fields are derived strictly from explicit arguments, invocation
++// environment, and option-file bytes without consulting ambient process state.
++type HostOptions struct {
++	Options             *Options
++	Scheme              string
++	AlgoVersion         int
++	HistoryPath         string
++	HasWalkerFlag       bool
++	HasListen           bool
++	ListenAddr          string
++	ListenUnsafe        bool
++	HasPreview          bool
++	PreviewCommand      string
++	HasTmux             bool
++	BindEffectActions   []string
++	DefaultCommand      string
++	DefaultOptsFilePath string
++	Filter              *string
++	Query               string
++	Help                bool
++	Version             bool
++	Man                 bool
++	Bash                bool
++	Zsh                 bool
++	Fish                bool
++	Nushell             bool
++	ReadZero            bool
++	PrintZero           bool
++	PrintQuery          bool
++	Tac                 bool
++	NoSort              bool
++	Tail                int
++	HeaderLines         int
++	Ansi                bool
++}
++
++// ParseHostOptions parses fzf options using only the supplied argv, invocation
++// env, option-file snapshot bytes, and stdinIsTTY fact. It never reads ambient
++// os.Getenv, os.Stdin, or filesystem paths.
++func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []byte, stdinIsTTY bool) (*HostOptions, error) {
++	getenv := func(key string) string {
++		if env == nil {
++			return ""
++		}
++		return env[key]
++	}
++
++	opts := defaultOptionsWithEnv(getenv)
++	index := 0
++	state := &hostParseState{}
++
++	// 1. Options from FZF_DEFAULT_OPTS_FILE snapshot (highest base layer).
++	optsFilePath := getenv("FZF_DEFAULT_OPTS_FILE")
++	if len(defaultOptsFile) > 0 {
++		label := optsFilePath
++		if label == "" {
++			label = "$FZF_DEFAULT_OPTS_FILE"
++		}
++		words, parseErr := parseShellWords(string(defaultOptsFile))
++		if parseErr != nil {
++			return nil, errors.New(label + ": " + parseErr.Error())
++		}
++		if len(words) > 0 {
++			if err := parseOptionsWithHost(&index, opts, words, state); err != nil {
++				return nil, errors.New(label + ": " + err.Error())
++			}
++		}
++	}
++
++	// 2. Options from FZF_DEFAULT_OPTS string.
++	if raw := getenv("FZF_DEFAULT_OPTS"); raw != "" {
++		words, parseErr := parseShellWords(raw)
++		if parseErr != nil {
++			return nil, errors.New("$FZF_DEFAULT_OPTS: " + parseErr.Error())
++		}
++		if len(words) > 0 {
++			if err := parseOptionsWithHost(&index, opts, words, state); err != nil {
++				return nil, errors.New("$FZF_DEFAULT_OPTS: " + err.Error())
++			}
++		}
++	}
++
++	// 3. Explicit command-line arguments.
++	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
++		return nil, err
++	}
++
++	// 4. Default scheme and criteria selection using explicit stdinIsTTY.
++	if len(opts.Scheme) == 0 {
++		opts.Scheme = "default"
++		if len(opts.Criteria) == 0 {
++			if !opts.hasReloadOrTransformOnStart() && stdinIsTTY {
++				opts.Scheme = "path"
++			}
++			_, opts.Criteria, _ = parseScheme(opts.Scheme)
++		}
++	}
++
++	// 5. Final option validation.
++	if err := validateOptions(opts); err != nil {
++		return nil, err
++	}
++
++	// 6. Pure non-global post-processing needed for matching parity.
++	if !opts.Extended || len(opts.Nth) == 1 {
++		for _, r := range opts.Nth {
++			if r.begin == rangeEllipsis && r.end == rangeEllipsis {
++				opts.Nth = make([]Range, 0)
++				break
++			}
++		}
++	}
++
++	algoVersion := 2
++	if state.algoV1 {
++		algoVersion = 1
++	}
++
++	var listenAddr string
++	if opts.ListenAddr != nil {
++		if opts.ListenAddr.sock != "" {
++			listenAddr = opts.ListenAddr.sock
++		} else if opts.ListenAddr.host != "" {
++			listenAddr = opts.ListenAddr.host
++		}
++	}
++
++	return &HostOptions{
++		Options:             opts,
++		Scheme:              opts.Scheme,
++		AlgoVersion:         algoVersion,
++		HistoryPath:         state.historyPath,
++		HasWalkerFlag:       state.hasWalkerFlag,
++		HasListen:           opts.ListenAddr != nil,
++		ListenAddr:          listenAddr,
++		ListenUnsafe:        opts.Unsafe,
++		HasPreview:          len(opts.Preview.command) > 0,
++		PreviewCommand:      opts.Preview.command,
++		HasTmux:             opts.Tmux != nil,
++		BindEffectActions:   collectBindEffectActions(opts),
++		DefaultCommand:      getenv("FZF_DEFAULT_COMMAND"),
++		DefaultOptsFilePath: optsFilePath,
++		Filter:              opts.Filter,
++		Query:               opts.Query,
++		Help:                opts.Help,
++		Version:             opts.Version,
++		Man:                 opts.Man,
++		Bash:                opts.Bash,
++		Zsh:                 opts.Zsh,
++		Fish:                opts.Fish,
++		Nushell:             opts.Nushell,
++		ReadZero:            opts.ReadZero,
++		PrintZero:           opts.PrintSep == "\x00",
++		PrintQuery:          opts.PrintQuery,
++		Tac:                 opts.Tac,
++		NoSort:              opts.Sort == 0,
++		Tail:                opts.Tail,
++		HeaderLines:         opts.HeaderLines,
++		Ansi:                opts.Ansi,
++	}, nil
++}
++
++func collectBindEffectActions(opts *Options) []string {
++	if opts == nil || len(opts.Keymap) == 0 {
++		return nil
++	}
++	seen := map[string]struct{}{}
++	for _, actions := range opts.Keymap {
++		for _, act := range actions {
++			if isEffectActionType(act.t) {
++				seen[act.t.String()] = struct{}{}
++			}
++		}
++	}
++	if len(seen) == 0 {
++		return nil
++	}
++	out := make([]string, 0, len(seen))
++	for name := range seen {
++		out = append(out, name)
++	}
++	slices.Sort(out)
++	return out
++}
++
++func isEffectActionType(t actionType) bool {
++	switch t {
++	case actExecute, actExecuteSilent, actExecuteMulti, actBecome,
++		actReload, actReloadSync, actPreview, actChangePreview,
++		actTransform, actTransformBorderLabel, actTransformGhost,
++		actTransformHeader, actTransformHeaderLines, actTransformFooter,
++		actTransformHeaderLabel, actTransformFooterLabel, actTransformInputLabel,
++		actTransformListLabel, actTransformNth, actTransformWithNth,
++		actTransformPointer, actTransformPreviewLabel, actTransformPrompt,
++		actTransformQuery, actTransformSearch,
++		actBgTransform, actBgTransformBorderLabel, actBgTransformGhost,
++		actBgTransformHeader, actBgTransformHeaderLines, actBgTransformFooter,
++		actBgTransformHeaderLabel, actBgTransformFooterLabel, actBgTransformInputLabel,
++		actBgTransformListLabel, actBgTransformNth, actBgTransformWithNth,
++		actBgTransformPointer, actBgTransformPreviewLabel, actBgTransformPrompt,
++		actBgTransformQuery, actBgTransformSearch:
++		return true
++	default:
++		return false
++	}
++}
++
++// HostUsageText returns the upstream fzf --help text.
++func HostUsageText() string {
++	return strings.TrimLeft(Usage, "\n")
++}
++
++// HostVersion returns the pinned upstream fzf version string.
++func HostVersion() string {
++	return "0.73.1"
++}
++
++// HostSlab holds per-worker reusable scoring buffers.
++type HostSlab struct {
++	slab *util.Slab
++}
++
++// NewHostSlab allocates a fresh per-worker scoring slab.
++func NewHostSlab() *HostSlab {
++	return &HostSlab{slab: util.MakeSlab(slab16Size, slab32Size)}
++}
++
++// SlabBytes returns the logical byte footprint of one HostSlab.
++func SlabBytes() int64 {
++	return int64(slab16Size)*2 + int64(slab32Size)*4
++}
++
++// HostMatchResult is the isolated match and ranking outcome for one record.
++type HostMatchResult struct {
++	Matched bool
++	SortKey uint64
++	Index   int32
++	Output  string
++}
++
++// HostMatcher evaluates records against a compiled fzf query using immutable
++// per-invocation scheme tables and sort criteria. Safe for concurrent Match
++// calls across goroutines as long as each goroutine supplies its own HostSlab
++// and ANSI cross-line continuity is not required (for --ansi streams, call
++// Match sequentially on one HostANSIState).
++type HostMatcher struct {
++	opts        *Options
++	scheme      *algo.Scheme
++	criteria    []criterion
++	pattern     *Pattern
++	withNth     func([]Token, int32) string
++	acceptNth   func([]Token, int32) string
++	streaming   bool
++	shouldSort  bool
++	tac         bool
++	headerLines int32
++}
++
++// HostANSIState tracks cross-line ANSI SGR continuity when --ansi is enabled.
++type HostANSIState struct {
++	line     *ansiState
++	prevLine *ansiState
++}
++
++// NewHostMatcher compiles a HostMatcher for one invocation without touching any
++// package-global scheme or sort state.
++func NewHostMatcher(hostOpts *HostOptions, query string) (*HostMatcher, error) {
++	if hostOpts == nil || hostOpts.Options == nil {
++		return nil, errors.New("fzf host options required")
++	}
++	opts := hostOpts.Options
++	scheme := algo.SchemeByName(hostOpts.Scheme)
++	if scheme == nil {
++		return nil, errors.New("unknown scoring scheme: " + hostOpts.Scheme)
++	}
++	criteria := slices.Clone(opts.Criteria)
++	if len(criteria) == 0 {
++		_, criteria, _ = parseScheme(hostOpts.Scheme)
++	}
++
++	forward := true
++	withPos := false
++	for idx := len(criteria) - 1; idx > 0; idx-- {
++		switch criteria[idx] {
++		case byChunk:
++			withPos = true
++		case byEnd:
++			forward = false
++		case byBegin:
++			forward = true
++		case byPathname:
++			withPos = true
++			forward = false
++		}
++	}
++
++	fuzzyAlgo := scheme.FuzzyMatchV2
++	if hostOpts.AlgoVersion == 1 {
++		fuzzyAlgo = scheme.FuzzyMatchV1
++	}
++
++	pattern := buildPatternWithScheme(
++		nil, nil, scheme, criteria,
++		opts.Fuzzy, fuzzyAlgo, opts.Extended, opts.Case, opts.Normalize,
++		forward, withPos, false, opts.Nth, opts.Delimiter,
++		revision{}, []rune(query), nil, int32(opts.HeaderLines),
++	)
++
++	var withNth func([]Token, int32) string
++	if opts.WithNth != nil {
++		withNth = opts.WithNth(opts.Delimiter)
++	}
++	var acceptNth func([]Token, int32) string
++	if opts.AcceptNth != nil {
++		acceptNth = opts.AcceptNth(opts.Delimiter)
++	}
++
++	streaming := opts.Sort == 0 && !opts.Tac
++	shouldSort := !streaming && pattern.sortable && !pattern.IsEmpty()
++
++	return &HostMatcher{
++		opts:        opts,
++		scheme:      scheme,
++		criteria:    criteria,
++		pattern:     pattern,
++		withNth:     withNth,
++		acceptNth:   acceptNth,
++		streaming:   streaming,
++		shouldSort:  shouldSort,
++		tac:         opts.Tac,
++		headerLines: int32(opts.HeaderLines),
++	}, nil
++}
++
++// Streaming reports whether filter output streams in input order without sorting.
++func (m *HostMatcher) Streaming() bool { return m.streaming }
++
++// ShouldSort reports whether matched items are ordered by fzf relevance criteria.
++func (m *HostMatcher) ShouldSort() bool { return m.shouldSort }
++
++// Tac reports whether ties (or unsorted items) are ordered in reverse input order.
++func (m *HostMatcher) Tac() bool { return m.tac }
++
++// IsEmptyQuery reports whether the compiled pattern matches every non-header item.
++func (m *HostMatcher) IsEmptyQuery() bool { return m.pattern.IsEmpty() }
++
++// Match evaluates one input record at ordinal index using worker-owned slab
++// and optional ansiState (used when --ansi is set).
++func (m *HostMatcher) Match(raw []byte, index int32, slab *HostSlab, ansiState *HostANSIState) HostMatchResult {
++	if index < m.headerLines {
++		return HostMatchResult{}
++	}
++	item := m.buildItem(raw, index, ansiState)
++	if m.pattern.IsEmpty() {
++		return HostMatchResult{
++			Matched: true,
++			SortKey: 0,
++			Index:   index,
++			Output:  m.formatOutput(&item),
++		}
++	}
++	var s *util.Slab
++	if slab != nil {
++		s = slab.slab
++	}
++	res, _, _ := m.pattern.MatchItem(&item, false, s)
++	if res.item == nil {
++		return HostMatchResult{}
++	}
++	key := uint64(res.points[0]) | uint64(res.points[1])<<16 | uint64(res.points[2])<<32 | uint64(res.points[3])<<48
++	return HostMatchResult{
++		Matched: true,
++		SortKey: key,
++		Index:   index,
++		Output:  m.formatOutput(&item),
++	}
++}
++
++func (m *HostMatcher) buildItem(data []byte, index int32, state *HostANSIState) Item {
++	var item Item
++	processANSI := func(buf []byte) (util.Chars, *[]ansiOffset) {
++		if !m.opts.Ansi {
++			return util.ToChars(buf), nil
++		}
++		var prev *ansiState
++		if state != nil {
++			state.prevLine = state.line
++			prev = state.line
++		}
++		trimmed, offsets, newState := extractColor(string(buf), prev, nil)
++		if state != nil {
++			state.line = newState
++		}
++		return util.ToChars([]byte(trimmed)), offsets
++	}
++
++	if m.withNth == nil {
++		item.text, item.colors = processANSI(data)
++		item.text.Index = index
++		return item
++	}
++
++	rawCopy := make([]byte, len(data))
++	copy(rawCopy, data)
++	tokens := Tokenize(string(rawCopy), m.opts.Delimiter)
++	if m.opts.Ansi && len(tokens) > 1 {
++		var tokenState *ansiState
++		if state != nil && state.prevLine != nil {
++			dup := *state.prevLine
++			tokenState = &dup
++		}
++		for _, token := range tokens {
++			prevTokenState := tokenState
++			_, _, tokenState = extractColor(token.text.ToString(), tokenState, nil)
++			if prevTokenState != nil {
++				token.text.Prepend("\x1b[m" + prevTokenState.ToString())
++			} else {
++				token.text.Prepend("\x1b[m")
++			}
++		}
++	}
++	transformed := m.withNth(tokens, index)
++	item.text, item.colors = processANSI([]byte(transformed))
++	var maxColorOffset int32
++	if item.colors != nil {
++		for _, ansi := range *item.colors {
++			if ansi.color.bg >= 0 {
++				maxColorOffset = max(maxColorOffset, ansi.offset[1])
++			}
++		}
++	}
++	item.text.TrimTrailingWhitespaces(int(maxColorOffset))
++	item.text.Index = index
++	item.origText = &rawCopy
++	return item
++}
++
++func (m *HostMatcher) formatOutput(item *Item) string {
++	if m.acceptNth != nil {
++		return item.acceptNth(m.opts.Ansi, m.opts.Delimiter, m.acceptNth)
++	}
++	return item.AsString(m.opts.Ansi)
++}

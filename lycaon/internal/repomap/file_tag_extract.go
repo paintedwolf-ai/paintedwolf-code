@@ -2,7 +2,6 @@ package repomap
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -14,6 +13,9 @@ import (
 type FileTagOutcome struct {
 	Tags        []Tag
 	Definitions []DefinitionSpan
+	Calls       []CallReference
+	Units       []StructuralUnit
+	Callables   []CallableFact
 	Language    string
 	Failure     *tsparse.Failure
 	Skip        SkipStats
@@ -104,60 +106,99 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 		if !strings.HasPrefix(tag.Kind, "definition.") {
 			continue
 		}
+		startByte := int(tag.Range.StartByte)
+		endByte := int(tag.Range.EndByte)
+		startRow := int(tag.Range.StartPoint.Row)
+		endRow := int(tag.Range.EndPoint.Row)
+		endCol := int(tag.Range.EndPoint.Column)
+		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, startRow, endRow, endCol)
+		nameLine := int(tag.NameRange.StartPoint.Row) + 1
+		if tag.NameRange.EndByte <= tag.NameRange.StartByte {
+			nameLine = firstLine
+		}
 		out = append(out, DefinitionSpan{
 			Kind:      strings.TrimPrefix(tag.Kind, "definition."),
 			Name:      tag.Name,
-			StartByte: int(tag.Range.StartByte),
-			EndByte:   int(tag.Range.EndByte),
-			StartRow:  int(tag.Range.StartPoint.Row),
+			StartByte: startByte,
+			EndByte:   endByte,
+			StartRow:  startRow,
 			StartCol:  int(tag.Range.StartPoint.Column),
-			EndRow:    int(tag.Range.EndPoint.Row),
-			EndCol:    int(tag.Range.EndPoint.Column),
+			EndRow:    endRow,
+			EndCol:    endCol,
+			NameLine:  nameLine,
+			FirstLine: firstLine,
+			LastLine:  lastLine,
 		})
 	}
 	return out
 }
 
-// tagWithRecover returns only complete bounded parses.
-func tagWithRecover(tg *gotreesitter.Tagger, parse func() (*gotreesitter.Tree, error)) (tags []gotreesitter.Tag, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			tags, err = nil, &tsparse.Failure{Reason: "panic", Cause: fmt.Errorf("tag extraction panic: %v", recovered)}
-		}
-	}()
-	tree, err := parse()
-	if err != nil {
-		return nil, err
+func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+	if q == nil || tree == nil || tree.RootNode() == nil {
+		return nil
 	}
-	defer tree.Release()
-	return tg.TagTree(tree), nil
+	matches := q.Execute(tree)
+	if len(matches) == 0 {
+		return nil
+	}
+	source := tree.Source()
+	tags := make([]gotreesitter.Tag, 0, len(matches))
+	for _, m := range matches {
+		tag := extractTagFromMatch(m, source)
+		if tag.Kind != "" {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
 }
 
-func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
-	parsed := cache.tag(ctx, entry, src)
-	if parsed.noTagger {
-		return FileTagOutcome{
-			Language: entry.Name,
-			Skip:     SkipStats{NoTagger: 1},
+func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
+	var tag gotreesitter.Tag
+	for _, c := range m.Captures {
+		switch {
+		case c.Name == "name":
+			tag.Name = c.Node.Text(source)
+			tag.NameRange = c.Node.Range()
+		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
+			tag.Kind = c.Name
+			tag.Range = c.Node.Range()
 		}
 	}
+	if tag.Kind != "" && tag.Name == "" {
+		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		tag.NameRange = tag.Range
+	}
+	return tag
+}
+
+func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
+	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
 	if parsed.failure != nil {
 		skip := SkipStats{ParseFailed: 1}
 		if parsed.failure.Incomplete() {
 			skip = SkipStats{ParseIncomplete: 1}
 		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}
+		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
 	}
-	tags := definitionTags(rel, entry.Name, parsed.tags, src)
-	if len(tags) == 0 {
-		return FileTagOutcome{
-			Language: entry.Name,
-			Skip:     SkipStats{NoTags: 1},
-		}
+	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+}
+
+// FileTags projects successful extraction into the same file-relative
+// navigation result used by TagsFromBytes. Pass the original source bytes.
+func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
+	if !f.HasTagger {
+		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
-	return FileTagOutcome{
-		Tags:        tags,
-		Definitions: definitionSpans(parsed.tags),
-		Language:    entry.Name,
+	out := FileTagOutcome{
+		Tags:        definitionTags(rel, language, f.Tags, src),
+		Definitions: f.Definitions,
+		Calls:       f.Calls,
+		Units:       f.Units,
+		Callables:   f.Callables,
+		Language:    language,
 	}
+	if len(out.Tags) == 0 {
+		out.Skip.NoTags = 1
+	}
+	return out
 }
