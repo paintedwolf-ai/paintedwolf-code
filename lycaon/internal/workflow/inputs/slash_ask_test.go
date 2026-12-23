@@ -92,7 +92,7 @@ func TestSlashAskDoesNotResolveChoiceFeedback(t *testing.T) {
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Which API?",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: api.FeedbackResponseSingleChoice,
 					Options:      []string{"REST", "GraphQL"},
 				},
 			},

@@ -9,8 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -69,18 +71,40 @@ type commandSourceIdentity struct {
 func (s commandSourceIdentity) known() bool { return s.Revision != "" && s.Root != "" }
 
 func commandSourceReader(ctx context.Context, tctx tools.ToolContext, root string) func() commandSourceIdentity {
+	return failureReader(func() (sourcesnapshot.Snapshot, error) {
+		return sourceledger.FailureSourceSnapshot(ctx, tctx.Source.Observations, root)
+	}, nil)
+}
+
+func failureReader(capture func() (sourcesnapshot.Snapshot, error), share func(commandSourceIdentity)) func() commandSourceIdentity {
 	return sync.OnceValue(func() commandSourceIdentity {
-		return readCommandSource(ctx, tctx, root)
+		snapshot, err := capture()
+		revision, digest := sourceledger.VerificationIdentity(snapshot, err)
+		source := commandSourceIdentity{Revision: revision, Root: digest}
+		if share != nil && !snapshot.ComparisonOnly {
+			share(source)
+		}
+		return source
 	})
 }
 
-// commandSourceReaders shares one capture when failure and receipt scopes agree.
+// commandSourceReaders shares a settled failure capture with a same-root receipt.
+// A direct comparison during watcher lag cannot supply verification evidence.
 func commandSourceReaders(ctx context.Context, tctx tools.ToolContext, cwd string) (failure, verification func() commandSourceIdentity) {
 	root := commandFailureSourceRoot(tctx, cwd)
-	failure = commandSourceReader(ctx, tctx, root)
-	verification = failure
-	if receiptRoot := tools.HostWriteRoot(tctx); receiptRoot != root {
-		verification = commandSourceReader(ctx, tctx, receiptRoot)
+	receiptRoot := tools.HostWriteRoot(tctx)
+	var receipt sync.Once
+	var identity commandSourceIdentity
+	failure = failureReader(func() (sourcesnapshot.Snapshot, error) {
+		return sourceledger.FailureSourceSnapshot(ctx, tctx.Source.Observations, root)
+	}, func(source commandSourceIdentity) {
+		if root == receiptRoot {
+			receipt.Do(func() { identity = source })
+		}
+	})
+	verification = func() commandSourceIdentity {
+		receipt.Do(func() { identity = readCommandSource(ctx, tctx, receiptRoot) })
+		return identity
 	}
 	return failure, verification
 }
@@ -142,7 +166,7 @@ func (ft *CommandFailureTracker) begin(sessionID, approach, command string, obse
 	if state.LastApproach == approach && state.Count >= 3 {
 		known := state.Source.known() && current.known()
 		if !known || state.Source == current {
-			return nil, &toolrejection.ToolReject{Code: "COMMAND_FAILURE_LOOP", Data: map[string]any{
+			return nil, &toolrejection.ToolReject{Code: policycode.CommandFailureLoop, Data: map[string]any{
 				"command": command, "count": state.Count, "failure_source_unchanged": known,
 			}}
 		}

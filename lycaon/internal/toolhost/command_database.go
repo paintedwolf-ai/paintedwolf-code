@@ -7,9 +7,12 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -26,33 +29,76 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
+	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
+	if !ok {
+		return
+	}
+	rel, ok := recordrelations.Lookup(relName)
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		return
+	}
+	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     pin.SourceID,
+		Relation:     relName,
+		EvidenceKind: string(rel.Evidence.Kind),
+		RecordID:     id,
+		DirectQuery:  directQuery,
+		RootID:       rootID,
+		Sink:         sink,
+		Pipe:         pipe,
+	})
+}
+
+func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
+	for _, u := range reads {
+		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			DirectQuery:  u.DirectQuery,
+			RootID:       rootID,
+		})
+	}
+}
+
+func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary, root *projectpaths.ProgramPaths, args commandprogram.Fields) (string, bool) {
+	spec, ok, err := commandprogram.ResolveCommand(args)
+	if err != nil || !ok {
+		return "", false
+	}
+	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
+	if err != nil || len(bound.Operands()) == 0 {
+		return "", false
+	}
+	_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
+	if err != nil {
+		return "", false
+	}
+	tc := root.ToolContext()
+	effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
+	if err != nil {
+		return "", false
+	}
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	recordsScoped := false
+	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		recordsScoped = true
+	}
+	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+}
+
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
-		spec, ok, err := commandprogram.ResolveCommand(args)
-		if err != nil || !ok {
-			return "", false
-		}
-		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
-		if err != nil || len(bound.Operands()) == 0 {
-			return "", false
-		}
-		_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
-		if err != nil {
-			return "", false
-		}
-		tc := root.ToolContext()
-		effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
-		if err != nil {
-			return "", false
-		}
-		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		return commandmode.SelectDatabaseMode(bound, entry.Records() || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -83,7 +129,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		mode, known := commandmode.SelectDatabaseMode(bound, entry.Records() || !scope.Writable)
+		recordsScoped := false
+		if tc := paths.ToolContext(); boundary != nil {
+			if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+				recordsScoped = true
+			}
+		}
+		mode, known := commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
@@ -104,7 +156,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: cause.Code}, cause
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
 				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
 					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
@@ -117,12 +169,24 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				execution := request.Invocation.Identity.ExecutionID
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
-				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
+				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
-				output := &databaseOutput{sink: streams.Output}
+				sink, pipe := tools.RecordSinkFromContext(ctx)
+				dbKind := recordrelations.RootDatabase
+				if entry.Records() {
+					dbKind = recordrelations.RecordsDatabase
+				}
+				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
+				rootID := entry.RootID()
+				output := &databaseOutput{
+					sink: streams.Output,
+					onRecordPin: func(pin toolcontract.SourcePin) {
+						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
+					},
+				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
@@ -150,7 +214,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
-				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
+				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
+				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
 					outcome.EffectCertainty = toolcontract.EffectCompleted
@@ -188,9 +253,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return outcome, cause
 				}
 				if result.Partial() {
+					meaning, renderErr := incompleteMeaning(ctx, result)
+					if renderErr != nil {
+						return outcome, renderErr
+					}
 					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.UnresolvedNote(result.UnresolvedCalls))
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), meaning)
 				}
+				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
 				return outcome, err
 			}}, nil
 	}}
@@ -212,6 +282,16 @@ func NewReadOnlyDatabaseBroker(
 	execution string,
 ) (shell.Broker, error) {
 	return databaseBroker(parent, tc, boundary, catalog, memory, frame, parser, budget, execution, false)
+}
+
+// incompleteMeaning renders the pack's explanation of the typed status 3
+// fields. Diagnostic text from saved or revoked inputs is never relayed.
+func incompleteMeaning(ctx context.Context, result shell.Result) (string, error) {
+	return guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{
+		"incomplete_evidence": result.IncompleteEvidence,
+		"truncated_output":    result.OutputTruncated,
+		"unresolved_calls":    result.UnresolvedCalls,
+	})
 }
 
 // databaseBroker is shared by managed command and Portable Python. It never
@@ -245,7 +325,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture, PinnedAt: time.Now()}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}
@@ -254,80 +334,40 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if err != nil {
 		return nil, err
 	}
-	visibleRoots := make(map[string]bool, len(tc.Source.Roots))
-	for _, r := range tc.Source.Roots {
-		if !r.Outside && r.ID != "" {
-			visibleRoots[r.ID] = true
+	if boundary == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	if tc.Host.BindRecords != nil {
+		if err := tc.Host.BindRecords(parent, &tc); err != nil {
+			return nil, err
 		}
 	}
-	top := recordrelations.Topology{
-		SessionID:    tc.Identity.SessionID,
-		IsWorker:     tc.Source.WorkerBranchRoot != "",
-		VisibleRoots: visibleRoots,
+	reach, err := recordaccess.Reach(parent, tc, boundary)
+	if errors.Is(err, recordaccess.ErrUnavailable) {
+		return nil, workspace.ErrUnavailable
 	}
-	var reachPtr *recordrelations.Reach
-	if reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), nil, nil, top); ok {
-		reachPtr = &reach
-	}
-	if reachPtr != nil || tc.Host.RecordReaders != nil || tc.Host.RootRecordReaders != nil {
-		// Use the frame's logical RootsGeneration (Epoch) as the root
-		// incarnation, keeping workspace storage authority private.
-		incarnation := strconv.FormatInt(frame.Epoch(), 10)
-		rootByKey := make(map[string]rootLeaseIdentity, len(frame.Entries()))
-		for _, entry := range frame.Entries() {
-			if entry.Records() || entry.Key == "" || entry.RootID() == "" {
-				continue
-			}
-			rootByKey[entry.Key] = rootLeaseIdentity{
-				rootID:      entry.RootID(),
-				incarnation: incarnation,
-			}
-		}
-		return &reachBroker{
-			Broker:      base,
-			reach:       reachPtr,
-			readers:     tc.Host.RecordReaders,
-			rootReaders: tc.Host.RootRecordReaders,
-			rootByKey:   rootByKey,
-		}, nil
-	}
-	return base, nil
-}
-
-type rootLeaseIdentity struct {
-	rootID      string
-	incarnation string
-}
-
-type reachBroker struct {
-	shell.Broker
-	reach       *recordrelations.Reach
-	readers     *recordrelations.Readers
-	rootReaders func(rootID, incarnation string) *recordrelations.Readers
-	rootByKey   map[string]rootLeaseIdentity
-}
-
-func (b *reachBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
-	lease, err := b.Broker.Open(ctx, operand, readonly)
 	if err != nil {
 		return nil, err
 	}
-	if b.reach != nil {
-		lease.Reach = b.reach
-	}
-	if lease.RecordReaders == nil {
-		if lease.Records {
-			lease.RecordReaders = b.readers
-		} else if b.rootReaders != nil {
-			// Resolve the authenticated logical root ID and incarnation from the
-			// frame entry keyed by the opaque storage key; never pass the opaque
-			// key itself as a logical root ID.
-			if ident, ok := b.rootByKey[lease.RootID]; ok && ident.rootID != "" {
-				lease.RecordReaders = b.rootReaders(ident.rootID, ident.incarnation)
-			}
+	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
+	if tc.Host.BindRecordReadersForReach != nil {
+		var readers recordrelations.Readers
+		if tc.Host.RecordReaders != nil {
+			readers = *tc.Host.RecordReaders
 		}
+		tc.Host.BindRecordReadersForReach(reach, &readers)
+		tc.Host.RecordReaders = &readers
 	}
-	return lease, nil
+	incarnation := strconv.FormatInt(frame.Epoch(), 10)
+	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
+		if entry.Records() {
+			return tc.Host.RecordReaders
+		}
+		if tc.Host.RootRecordReaders == nil || entry.RootID() == "" {
+			return nil
+		}
+		return tc.Host.RootRecordReaders(entry.RootID(), incarnation)
+	})
 }
 
 // One invocation can acquire the same verified root more than once. Each

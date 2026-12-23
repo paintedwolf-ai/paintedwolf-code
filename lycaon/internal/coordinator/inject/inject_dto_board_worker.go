@@ -80,19 +80,18 @@ type BoardOrientationRootView struct {
 
 // BoardInjectData is the pongo data model for inject/board-orientation.md.
 type BoardInjectData struct {
-	Reader             prompts.Reader
-	PackSentinel       string
-	NowLine            string
-	OmitDelegation     bool
-	IncludeScanLegend  bool
-	RootCount          int
-	MultiRoot          bool
-	OrientationRoots   []BoardOrientationRootView
-	RootOmittedCount   int
-	WorkersOmitted     int
-	Lines              []BoardLineView
-	CanReadRootRecords bool
-	ScanCoverageQuery  string
+	Reader            prompts.Reader
+	PackSentinel      string
+	NowLine           string
+	OmitDelegation    bool
+	IncludeScanLegend bool
+	RootCount         int
+	MultiRoot         bool
+	OrientationRoots  []BoardOrientationRootView
+	RootOmittedCount  int
+	WorkersOmitted    int
+	Lines             []BoardLineView
+	ScanCoverageQuery string
 }
 
 const (
@@ -110,15 +109,10 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 	if multiRoot && scope == packboard.InjectScopeFull {
 		lineBudget = boardMultiRootDataBudget
 	}
-	scanBoard := boardScanOptionsFromReader(reader, snap)
-	orientLines, _ := packboard.FormatInjectBodyScopedWithOptions(snap, scope, packboard.OrientOpts{
-		OmitDelegation: omitDelegation,
-		Now:            now,
-		ScanBoard:      scanBoard,
-	}, lineBudget)
+	orientLines, _ := packboard.FormatInjectBodyScoped(snap, scope, omitDelegation, now, lineBudget)
 	var scanCoverageQuery string
-	if scanBoard.CanReadRootRecords && snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
-		scanCoverageQuery = packboard.ScanCoverageQuery(scanBoard.RootDBOperand, snap.Scans.CurrentAssessment.AssessmentID)
+	if snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
+		scanCoverageQuery = packboard.ScanCoverageQuery(scannedRootOperand(reader), snap.Scans.CurrentAssessment.AssessmentID)
 	}
 	nowLine := packboard.FormatNowLine(now)
 	lines := make([]BoardLineView, 0, len(orientLines))
@@ -150,80 +144,40 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		workersOmitted = len(named) - packboard.MaxOrientationWorkers
 	}
 	return BoardInjectData{
-		Reader:             reader,
-		PackSentinel:       packboard.InjectSentinel(scope),
-		NowLine:            nowLine,
-		OmitDelegation:     omitDelegation,
-		IncludeScanLegend:  includeScanLegend,
-		RootCount:          rootCount,
-		MultiRoot:          multiRoot,
-		OrientationRoots:   orientationRoots,
-		RootOmittedCount:   rootOmittedCount,
-		WorkersOmitted:     workersOmitted,
-		Lines:              lines,
-		CanReadRootRecords: scanBoard.CanReadRootRecords,
-		ScanCoverageQuery:  scanCoverageQuery,
+		Reader:            reader,
+		PackSentinel:      packboard.InjectSentinel(scope),
+		NowLine:           nowLine,
+		OmitDelegation:    omitDelegation,
+		IncludeScanLegend: includeScanLegend,
+		RootCount:         rootCount,
+		MultiRoot:         multiRoot,
+		OrientationRoots:  orientationRoots,
+		RootOmittedCount:  rootOmittedCount,
+		WorkersOmitted:    workersOmitted,
+		Lines:             lines,
+		ScanCoverageQuery: scanCoverageQuery,
 	}
 }
 
-func boardScanOptionsFromReader(reader prompts.Reader, snap api.BoardSnapshot) packboard.ScanBoardOptions {
+// scannedRootOperand is the reader's database operand for the active root,
+// which is the root a board reports scans of. It is empty when the reader may
+// not read that root's scan records.
+func scannedRootOperand(reader prompts.Reader) string {
 	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
-		return packboard.ScanBoardOptions{}
+		return ""
 	}
-	facts := reader.Facts()
+	facts, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
 	roots, _ := facts["workspace_roots"].([]map[string]any)
-	if len(roots) == 0 {
-		return packboard.ScanBoardOptions{}
-	}
-	chosen := selectScanBoardRoot(roots, facts, snap)
-	if chosen == nil {
-		return packboard.ScanBoardOptions{}
-	}
-	claim, ok := chosen["database"].(prompts.DatabaseClaim)
-	if !ok || strings.TrimSpace(claim.Operand) == "" {
-		return packboard.ScanBoardOptions{}
-	}
-	return packboard.ScanBoardOptions{
-		CanReadRootRecords: true,
-		RootDBOperand:      claim.Operand,
-	}
-}
-
-func selectScanBoardRoot(roots []map[string]any, facts map[string]any, snap api.BoardSnapshot) map[string]any {
-	if targetRootID, _ := facts["scan_root_id"].(string); strings.TrimSpace(targetRootID) != "" {
-		targetRootID = strings.TrimSpace(targetRootID)
-		for _, row := range roots {
-			if id, _ := row["id"].(string); strings.TrimSpace(id) == targetRootID {
-				return row
-			}
-		}
-		return nil
-	}
-	for _, orient := range snap.OrientationRoots {
-		if !orient.IsPrimary {
-			continue
-		}
-		for _, row := range roots {
-			label, _ := row["label"].(string)
-			variable, _ := row["variable"].(string)
-			if (orient.Variable != "" && strings.TrimSpace(variable) == strings.TrimSpace(orient.Variable)) ||
-				(orient.Label != "" && strings.TrimSpace(label) == strings.TrimSpace(orient.Label)) {
-				return row
-			}
-		}
-	}
 	for _, row := range roots {
-		if active, _ := row["active"].(bool); active {
-			return row
-		}
-		if primary, _ := row["primary"].(bool); primary {
-			return row
+		if row["is_active"] == true {
+			claim, _ := row["database"].(prompts.DatabaseClaim)
+			return claim.Operand
 		}
 	}
-	if len(roots) == 1 {
-		return roots[0]
-	}
-	return nil
+	return ""
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
@@ -287,10 +241,9 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"include_scan_legend": data.IncludeScanLegend,
 		"orientation_roots":   orientationRoots,
 		"root_omitted_count":  data.RootOmittedCount,
-		"workers_omitted":       data.WorkersOmitted,
-		"lines":                 lines,
-		"can_read_root_records": data.CanReadRootRecords,
-		"scan_coverage_query":   data.ScanCoverageQuery,
+		"workers_omitted":     data.WorkersOmitted,
+		"lines":               lines,
+		"scan_coverage_query": data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }

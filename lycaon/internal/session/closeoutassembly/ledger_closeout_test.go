@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -123,7 +124,7 @@ func TestStructuredWorkerSummaryCloseoutPreservesPinnedReport(t *testing.T) {
 	}})}
 	report, grounding := assembleGroundedLedgerCloseout(
 		evidence.CitationRoots{}, "implement_synthesis", ev, legs, draftOf(pinned), nil,
-		[]string{guidance.SynthHandleNotInLegsCode}, 2,
+		[]string{policycode.SynthHandleNotInLegs.String()}, 2,
 	)
 	if report.Synthesis != pinned {
 		t.Fatalf("fallback replaced pinned report: %q", report.Synthesis)
@@ -145,7 +146,7 @@ func TestLedgerFallbackDoesNotMarkStaleWorkerCitationTraced(t *testing.T) {
 	}}
 	report, grounding := assembleGroundedLedgerCloseout(
 		evidence.CitationRoots{}, "implement_synthesis", ev, legs, draftOf("Pinned report."), nil,
-		[]string{guidance.SynthHandleNotInLegsCode}, 3,
+		[]string{policycode.SynthHandleNotInLegs.String()}, 3,
 	)
 	if report.Synthesis != "Pinned report." {
 		t.Fatalf("fallback replaced pinned report: %q", report.Synthesis)
@@ -373,7 +374,7 @@ func TestHostAttachedCloseoutPreservesReportMetadata(t *testing.T) {
 	read := guidance.ReadCloseoutReport(answer+"\n[verify: inspection - Read the architecture.]\n[artifact:"+artifact+"]\n\n```json\n"+
 		`{"headline":"Project overview","summary":"Architecture inspected.","limits":["Runtime behavior not exercised."],"findings":[{"title":"Desktop application","impact":"Runs locally"}]}`+"\n```",
 		guidance.RetainedCloseout{}, true, citationmd.Options{})
-	report, grounding := assembleGroundedLedgerCloseout(evidence.CitationRoots{}, "implement_investigate", ev, nil, read.Draft, []string{artifact}, []string{guidance.InvestCitationsRequiredCode}, 0)
+	report, grounding := assembleGroundedLedgerCloseout(evidence.CitationRoots{}, "implement_investigate", ev, nil, read.Draft, []string{artifact}, []string{policycode.InvestCitationsRequired.String()}, 0)
 	if report.Synthesis != answer || report.Headline != "Project overview" || report.Summary != "Architecture inspected." || len(report.ArtifactIDs) != 1 || len(report.Findings) != 1 || len(report.Limits) != 1 {
 		t.Fatalf("host attachment changed report metadata: %+v", report)
 	}

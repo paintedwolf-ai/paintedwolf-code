@@ -63,6 +63,16 @@ func RecordsWrite(err error) (string, bool) {
 	return "", false
 }
 
+// RecordsReservedName returns the record relation whose name a refused new
+// table, view or index asked for.
+func RecordsReservedName(err error) (string, bool) {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) && denied.ReservedName != "" {
+		return denied.ReservedName, true
+	}
+	return "", false
+}
+
 // RecordsFilter returns the relation and the value a record read lacked.
 func RecordsFilter(err error) (*recordrelations.FilterRequiredError, bool) {
 	var missing *recordrelations.FilterRequiredError
@@ -97,7 +107,7 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 // SCAN_NOT_COMPLETE, SCAN_ACCOUNTING_NOT_IN_WORKFLOW).
 func RecordsCodedReject(err error) (recordrelations.CodedError, bool) {
 	var coded recordrelations.CodedError
-	if errors.As(err, &coded) && coded != nil && coded.RejectCode() != "" {
+	if errors.As(err, &coded) && coded != nil && !coded.RejectCode().IsZero() {
 		return coded, true
 	}
 	return nil, false
@@ -292,7 +302,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		return string(denied.Relation), true
 	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded:
 		return "", true
 	default:
 		return "", false
@@ -312,7 +322,7 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}
-	obj := s.store.policy.Objects[name]
+	obj := s.store.policy.Object("", name)
 	if obj.Kind != schema.Graph && obj.Kind != schema.Record && obj.Kind != schema.View {
 		return &lookupFailure{cause: err}
 	}

@@ -57,7 +57,8 @@ tasks:
     internal: true
     dir: scripts/commentlint
     cmds:
-      - go test -timeout 0 ./...
+      # The lane's one time limit, so t.Deadline() is set and a hang ends with Go's stacks.
+      - go test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name comments:check)s" ./...
 
   comments:check:
     desc: Test the source comment scanner and scan the repository
@@ -146,11 +147,6 @@ tasks:
 
   gitengine:fetch:
     desc: Download and SHA-256-verify the pinned Git toolchain into engine-root/gitengine
-    sources:
-      - lycaon/config/gitengine/pin.yaml
-      - '{{.SCRIPTS_DIR}}/gitengine-fetch.sh'
-    generates:
-      - lycaon-den/src-tauri/engine-root/gitengine/VERSION
     cmds:
       - bash {{.SCRIPTS_DIR}}/gitengine-fetch.sh
 
@@ -282,6 +278,12 @@ tasks:
   scripts:coverage:changes:
     desc: Scripts Python statements the change adds or modifies must be tested, subprocesses included (floors and suites in scripts/coverage-policy.json)
     cmds:
+      # Managed verification forces execution, which skips Task preconditions.
+      - &require-editor-fixtures |
+        if [ ! -d lycaon-den/node_modules ]; then
+          echo 'lycaon-den/node_modules missing — run ./task setup-dev -- --frontend' >&2
+          exit 1
+        fi
       - python3 {{.SCRIPTS_DIR}}/coverage_changes.py python
 
   check:coverage:
@@ -343,11 +345,8 @@ tasks:
       the CI and release script suites. -- -k <pattern> (repeatable, ORed) selects
       unittest cases; -- --every-suite runs every suite scripts:coverage:changes
       measures. Needs minisign for the release signing fixtures.
-    # The upgrade semantics fixtures run Den's editor codecs from its installed packages.
-    preconditions:
-      - sh: test -d lycaon-den/node_modules
-        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
+      - *require-editor-fixtures
       - python3 {{.SCRIPTS_DIR}}/ci_policy/runner_tests.py {{.CLI_ARGS}}
 
   test:stress:
@@ -359,6 +358,12 @@ tasks:
     desc: Integration harness tests (test/wiring); included in test:full
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:wiring -- {{.CLI_ARGS}}
+
+  test:prompt-cache:qualify:
+    desc: 'Judge candidate prompt-cache wire captures against base captures (-- -base DIR -candidate DIR [-negative DIR] [-out FILE])'
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./test/wiring/promptcache/qualify/cmd/promptcache-qualify {{.CLI_ARGS}}
 
   test:integration:
     desc: Assembled Go component tests and randomized SQLite lifecycle properties
@@ -524,7 +529,7 @@ tasks:
     desc: CI guard — fail on bare t.Fatal(err) patterns, or tests whose verdict depends on elapsed time (Go, Python, TypeScript, Rust)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/rewrite-fail-messages.py --check
-      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout 0 ./...
+      - go -C {{.SCRIPTS_DIR}}/testsleep test -timeout "$(python3 {{.SCRIPTS_DIR}}/test-execution.py backstop --name test:fail-messages:check)s" ./...
       - go -C {{.SCRIPTS_DIR}}/testsleep run . --root ../../lycaon
       - python3 {{.SCRIPTS_DIR}}/testclock/check.py
 
@@ -549,7 +554,7 @@ tasks:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
   test:security:
-    desc: Security HTTP journey E2E (test/security; full run, not -short)
+    desc: Security HTTP journey E2E and escape suite (test/security; full run, not -short)
     # HTTP journeys need a wider per-package budget.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:security -- {{.CLI_ARGS}}
@@ -932,6 +937,19 @@ tasks:
         vars:
           LYCAON_DB_FRESH: '1'
 
+  debug:queue-replay:
+    desc: Compare per-request waits across two verification checkouts
+    summary: |
+      Record with -- --record SECONDS > trace.jsonl, then compare with
+      -- trace.jsonl BEFORE AFTER. Both checkout paths must be trusted.
+      Replay preserves observed batch membership and runtimes. Null means
+      no matching start was observed or projected within the recording.
+    silent: true
+    env:
+      PYTHONPATH: '{{.SCRIPTS_DIR}}'
+    cmds:
+      - python3 -B -m verification_lifecycle.queue_replay {{.CLI_ARGS}}
+
   debug:tail:
     desc: 'Follow sidecar slog capture log (LYCAON_LOG_FILE or latest session sidecar.log)'
     cmds:
@@ -1245,20 +1263,49 @@ tasks:
     cmds:
       - go run ./cmd/codegen-tool-command-equivalence --root . --check
 
+  codegen:toolchain-catalog:
+    desc: Generate the toolchain catalog table from internal/toolchain/catalog.yaml
+    dir: '{{.GO_DIR}}'
+    sources:
+      - cmd/codegen-toolchain-catalog/**/*
+      - internal/toolchain/catalog.yaml
+      - config/packs/painted-wolf/security/host/package-execution-managers.yaml
+    generates:
+      - internal/toolchain/catalog.generated.go
+    cmds:
+      - go run ./cmd/codegen-toolchain-catalog --root .
+
+  codegen:toolchain-catalog:check:
+    desc: Fail if the generated toolchain catalog is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-toolchain-catalog --root . --check
+
   codegen:guidance-registry:
-    desc: Regenerate schemas/guidance_registry.json from stock pack policy/ dirs (never rewrites hint YAML)
+    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, and docs/generated/host-facts.md from stock pack catalogs (never rewrites hint YAML)
     dir: '{{.GO_DIR}}'
     generates:
       - ../schemas/guidance_registry.json
       - internal/prompts/reader_facts.generated.go
+      - internal/workflow/review/facts.generated.go
+      - internal/oar/review_bindings.generated.go
+      - internal/oar/fact_keys.generated.go
+      - ../docs/generated/host-facts.md
+      - internal/prompts/reader_free_templates.generated.go
+      - internal/policycode/codes.generated.go
+      - internal/policycode/stock.generated.go
     cmds:
+      - go run ./cmd/codegen-reader-facts --root .
       - go run ./cmd/codegen-guidance-registry --root .
+      - go run ./cmd/codegen-policy-codes --root .
 
   codegen:guidance-registry:check:
-    desc: Fail if guidance_registry.json is stale vs stock pack policy/
+    desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
     dir: '{{.GO_DIR}}'
     cmds:
+      - go run ./cmd/codegen-reader-facts --root . --check
       - go run ./cmd/codegen-guidance-registry --root . --check
+      - go run ./cmd/codegen-policy-codes --root . --check
 
   oar:vendor:
     desc: Copy the Open Agent Rules schemas + vocabulary from the standard into schemas/oar/ (lycaon consumes the standard; it does not publish it)
@@ -1319,24 +1366,38 @@ tasks:
       - go run ./cmd/codegen-approval-explanations --check
 
   codegen:vocabulary-catalog:
-    desc: Regenerate the committed workflow vocabulary catalog snapshot
+    desc: Regenerate the workflow vocabulary and denied term tables
     dir: '{{.GO_DIR}}'
     sources:
       - internal/vocabulary/**
+      - ../schemas/agent-public-retirements.json
       - cmd/codegen-vocabulary-catalog/**/*
+    generates:
+      - ../schemas/workflow_vocabulary.json
+      - internal/vocabulary/denied_terms.generated.go
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
 
   codegen:vocabulary-catalog:check:
-    desc: Fail if the workflow vocabulary catalog snapshot is stale
+    desc: Check the workflow vocabulary and denied term tables
     dir: '{{.GO_DIR}}'
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json --check
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
+        --check
 
   codegen:native-tool-contracts:
     desc: >-
-      Generate host approval membership, exact invocation contracts and HTTP
-      argument egress from pack native-tools.yaml and tool schemas
+      Generate host approval membership, exact invocation contracts, wait/watch
+      condition kinds, and HTTP argument egress from pack native-tools.yaml and
+      tool schemas
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/native-tools.yaml
@@ -1350,12 +1411,18 @@ tasks:
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
+      - internal/watchkind/kinds.generated.go
+      - pkg/api/watch_condition_kinds.generated.go
+      - ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
       - internal/secretmatch/http_arguments.generated.go
     cmds:
       - >-
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
 
@@ -1367,6 +1434,9 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
         --check
@@ -1432,6 +1502,7 @@ tasks:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
+      - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
@@ -1439,6 +1510,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
 
@@ -1448,6 +1520,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
         --check
@@ -1499,26 +1572,52 @@ tasks:
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
   codegen:host-markers:
-    desc: Generate Den bindings for host transcript markers and worker leg statuses
+    desc: Generate Den bindings for host transcript markers, worker leg statuses, and overlay directory metadata
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-host-markers/**/*
       - internal/hostmarker/**/*
       - internal/session/workercompletion/leg_status.go
+      - internal/settingsoverlay/basenames.go
+      - pkg/api/completion_leg_status_ids.generated.go
+      - ../docs/openapi/vocab/CompletionLegStatus.yaml
     generates:
       - ../lycaon-den/src/chat/host-markers.generated.ts
+      - config/runtime/scanners/overlay-dir.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-host-markers
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
 
   codegen:host-markers:check:
-    desc: Fail if the Den host-marker bindings are stale
+    desc: Fail if the generated host-marker or overlay-directory bindings are stale
     dir: '{{.GO_DIR}}'
     cmds:
       - >-
         go run ./cmd/codegen-host-markers --check
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
+
+  codegen:credential-names:
+    desc: Generate the credential-name table from security/host/credential-names.yaml
+    dir: '{{.GO_DIR}}'
+    sources:
+      - config/packs/painted-wolf/security/host/credential-names.yaml
+      - cmd/codegen-credential-names/**/*
+      - internal/credentialname/credentialname.go
+      - internal/secretmatch/variable.go
+    generates:
+      - internal/credentialname/names.generated.go
+      - ../lycaon-den/src/api/secret-variable-names.generated.ts
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --out-ts ../lycaon-den/src/api/secret-variable-names.generated.ts
+
+  codegen:credential-names:check:
+    desc: Fail if the credential-name table is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --out-ts ../lycaon-den/src/api/secret-variable-names.generated.ts --check
 
   codegen:web-research-catalog:
     desc: >-
@@ -1556,15 +1655,20 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-contribution-facts/**/*
+      - cmd/internal/denvocab/**/*
       - internal/contribution/vocabulary.go
+      - internal/contribution/shell_vocabulary.go
+      - internal/hostos/*.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+      - ../lycaon-den/shared/shell-vocabulary.generated.ts
     cmds:
       - >-
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
 
   codegen:contribution-facts:check:
     desc: Fail if the contribution fact or reserved-chord codegen output is stale
@@ -1574,6 +1678,7 @@ tasks:
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
         --check
 
   codegen:browser-driver:
@@ -1724,9 +1829,12 @@ tasks:
       - '{{.SCRIPTS_DIR}}/repo-snapshot-lock.sh'
       - '{{.SCRIPTS_DIR}}/snapshot-publish.sh'
       - lycaon/cmd/codegen-operations/**/*
+      - lycaon/cmd/internal/denvocab/**/*
     generates:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts
+      - lycaon-den/src/api/vocab.generated.ts
+      - lycaon-den/src/api/schema-bounds.generated.ts
       - lycaon/internal/api/operations.generated.go
       - lycaon/pkg/api/types.generated.go
       - lycaon/pkg/api/types_index.generated_test.go
@@ -1797,6 +1905,9 @@ tasks:
     preconditions:
       - sh: command -v curl && command -v jq && command -v sqlite3 && command -v node
         msg: curl, jq, sqlite3, and node required for upgrade corpus seed
+      # The editor fixtures run Den's Yjs and CodeMirror codecs from its installed packages.
+      - sh: test -d lycaon-den/node_modules
+        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
       - bash {{.SCRIPTS_DIR}}/upgrade-corpus-seed.sh {{.CLI_ARGS}}
 
@@ -1807,6 +1918,8 @@ tasks:
     preconditions:
       - sh: command -v curl && command -v jq && command -v python3 && command -v sqlite3 && command -v node
         msg: curl, jq, python3, sqlite3, and node required for upgrade corpus boot
+      - sh: test -d lycaon-den/node_modules
+        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
       - bash {{.SCRIPTS_DIR}}/upgrade-corpus-boot.sh {{.CLI_ARGS}}
 

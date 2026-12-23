@@ -7,8 +7,8 @@ import (
 
 // Title prepares the bounded subtitle while the original arguments are resident.
 func Title(tool string, args map[string]any) string {
-	tool = strings.ToLower(tool)
-	if need, ok := args["need"].(string); ok && (tool == "request_tools" || tool == "skills_read") && strings.HasPrefix(strings.TrimSpace(need), "discovery:") {
+	tool = PresentedName(strings.ToLower(strings.TrimSpace(tool)))
+	if need, ok := args["need"].(string); ok && IsDiscovery(tool) && strings.HasPrefix(strings.TrimSpace(need), "discovery:") {
 		return "Available catalog"
 	}
 	if tool == "page_act" {
@@ -39,16 +39,6 @@ func Title(tool string, args map[string]any) string {
 	return argLine(args["description"])
 }
 
-var waitConditionPriority = []string{
-	"process_done",
-	"http_ready",
-	"port_ready",
-	"overlay_promote_pending",
-	"scan_done",
-	"all_workers_idle",
-	"next_worker_done",
-}
-
 func waitReason(args map[string]any) string {
 	reason := argLine(args["reason"])
 	if strings.EqualFold(reason, "waiting") {
@@ -74,30 +64,22 @@ func waitTitle(args map[string]any) string {
 }
 
 func waitConditionTitle(kind string, entry map[string]any) string {
+	label := waitConditionLabels[kind]
 	switch kind {
-	case "process_done":
-		return "Waiting for a command to finish"
 	case "http_ready":
 		if url := argLine(entry["url"]); url != "" {
-			return shortLine(joinTitle("Waiting for a service", url))
+			return shortLine(joinTitle(label, url))
 		}
-		return "Waiting for a service"
 	case "port_ready":
 		if port := waitPort(entry["port"]); port != "" {
 			host := argLine(entry["host"])
 			if host == "" {
 				host = "localhost"
 			}
-			return shortLine(joinTitle("Waiting for a port", host+":"+port))
+			return shortLine(joinTitle(label, host+":"+port))
 		}
-		return "Waiting for a port"
-	case "overlay_promote_pending":
-		return "Waiting to combine results"
-	case "scan_done":
-		return "Waiting for search to finish"
-	default:
-		return "Waiting for workers"
 	}
+	return label
 }
 
 func waitPort(value any) string {

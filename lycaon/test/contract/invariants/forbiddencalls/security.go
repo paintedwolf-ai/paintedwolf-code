@@ -19,10 +19,18 @@ var security = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		registered := settingsoverlay.SettingsOverlayBasenames()
 		r.Expect(len(registered), "registered overlay basenames")
+		joinTargets := []invariants.Identity{
+			{Pkg: "path/filepath", Name: "Join"},
+			{Pkg: "path", Name: "Join"},
+		}
 		dirs := []string{"internal/settings", "internal/mcp", "internal/llm", "internal/standingpatterns"}
 		for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest && contains(dirs, f.Dir) }, dirs...) {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) != "Join" || len(call.Args) < 3 {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) < 3 {
 					return
 				}
 				dir, _ := invariants.StringLit(call.Args[len(call.Args)-2])
@@ -30,7 +38,7 @@ var security = []invariants.Invariant{{
 				if dir == settingsoverlay.DirName() && ok && !strings.Contains(base, "/") && !contains(registered, base) {
 					r.ReportAt(call.Pos(), "joins %s/%s, which SettingsOverlayBasenames does not register", dir, base)
 				}
-			})
+			}, joinTargets...)
 		}
 	},
 }, {
@@ -87,15 +95,27 @@ var security = []invariants.Invariant{{
 	Name:    "settings-adds-no-command-matchers",
 	Anchors: []invariants.Anchor{invariants.Func("internal/settings", "MatchCommandPattern")},
 	Check: func(r *invariants.Run) {
+		matcherTargets := []invariants.Identity{
+			{Pkg: "strings", Name: "Contains"},
+			{Pkg: "strings", Name: "HasPrefix"},
+			{Pkg: "strings", Name: "ContainsAny"},
+			{Pkg: "strings", Name: "HasSuffix"},
+			{Pkg: "regexp", Name: "MatchString"},
+			{Pkg: "regexp", Name: "Match"},
+			{Pkg: "regexp", Name: "Compile"},
+			{Pkg: "regexp", Name: "MustCompile"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/settings") {
 			f.Funcs(func(fn *ast.FuncDecl) {
-				f.Calls(fn.Body, func(call *ast.CallExpr, pkg, name string) {
-					matcher := pkg == "strings" && contains([]string{"Contains", "HasPrefix", "ContainsAny", "HasSuffix"}, name) ||
-						pkg == "regexp" && contains([]string{"MatchString", "Match", "Compile", "MustCompile"}, name)
-					if matcher && len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
-						r.ReportAt(call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, pkg, name)
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						return
 					}
-				})
+					call := ref.Node.(*ast.CallExpr)
+					if len(call.Args) > 0 && argLooksLikeCommandOrArgv(call.Args[0]) {
+						r.ReportAt(call.Pos(), "%s matches %s.%s on a command or argv", fn.Name.Name, ref.Object.Pkg, ref.Object.Name)
+					}
+				}, matcherTargets...)
 			})
 		}
 	},
@@ -167,19 +187,24 @@ var approvalMint = []invariants.Invariant{{
 		{Key: "internal/api/harness_approval.go", Reason: "the harness control plane raises a card for driven test stacks"},
 	},
 	Check: func(r *invariants.Run) {
+		const hitlPkg = "github.com/lycaon/lycaon/internal/hitl"
+		toolApprovalKind := invariants.Identity{Pkg: "github.com/lycaon/lycaon/pkg/api", Name: "CheckpointKindToolApproval"}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if !f.Imports(hitlPkg) {
+				continue
+			}
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok {
+				if !ok || invariants.TypeName(lit.Type) != "CheckpointRequest" {
 					return true
 				}
-				if pkg, name, ok := f.Qualified(lit.Type); !ok || pkg != "github.com/lycaon/lycaon/internal/hitl" || name != "CheckpointRequest" {
+				if id, ok := r.Qualified(f, lit.Type); !ok || !id.Is(hitlPkg, "CheckpointRequest") {
 					return true
 				}
 				toolApproval := false
-				f.Selectors(lit, func(_ *ast.SelectorExpr, pkg, name string) {
-					toolApproval = toolApproval || pkg == "github.com/lycaon/lycaon/pkg/api" && name == "CheckpointKindToolApproval"
-				})
+				r.RefsTo(f, lit, func(invariants.Reference) {
+					toolApproval = true
+				}, toolApprovalKind)
 				if toolApproval && !r.Exempt(f.Rel) {
 					r.ReportAt(lit.Pos(), "mints a tool_approval checkpoint outside the raise seams")
 				}
@@ -214,7 +239,7 @@ var runnerNeutrality = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/sensitivepath", "Catalog.ClassifyResolved")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "Match" && sel.Sel.Name != "MatchCovering" {
 					return
@@ -237,14 +262,24 @@ var trustChain = []invariants.Invariant{{
 	Name:    "trust-chain-has-closed-inputs",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "CommandWithLaunchMark"), invariants.Func("internal/confine", "runHelper")},
 	Check: func(r *invariants.Run) {
+		osTargets := []invariants.Identity{
+			{Pkg: "os", Name: "Getenv"},
+			{Pkg: "os", Name: "LookupEnv"},
+			{Pkg: "os", Name: "Open"},
+			{Pkg: "os", Name: "OpenFile"},
+			{Pkg: "os", Name: "ReadFile"},
+			{Pkg: "os", Name: "Readlink"},
+		}
 		for _, name := range []string{"CommandWithLaunchMark", "runHelper"} {
 			fn := r.FuncDecl("internal/confine", name)
 			f := r.Declaration("internal/confine", name).File
-			f.Calls(fn.Body, func(call *ast.CallExpr, pkg, callee string) {
-				if pkg != "os" {
+			r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					r.ReportAt(ref.Pos, "%s uses os.%s as a value; its arguments cannot be checked", name, ref.Object.Name)
 					return
 				}
-				switch callee {
+				call := ref.Node.(*ast.CallExpr)
+				switch ref.Object.Name {
 				case "Getenv", "LookupEnv":
 					if literalArgMatches(call, mentionsProfile) {
 						r.ReportAt(call.Pos(), "%s reads a profile from the environment", name)
@@ -254,7 +289,7 @@ var trustChain = []invariants.Invariant{{
 						r.ReportAt(call.Pos(), "%s reads a profile from a file; pass it over the pipe", name)
 					}
 				}
-			})
+			}, osTargets...)
 			invariants.StringLits(fn.Body, func(lit *ast.BasicLit, value string) {
 				if strings.HasPrefix(value, "--") && !contains(trustChainHelperFlags, value) &&
 					(strings.Contains(value, "profile") || strings.Contains(value, "sandbox")) {

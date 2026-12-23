@@ -40,7 +40,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import rows as rowfile  # noqa: E402
 from corpus import Corpus  # noqa: E402
-from replay_eval import Engine, ece, option_answer  # noqa: E402
+from replay_eval import Engine, decide_request, ece, option_answer, rank_request  # noqa: E402
 
 
 def fbeta(tp, fp, fn, beta):
@@ -83,12 +83,12 @@ def main():
                 wanted = set(request.get("after") or []) | rowfile.relevant(rowfile.need_pairs(ex, n))
                 if not rest or not wanted & set(rest):
                     continue
-                scores = engine.call({"method": "rank", "head": "unit-rank", "task": request["need"], "candidates": [tool_cards[t] for t in rest]})["scores"]
+                scores = engine.call(rank_request(request["need"], rest, tool_cards))["scores"]
                 request_pairs.append([(scores[i], rest[i] in wanted) for i in range(len(rest))])
             if ex["partial"]:
                 continue
             qs = corpus.row_questions(ex)
-            answers = engine.call({"method": "decide", "head": "turn-load", "state": ex["state"], "questions": qs})["answers"]
+            answers = engine.call(decide_request(ex["state"], qs))["answers"]
             targets = rowfile.tool_targets(ex, args.tool_truth)
             for name in qs.get("tools", {}).get("options", {}):
                 if targets.get(name, 0) is None:
@@ -97,7 +97,7 @@ def main():
                 tool_pairs.append((0.0 if p is None else p, targets.get(name, 0) == 1, ex["host"]))
             judged = rowfile.skill_pairs(ex)
             if roster and judged:
-                scores = engine.call({"method": "rank", "head": "unit-rank", "task": ex["state"]["user"], "candidates": [cards[name] for name in roster]})["scores"]
+                scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
                 best = max(range(len(scores)), key=lambda i: scores[i])
                 skill_tops.append((scores[best], roster[best] in rowfile.relevant(judged)))
     finally:

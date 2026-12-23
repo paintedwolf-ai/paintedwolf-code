@@ -6,9 +6,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"time"
 
+	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
 const maxReleaseManifestBytes = 2 << 20
@@ -18,7 +19,7 @@ func releaseClient(client *http.Client) *http.Client {
 	if client != nil {
 		selected = *client
 	} else {
-		selected.Timeout = 30 * time.Minute
+		selected = *httpclient.Download(egressclass.BundledScannerDownload)
 	}
 	previous := selected.CheckRedirect
 	selected.CheckRedirect = func(request *http.Request, via []*http.Request) error {
@@ -51,7 +52,11 @@ func openReleaseURL(ctx context.Context, location string, client *http.Client) (
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
-		return nil, fmt.Errorf("release request returned HTTP %d", response.StatusCode)
+		return nil, &httpclient.HTTPStatusError{
+			StatusCode: response.StatusCode,
+			RetryAfter: response.Header.Get("Retry-After"),
+			Message:    fmt.Sprintf("release request returned HTTP %d", response.StatusCode),
+		}
 	}
 	return response, nil
 }
@@ -85,29 +90,32 @@ func (r *releaseContextReader) Read(data []byte) (int, error) {
 	return r.reader.Read(data)
 }
 
-func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions) error {
-	var reader io.Reader
+func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions, policy httpclient.RetryPolicy) error {
 	if options.Archive != "" {
 		file, err := openReleaseFile(options.Archive)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = file.Close() }()
-		reader = file
-	} else {
-		if options.Offline {
-			return fmt.Errorf("pinned opengrep release is unavailable in offline cache")
-		}
+		return replaceReleaseArchive(ctx, root, pin, file)
+	}
+	if options.Offline {
+		return fmt.Errorf("pinned opengrep release is unavailable in offline cache")
+	}
+	return httpclient.DoRetry(ctx, policy, func(int) error {
 		response, err := openReleaseURL(ctx, pin.URL, options.Client)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = response.Body.Close() }()
-		reader = response.Body
 		if response.ContentLength >= 0 && response.ContentLength != pin.Bytes {
 			return fmt.Errorf("release content length differs from pinned size")
 		}
-	}
+		return replaceReleaseArchive(ctx, root, pin, response.Body)
+	})
+}
+
+func replaceReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, reader io.Reader) error {
 	_, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location: fseffect.Location{Root: root, Rel: pin.SHA256 + ".tar.gz"},
 		Source:   io.LimitReader(&releaseContextReader{ctx: ctx, reader: reader}, pin.Bytes+1), Mode: 0o600,

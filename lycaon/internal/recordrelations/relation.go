@@ -5,54 +5,57 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type statementScopeKey struct{}
 
-// StatementScope identifies one SQL statement execution so record readers can
-// share bounded per-statement state (never across reused caller contexts) and
-// report scoped truncation or incompleteness back to the SQL shell.
+// StatementScope identifies one SQL statement execution, so a reader can share
+// work within a statement and never across reused caller contexts. It holds the
+// values Shared opened. A statement reads its relations one at a time, so it
+// needs no lock.
 type StatementScope struct {
-	mu         sync.Mutex
-	incomplete string
+	shared   map[any]any
+	releases []func()
 }
 
 // WithStatementScope attaches a fresh StatementScope to ctx for one statement.
-func WithStatementScope(ctx context.Context) (context.Context, *StatementScope) {
-	s := &StatementScope{}
-	return context.WithValue(ctx, statementScopeKey{}, s), s
+func WithStatementScope(ctx context.Context) context.Context {
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{shared: map[any]any{}})
 }
 
-// StatementScopeFrom returns the active SQL StatementScope, or nil outside a statement.
-func StatementScopeFrom(ctx context.Context) *StatementScope {
-	if ctx == nil {
-		return nil
+// End releases what the statement's readers shared, last opened first.
+func (s *StatementScope) End() {
+	for i := len(s.releases) - 1; i >= 0; i-- {
+		s.releases[i]()
 	}
+	s.shared, s.releases = map[any]any{}, nil
+}
+
+// StatementScopeFrom returns the active StatementScope, or nil outside a statement.
+func StatementScopeFrom(ctx context.Context) *StatementScope {
 	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
 	return s
 }
 
-// MarkIncomplete records a scoped incompleteness reason on the current statement.
-func (s *StatementScope) MarkIncomplete(reason string) {
-	if s == nil || reason == "" {
-		return
-	}
-	s.mu.Lock()
-	if s.incomplete == "" {
-		s.incomplete = reason
-	}
-	s.mu.Unlock()
-}
-
-// IncompleteReason returns the first scoped incompleteness reason recorded on s.
-func (s *StatementScope) IncompleteReason() string {
+// Shared returns the statement's value for key, opening it on first use. The
+// statement releases it. Outside a statement the caller does, through the
+// returned function.
+func Shared[T any](ctx context.Context, key any, open func(context.Context) (T, func(), error)) (T, func(), error) {
+	s := StatementScopeFrom(ctx)
 	if s == nil {
-		return ""
+		return open(ctx)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.incomplete
+	if value, ok := s.shared[key].(T); ok {
+		return value, func() {}, nil
+	}
+	value, release, err := open(ctx)
+	if err != nil {
+		return value, func() {}, err
+	}
+	s.shared[key], s.releases = value, append(s.releases, release)
+	return value, func() {}, nil
 }
 
 // Relation is the compiled form of one catalog entry and its DDL columns.
@@ -129,7 +132,7 @@ var ErrNoReader = errors.New("record relation has no reader")
 // stop channel with their typed code and facts.
 type CodedError interface {
 	error
-	RejectCode() string
+	RejectCode() policycode.Code
 	RejectData() map[string]any
 }
 
@@ -197,36 +200,37 @@ type ReadRow struct {
 }
 
 // read dispatches one statement read to a bound reader.
-type reader func(context.Context, Request) ([]ReadRow, error)
+type reader func(context.Context, Request) ([]ReadRow, []CoverageEntry, error)
 
 // Serves reports whether a reader is bound for a relation.
 func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != nil }
 
 // ReadRows calls the reader bound for a relation once and returns its rows
-// with per-row untrusted flags in visible column order.
-func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, error) {
+// with per-row untrusted flags in visible column order alongside any typed
+// coverage gaps.
+func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, []CoverageEntry, error) {
 	if r == nil {
-		return nil, ErrNoReader
+		return nil, nil, ErrNoReader
 	}
 	read := r.reader(name)
 	if read == nil {
-		return nil, ErrNoReader
+		return nil, nil, ErrNoReader
 	}
 	return read(ctx, req)
 }
 
 // Read calls the reader bound for a relation once and returns its rows as
-// SQLite values in visible column order.
-func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, error) {
-	rows, err := r.ReadRows(ctx, name, req)
+// SQLite values in visible column order alongside any typed coverage gaps.
+func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []CoverageEntry, error) {
+	rows, cov, err := r.ReadRows(ctx, name, req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([][]any, len(rows))
 	for i, row := range rows {
 		out[i] = row.Values
 	}
-	return out, nil
+	return out, cov, nil
 }
 
 func text(v *string) any {
@@ -251,14 +255,22 @@ type untrustedRow interface {
 	isUntrusted() bool
 }
 
-func adapt[T row](read func(context.Context, Request) ([]T, error)) reader {
+func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
 	if read == nil {
 		return nil
 	}
-	return func(ctx context.Context, req Request) ([]ReadRow, error) {
-		rows, err := read(ctx, req)
+	return func(ctx context.Context, req Request) ([]ReadRow, []CoverageEntry, error) {
+		rel, ok := Lookup(string(name))
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown record relation %s", name)
+		}
+		rows, incomplete, err := read(ctx, req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		coverage, err := validateIncomplete(rel, incomplete)
+		if err != nil {
+			return nil, nil, err
 		}
 		out := make([]ReadRow, len(rows))
 		for i, r := range rows {
@@ -268,6 +280,6 @@ func adapt[T row](read func(context.Context, Request) ([]T, error)) reader {
 			}
 			out[i] = ReadRow{Values: r.values(), Untrusted: untrusted}
 		}
-		return out, nil
+		return out, coverage, nil
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
@@ -82,6 +83,23 @@ type SnapshotBuilder struct {
 	Worktree func(ctx context.Context, sessionID string) *api.BoardGitWorktree
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+
+	flagsOnce sync.Once
+	flags     *standingFlagCache
+}
+
+func (b *SnapshotBuilder) standingFlagCache() *standingFlagCache {
+	b.flagsOnce.Do(func() {
+		if b.flags == nil {
+			b.flags = newStandingFlagCache(standingpatterns.CountFlags)
+		}
+	})
+	return b.flags
+}
+
+// Close stops standing-flag loads and waits for running ones to return.
+func (b *SnapshotBuilder) Close(ctx context.Context) error {
+	return b.standingFlagCache().drain(ctx)
 }
 
 // Build scopes workers and workflows to the session, and repository facts to the workspace.
@@ -90,9 +108,6 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	buildStart := time.Now()
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if level == "" {
-		level = api.BoardDetailLevelCompact
 	}
 	sessionID = strings.TrimSpace(sessionID)
 
@@ -171,11 +186,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 }
 
 func (b *SnapshotBuilder) loadHost(ctx context.Context, languages []string) *api.BoardHostSlice {
-	target := b.DefaultExecutionTarget
-	if target == "" {
-		target = api.ExecutionTargetLocal
-	}
-	host := platform.BoardHost(target)
+	host := platform.BoardHost(b.DefaultExecutionTarget)
 	// Probed toolchains describe this machine, so only a local target reports them.
 	if host != nil && len(host.Toolchains) == 0 && host.ExecutionTarget == api.ExecutionTargetLocal {
 		host.Toolchains = packboard.Toolchains(ctx, languages)
@@ -202,7 +213,7 @@ func (b *SnapshotBuilder) standingFlags(ctx context.Context, projectDir string) 
 	if err != nil || len(cfg.Rules) == 0 {
 		return nil
 	}
-	return processStandingFlags.get(ctx, projectDir, cfg.Rules)
+	return b.standingFlagCache().peekOrWarm(ctx, projectDir, cfg.Rules)
 }
 
 func (b *SnapshotBuilder) loadScans(ctx context.Context, canonicalPaths []string) *api.BoardScansSlice {

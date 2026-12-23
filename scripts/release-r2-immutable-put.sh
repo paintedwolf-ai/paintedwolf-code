@@ -53,7 +53,7 @@ if (( FILE_BYTES > WRANGLER_MAX_BYTES )); then
       exit 0
     fi
     echo "error: immutable R2 object ${KEY} already exists with different bytes" >&2
-    exit 1
+    exit 65
   fi
   aws s3 cp "${FILE}" "s3://${R2_BUCKET}/${KEY}" --endpoint-url "${R2_S3_ENDPOINT}" \
     --content-type "${CONTENT_TYPE}" --cache-control "${CACHE_CONTROL}" \
@@ -81,7 +81,7 @@ if [[ -n "${existing_stat}" ]]; then
     exit 0
   fi
   echo "error: immutable R2 object ${KEY} already exists with different bytes" >&2
-  exit 1
+  exit 65
 fi
 
 # Serialized callers make the list-before-write check authoritative.

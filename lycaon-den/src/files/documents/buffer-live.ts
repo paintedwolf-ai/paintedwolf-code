@@ -4,6 +4,7 @@ import { refreshFileDocumentMetadata } from "./files-document-metadata.ts";
 /** Apply source changes to open buffers. */
 
 import type { SourceChange, SourceWorkspaceKind } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 import { closeFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
@@ -49,7 +50,7 @@ function reactsTo(
   workspaceId?: string,
 ): boolean {
   if (buf.loading || buf.checkoutUnavailable) return false;
-  if (workspaceKind === "worker") {
+  if (workspaceKind === SOURCE_WORKSPACE_KIND.WORKER) {
     if (buf.workspaceKey) {
       if (workspaceId && buf.workspaceKey === workspaceId) return true;
       if (jobId) {
@@ -126,27 +127,27 @@ export function applyBufferSourceChanged(
   const wsId = workspaceId?.trim() || undefined;
   const handlers = handlersByProject.get(pid);
   if (
-    workspaceKind === "project" &&
+    workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT &&
     isFormatConfigPath(pid, event.path)
   ) {
     handlers?.onFormatConfigChange?.(rootId);
   }
 
   const fromRootId = event.from_root_id?.trim() || rootId;
-  if (workspaceKind === "project" && isFormatConfigPath(pid, event.from_path)) {
+  if (workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT && isFormatConfigPath(pid, event.from_path)) {
     if (fromRootId !== rootId || !isFormatConfigPath(pid, event.path)) {
       handlers?.onFormatConfigChange?.(fromRootId);
     }
   }
 
   // Worker buffers expose content updates only.
-  if (workspaceKind === "worker" && event.op !== "write" && event.op !== "create") return;
+  if (workspaceKind === SOURCE_WORKSPACE_KIND.WORKER && event.op !== SOURCE_CHANGE_OP.WRITE && event.op !== SOURCE_CHANGE_OP.CREATE) return;
 
-  if (event.op === "rename" && event.from_path) {
+  if (event.op === SOURCE_CHANGE_OP.RENAME && event.from_path) {
     const from = event.from_path.trim();
     const to = event.path?.trim() || "";
     if (from && to) {
-      if (workspaceKind === "project") {
+      if (workspaceKind === SOURCE_WORKSPACE_KIND.PROJECT) {
         if (!wsId || underPath(pid, fromRootId, from, workspaceKind, jobId, wsId).length > 0) {
           retargetOpenFilesUnderPath(pid, fromRootId, from, to, rootId);
         }
@@ -155,7 +156,7 @@ export function applyBufferSourceChanged(
     return;
   }
 
-  if (event.op === "delete") {
+  if (event.op === SOURCE_CHANGE_OP.DELETE) {
     const path = event.path?.trim() || "";
     if (!path) return;
     const bufs = underPath(pid, rootId, path, workspaceKind, jobId, wsId);
@@ -168,7 +169,7 @@ export function applyBufferSourceChanged(
     return;
   }
 
-  if (event.op !== "write" && event.op !== "create") return;
+  if (event.op !== SOURCE_CHANGE_OP.WRITE && event.op !== SOURCE_CHANGE_OP.CREATE) return;
   const path = event.path?.trim() || "";
   if (!path) return;
 

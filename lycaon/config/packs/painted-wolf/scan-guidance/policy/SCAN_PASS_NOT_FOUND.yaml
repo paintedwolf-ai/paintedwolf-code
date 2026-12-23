@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_PASS_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-emit: guard:scan_drilldown
 message: Full pass id not found
 what: pass_id does not match a scan pass recorded in this root database.
 cause: The supplied id is missing, truncated, or was not recorded in scan_passes for this root.

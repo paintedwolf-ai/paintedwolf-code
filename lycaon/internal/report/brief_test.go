@@ -1,6 +1,7 @@
 package report
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"testing"
 )
@@ -107,7 +108,7 @@ func TestBrief_TheReviewsCallIsStatedFirmly(t *testing.T) {
 // A report stored with members the host could not read says so plainly.
 func TestBrief_UnreadFenceIsNamed(t *testing.T) {
 	in := briefInput()
-	in.Defects = []ReportDefect{{Code: DefectFenceUnreadable, Reason: "these members are not report fields", Subjects: []string{"`findings[].ask` (13): `ask` is a top-level report field"}, Count: 1}}
+	in.Defects = []ReportDefect{{Code: policycode.ReportFenceUnreadable.String(), Reason: "these members are not report fields", Subjects: []string{"`findings[].ask` (13): `ask` is a top-level report field"}, Count: 1}}
 	joined := joinRowValues(briefBlocks(testMeasurer(t), in))
 	if !strings.Contains(joined, "Some of what it wrote was not in the report's format and was left out.") || strings.Contains(joined, "findings[]") {
 		t.Fatalf("brief = %q", joined)
@@ -180,9 +181,9 @@ func TestBrief_AskOrNothing(t *testing.T) {
 func TestBrief_NotAcceptedLeadsThePage(t *testing.T) {
 	in := briefInput()
 	in.Defects = []ReportDefect{
-		{Code: DefectClaimUnreported, Reason: "claims the review left open or overturned need a finding with the same id", Subjects: []string{"c1 (failed)", "c2 (open)"}, Count: 3},
-		{Code: DefectInventoryUnaccounted, Reason: "215 of 234 scanner groups have no assessment and no set-aside", Subjects: []string{"group:a · secrets · high · rule"}, Count: 215},
-		{Code: DefectDocumentInvalid, Reason: `finding "x" has no disposition (want act, accept, or held)`},
+		{Code: policycode.ReportClaimUnreported.String(), Reason: "claims the review left open or overturned need a finding with the same id", Subjects: []string{"c1 (failed)", "c2 (open)"}, Count: 3},
+		{Code: policycode.ReportInventoryUnaccounted.String(), Reason: "215 of 234 scanner groups have no assessment and no set-aside", Subjects: []string{"group:a · secrets · high · rule"}, Count: 215},
+		{Code: policycode.ReportDocumentInvalid.String(), Reason: `finding "x" has no disposition (want act, accept, or held)`},
 	}
 	blocks := briefBlocks(testMeasurer(t), in)
 	joined := joinRowValues(blocks)

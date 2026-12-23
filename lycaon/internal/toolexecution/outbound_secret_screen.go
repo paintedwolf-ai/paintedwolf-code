@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolsecrets"
-
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,12 +13,17 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
 // AskSecretScreen resolves an outbound hit without persisting its value.
 func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert) (secretmatch.Resolution, error) {
 	attr := secretmatch.AskAttributionFrom(ctx)
 	finding = fillSecretAttribution(finding, attr)
+	recipients, err := secretScreenRecipients(finding)
+	if err != nil {
+		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
+	}
 	fingerprintValues := secretFingerprintValues(finding.Fingerprints)
 	canRedact := finding.CanRedact()
 	custody := secretcap.ResolutionFrom(ctx).Custody(finding.Fingerprints)
@@ -63,10 +66,6 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 				authzledger.ResolvedByPolicy, authzledger.AuthorizationSourcePolicy)
 		}
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
-	}
-	recipients, err := secretScreenRecipients(finding)
-	if err != nil {
-		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
 	}
 	// A value a person holds leaves only while their chat is unlocked; a
 	// device that cannot verify presence can never unlock it.
@@ -127,7 +126,7 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 	if actionKey == "" {
 		return secretmatch.Resolution{}, fmt.Errorf("secret approval action identity cannot be encoded")
 	}
-	coalesceKey := actionKey + "\x00" + secretmatch.RecipientDigest(recipients)
+	coalesceKey := actionKey.With(secretmatch.RecipientDigest(recipients)).String()
 	if finding.IssuerUnverified {
 		coalesceKey += "\x00invocation:" + finding.ToolCallID
 	}
@@ -165,7 +164,7 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 		GrantOffers:            grantOffers,
 		SecretScreenHit:        true,
 		SkipGrantOfferAutofill: true,
-		SecretScreen:           payload,
+		Payload:                payload,
 		CoalesceKey:            coalesceKey,
 	})
 	if err != nil {
@@ -227,6 +226,9 @@ func (e *Secrets) ResolveSecretScreenUnasked(ctx context.Context, finding secret
 		return e.AskSecretScreen(ctx, finding)
 	}
 	finding = fillSecretAttribution(finding, secretmatch.AskAttributionFrom(ctx))
+	if _, err := secretScreenRecipients(finding); err != nil {
+		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
+	}
 	standing := e != nil && e.Approvals.approvalGate != nil &&
 		e.Approvals.approvalGate.SecretRedactionStanding(finding.ProjectID, secretFingerprintValues(finding.Fingerprints))
 	if !standing {

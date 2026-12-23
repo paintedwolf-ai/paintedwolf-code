@@ -176,4 +176,20 @@ print("OK_EDIT_EXISTING")
 	if !strings.Contains(string(invBytes2), "# updated") {
 		t.Fatalf("inventory.csv overwrite did not persist: %q", string(invBytes2))
 	}
+
+	// 3. Metadata-only os.utime on an open clean editor document settles through
+	//    the live editordoc.Service without error and updates disk mtime.
+	resp3 := runPy("call-utime-clean-editor", `
+import os
+os.utime("src/calc.py", ns=(1700000000_000000000, 1700000200_000000000))
+print("OK_UTIME_CLEAN_EDITOR")
+`)
+	if !strings.Contains(resp3.Stdout, "OK_UTIME_CLEAN_EDITOR") {
+		t.Fatalf("unexpected stdout: %q", resp3.Stdout)
+	}
+	calcInfo, err := os.Stat(filepath.Join(wsDir, "src", "calc.py"))
+	testutil.FailErr(t, "stat src/calc.py after utime", err)
+	if calcInfo.ModTime().Unix() != 1700000200 {
+		t.Fatalf("src/calc.py mtime = %d, want 1700000200", calcInfo.ModTime().Unix())
+	}
 }

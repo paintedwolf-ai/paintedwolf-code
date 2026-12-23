@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/report"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 // AssertReportInput validates required core fields and well-formed optional
@@ -46,7 +47,7 @@ func AssertReportInput(t testing.TB, input report.ReportInput) {
 			requireNonEmpty(t, field+".value", f.Value)
 			// The reserved citation channels are not schema members; projecting
 			// one as a field prints a raw record where a value belongs.
-			if f.Name == "cited_evidence" || f.Name == "cited_urls" {
+			if evidence.IsCitationChannel(f.Name) {
 				t.Fatalf("%s.name = %q: a reserved citation channel is not a verdict field", field, f.Name)
 			}
 		}
@@ -195,7 +196,7 @@ func LoadReportInputFixture(t testing.TB, name string) report.ReportInput {
 }
 
 func reportInputTestdataDir() string {
-	_, file, _, _ := runtime.Caller(0)
+	file := testpath.CallerFile()
 	return filepath.Join(filepath.Dir(file), "..", "testdata", "report_input")
 }
 

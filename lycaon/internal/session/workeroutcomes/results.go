@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -33,7 +32,10 @@ type SessionLimits interface {
 	Effective(context.Context, *api.Session) settings.SessionLimits
 }
 
+type WorkerPresentation func(ctx context.Context, sessionID, jobID string) (attempt int, presented bool, err error)
+
 type Results struct {
+	presentation   WorkerPresentation
 	tasks          TaskReader
 	summaries      SummaryProjection
 	cancellations  CancellationProjection
@@ -50,10 +52,11 @@ type Results struct {
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
-// notice; ok is false for a job that runs no worker round.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, ok bool, err error)
+// notice. The attempt identifies the job claim that produced it.
+type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
 
 type ResultPorts struct {
+	Presentation   WorkerPresentation
 	Tasks          TaskReader
 	Summaries      SummaryProjection
 	Cancellations  CancellationProjection
@@ -67,7 +70,7 @@ type ResultPorts struct {
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{presentation: ports.Presentation, tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
@@ -143,8 +146,9 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 		return env
 	}
 	env.Subject = jobID
-	now := time.Now().UTC()
-	env.CompletedAt = &now
+	if task, ok := m.TaskByID(jobID); ok {
+		env.CompletedAt = task.CompletedAt
+	}
 	if digest := m.digests.Take(jobID); digest != "" {
 		env.WorkerDigest = digest
 	}
@@ -191,6 +195,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
+		Attempt:         task.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
@@ -198,6 +203,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+		CompletedAt:     task.CompletedAt,
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)
@@ -224,7 +230,7 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 	task.Status = result.Status
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
-	task.ReportEvaluated = result.Grounding != nil || result.PolicyFeedback != nil
+	task.ReportEvaluated = result.ReportEvaluated
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding
@@ -240,7 +246,7 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 		risk = strings.TrimSpace(failure.Error())
 	}
 	report := task.Report
-	report.LegStatus = "blocked"
+	report.LegStatus = workercompletion.LegStatusBlocked
 	if report.Brief == "" {
 		report.Brief = "Worker coverage is incomplete."
 	}
@@ -264,7 +270,7 @@ func (m *Results) RoundRunning(jobID string) bool {
 	if !ok || task == nil {
 		return false
 	}
-	return task.Status == api.WorkerStatusPending || task.Status == api.WorkerStatusRunning
+	return task.Status.IsExecuting()
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {

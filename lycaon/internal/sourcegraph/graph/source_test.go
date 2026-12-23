@@ -221,3 +221,55 @@ func TestApprovalRejectsPriorBindingsButSharesSyntax(t *testing.T) {
 		}
 	}
 }
+
+// A prefix demand answers from matching files only, each prefix afresh,
+// and a demand that needs the whole inventory is answered unscoped.
+func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
+	v := fixture(map[string]string{"a/x.py": "one", "b/y.py": "two"})
+	c, p := NewCacheWithBudget(nil), &countedParser{}
+	src := NewSourceWithBudget(c, v, p, c.memory.external)
+	paths := func(tables []string, prefix string) map[string]bool {
+		t.Helper()
+		out, err := src.LoadPrefix(t.Context(), tables, prefix)
+		if err != nil {
+			t.Fatalf("load %v %q: %v", tables, prefix, err)
+		}
+		seen := map[string]bool{}
+		for _, name := range []string{"coverage", "files"} {
+			for _, row := range out.Tables[name] {
+				if path, _ := row[0].(string); path != "" {
+					seen[path] = true
+				}
+			}
+		}
+		return seen
+	}
+	for _, step := range []struct {
+		tables []string
+		prefix string
+		want   []string
+	}{
+		{[]string{"definitions"}, "A/", []string{"a/x.py"}},
+		{[]string{"definitions"}, "b/", []string{"b/y.py"}},
+		{[]string{"definitions"}, "A/", []string{"a/x.py"}},
+		{[]string{"files", "definitions"}, "a/", []string{"a/x.py", "b/y.py"}},
+	} {
+		got := paths(step.tables, step.prefix)
+		if len(got) != len(step.want) {
+			t.Fatalf("%v %q: paths %v, want %v", step.tables, step.prefix, got, step.want)
+		}
+		for _, path := range step.want {
+			if !got[path] {
+				t.Fatalf("%v %q: paths %v, want %v", step.tables, step.prefix, got, step.want)
+			}
+		}
+	}
+	if p.calls.Load() != 2 {
+		t.Fatalf("parsed %d times", p.calls.Load())
+	}
+	src.Close()
+	c.Close()
+	if c.Stats().Bytes != 0 {
+		t.Fatal("prefix charges survived close")
+	}
+}

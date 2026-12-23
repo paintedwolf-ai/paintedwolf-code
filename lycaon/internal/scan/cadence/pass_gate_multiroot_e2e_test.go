@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,8 +28,7 @@ import (
 func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "multiroot-gate.db")
-	rawDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
+	rawDB := testdbfixture.OpenPath(t, dbPath)
 
 	// Seed two overlapping projects and three workflow runs / recipients.
 	testdbseed.InsertWorkflowRun(t, rawDB, "wf-p1-a", "sess-a", testdbseed.DefaultProjectID)
@@ -79,9 +78,6 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 				}
 			}
 			return nil
-		}
-		s.ProofAudience = func(_ context.Context, sessionID, _ string) string {
-			return scanbase.BoundAudience(sessionID, "workflow")
 		}
 		// sess-a can read both proj-1 roots; sess-b is withheld on root-p1-app;
 		// sess-p2 can only read proj-2's root-p2-shared.
@@ -222,9 +218,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	// 5. Reopen DB from disk (simulating restart after the transient proof write
 	//    failure on root-p1-app).
 	testutil.FailErr(t, "close db", rawDB.Close())
-	reopened, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db", err)
-	t.Cleanup(func() { _ = reopened.Close() })
+	reopened := testdbfixture.OpenPath(t, dbPath)
 	reopenedSvc, reopenedStore := newTestCadenceOn(t, clock, reopened)
 	wireProjectRoots(reopenedSvc)
 
@@ -244,8 +238,8 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 				}
 				return nil
 			},
-			ProofAudience: func(_ context.Context, _ string) string {
-				return scanbase.BoundAudience(sessionID, "workflow")
+			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
+				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
 			},
 		}
 		if withReconcile {
@@ -286,13 +280,14 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	}
 	appReaders := &recordrelations.Readers{}
 	recProv.BindRoot(appReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1-app",
 		RootIncarnation: "p1-v1",
 		CanonicalPath:   cpApp,
-		Audience:        scanbase.BoundAudience("sess-a", "workflow"),
+		Audience:        scanbase.SessionProofAudience("sess-a"),
 	}, "sess-a")
-	sqlTotals, err := appReaders.ScanTotalsForPass(ctx, recordrelations.Request{
+	sqlTotals, _, err := appReaders.ScanTotalsForPass(ctx, recordrelations.Request{
 		Equal: map[string]any{"pass_id": passP1.ID},
 	})
 	testutil.FailErr(t, "ScanTotalsForPass", err)
@@ -303,7 +298,7 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	testutil.FailErr(t, "ListPassRootProofs passP1", err)
 	var durableAppDigest string
 	for _, pr := range storedP1Proofs {
-		if pr.RootID == "root-p1-app" && pr.Audience == scanbase.BoundAudience("sess-a", "workflow") {
+		if pr.RootID == "root-p1-app" && pr.Audience == scanbase.SessionProofAudience("sess-a") {
 			durableAppDigest = pr.ProofDigest
 			break
 		}
@@ -483,4 +478,8 @@ func TestCadenceMultiRootOverlappingProjectsAndProofRecovery(t *testing.T) {
 	if !foundUnboundComplete {
 		t.Fatalf("unbound pass %s not found in ListPassesForRoot", unboundPass.ID)
 	}
+}
+
+func allPaths(context.Context) (func(string) bool, error) {
+	return func(string) bool { return true }, nil
 }

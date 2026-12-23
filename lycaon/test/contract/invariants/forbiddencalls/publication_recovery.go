@@ -15,6 +15,8 @@ const (
 	toolExecPkg      = "github.com/lycaon/lycaon/internal/toolexecution"
 	bgProcessPkg     = "github.com/lycaon/lycaon/internal/bgprocess"
 	internalExecPkg  = "github.com/lycaon/lycaon/internal/exec"
+	scratchDir       = "internal/scratch"
+	scratchPkg       = "github.com/lycaon/lycaon/internal/scratch"
 )
 
 var recoveryRootNames = map[string]bool{
@@ -47,18 +49,48 @@ var publicationRecovery = []invariants.Invariant{{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
 	},
 	Check: checkPublicationRecoveryIsolation,
+}, {
+	// Every $output file is a retained program output: its bytes were
+	// screened before retention and recovery replays it after a restart.
+	// Materialization is therefore the only writer of the session's view.
+	Name: "command-outputs-publish-through-materialization",
+	Anchors: []invariants.Anchor{
+		invariants.Func(scratchDir, "PublishCommandOutput"),
+		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+	},
+	Check: checkCommandOutputPublisher,
 }}
 
+func checkCommandOutputPublisher(r *invariants.Run) {
+	const door = "ProgramRuntime.materializeProgramOutputs"
+	refs := 0
+	for _, f := range r.GoFiles(invariants.Production, ".") {
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			if fn := f.EnclosingFunc(ref.Pos); f.Dir == nativeCommandDir && fn != nil && invariants.FuncName(fn) == door {
+				refs++
+				return
+			}
+			r.ReportAt(ref.Pos, "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
+		}, invariants.Identity{Pkg: scratchPkg, Name: "PublishCommandOutput"})
+	}
+	r.Expect(refs, "scratch.PublishCommandOutput references inside "+door)
+}
+
 type recoveryNode struct {
-	fn   *types.Func
+	id   invariants.Identity
 	root string
+}
+
+type recoveryDecl struct {
+	file *invariants.GoFile
+	fn   *ast.FuncDecl
 }
 
 func checkPublicationRecoveryIsolation(r *invariants.Run) {
 	pkg := r.TypedPackage(nativeCommandDir)
-	decls := map[*types.Func]*ast.FuncDecl{}
+	decls := map[invariants.Identity]recoveryDecl{}
 	var queue []recoveryNode
-	seen := map[*types.Func]bool{}
+	seen := map[invariants.Identity]bool{}
 
 	for _, f := range pkg.Files {
 		for _, decl := range f.Syntax().Decls {
@@ -70,10 +102,14 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 			if !ok {
 				continue
 			}
-			decls[obj] = fn
+			id, _, ok := invariants.IdentityOf(obj)
+			if !ok {
+				continue
+			}
+			decls[id] = recoveryDecl{file: f, fn: fn}
 			if key := funcKey(fn); recoveryRootNames[key] {
-				seen[obj] = true
-				queue = append(queue, recoveryNode{fn: obj, root: key})
+				seen[id] = true
+				queue = append(queue, recoveryNode{id: id, root: key})
 			}
 		}
 	}
@@ -82,11 +118,11 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		decl := decls[cur.fn]
-		if decl == nil || decl.Body == nil {
+		decl := decls[cur.id]
+		if decl.fn == nil || decl.fn.Body == nil {
 			continue
 		}
-		curKey := typedFuncKey(cur.fn)
+		curKey := identityKey(cur.id)
 		report := func(call *ast.CallExpr, reason string) {
 			if curKey == cur.root {
 				r.ReportAt(call.Pos(), "%s reaches %s", cur.root, reason)
@@ -94,7 +130,7 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 			}
 			r.ReportAt(call.Pos(), "%s reaches %s via %s", cur.root, reason, curKey)
 		}
-		ast.Inspect(decl.Body, func(n ast.Node) bool {
+		ast.Inspect(decl.fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -103,18 +139,19 @@ func checkPublicationRecoveryIsolation(r *invariants.Run) {
 				report(call, reason)
 				return true
 			}
-			callee := pkg.Callee(call)
-			if callee == nil {
+			res := r.ResolveCall(decl.file, call)
+			if !res.IsResolved() {
 				return true
 			}
+			callee := res.Object
 			if reason := forbiddenRecoveryCallee(callee); reason != "" {
 				report(call, reason)
 				return true
 			}
-			if callee.Pkg() == pkg.Types && !seen[callee] {
+			if callee.Pkg == pkg.Path && !seen[callee] {
 				if _, hasBody := decls[callee]; hasBody {
 					seen[callee] = true
-					queue = append(queue, recoveryNode{fn: callee, root: cur.root})
+					queue = append(queue, recoveryNode{id: callee, root: cur.root})
 				}
 			}
 			return true
@@ -129,19 +166,11 @@ func funcKey(fn *ast.FuncDecl) string {
 	return fn.Name.Name
 }
 
-func typedFuncKey(fn *types.Func) string {
-	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Recv() == nil {
-		return fn.Name()
+func identityKey(id invariants.Identity) string {
+	if id.Recv != "" {
+		return id.Recv + "." + id.Name
 	}
-	t := sig.Recv().Type()
-	if ptr, isPtr := t.(*types.Pointer); isPtr {
-		t = ptr.Elem()
-	}
-	if named, isNamed := t.(*types.Named); isNamed {
-		return named.Obj().Name() + "." + fn.Name()
-	}
-	return fn.Name()
+	return id.Name
 }
 
 func forbiddenRecoveryFieldCall(pkg *invariants.TypedPackage, call *ast.CallExpr) string {
@@ -163,12 +192,12 @@ func forbiddenRecoveryFieldCall(pkg *invariants.TypedPackage, call *ast.CallExpr
 	return ""
 }
 
-func forbiddenRecoveryCallee(fn *types.Func) string {
-	if fn == nil || fn.Pkg() == nil {
+func forbiddenRecoveryCallee(id invariants.Identity) string {
+	if id.Pkg == "" {
 		return ""
 	}
-	pkgPath := fn.Pkg().Path()
-	key := typedFuncKey(fn)
+	pkgPath := id.Pkg
+	key := identityKey(id)
 
 	switch pkgPath {
 	case nativeCommandPkg:

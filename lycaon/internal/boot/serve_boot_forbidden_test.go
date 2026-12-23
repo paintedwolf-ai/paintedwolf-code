@@ -33,9 +33,7 @@ func TestServeBootFailsOnForbiddenBundledRule(t *testing.T) {
 		When: map[string]any{
 			"test_evidence_passed": true,
 		},
-		Then: map[string]any{
-			"deny": map[string]any{"code": "X", "message": "y"},
-		},
+		Then: rules.RuleAction{Deny: rules.RuleDenial{Code: "X", Message: "y"}},
 	}}}
 	diags := workflowvalidation.ValidateBundled(reg, manifests, []*rules.RulesConfig{bad})
 	if len(diags) == 0 {

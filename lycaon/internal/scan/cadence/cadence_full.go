@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -105,21 +106,6 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 			return scanbase.ValidateRequiredRoots([]scanbase.RequiredRoot{r})
 		}
 	}
-	if f.c.RootResolver != nil {
-		resolved, err := f.c.RootResolver(ctx, bind.ProjectID, canonical)
-		if err != nil {
-			return nil, err
-		}
-		for i := range resolved {
-			if resolved[i].ProjectID == "" {
-				resolved[i].ProjectID = bind.ProjectID
-			}
-			if len(resolved) == 1 && resolved[i].CanonicalPath == "" {
-				resolved[i].CanonicalPath = canonical
-			}
-		}
-		return scanbase.ValidateRequiredRoots(resolved)
-	}
 	return nil, nil
 }
 
@@ -159,6 +145,22 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 			}
 		}
 	}
+	additional := make([]rootMembers, 0, len(allPaths)-1)
+	for _, path := range allPaths[1:] {
+		extra := rootMembers{}
+		if extra.series, err = seriesPlanner(f).syncLocked(ctx, path); err != nil {
+			return "", err
+		}
+		if extra.scanners, err = f.members(ctx, path, extra.series, scannerIDs); err != nil {
+			return "", err
+		}
+		for i := range validatedRoots {
+			if validatedRoots[i].CanonicalPath == path && !slices.Equal(extra.scanners, members) {
+				validatedRoots[i].Scanners = extra.scanners
+			}
+		}
+		additional = append(additional, extra)
+	}
 	startOrder, err := f.c.fullPasses.NextStartOrder(ctx)
 	if err != nil {
 		return "", err
@@ -179,20 +181,17 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		return "", err
 	}
 	// Link scanner work for every additional required root under the same pass ID.
-	for _, extraCP := range allPaths[1:] {
-		extraSeries, sErr := seriesPlanner(f).syncLocked(ctx, extraCP)
-		if sErr != nil {
-			return "", sErr
-		}
-		extraMembers, mErr := f.members(ctx, extraCP, extraSeries, scannerIDs)
-		if mErr != nil {
-			return "", mErr
-		}
-		if err := f.oweLocked(ctx, extraSeries, extraMembers, id, trigger); err != nil {
+	for _, extra := range additional {
+		if err := f.oweLocked(ctx, extra.series, extra.scanners, id, trigger); err != nil {
 			return "", err
 		}
 	}
 	return id, nil
+}
+
+type rootMembers struct {
+	series   []scanbase.SeriesRow
+	scanners []string
 }
 
 // members validates named scanners or selects all runnable scanners when unnamed.
@@ -303,7 +302,7 @@ func (f fullPassAdmission) preemptPathScans(ctx context.Context, canonical, pass
 		return
 	}
 	for _, s := range open {
-		if members[s.ScannerID] && s.TargetKind == api.ScanTargetPaths && proactiveTrigger(s.Trigger) {
+		if members[s.ScannerID] && s.TargetKind == api.ScanTargetPaths && scanbase.ProactiveTrigger(s.Trigger) {
 			f.c.Preempt(ctx, s.ID, "superseded by a full pass")
 		}
 	}

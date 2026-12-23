@@ -47,10 +47,10 @@ func (s *runState) measureSourceTree(ctx context.Context) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if view.State == "failed" {
+		if view.State == api.SourceViewStateFailed {
 			return fmt.Errorf("source tree preparation failed: %+v", view.Failure)
 		}
-		if view.State == "ready" && !painted {
+		if view.State == api.SourceViewStateReady && !painted {
 			var pres api.SourcePresentation
 			presReq := api.SourcePresentationCreate{
 				OperationID:    uuid.NewString(),
@@ -68,7 +68,7 @@ func (s *runState) measureSourceTree(ctx context.Context) error {
 			if len(frame.Rows) == 0 {
 				return fmt.Errorf("source tree returned no visible rows")
 			}
-			s.metrics.add("source.tree.first_page", elapsedMS(started))
+			s.metrics.add(scenarioSourceTreeFirstPage, elapsedMS(started))
 			painted = true
 		}
 		if painted && view.Extent.Complete {
@@ -83,7 +83,7 @@ func (s *runState) measureSourceTree(ctx context.Context) error {
 			return err
 		}
 	}
-	s.metrics.add("source.tree", elapsedMS(started))
+	s.metrics.add(scenarioSourceTree, elapsedMS(started))
 	return s.scenarios().verifySourceTree(ctx, presPath, view)
 }
 

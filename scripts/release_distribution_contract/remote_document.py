@@ -4,9 +4,15 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 import re
+import sys
 import tempfile
-import urllib.request
 from urllib.parse import urlsplit
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
 
 from feed_signature import check
 from feed_signing import verify
@@ -19,15 +25,14 @@ from .platforms import ORIGIN
 
 
 def read_public(url, maximum):
-    request = urllib.request.Request(url, headers={"Cache-Control": "no-cache, no-store",
-                                                 "User-Agent": "painted-wolf-release/1"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        if response.url != url:
-            raise ValueError("release metadata redirected away from its selected URL")
-        raw = response.read(maximum + 1)
-    if len(raw) > maximum:
-        raise ValueError("release distribution metadata exceeds its bound")
-    return raw
+    return fetch_bytes(
+        url,
+        max_bytes=maximum,
+        headers={"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"},
+        no_redirect=True,
+        socket_timeout=30.0,
+        total_timeout=90.0,
+    )
 
 
 def trust(rehearsal, registry, origin):

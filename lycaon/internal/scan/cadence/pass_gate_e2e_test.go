@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,8 +19,7 @@ import (
 func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "cadence-gate.db")
-	rawDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open db", err)
+	rawDB := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertWorkflowRun(t, rawDB, "wf-1", "sess-a", testdbseed.DefaultProjectID)
 	clock := newTestClock()
 	dir := t.TempDir()
@@ -29,20 +28,11 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	testutil.FailErr(t, "CanonicalPath", err)
 
 	svc, store := newTestCadenceOn(t, clock, rawDB)
-	svc.RootResolver = func(_ context.Context, _, cp string) ([]scanbase.RequiredRoot, error) {
-		if cp == canonical {
-			return []scanbase.RequiredRoot{{RootID: "root-app", Incarnation: "inc-1"}}, nil
-		}
-		return nil, nil
-	}
 	svc.RootIdentity = func(_ context.Context, _, cp string) (scanbase.RequiredRoot, bool) {
 		if cp == canonical {
 			return scanbase.RequiredRoot{RootID: "root-app", Incarnation: "inc-1"}, true
 		}
 		return scanbase.RequiredRoot{}, false
-	}
-	svc.ProofAudience = func(_ context.Context, sessionID, _ string) string {
-		return scanbase.BoundAudience(sessionID, "workflow")
 	}
 
 	testutil.FailErr(t, "BaselineRoot", svc.BaselineRoot(ctx, dir))
@@ -82,9 +72,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	// Reopen DB from disk to verify frozen required roots, start order, and
 	// durable proofs survive restart.
 	testutil.FailErr(t, "close db", rawDB.Close())
-	reopened, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db", err)
-	t.Cleanup(func() { _ = reopened.Close() })
+	reopened := testdbfixture.OpenPath(t, dbPath)
 	store = scanbase.NewSQLStore(reopened)
 
 	makeObligation := func(sessionID string) *scanbase.WorkflowObligation {
@@ -100,8 +88,8 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 				}
 				return "", false
 			},
-			ProofAudience: func(_ context.Context, _ string) string {
-				return scanbase.BoundAudience(sessionID, "workflow")
+			Runs: func(_ context.Context, runID string) (*api.WorkflowRun, error) {
+				return &api.WorkflowRun{ID: runID, SessionID: sessionID}, nil
 			},
 		}
 	}
@@ -130,7 +118,7 @@ func TestCadencePassIdentityAndWorkflowGateEndToEnd(t *testing.T) {
 	foundHost := false
 	for _, pr := range storedProofs {
 		switch pr.Audience {
-		case scanbase.BoundAudience("sess-a", "workflow"):
+		case scanbase.SessionProofAudience("sess-a"):
 			orig = pr
 			foundRecipient = true
 		case scanbase.PassCompletionAudience:

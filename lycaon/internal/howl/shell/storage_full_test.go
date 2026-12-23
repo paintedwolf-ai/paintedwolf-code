@@ -27,7 +27,7 @@ func TestFileFullDuringCommit(t *testing.T) {
 		var out bytes.Buffer
 		in := publicationInvocation(h)
 		in.Stdout = &out
-		in.Args = append(in.Args, "BEGIN; CREATE TABLE added(name TEXT); INSERT INTO tasks(note,padding) VALUES('lost',zeroblob(524288)) RETURNING id; COMMIT")
+		in.Args = append(in.Args, "BEGIN; CREATE TABLE added(name TEXT); INSERT INTO todos(note,padding) VALUES('lost',zeroblob(524288)) RETURNING id; COMMIT")
 		attempted := false
 		in.Broker = publicationProbe{h, func(path string, size int64, commit func() error) error {
 			current, e := os.Stat(path)
@@ -73,7 +73,7 @@ func TestFileFullDuringCommit(t *testing.T) {
 	if err != nil || len(receipts) != 0 {
 		t.Fatal(receipts, err)
 	}
-	retry := invoke(t, h, "pending", 0, "2\n", mainPath, "INSERT INTO tasks(note) VALUES('retry') RETURNING id")
+	retry := invoke(t, h, "pending", 0, "2\n", mainPath, "INSERT INTO todos(note) VALUES('retry') RETURNING id")
 	if len(retry.Commits) != 1 || retry.Commits[0].Generation != 2 {
 		t.Fatal(retry)
 	}

@@ -5,23 +5,24 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
-	var urls []string
+func (r *programRun) lookupCustody(ctx context.Context, normPaths []string) (evidence.ExternalContent, error) {
+	var content evidence.ExternalContent
 	var storeQueryPaths []string
 	r.provenance.mu.Lock()
 	for _, p := range normPaths {
 		if p == "" {
 			continue
 		}
-		if inProg, ok := r.provenance.custodyFiles[p]; ok && len(inProg) > 0 {
-			urls = appendUniqueProvenanceStrings(urls, inProg...)
+		if inProg := r.provenance.custodyFiles[p]; inProg.Held {
+			content.Add(inProg)
 		} else if !r.provenance.clearedFiles[p] {
-			urls = appendUniqueProvenanceStrings(urls, r.treeCustodyLocked(p)...)
+			content.Add(r.treeCustodyLocked(p))
 		}
-		if r.provenance.clearedFiles == nil || !r.provenance.clearedFiles[p] {
+		if !r.provenance.clearedFiles[p] {
 			storeQueryPaths = appendUniqueProvenanceStrings(storeQueryPaths, p)
 		}
 	}
@@ -29,7 +30,7 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 
 	store := r.custody
 	if store == nil || len(storeQueryPaths) == 0 {
-		return urls, nil
+		return content, nil
 	}
 	projDir := r.projectDir()
 	sessionIDs := []string{r.tc.Identity.SessionID}
@@ -40,33 +41,34 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 		if sid == "" {
 			continue
 		}
-		found, err := store.ExternalCustodyURLsForPaths(ctx, sid, projDir, storeQueryPaths)
+		found, err := store.ExternalCustodyForPaths(ctx, sid, projDir, storeQueryPaths)
 		if err != nil {
-			return nil, err
+			return evidence.ExternalContent{}, err
 		}
-		urls = appendUniqueProvenanceStrings(urls, found...)
+		content.Add(found)
 	}
-	return urls, nil
+	return content, nil
 }
 
 type nativeFileCustody struct {
-	action       string
+	custody      string
 	sources      []string
 	destinations []string
-	urls         []string
+	content      evidence.ExternalContent
 }
 
 func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
 	if r == nil || len(targets) == 0 {
 		return nativeFileCustody{}, nil
 	}
-	plan := nativeFileCustody{action: name}
-	switch name {
-	case "rm":
+	spec, _ := r.catalogCommand(name)
+	plan := nativeFileCustody{custody: spec.Custody}
+	switch spec.Custody {
+	case toolcontract.FileCustodyRemove:
 		for _, target := range targets {
 			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
 		}
-	case "cp", "mv":
+	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
 		for _, target := range targets {
 			path := r.normalizeProvenancePath("", target.Path)
 			if path == "" {
@@ -87,17 +89,17 @@ func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, 
 				}
 			}
 		}
-		urls, err := r.lookupCustodyURLs(ctx, plan.sources)
+		content, err := r.lookupCustody(ctx, plan.sources)
 		if err != nil {
 			return nativeFileCustody{}, err
 		}
-		plan.urls = urls
+		plan.content = content
 	}
 	return plan, nil
 }
 
 func (p nativeFileCustody) apply(run *programRun) {
-	if p.action == "rm" || p.action == "mv" {
+	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
 		for _, source := range p.sources {
 			if !slices.Contains(p.destinations, source) {
 				run.clearCustodyFile(source)
@@ -105,8 +107,8 @@ func (p nativeFileCustody) apply(run *programRun) {
 		}
 	}
 	for _, destination := range p.destinations {
-		if len(p.urls) > 0 {
-			run.addCustodyFile(destination, p.urls)
+		if p.content.Held {
+			run.addCustodyFile(destination, p.content)
 		} else {
 			run.clearCustodyFile(destination)
 		}
@@ -117,7 +119,7 @@ func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, t
 	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
 	if err != nil {
 		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.NoEffect
+		result.EffectCertainty = toolcontract.EffectNone
 		return result, err
 	}
 	result, err := invoke()

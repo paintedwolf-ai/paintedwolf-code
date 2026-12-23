@@ -5,11 +5,11 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.conflict, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_PROJECT_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-emit: guard:scan_compare
 message: Scan ids must belong to the active root
 what: old_scan_id or new_scan_id does not belong to this root database.
 cause: Scan relations are root-scoped — ids from another root or project cannot be compared in this database.

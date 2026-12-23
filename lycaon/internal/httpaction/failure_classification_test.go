@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestHTTPFailureClassificationUsesTypedCauses(t *testing.T) {
@@ -26,10 +27,10 @@ func TestHTTPFailureClassificationUsesTypedCauses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, cause := range []error{tt.cause, fmt.Errorf("wrapped exchange: %w", tt.cause)} {
 				got := sendReject(t.Context(), cause)
-				if got.Code != tt.code || got.Retryable != tt.retryable || got.Data["reason"] == "" {
+				if got.Code.String() != tt.code || got.Retryable != tt.retryable || got.Data["reason"] == "" {
 					t.Fatalf("reject=%+v", got)
 				}
-				if got.Code == "HTTP_REQUEST_FAILED" && got.Data["retryable"] != got.Retryable {
+				if got.Code == policycode.HttpRequestFailed && got.Data["retryable"] != got.Retryable {
 					t.Fatalf("retry guidance disagrees with typed outcome: %+v", got)
 				}
 				var tlsFault *outboundhttp.TLSFault

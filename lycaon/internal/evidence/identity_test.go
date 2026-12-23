@@ -128,4 +128,7 @@ func TestLegacyRowStillResolvesViaRootScan(t *testing.T) {
 	if abs != "legacy.md" {
 		t.Fatalf("legacy absolute citation keyed %q", abs)
 	}
+	if outside := evidence.LedgerPathKey(ctx, "/elsewhere/legacy.md", ledger.ByPath); outside != "" {
+		t.Fatalf("path outside every root keyed %q", outside)
+	}
 }

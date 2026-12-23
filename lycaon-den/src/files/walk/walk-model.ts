@@ -5,6 +5,7 @@ import type {
   SourceWalkEffect,
   SourceWalkFile,
   SourceWalkTurn, SourceStepBriefingTarget } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_CHANGE_ORIGIN } from "../../api/vocab.generated.ts";
 import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { buildWalkChapters, type WalkChapter } from "./walk-chapters.ts";
 import {
@@ -99,7 +100,7 @@ function collectWalkEffects(
 function effectRailLabel(effect: SourceWalkEffect): string {
   const toolName = trimmed(effect.tool_name);
   if (toolName) return toolName;
-  if (effect.origin === "user") return "edit";
+  if (effect.origin === SOURCE_CHANGE_ORIGIN.USER) return "edit";
   const cause = trimmed(effect.cause);
   if (cause) return cause.replaceAll("_", " ");
   return effect.op;
@@ -119,7 +120,7 @@ function walkOutsideStepKey(firstEffectId: string): string {
 
 /** Outside-origin effects without session affiliation. */
 function isOutsideEffect(effect: SourceWalkEffect): boolean {
-  return effect.contributors.every((author) => author.origin === "external" && !author.session_id);
+  return effect.contributors.every((author) => author.origin === SOURCE_CHANGE_ORIGIN.EXTERNAL && !author.session_id);
 }
 
 /** Groups consecutive outside effects; single edits remain individual steps. */
@@ -236,12 +237,12 @@ export function buildWalk(
 export function walkStepKind(step: WalkStep): WalkStepKind {
   if (step.kind !== "effect") return step.kind;
   switch (step.effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "create";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "delete";
-    case "rename":
-    case "write":
+    case SOURCE_CHANGE_OP.RENAME:
+    case SOURCE_CHANGE_OP.WRITE:
       return "write";
   }
 }
@@ -251,13 +252,13 @@ export function walkStepOperation(step: WalkStep): string {
   if (step.kind === "command") return "Command";
   if (step.kind === "outside") return "Outside the app";
   switch (step.effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "Created";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "Deleted";
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       return "Renamed";
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       return "Modified";
   }
 }

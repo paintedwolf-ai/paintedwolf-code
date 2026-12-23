@@ -76,6 +76,9 @@ type AssessmentDraft struct {
 	ID               string
 	CanonicalPath    string
 	SourceSnapshotID string
+	// SnapshotPending leaves the snapshot to the assessment's own root, which
+	// binds it once when it starts.
+	SnapshotPending  bool
 	RequiredScanners []string
 	Target           TargetSelection
 	Trigger          api.ScanTrigger
@@ -127,7 +130,7 @@ func (s *RunStore) EnsureAssessment(ctx context.Context, draft AssessmentDraft) 
 			return err
 		}
 		if identity.CanonicalPath != draft.CanonicalPath ||
-			identity.SourceSnapshotID != draft.SourceSnapshotID ||
+			!draft.SnapshotPending && identity.SourceSnapshotID != draft.SourceSnapshotID ||
 			identity.RequiredScannersJson != string(scannersJSON) ||
 			identity.TargetKind != string(draft.Target.Kind) ||
 			identity.TargetPathsJson != string(pathsJSON) ||
@@ -258,11 +261,8 @@ func (s *RunStore) matchesMultiRootPassMember(ctx context.Context, scan api.Code
 	if s == nil || s.tx.db == nil || passID == "" || canonical == "" || snapshotID == "" {
 		return false
 	}
-	var rawRoots string
-	if err := s.tx.db.QueryRowContext(ctx,
-		`SELECT required_roots_json FROM security_full_passes WHERE id = ?`,
-		passID,
-	).Scan(&rawRoots); err != nil {
+	rawRoots, err := s.tx.queries.GetFullPassRequiredRoots(ctx, passID)
+	if err != nil {
 		return false
 	}
 	var parsed []RequiredRoot
@@ -380,14 +380,9 @@ func (s *ReadStore) hydrateScans(ctx context.Context, scans []api.CodeScan) ([]a
 	return scans, nil
 }
 
-// Comparisons and incremental bases require coverage of every admitted file.
-func CoversGeneration(status api.ScanCoverageStatus) bool {
-	return status == api.ScanCoverageComplete || status == api.ScanCoverageBounded
-}
-
 // EstablishesAuthority reports whether a scan completed with generation coverage.
 func EstablishesAuthority(scan api.CodeScan) bool {
-	return scan.Status == api.CodeScanStatusComplete && CoversGeneration(scan.CoverageStatus)
+	return scan.Status == api.CodeScanStatusComplete && scan.CoverageStatus.IsEstablishesAbsence()
 }
 
 // FinalizeCompleteJSON atomically commits completion and its finding set.

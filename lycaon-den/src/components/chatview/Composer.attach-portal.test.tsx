@@ -25,7 +25,6 @@ import { stubClient } from "../../test/client-fixture.ts";
 describe("Composer Linux portal file attachment", () => {
   const win = window as unknown as Record<string, unknown>;
   const originalTauri = win.__TAURI_INTERNALS__;
-  const originalPlatform = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform");
   let uploadSpy = vi.fn();
 
   beforeEach(() => {
@@ -68,25 +67,20 @@ describe("Composer Linux portal file attachment", () => {
     invokeMock.mockReset();
     setPreflightReport(undefined);
     resetDispatcherForTests();
-    if (originalPlatform) {
-      Object.defineProperty(Navigator.prototype, "platform", originalPlatform);
-    }
+    vi.unstubAllEnvs();
   });
 
-  function setRuntime(tauri: boolean, platform: string) {
+  function setRuntime(tauri: boolean, platform: "linux" | "macos") {
     if (tauri) {
       win.__TAURI_INTERNALS__ = {};
     } else {
       delete win.__TAURI_INTERNALS__;
     }
-    Object.defineProperty(Navigator.prototype, "platform", {
-      configurable: true,
-      get: () => platform,
-    });
+    vi.stubEnv("TAURI_ENV_PLATFORM", platform);
   }
 
   it("routes Linux Tauri Attach file through pick_paths + read_picked_file instead of raw fileInput.click()", async () => {
-    setRuntime(true, "Linux x86_64");
+    setRuntime(true, "linux");
     invokeMock.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
       if (cmd === "pick_paths") {
         return [{ path: "/tmp/note.md", grant: "read-grant-1" }];
@@ -143,7 +137,7 @@ describe("Composer Linux portal file attachment", () => {
   });
 
   it("keeps raw fileInput.click() fallback outside Linux Tauri", () => {
-    setRuntime(false, "MacIntel");
+    setRuntime(false, "macos");
 
     const { getByTestId } = render(() => (
       <Composer

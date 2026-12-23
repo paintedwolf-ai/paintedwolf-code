@@ -8,7 +8,6 @@ import (
 	"time"
 
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,29 +33,24 @@ type PassRecordLister interface {
 // RootPathIdentity maps a scan's canonical path to its logical project root ID.
 type RootPathIdentity func(ctx context.Context, canonicalPath string) (string, bool)
 
-// WorkflowProofAudience resolves the bound recipient audience (session:profile)
-// for a workflow run.
-type WorkflowProofAudience func(ctx context.Context, workflowRunID string) string
-
 type WorkflowRunLookup func(ctx context.Context, workflowRunID string) (*api.WorkflowRun, error)
 
 // ProjectDirLookup resolves a project id to its primary root.
 type ProjectDirLookup func(ctx context.Context, projectID string) (string, error)
 
 type WorkflowObligation struct {
-	Triggers *TriggerService
-	Reads    WorkflowRunScanLister
-	Passes   WorkflowRunPassLister
-	Settings *settings.SecurityScannersStore
-	Full     FullScanRequester
-	Runs     WorkflowRunLookup
+	Triggers        *TriggerService
+	Reads           WorkflowRunScanLister
+	Passes          WorkflowRunPassLister
+	Settings        *settings.SecurityScannersStore
+	Full            FullScanRequester
+	Runs            WorkflowRunLookup
 	Projects        ProjectDirLookup
 	ProjectRoots    func(ctx context.Context, projectID string) ([]string, error)
 	History         FindingHistoryReader
 	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
 	RootForPath     RootPathIdentity
 	RootsForPath    func(ctx context.Context, canonicalPath string) []string
-	ProofAudience   WorkflowProofAudience
 	ReconcileProofs func(ctx context.Context, passID string) error
 }
 
@@ -289,7 +283,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			if errMsg == "" {
 				errMsg = strings.TrimSpace(s.Error)
 			}
-		default:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 			engine := strings.TrimSpace(s.ScannerID)
 			if engine == "" {
 				engine = scanCategoryLabel(s.Categories)
@@ -297,6 +291,12 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			enginesPending = append(enginesPending, engine)
 			if s.SourceSnapshotID == api.SourceSnapshotWarming {
 				warming = true
+			}
+		default:
+			terminal++
+			failed = true
+			if errMsg == "" {
+				errMsg = fmt.Sprintf("unknown code scan status %q for %s", s.Status, s.ID)
 			}
 		}
 	}
@@ -362,11 +362,9 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		recordByID[r.PassID] = r
 	}
 	audience := ""
-	if o.ProofAudience != nil {
-		audience = o.ProofAudience(ctx, workflowRunID)
-	} else if o.Runs != nil {
+	if o.Runs != nil {
 		if run, rErr := o.Runs(ctx, workflowRunID); rErr == nil && run != nil {
-			audience = BoundAudience(run.SessionID, "workflow")
+			audience = SessionProofAudience(run.SessionID)
 		}
 	}
 	for _, fp := range passes {
@@ -383,9 +381,9 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		if err != nil {
 			return err
 		}
-		// If a transient persistence error left proofs missing for this recipient
-		// on a settled pass, invoke durable reconciliation once and re-read.
-		if o.ReconcileProofs != nil && countProofsForAudience(storedProofs, audience) < len(passRec.RequiredRoots) {
+		// A failed write can leave this recipient's proof missing or behind a
+		// settled pass; reconcile once and read again.
+		if o.ReconcileProofs != nil && countCompleteProofs(storedProofs, audience) < len(passRec.RequiredRoots) {
 			if rErr := o.ReconcileProofs(ctx, passID); rErr == nil {
 				if refreshed, lErr := lister.ListPassRootProofs(ctx, passID); lErr == nil {
 					storedProofs = refreshed
@@ -435,16 +433,20 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 				scansByRoot[rootID] = append(scansByRoot[rootID], sc)
 			}
 		}
+		uncovered := ""
 		expectedResults := make(map[string]string, len(passRec.RequiredRoots))
 		expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
 		for _, req := range passRec.RequiredRoots {
 			if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
-				expectedResults[req.RootID] = ComputePassRootResultDigest(passID, rootScans)
-				rev, revErr := scanfindings.InventoryRevision(rootScans)
-				if revErr != nil {
-					return revErr
+				answer, err := AnswerPassRoot(passID, passRec.WantedScanners(req.RootID), rootScans)
+				if err != nil {
+					return err
 				}
-				expectedRevisions[req.RootID] = rev
+				expectedResults[req.RootID] = answer.ResultDigest
+				expectedRevisions[req.RootID] = answer.InventoryRevision
+				if !answer.Complete {
+					uncovered = req.RootID
+				}
 			}
 		}
 		if err := VerifyProjectWideGate(passRec, proofs, GateExpectation{
@@ -455,14 +457,17 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		}); err != nil {
 			return err
 		}
+		if uncovered != "" {
+			return &GateProofError{Reason: "partial_scope", RootID: uncovered}
+		}
 	}
 	return nil
 }
 
-func countProofsForAudience(proofs []PassRootProof, audience string) int {
+func countCompleteProofs(proofs []PassRootProof, audience string) int {
 	n := 0
 	for _, p := range proofs {
-		if audience == "" || p.Audience == audience {
+		if p.Complete && (audience == "" || p.Audience == audience) {
 			n++
 		}
 	}

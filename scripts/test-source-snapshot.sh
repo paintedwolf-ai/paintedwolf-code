@@ -13,7 +13,6 @@ LOCK_SH="${ROOT}/scripts/digest-run-lock.sh"
 source "${LOCK_SH}"
 # shellcheck source=test-run-isolation.sh
 source "${ROOT}/scripts/test-run-isolation.sh"
-TEST_RUN_ROOT="/tmp/paintedwolf-snapshot-caches-${UID}"
 
 usage() {
   echo "usage: $0 run -- command [args...]" >&2
@@ -92,9 +91,12 @@ prepare_runtime() {
   if [[ -d "$ROOT/lycaon-den/src-tauri/binaries" && ! -e "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" && ! -L "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" ]]; then
     ln -s "$ROOT/lycaon-den/src-tauri/binaries" "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries"
   fi
-  local notices=lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md
-  if [[ -f "$ROOT/$notices" && ! -e "$SNAPSHOT_DIR/$notices" && ! -L "$SNAPSHOT_DIR/$notices" ]]; then
-    cp "$ROOT/$notices" "$SNAPSHOT_DIR/$notices"
+  local tauri_notices=lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md
+  local root_notices=THIRD-PARTY-NOTICES.md
+  if [[ -f "$ROOT/$tauri_notices" && -s "$ROOT/$tauri_notices" && ! -e "$SNAPSHOT_DIR/$tauri_notices" && ! -L "$SNAPSHOT_DIR/$tauri_notices" ]]; then
+    cp "$ROOT/$tauri_notices" "$SNAPSHOT_DIR/$tauri_notices"
+  elif [[ -f "$ROOT/$root_notices" && -s "$ROOT/$root_notices" && ! -e "$SNAPSHOT_DIR/$root_notices" && ! -L "$SNAPSHOT_DIR/$root_notices" ]]; then
+    cp "$ROOT/$root_notices" "$SNAPSHOT_DIR/$root_notices"
   fi
   if [[ -d "$ROOT/lycaon-den/src-tauri/engine-root/gitengine" ]]; then
     local engine_root="$SNAPSHOT_DIR/lycaon-den/src-tauri/engine-root" staged
@@ -144,6 +146,7 @@ FIXTURE_REFRESHES=(
   "UPDATE_CORPUS_BASELINE=lycaon/internal/oar/testdata/corpus_baseline.json"
   "UPDATE_RUST_HOST_WIRE_FIXTURES=lycaon-den/src-tauri/tests/host_wire_fixtures.json"
   "UPDATE_HOST_CORPUS=lycaon-den/src/api/testdata/host-corpus.json"
+  "UPDATE_WORKSPACE_SCHEMA=lycaon/internal/howl/schema/README.md"
 )
 
 # Refreshes preserve checkout edits made after capture and omit snapshot deletions.

@@ -29,6 +29,7 @@ func TestProjectRemovalAssessmentAndRecordedOutcome(t *testing.T) {
 	deps := hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessionstore.NewSQL(database), Projects: reg}, Storage: hostapi.StorageDependencies{DataDir: t.TempDir()}}
 	contractfixture.WithExtensionOwner(t)(&deps)
 	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 	owner := server.Admin.Extensions.Mutations.Owner
 	pack := t.TempDir()
 	extpackstest.WriteMinimalPack(t, pack, "acme/removable", 1)

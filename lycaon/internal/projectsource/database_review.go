@@ -2,6 +2,7 @@ package projectsource
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
@@ -19,8 +20,8 @@ func (s *SourceMutationService) ReviewedSourceStatus(ctx context.Context, projec
 		if effect.Record.RootID != root || effect.Record.SessionID != session || effect.Record.OperationID != id {
 			return false, false
 		}
-	} else if row.Status != sourceMutationCommitted || s.Journal.db == nil || !sourceledger.HasReviewedEffect(ctx, s.Journal.db, project, root, session, id) {
+	} else if row.Status != SourceMutationCommitted || s.Journal.db == nil || !sourceledger.HasReviewedEffect(ctx, s.Journal.db, project, root, session, id) {
 		return false, false
 	}
-	return row.Status == sourceMutationCommitted, row.Status == sourceMutationCommitted || row.Status == sourceMutationFailed
+	return row.Status == SourceMutationCommitted, row.Status == SourceMutationCommitted || row.Status == SourceMutationFailed
 }

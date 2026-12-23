@@ -39,7 +39,7 @@ type Nudges struct {
 	// RoundUsage measures a worker round's tokens and spend.
 	RoundUsage RoundUsage
 	// RoundNotice delivers a round notice to the worker's coordinator.
-	RoundNotice func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts)
+	RoundNotice func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error
 }
 
 // RoundUsage sums one session's model calls since a time.
@@ -54,7 +54,7 @@ func (m *Nudges) Build() promptloop.NudgesDeps {
 			return m.Policy.FormatDoomLoopReject(ctx, sessionID, tool, args, count, repeatedCode)
 		},
 		EscalateRepeatedCode: func(ctx context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-			total := m.Policy.CodeRejectResponses(sessionID, tool, original.Code())
+			total := m.Policy.CodeRejectResponses(sessionID, tool, original.Code().String())
 			if total < loopguard.DoomLoopMaxCodeRepeats {
 				return nil
 			}
@@ -121,7 +121,9 @@ func (m *Nudges) consumptionNotice(ctx context.Context, sess *api.Session, worke
 			slog.WarnContext(ctx, "measure worker round", "worker_job_id", task.ID, "error", err)
 		}
 	}
-	m.RoundNotice(ctx, sess.ParentSessionID, facts)
+	if err := m.RoundNotice(ctx, sess.ParentSessionID, facts); err != nil {
+		slog.WarnContext(ctx, "raise worker consumption notice", "worker_job_id", task.ID, "error", err)
+	}
 }
 
 // roundStart is when the job began running, or when it was created.

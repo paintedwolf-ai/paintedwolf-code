@@ -2,21 +2,15 @@ package scan
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-)
-
-// Drill-down reject codes (scan_list / scan_summary / scan_query).
-const (
-	DrilldownRejectNotFound     = "SCAN_NOT_FOUND"
-	DrilldownRejectNotComplete  = "SCAN_NOT_COMPLETE"
-	DrilldownRejectPassNotFound = "SCAN_PASS_NOT_FOUND"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // DrilldownReject is a structured scan drill-down validation failure.
 type DrilldownReject struct {
-	Code string
+	Code policycode.Code
 	Data map[string]any
 }
 
@@ -24,12 +18,12 @@ func (e *DrilldownReject) Error() string {
 	if e == nil {
 		return ""
 	}
-	return e.Code
+	return e.Code.String()
 }
 
-func (e *DrilldownReject) RejectCode() string {
+func (e *DrilldownReject) RejectCode() policycode.Code {
 	if e == nil {
-		return ""
+		return policycode.Code{}
 	}
 	return e.Code
 }
@@ -47,7 +41,7 @@ func FormatDrilldownReject(err error, formatter *guidance.StaticRejectFormatter)
 		return nil
 	}
 	var reject *DrilldownReject
-	if !errors.As(err, &reject) || reject == nil || reject.Code == "" {
+	if !errors.As(err, &reject) || reject == nil || reject.Code.IsZero() {
 		return err
 	}
 	return toolrejection.FormatDecisionReject(reject.Code, reject.Data, formatter)

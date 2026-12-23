@@ -92,37 +92,62 @@ func (tx *transaction) mark(deps proof) {
 	tx.dirty = true
 }
 
-func (s *session) rollbackUncommitted(ctx context.Context) {
+// rollbackUncommitted drops work not yet committed and frees the writer.
+func (s *session) rollbackUncommitted(ctx context.Context) error {
 	if s == nil || s.store.c == nil {
-		return
+		return nil
 	}
+	var err error
 	if !s.store.autocommit() {
-		_, _ = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	}
 	s.discard(0)
 	s.store.releaseWriter()
 	s.store.tx = transaction{}
+	return err
+}
+
+// rollbackAfter rolls back because of cause and keeps a failed rollback with it.
+func (s *session) rollbackAfter(ctx context.Context, cause error) error {
+	if err := s.rollbackUncommitted(ctx); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 	if s.store.in.ApplyRequests == nil {
 		return fail(Admission, "host request owner unavailable")
 	}
-	if err := s.copyState.CheckHostRequest(req, s.store.in.IsMintedID, nil); err != nil {
-		return classify(RecordsCopyRefused, err)
-	}
 	frozen, ok := freezeHostRequest(req)
 	if !ok {
+		if err := s.copyState.CheckWrite(admit.Fold(req.Table), nil); err != nil {
+			return classify(RecordsCopyRefused, err)
+		}
 		return fail(Admission, "invalid host request payload")
 	}
+	if err := s.copyState.checkFrozenHostRequest(frozen, s.store.in.IsMintedID, nil); err != nil {
+		return classify(RecordsCopyRefused, err)
+	}
 	if s.store.autocommit() {
-		batch := []HostRequest{frozen}
-		if s.store.in.ValidateRequests != nil {
-			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(batch)); err != nil {
-				return err
-			}
+		if s.store.in.OperationID == "" {
+			return fail(Admission, "persistent host request requires operation identity")
 		}
-		return s.store.in.ApplyRequests(ctx, cloneHostRequests(batch))
+		if err := s.store.acquireWriter(ctx); err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			s.store.releaseWriter()
+			return err
+		}
+		if err := s.store.pin(ctx); err != nil {
+			return s.rollbackAfter(ctx, err)
+		}
+		s.store.tx.requests = append(s.store.tx.requests, frozen)
+		if err := s.finish(ctx, "COMMIT"); err != nil {
+			return s.rollbackAfter(ctx, err)
+		}
+		return nil
 	}
 	s.store.tx.requests = append(s.store.tx.requests, frozen)
 	return nil
@@ -130,34 +155,39 @@ func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
 
 func (s *session) finish(ctx context.Context, sql string) error {
 	if ref, refused := s.copyState.Refused(); refused {
-		s.rollbackUncommitted(ctx)
-		return classify(RecordsCopyRefused, ref)
+		return s.rollbackAfter(ctx, classify(RecordsCopyRefused, ref))
 	}
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
 		if s.store.in.ApplyRequests == nil {
 			return fail(Admission, "host request owner unavailable")
 		}
+		if s.store.in.OperationID == "" {
+			return fail(Admission, "persistent host request requires operation identity")
+		}
 		if s.store.in.ValidateRequests != nil {
 			if err := s.store.in.ValidateRequests(ctx, cloneHostRequests(reqs)); err != nil {
 				return err
 			}
 		}
-	}
-	if !s.store.tx.dirty {
-		if err := ctx.Err(); err != nil {
+		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
 		}
+		if !s.store.tx.dirty {
+			if len(s.result.Commits) == 0 {
+				if err := s.checkDelivery(ctx); err != nil {
+					return err
+				}
+			}
+			s.store.tx.mark(proof{})
+		}
+	}
+	if !s.store.tx.dirty {
 		if _, err := s.store.c.ExecContext(ctx, sql); err != nil {
 			return err
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		if len(reqs) > 0 {
-			if err := s.store.in.ApplyRequests(context.WithoutCancel(ctx), cloneHostRequests(reqs)); err != nil {
-				return classify(Uncertain, err)
-			}
-		}
 		return nil
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
@@ -183,6 +213,15 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
 		return err
 	}
+	if len(reqs) > 0 {
+		outboxID, outboxPayload, err := encodeHostRequestOutbox(s.store.leases["main"].RootID, commit.OperationID, commit.Ordinal, reqs)
+		if err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", outboxID, string(outboxPayload)); err != nil {
+			return err
+		}
+	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
@@ -202,17 +241,11 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("workspace publication: %w", err)
 	}
-	var applyErr error
-	if len(reqs) > 0 {
-		if err := s.store.in.ApplyRequests(context.WithoutCancel(ctx), cloneHostRequests(reqs)); err != nil {
-			applyErr = classify(Uncertain, err)
-		}
-	}
 	s.store.releaseWriter()
 	if commit.Partial {
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	return errors.Join(applyErr, s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx
@@ -273,67 +306,19 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
-// AlreadyCommittedError prevents a delivery retry from replaying even a
-// prefix. Result.Commits contains the complete durable receipt sequence.
 // ErrOperationConflict reports that an operation_id was already committed with
 // a different request binding.
 var ErrOperationConflict = errors.New("operation identity conflict")
 
+// AlreadyCommittedError prevents a delivery retry from replaying even a
+// prefix. Result.Commits contains the complete durable receipt sequence.
 type AlreadyCommittedError struct{ OperationID string }
 
 func (*AlreadyCommittedError) Error() string { return "operation already committed" }
 
 func (s *session) checkDelivery(ctx context.Context) error {
-	if s.store.in.OperationID == "" {
-		return nil
-	}
-	count := "NULL"
-	if s.store.catalog == catalogVersion {
-		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
-	}
-	rows, err := s.store.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.store.in.OperationID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var prior []Commit
-	deps := proof{}
-	for rows.Next() {
-		c := Commit{OperationID: s.store.in.OperationID}
-		var binding string
-		var affected *int64
-		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
-			return err
-		}
-		if affected != nil {
-			c.Affected = *affected
-			c.AffectedKnown = true
-		}
-		if binding != s.store.in.Binding {
-			return classify(Stale, ErrOperationConflict)
-		}
-		inputs := c.InputGenerations()
-		if gen, ok := inputs[s.store.leases["main"].RootID]; !ok || gen != c.Generation-1 {
-			return fail(Recovery, "invalid receipt identity")
-		}
-		for id, g := range inputs {
-			if id == "" || g < -1 {
-				return fail(Recovery, "invalid receipt generation")
-			}
-			deps.add(Source{Root: id, Relation: "workspace"})
-		}
-		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.store.generations["main"] || len(prior) >= MaxStatements {
-			return fail(Recovery, "invalid operation receipt")
-		}
-		prior = append(prior, c)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(prior) == 0 {
-		return nil
-	}
-	if err := s.store.authorize(ctx, deps); err != nil {
+	prior, err := s.store.priorCommits(ctx)
+	if err != nil || len(prior) == 0 {
 		return err
 	}
 	s.result.Commits = prior
@@ -341,6 +326,58 @@ func (s *session) checkDelivery(ctx context.Context) error {
 		s.result.IncompleteEvidence = s.result.IncompleteEvidence || c.Partial
 	}
 	return &AlreadyCommittedError{s.store.in.OperationID}
+}
+
+// priorCommits returns what this operation already committed, once the caller
+// may still read every root those commits rest on.
+func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
+	if s.in.OperationID == "" {
+		return nil, nil
+	}
+	count := "NULL"
+	if s.catalog == catalogVersion {
+		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
+	}
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var prior []Commit
+	deps := proof{}
+	for rows.Next() {
+		c := Commit{OperationID: s.in.OperationID}
+		var binding string
+		var affected *int64
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
+			return nil, err
+		}
+		if affected != nil {
+			c.Affected = *affected
+			c.AffectedKnown = true
+		}
+		if binding != s.in.Binding {
+			return nil, classify(Stale, ErrOperationConflict)
+		}
+		inputs := c.InputGenerations()
+		if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen != c.Generation-1 {
+			return nil, fail(Recovery, "invalid receipt identity")
+		}
+		for id, g := range inputs {
+			if id == "" || g < -1 {
+				return nil, fail(Recovery, "invalid receipt generation")
+			}
+			deps.add(Source{Root: id, Relation: "workspace"})
+		}
+		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.generations["main"] || len(prior) >= MaxStatements {
+			return nil, fail(Recovery, "invalid operation receipt")
+		}
+		prior = append(prior, c)
+	}
+	if err := rows.Err(); err != nil || len(prior) == 0 {
+		return nil, err
+	}
+	return prior, s.authorize(ctx, deps)
 }
 
 // Assert the generation vector while SQLite holds the read locks. A change

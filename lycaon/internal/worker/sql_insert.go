@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,13 +21,20 @@ func (e *ReviewAssignmentActiveError) Error() string {
 	return "review assignment already has active job " + e.JobID
 }
 
-// InsertTask inserts a worker job row.
+// InsertTask inserts a worker job row and captures its reader start watermark
+// in the same transaction.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
-	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		if err := insertTask(ctx, q, task); err != nil {
+			return err
+		}
+		if err := questionledgers.RecordTaskStartedTx(ctx, tx, "worker", task.ID); err != nil {
+			return err
+		}
+		return s.emitJobTx(ctx, tx, task.ID)
 	})
 }
 
@@ -48,8 +57,14 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if task.CreatedAt.IsZero() {
 		task.CreatedAt = time.Now().UTC()
 	}
-	if task.Status == "" {
+	switch task.Status {
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting,
+		api.WorkerStatusHeld, api.WorkerStatusComplete, api.WorkerStatusFailed,
+		api.WorkerStatusCanceled:
+	case "":
 		task.Status = api.WorkerStatusPending
+	default:
+		return fmt.Errorf("worker task: unknown status %q", task.Status)
 	}
 	filesJSON, err := db.MarshalJSON(task.Files)
 	if err != nil {
@@ -107,6 +122,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		ToolCallsUsed:    workerJobCount(task.ToolCallsUsed),
 	})
 	if err != nil {
+		return err
+	}
+	if err := queries.BindWatchWorker(ctx, task.ID, task.ParentSessionID, task.SourceToolCallID); err != nil {
 		return err
 	}
 	for _, id := range task.AfterWorkers {

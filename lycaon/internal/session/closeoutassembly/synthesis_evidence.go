@@ -6,8 +6,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -118,25 +120,30 @@ func surveyWorkerEnvelope(env workercompletion.WorkerCompletionEnvelope) survey.
 	}
 }
 
-// SynthesisEvidenceForAssembly returns a system inject block for wrapup and adjudication.
-func (m *Service) SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) string {
+// SynthesisEvidenceForAssembly returns a system inject block for wrapup and
+// adjudication alongside the exact closeout observations rendered into it.
+func (m *Service) SynthesisEvidenceForAssembly(ctx context.Context, sess *api.Session, surfaceID string, state surface.ImplementSessionState) (string, *modelcall.CloseoutObservations) {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
-		return ""
+		return "", nil
 	}
 	digest := m.synthesisEvidenceDigest(ctx, sess.ID, surfaceID, state)
-	observations := m.executionObservations(ctx, sess.ID)
-	if digest == "" && observations == "" {
-		return ""
+	obs, obsJSON := m.executionObservations(ctx, sess.ID)
+	if digest == "" && obsJSON == "" {
+		return "", nil
 	}
 	if m.prompts == nil {
-		return strings.TrimSpace(digest + "\n" + observations)
+		return strings.TrimSpace(digest + "\n" + obsJSON), obs
 	}
 	inj := prompts.NewInjectRenderer(m.prompts)
-	block, err := anchor.RenderInform(ctx, anchor.InjectSynthesisEvidence, anchor.MatchContext{Surface: "coordinator", SessionID: sess.ID}, inj, map[string]any{"evidence_digest": digest, "execution_observations": observations})
+	block, err := anchor.RenderInform(ctx, anchor.InjectSynthesisEvidence, anchor.MatchContext{Surface: "coordinator", SessionID: sess.ID}, inj, map[string]any{"evidence_digest": digest, "execution_observations": obsJSON})
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	return strings.TrimSpace(block)
+	block = strings.TrimSpace(block)
+	if block == "" {
+		return "", nil
+	}
+	return block, obs
 }
 
 func shouldInjectSynthesisEvidenceBlock(state surface.ImplementSessionState, surfaceID string) bool {
@@ -144,7 +151,7 @@ func shouldInjectSynthesisEvidenceBlock(state surface.ImplementSessionState, sur
 		return false
 	}
 	surfaceID = strings.TrimSpace(surfaceID)
-	if exit, err := surface.SurfaceExit(surfaceID); err == nil && exit == surface.ExitVerdict {
+	if exit, err := surface.SurfaceExit(surfaceID); err == nil && exit == surfacecatalog.ExitVerdict {
 		return true
 	}
 	switch surfaceID {

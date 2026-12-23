@@ -67,6 +67,7 @@ type Assembly struct {
 	State         *workeroutcomes.State
 	WebResearch   *webresearch.ConfigStore
 	WorkerContext assembly.WorkerContextBuilder
+	BriefLimit    func(context.Context, *api.Session) (int, error)
 	Workspace     *sessionscope.Service
 	Workspaces    *workerworkspace.Service
 	ToolContext   *toolcontext.Service
@@ -78,6 +79,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Prompts:               m.Prompts,
 		Injects:               prompts.NewInjectRenderer(m.Prompts),
 		Limits:                m.Limits.Effective,
+		WorkerSummaryMaxChars: m.BriefLimit,
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
@@ -102,29 +104,23 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		},
 		ReadMessageWindow:       m.Messages,
 		Selection:               m.Loading,
-		SkillPreload:            m.Loading.SkillPreload,
-		SkillPointer:            m.Loading.SkillPointer,
+		Skills:                  m.Loading,
 		WorkspaceRoots:          m.Workspace.PromptRootRows,
 		ProjectDatabases:        m.Workspace.ProjectDatabases,
 		ProjectOverlayRootPaths: m.Workspace.PromptRoots,
 		SessionView:             m.sessionView,
 		AgentsMD: assembly.AgentsMD{
-			Index: m.PolicyIndex.Index,
+			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
+				index := m.PolicyIndex.Index(ctx, sess, warm)
+				return assembly.AgentsMDIndex{Message: index.Message, RootOnly: index.RootOnly}
+			},
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := m.PolicyIndex.ResolveCurrent(ctx, sess, history)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}, err
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}, err
 			},
 			RootPolicies: func(ctx context.Context, sess *api.Session) assembly.AgentsMDPolicyDelivery {
 				delivery := m.PolicyIndex.ProjectRoot(ctx, sess)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}
 			},
 		},
 		WebSearchEnabled:  m.WebSearchEnabled,

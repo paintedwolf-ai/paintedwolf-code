@@ -13,11 +13,3 @@ const (
 	LogFormatCLF           LogFormat = "clf"
 	LogFormatCombined      LogFormat = "combined"
 )
-
-// OutlineKind names which read outline payload is present.
-type OutlineKind string
-
-const (
-	OutlineKindSymbols   OutlineKind = "symbols"
-	OutlineKindLogDigest OutlineKind = "log_digest"
-)

@@ -66,3 +66,6 @@ func identityWithoutDevice(identity string) string {
 func FileIdentity(file *os.File) (string, error) {
 	return EntryIdentityHandle(windows.Handle(file.Fd()))
 }
+
+// StatDevIno extracts the underlying OS device and inode pair from info when available.
+func StatDevIno(os.FileInfo) (uint64, uint64, bool) { return 0, 0, false }

@@ -36,13 +36,16 @@ func TestNewGuardPipelineWiresLoaderDetectors(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Code != "LATER" {
+	if res.Decision == nil || res.Decision.Rule != "LATER" {
 		t.Fatalf("decision = %+v, want LATER after fail_open detector", res.Decision)
 	}
 }
 
 func TestCapabilityFactsAreAvailableToEveryConsumer(t *testing.T) {
-	for _, fact := range occurrenceFactDecls {
+	for _, fact := range factDecls {
+		if fact.tier != FactTierHost {
+			continue
+		}
 		name := publishedName(fact.name, fact.tier)
 		t.Run(name, func(t *testing.T) {
 			expr := name + " == " + name

@@ -3,11 +3,12 @@ package workercontrol_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
@@ -15,14 +16,18 @@ import (
 )
 
 type fakeDecisionRecorder struct {
-	request api.WorkerDecisionRequest
-	calls   int
+	request    api.WorkerDecisionRequest
+	decisionID string
+	calls      int
 }
 
-func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) error {
+func (f *fakeDecisionRecorder) Put(_ context.Context, request api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	f.request = request
+	if f.decisionID != "" && request.DecisionID == "" {
+		request.DecisionID = f.decisionID
+	}
 	f.calls++
-	return nil
+	return request, nil
 }
 
 // Nothing sits above an addressed session to answer, so the refusal points at
@@ -38,7 +43,7 @@ func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "s1"},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "REQUEST_DECISION_ADDRESSED_SESSION" {
+	if !errors.As(err, &reject) || reject.Code != policycode.RequestDecisionAddressedSession {
 		t.Fatalf("err = %v want REQUEST_DECISION_ADDRESSED_SESSION", err)
 	}
 	if rec.calls != 0 {
@@ -149,7 +154,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 				WorkerJobID:     "job"},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || (reject.Code != "REQUEST_DECISION_ARTIFACT_SHAPE" && reject.Code != "REQUEST_DECISION_ARTIFACT_ARITY") || rec.calls != 0 {
+		if !errors.As(err, &reject) || (reject.Code != policycode.RequestDecisionArtifactShape && reject.Code != policycode.RequestDecisionArtifactArity) || rec.calls != 0 {
 			t.Fatalf("malformed attachments were lost or recorded: args=%v err=%v calls=%d", attachment, err, rec.calls)
 		}
 	}
@@ -158,12 +163,15 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &fakeDecisionRecorder{}
+	rec := &fakeDecisionRecorder{decisionID: "dec-accepted-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
-	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
+	out, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})
 	testutil.FailErr(t, "open question", err)
 	if rec.calls != 1 || len(rec.request.Options) != 0 || rec.request.Question != "Which encoding does the caller expect?" {
 		t.Fatalf("recorded %+v (%d calls)", rec.request, rec.calls)
+	}
+	if !strings.Contains(out, `"decision_id":"dec-accepted-1"`) {
+		t.Fatalf("response %s missing accepted decision_id returned directly by Put", out)
 	}
 }

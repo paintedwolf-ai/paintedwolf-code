@@ -304,4 +304,16 @@ func TestLedgerSortOrdersPersistedFindings(t *testing.T) {
 			}
 		})
 	}
+	t.Run("default_empty_sort", func(t *testing.T) {
+		page, err := store.Ignores.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{})
+		testutil.FailErr(t, "read default sorted ledger", err)
+		if len(page.Entries) != 2 || page.Entries[0].Finding.RuleID != "second" {
+			t.Fatalf("default sorted ledger = %+v, want second first", page.Entries)
+		}
+	})
+	t.Run("unknown_sort_fails_closed", func(t *testing.T) {
+		if _, err := store.Ignores.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Sort: api.FindingLedgerSort("bogus")}); err == nil {
+			t.Fatal("expected error for unknown finding ledger sort")
+		}
+	})
 }

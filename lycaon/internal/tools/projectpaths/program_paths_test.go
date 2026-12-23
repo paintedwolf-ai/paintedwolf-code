@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -165,7 +166,7 @@ func TestProgramPathPreservesNonUnicodeNulLists(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		_, err := captureNativePaths(t.Context(), p, []string{name}, true)
 		var pathErr *projectpaths.PathError
-		if !errors.As(err, &pathErr) || pathErr.Code != "COMMAND_OPERAND_INVALID" {
+		if !errors.As(err, &pathErr) || pathErr.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("unrepresentable Darwin name did not refuse explicitly: %v", err)
 		}
 		return
@@ -211,7 +212,7 @@ func TestProgramPathsAuthorizeActualLinkIdentity(t *testing.T) {
 	}
 	result, err := p.Invoke(t.Context(), commandprogram.OperationRequest{OperationID: "realpath", Argv: pathArgv("realpath", "--", "alias")}, commandprogram.Streams{})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SURVEY_PATH_ESCAPE" || result.Terminal != toolcontract.ProducerRefused || result.StopCode != reject.Code {
+	if !errors.As(err, &reject) || reject.Code != policycode.SurveyPathEscape || result.Terminal != toolcontract.ProducerRefused || result.StopCode.String() != reject.Code.String() {
 		t.Fatalf("scope refusal became ordinary failure: result=%+v err=%v", result, err)
 	}
 
@@ -250,7 +251,7 @@ func TestPathProducerSettlesShortWriteAndTypedRefusals(t *testing.T) {
 	testutil.FailErr(t, "validate short-write terminal", result.Validate())
 	result, err = p.Invoke(t.Context(), commandprogram.OperationRequest{OperationID: "basename", Argv: pathArgv("basename", "--bad")}, commandprogram.Streams{})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COMMAND_OPTION_UNSUPPORTED" || result.Terminal != toolcontract.ProducerRefused || result.StopCode != reject.Code || reject.Data["expected_form"] != "basename [-a] [-s SUFFIX] [-z] [--] PATH [SUFFIX] | PATH ..." {
+	if !errors.As(err, &reject) || reject.Code != policycode.CommandOptionUnsupported || result.Terminal != toolcontract.ProducerRefused || result.StopCode.String() != reject.Code.String() || reject.Data["expected_form"] != "basename [-a] [-s SUFFIX] [-z] [--] PATH [SUFFIX] | PATH ..." {
 		t.Fatalf("unsupported result=%+v reject=%+v", result, reject)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

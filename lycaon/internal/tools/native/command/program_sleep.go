@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -16,16 +17,16 @@ func sleepOperation(spec toolcontract.CommandSpecification, maxSleep func(contex
 	return preparedHostBuiltin(spec, func(request commandprogram.OperationRequest, bound commandprogram.BoundArgv) (hostedBody, error) {
 		operands := bound.Operands().Values()
 		if len(operands) == 0 {
-			return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "sleep", "reason": "requires a duration"})
+			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "reason": "requires a duration"})
 		}
 		var total time.Duration
 		for _, operand := range operands {
 			duration, ok := commandprogram.ParseDuration(operand)
 			if !ok {
-				return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "sleep", "operand": operand, "reason": "a duration such as 5, 0.5, 2m or 1h"})
+				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "operand": operand, "reason": "a duration such as 5, 0.5, 2m or 1h"})
 			}
 			if duration > time.Duration(1<<63-1)-total {
-				return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "sleep", "operand": operand})
+				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "sleep", "operand": operand})
 			}
 			total += duration
 		}
@@ -43,7 +44,7 @@ func sleepOperation(spec toolcontract.CommandSpecification, maxSleep func(contex
 				if reject := toolrejection.AsToolReject(err); reject != nil {
 					return refusedResult(reject.Code), err
 				}
-				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			if capped {
 				_, _ = nonNilWriter(streams.Error).Write([]byte("sleep: reached coordinator_max_sleep_ms cap\n"))

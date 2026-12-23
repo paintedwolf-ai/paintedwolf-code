@@ -553,7 +553,7 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 				}
 				return ownerFailure(err), err
 			}
-			return toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 		}
 		waitCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -578,7 +578,7 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 			}
 			return ownerFailure(first.err), first.err
 		}
-		return toolcontract.ProducerResult{Status: first.res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: first.res.Status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: first.res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: first.res.Status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	last := readResult(0)
 	for _, handle := range exact {
@@ -590,7 +590,7 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 			return ownerFailure(err), err
 		}
 		if named {
-			last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}
+			last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
 		}
 	}
 	return last, nil

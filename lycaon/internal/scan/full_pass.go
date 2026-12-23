@@ -188,7 +188,7 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 	if err != nil {
 		return err
 	}
-	return s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+	return s.tx.inTx(ctx, func(qtx *db.Queries, _ *sql.Tx) error {
 		if err := qtx.InsertFullPass(ctx, db.InsertFullPassParams{
 			ID: draft.ID, CanonicalPath: draft.CanonicalPath, ScannersJson: string(scannersJSON),
 			Trigger: string(draft.Trigger), RequestedAt: timelayout.Format(draft.RequestedAt.UTC()),
@@ -197,14 +197,13 @@ func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft)
 		}
 		startOrder := draft.StartOrder
 		if startOrder <= 0 {
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(start_order), 0) + 1 FROM security_full_passes`).Scan(&startOrder); err != nil {
+			if startOrder, err = qtx.NextFullPassStartOrder(ctx); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx,
-			`UPDATE security_full_passes SET required_roots_json = ?, start_order = ? WHERE id = ?`,
-			string(rootsJSON), startOrder, draft.ID)
-		return err
+		return qtx.SetFullPassStart(ctx, db.SetFullPassStartParams{
+			RequiredRootsJson: string(rootsJSON), StartOrder: startOrder, ID: draft.ID,
+		})
 	})
 }
 
@@ -266,7 +265,7 @@ func (s *FullPassStore) BindFullPassRequester(ctx context.Context, passID string
 			return err
 		}
 		for _, scan := range scans {
-			changed, err := bindScanContextsTx(ctx, qtx, scan.ID, "", workflowRunID, sessionID, now)
+			changed, err := bindScanContextsTx(ctx, qtx, tx, scan.ID, "", workflowRunID, sessionID, now)
 			if err != nil {
 				return err
 			}
@@ -293,14 +292,14 @@ func (s *FullPassStore) BindFullPassScan(ctx context.Context, passID, scanID str
 		now := time.Now().UTC()
 		changed := false
 		for _, sessionID := range sessions {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", "", sessionID, now)
+			bound, err := bindScanContextsTx(ctx, qtx, tx, scanID, "", "", sessionID, now)
 			if err != nil {
 				return err
 			}
 			changed = changed || bound
 		}
 		for _, workflowRunID := range workflowRuns {
-			bound, err := bindScanContextsTx(ctx, qtx, scanID, "", workflowRunID, "", now)
+			bound, err := bindScanContextsTx(ctx, qtx, tx, scanID, "", workflowRunID, "", now)
 			if err != nil {
 				return err
 			}
@@ -359,9 +358,8 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 	return owed != 0, err
 }
 
-// FullPassOwedForSession reports whether a full pass the session requested still has
-// scanners waiting to start or finish.
-// PassScans returns all durable code_scans rows linked to passID across all roots.
+// PassScans returns all durable code_scans rows linked to passID across all
+// roots, newest first.
 func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
 	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
@@ -387,34 +385,26 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, nil
 }
 
+// PassIDsForScan returns the passes a scan answers, including passes that
+// reused it.
+func (s *FullPassStore) PassIDsForScan(ctx context.Context, scanID string) ([]string, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(scanID) == "" {
+		return nil, nil
+	}
+	return s.tx.queries.ScanAssessmentIDs(ctx, strings.TrimSpace(scanID))
+}
+
 // SessionIDsForPass returns the bound session IDs for passID in deterministic
 // binding order.
 func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
 	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
 	}
-	rows, err := s.tx.db.QueryContext(ctx, `
-		SELECT session_id FROM full_pass_session_bindings
-		WHERE pass_id = ?
-		ORDER BY created_at ASC, session_id ASC
-	`, strings.TrimSpace(passID))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var sid string
-		if err := rows.Scan(&sid); err != nil {
-			return nil, err
-		}
-		if sid = strings.TrimSpace(sid); sid != "" {
-			out = append(out, sid)
-		}
-	}
-	return out, rows.Err()
+	return s.tx.queries.ListFullPassSessionsInBindingOrder(ctx, strings.TrimSpace(passID))
 }
 
+// FullPassOwedForSession reports whether a full pass the session requested still has
+// scanners waiting to start or finish.
 func (s *FullPassStore) FullPassOwedForSession(ctx context.Context, sessionID string) (bool, error) {
 	owed, err := s.tx.queries.FullPassOwedForSession(ctx, strings.TrimSpace(sessionID))
 	return owed != 0, err

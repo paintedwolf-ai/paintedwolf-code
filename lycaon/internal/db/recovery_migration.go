@@ -58,7 +58,7 @@ func MigrateRecoveryStorage(ctx context.Context, database *Store, key string, mi
 	defer func() { _ = tx.Rollback() }()
 	for _, statement := range []string{
 		"INSERT INTO messages_fts(messages_fts) VALUES('delete-all')",
-		"INSERT INTO messages_fts(rowid,content,kind) SELECT rowid,content,kind FROM messages WHERE visibility='transcript' AND (kind!='draft' OR draft_status='committed')",
+		"INSERT INTO messages_fts(rowid,content,kind) SELECT rowid,content,kind FROM messages WHERE search_visible",
 		"INSERT INTO evidence_fts(evidence_fts) VALUES('rebuild')",
 	} {
 		if _, err = tx.ExecContext(ctx, statement); err != nil {

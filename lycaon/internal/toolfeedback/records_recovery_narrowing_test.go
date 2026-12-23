@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -71,7 +72,7 @@ func TestRecordsReadOnlyProjectionFactsAndNarrowing(t *testing.T) {
 	tc.Host.Databases = frame
 
 	orig := &toolrejection.ToolReject{
-		Code: "COMMAND_RECORDS_READ_ONLY",
+		Code: policycode.CommandRecordsReadOnly,
 		Data: map[string]any{
 			"database_statement":  1,
 			"database_roots":      []string{"@db/hidden-label.db"},
@@ -106,7 +107,7 @@ func TestRecordsReadOnlyProjectionFactsAndNarrowing(t *testing.T) {
 		applyDatabaseRecovery(ctx, gc, profile, orig)
 		res, err := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
 		testutil.FailErr(t, "evaluate block", err)
-		if res == nil || !res.Enforced || res.Decision == nil || res.Decision.Code != "COMMAND_RECORDS_READ_ONLY" {
+		if res == nil || !res.Enforced || res.Decision == nil || res.Decision.Code != policycode.CommandRecordsReadOnly {
 			t.Fatalf("session=%s profile=%s mode=%s: unexpected decision %+v", session, profile, mode, res)
 		}
 		return gc, res.Decision

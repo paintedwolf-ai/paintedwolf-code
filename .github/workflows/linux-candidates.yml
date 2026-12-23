@@ -9,7 +9,7 @@ on:
         type: string
         default: ''
   schedule:
-    - cron: '17 9 * * 1'
+    - cron: '17 7 * * 1'
   pull_request:
     types: [opened, ready_for_review]
     branches: [main]
@@ -49,15 +49,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-candidates-${{ github.event.pull_request.number || github.run_id }}
+  # An opened draft can arrive after the only ready event for this PR.
+  group: >-
+    ${{ github.event.pull_request.number &&
+        format('linux-candidates-pr-{0}-{1}', github.event.pull_request.number,
+          github.event.pull_request.draft && github.event.action != 'ready_for_review' && 'draft' || 'ready') ||
+        format('linux-candidates-run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
-  prepare:
+  source:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.action == 'ready_for_review' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tree: ${{ steps.source.outputs.tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+      - name: Admit candidate source before preparation
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SOURCE: ${{ inputs.source_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.nightly_source candidate
+
+  prepare:
+    needs: source
     uses: ./.github/workflows/release-prepare.yml
     permissions:
       contents: read
       actions: read
     with:
-      source_sha: ${{ inputs.source_sha || github.sha }}
+      source_sha: ${{ needs.source.outputs.sha }}
+      source_tree: ${{ needs.source.outputs.tree }}

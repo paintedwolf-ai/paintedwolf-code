@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +23,7 @@ func (s *MergeService) recoverInterruptedPromote(ctx context.Context, task *api.
 		return err
 	}
 	if !reclaimed {
-		return s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+		return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": jobID,
 			"reason": "another promote is applying this overlay",
 		})

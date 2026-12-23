@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -22,7 +21,6 @@ type OrientOpts struct {
 	Now               time.Time
 	IncludeDetail     bool
 	TruncatedSections *[]string
-	ScanBoard         ScanBoardOptions
 }
 
 // FormatNowLine returns a local clock line: "Now: YYYY-MM-DD HH:MM TZ".
@@ -68,7 +66,7 @@ func BuildOrientationLines(snapshot api.BoardSnapshot, opts OrientOpts) []string
 		lines = append(lines, other)
 	}
 	lines = append(lines, workerStateLinesWithDetail(snapshot, now, opts.IncludeDetail)...)
-	if scanLines := FormatScansLinesWithOptions(snapshot.Scans, gitHeadShort(snapshot.Git), now, opts.IncludeDetail, opts.ScanBoard); len(scanLines) > 0 {
+	if scanLines := FormatScansLines(snapshot.Scans, gitHeadShort(snapshot.Git), now, opts.IncludeDetail); len(scanLines) > 0 {
 		lines = append(lines, scanLines...)
 	}
 	if flags := FormatFlagsLine(StandingFlagsFromSnapshot(snapshot)); flags != "" {
@@ -176,22 +174,26 @@ func FormatWorkLine(tasks []api.WorkerTask, now time.Time) string {
 	return line
 }
 
-// FormatBranchMergeLine counts write results by merge status for board
-// orientation; the worker roster names them.
-func FormatBranchMergeLine(tasks []api.WorkerTask) string {
-	counts := map[api.WorkerMergeStatus]int{}
-	for _, t := range tasks {
-		if strings.TrimSpace(t.WorkspaceRoot) == "" && t.MergeStatus == "" {
-			continue
-		}
-		status := t.MergeStatus
+// CountOverlayMerges folds a live merge claim into the pending count on both board surfaces.
+func CountOverlayMerges(tasks []api.WorkerTask) map[api.WorkerMergeStatus]int {
+	counts := make(map[api.WorkerMergeStatus]int)
+	for _, task := range tasks {
+		status := task.MergeStatus
 		if status == api.WorkerMergeStatusApplying {
 			status = api.WorkerMergeStatusPending
 		}
-		counts[status]++
+		if status != "" {
+			counts[status]++
+		}
 	}
+	return counts
+}
+
+// FormatBranchMergeLine counts write results by merge status for board orientation.
+func FormatBranchMergeLine(tasks []api.WorkerTask) string {
+	counts := CountOverlayMerges(tasks)
 	var parts []string
-	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected} {
+	for _, status := range api.WorkerMergeStatusByBoardOrder() {
 		if n := counts[status]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, status))
 		}
@@ -223,12 +225,6 @@ func WorkerJobIDPrefix(id string) string {
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.
 func FormatScansLines(scans *api.BoardScansSlice, gitHeadShort string, now time.Time, full bool) []string {
-	return FormatScansLinesWithOptions(scans, gitHeadShort, now, full, ScanBoardOptions{})
-}
-
-// FormatScansLinesWithOptions renders compact inject or full per-kind scan
-// summaries with typed recipient reach and authorized database operand options.
-func FormatScansLinesWithOptions(scans *api.BoardScansSlice, gitHeadShort string, now time.Time, full bool, opts ScanBoardOptions) []string {
 	if scans == nil || (scans.CurrentAssessment == nil && scans.LatestAttempt == nil) {
 		return nil
 	}
@@ -236,50 +232,17 @@ func FormatScansLinesWithOptions(scans *api.BoardScansSlice, gitHeadShort string
 		return FormatScansDetailLines(scans, gitHeadShort, now)
 	}
 	lines := make([]string, 0, 2)
-	if line := FormatScansLineWithOptions(scans.CurrentAssessment, scans.Compare, gitHeadShort, now, opts); line != "" {
+	if line := FormatScansLine(scans.CurrentAssessment, scans.Compare, gitHeadShort, now); line != "" {
 		lines = append(lines, line)
 	}
-	if line := FormatScansLineWithOptions(scans.LatestAttempt, nil, gitHeadShort, now, opts); line != "" {
+	if line := FormatScansLine(scans.LatestAttempt, nil, gitHeadShort, now); line != "" {
 		lines = append(lines, strings.Replace(line, "Scan:", "Latest scan attempt:", 1))
 	}
 	return lines
 }
 
-// ScanBoardOptions carries typed recipient reach and the authorized database
-// operand (already quoted by workspace.QuotedOperand / workspace.Frame.Operand)
-// for rendering scan board pointers without hardcoded prose or hand-quoting.
-type ScanBoardOptions struct {
-	CanReadRootRecords bool
-	// RootDBOperand is an authorized shell operand from workspace.QuotedOperand
-	// or workspace.Frame.Operand. Alternatively, Namespace + Basename are quoted
-	// through workspace.QuotedOperand.
-	RootDBOperand string
-	Namespace     string
-	Basename      string
-}
-
-func (o ScanBoardOptions) quotedOperand() string {
-	if op := strings.TrimSpace(o.RootDBOperand); op != "" {
-		return op
-	}
-	if ns := strings.TrimSpace(o.Namespace); ns != "" && strings.TrimSpace(o.Basename) != "" {
-		return workspace.QuotedOperand(ns, o.Basename)
-	}
-	return ""
-}
-
-// FormatScansLineWithOptions renders a one-line summary of the most recent scan
-// using typed recipient reach and authorized database operand options.
-func FormatScansLineWithOptions(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
-	return formatScansLine(summary, compare, gitHeadShort, now, opts)
-}
-
 // FormatScansLine renders a one-line summary of the most recent scan.
 func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time) string {
-	return formatScansLine(summary, compare, gitHeadShort, now, ScanBoardOptions{})
-}
-
-func formatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
 	if summary == nil {
 		return ""
 	}
@@ -318,7 +281,7 @@ func formatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 				parts = append(parts, top)
 			}
 		}
-		if warn := formatScanWarningsBoardSegment(s.WarningSummary, s.AssessmentID, opts); warn != "" {
+		if warn := formatScanWarningsBoardSegment(s.WarningSummary); warn != "" {
 			parts = append(parts, "warn: "+warn)
 		}
 	case api.CodeScanStatusFailed:
@@ -353,7 +316,7 @@ func formatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 		}
 	}
 	if !when.IsZero() {
-		if s.Status == api.CodeScanStatusRunning || s.Status == api.CodeScanStatusPending {
+		if s.Status.IsActive() {
 			if rel := FormatRelativeSince(now, *when); rel != "" {
 				parts = append(parts, rel)
 			}
@@ -534,7 +497,7 @@ func ScanCoverageQuery(quotedRootOperand, passID string) string {
 	} else {
 		sqlText = "SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage"
 	}
-	return "sqlite3 " + quotedRootOperand + " " + quoteShellSingle(sqlText)
+	return "sqlite3 -readonly " + quotedRootOperand + " " + quoteShellSingle(sqlText)
 }
 
 // ScanLimitationCount returns the total count of analysis limitations in summaries.
@@ -546,21 +509,15 @@ func ScanLimitationCount(summaries []api.ScanWarningSummary) int {
 	return count
 }
 
-func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary, passID string, opts ScanBoardOptions) string {
+func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
 	count := ScanLimitationCount(summaries)
 	if count == 0 {
 		return ""
 	}
-	label := fmt.Sprintf("%d analysis limitations", count)
 	if count == 1 {
-		label = "1 analysis limitation"
+		return "1 analysis limitation"
 	}
-	if opts.CanReadRootRecords {
-		if q := ScanCoverageQuery(opts.quotedOperand(), passID); q != "" {
-			return label + "; " + q
-		}
-	}
-	return label
+	return fmt.Sprintf("%d analysis limitations", count)
 }
 
 func shortScanBoardID(id string) string {

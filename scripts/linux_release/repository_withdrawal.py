@@ -9,16 +9,23 @@ import re
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
+import sys
 import tempfile
-import urllib.request
 
-from scripts.release_semver import parse
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
-from . import pacman_r2, repository_r2, pacman_validation, repository_validation
+from ci_policy.download import download_file, fetch_bytes
+
+from scripts.release_semver import release_channels, parse
+
+from . import pacman_validation, repository_validation
 from . import native_repositories
 from .r2_objects import current, public_bytes, put
-from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, retain_generation
-from release_distribution_contract.platforms import ORIGIN
+from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
+from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
+from .support_matrix import package_families
 from .repository_objects import encoded
 from .signing import CATALOG
 
@@ -26,8 +33,11 @@ MAX_GENERATIONS = 4096
 MAX_MANIFEST_BYTES = 256 << 20
 
 # Retired architectures remain withdrawable after their catalog rows stop publishing.
-CHANNELS = [(family, channel, architecture) for channel in ["stable", "preview"]
-            for family, architecture in [("deb", None), ("rpm", None), ("pacman", "x86_64"), ("pacman", "aarch64")]]
+RETAINED_MACHINES = sorted({row["artifact_arch"] for catalog in (load_platforms(LEGACY_PLATFORMS), supported_platforms())
+                            for row in catalog.values() if row["goos"] == "linux"})
+CHANNELS = [(family, channel, architecture) for channel in release_channels()
+            for family, rule in package_families().items()
+            for architecture in (RETAINED_MACHINES if rule["repository_setup"] == "pacman-config" else [None])]
 
 
 def state_key(family: str, channel: str, architecture: str | None, *, storage_prefix=STORAGE_PREFIX) -> str:
@@ -56,8 +66,8 @@ def retained_generations(read, directory, *, enumerate_prefixes=None, storage_pr
         size += len(raw)
         if size > MAX_MANIFEST_BYTES or hashlib.sha256(raw).hexdigest() != selected:
             raise ValueError("retained generation inventory exceeds its byte bound or differs from its identity")
-        if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in {"deb", "rpm", "pacman"}
-                or receipt.get("channel") not in {"stable", "preview"} or type(receipt.get("rehearsal")) is not bool
+        if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in package_families()
+                or receipt.get("channel") not in release_channels() or type(receipt.get("rehearsal")) is not bool
                 or not isinstance(receipt.get("version"), str) or not isinstance(receipt.get("packages"), list)):
             raise ValueError("retained generation has an unsupported publication shape")
         parse(receipt["version"])
@@ -148,23 +158,35 @@ def download(base_url: str, row: dict, directory: Path):
     for item, target in targets:
         target.parent.mkdir(parents=True, exist_ok=True)
         url = f"{base_url}/{row.get('storage_prefix', STORAGE_PREFIX)}/generations/{row['replacement']}/{item['path']}"
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "painted-wolf-release/1"}),
-                                    timeout=120) as response:
-            raw = response.read(item["size"] + 1)
-        if len(raw) != item["size"] or hashlib.sha256(raw).hexdigest() != item["sha256"]:
+        try:
+            download_file(
+                url,
+                target,
+                max_bytes=item["size"],
+                sha256=item["sha256"],
+                headers={"User-Agent": "painted-wolf-release/1"},
+                socket_timeout=60.0,
+                total_timeout=300.0,
+            )
+        except ValueError as error:
+            raise ValueError("retained Linux generation object differs from its inventory") from error
+        if target.stat().st_size != item["size"]:
             raise ValueError("retained Linux generation object differs from its inventory")
-        target.write_bytes(raw)
     (directory / "generation.json").write_bytes(encoded(row["receipt"]))
 
 
 def public_object(base_url: str, row: dict, generation: str, path: str, limit=1 << 20) -> bytes:
     url = f"{base_url}/{row.get('storage_prefix', STORAGE_PREFIX)}/generations/{generation}/{path}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "painted-wolf-release/1"}),
-                                timeout=120) as response:
-        raw = response.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError("retained Linux generation object exceeds its bound")
-    return raw
+    try:
+        return fetch_bytes(
+            url,
+            max_bytes=limit,
+            headers={"User-Agent": "painted-wolf-release/1"},
+            socket_timeout=60.0,
+            total_timeout=180.0,
+        )
+    except ValueError as error:
+        raise ValueError("retained Linux generation object exceeds its bound") from error
 
 
 def resign(rows: list[dict], base_url: str, output: Path, private: Path, *, fetch=download, read=public_object,
@@ -227,8 +249,8 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
             native_repositories.same_restore(row["retained"], row["receipt"])
     upload, verify = (transport.put, transport.public_bytes) if transport is not None else (put, public_bytes)
     read = transport.current if transport is not None else read
-    publishers = publishers or {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                                "pacman": pacman_r2.publish_r2}
+    if publishers is None:
+        publishers = repository_publishers()
     results, errors = [], []
     for row in rows:
         if row["action"] == "keep":

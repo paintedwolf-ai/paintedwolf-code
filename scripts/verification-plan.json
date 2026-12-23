@@ -69,9 +69,12 @@
       "codegen:den-fonts:check",
       "codegen:client-notices:check",
       "codegen:host-markers:check",
+      "codegen:credential-names:check",
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
+      "codegen:toolchain-catalog:check",
+      "codegen:vocabulary-catalog:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -126,6 +129,16 @@
       }
     },
     "test:short": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/internal/db": {
+          "files": 256,
+          "rss": 256
+        },
+        "github.com/lycaon/lycaon/internal/sourcecatalog": {
+          "files": 2048,
+          "rss": 512
+        }
+      },
       "options": [],
       "packages": [
         "./..."
@@ -141,6 +154,12 @@
       ]
     },
     "test:wiring": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/test/wiring": {
+          "files": 768,
+          "rss": 1536
+        }
+      },
       "named_selectors": {
         "portable-python-managed-secrets": {
           "minimum_outcomes": 274,
@@ -301,6 +320,20 @@
       ]
     },
     "test:full": {
+      "scratch_mib": {
+        "github.com/lycaon/lycaon/internal/db": {
+          "files": 256,
+          "rss": 256
+        },
+        "github.com/lycaon/lycaon/internal/sourcecatalog": {
+          "files": 2048,
+          "rss": 512
+        },
+        "github.com/lycaon/lycaon/test/wiring": {
+          "files": 768,
+          "rss": 1536
+        }
+      },
       "options": [
         "--full",
         "--tags",
@@ -360,6 +393,7 @@
       "packages": [
         "./cmd/opengrep-artifact",
         "./internal/app",
+        "./internal/app/sessions",
         "./internal/exec",
         "./internal/hitl",
         "./internal/layeredfs/adapter/platform",
@@ -382,7 +416,7 @@
         "./test/wiring/commands"
       ],
       "flags": [
-        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestConfinedLaunchSettlesOnlyItsOwnDetachedServer|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryPathGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft)$"
+        "-run=^(TestArtifactCLIRequiresConfinement|TestWithheldListenerRoutesToLocalListen|TestEngineLossFixtureProcess|TestLaunchPlanRefusesUnavailableLinuxBoundary|TestNonHTTPContractContainedDerivesFromSameRequestAsProfile|TestNonHTTPContractProxyStartupFailureDeniesAndRollsBack|TestPrepareStdioCommandConfinedWhenAvailable|TestPrepareStdioCommandHandsTheServerNoCredential|TestPrepareStdioCommandRequiresRootsWhenAvailable|TestConfinedLaunchSettlesOnlyItsOwnDetachedServer|TestContainedPreservesReadOnlyRootAuthority|TestBundledScannerConfinementDeniesNetwork|TestExternalScannerWritesProjectTree|TestContainedCarriesDirectIPNarrowing|TestContainedProvenanceMatchesDefaultConfinement|TestContainedTaskOverlayStaysOutOfRoots|TestContainedWriteRootsCarryPathGrants|TestExternalScannerLaunchIsValidWhileEnforcing|TestWebToolsUnaffectedByCommandProxyOnlyDefault|TestOpenGrepBundledAdapterFixture|TestIngesterBundledSASTProducesGuidance|TestOpenGrepScopesExcludesToProjectNotAncestorDirectories|TestOpenGrepEmbeddedSourceRecovery|TestCommandInstructionGrantUsesOneOrdinaryApproval|TestCurrentReviewCannotReplaceExecutionPermit|TestExecutionCapabilityAsksBeforeSpawnAndConsumesOnce|TestExecutionReviewHonorsReviewedReasonAndLaterDeny|TestInstalledScannerProductCases|TestSelectedScannerCannotQualifyAnEmptySuccessfulReport|TestSessionOutputReadUsesAppliedReadOnlyAuthority|TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration|TestPreparedLaunchFreezesFinalPathEnvironmentAndLiteralArguments|TestPreparedLaunchPreservesRelativeScriptKernelFilename|TestPreparedLaunchRegistersBeforePayloadAndRechecksCurrentAuthority|TestPreparedLaunchRejectsChangedCapturedVectorsBeforeNativeStart|TestPreparedLaunchResolvesRelativeAndEmptyPathAtCapturedCwd|TestPreparedLinuxBinaryPreservesNativePathArgvCwdAndExecuteOnlyMode|TestPreparedLinuxScriptPreservesOrdinaryPathAndNativeArgv|TestPreparedNativeCallbackFailureAndCancellationNeverReleasePayload|TestPreparedStrictBoundaryNeverFallsBackToHostExecution|TestOwnedProcessGroupCancellationRetainsNativeSettlement|TestOwnedProcessGroupRefusesConsumedPreparedCommand|TestOwnedProcessGroupWaitsOnceStopsTreeAndPreservesUnrelatedProcess|TestPinnedLaunchDoesNotGrantAnUnadmittedHardlinkOperand|TestPinnedLaunchPreservesOrdinaryScriptArgumentsAndDirectory|TestPinnedLaunchRefusesChangedEntryAndRevokedAdmissionBeforePayload|TestPinnedHostExecutionPreservesSetuidProcessInspection|TestRunInOwnGroupCancellationKillsAShellIgnoringTerm|TestRunInOwnGroupDetachesFromTheEnginesTerminal|TestRunInOwnGroupEndsWhatTheCommandLeftBehind|TestRunInOwnGroupReportsACommandRemovedAfterPreparation|TestRunInOwnGroupTerminalHelperProcess|TestNonHTTPContractStaleSymlinkGrantRevalidateDenies|TestNativeCommandFileInputsCarryBytesWithoutSourceMetadata|TestExternalCommandSaveMergesWithHumanTyping|TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying|TestProgramLaunchReadsTheBytesNativeReadsServe|TestProgramLaunchPublishesEveryRootWithItsDocumentEncoding|TestProgramWithoutALaunchSavesNoDraft|TestProgramLaunchNamesEveryDraftItCannotSave|TestProgramLaunchBoundsTheUnsavedDraftsItNames|TestProgramLaunchLeavesADraftItsOwnStageIsReading|TestProgramLaunchLeavesARedirectDestinationToItsWrite|TestProgramProcessRewritesTheTextTheLaunchSaved|TestProgramPublicationRedirectEffectsAdmitBeforeOpening|TestProgramPublicationRedirectRequiresCurrentWriteProgress|TestProgramPublicationRespectsCurrentEffectAuthority|TestProgramPublicationReviewRaceStopsBeforeRead|TestProgramPublicationSettlesBeforeRedirectCapture|TestProgramPublishesOwnAgentDraftBeforeNativeAndExternalReads|TestRetainedCommandOutputCreditsOnlyDeliveredHeadAndTail|TestEveryTerminalResultStatesTheBox|TestTerminalAndCommandShareLaunchEnvironmentAndScratch|TestProgramExternalSystemToolsRunWithoutStderr|TestProgramExternalOutsideWriteAndSessionTemp|TestExternalSpawnUsesOnlyAdmittedWriteRoots|TestAgentGitAuthenticatesFromInsideItsConfinement|TestAgentGitReachesTheGrantedSSHAgentFromInsideItsConfinement|TestRealEnforcerSelectsAndVerifiesAMountedView|TestAvailabilityIsProvenByARealDenialAndLeavesNothing|TestDeniedPathNamedThroughAnAliasIsRefusedAtItsCanonicalPath|TestLaunchRefusesAProcessThatAnswersTooFewSteps|TestPlacedBranchIsUsableAndItsFolderIsClosed|TestMaterializedWorkerReachesOnlyItsOwnBranch|TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion|TestBranchTreeAnswersFromTheViewOnEveryProvider|TestNonPrimaryRootRefsReachPromotionAndRollBack|TestSmallMaterializedLifecycleAcrossProcessRestart|TestSmallMaterializedLifecyclePreservesSourceConflict|TestSmallMountedLifecycleAcrossProcessRestart|TestSmallMountedLifecyclePreservesSourceConflict|TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction|TestRefusedOperationsLeaveTheWorldUnchanged|TestRefusedPathsStayInsideTheRoots|TestGateContainedIsTheAppliedSpawnBoundary|TestSpawnRefusesASocketTheBoundaryLacks|TestContractNoAmbientNetworkAllowAlias|TestInvariantWriteRootSSOTSharedByGateAndConfine|TestProgramBackgroundReadServesThePersonsDraft|TestProgramWriteSavesThePersonsDraftWithIt|TestProgramRepoMapReadsThePersonsDraft|TestUA04_I4_FloorsHoldAfterPathGrants)$"
       ],
       "bundled": true
     },
@@ -470,6 +504,9 @@
     "codegen:host-markers:check": [
       "codegen:host-markers:check"
     ],
+    "codegen:credential-names:check": [
+      "codegen:credential-names:check"
+    ],
     "codegen:native-tool-contracts:check": [
       "codegen:native-tool-contracts:check"
     ],
@@ -481,6 +518,12 @@
     ],
     "codegen:tool-command-equivalence:check": [
       "codegen:tool-command-equivalence:check"
+    ],
+    "codegen:toolchain-catalog:check": [
+      "codegen:toolchain-catalog:check"
+    ],
+    "codegen:vocabulary-catalog:check": [
+      "codegen:vocabulary-catalog:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -768,10 +811,20 @@
       "locks": [
         "go"
       ],
+      "floor": 2,
       "workers": "shared",
       "shared_locks": [
         "go"
       ]
+    },
+    "thinmint": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "quarter"
     },
     "build": {
       "locks": [],
@@ -810,6 +863,16 @@
       "shared_locks": [
         "go"
       ],
+      "workers": "shared",
+      "ceiling": 10
+    },
+    "test:prompt-cache:qualify": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
       "workers": "shared"
     },
     "coverage:changes": {
@@ -819,7 +882,9 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "floor": 2,
+      "continuable": true
     },
     "den:test": {
       "locks": [
@@ -917,6 +982,10 @@
       "locks": [],
       "workers": "shared"
     },
+    "codegen:credential-names:check": {
+      "locks": [],
+      "workers": "shared"
+    },
     "codegen:native-tool-contracts:check": {
       "locks": [],
       "workers": "shared"
@@ -930,6 +999,14 @@
       "workers": "shared"
     },
     "codegen:tool-command-equivalence:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:toolchain-catalog:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:vocabulary-catalog:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1225,7 +1302,9 @@
       "shared_locks": [
         "go"
       ],
-      "workers": "shared"
+      "floor": 2,
+      "workers": "shared",
+      "ceiling": 7
     },
     "arch-lint:report": {
       "locks": [
@@ -1295,6 +1374,7 @@
       "CC",
       "CXX",
       "SDKROOT",
+      "JAVA_HOME",
       "DEVELOPER_DIR",
       "MACOSX_DEPLOYMENT_TARGET",
       "CI",
@@ -1409,6 +1489,14 @@
             "scripts/linux-package-assemble.py",
             "scripts/linux-package-config.py"
           ]
+        },
+        {
+          "run": [
+            "test:digest",
+            "--",
+            "./test/security/escape/..."
+          ],
+          "package": "./test/security/escape"
         }
       ],
       "changes": [
@@ -1520,7 +1608,7 @@
       ],
       "suite": "behavior",
       "setup": "verification",
-      "workers": 2,
+      "workers": 4,
       "shards": 6,
       "priority": "critical",
       "changes": [
@@ -1848,24 +1936,53 @@
     }
   },
   "ready_drift": {
+    "codegen:vocabulary-catalog:check": {
+      "run": [
+        "codegen:vocabulary-catalog:check"
+      ],
+      "generators": ["./cmd/codegen-vocabulary-catalog"],
+      "inputs": [
+        "schemas/workflow_vocabulary.json",
+        "schemas/agent-public-retirements.json",
+        "lycaon/internal/vocabulary/denied_terms.yaml",
+        "lycaon/internal/vocabulary/denied_terms.generated.go"
+      ]
+    },
+    "codegen:toolchain-catalog:check": {
+      "run": [
+        "codegen:toolchain-catalog:check"
+      ],
+      "generators": ["./cmd/codegen-toolchain-catalog"],
+      "inputs": [
+        "lycaon/internal/toolchain/catalog.yaml",
+        "lycaon/internal/toolchain/catalog.generated.go",
+        "lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml"
+      ]
+    },
     "codegen:wire-enums:check": {
       "run": [
         "codegen:wire-enums:check"
       ],
-      "generator": "./cmd/codegen-wire-enums",
+      "generators": ["./cmd/codegen-wire-enums"],
       "inputs": [
         "docs/openapi/*",
         "docs/schemas/events/*",
         "lycaon-den/src/*.generated.ts",
-        "lycaon/pkg/api/*.generated.go",
-        "lycaon/internal/db/schema.sql"
+        "lycaon/*.generated.go",
+        "lycaon/internal/*.sql",
+        "lycaon/config/packs/*/platform/tools/schemas/*",
+        "lycaon/config/packs/*/platform/tools/operation-schemas/*",
+        "schemas/wire_vocabularies.generated.json",
+        "scripts/codegen-wire-enums.sh",
+        "scripts/repo-snapshot-lock.sh",
+        "scripts/snapshot-publish.sh"
       ]
     },
     "codegen:web-research-catalog:check": {
       "run": [
         "codegen:web-research-catalog:check"
       ],
-      "generator": "./cmd/codegen-web-research-catalog",
+      "generators": ["./cmd/codegen-web-research-catalog"],
       "inputs": [
         "lycaon/config/packs/*/web-research-providers.yaml",
         "lycaon/internal/webresearch/catalog.go",
@@ -1878,9 +1995,10 @@
       "run": [
         "codegen:contribution-facts:check"
       ],
-      "generator": "./cmd/codegen-contribution-facts",
+      "generators": ["./cmd/codegen-contribution-facts"],
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
+        "lycaon-den/shared/shell-vocabulary.generated.ts",
         "lycaon-den/src/contributions/contribution-facts.generated.ts",
         "lycaon-den/src/shortcuts/reserved-chords.generated.ts"
       ]
@@ -1889,7 +2007,7 @@
       "run": [
         "codegen:contribution-inventory:check"
       ],
-      "generator": "./cmd/codegen-contribution-inventory",
+      "generators": ["./cmd/codegen-contribution-inventory"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/*",
         "lycaon/internal/theme/*",
@@ -1901,7 +2019,7 @@
       "run": [
         "codegen:theme-tokens:check"
       ],
-      "generator": "./cmd/codegen-theme-tokens",
+      "generators": ["./cmd/codegen-theme-tokens"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/themes/*",
         "lycaon/internal/theme/*",
@@ -1916,7 +2034,7 @@
       "run": [
         "codegen:den-fonts:check"
       ],
-      "generator": "./cmd/codegen-den-fonts",
+      "generators": ["./cmd/codegen-den-fonts"],
       "inputs": [
         "lycaon/internal/browser/designkit/*",
         "lycaon-den/fonts.yaml",
@@ -1928,7 +2046,7 @@
       "run": [
         "codegen:client-notices:check"
       ],
-      "generator": "./cmd/codegen-client-notices",
+      "generators": ["./cmd/codegen-client-notices"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/host/client-notices/*",
         "lycaon/config/packs/painted-wolf/platform/host/user-notices/*",
@@ -1942,18 +2060,34 @@
       "run": [
         "codegen:host-markers:check"
       ],
-      "generator": "./cmd/codegen-host-markers",
+      "generators": ["./cmd/codegen-host-markers"],
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
+        "lycaon/internal/settingsoverlay/basenames.go",
+        "lycaon/config/runtime/scanners/overlay-dir.generated.yaml",
+        "lycaon/pkg/api/completion_leg_status_ids.generated.go",
+        "docs/openapi/vocab/CompletionLegStatus.yaml",
         "lycaon-den/src/chat/host-markers.generated.ts"
+      ]
+    },
+    "codegen:credential-names:check": {
+      "run": [
+        "codegen:credential-names:check"
+      ],
+      "generators": ["./cmd/codegen-credential-names"],
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
+        "lycaon/internal/credentialname/*",
+        "lycaon/internal/secretmatch/variable.go",
+        "lycaon-den/src/api/secret-variable-names.generated.ts"
       ]
     },
     "codegen:detection-packs:check": {
       "run": [
         "codegen:detection-packs:check"
       ],
-      "generator": "./cmd/codegen-detection-packs",
+      "generators": ["./cmd/codegen-detection-packs"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/detection-pack-upstream/*",
         "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
@@ -1963,7 +2097,7 @@
       "run": [
         "codegen:tool-command-equivalence:check"
       ],
-      "generator": "./cmd/codegen-tool-command-equivalence",
+      "generators": ["./cmd/codegen-tool-command-equivalence"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
         "lycaon/internal/toolcontract/*"
@@ -1973,31 +2107,48 @@
       "run": [
         "codegen:guidance-registry:check"
       ],
-      "generator": "./cmd/codegen-guidance-registry",
+      "generators": [
+        "./cmd/codegen-reader-facts",
+        "./cmd/codegen-guidance-registry",
+        "./cmd/codegen-policy-codes"
+      ],
       "inputs": [
         "lycaon/config/packs/*",
         "schemas/guidance_registry.json",
-        "lycaon/internal/prompts/reader_facts.generated.go"
+        "lycaon/internal/prompts/reader_facts.generated.go",
+        "lycaon/internal/prompts/reader_free_templates.generated.go",
+        "lycaon/internal/policycode/codes.generated.go",
+        "lycaon/internal/policycode/stock.generated.go",
+        "lycaon/internal/oar/fact_keys.generated.go",
+        "lycaon/internal/workflow/review/facts.generated.go",
+        "lycaon/internal/oar/review_bindings.generated.go",
+        "docs/generated/host-facts.md"
       ]
     },
     "codegen:native-tool-contracts:check": {
       "run": [
         "codegen:native-tool-contracts:check"
       ],
-      "generator": "./cmd/codegen-native-tool-contracts",
+      "generators": ["./cmd/codegen-native-tool-contracts"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/config/packs/painted-wolf/platform/tools/schemas/*",
+        "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/*",
         "lycaon/internal/nativemanifest/*",
         "schemas/agent-public-retirements.json",
         "lycaon/internal/settings/approval_tiers.generated.go",
-        "lycaon/internal/toolcontract/contracts.generated.go"
+        "lycaon/internal/toolcontract/contracts.generated.go",
+        "lycaon/internal/watchkind/kinds.generated.go",
+        "lycaon/pkg/api/watch_condition_kinds.generated.go",
+        "docs/openapi/components/schemas/watch-condition-kind.generated.yaml",
+        "lycaon/internal/secretmatch/http_arguments.generated.go"
       ]
     },
     "codegen:worker-branch-tools:check": {
       "run": [
         "codegen:worker-branch-tools:check"
       ],
-      "generator": "./cmd/codegen-worker-branch-tools",
+      "generators": ["./cmd/codegen-worker-branch-tools"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
         "lycaon/internal/nativemanifest/*",
@@ -2008,7 +2159,7 @@
       "run": [
         "codegen:record-relations:check"
       ],
-      "generator": "./cmd/codegen-record-relations",
+      "generators": ["./cmd/codegen-record-relations"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml",
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
@@ -2022,7 +2173,7 @@
       "run": [
         "codegen:approval-explanations:check"
       ],
-      "generator": "./cmd/codegen-approval-explanations",
+      "generators": ["./cmd/codegen-approval-explanations"],
       "inputs": [
         "lycaon/config/packs/*/approvals/*",
         "lycaon/internal/approvals/*",
@@ -2034,9 +2185,10 @@
       "run": [
         "codegen:tool-presentation:check"
       ],
-      "generator": "./cmd/codegen-tool-presentation",
+      "generators": ["./cmd/codegen-tool-presentation"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
+        "schemas/agent-public-retirements.json",
         "lycaon-den/src/chat/tool/tool-presentation.generated.ts",
         "lycaon/internal/toolpresentation/visibility.generated.go"
       ]
@@ -2045,14 +2197,21 @@
       "run": [
         "codegen:den-types:check"
       ],
-      "generator": "./cmd/codegen-operations",
+      "generators": ["./cmd/codegen-operations"],
       "inputs": [
         "docs/openapi.yaml",
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
+        "scripts/codegen-den-types.sh",
+        "scripts/codegen-den-wire.sh",
+        "scripts/repo-snapshot-lock.sh",
+        "scripts/snapshot-publish.sh",
         "lycaon-den/src/api/operations.generated.ts",
+        "lycaon-den/src/api/vocab.generated.ts",
+        "lycaon-den/src/api/schema-bounds.generated.ts",
         "lycaon/internal/api/operations.generated.go",
-        "lycaon/pkg/api/types.generated.go"
+        "lycaon/pkg/api/types.generated.go",
+        "lycaon/pkg/api/types_index.generated_test.go"
       ]
     },
     "release-candidate-corpus": {
@@ -2151,14 +2310,14 @@
   },
   "capacity": {
     "hosted": {
-      "jobs": 20,
+      "jobs": 24,
       "macos": 5
     },
     "max_parallel": {
-      "fast": 6,
+      "fast": 8,
       "integration": 12,
       "check": 3,
-      "nightly": 6,
+      "nightly": 3,
       "release": 1
     }
   },
@@ -2253,6 +2412,12 @@
     "userlands": {
       "targets": {
         "test:userlands": []
+      }
+    },
+    "python_suites": {
+      "targets": {
+        "test:runner": [],
+        "scripts:coverage:changes": []
       }
     },
     "repository_tools": {
@@ -2363,8 +2528,10 @@
           "internal/exec/priority_windows_test.go:TestPriorityNormalOmitsBelowNormal",
           "internal/exec/pty_test.go:TestStartPTYUnsupportedOnWindows",
           "internal/fseffect/ownership_windows_test.go:TestWindowsOwnershipIsAnExplicitUnavailableCapability",
+          "internal/fseffect/remove_link_windows_test.go:TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement",
           "internal/pagedview/storage_windows_test.go:TestStorageFullWindowsErrors",
-          "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows"
+          "internal/confine/cache_data_roots_windows_test.go:TestStandardCacheDataRootsWindows",
+          "internal/app/sessions/credential_index_anchor_windows_test.go:TestCredentialWindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement"
         ],
         "rust": [
           "lycaon-den/src-tauri/src/protected_launch/none.rs:non_unix_targets_are_never_protected",
@@ -2380,7 +2547,7 @@
       {
         "reason": "builds only for operating systems the product does not ship on",
         "go": [
-          "internal/confine/package_cache_roots_other_test.go:TestStandardCacheDataRootsOther"
+          "internal/confine/cache_data_roots_other_test.go:TestStandardCacheDataRootsOther"
         ]
       }
     ]
@@ -2448,6 +2615,127 @@
       "den:harness": [
         "--prepare"
       ]
+    }
+  },
+  "worktree_inputs": {
+    "gitengine": {
+      "go_recipes": true,
+      "targets": {
+        "coverage:changes": [],
+        "test:integration:changes": [],
+        "den:harness": [],
+        "den:harness:test": [],
+        "den:harness:canary": [],
+        "den:webkit:scroll": [],
+        "e2e:den": [],
+        "e2e:den:desktop": [],
+        "perf:sidecar": [],
+        "perf:soak": [],
+        "test:confine:linux": [],
+        "test:userlands": [],
+        "test:conformance:live": []
+      }
+    },
+    "node_modules": {
+      "consumers": {
+        "den:typecheck": {
+          "bins": [
+            "tsc"
+          ]
+        },
+        "den:lint": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:lint:full": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:test": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:test:digest": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:coverage:changes": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:knip:changes": {
+          "bins": [
+            "knip"
+          ]
+        },
+        "den:harness": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:test": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:canary": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:webkit:scroll": {
+          "bins": [
+            "vite"
+          ]
+        },
+        "den:bundle": {
+          "bins": [
+            "tsc",
+            "vite"
+          ]
+        },
+        "e2e:den": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "e2e:den:desktop": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "licenses:notices": {
+          "packages": [
+            "solid-js"
+          ]
+        },
+        "test:runner": {
+          "packages": [
+            "yjs"
+          ]
+        },
+        "scripts:coverage:changes": {
+          "packages": [
+            "yjs"
+          ]
+        }
+      }
+    },
+    "shell_resources": {
+      "targets": {
+        "den:test:rust": [],
+        "e2e:den:desktop": []
+      }
     }
   }
 }

@@ -1,0 +1,33 @@
+spec_version: "1.0"
+id: MID_TURN_NOTE_REPAIR_INVALID
+kind: invariant
+on: coordinator.mid_turn_note
+selector: {}
+requires_facts: [paintedwolf.mid_turn_repair_reason, paintedwolf.observed_handles_sample, paintedwolf.reject_observation]
+when: paintedwolf.reject_observation == "mid_turn_note_repair_invalid"
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:mid_turn_note
+message: Mid-turn note repair was rejected and the optional correction is exhausted.
+what: 'Your [repair-note] correction was rejected; no note was published and no tools ran.'
+cause: 'The repair response violated the citation-only repair contract{% if paintedwolf.mid_turn_repair_reason %} ({{ paintedwolf.mid_turn_repair_reason }}){% endif %}: a correction must omit tool calls, preserve the withheld text, and cite only evidence observed before dispatch.'
+why: 'One invalid attempt exhausts this optional correction so the turn does not stall on note formatting.'
+fix: 'Continue normal work from the recorded results, or include the explanation in your next cited update or final reply.{% if paintedwolf.observed_handles_sample %} Observed handles: {{ paintedwolf.observed_handles_sample }}.{% endif %}'
+instead: 'Branch on Code MID_TURN_NOTE_REPAIR_INVALID; continue without repeating the repair header'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: 'coordinator'
+      observed_handles_sample: 'read#1'
+  - id: mixed_tool_calls
+    vars:
+      session_role: 'coordinator'
+      mid_turn_repair_reason: 'mixed_tool_calls'
+  - id: narrative_changed
+    vars:
+      session_role: 'coordinator'
+      mid_turn_repair_reason: 'narrative_changed'
+  - id: evidence_unavailable
+    vars:
+      session_role: 'coordinator'
+      mid_turn_repair_reason: 'evidence_unavailable'

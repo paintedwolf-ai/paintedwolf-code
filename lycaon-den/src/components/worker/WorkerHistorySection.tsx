@@ -32,6 +32,7 @@ import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scrol
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
+import { WORKER_MESSAGE_SENDER_ROLE } from "../../api/vocab.generated.ts";
 
 export type { WorkerHistoryFocusTarget };
 
@@ -264,7 +265,7 @@ export function WorkerHistorySection(props: {
                       <Show when={msg.needs_reply}>
                         <span class="den-worker-fact-badge">Needs reply</span>
                       </Show>
-                      <Show when={msg.sender_role === "worker" && !msg.delivered}>
+                      <Show when={msg.sender_role === WORKER_MESSAGE_SENDER_ROLE.WORKER && !msg.delivered}>
                         <span class="den-worker-fact-badge">Unread</span>
                       </Show>
                     </div>

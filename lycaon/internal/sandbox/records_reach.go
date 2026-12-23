@@ -40,14 +40,19 @@ func (b *Boundary) RecordsReach(
 			}
 		}
 	}
+	var deniedKinds map[recordrelations.Kind]bool
 	for k, isDenied := range denied {
 		if isDenied {
 			delete(kinds, k)
+			if deniedKinds == nil {
+				deniedKinds = map[recordrelations.Kind]bool{}
+			}
+			deniedKinds[k] = true
 		}
 	}
 	var askKinds map[recordrelations.Kind]bool
 	for k, isAsked := range asked {
-		if isAsked && kinds[k] {
+		if isAsked && !deniedKinds[k] {
 			if askKinds == nil {
 				askKinds = map[recordrelations.Kind]bool{}
 			}
@@ -80,6 +85,7 @@ func (b *Boundary) RecordsReach(
 
 	return recordrelations.Reach{
 		Kinds:            kinds,
+		DeniedKinds:      deniedKinds,
 		AskKinds:         askKinds,
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
@@ -87,6 +93,11 @@ func (b *Boundary) RecordsReach(
 		LoopbackProbe:    loopbackProbe,
 		Topology:         topology,
 	}, true
+}
+
+// ProfileRecordKinds returns the effective record kinds allowed by p.
+func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
+	return profileKinds(p)
 }
 
 func profileKinds(p ToolProfile) map[recordrelations.Kind]bool {

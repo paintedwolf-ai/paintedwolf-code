@@ -1,3 +1,4 @@
+import { COMMAND_SCOPE, type CommandScope } from "../../../../shared/shell-vocabulary.generated.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { liveResolvedKeymap } from "../../../contributions/frame-keymap.ts";
 import {
@@ -15,7 +16,7 @@ import {
   shortcutDisplayEntries,
   type CommandDisplaySection,
 } from "../../../shortcuts/command-display.ts";
-import { NAV_LEADER_ID, type CommandScope } from "../../../shortcuts/keymap.ts";
+import { NAV_LEADER_ID } from "../../../shortcuts/keymap.ts";
 import {
   displayBinding,
   eventToBareKey,
@@ -96,7 +97,7 @@ export function matchesShortcutQuery(
 
 export function KeyboardSettingsPanel() {
   const [initialized, setInitialized] = createSignal(false);
-  const [tab, setTab] = createSignal<CommandScope>("global");
+  const [tab, setTab] = createSignal<CommandScope>(COMMAND_SCOPE.GLOBAL);
   const [recordingId, setRecordingId] = createSignal<string | null>(
     null,
   );
@@ -185,7 +186,7 @@ export function KeyboardSettingsPanel() {
   const groups = createMemo(() => groupsForScope(tab()));
 
   const tabHasMatches = (scope: CommandScope): boolean => {
-    if (scope === "global" && leaderMatchesQuery()) return true;
+    if (scope === COMMAND_SCOPE.GLOBAL && leaderMatchesQuery()) return true;
     return groupsForScope(scope).length > 0;
   };
 
@@ -362,7 +363,7 @@ export function KeyboardSettingsPanel() {
       <Show
         when={
           groups().length > 0 ||
-          (tab() === "global" && leaderMatchesQuery())
+          (tab() === COMMAND_SCOPE.GLOBAL && leaderMatchesQuery())
         }
         fallback={
           <p class="den-settings-hint" data-testid="keyboard-filter-empty">
@@ -371,7 +372,7 @@ export function KeyboardSettingsPanel() {
         }
       >
         <p class="den-settings-hint">{SCOPE_HINT[tab()]}</p>
-        <Show when={tab() === "global" && leaderMatchesQuery()}>
+        <Show when={tab() === COMMAND_SCOPE.GLOBAL && leaderMatchesQuery()}>
           <section
             class="den-keyboard-section"
             data-testid="keyboard-group-leader"

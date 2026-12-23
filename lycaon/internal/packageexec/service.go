@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -60,7 +61,7 @@ func (s *Service) resolve(ctx context.Context, pkg *Package) {
 		return
 	}
 	if strings.TrimSpace(pkg.System) == "" {
-		pkg.Status = IdentityUnsupported
+		pkg.Status = api.PackageIdentityUnsupported
 		pkg.StatusDetail = "This ecosystem is not indexed by the identity provider."
 		pkg.ResolutionNonce = resolutionNonce()
 		return
@@ -82,7 +83,7 @@ func (s *Service) resolve(ctx context.Context, pkg *Package) {
 	pkg.System = firstNonEmpty(version.VersionKey.System, pkg.System)
 	pkg.Name = firstNonEmpty(version.VersionKey.Name, pkg.Name)
 	pkg.ResolvedVersion = firstNonEmpty(version.VersionKey.Version, resolved)
-	pkg.Status = IdentityResolved
+	pkg.Status = api.PackageIdentityResolved
 	pkg.Registry = firstString(version.Registries)
 	pkg.SourceRepository = sourceRepository(version)
 	for _, attestation := range version.Attestations {
@@ -109,10 +110,10 @@ func (s *Service) resolve(ctx context.Context, pkg *Package) {
 
 func setLookupFailure(pkg *Package, err error) {
 	if errors.Is(err, errIdentityNotFound) {
-		pkg.Status = IdentityNotFound
+		pkg.Status = api.PackageIdentityNotFound
 		pkg.StatusDetail = "This package or version was not found in the registry identity index."
 	} else {
-		pkg.Status = IdentityUnavailable
+		pkg.Status = api.PackageIdentityUnavailable
 		pkg.StatusDetail = lookupDetail(err)
 	}
 	pkg.ResolutionNonce = resolutionNonce()

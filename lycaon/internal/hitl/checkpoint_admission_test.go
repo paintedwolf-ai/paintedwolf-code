@@ -24,7 +24,7 @@ import (
 
 func requestExplicitApprovalCheckpoint(t *testing.T, ctx context.Context, mgr *hitl.Checkpoints, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	t.Helper()
-	if req.Kind != api.CheckpointKindToolApproval || req.Decision != nil || req.ApprovalPlan != nil || req.SecretScreen != nil {
+	if req.Kind != api.CheckpointKindToolApproval || req.Decision != nil || req.ApprovalPlan != nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil {
 		t.Fatal("explicit approval fixture requires an uncompiled ordinary tool-approval request")
 	}
 	verdict, decision := gate.Evaluate(gate.Facts{
@@ -40,16 +40,16 @@ func requestExplicitApprovalCheckpoint(t *testing.T, ctx context.Context, mgr *h
 
 func requestSecretApprovalCheckpoint(t *testing.T, ctx context.Context, mgr *hitl.Checkpoints, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
 	t.Helper()
-	if req.Kind != api.CheckpointKindToolApproval || req.Decision != nil || req.ApprovalPlan != nil || req.SecretScreen == nil {
+	if req.Kind != api.CheckpointKindToolApproval || req.Decision != nil || req.ApprovalPlan != nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload) == nil {
 		t.Fatal("secret approval fixture requires an uncompiled secret-screen request")
 	}
 	verdict, decision := gate.Evaluate(gate.Facts{
 		Stage: gate.StagePreSend, Ran: gate.ProducerPayload,
 		Payload: &gate.SecretHit{
-			Surface: req.SecretScreen.Surface, RuleID: req.SecretScreen.RuleID,
-			RuleTitle:   req.SecretScreen.RuleTitle,
-			Occurrences: req.SecretScreen.Occurrences, SourceKind: req.SecretScreen.SourceKind,
-			SourceTool: req.SecretScreen.SourceTool,
+			Surface: hitl.PayloadAs[*hitl.SecretScreen](req.Payload).Surface, RuleID: hitl.PayloadAs[*hitl.SecretScreen](req.Payload).RuleID,
+			RuleTitle:   hitl.PayloadAs[*hitl.SecretScreen](req.Payload).RuleTitle,
+			Occurrences: hitl.PayloadAs[*hitl.SecretScreen](req.Payload).Occurrences, SourceKind: hitl.PayloadAs[*hitl.SecretScreen](req.Payload).SourceKind,
+			SourceTool: hitl.PayloadAs[*hitl.SecretScreen](req.Payload).SourceTool,
 		},
 	}, gate.DefaultPosture)
 	if verdict != gate.Ask || decision == nil || decision.Primary != api.GateSecretOutbound {

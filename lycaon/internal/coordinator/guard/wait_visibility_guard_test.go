@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -13,7 +14,7 @@ func TestWaitVisibilityDerivesDebtFromDurableRows(t *testing.T) {
 		return api.Message{ID: text + "-id", Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "wait-1", Name: "wait"}}}
 	}
 	note := api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible status"}
-	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{WaitHiddenTextCode}}}
+	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{policycode.WaitHiddenText.String()}}}
 	otherRefusal := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{"WAIT_CONDITION_NOT_ALLOWED"}}}
 	retracted := carrier("Retracted")
 	retracted.DraftStatus = api.DraftStatusRejected
@@ -53,7 +54,7 @@ func TestWaitVisibilityDerivesDebtFromDurableRows(t *testing.T) {
 			}
 			gc := oar.NewGuardContext()
 			ObserveWaitVisibility(sess, tc.history, tc.tool, tc.publishes, gc)
-			if got := hasRejectCode(t, gc, WaitHiddenTextCode); got != tc.blocked {
+			if got := hasRejectCode(t, gc, policycode.WaitHiddenText.String()); got != tc.blocked {
 				t.Fatalf("blocked=%v, want %v: %+v", got, tc.blocked, gc.Session)
 			}
 		})
@@ -62,7 +63,7 @@ func TestWaitVisibilityDerivesDebtFromDurableRows(t *testing.T) {
 
 func TestWaitVisibilityResetsRepairAfterAnyNote(t *testing.T) {
 	carrier := api.Message{Role: api.MessageRoleAssistant, Content: "Status", ToolCalls: []api.ToolCall{{ID: "w", Name: "wait"}}}
-	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{WaitHiddenTextCode}}}
+	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{policycode.WaitHiddenText.String()}}}
 	note := api.Message{Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "Visible"}
 	got := DeriveWaitVisibility([]api.Message{carrier, refused, carrier, refused, note, carrier})
 	if !got.Pending() || got.RefusedWaits != 0 {
@@ -74,7 +75,7 @@ func TestFallbackSettlesPerDebt(t *testing.T) {
 	carrier := func(text string) api.Message {
 		return api.Message{Role: api.MessageRoleAssistant, Content: text, ToolCalls: []api.ToolCall{{ID: "w", Name: "wait"}}}
 	}
-	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{WaitHiddenTextCode}}}
+	refused := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Codes: []string{policycode.WaitHiddenText.String()}}}
 	ran := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait"}}
 	for _, tc := range []struct {
 		name    string

@@ -88,6 +88,11 @@
           "mode": "read-only",
           "requires": [
             "read"
+          ],
+          "when": [
+            {
+              "read_only_authority": true
+            }
           ]
         },
         {

@@ -29,6 +29,7 @@ func TestOptionalCommandBodiesHonorTransportFraming(t *testing.T) {
 	bp, err := blueprints.Create(t.Context(), p.ID, "Transport fixture", "", "plan", "# Transport fixture")
 	testutil.FailErr(t, "create blueprint", err)
 	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Projects: projects}, Workflow: hostapi.WorkflowDependencies{Blueprints: blueprints}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 	for _, endpoint := range []struct{ name, path, invalidBody string }{
 		{"abort session", "/v1/sessions/" + uuid.NewString() + "/abort", `{"reason":42}`},
 		{"launch blueprint", fmt.Sprintf("/v1/projects/%s/blueprints/%s/launch", p.ID, bp.ID), `{"defer_start":"yes"}`},

@@ -24,6 +24,7 @@ import { BrowseSegmented } from "../../browse/BrowseSegmented.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE } from "../../../api/vocab.generated.ts";
 
 type QuietScopeGroup = ReturnType<typeof groupAskQuiets>[number];
 
@@ -44,7 +45,7 @@ export function BreakablePathText(props: { text: string }) {
 }
 
 export function isSocketGrant(grant: ApprovalGrant): boolean {
-  return grant.category === "socket_path";
+  return grant.category === APPROVAL_GRANT_CATEGORY.SOCKET_PATH;
 }
 
 function unavailableBadgeLabel(grant: ApprovalGrant): string {
@@ -442,7 +443,7 @@ export function SavedApprovalSocketCreateSection(props: {
                 },
               ]}
             />
-            <Show when={props.socketScope === "project"}>
+            <Show when={props.socketScope === APPROVAL_GRANT_SCOPE.PROJECT}>
               <label class="den-settings-field">
                 <span>{SAVED_APPROVALS_COPY.socketProjectLabel}</span>
                 <Show

@@ -19,7 +19,6 @@ from catalog_feed_search.families.cf04_common import (
 from catalog_feed_search.families import cf04_f07, cf04_f07_refined
 from catalog_feed_search.families.cf04_f07 import generate_f07_script
 from catalog_feed_search.families.cf04_k05 import (
-    FILES_PER_DIRECTORY,
     scalefixture_body,
     scalefixture_path,
     write_scalefixture_tree,
@@ -219,15 +218,18 @@ class TestCF04GeneratorsAndHelpers(unittest.TestCase):
     def test_scalefixture_exact_parity_with_go(self) -> None:
         self.assertEqual(scalefixture_path(0), "g000/d000/f000.go")
         self.assertEqual(scalefixture_path(1), "g000/d000/f001.ts")
-        self.assertEqual(scalefixture_path(FILES_PER_DIRECTORY), "g000/d001/f000.go")
-        self.assertEqual(scalefixture_path(FILES_PER_DIRECTORY * 50), "g001/d000/f000.go")
+        self.assertEqual(scalefixture_path(2), "g000/d000/f002.sql")
+        self.assertEqual(scalefixture_path(3), "g000/d000/f003.py")
+        self.assertEqual(scalefixture_path(499), "g000/d000/f499.md")
+        self.assertEqual(scalefixture_path(500), "g000/d001/f000.go")
+        self.assertEqual(scalefixture_path(25000), "g001/d000/f000.go")
         b0 = scalefixture_body(0)
         self.assertEqual(len(b0), 128)
         self.assertTrue(b0.startswith(b"// scale fixture file 0\n"))
         self.assertTrue(b0.endswith(b"\n"))
 
         with tempfile.TemporaryDirectory() as tmp:
-            shape = write_scalefixture_tree(Path(tmp) / "tree", 2 * FILES_PER_DIRECTORY + 7)
+            shape = write_scalefixture_tree(Path(tmp) / "tree", 1007)
             self.assertEqual(shape.files, 1007)
             self.assertEqual(shape.leaf_directories, 3)
             self.assertEqual(shape.group_directories, 1)

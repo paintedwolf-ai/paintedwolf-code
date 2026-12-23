@@ -305,7 +305,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			Ref:            strings.TrimSpace(req.Ref),
 			ReinstateIndex: req.ReinstateIndex,
 		})
-		if err != nil || res.Status == "failed" {
+		if err != nil || res.Status == git.OperationFailed {
 			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not update the stash.", err)
 			return
 		}
@@ -320,7 +320,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			Ref:            ref,
 			ReinstateIndex: req.ReinstateIndex,
 		})
-		if err != nil || applied.Status == "failed" {
+		if err != nil || applied.Status == git.OperationFailed {
 			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git could not pop the stash.", err)
 			return
 		}
@@ -328,7 +328,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			Kind:   "stash",
 			Action: "drop",
 			Ref:    ref,
-		}); dErr != nil || dropped.Status == "failed" {
+		}); dErr != nil || dropped.Status == git.OperationFailed {
 			s.writeMutationGuardOrCommandError(w, r, wire.ApiErrorCodeGitStashFailed, "Git applied the stash, then could not drop the stash entry.", dErr)
 			return
 		}

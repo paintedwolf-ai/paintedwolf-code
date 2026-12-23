@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -18,7 +19,7 @@ func TestNativeSecretReferencesRequireExplicitValueSinks(t *testing.T) {
 	for _, key := range []string{"executable", "script", "destination", "path"} {
 		err := validateNativeSecretSlots(contract, map[string]any{key: reference})
 		var rejection *toolrejection.ToolReject
-		if !errors.As(err, &rejection) || rejection.Code != "SECRET_REFERENCE_OUTSIDE_SINK" {
+		if !errors.As(err, &rejection) || rejection.Code != policycode.SecretReferenceOutsideSink {
 			t.Fatalf("undeclared %s: got %v, want SECRET_REFERENCE_OUTSIDE_SINK", key, err)
 		}
 	}

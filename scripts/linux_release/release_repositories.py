@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 import json
 from pathlib import Path
@@ -11,12 +12,14 @@ from urllib.parse import urlsplit
 
 from release_distribution_contract.platforms import load_platforms, ORIGIN
 
+from .native_package_records import PackageInput, PacmanSelection, PackageIdentity, package_manifest
 from . import (native_repositories, pacman_publication, pacman_repository, pacman_r2,
                release_signing as release_qualification, repository_r2, repository_transaction)
 from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
+from .support_matrix import native_dispatch, package_extensions, setup_packages
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -24,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ROOT / "packaging/release-platforms.json"
 STORAGE_PREFIX = "linux"
 PACKAGE = "painted-wolf-code"
-FAMILIES = {"deb": "deb", "rpm": "rpm", "pacman": "pkg.tar.zst"}
 
 
 def publication_configuration(catalog, storage_prefix, base_url, rehearsal):
@@ -51,7 +53,7 @@ def public_packages(artifacts: Path, version: str, family: str, catalog: Path | 
     """Every catalog-public Linux package of one family, bound to its published checksum."""
     result = {}
     for row in public_linux(catalog):
-        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{FAMILIES[family]}"
+        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{package_extensions()[family]}"
         path = artifacts / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"public Linux package missing: {name}")
@@ -67,30 +69,34 @@ def native_version(family: str, path: Path) -> str:
         arguments = ["dpkg-deb", "-f", str(path), "Version"]
     elif family == "rpm":
         arguments = ["rpm", "-qp", "--nosignature", "--qf", "%{VERSION}-%{RELEASE}", str(path)]
-    else:
+    elif family == "pacman":
         return pacman_repository.package_info(path)["pkgver"]
+    else:
+        raise ValueError(f"unsupported native version reader {family!r}")
     return subprocess.check_output(arguments, text=True, timeout=60).strip()
 
 
 def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None = None, *, read_version=None,
-         families=frozenset(FAMILIES)) -> list[dict]:
+         families=None) -> list[dict]:
     """One apt and one dnf generation for every architecture, one pacman generation per architecture."""
     read_version = read_version or native_version
+    families = package_extensions().keys() if families is None else families
+    if set(families) - package_extensions().keys():
+        raise ValueError("unknown release package family")
     generations = []
     if not public_linux(catalog):
         return generations
-    for family in [name for name in ["deb", "rpm"] if name in families]:
-        rows = [{"file": name, "sha256": row["sha256"], "architecture": row["goarch"],
-                 "native_version": read_version(family, row["path"])}
+    for family in [name for name in setup_packages() if name in families]:
+        rows = [PackageIdentity(file=name, sha256=row["sha256"], architecture=row["goarch"],
+                                native_version=read_version(family, row["path"]))
                 for name, row in sorted(public_packages(artifacts, version, family, catalog).items())]
-        generations.append({"name": family, "family": family, "manifest": {
-            "format_version": 1, "source_commit": source_commit, "version": version, "packages": rows}})
+        generations.append({"name": family, "family": family, "manifest": package_manifest(source_commit, version, rows)})
     pacman = public_packages(artifacts, version, "pacman", catalog) if "pacman" in families else {}
     for name, row in sorted(pacman.items()):
-        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": {
-            "format_version": 1, "source_commit": source_commit, "version": version,
-            "architecture": row["architecture"], "packages": [
-                {"file": name, "sha256": row["sha256"], "native_version": read_version("pacman", row["path"])}]}})
+        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": PacmanSelection(
+            format_version=1, source_commit=source_commit, version=version,
+            architecture=row["architecture"], packages=[
+                PackageInput(file=name, sha256=row["sha256"], native_version=read_version("pacman", row["path"]))])})
     # Each offer is paired with the signed empty generation a halt activates when no earlier
     # Linux release exists on that channel, or when the halt names no replacement.
     for row in list(generations):
@@ -215,6 +221,14 @@ def retain_generation(receipt: dict, directory: Path, base_url: str, catalog: Pa
                 verify(f"{base_url.rstrip('/')}/{key}", source)
 
 
+def repository_publishers():
+    return native_dispatch(
+        deb=repository_r2.publish_r2,
+        rpm=repository_r2.publish_r2,
+        pacman=pacman_r2.publish_r2,
+    )
+
+
 def publish(generations: list[Path], artifacts: Path, version: str, source_commit: str, channels: list[str], base_url: str,
             qualified, *, read_current=current, publishers=None, retain=retain_withdrawal, rehearsal=False,
             catalog=None, storage_prefix=STORAGE_PREFIX, transport=None) -> list[dict]:
@@ -224,8 +238,8 @@ def publish(generations: list[Path], artifacts: Path, version: str, source_commi
         raise ValueError("rehearsal publication requires its explicit isolated transport")
     if transport is not None:
         read_current = transport.current
-    publishers = publishers or {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                                "pacman": pacman_r2.publish_r2}
+    if publishers is None:
+        publishers = repository_publishers()
     selected = [{**row, "directory": root / row["name"]} for root in generations
                 for row in json.loads((root / "generations.json").read_text())]
     expected_names = {channel + "/" + row["name"] for channel in channels
@@ -264,7 +278,7 @@ def main():
         command.add_argument("--artifacts", type=Path, required=True)
         command.add_argument("--version", required=True)
         command.add_argument("--source-commit", required=True)
-        command.add_argument("--channel", choices=["stable", "preview"], required=True)
+        command.add_argument("--channel", choices=release_channels(), required=True)
         command.add_argument("--plan", type=Path, required=True)
     commands.choices["assemble"].add_argument("--family", choices=["native", "pacman"], required=True)
     commands.choices["assemble"].add_argument("--output", type=Path, required=True)
@@ -278,7 +292,7 @@ def main():
         selected = validate(json.loads(args.plan.read_bytes()), args.source_commit, args.version, args.channel,
                             load_registry()["signing_generation"])
         if args.command == "assemble":
-            families = {"deb", "rpm"} if args.family == "native" else {"pacman"}
+            families = set(setup_packages()) if args.family == "native" else {args.family}
             if not public_linux():
                 args.output.mkdir(parents=True, exist_ok=False)
                 (args.output / "generations.json").write_text("[]\n")

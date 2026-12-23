@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type Status string
@@ -36,8 +37,8 @@ type Location struct {
 }
 
 type Section struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	Kind wire.FileBriefingSectionKind `json:"kind"`
+	Text string                       `json:"text"`
 }
 
 // Briefing is pinned to one resolved source revision.

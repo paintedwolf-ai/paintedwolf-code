@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 func TestKnownModelMetadataDoesNotWaitForCatalogRefresh(t *testing.T) {
@@ -148,10 +148,7 @@ providers:
 	testutil.FailErr(t, "registry", err)
 	reg.discoveryClient = srv.Client()
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("caller")
-	}
+	thisFile := testpath.CallerFile()
 	raw, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "modelfeed", "testdata", "models_dev_fixture.json"))
 	testutil.FailErr(t, "fixture", err)
 	feed, err := modelfeed.New(modelfeed.Options{
@@ -235,8 +232,8 @@ func TestResolveTrueWindowFallback(t *testing.T) {
 	windows := testWindows(t)
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "x", Model: "totally-unknown-model"}}
 	got, source := ResolveTrueWindow(policy, nil, windows, cfg)
-	if got != 262144 {
-		t.Fatalf("true_window = %d want fallback 262144", got)
+	if got != windows.FallbackTrueWindow {
+		t.Fatalf("true_window = %d want fallback %d", got, windows.FallbackTrueWindow)
 	}
 	if source != WindowResolveFallback {
 		t.Fatalf("source = %q want %q", source, WindowResolveFallback)
@@ -278,11 +275,8 @@ func TestApplyLiveBudgetExplicit(t *testing.T) {
 
 func TestLoadBundledModelContextWindows(t *testing.T) {
 	w := testWindows(t)
-	if w.FallbackTrueWindow != 262144 {
+	if w.FallbackTrueWindow != 32768 {
 		t.Fatalf("fallback = %d", w.FallbackTrueWindow)
-	}
-	if w.LocalFallbackTrueWindow != 32768 {
-		t.Fatalf("local fallback = %d", w.LocalFallbackTrueWindow)
 	}
 	n, ok := w.Lookup("accounts/fireworks/models/kimi-k2p7-code")
 	if !ok || n != 262144 {

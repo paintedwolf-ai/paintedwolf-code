@@ -1,12 +1,7 @@
 import { flush } from "solid-js";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CONTEXT_NAV_CATALOG,
-  EMPTY_APP_STATE_V1,
-  type ContextNavItemId,
-  DEFAULT_CONTEXT_NAV_VISIBLE,
-} from "../../../shared/app-state-types.ts";
+import { EMPTY_APP_STATE_V1, DEFAULT_CONTEXT_NAV_VISIBLE } from "../../../shared/app-state-types.ts";
 import {
   saveContextNavVisible,
   syncContextNavPrefsFromSnapshot,
@@ -23,6 +18,7 @@ import {
   resetFirstTimeTipRequestsForTests,
 } from "../../first-time-tips/first-time-tips-service.ts";
 import { resetFirstTimeTipsPrefsForTests } from "../../settings/system/first-time-tips-prefs.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 describe("ProjectContextZone", () => {
   const baseProps = {

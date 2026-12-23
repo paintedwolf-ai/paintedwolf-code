@@ -6,6 +6,7 @@ import type {
   SourceWalkEffect,
   SourceWalkFile,
 } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { comparisonSelector, sourceReaderAccess, type SourceReaderAccess } from "../../api/source-reader.ts";
 import type { DiffRowSource } from "../../components/source/diff/diff-row-source.ts";
 import { sourceChangeFromPresence, type SourceReaderChange } from "../../components/source/reader/source-reader-change.ts";
@@ -35,10 +36,10 @@ export function diffsFileChange(file: SourceWalkFile): SourceReaderChange {
   if (!first || !last) {
     // Infer change from commit op and tip presence when no writes are recorded.
     return file.commit
-      ? sourceChangeFromPresence(file.commit.op !== "create", file.tip.state !== "absent")
+      ? sourceChangeFromPresence(file.commit.op !== SOURCE_CHANGE_OP.CREATE, file.tip.state !== SOURCE_TIP_STATE.ABSENT)
       : "changed";
   }
-  return sourceChangeFromPresence(first.op !== "create", last.op !== "delete");
+  return sourceChangeFromPresence(first.op !== SOURCE_CHANGE_OP.CREATE, last.op !== SOURCE_CHANGE_OP.DELETE);
 }
 
 function writeLabel(effect: SourceWalkEffect): string {
@@ -107,11 +108,11 @@ export function diffsRowSource(context: DiffsRowContext, file: SourceWalkFile,
     },
     path: (revision) => (revision === null ? file.path : writes[revision]?.path ?? file.path),
     rootId: (revision) => (revision === null ? file.root_id : writes[revision]?.root_id ?? file.root_id),
-    openable: (revision) => (file.tip.state === "absent" || (revision === null && change === "deleted") ? false : undefined),
+    openable: (revision) => (file.tip.state === SOURCE_TIP_STATE.ABSENT || (revision === null && change === "deleted") ? false : undefined),
     change: (revision) => {
       const effect = revision === null ? null : writes[revision];
       return effect
-        ? sourceChangeFromPresence(effect.op !== "create", effect.op !== "delete")
+        ? sourceChangeFromPresence(effect.op !== SOURCE_CHANGE_OP.CREATE, effect.op !== SOURCE_CHANGE_OP.DELETE)
         : change;
     },
     stat: (revision) => (revision === null ? digestStat(digest()) : null),
@@ -148,7 +149,7 @@ export function gitDiffsNetSelector(address: GitDiffsAddress, file: SourceGitRev
 
 export function gitDiffsRowSource(context: DiffsRowContext, address: GitDiffsAddress, file: SourceGitReviewFile,
   digest: () => SourceComparisonDigest | undefined = () => undefined): DiffRowSource {
-  const change = sourceChangeFromPresence(file.op !== "create", file.op !== "delete");
+  const change = sourceChangeFromPresence(file.op !== SOURCE_CHANGE_OP.CREATE, file.op !== SOURCE_CHANGE_OP.DELETE);
   const selector = gitDiffsNetSelector(address, file);
   let opened: { client: LycaonClient; projectId: string; access: SourceReaderAccess } | undefined;
   return {

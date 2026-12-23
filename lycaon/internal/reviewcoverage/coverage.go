@@ -47,11 +47,11 @@ type Facts struct {
 }
 
 const (
-	Satisfied     = "satisfied"
-	Covered       = "covered"
-	Immaterial    = "immaterial"
-	MaterialOpen  = "material_open"
-	EssentialOpen = "essential_open"
+	Satisfied     = string(api.CoverageDispositionSatisfied)
+	Covered       = string(api.CoverageDispositionCovered)
+	Immaterial    = string(api.CoverageDispositionImmaterial)
+	MaterialOpen  = string(api.CoverageDispositionMaterialOpen)
+	EssentialOpen = string(api.CoverageDispositionEssentialOpen)
 )
 
 // Identity is deterministic over the full fact, before presentation is bounded.
@@ -72,16 +72,19 @@ func (f *Facts) Seal() {
 	f.Revision = Identity(struct{ Obligations, Gaps []Fact }{f.Obligations, f.Gaps})
 }
 
-// Validate requires an explicit assessment of every current fact. Evidence is
-// resolved by the workflow's grounding audit after this structural check.
-// Each refusal names the fact and what its class accepts.
-// acceptedDispositions: an obligation is satisfied or left open; a gap is
-// covered by other evidence, immaterial, or left open.
+// The two lists follow the declaration order used by the tools and API.
 func acceptedDispositions(obligation bool) []string {
+	var values []api.CoverageDisposition
 	if obligation {
-		return []string{Satisfied, MaterialOpen, EssentialOpen}
+		values = api.CoverageDispositionObligationValues()
+	} else {
+		values = api.CoverageDispositionGapValues()
 	}
-	return []string{Covered, Immaterial, MaterialOpen, EssentialOpen}
+	result := make([]string, len(values))
+	for i, value := range values {
+		result[i] = string(value)
+	}
+	return result
 }
 
 func factClass(obligation bool) string {
@@ -126,7 +129,7 @@ func validateQuestionObligations(f Facts, r api.CoverageReview) error {
 		assessments[a.ID] = a
 	}
 	for _, fact := range f.Gaps {
-		if fact.Kind != "review_question" {
+		if !IsQuestion(fact) {
 			continue
 		}
 		a := assessments[fact.ID]

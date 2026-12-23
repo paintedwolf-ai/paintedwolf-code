@@ -19,6 +19,7 @@ function approvals(
     merged_from: [],
     ai_rationale_enabled: true,
     never_ask: false,
+    approval_posture: "balanced",
     ...overrides,
   };
 }

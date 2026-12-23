@@ -100,7 +100,7 @@ func TestIntentPublication(t *testing.T) {
 		}
 	}
 	run("targets", retarget, 0, "")
-	run("catalog", "SELECT operation,state FROM howl.edit_plans ORDER BY operation;", 0, "rename|pending\nretarget|pending\n")
+	run("catalog", "SELECT operation,state FROM catalog.edit_plans ORDER BY operation;", 0, "rename|pending\nretarget|pending\n")
 	if len(q.plans) != 2 || q.deliveries != 3 {
 		t.Fatalf("unexpected replay %+v", q)
 	}

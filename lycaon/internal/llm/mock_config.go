@@ -5,6 +5,33 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
+// UtilityCallsPolicy decides whether background utility calls may dispatch
+// to configured providers. Hosts always run UtilityCallsDefault; the explicit
+// values are a test seam that pins the decision regardless of the environment.
+type UtilityCallsPolicy uint32
+
+const (
+	// UtilityCallsDefault enables utility calls unless mock-only or
+	// manual-only development routing is active.
+	UtilityCallsDefault UtilityCallsPolicy = iota
+	// UtilityCallsEnabled permits utility calls in a test host.
+	UtilityCallsEnabled
+	// UtilityCallsDisabled refuses utility calls in a test host.
+	UtilityCallsDisabled
+)
+
+// Enabled reports whether provider utility calls are permitted under p.
+func (p UtilityCallsPolicy) Enabled() bool {
+	switch p {
+	case UtilityCallsEnabled:
+		return true
+	case UtilityCallsDisabled:
+		return false
+	default:
+		return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
+	}
+}
+
 // MockConfig is the on-disk mock_llm.yaml shape.
 type MockConfig struct {
 	Responses    []MockResponseEntry `yaml:"responses"`
@@ -46,9 +73,4 @@ func MockEnabled(testClient modelcall.LLMClient) bool {
 		return true
 	}
 	return MockOnlyFromEnv()
-}
-
-// ProviderUtilityCallsEnabled keeps background utility work off configured providers in test modes.
-func ProviderUtilityCallsEnabled() bool {
-	return !MockOnlyFromEnv() && !ManualOnlyFromEnv()
 }

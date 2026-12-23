@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -176,15 +177,24 @@ func (s *stubPassStore) FullPass(_ context.Context, passID string) (*scanbase.Fu
 type stubAccounting struct {
 	preview        scanrecords.AccountingPreview
 	err            error
+	run            scanrecords.RunInventory
 	reads          int
 	writes         int
 	lastRootFilter string
 }
 
-func (s *stubAccounting) PreviewAccounting(_ context.Context, _, rootCanonicalPath string, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
+func (s *stubAccounting) RunInventory(context.Context, string, scanfindings.InventoryScope) (scanrecords.RunInventory, error) {
+	return s.run, s.err
+}
+
+func (s *stubAccounting) PreviewAccounting(_ context.Context, _ string, scope scanfindings.InventoryScope, _ scanfindings.SetAside, _ string) (scanrecords.AccountingPreview, error) {
 	s.reads++
-	s.lastRootFilter = rootCanonicalPath
+	s.lastRootFilter = scope.RootPath
 	return s.preview, s.err
+}
+
+func allPaths(context.Context) (func(string) bool, error) {
+	return func(string) bool { return true }, nil
 }
 
 type stubGraphSource struct{}
@@ -303,7 +313,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 			"scan-1->scan-2": {NewFindings: []api.SecurityFinding{finding}},
 		},
 		compareErr: map[string]error{
-			"scan-1->scan-running": &scanbase.CompareReject{Code: scanbase.CompareRejectNotComplete},
+			"scan-1->scan-running": &scanbase.CompareReject{Code: policycode.ScanCompareNotComplete},
 		},
 	}
 	passes := &stubPassStore{
@@ -329,11 +339,11 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Coordinator: coord,
 		Passes:      passes,
 		Accounting:  acct,
-		ArtifactDigest: func(rootID, path string) string {
-			return rootID + ":" + path + ":sha256"
+		ScannedDigest: func(_ context.Context, revision, rootPath, path string) string {
+			return revision + ":" + rootPath + "/" + path
 		},
 	}
-	scope := scanrecords.RootScope{ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
+	scope := scanrecords.RootScope{Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1", CanonicalPath: "/repo/a", Audience: "coord"}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scope, "sess-1")
 	ctx := t.Context()
@@ -341,7 +351,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	// 1. scan_findings carries historical root_id, artifact_digest, scan_revision, start_column, end_column.
 	out, err := runSQL(ctx, readers, false, "SELECT fingerprint, root_id, artifact_digest, scan_revision, start_column, end_column FROM scan_findings WHERE scan_id = 'scan-1'")
 	testutil.FailErr(t, "scan_findings", err)
-	if out != "fp-1|root-a|root-a:pkg/db.go:sha256|snap-1|7|25" {
+	if out != "fp-1|root-a|snap-1:/repo/a/pkg/db.go|snap-1|7|25" {
 		t.Fatalf("scan_findings mismatch: %q", out)
 	}
 
@@ -372,7 +382,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	// 5. Coded errors flow cleanly through public shell.Run + shell.RecordsCodedReject.
 	_, err = runSQL(ctx, readers, false, "SELECT * FROM scan_totals_for_pass('missing-pass')")
 	var coded recordrelations.CodedError
-	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanPassNotFound {
 		t.Fatalf("unknown pass: err=%v kind=%v", err, shell.Kind(err))
 	}
 
@@ -419,7 +429,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 	provNoWf := &scanrecords.Provider{Coordinator: coord, Passes: passes}
 	provNoWf.BindRoot(noWfReaders, scope, "")
 	_, err = runSQL(ctx, noWfReaders, false, "SELECT * FROM scan_accounting('opengrep', 'rev-1')")
-	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != scanrecords.ScanAccountingNotInWorkflowCode {
+	if err == nil || shell.Kind(err) != shell.RecordsCoded || !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanAccountingNotInWorkflow {
 		t.Fatalf("outside workflow: err=%v kind=%v", err, shell.Kind(err))
 	}
 }
@@ -612,6 +622,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 
 	p1Readers := &recordrelations.Readers{}
 	prov.BindRoot(p1Readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-1",
@@ -620,6 +631,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	}, "sess-p1")
 	p2Readers := &recordrelations.Readers{}
 	prov.BindRoot(p2Readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-2",
 		RootID:          "root-p2",
 		RootIncarnation: "inc-1",
@@ -646,13 +658,13 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 		t.Fatalf("p1 direct foreign scan_id leaked finding: %q", foreignFinding)
 	}
 	var coded recordrelations.CodedError
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals('scan-p2')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("p1 scan_totals(foreign) err = %v, want SCAN_NOT_FOUND", err)
 	}
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals_for_pass('pass-p2')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectPassNotFound {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_totals_for_pass('pass-p2')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanPassNotFound {
 		t.Fatalf("p1 scan_totals_for_pass(foreign) err = %v, want SCAN_PASS_NOT_FOUND", err)
 	}
-	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_comparison('scan-p2', 'scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.CompareRejectProjectMismatch {
+	if _, err := runSQL(ctx, p1Readers, false, "SELECT * FROM scan_comparison('scan-p2', 'scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanCompareProjectMismatch {
 		t.Fatalf("p1 scan_comparison(foreign) err = %v, want SCAN_COMPARE_PROJECT_MISMATCH", err)
 	}
 
@@ -666,6 +678,7 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	// Changed incarnation on proj-1 (inc-2 vs frozen inc-1): all root/scan readers exclude stale pass-p1/scan-p1.
 	staleReaders := &recordrelations.Readers{}
 	prov.BindRoot(staleReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-1",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-2",
@@ -682,13 +695,14 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 	if staleFindings != "" {
 		t.Fatalf("stale incarnation leaked scan_findings: %q", staleFindings)
 	}
-	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != scanbase.DrilldownRejectNotFound {
+	if _, err := runSQL(ctx, staleReaders, false, "SELECT * FROM scan_totals('scan-p1')"); !errors.As(err, &coded) || coded.RejectCode() != policycode.ScanNotFound {
 		t.Fatalf("stale incarnation scan_totals err = %v, want SCAN_NOT_FOUND", err)
 	}
 
 	// Missing ProjectID fails closed (never falls back to physical path equality).
 	unscopedReaders := &recordrelations.Readers{}
 	prov.BindRoot(unscopedReaders, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "",
 		RootID:          "root-p1",
 		RootIncarnation: "inc-1",
@@ -766,6 +780,7 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:        allPaths,
 		ProjectID:       "proj-auth",
 		RootID:          "root-auth",
 		RootIncarnation: "inc-1",

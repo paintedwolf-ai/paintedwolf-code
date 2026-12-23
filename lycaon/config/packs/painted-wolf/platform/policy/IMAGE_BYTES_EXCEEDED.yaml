@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - view_image
-requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.bytes, paintedwolf.max_bytes, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "IMAGE_BYTES_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable

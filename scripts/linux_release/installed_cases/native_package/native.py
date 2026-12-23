@@ -11,6 +11,8 @@ import stat
 import subprocess
 import time
 
+from ...installed_evidence import NativePackageInput
+from ...support_matrix import native_dispatch
 from ..records import CaseUnavailable
 
 LIMIT = 8 << 20
@@ -59,8 +61,8 @@ def command(arguments: list[str]) -> tuple[int, bytes, bytes]:
 
 def current_package(binding: dict) -> Path:
     inputs = binding.get("case_inputs", {}).get("native_packages")
-    if (not isinstance(inputs, dict) or not {"format_version", "current_package"} <= set(inputs)
-            or set(inputs) - {"format_version", "current_package", "installation"}
+    if (not isinstance(inputs, dict) or not NativePackageInput.__required_keys__ <= inputs.keys()
+            or inputs.keys() - NativePackageInput.__annotations__.keys()
             or type(inputs["format_version"]) is not int or inputs["format_version"] != 1):
         raise CaseUnavailable("native_packages requires format_version:1 and current_package")
     if "installation" in inputs:
@@ -96,11 +98,11 @@ def validate_owner(owner: str) -> None:
 
 def operations(family: str, package: Path, owner: str) -> tuple[list[str], list[str]]:
     validate_owner(owner)
-    commands = {
-        "deb": (["dpkg", "--remove", owner], ["dpkg", "--install", str(package)]),
-        "rpm": (["rpm", "--erase", owner], ["rpm", "--install", str(package)]),
-        "pacman": (["pacman", "--remove", "--noconfirm", owner], ["pacman", "--upgrade", "--noconfirm", str(package)]),
-    }
+    commands = native_dispatch(
+        deb=(["dpkg", "--remove", owner], ["dpkg", "--install", str(package)]),
+        rpm=(["rpm", "--erase", owner], ["rpm", "--install", str(package)]),
+        pacman=(["pacman", "--remove", "--noconfirm", owner], ["pacman", "--upgrade", "--noconfirm", str(package)]),
+    )
     if family not in commands:
         raise CaseUnavailable("native package manager is not selected")
     return tuple(["sudo", "-n", *arguments] for arguments in commands[family])
@@ -121,11 +123,11 @@ def conffiles_command(family: str, owner: str) -> list[str] | None:
 
 
 def owner_commands(family: str, package: Path, launcher: str) -> tuple[list[str], list[str]]:
-    commands = {
-        "deb": (["dpkg-query", "-S", launcher], ["dpkg-deb", "-f", str(package), "Package"]),
-        "rpm": (["rpm", "-qf", "--qf", "%{NAME}", launcher], ["rpm", "-qp", "--qf", "%{NAME}", str(package)]),
-        "pacman": (["pacman", "-Qqo", launcher], ["pacman", "-Qp", "--print-format", "%n", str(package)]),
-    }
+    commands = native_dispatch(
+        deb=(["dpkg-query", "-S", launcher], ["dpkg-deb", "-f", str(package), "Package"]),
+        rpm=(["rpm", "-qf", "--qf", "%{NAME}", launcher], ["rpm", "-qp", "--qf", "%{NAME}", str(package)]),
+        pacman=(["pacman", "-Qqo", launcher], ["pacman", "-Qp", "--print-format", "%n", str(package)]),
+    )
     if family not in commands:
         raise CaseUnavailable("native package manager is not selected")
     return commands[family]
