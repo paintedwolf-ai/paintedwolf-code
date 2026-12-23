@@ -248,7 +248,7 @@ func wide(ctx context.Context, conns []*sql.Conn, work func() error) (err error)
 	return work()
 }
 
-func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, err error) {
+func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, _ error) {
 	current, err := storedColumns(ctx, s.c, name)
 	if err != nil {
 		return false, err
@@ -268,7 +268,7 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
-	return true, wide(ctx, []*sql.Conn{s.c}, func() error {
+	err = wide(ctx, []*sql.Conn{s.c}, func() error {
 		// #nosec G202 -- quote escapes stored names. Backup names are hex and rowid aliases are fixed.
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
@@ -280,7 +280,6 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 			return err
 		}
 		if b.Rows == 0 {
-			saved = false
 			_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
 			return err
 		}
@@ -295,4 +294,5 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 		_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, b.Generation, digest, b.columns, string(descriptor))
 		return err
 	})
+	return b.Rows != 0, err
 }
