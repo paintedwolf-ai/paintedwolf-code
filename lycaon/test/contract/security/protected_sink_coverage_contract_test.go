@@ -1,15 +1,18 @@
 package contract
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/settings"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
 // nonPathMutatingAck names each gateable tool that writes no path from its arguments,
 // with the reason. The substrate sink denial gates on a closed list, so a mutating tool
 // missing from it would reach approvals.yaml or mcp.yaml with no floor denial; a tool
-// that takes a path and writes to it belongs in settings.pathMutatingToolIDs.
+// that takes a path and writes to it belongs on the catalog's mutates_path.
 var nonPathMutatingAck = map[string]string{
 	"command":           "argv, not a path argument — the write jail and the path-escape tiers govern where it can write",
 	"python":            "code reaches workspace paths through the admission observer and protected guest overlay",
@@ -54,14 +57,17 @@ func TestEveryMutatingToolIsSinkGuarded(t *testing.T) {
 		t.Fatal("no gateable tools resolved; this guard would pass vacuously")
 	}
 
+	cfg, err := nativemanifest.Load()
+	contractcheck.FailErr(t, "load native manifest", err)
+	pathMutating := cfg.PathMutatingTools()
 	for _, tool := range gateable {
-		if settings.IsPathMutatingTool(tool) {
+		if slices.Contains(pathMutating, tool) {
 			continue
 		}
 		if _, acked := nonPathMutatingAck[tool]; acked {
 			continue
 		}
-		t.Errorf("tool %q is gateable but neither sink-guarded nor acknowledged: if it writes to a path from its arguments add it to settings.pathMutatingToolIDs, otherwise add it to nonPathMutatingAck with the reason", tool)
+		t.Errorf("tool %q is gateable but neither sink-guarded nor acknowledged: if it writes to a path from its arguments add it to mutates_path in the native catalog, otherwise add it to nonPathMutatingAck with the reason", tool)
 	}
 }
 

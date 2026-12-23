@@ -84,7 +84,7 @@ func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
 	if IsCommandToolName(action.Invocation.RegistryTool()) {
 		return true, len(action.Mutations.FileChanges) > 0
 	}
-	return IsPathMutatingTool(action.Invocation.Tool), true
+	return action.Invocation.Writes(), true
 }
 
 // declaredFileTargets returns every declared path crossing.

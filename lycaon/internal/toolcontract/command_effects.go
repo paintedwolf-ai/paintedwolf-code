@@ -1,6 +1,9 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // CommandEffectClass is a compiled operation axis, independent of command names
 // and the confinement floor. Permission still requires the executing owner.
@@ -109,6 +112,9 @@ func (r EffectRequirement) CommandEffects(child *CommandEffects) (CommandEffects
 	}
 	return effects, nil
 }
+
+// writesFiles reports whether the mode changes files.
+func (r EffectRequirement) writesFiles() bool { return slices.Contains(r.Requires, "write") }
 
 // CompileEffectModes compiles every effect mode the command declares, with a
 // read-only child standing in for a bound child set, so an unclassified mode

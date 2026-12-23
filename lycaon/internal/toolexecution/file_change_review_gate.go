@@ -58,6 +58,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				Tool:               tool,
 				EntryTool:          tc.Invocation.EntryTool,
 				CatalogOperation:   hitl.CatalogOperationFor(tc.Invocation.NativeOperation),
+				OperationWrites:    hitl.OperationWritesFor(tc.Invocation.NativeOperation),
 				Args:               args,
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),

@@ -60,6 +60,9 @@ type ActionInvocation struct {
 	// NativePathTargets are the bound command owner's file operands. A present
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
+	// OperationWrites is the file-write effect of the operation bound for this
+	// call; nil when none is bound.
+	OperationWrites *bool `json:"-"`
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.

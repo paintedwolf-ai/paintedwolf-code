@@ -363,8 +363,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if err != nil {
 		return refusedResult(policycode.ToolOwnerFailed), err
 	}
-	effects := withGapWrites(request, d.commandEffects(ctx, request.Argv.Values(), 0), d.childEffectSet(ctx, spec, spec.Effects[0].Mode, request))
-	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, spec.Effects[0].Mode, effects)
+	bound, err := d.bindExternal(ctx, definition, spec, request)
 	if err != nil {
 		return refusedResult(policycode.CommandNativeFormUnsupported), err
 	}

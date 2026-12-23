@@ -285,6 +285,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Tool:                eval.ToolName,
 			EntryTool:           eval.EntryTool,
 			CatalogOperation:    hitl.CatalogOperationFor(eval.NativeOperation),
+			OperationWrites:     hitl.OperationWritesFor(eval.NativeOperation),
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),

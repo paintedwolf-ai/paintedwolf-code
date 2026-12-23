@@ -141,30 +141,6 @@ func TestAgentPolicySinkHasAnEffectiveWriteFloor(t *testing.T) {
 	t.Fatalf("write floor omitted %q", path)
 }
 
-// Path-mutating tools come from the catalog's declared axis.
-func TestPathMutatingToolsComeFromTheCatalog(t *testing.T) {
-	t.Parallel()
-	cfg, err := nativemanifest.Load()
-	contractcheck.FailErr(t, "load native manifest", err)
-
-	catalog := cfg.PathMutatingTools()
-	if len(catalog) == 0 {
-		t.Fatal("mutates_path axis is empty")
-	}
-	for _, tool := range catalog {
-		if !settings.IsPathMutatingTool(tool) {
-			t.Errorf("catalog names %q on mutates_path but the approval gate calls it read-only", tool)
-		}
-	}
-
-	// Read-only tools keep the opposite classification.
-	for _, tool := range []string{"read", "grep", "find", "stat", "wc", "list_dir", "diff"} {
-		if settings.IsPathMutatingTool(tool) {
-			t.Errorf("%q reads only but the approval gate calls it a write crossing", tool)
-		}
-	}
-}
-
 // [OAR-EVAL-1] The repository-metadata refusal and its Git route survive new mutating tools.
 func TestRepositoryMetadataPolicyCoversMutatingTools(t *testing.T) {
 	cfg, err := nativemanifest.Load()
@@ -172,16 +148,6 @@ func TestRepositoryMetadataPolicyCoversMutatingTools(t *testing.T) {
 	pipeline := stockRejectionPipeline(t)
 	for _, name := range append(cfg.PathMutatingTools(), "future_write_tool") {
 		assertIntrinsicRejection(t, pipeline, name, "GIT_INTERNALS_WRITE_DENIED")
-	}
-}
-
-// chmod and chown mutate through the same write door as write and delete.
-func TestMetadataMutationsAreWriteCrossings(t *testing.T) {
-	t.Parallel()
-	for _, tool := range []string{"chmod", "chown"} {
-		if !settings.IsPathMutatingTool(tool) {
-			t.Errorf("%s changes a file on disk and must classify as a write crossing", tool)
-		}
 	}
 }
 

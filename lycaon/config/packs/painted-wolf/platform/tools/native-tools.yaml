@@ -142,10 +142,9 @@ requires_worker_branch:
 mutates_content:
   - content_apply
 
-# Tools that mutate a path named in their own structured arguments. The approval
-# gate reads this to classify a declared file target as a write crossing (so a
-# sensitive location declared `mode: write` matches) and to run the
-# protected-sink deny. A tool absent here declares reads only.
+# Tools that can change a path named in their own structured arguments. The
+# coverage checks for write review, read-only surfaces and refusals start from
+# this inventory. Whether one call writes comes from its declared targets.
 #
 # Narrower than requires_worker_branch, which also lists command / verify /
 # terminal_open: those reach the tree through a subprocess and declare no path.
