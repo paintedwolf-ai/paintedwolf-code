@@ -222,15 +222,15 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "register watch", err)
 
 	occID := "occ-c19-claim-1"
-	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
+	matches, err := store.RecordProcessDone(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
 		Handle:       "cmd-claim-1",
 		Outcome:      "satisfied",
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "record process completion", err)
-	if len(pubOut.Matches) != 1 || pubOut.Matches[0].WatchID != rec.WatchID {
-		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, pubOut)
+	if len(matches) != 1 || matches[0].WatchID != rec.WatchID {
+		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, matches)
 	}
 
 	// The reservation belongs to a running provider attempt, so recovery holds it.

@@ -3,8 +3,6 @@ package store
 import (
 	"time"
 
-	"github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TurnStop is what stopped an interrupted turn. It is empty for a turn that was

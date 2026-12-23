@@ -80,7 +80,6 @@ class _FakeApp:
                 CREATE TABLE watch_deliveries (delivery_id TEXT PRIMARY KEY, session_id TEXT, state TEXT);
                 CREATE TABLE watch_wait_selections (lease_id TEXT, watch_id TEXT);
                 CREATE TABLE watch_session_state (session_id TEXT PRIMARY KEY, next_seq INTEGER);
-                CREATE TABLE watch_presentation_claims (claim_id TEXT PRIMARY KEY, session_id TEXT, state TEXT);
                 CREATE TABLE watch_runs (run_id TEXT PRIMARY KEY, session_id TEXT, status TEXT);
                 CREATE TABLE prompt_submissions (id TEXT PRIMARY KEY, session_id TEXT, status TEXT, error_code TEXT, admission_seq INTEGER);
                 CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, ord INTEGER, role TEXT, tool_result_call_id TEXT, tool_result_json TEXT);
