@@ -13,6 +13,7 @@ const (
 	SourceHistoryKindCopy   SourceHistoryKind = "copy"
 	SourceHistoryKindTrash  SourceHistoryKind = "trash"
 	SourceHistoryKindDelete SourceHistoryKind = "delete"
+	SourceHistoryKindMode   SourceHistoryKind = "mode"
 )
 
 var allSourceHistoryKindValues = []SourceHistoryKind{
@@ -22,6 +23,7 @@ var allSourceHistoryKindValues = []SourceHistoryKind{
 	SourceHistoryKindCopy,
 	SourceHistoryKindTrash,
 	SourceHistoryKindDelete,
+	SourceHistoryKindMode,
 }
 
 // AllSourceHistoryKindValues returns every SourceHistoryKind in vocab order.
