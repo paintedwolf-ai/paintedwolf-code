@@ -14,10 +14,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -48,8 +51,21 @@ func TestCommittedScanWakesRootSubscriptions(t *testing.T) {
 	run := func(program string) string {
 		t.Helper()
 		calls++
-		tc.Identity.ToolCallID = fmt.Sprintf("call-%d", calls)
-		raw, err := app.ToolRegistry.Run(ctx, "command", map[string]any{"command": program}, tc)
+		callID, args := fmt.Sprintf("call-%d", calls), map[string]any{"command": program}
+		contract, ok := toolcontract.Lookup("command")
+		if !ok {
+			t.Fatal("command has no contract")
+		}
+		receipt, err := app.Sessions.Invocations.Begin(ctx, invocation.Start{
+			ProjectID: proj.ID, SessionID: sess.ID, ToolCallID: callID, ToolName: "command", Args: args, Contract: contract,
+		})
+		testutil.FailErr(t, "begin "+program, err)
+		tc.Identity.ToolCallID = callID
+		tc.Invocation = tools.Invocation{
+			ID: receipt.ID, ProjectID: proj.ID, SessionID: sess.ID, ToolCallID: callID, ToolName: "command",
+			ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
+		}
+		raw, err := app.ToolRegistry.Run(ctx, "command", args, tc)
 		testutil.FailErr(t, program, err)
 		var result struct {
 			Stdout string `json:"stdout"`

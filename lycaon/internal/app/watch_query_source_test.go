@@ -44,7 +44,7 @@ type watchReadFixture struct {
 	route     queryengine.RouteContext
 }
 
-func newWatchReadFixture(t *testing.T, readers *recordrelations.Readers, kinds ...recordrelations.Kind) *watchReadFixture {
+func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.Readers, kinds ...recordrelations.Kind) *watchReadFixture {
 	t.Helper()
 	ctx, dir := t.Context(), t.TempDir()
 	root := filepath.Join(dir, "repo")
@@ -97,6 +97,7 @@ func newWatchReadFixture(t *testing.T, readers *recordrelations.Readers, kinds .
 			f.root = databaseOperandPrefix + entry.Name
 		}
 	}
+	readers := bind(rowIdentity{"SessionId": sess.ID, "RootId": f.tools.Source.ActiveRootID, "WorkerId": ""})
 	f.tools.Host.Databases = frame
 	f.tools.Host.SessionScratchDir = filepath.Join(dir, "scratch")
 	f.tools.Host.RecordReaders = readers
@@ -183,34 +184,45 @@ func subscribableRelations() []recordrelations.Relation {
 	return out
 }
 
-// oneRowReaders binds every record reader to one generated row, optionally
-// adding an effect to each read.
-func oneRowReaders(untrusted bool, during func(context.Context) error) *recordrelations.Readers {
-	readers := &recordrelations.Readers{}
-	fields := reflect.ValueOf(readers).Elem()
-	for i := range fields.NumField() {
-		field := fields.Field(i)
-		if field.Kind() != reflect.Func || !field.CanSet() {
-			continue
-		}
-		result := field.Type().Out(0)
-		field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
-			rows := reflect.MakeSlice(result, 1, 1)
-			failure := reflect.Zero(field.Type().Out(1))
-			if during != nil {
-				if err := during(args[0].Interface().(context.Context)); err != nil {
-					return []reflect.Value{reflect.Zero(result), reflect.ValueOf(&err).Elem()}
-				}
+// rowIdentity holds, by row field, the values that make a row the session's own.
+type rowIdentity map[string]string
+
+func noReaders(rowIdentity) *recordrelations.Readers { return &recordrelations.Readers{} }
+
+// oneRowReaders binds every record reader to one generated row of the session,
+// optionally with a gap or a failure of each read.
+func oneRowReaders(untrusted bool, during func() ([]recordrelations.Incomplete, error)) func(rowIdentity) *recordrelations.Readers {
+	return func(identity rowIdentity) *recordrelations.Readers {
+		readers := &recordrelations.Readers{}
+		fields := reflect.ValueOf(readers).Elem()
+		for i := range fields.NumField() {
+			field := fields.Field(i)
+			if field.Kind() != reflect.Func || !field.CanSet() {
+				continue
 			}
-			fillRow(rows.Index(0), untrusted)
-			return []reflect.Value{rows, failure}
-		}))
+			result := field.Type().Out(0)
+			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+				var gaps []recordrelations.Incomplete
+				var err error
+				if during != nil {
+					gaps, err = during()
+				}
+				rows := reflect.MakeSlice(result, 1, 1)
+				fillRow(rows.Index(0), identity, untrusted)
+				return []reflect.Value{rows, reflect.ValueOf(gaps), reflect.ValueOf(&err).Elem()}
+			}))
+		}
+		return readers
 	}
-	return readers
+}
+
+// oneGap is the gap every relation may report.
+func oneGap() []recordrelations.Incomplete {
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "rows", Count: 1}}
 }
 
 // fillRow gives each column a value that identifies the column.
-func fillRow(row reflect.Value, untrusted bool) {
+func fillRow(row reflect.Value, identity rowIdentity, untrusted bool) {
 	for i := range row.NumField() {
 		field, name := row.Field(i), row.Type().Field(i).Name
 		if field.Kind() == reflect.Pointer {
@@ -219,7 +231,11 @@ func fillRow(row reflect.Value, untrusted bool) {
 		}
 		switch field.Kind() {
 		case reflect.String:
-			field.SetString("value of " + name)
+			value, ok := identity[name]
+			if !ok {
+				value = "value of " + name
+			}
+			field.SetString(value)
 		case reflect.Int64:
 			field.SetInt(int64(i + 1))
 		case reflect.Float64:
@@ -260,7 +276,7 @@ func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 // A relation whose owner is not bound is refused when a watch is created, so
 // it cannot be mistaken for an empty relation.
 func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
-	f := newWatchReadFixture(t, &recordrelations.Readers{}, recordrelations.Kinds...)
+	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds...)
 	for _, relation := range subscribableRelations() {
 		if _, builtin := map[recordrelations.Name]bool{"git_refs": true, "git_status": true}[relation.Name]; builtin {
 			continue
@@ -293,12 +309,9 @@ func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
 // result, whichever relation it serves.
 func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 	failure := errors.New("owner unavailable")
-	for name, during := range map[string]func(context.Context) error{
-		"failed": func(context.Context) error { return failure },
-		"partial": func(ctx context.Context) error {
-			recordrelations.StatementScopeFrom(ctx).MarkIncomplete("paged")
-			return nil
-		},
+	for name, during := range map[string]func() ([]recordrelations.Incomplete, error){
+		"failed":  func() ([]recordrelations.Incomplete, error) { return nil, failure },
+		"partial": func() ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
 		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds...)
 		for _, relation := range subscribableRelations() {
@@ -404,7 +417,7 @@ func maxRevision(revisions map[queryengine.StoreKey]int64) int64 {
 // Every transactional input names a table of the host store. A watch on any
 // other name would never wake.
 func TestWatchRevisionInputsNameHostTables(t *testing.T) {
-	f := newWatchReadFixture(t, nil)
+	f := newWatchReadFixture(t, noReaders)
 	for _, relation := range subscribableRelations() {
 		for _, input := range relation.Watch.RevisionInputs {
 			switch input.Contract {
@@ -443,11 +456,11 @@ func (c occurrenceCatalog) LookupRelation(schema, name string) (sqlshape.Relatio
 // partial read supplies no watermark.
 func TestOccurrenceWatermarkComesFromTheManagedRead(t *testing.T) {
 	partial := false
-	readers := oneRowReaders(false, func(ctx context.Context) error {
+	readers := oneRowReaders(false, func() ([]recordrelations.Incomplete, error) {
 		if partial {
-			recordrelations.StatementScopeFrom(ctx).MarkIncomplete("paged")
+			return oneGap(), nil
 		}
-		return nil
+		return nil, nil
 	})
 	f := newWatchReadFixture(t, readers, recordrelations.Kinds...)
 	f.catalog = occurrenceCatalog{CatalogView: f.catalog, relation: "shared_findings", sequence: "seq"}
