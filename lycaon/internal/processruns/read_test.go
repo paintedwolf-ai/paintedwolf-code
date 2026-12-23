@@ -121,8 +121,17 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	wantDetails[4] = processruns.Details{ID: "run-05", Incarnation: "boot-2", Mode: "background", Command: "make run-05", StartedAt: wantDetails[4].StartedAt}
 	check("second attempt")
 
-	// A lost run's silence is unknown.
+	// The next start does not have the ends the last one kept. What was not
+	// recorded is lost, never running, and a lost run's silence is unknown.
 	testutil.FailErr(t, "recover", processruns.New(database, "boot-3", plainCommand).RecoverLost(t.Context()))
+	for i, task := range inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Task, error) {
+		return processruns.Tasks(t.Context(), tx, "session", nil)
+	}) {
+		unrecorded := wantTasks[i].State == processruns.TaskRunning || live[task.ID].End != nil
+		if task.State != processruns.TaskDone || unrecorded != (task.Outcome == processruns.OutcomeLost) {
+			t.Fatalf("after a restart %+v, want it lost: %t", task, unrecorded)
+		}
+	}
 	details := inTransaction(t, database, func(tx *sql.Tx) ([]processruns.Details, error) {
 		return processruns.ReadDetails(t.Context(), tx, "session", live, 9*time.Second)
 	})
