@@ -35,7 +35,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
 	if result.ChangeReport == nil && result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
-		changed, err := q.resultChangedPathsSincePrevious(ctx, task, checkpointID, overlayPath)
+		changed, err := q.Branches.resultChangedPaths(ctx, task, checkpointID, overlayPath)
 		if err != nil {
 			q.Branches.discardOverlay(ctx, overlayPath)
 			return false, err
@@ -73,8 +73,9 @@ func ResultChangedPaths(result *api.WorkerResult) []string {
 	return append([]string(nil), result.ChangeReport.ChangedPaths...)
 }
 
-func (q *SQLQueue) resultChangedPathsSincePrevious(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
-	roots := q.Branches.rootRefs(ctx, task)
+// resultChangedPaths lists the files a round changed since the worker's previous result.
+func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
+	roots := b.rootRefs(ctx, task)
 	if strings.TrimSpace(checkpointID) != "" {
 		return session.CheckpointChangedPaths(task, roots, checkpointID)
 	}
