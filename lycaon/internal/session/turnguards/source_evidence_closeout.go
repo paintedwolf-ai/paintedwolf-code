@@ -40,7 +40,7 @@ func (m *Service) SourceEvidence(
 	}
 	passed, _, exhausted, err := m.Verification.GateState(ctx, sess, history)
 	if err != nil {
-		slog.ErrorContext(ctx, "Read verification evidence; the turn stays open", "session_id", sess.ID, "error", err)
+		slog.ErrorContext(ctx, "Read verification evidence", "session_id", sess.ID, "error", err)
 	}
 	if passed || exhausted || assessment.Valid() && assessment.Method == verification.Blocked {
 		return nil, false

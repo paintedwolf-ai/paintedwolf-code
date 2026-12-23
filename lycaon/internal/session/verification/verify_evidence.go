@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -215,8 +216,11 @@ func (m *Service) WorkflowGateState(
 	return true, passed, repair, unverified
 }
 
+var errSourceUnidentified = errors.New("current source could not be identified")
+
 // GateState evaluates source-run evidence for the current run. An error means
-// the evidence could not be read, so the run has neither passed nor failed.
+// the evidence, or the source it must match, could not be read, so the run has
+// neither passed nor failed.
 func (m *Service) GateState(ctx context.Context, sess *api.Session, history []api.Message) (passed, repair, unverified bool, err error) {
 	if m == nil || m.evidenceStore == nil || sess == nil {
 		return false, false, false, nil
@@ -282,7 +286,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	case passed:
 		return true, false, false, nil
 	case attempts > 0 && (currentRevision == "" || currentRootDigest == ""):
-		return false, false, true, nil
+		return false, false, true, errSourceUnidentified
 	case attempts >= MaxAttemptsPerRun:
 		return false, false, true, nil
 	case attempts > 0:
