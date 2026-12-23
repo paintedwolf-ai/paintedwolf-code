@@ -165,11 +165,11 @@ func TestTryCoverageObservesTruncationReplacementAndContention(t *testing.T) {
 		t.Fatalf("unchanged epoch masked watch loss: %+v", c)
 	}
 	delete(r.byDir, root)
-	r.replacing[root] = &replacementFence{}
+	fence := r.addFenceLocked(root)
 	if _, ok := l.tryCoverage(root); ok {
 		t.Fatal("a pending replacement appeared unwatched")
 	}
-	delete(r.replacing, root)
+	r.removeFenceLocked(root, fence)
 	r.byDir[root] = &worktreeWatcher{root: root, opened: Epoch{BootID: "test", Value: 2}}
 	if c, ok := l.tryCoverage(root); !ok || !c.Complete || c.Opened == first.opened {
 		t.Fatalf("replacement absent: %+v", c)

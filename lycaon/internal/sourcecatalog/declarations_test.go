@@ -1222,10 +1222,9 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 
 	ext := &stubDeclExtractor{version: "test-v1"}
 	cat.Trees.SetDeclarationExtractor(ext)
-	releaseAttach := cat.Trees.SetAttachments(func(_ context.Context, r string) (bool, error) {
+	t.Cleanup(repochange.SetAttachments(func(_ context.Context, r string) (bool, error) {
 		return r == root.Path, nil
-	})
-	t.Cleanup(releaseAttach)
+	}))
 
 	ctx := context.Background()
 	// Trigger normal catalog index discovery (no manual WarmDeclarations call!).

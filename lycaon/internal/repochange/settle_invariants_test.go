@@ -138,7 +138,7 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		case stateMidReplacement:
 			key := rootKey(root)
 			r.mu.Lock()
-			r.replacing[key] = &replacementFence{}
+			r.addFenceLocked(key)
 			r.mu.Unlock()
 		case stateKindCount:
 			t.Fatalf("unexpected sentinel stateKind %d", kind)

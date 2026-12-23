@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -70,6 +71,15 @@ func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 	}
 }
 
+// openingScopes runs its function as the catalog begins to open a root, before
+// the root's watch, and leaves every root on the default policy.
+type openingScopes func(root string)
+
+func (o openingScopes) Catalog(_ context.Context, root string) *sourcescope.Scope {
+	o(root)
+	return nil
+}
+
 // The inventory pass a bound watch starts is parked at the catalog's root
 // opening until after Stop, so only the watch's ownership of that pass keeps
 // it from reopening the root.
@@ -81,13 +91,15 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	opening, openingReleased := make(chan struct{}), make(chan struct{})
 	var openingOnce, releaseOpeningOnce, releaseSeedOnce sync.Once
 	releaseOpening := func() { releaseOpeningOnce.Do(func() { close(openingReleased) }) }
-	t.Cleanup(sourcecatalog.Process().Trees.SetAttachments(func(_ context.Context, path string) (bool, error) {
+	releaseScopes := sourcecatalog.Process().SetScopes(openingScopes(func(path string) {
 		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved == resolvedRoot {
 			openingOnce.Do(func() { close(opening) })
 			<-openingReleased
 		}
-		return true, nil
 	}))
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release source scopes", releaseScopes(context.WithoutCancel(t.Context())))
+	})
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	server := newSourceHandlerFixture(t, func(d *Deps) {
 		d.WatchNeedsSeed = func(string) bool { return true }

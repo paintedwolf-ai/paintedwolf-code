@@ -19,9 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
-// replacementFence coordinates an in-flight Ensure replacement against a
+// watchFence coordinates an in-flight Ensure opening or replacement against a
 // concurrent CloseRoot without retaining per-path state after completion.
-type replacementFence struct {
+type watchFence struct {
 	retired bool
 }
 
@@ -33,11 +33,12 @@ type watcherRegistry struct {
 	// to the physical rootKey it bound, so CloseRoot and re-Ensure after symlink
 	// removal or retargeting still locate and retire the originally bound watcher.
 	aliases map[string]string
-	// replacing tracks only currently in-flight Ensure replacements keyed by
-	// canonical root; entries are removed on completion or CloseRoot so closed
-	// paths never accumulate in memory.
-	replacing map[string]*replacementFence
-	maxDirs   int
+	// fences tracks only currently in-flight Ensure openings and replacements
+	// keyed by canonical root; entries are removed on completion or CloseRoot so
+	// closed paths never accumulate in memory.
+	fences      map[string]map[*watchFence]struct{}
+	attachments *attachmentRegistry
+	maxDirs     int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
 	credConsumers  map[string]int
@@ -49,12 +50,17 @@ type watcherRegistry struct {
 	credDebounce   *debouncer
 }
 
-// newWatcherRegistry returns an empty registry.
-func newWatcherRegistry() *watcherRegistry {
+// newWatcherRegistryWithAttachments returns an empty registry that answers
+// attachment questions from attachments.
+func newWatcherRegistryWithAttachments(attachments *attachmentRegistry) *watcherRegistry {
+	if attachments == nil {
+		attachments = &attachmentRegistry{}
+	}
 	return &watcherRegistry{
 		byDir:         map[string]*worktreeWatcher{},
 		aliases:       map[string]string{},
-		replacing:     map[string]*replacementFence{},
+		fences:        map[string]map[*watchFence]struct{}{},
+		attachments:   attachments,
 		credConsumers: map[string]int{},
 		credRegGen:    map[string]uint64{},
 		maxDirs:       descriptors.MaxWatchDirectories,
@@ -62,6 +68,38 @@ func newWatcherRegistry() *watcherRegistry {
 		debounce:      newDebouncer(DefaultDebounce),
 		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialBus),
 	}
+}
+
+func (r *watcherRegistry) addFenceLocked(key string) *watchFence {
+	if r.fences == nil {
+		r.fences = map[string]map[*watchFence]struct{}{}
+	}
+	fence := &watchFence{}
+	set := r.fences[key]
+	if set == nil {
+		set = map[*watchFence]struct{}{}
+		r.fences[key] = set
+	}
+	set[fence] = struct{}{}
+	return fence
+}
+
+func (r *watcherRegistry) removeFenceLocked(key string, fence *watchFence) {
+	set := r.fences[key]
+	if set == nil {
+		return
+	}
+	delete(set, fence)
+	if len(set) == 0 {
+		delete(r.fences, key)
+	}
+}
+
+func (r *watcherRegistry) retireFencesLocked(key string) {
+	for fence := range r.fences[key] {
+		fence.retired = true
+	}
+	delete(r.fences, key)
 }
 
 // WatchDirectory is a catalog-discovered directory and its immediate width.
@@ -223,10 +261,7 @@ func (r *watcherRegistry) hasAliasLocked(key string) bool {
 }
 
 func (r *watcherRegistry) detachWatcherLocked(key string) *worktreeWatcher {
-	if fence := r.replacing[key]; fence != nil {
-		fence.retired = true
-		delete(r.replacing, key)
-	}
+	r.retireFencesLocked(key)
 	w := r.byDir[key]
 	delete(r.byDir, key)
 	for alias, bound := range r.aliases {
@@ -240,6 +275,10 @@ func (r *watcherRegistry) detachWatcherLocked(key string) *worktreeWatcher {
 // Ensure starts watching projectDir if not already. Work whose context is
 // done opens nothing.
 func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
+	r.ensure(ctx, projectDir, false)
+}
+
+func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, requireAttached bool) {
 	if r == nil {
 		return
 	}
@@ -295,22 +334,28 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 		delete(r.byDir, key)
-		if r.replacing == nil {
-			r.replacing = map[string]*replacementFence{}
-		}
-		fence := &replacementFence{}
-		r.replacing[key] = fence
+		fence := r.addFenceLocked(key)
 		r.mu.Unlock()
 		existing.close()
 		r.mu.Lock()
-		if r.replacing[key] == fence {
-			delete(r.replacing, key)
-		}
+		r.removeFenceLocked(key, fence)
 		// A concurrent CloseRoot retires fence, invalidating this replacement.
 		if r.closed || fence.retired || r.byDir[key] != nil {
-			r.mu.Unlock()
+			r.yieldToConcurrentWatchLocked(ctx, abs, key)
 			return
 		}
+	}
+	if requireAttached || r.attachments.isReleased(key) {
+		fence := r.addFenceLocked(key)
+		r.mu.Unlock()
+		allowed := allowsRootWatch(ctx, r.attachments.snapshot(), key)
+		r.mu.Lock()
+		r.removeFenceLocked(key, fence)
+		if !allowed || r.closed || ctx.Err() != nil || fence.retired || r.byDir[key] != nil {
+			r.yieldToConcurrentWatchLocked(ctx, abs, key)
+			return
+		}
+		r.attachments.clearReleased(key)
 	}
 	w, err := newWorktreeWatcher(abs, r.maxDirs, r.budget)
 	if err != nil {
@@ -386,6 +431,20 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		defer finish()
 		w.loop(loopCtx, initial)
 	}()
+}
+
+// yieldToConcurrentWatchLocked releases r.mu and, when another caller opened
+// key meanwhile, binds abs to that watch and waits for its opening like any
+// later caller.
+func (r *watcherRegistry) yieldToConcurrentWatchLocked(ctx context.Context, abs, key string) {
+	opened := r.byDir[key]
+	if opened != nil {
+		r.aliases[abs] = key
+	}
+	r.mu.Unlock()
+	if opened != nil {
+		opened.waitOpeningReservation(ctx)
+	}
 }
 
 // SeedExisting extends an already-active root watcher without creating one if
@@ -521,9 +580,8 @@ func (r *watcherRegistry) CloseAll() {
 	defer r.mu.Unlock()
 	r.closed = true
 	r.work.Seal()
-	for k, fence := range r.replacing {
-		fence.retired = true
-		delete(r.replacing, k)
+	for k := range r.fences {
+		r.retireFencesLocked(k)
 	}
 	for k, w := range r.byDir {
 		w.close()

@@ -15,9 +15,10 @@ const WatcherLifetimeResource resourcelifecycle.Dependency = "source-watchers"
 
 type streamLifetimes struct {
 	sync.Mutex
-	leases  int
-	retired bool
-	current *watcherRegistry
+	leases      int
+	retired     bool
+	current     *watcherRegistry
+	attachments attachmentRegistry
 }
 
 var watcherLifetimes streamLifetimes
@@ -32,7 +33,7 @@ func (l *streamLifetimes) registry() *watcherRegistry {
 
 func (l *streamLifetimes) registryLocked() *watcherRegistry {
 	if l.current == nil {
-		l.current = newWatcherRegistry()
+		l.current = newWatcherRegistryWithAttachments(&l.attachments)
 	}
 	return l.current
 }
@@ -66,7 +67,7 @@ func (l *streamLifetimes) tryCoverage(root string) (WatchCoverage, bool) {
 	if bound, ok := r.aliases[abs]; ok {
 		key = bound
 	}
-	if r.replacing[key] != nil {
+	if len(r.fences[key]) > 0 {
 		return WatchCoverage{}, false
 	}
 	w := r.byDir[key]
@@ -89,7 +90,7 @@ func AcquireWatcherLifetime() func(context.Context) error { return watcherLifeti
 func (l *streamLifetimes) acquire() func(context.Context) error {
 	l.Lock()
 	if l.retired {
-		l.current = newWatcherRegistry()
+		l.current = newWatcherRegistryWithAttachments(&l.attachments)
 		l.retired = false
 	}
 	l.registryLocked()
