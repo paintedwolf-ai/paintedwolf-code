@@ -215,7 +215,7 @@ func (m *State) ShouldNudge(
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
 		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
-			return TaskResultWakesCoordinator(task)
+			return TaskResultStanding(task).StartsCoordinatorTurn()
 		}
 		return true
 	}
@@ -266,7 +266,7 @@ func (m *State) hasWakeablePendingOverlayFromLedger(ctx context.Context, sess *a
 			}
 			return true
 		}
-		if TaskResultWakesCoordinator(&pending[i]) {
+		if TaskResultStanding(&pending[i]).StartsCoordinatorTurn() {
 			return true
 		}
 	}

@@ -205,6 +205,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	if task.Result != nil {
 		out.NextRound = task.Result.NextRound
 		out.NextRefused = task.Result.NextRefused
+		out.Provenance = task.Result.Provenance
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)

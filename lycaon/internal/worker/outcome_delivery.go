@@ -66,11 +66,13 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if task.NextRefused == "" && result.NextRefused != "" {
 		task.NextRefused = result.NextRefused
 	}
+	task.Provenance = result.Provenance
+	standing := task.Standing(status)
 	watchClaimed := false
-	if b.OnWorkerWatchTerminal != nil && workeroutcomes.SummaryInputWatchTerminal(task, status) {
+	if b.OnWorkerWatchTerminal != nil && !standing.CarriesOn() {
 		watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, status, result.Summary)
 	}
-	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
+	if !standing.StartsCoordinatorTurn() {
 		return errors.Join(errs...)
 	}
 	if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
@@ -142,7 +144,8 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
-	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
+	standing := task.Standing(status)
+	if !standing.StartsCoordinatorTurn() {
 		return
 	}
 	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
@@ -160,7 +163,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 			task.LegID,
 			task.Round,
 			resultID,
-			workeroutcomes.SummaryInputAssignmentComplete(task, status),
+			standing == workeroutcomes.StandingComplete,
 		)
 		return
 	}

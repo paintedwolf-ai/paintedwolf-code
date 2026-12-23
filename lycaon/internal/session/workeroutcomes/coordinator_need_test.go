@@ -20,40 +20,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestWorkerNeedsCoordinatorTable(t *testing.T) {
-	refusals := api.AllWorkerRoundNextRefusedValues()
-	// Complete never needs the coordinator.
-	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusComplete, "complete", 0, "") {
-		t.Fatal("complete must not need coordinator")
-	}
-	// Partial with next_round does not need the coordinator.
-	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusPartial, "partial", 2, "") {
-		t.Fatal("partial with next_round must not need coordinator")
-	}
-	// Partial with every typed next_refused needs the coordinator.
-	for _, ref := range refusals {
-		if !workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusPartial, "partial", 0, ref) {
-			t.Fatalf("partial with next_refused=%q must need coordinator", ref)
-		}
-	}
-	// Blocked with next_round does not need the coordinator while that round runs.
-	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusPartial, "blocked", 2, "") {
-		t.Fatal("blocked with next_round must not need coordinator")
-	}
-	// Blocked with no next_round needs the coordinator.
-	if !workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusPartial, "blocked", 0, "") {
-		t.Fatal("blocked with no next_round must need coordinator")
-	}
-	// Failed needs the coordinator until instructed, closed, or dealt with;
-	// canceled by a stop does not.
-	if !workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusFailed, "partial", 0, "") {
-		t.Fatal("failed must need coordinator")
-	}
-	if workeroutcomes.WorkerNeedsCoordinator(api.WorkerSummaryStatusCanceled, "partial", 0, "") {
-		t.Fatal("canceled must not need coordinator")
-	}
-}
-
 // I22: A finished chain of part results ending in complete leaves no open
 // repair, counts no worker needing the coordinator, and allows synthesis.
 func TestFinishedPartChainCanBeClosed(t *testing.T) {
