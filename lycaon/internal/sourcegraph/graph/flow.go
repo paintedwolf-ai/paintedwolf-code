@@ -1,5 +1,7 @@
 package graph
 
+import "github.com/lycaon/lycaon/internal/sourcegraph/relation"
+
 func (u *unit) args(i int) []int {
 	if u.file.Lang == "ocaml" {
 		var result []int
@@ -120,7 +122,7 @@ func (d *document) connect(i int, b binding, args []int) {
 		var param any
 		if len(args) == len(params) && !has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
 			param = b.doc.ids[params[pos]]
-			r.emit("edges", d.ids[j], param, "argument", "proven", d.ids[i])
+			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
 		} else {
 			invalidMapping = true
 		}
@@ -140,7 +142,7 @@ func (d *document) connect(i int, b binding, args []int) {
 		if !invalidMapping && d.incompatibleCase(b, args, ret) {
 			continue
 		}
-		r.emit("edges", b.doc.ids[ret], d.ids[i], "result", "possible", d.ids[i])
+		r.emit("edges", b.doc.ids[ret], d.ids[i], relation.EdgeResult, "possible", d.ids[i])
 	}
 }
 
@@ -152,28 +154,28 @@ func (pass *flowPass) flow(i int) {
 	}
 	if n.Kind == "defer_statement" && d.owner[i] != 0 {
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-			d.edge(j, d.owner[i], "effect", "possible")
+			d.edge(j, d.owner[i], relation.EdgeEffect, "possible")
 		}
 		d.gap(i, "edges", "deferred_effect")
 	}
 	if assignment(n.Kind) {
 		from, to := d.unit.field(i, "right", "value"), d.unit.field(i, "left", "name", "pattern")
 		if from >= 0 && to >= 0 {
-			d.edge(from, to, "value", "proven")
+			d.edge(from, to, relation.EdgeValue, "proven")
 			if b, _ := pass.versionChoice(to); b.arm > 0 {
 				if cond := d.unit.field(b.condition, "condition"); cond > 0 {
-					d.edge(cond, to, "control", "possible")
+					d.edge(cond, to, relation.EdgeControl, "possible")
 				}
 			}
 			if !isName(d.unit.nodes[to].Kind) {
-				d.edge(from, to, "effect", "possible")
+				d.edge(from, to, relation.EdgeEffect, "possible")
 				d.gap(to, "edges", "unknown_writer")
 			}
 		}
 	}
 	if has("binary_operator binary_expression unary_expression parenthesized_expression expression_list string_interpolation", n.Kind) {
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-			d.edge(j, i, "value", "proven")
+			d.edge(j, i, relation.EdgeValue, "proven")
 		}
 	}
 	if has("if_statement if_expression conditional_expression while_statement", n.Kind) {
@@ -181,7 +183,7 @@ func (pass *flowPass) flow(i int) {
 		if cond >= 0 {
 			for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 				if j != cond {
-					d.edge(cond, j, "control", "possible")
+					d.edge(cond, j, relation.EdgeControl, "possible")
 				}
 			}
 		}

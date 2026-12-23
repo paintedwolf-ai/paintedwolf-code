@@ -3,7 +3,9 @@ id: COMMAND_DATABASE_STOPPED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify, python]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.database_admission, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_denied, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_execution, paintedwolf.database_interrupted, paintedwolf.database_invalid, paintedwolf.database_limit, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_overlay_pending, paintedwolf.database_partial, paintedwolf.database_partial_settlement, paintedwolf.database_published_files, paintedwolf.database_readonly, paintedwolf.database_relation, paintedwolf.database_replay, paintedwolf.database_restore_available, paintedwolf.database_review, paintedwolf.database_statement, paintedwolf.database_unknown_name, paintedwolf.database_unresolved_calls, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block

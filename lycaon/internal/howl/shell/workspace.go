@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -90,7 +91,7 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return "", fail(Missing, "missing read-only workspace")
 		}
-		for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
 				return "", fail(Recovery, "workspace busy or recovery required")
 			}

@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 57b41222123f750d3a7c286a95819ccd7f17cc42c5cbdd768dacf192be58d5ba
+DDL SHA-256 e480bd6c7cdbae30a4c3da7a8491b420de6f783b2460d468664b686a4d12f1af
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -19,7 +19,7 @@ CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL
 ## capabilities
 
 ```sql
-CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN ('supported','partial','inapplicable')), reason TEXT, PRIMARY KEY(lang,relation,construct));
+CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN ('supported', 'partial', 'inapplicable')), reason TEXT, PRIMARY KEY(lang,relation,construct));
 ```
 
 ## files
@@ -143,7 +143,7 @@ CREATE TABLE edges(source_id TEXT NOT NULL, target_id TEXT NOT NULL, kind TEXT N
 ## dependencies
 
 ```sql
-CREATE VIEW dependencies AS SELECT source_id AS producer_id,target_id AS consumer_id,kind,certainty,evidence_id FROM edges WHERE kind IN ('value','argument','result','control','effect');
+CREATE VIEW dependencies AS SELECT source_id AS producer_id,target_id AS consumer_id,kind,certainty,evidence_id FROM edges WHERE kind IN ('value', 'argument', 'result', 'control', 'effect');
 ```
 
 ## coverage

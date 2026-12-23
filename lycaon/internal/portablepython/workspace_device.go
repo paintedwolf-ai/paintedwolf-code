@@ -27,6 +27,16 @@ type workspaceDevice struct {
 	databases *DatabaseSettlement
 }
 
+// runWithWorkspace runs the guest and then closes its database mount, if any;
+// a mount that does not close cleanly fails the run. Closing settles saved
+// work, so it runs under ctx, which a stopped guest does not cancel.
+func (s *Service) runWithWorkspace(ctx, guest context.Context, inv pythonruntime.Invocation, device *workspaceDevice) (_ *pythonruntime.ExecutionResult, err error) {
+	if device != nil {
+		defer func() { err = errors.Join(err, device.close(ctx)) }()
+	}
+	return s.runtime.Execute(guest, inv)
+}
+
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

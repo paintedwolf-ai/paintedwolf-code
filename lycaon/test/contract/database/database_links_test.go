@@ -96,8 +96,10 @@ func (*approvingWriteRootGate) AuthorizeRead(_ context.Context, _ command.Sandbo
 	return command.SandboxReadPathResult{Authorized: true}, nil
 }
 
-func (*approvingWriteRootGate) SessionReadPaths(context.Context, string, string) []string  { return nil }
-func (*approvingWriteRootGate) SessionWriteRoots(context.Context, string, string) []string { return nil }
+func (*approvingWriteRootGate) SessionReadPaths(context.Context, string, string) []string { return nil }
+func (*approvingWriteRootGate) SessionWriteRoots(context.Context, string, string) []string {
+	return nil
+}
 
 func (g *approvingWriteRootGate) count() int {
 	g.mu.Lock()

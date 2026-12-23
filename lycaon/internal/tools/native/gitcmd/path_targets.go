@@ -11,10 +11,8 @@ import (
 
 // gitPathTargets follows the already parsed Git subcommand and pathspec
 // boundary. Refs, remote names and messages never become file authority.
-func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcontract.OperationMode, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
+func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcontract.OperationMode, writes bool, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	_, mutating := mutateForms[argv.Command]
-	mutating = mutating && !mode.ReadOnly
 	// Keep the original field through -C normalization so a reserved
 	// name cannot become an ordinary absolute path beneath the checkout.
 	directory := paths.Cwd().Abs
@@ -39,7 +37,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 			directory = filepath.Join(directory, next.Value)
 		}
 	}
-	if len(parsed.dirs) > 0 && mutating {
+	if len(parsed.dirs) > 0 && writes {
 		addOperand(commandprogram.Field{Value: directory}, true)
 	}
 	operands := argv.Operands()
@@ -55,11 +53,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 	switch argv.Command {
 	case "git clean", "git restore", "git rm", "git mv":
 		for _, path := range operands {
-			addOperand(path, true)
-		}
-	case "git init":
-		if len(operands) == 1 {
-			addOperand(operands[0], true)
+			addOperand(path, writes)
 		}
 	case "git clone":
 		if len(operands) > 0 {
@@ -69,9 +63,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 				addOperand(path, false)
 			}
 		}
-		if len(operands) > 1 {
-			addOperand(operands[1], true)
-		} else if len(operands) == 1 {
+		if len(operands) == 1 {
 			path := operands[0]
 			path.Value = defaultCloneDirName(path.Value)
 			addOperand(path, true)

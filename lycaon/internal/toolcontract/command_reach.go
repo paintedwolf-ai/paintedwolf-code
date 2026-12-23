@@ -256,8 +256,8 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 }
 
 // PortablePythonFamily is the catalog family whose commands run in the
-// Portable Python guest. The guest gives every run a private temporary
-// folder in place of the session's program temporary folder.
+// Portable Python guest. A read-only run gets a private temporary folder in
+// place of the session's program temporary folder.
 const PortablePythonFamily = "python"
 
 // PortablePythonPrograms lists, in catalog order, the Portable Python commands
