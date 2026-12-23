@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"reflect"
 	"testing"
 	"time"
 
@@ -10,14 +12,18 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/resultrelations"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,15 +43,53 @@ func openHostRecordsTestDB(t *testing.T) *db.Store {
 	return store
 }
 
+// noResults is a complete set of result sources over a host with no workers.
+func noResults(store *db.Store) resultrelations.Sources {
+	tasks := worker.NewSQLServices(store, 1).Tasks
+	return resultrelations.Sources{
+		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return tasks.In(tx) },
+		Workers: func(tx *sql.Tx) workerops.Reader {
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), tasks.In(tx), nil, nil)
+		},
+		Roots:     func(context.Context, *api.WorkerTask) []projectroot.RootRef { return nil },
+		Promotion: promotionstate.New(),
+		Preview: func(context.Context, *api.WorkerTask) (worker.PreviewFindings, bool) {
+			return worker.PreviewFindings{}, false
+		},
+	}
+}
+
+func hostRecordReaders(t *testing.T, store *db.Store, workflows recordsScaffoldVarsSource) func(recordrelations.Reach) *recordrelations.Readers {
+	t.Helper()
+	factory, err := newHostRecordReadersFactory(store, workflows, noResults(store))
+	testutil.FailErr(t, "assemble record readers", err)
+	return factory
+}
+
+// A source the host forgot stops it from starting: a relation without one
+// would read as empty.
+func TestRecordReadersNeedEveryResultSource(t *testing.T) {
+	store := openHostRecordsTestDB(t)
+	sources := reflect.TypeFor[resultrelations.Sources]()
+	for i := range sources.NumField() {
+		// The factory takes its own snapshots.
+		if sources.Field(i).Name == "Snapshot" {
+			continue
+		}
+		src := noResults(store)
+		reflect.ValueOf(&src).Elem().Field(i).SetZero()
+		if _, err := newHostRecordReadersFactory(store, nil, src); err == nil {
+			t.Fatalf("the host starts without %s", sources.Field(i).Name)
+		}
+	}
+}
+
 func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	ctx := t.Context()
 	store := openHostRecordsTestDB(t)
 	wf := &stubScaffoldVars{vars: map[string]any{}}
 
-	factory := newHostRecordReadersFactory(store, wf, resultrelations.Sources{})
-	if factory == nil {
-		t.Fatal("expected non-nil host record readers factory")
-	}
+	factory := hostRecordReaders(t, store, wf)
 	reach := recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},
@@ -154,7 +198,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	w.PrerequisiteBlocked(ctx, "coord-1", "job-cancel-cp", "job-fail-cp", "failed")
 
 	// Read events through the real host records assembly to verify every producer!
-	factory := newHostRecordReadersFactory(store, &stubScaffoldVars{}, resultrelations.Sources{})
+	factory := hostRecordReaders(t, store, &stubScaffoldVars{})
 	readers := factory(recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},

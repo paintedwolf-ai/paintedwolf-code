@@ -5,12 +5,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Reasons a dependency requirement is not met.
 const (
 	DependencyRunning          = "prerequisite_running"
+	DependencyUnlanded         = "prerequisite_unlanded"
 	DependencyFailed           = "prerequisite_failed"
+	DependencyRejected         = "prerequisite_rejected"
 	DependencyNoResult         = "no_result"
 	DependencyEvaluationFailed = "evaluation_failed"
 )
@@ -38,7 +41,7 @@ func readDependencyRequirements(ctx context.Context, rc ReaderContext, sessionID
 			continue
 		}
 		producer, found := producers[p]
-		state, reason := dependencyState(producer, found, p.Base)
+		state, reason := dependencyState(producer, found, p)
 		out = append(out, recordrelations.RequirementsRow{
 			Id: id, Kind: "dependency", Subject: optString(p.WaitingJobID), Target: optString(p.ProducerJobID),
 			State: string(state), Reason: optString(reason),
@@ -47,9 +50,14 @@ func readDependencyRequirements(ctx context.Context, rc ReaderContext, sessionID
 	return out, nil
 }
 
-// dependencyState judges a prerequisite by its producer's outcome. A base must
-// also have left changes to start from.
-func dependencyState(producer workerrecords.WorkerResultRow, found, base bool) (RequirementState, string) {
+// dependencyState judges a prerequisite as the host does before it starts the
+// waiting job: its producer succeeded and what it wrote has landed. A base must
+// instead have left changes to start from. Once the waiting job has started,
+// what its producer does next no longer matters to it.
+func dependencyState(producer workerrecords.WorkerResultRow, found bool, p workerrecords.DeclaredPrerequisite) (RequirementState, string) {
+	if p.Started && !p.Base {
+		return ReqMet, ""
+	}
 	if !found {
 		return ReqUnknown, DependencyEvaluationFailed
 	}
@@ -61,8 +69,19 @@ func dependencyState(producer workerrecords.WorkerResultRow, found, base bool) (
 		return ReqOpen, DependencyRunning
 	case mapped.Outcome != OutcomeSucceeded:
 		return ReqBlocked, DependencyFailed
-	case base && producer.ResultRef == "":
+	case p.Base && producer.ResultRef == "":
 		return ReqBlocked, DependencyNoResult
+	case p.Base || !producer.Writes:
+		return ReqMet, ""
 	}
-	return ReqMet, ""
+	switch api.WorkerMergeStatus(producer.MergeStatus) {
+	case api.WorkerMergeStatusMerged:
+		return ReqMet, ""
+	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned:
+		return ReqBlocked, DependencyRejected
+	case api.WorkerMergeStatusAborted:
+		return ReqBlocked, DependencyNoResult
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
+	}
+	return ReqOpen, DependencyUnlanded
 }

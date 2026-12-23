@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -84,7 +85,10 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 			testutil.FailErr(t, "seed result", err)
 			seedJob(t, store, "after", "s-after", "", "", "")
 			seedJob(t, store, "based", "s-based", "", "", `{"mode":"write","base_overlay_id":"producer"}`)
-			for _, waiting := range []string{"after", "based"} {
+			seedJob(t, store, "begun", "s-begun", "", "", "")
+			_, err = store.ExecContext(t.Context(), `UPDATE worker_jobs SET started_at = created_at WHERE id = 'begun'`)
+			testutil.FailErr(t, "start a waiting job", err)
+			for _, waiting := range []string{"after", "based", "begun"} {
 				_, err := store.ExecContext(t.Context(), `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, 'producer')`, waiting)
 				testutil.FailErr(t, "declare prerequisite", err)
 			}
@@ -101,7 +105,8 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 				based.state, based.reason = "blocked", questionrelations.DependencyNoResult
 			}
 			got := dependencies(t, store, "coord")
-			if len(got) != 2 || got["after/producer"] != want || got["based/producer"] != based {
+			begun := dependency{target: "producer", state: "met"}
+			if len(got) != 3 || got["after/producer"] != want || got["based/producer"] != based || got["begun/producer"] != begun {
 				t.Fatalf("%s, changed=%v: %+v, want %+v and %+v", status, changed, got, want, based)
 			}
 			own, tasks := dependencies(t, store, "s-after"), workerTasks(t, store, "s-after")
@@ -110,6 +115,34 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 			}
 			if none, tasks := dependencies(t, store, "s-producer"), workerTasks(t, store, "s-producer"); len(none) != 0 || len(tasks) != 1 {
 				t.Fatalf("a prerequisite reads %+v and tasks %+v", none, tasks)
+			}
+		}
+	}
+}
+
+// A prerequisite is met exactly when the queue would start the job that waits
+// for it, whatever the producer may change and wherever its changes are.
+func TestAPrerequisiteIsMetWhenTheQueueStartsTheJob(t *testing.T) {
+	for _, mode := range []api.TaskScopeMode{api.TaskScopeModeRead, api.TaskScopeModeWrite} {
+		for _, merge := range []api.WorkerMergeStatus{
+			"", api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusMerged, api.WorkerMergeStatusRebasing,
+			api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted,
+		} {
+			store := openTestDB(t)
+			seedSession(t, store, "coord", "")
+			seedJob(t, store, "producer", "s-producer", `{"status":"complete"}`, string(merge), `{"mode":"`+string(mode)+`"}`)
+			_, err := store.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result', 'producer', 'complete', ?)`, time.Now().UTC().Format(time.RFC3339Nano))
+			testutil.FailErr(t, "seed result", err)
+			seedJob(t, store, "after", "s-after", "", "", "")
+			_, err = store.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'pending' WHERE id = 'after'`)
+			testutil.FailErr(t, "queue the waiting job", err)
+			_, err = store.ExecContext(t.Context(), `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('after', 'producer')`)
+			testutil.FailErr(t, "declare prerequisite", err)
+			row := dependencies(t, store, "coord")["after/producer"]
+			claimed, err := worker.NewSQLServices(store, 1).Queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim", err)
+			if (row.state == "met") != (claimed != nil) || (row.state == "met") != (row.reason == "") {
+				t.Fatalf("%s producer with %q changes reads %+v and the queue starts %+v", mode, merge, row, claimed)
 			}
 		}
 	}

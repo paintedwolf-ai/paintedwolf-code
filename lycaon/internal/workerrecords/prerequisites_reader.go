@@ -15,6 +15,9 @@ type DeclaredPrerequisite struct {
 	ProducerJobID string
 	// Base reports that the waiting job's workspace starts from the producer's result.
 	Base bool
+	// Started reports that the waiting job began, which the host allows only
+	// once every producer it was told to wait for is ready.
+	Started bool
 }
 
 // ReadDeclaredPrerequisitesTx reads the prerequisites declared by the jobs
@@ -33,12 +36,12 @@ func ReadDeclaredPrerequisitesTx(ctx context.Context, tx *sql.Tx, actorSessionID
 		scope = "j.child_session_id"
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT waiting, producer, MAX(base) FROM (
-			SELECT j.id AS waiting, p.prerequisite_id AS producer, 0 AS base
+		SELECT waiting, producer, MAX(base), MAX(started) FROM (
+			SELECT j.id AS waiting, p.prerequisite_id AS producer, 0 AS base, COALESCE(j.started_at, '') != '' AS started
 			FROM worker_jobs j JOIN worker_prerequisites p ON p.worker_job_id = j.id
 			WHERE `+scope+` = ?1
 			UNION ALL
-			SELECT j.id, json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), 1
+			SELECT j.id, json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), 1, COALESCE(j.started_at, '') != ''
 			FROM worker_jobs j
 			WHERE `+scope+` = ?1 AND COALESCE(json_extract(NULLIF(j.scope_json, ''), '$.base_overlay_id'), '') != ''
 		)
@@ -51,7 +54,7 @@ func ReadDeclaredPrerequisitesTx(ctx context.Context, tx *sql.Tx, actorSessionID
 	var out []DeclaredPrerequisite
 	for rows.Next() {
 		var p DeclaredPrerequisite
-		if err := rows.Scan(&p.WaitingJobID, &p.ProducerJobID, &p.Base); err != nil {
+		if err := rows.Scan(&p.WaitingJobID, &p.ProducerJobID, &p.Base, &p.Started); err != nil {
 			return nil, fmt.Errorf("scan declared prerequisite: %w", err)
 		}
 		out = append(out, p)

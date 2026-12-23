@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
@@ -228,7 +229,11 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
+	bases, err := s.landedBases(claimCtx, work, tx)
+	if err != nil {
+		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
+	}
+	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, append([]string{work.overlayID}, bases...)...)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -244,7 +249,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, work.paths)
 	}
-	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses, bases: bases}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -284,19 +289,8 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		}
 		task.MergeStatus = api.WorkerMergeStatusPending
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
-		return promoteWork{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
-			"job_id": overlayID, "merge_status": string(task.MergeStatus),
-		})
-	}
-	if s.Store != nil {
-		if _, working, err := s.Store.LaterRounds(ctx, overlayID); err != nil {
-			return promoteWork{}, err
-		} else if working {
-			return promoteWork{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
-				"job_id": overlayID, "merge_status": "worker_working",
-			})
-		}
+	if err := s.refuseLanding(ctx, task); err != nil {
+		return promoteWork{}, err
 	}
 	lease, err := s.holdBranch(ctx, overlayID)
 	if err != nil {
@@ -319,6 +313,46 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}, nil
 }
 
+// refuseLanding refuses a result the landing plan also reads as not promotable.
+func (s *MergeService) refuseLanding(ctx context.Context, task *api.WorkerTask) error {
+	var worker overlayplan.Reason
+	if s.Store != nil {
+		_, working, err := s.Store.LaterRounds(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if working {
+			worker = overlayplan.ReasonWorkerRunning
+		}
+	}
+	ancestry := overlayplan.AncestryRefuses(*task, func(jobID string) (api.WorkerTask, bool) {
+		base, ok := s.Queue.Get(jobID)
+		if !ok || base == nil {
+			return api.WorkerTask{}, false
+		}
+		return *base, true
+	}, func(at api.WorkerTask) bool { return session.ResultReadable(ctx, &at) })
+	reason := overlayplan.Refuse(task.MergeStatus, worker, ancestry)
+	switch reason {
+	case "":
+		return nil
+	case overlayplan.ReasonCycle, overlayplan.ReasonParent, overlayplan.ReasonIncompatible, overlayplan.ReasonUnreadable:
+		return s.reject(ctx, OverlayPromoteUnreadableCode, map[string]any{"job_id": task.ID, "reason": string(reason)})
+	case overlayplan.ReasonWorkerRunning:
+		return s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{"job_id": task.ID, "merge_status": "worker_working"})
+	default:
+		return s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{"job_id": task.ID, "merge_status": string(task.MergeStatus)})
+	}
+}
+
+// landedBases names the jobs whose results the promotion landed with its own.
+func (s *MergeService) landedBases(ctx context.Context, work promoteWork, tx *promoteTransaction) ([]string, error) {
+	if s.Store == nil || len(tx.bases) == 0 {
+		return nil, nil
+	}
+	return s.Store.UnlandedJobsAt(ctx, work.sessionID, tx.bases)
+}
+
 // finalizeEmptyPromote closes an overlay with no changes.
 func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWork, detail string) (api.WorkerMergeResult, error) {
 	out := api.WorkerMergeResult{JobID: work.overlayID, Mode: "merge", AgentType: work.task.AgentType}
@@ -327,11 +361,6 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, err
 	}
 	defer claim.stopOnPanic()
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
-	if err != nil {
-		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
-	}
-	out.Rebased = rebased
 	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review); err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
@@ -345,9 +374,18 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	if err := applyTaskCheckpoint(claimCtx, s, zeroTx, work.task, work.checkpointID, nil); err != nil {
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}
+	bases, err := s.landedBases(claimCtx, work, zeroTx)
+	if err != nil {
+		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
+	}
+	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, append([]string{work.overlayID}, bases...)...)
+	if err != nil {
+		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
+	}
+	out.Rebased = rebased
 	if err := s.finishPromoteState(claimCtx, promoteFinishInput{
 		sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out,
-		detail: detail, claim: claim, childStatuses: childStatuses,
+		detail: detail, claim: claim, childStatuses: childStatuses, bases: bases,
 	}); err != nil {
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}

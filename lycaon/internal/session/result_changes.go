@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -75,17 +74,16 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 }
 
 // StoredPaths lists the files a settled result changes, for the landing plan.
-// ok is false when the host holds no inventory it can read.
-func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (paths []overlayplan.Path, ok bool) {
+// ok is false when the host holds no list.
+func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (paths []overlayplan.Path, ok bool, err error) {
 	changes, ok, err := ResultChanges(ctx, task, roots)
 	if err != nil {
-		slog.WarnContext(ctx, "read a result's stored changes", "job_id", task.ID, "error", err)
-		return nil, false
+		return nil, false, err
 	}
 	for _, c := range changes {
 		paths = append(paths, overlayplan.Path{RootID: c.RootID, Rel: c.Rel})
 	}
-	return paths, ok
+	return paths, ok, nil
 }
 
 // ResultReadable reports whether the promoter can read what the host stored

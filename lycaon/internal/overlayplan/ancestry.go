@@ -6,47 +6,37 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Refusal is why a stacked result's ancestry cannot be planned.
-type Refusal string
-
-const (
-	RefusedCycle        Refusal = "ancestry_cycle"
-	RefusedParent       Refusal = "ancestor_unavailable"
-	RefusedIncompatible Refusal = "ancestor_incompatible"
-)
-
 // lineage is one result's stacked ancestry, nearest first.
 type lineage struct {
 	unlanded []string
 	cycle    []string
-	refusal  Refusal
+	refusal  Reason
 }
 
 // expand walks the results task builds on. A landed ancestor ends the walk:
 // the project already holds it and everything before it.
 func expand(task api.WorkerTask, lookup func(string) (api.WorkerTask, bool), accepts func(api.WorkerTask) bool) lineage {
 	var line lineage
+	if accepts != nil && !accepts(task) {
+		line.refusal = ReasonUnreadable
+	}
 	seen := map[string]int{task.ID: 0}
 	chain := []string{task.ID}
-	next := baseJob(task)
-	if next != "" && accepts != nil && !accepts(task) {
-		line.refusal = RefusedIncompatible
-	}
-	for next != "" {
+	for next := baseJob(task); next != ""; {
 		if at, ok := seen[next]; ok {
-			line.cycle, line.refusal = chain[at:], RefusedCycle
+			line.cycle, line.refusal = chain[at:], ReasonCycle
 			return line
 		}
 		parent, ok := lookup(next)
-		if !ok || abandoned(parent.MergeStatus) {
-			line.refusal = RefusedParent
+		if ok && parent.MergeStatus == api.WorkerMergeStatusMerged {
 			return line
 		}
-		if parent.MergeStatus == api.WorkerMergeStatusMerged {
+		if !ok || !unlanded(parent.MergeStatus) {
+			line.refusal = ReasonParent
 			return line
 		}
-		if accepts != nil && !accepts(parent) {
-			line.refusal = RefusedIncompatible
+		if line.refusal == "" && accepts != nil && !accepts(parent) {
+			line.refusal = ReasonIncompatible
 		}
 		seen[next] = len(chain)
 		chain = append(chain, next)
@@ -56,11 +46,12 @@ func expand(task api.WorkerTask, lookup func(string) (api.WorkerTask, bool), acc
 	return line
 }
 
-func abandoned(status api.WorkerMergeStatus) bool {
+// unlanded reports changes that may still land.
+func unlanded(status api.WorkerMergeStatus) bool {
 	switch status {
-	case api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		return true
-	case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged:
+	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 	}
 	return false
 }

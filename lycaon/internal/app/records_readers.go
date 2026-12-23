@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -13,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,9 +32,9 @@ type recordsScaffoldVarsSource interface {
 // computed question, detail, and time relations onto recordrelations.Readers
 // using the pinned reach, a read-only SQLite snapshot transaction, and real
 // host guard facts (WorkerCycleIsIdle and scaffoldvars.HasPendingUserInput).
-func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaffoldVarsSource, results resultrelations.Sources) func(recordrelations.Reach) *recordrelations.Readers {
+func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaffoldVarsSource, results resultrelations.Sources) (func(recordrelations.Reach) *recordrelations.Readers, error) {
 	if database == nil {
-		return nil
+		return nil, errors.New("record readers have no database")
 	}
 	// Every relation reads through this one door to the reader connections.
 	snapshot := func(ctx context.Context) (*sql.Tx, func(), error) {
@@ -41,6 +45,9 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 		return tx, func() { _ = tx.Rollback() }, nil
 	}
 	results.Snapshot = snapshot
+	if err := results.Check(); err != nil {
+		return nil, err
+	}
 	return func(reach recordrelations.Reach) *recordrelations.Readers {
 		readers := &recordrelations.Readers{}
 		guards := questionrelations.GuardFacts{
@@ -68,17 +75,20 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 				Release: release,
 			}, nil
 		})
-		if results.Tasks != nil {
-			resultrelations.Bind(readers, results, reach)
-		}
+		resultrelations.Bind(readers, results, reach)
 		return readers
-	}
+	}, nil
 }
 
 // resultSources names the services that answer for workers' results.
 func (b *serveBuilder) resultSources() resultrelations.Sources {
 	return resultrelations.Sources{
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return b.workerRuntime.Tasks.In(tx) },
+		// Only what a worker admits is read here, and neither a pending decision
+		// nor an approval changes that.
+		Workers: func(tx *sql.Tx) workerops.Reader {
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), b.workerRuntime.Tasks.In(tx), nil, nil)
+		},
 		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
 		},

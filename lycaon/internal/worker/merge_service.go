@@ -30,6 +30,7 @@ const (
 	OverlayPromoteNoPathsCode             = "OVERLAY_PROMOTE_NO_PATHS"
 	OverlayPromoteConflictCode            = "OVERLAY_PROMOTE_CONFLICT"
 	OverlayPromoteResolutionsRequiredCode = "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED"
+	OverlayPromoteUnreadableCode          = "OVERLAY_PROMOTE_UNREADABLE"
 	OverlayPromoteSyntaxUnhealthyCode     = "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY"
 	OverlayRejectWorkerWorkingCode        = "OVERLAY_REJECT_WORKER_WORKING"
 )
@@ -55,6 +56,9 @@ type MergeStore interface {
 	// LaterRounds reports the worker's later rounds carrying this job's
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
+	// UnlandedJobsAt names the session's jobs whose stored results the
+	// checkpoints are and whose changes have not landed.
+	UnlandedJobsAt(ctx context.Context, sessionID string, checkpointIDs []string) ([]string, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
 	ClearWorkerWorkspace(ctx context.Context, jobID string) error
 }
@@ -72,6 +76,8 @@ type PromotionCommit struct {
 	Records       []sourceledger.RecordInput
 	Changes       []sourcefeed.Change
 	ChildStatuses []MergeStatusUpdate
+	// Bases are the jobs of other results that landed with this one.
+	Bases []string
 }
 
 // PromotedDocumentWriter joins the promotion transaction with staged editor document imports.

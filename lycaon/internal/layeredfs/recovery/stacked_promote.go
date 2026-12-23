@@ -102,7 +102,8 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 // PromoteStackedCheckpoint resolves the stacked promotion plan and applies its file and ref changes
 // through the one promotion transaction, with landing receipts for the child and any folded ancestors
 // as records of that transaction. A failure restores the original target and leaves no receipt.
-func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedPromotionRequest) (*checkpoint.PromotionJournalRecord, error) {
+// It returns the ancestors that landed with the child.
+func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedPromotionRequest) ([]string, error) {
 	if req.Transaction == nil {
 		return nil, fmt.Errorf("recovery: a stacked promotion joins a transaction")
 	}
@@ -152,7 +153,7 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	if err := c.recordStackedLandings(req, plan, rec); err != nil {
 		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)), recordPromotionTransition(c, workerID, StateFailed, req.ChildCheckpointID, "promote_stacked"))
 	}
-	return rec, nil
+	return plan.UnlandedAncestors, nil
 }
 
 func (c *Coordinator) recordStackedLandings(req StackedPromotionRequest, plan *StackedPromotionPlan, rec *checkpoint.PromotionJournalRecord) error {

@@ -105,12 +105,16 @@ func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	return r.Lookup(ctx, jobID)
 }
 
-// ReadTask loads the persisted task for workspace admission. Only an absent job
-// row returns false with no error; failures loading its scope remain errors.
+// ReadTask returns a task within a bounded lookup. Only an absent job row
+// returns false with no error; failures loading its scope remain errors.
 func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return r.store.readTask(ctx, jobID)
+	task, ok, err := r.store.readTask(ctx, jobID)
+	if ok {
+		r.branches.decorateTask(task)
+	}
+	return task, ok, err
 }
 
 // In returns the same reads taken from tx.

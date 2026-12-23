@@ -103,10 +103,10 @@ CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NU
 CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER NOT NULL, label TEXT, brief TEXT, parent_worker_id TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT, runner_id TEXT, disposition TEXT, shelve_reason TEXT, turns INTEGER NOT NULL, tool_calls INTEGER NOT NULL, turn_tool_calls INTEGER, turn_tools_done INTEGER, turn_tools TEXT, turn_started_at TEXT, context_usage TEXT, started_at TEXT, completed_at TEXT);
 CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, root_id TEXT, categories TEXT, finding_count INTEGER, group_count INTEGER);
 CREATE TABLE records.decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
-CREATE TABLE records.workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_seq INTEGER NOT NULL);
-CREATE TABLE records.workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, manifest_digest TEXT, root_ids TEXT);
+CREATE TABLE records.workspaces(workspace_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, state TEXT NOT NULL, restorable INTEGER NOT NULL, origin_id TEXT, created_at TEXT);
+CREATE TABLE records.workspace_origins(origin_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, kind TEXT NOT NULL, result_ref TEXT, root_ids TEXT);
 CREATE TABLE records.included_results(workspace_id TEXT NOT NULL, result_ref TEXT NOT NULL, task_id TEXT, how TEXT NOT NULL, PRIMARY KEY(workspace_id,result_ref));
-CREATE TABLE records.promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL);
+CREATE TABLE records.promotion_order(overlay_id TEXT NOT NULL PRIMARY KEY, task_id TEXT, position INTEGER, order_kind TEXT, "after" TEXT, "before" TEXT, blocked_by TEXT, promotable INTEGER NOT NULL, reason TEXT);
 CREATE TABLE records.overlay_overlaps(root_id TEXT NOT NULL, path TEXT NOT NULL, overlay_count INTEGER NOT NULL, PRIMARY KEY(root_id,path));
 CREATE TABLE records.overlay_conflicts(overlay_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, preview TEXT NOT NULL, preview_id TEXT, PRIMARY KEY(overlay_id,root_id,path));
 CREATE TABLE records.elapsed(ms INTEGER NOT NULL);

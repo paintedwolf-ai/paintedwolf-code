@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,6 +89,23 @@ func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, boo
 		return nil, false, err
 	}
 	return pending, running > 0, nil
+}
+
+// UnlandedJobsAt names the session's jobs whose stored results the checkpoints
+// are and whose changes have not landed.
+func (s *SQLStore) UnlandedJobsAt(ctx context.Context, sessionID string, checkpointIDs []string) ([]string, error) {
+	if len(checkpointIDs) == 0 {
+		return nil, nil
+	}
+	var overlays []sql.NullString
+	for _, id := range checkpointIDs {
+		if overlay, sealed := workspace.SealedOverlayID(id); sealed {
+			overlays = append(overlays, db.NullString(overlay))
+		}
+	}
+	return s.queries.ListUnlandedJobsByCheckpoint(ctx, db.ListUnlandedJobsByCheckpointParams{
+		ParentSessionID: db.NullString(sessionID), CheckpointIds: checkpointIDs, OverlayIds: overlays,
+	})
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -206,17 +225,8 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	if err := disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusMerged, plan.ID); err != nil {
 		return err
 	}
-	ancestors, err := q.ListWorkerAncestorPendingJobs(ctx, jobID)
-	if err != nil {
+	if err := s.landCarried(ctx, tx, q, jobID, plan.ID, commit.Bases); err != nil {
 		return err
-	}
-	for _, ancestor := range ancestors {
-		if err := landAncestorRound(ctx, q, ancestor, plan.ID); err != nil {
-			return err
-		}
-		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, ancestor); err != nil {
-			return err
-		}
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil {
 		return err
@@ -226,6 +236,33 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	}
 	s.notify()
 	delivery.DeliverCommitted()
+	return nil
+}
+
+// landCarried records as landed every other result whose changes this landing
+// carried: the bases it was built on, and the earlier rounds of its worker and
+// of theirs.
+func (s *SQLStore) landCarried(ctx context.Context, tx *sql.Tx, q *db.Queries, jobID, landedChangeID string, bases []string) error {
+	carried := slices.Clone(bases)
+	for _, id := range append([]string{jobID}, bases...) {
+		earlier, err := q.ListWorkerAncestorPendingJobs(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, round := range earlier {
+			if round != jobID && !slices.Contains(carried, round) {
+				carried = append(carried, round)
+			}
+		}
+	}
+	for _, id := range carried {
+		if err := landCarriedResult(ctx, q, id, landedChangeID); err != nil {
+			return err
+		}
+		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -296,9 +333,9 @@ func disposeWorkerRound(ctx context.Context, q *db.Queries, jobID string, status
 	return err
 }
 
-// landAncestorRound records that a later round of the same worker landed an
-// earlier round's changes: its lane carried them forward.
-func landAncestorRound(ctx context.Context, q *db.Queries, jobID, landedChangeID string) error {
+// landCarriedResult records that another result landed this one's changes, and
+// releases what its job still held.
+func landCarriedResult(ctx context.Context, q *db.Queries, jobID, landedChangeID string) error {
 	n, err := q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
 		MergeStatus: db.NullString(string(api.WorkerMergeStatusMerged)), ID: jobID,
 	})
@@ -306,7 +343,16 @@ func landAncestorRound(ctx context.Context, q *db.Queries, jobID, landedChangeID
 		return err
 	}
 	if n != 1 {
-		return fmt.Errorf("earlier round %s is no longer pending", jobID)
+		return fmt.Errorf("carried result %s is no longer pending", jobID)
+	}
+	job, err := q.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	if job.ParentSessionID.Valid {
+		if err := q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{SessionID: job.ParentSessionID, Agent: jobID}); err != nil {
+			return err
+		}
 	}
 	return disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusMerged, landedChangeID)
 }

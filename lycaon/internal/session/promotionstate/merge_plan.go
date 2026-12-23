@@ -2,6 +2,8 @@ package promotionstate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -12,15 +14,16 @@ import (
 
 // PlanSources are the host facts a merge plan reads beyond the previews kept here.
 type PlanSources struct {
-	// Latest maps the job of each worker's latest result to its names.
-	Latest func(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error)
+	// Results maps each job with unlanded changes to its result.
+	Results func(ctx context.Context, sessionID string) (map[string]overlayplan.Result, error)
 	// Roots are the roots a job's paths are spelled against.
 	Roots func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
 	// Stored lists the files the host stored a settled job's result as changing.
-	Stored func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool)
+	// ok is false when the host holds no list.
+	Stored func(ctx context.Context, task *api.WorkerTask) (paths []overlayplan.Path, ok bool, err error)
 	// Lookup loads a job a stacked result builds on.
 	Lookup func(jobID string) (*api.WorkerTask, bool)
-	// Accepts reports whether the promoter can read a stacked result.
+	// Accepts reports whether the promoter can read a stored result.
 	Accepts func(task *api.WorkerTask) bool
 }
 
@@ -45,17 +48,19 @@ func (m *Service) SetPlanSources(s PlanSources) { m.planSources = s }
 // PlanSources returns the facts merge plans read.
 func (m *Service) PlanSources() PlanSources { return m.planSources }
 
-// Plan plans the landing of each worker's latest pending result among tasks.
-func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (overlayplan.Plan, error) {
-	if from.Latest == nil {
-		return overlayplan.Plan{}, nil
+// Plan plans the landing of the unlanded results among tasks. unread joins the
+// stored results the host could not read; the plan holds what their workers
+// reported instead.
+func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (plan overlayplan.Plan, unread, err error) {
+	if from.Results == nil {
+		return overlayplan.Plan{}, nil, nil
 	}
-	latest, err := from.Latest(ctx, sessionID)
+	results, err := from.Results(ctx, sessionID)
 	if err != nil {
-		return overlayplan.Plan{}, err
+		return overlayplan.Plan{}, nil, err
 	}
 	src := overlayplan.Sources{
-		Latest: latest,
+		Results: results,
 		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
 			order, after, blocked, clean, conflict, ok := m.OverlayPreviewSnapshot(sessionID, jobID)
 			return overlayplan.PreviewSnapshot{
@@ -74,7 +79,12 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			key := settlementOf(task)
 			paths, ok := known[key]
 			if !ok {
-				if paths, ok = stored(ctx, &task); !ok {
+				var readErr error
+				if paths, ok, readErr = stored(ctx, &task); readErr != nil {
+					unread = errors.Join(unread, fmt.Errorf("read what job %s changed: %w", task.ID, readErr))
+					return nil, false
+				}
+				if !ok {
 					return nil, false
 				}
 			}
@@ -94,21 +104,25 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 	if accepts := from.Accepts; accepts != nil {
 		src.Accepts = func(task api.WorkerTask) bool { return accepts(&task) }
 	}
-	return overlayplan.Build(sessionID, tasks, src), nil
+	plan = overlayplan.Build(sessionID, tasks, src)
+	return plan, unread, nil
 }
 
-// MergePlan plans the landing of each worker's latest pending result.
+// MergePlan is the landing plan as clients and the board read it.
 func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
 	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-		plan, err := m.Plan(ctx, sessionID, tasks, m.planSources)
+		plan, unread, err := m.Plan(ctx, sessionID, tasks, m.planSources)
 		if err != nil {
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil
 		}
-		if len(plan.Entries) == 0 {
-			return nil
+		if unread != nil {
+			slog.WarnContext(ctx, "plan from reported paths", "session_id", sessionID, "error", unread)
 		}
 		wire := plan.Wire()
+		if len(wire.Entries) == 0 {
+			return nil
+		}
 		return &wire
 	}
 }

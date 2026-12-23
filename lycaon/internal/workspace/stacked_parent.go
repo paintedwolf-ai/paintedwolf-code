@@ -32,6 +32,15 @@ const sealedCheckpointPrefix = "sealed-"
 // SealedCheckpointID names the checkpoint a sealed overlay is stated as.
 func SealedCheckpointID(overlayID string) string { return sealedCheckpointPrefix + overlayID + ".db" }
 
+// SealedOverlayID is the overlay a checkpoint states, when it states one.
+func SealedOverlayID(checkpointID string) (string, bool) {
+	name, ok := strings.CutPrefix(checkpointID, sealedCheckpointPrefix)
+	if !ok {
+		return "", false
+	}
+	return strings.CutSuffix(name, ".db")
+}
+
 // BranchLineage names the checkpoints a branch was prepared from: those it was
 // stacked on, and the ancestors their manifests name. A branch records its
 // whole chain, so a recorded checkpoint that another one names is an ancestor.

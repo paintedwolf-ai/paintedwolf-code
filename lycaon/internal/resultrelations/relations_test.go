@@ -3,6 +3,7 @@ package resultrelations_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,13 +46,14 @@ func (p projects) Get(context.Context, string) (*project.Project, error) { retur
 // host runs real workers over a project of two plain folders, neither a Git
 // repository, through the claim, completion, preview and promotion paths.
 type host struct {
-	db       *db.Store
-	services worker.SQLServices
-	records  *workerrecords.Store
-	merge    *worker.MergeService
-	source   resultrelations.Sources
-	roots    map[string]string
-	rounds   int
+	db        *db.Store
+	services  worker.SQLServices
+	records   *workerrecords.Store
+	decisions workerops.Decisions
+	merge     *worker.MergeService
+	source    resultrelations.Sources
+	roots     map[string]string
+	rounds    int
 }
 
 // hired is a worker with the latest job it ran.
@@ -90,18 +92,19 @@ func newHost(t *testing.T) *host {
 	branches.SetBaselineStore(sourceledger.New(h.db, filepath.Join(data, "source-content"), sourceledger.Timing{}).Baselines)
 	branches.SetWorkerWorkspaceManager(manager)
 	branches.SetWorkerLanes(lanes)
+	h.decisions = sessiondecisions.NewSQL(h.db)
+	promotion := promotionstate.New()
 	h.merge = &worker.MergeService{
 		Queue: h.services.Tasks, Branches: branches, Store: h.services.Promotions, DataDir: data,
-		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records,
+		Workspace: manager, Projects: store, Lanes: lanes, Names: h.records, Sessions: h.services.Tasks, Reconcile: promotion,
 	}
 	roots := func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 		return worker.TaskRootRefs(ctx, task, store)
 	}
-	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: sessiondecisions.NewSQL(h.db)}}
-	promotion := promotionstate.New()
+	roster := workerroster.Source{Reader: workerops.Reader{Records: h.records, Jobs: h.services.Tasks, Decisions: h.decisions}}
 	promotion.SetPlanSources(promotionstate.PlanSources{
-		Latest: roster.LatestResults, Roots: roots, Lookup: h.services.Tasks.Get,
-		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool) {
+		Results: roster.Results, Roots: roots, Lookup: h.services.Tasks.Get,
+		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool, error) {
 			return session.StoredPaths(ctx, task, roots(ctx, task))
 		},
 		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(context.Background(), task) },
@@ -115,6 +118,9 @@ func newHost(t *testing.T) *host {
 			return tx, func() { _ = tx.Rollback() }, nil
 		},
 		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return h.services.Tasks.In(tx) },
+		Workers: func(tx *sql.Tx) workerops.Reader {
+			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil)
+		},
 		Roots: roots, Promotion: promotion, Preview: h.merge.PreviewFindings,
 	}
 	return h
@@ -375,8 +381,8 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	plan, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
-	testutil.FailErr(t, "plan", err)
+	plan, unread, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
+	testutil.FailErr(t, "plan", errors.Join(unread, err))
 	order := rows(t, h.readers(coordinator).PromotionOrder)
 	if len(order) != 3 || len(plan.Entries) != 3 {
 		t.Fatalf("plan has %d entries and %d rows", len(plan.Entries), len(order))
@@ -444,7 +450,9 @@ type oneTask struct {
 	task *api.WorkerTask
 }
 
-func (o oneTask) Get(string) (*api.WorkerTask, bool) { return o.task, true }
+func (o oneTask) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return o.task, true, nil
+}
 
 // A relation answers from its statement's snapshot, not from what committed
 // after it was taken.

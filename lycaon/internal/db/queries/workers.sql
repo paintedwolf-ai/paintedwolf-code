@@ -533,3 +533,29 @@ WHERE m.worker_id = sqlc.arg(worker_id)
       FROM worker_message_deliveries md
       WHERE md.worker_id = m.worker_id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
   ), 0);
+
+-- name: ListUnlandedWorkerResults :many
+-- The results of a session's workers whose changes have not landed, with the
+-- order of each worker's rounds.
+SELECT r.job_id, r.worker_id, w.name AS worker, r.ordinal, res.id AS result_id,
+       CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state
+FROM workers w
+JOIN worker_rounds r ON r.worker_id = w.id
+JOIN worker_results res ON res.worker_job_id = r.job_id
+JOIN worker_jobs j ON j.id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE w.session_id = ? AND r.settled_at IS NOT NULL
+  AND j.merge_status IN ('pending', 'applying', 'rebasing')
+ORDER BY r.worker_id, r.ordinal;
+
+-- name: ListUnlandedJobsByCheckpoint :many
+-- The jobs of a session whose stored results these checkpoints are, and whose
+-- changes have not landed. A sealed result is named by its overlay.
+SELECT j.id
+FROM worker_jobs j
+LEFT JOIN worker_rounds r ON r.job_id = j.id
+WHERE j.parent_session_id = sqlc.arg(parent_session_id)
+  AND j.merge_status IN ('pending', 'rebasing')
+  AND (r.checkpoint_id IN (sqlc.slice(checkpoint_ids))
+    OR j.workspace_overlay_id IN (sqlc.slice(overlay_ids)))
+ORDER BY j.id;

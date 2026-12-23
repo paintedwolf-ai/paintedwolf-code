@@ -26,6 +26,7 @@ type WorkerResultRow struct {
 	ResultRef       string // worker_results.id when HasChanges; empty otherwise
 	Accounted       bool   // worker_result_dispositions.accounted_at IS NOT NULL
 	MergeStatus     string
+	Writes          bool // the job may change files, so its changes have to land
 	ChangeState     string
 	ShelveReason    string
 	Disposition     string
@@ -82,6 +83,7 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 				OR COALESCE(j.merge_status, '') NOT IN ('', 'aborted') THEN 1 ELSE 0 END AS has_changes,
 			CASE WHEN disp.accounted_at IS NOT NULL AND disp.accounted_at != '' THEN 1 ELSE 0 END AS accounted,
 			COALESCE(j.merge_status, ''),
+			CASE WHEN json_extract(CASE WHEN json_valid(j.scope_json) THEN j.scope_json ELSE '{}' END, '$.mode') = 'write' THEN 1 ELSE 0 END AS writes,
 			COALESCE(disp.change_state, ''),
 			COALESCE(disp.shelve_reason, ''),
 			COALESCE(rd.checkpoint_id, ''),
@@ -120,6 +122,7 @@ func queryWorkerResults(ctx context.Context, tx *sql.Tx, where string, args ...a
 			&hasChanges,
 			&accounted,
 			&row.MergeStatus,
+			&row.Writes,
 			&row.ChangeState,
 			&row.ShelveReason,
 			&checkpointID,

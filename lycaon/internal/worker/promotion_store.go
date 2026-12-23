@@ -103,6 +103,14 @@ func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]strin
 	return p.store.LaterRounds(ctx, jobID)
 }
 
+// UnlandedJobsAt names the session's jobs whose unlanded results the checkpoints are.
+func (p *PromotionStore) UnlandedJobsAt(ctx context.Context, sessionID string, checkpointIDs []string) ([]string, error) {
+	if p == nil || p.store == nil {
+		return nil, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.UnlandedJobsAt(ctx, sessionID, checkpointIDs)
+}
+
 // CommitPromotion finalizes one landed promotion under its lease.
 func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	if p == nil || p.store == nil {
@@ -113,6 +121,9 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 	}
 	p.changes.byID(ctx, jobID)
 	p.runnable.NotifyRunnable()
+	for _, base := range commit.Bases {
+		p.changes.byID(ctx, base)
+	}
 	for _, update := range commit.ChildStatuses {
 		p.changes.byID(ctx, update.JobID)
 	}
