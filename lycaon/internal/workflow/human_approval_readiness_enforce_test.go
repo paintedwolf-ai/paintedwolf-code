@@ -14,7 +14,7 @@ import (
 )
 
 func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
@@ -122,7 +122,7 @@ func TestPlanApprovalAdvancesWhenReady(t *testing.T) {
 }
 
 func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
-	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "options", WorkflowVersion: "1.0.1",

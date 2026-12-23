@@ -52,7 +52,7 @@ func TestPendingWorkflowStartClearsWhenRunStarts(t *testing.T) {
 }
 
 func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
-	mgr, sessStore, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, _ := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
