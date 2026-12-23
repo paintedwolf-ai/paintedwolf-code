@@ -25,7 +25,7 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 	testutil.FailErr(t, "append worker message", err)
 
 	opts := workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes}
-	first, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
+	first, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, opts)
 	testutil.FailErr(t, "list outstanding", err)
 	if len(first.Messages) != workerrecords.MaxPageMessages || first.Messages[0].Seq != 1 || !first.More {
 		t.Fatalf("first page = %d messages from seq %d more=%v", len(first.Messages), first.Messages[0].Seq, first.More)
@@ -36,49 +36,49 @@ func TestDeliveryPagesReplayUntilCommitted(t *testing.T) {
 		}
 	}
 	// Without recording reads, the same outstanding slice comes back.
-	replay, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
+	replay, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, opts)
 	testutil.FailErr(t, "relist outstanding", err)
 	if len(replay.Messages) != len(first.Messages) || replay.Messages[0].Seq != first.Messages[0].Seq {
 		t.Fatalf("replayed page (%d) != (%d)", len(replay.Messages), len(first.Messages))
 	}
-	_, err = f.store.History(t.Context(), child, w.WorkerID, 0, 10)
+	_, err = f.store.Messages.History(t.Context(), child, w.WorkerID, 0, 10)
 	testutil.FailErr(t, "history", err)
 
 	refs := make([]workerrecords.MessageRef, 0, len(first.Messages))
 	for _, m := range first.Messages {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: m.Seq})
 	}
-	inserted, err := f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-1")
+	inserted, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "record reads", err)
 	if inserted != len(refs) {
 		t.Fatalf("inserted = %d, want %d", inserted, len(refs))
 	}
-	insertedAgain, err := f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-2")
+	insertedAgain, err := f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-2")
 	testutil.FailErr(t, "record reads again", err)
 	if insertedAgain != 0 {
 		t.Fatalf("repeat read inserted %d rows, want 0", insertedAgain)
 	}
 
-	second, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, opts)
+	second, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, opts)
 	testutil.FailErr(t, "second page", err)
 	if len(second.Messages) != 6 || second.More {
 		t.Fatalf("second page = %d messages, more=%v", len(second.Messages), second.More)
 	}
 
-	coordPage, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
+	coordPage, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
 	testutil.FailErr(t, "coordinator page", err)
 	if len(coordPage.Messages) != 1 || !coordPage.Messages[0].NeedsReply || coordPage.Messages[0].RoundOrdinal != 1 || coordPage.Messages[0].SenderID != "child-1" {
 		t.Fatalf("coordinator page = %+v", coordPage.Messages)
 	}
-	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: coordPage.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-c1")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: coordPage.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-c1")
 	testutil.FailErr(t, "record coordinator read", err)
-	afterCoord, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
+	afterCoord, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, opts)
 	testutil.FailErr(t, "coordinator after read", err)
 	if len(afterCoord.Messages) != 0 {
 		t.Fatalf("read message still outstanding for coordinator: %d", len(afterCoord.Messages))
 	}
 	// A page honors the room the request has left.
-	limited, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 3, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	limited, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 3, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "limited page", err)
 	if len(limited.Messages) != 3 || !limited.More {
 		t.Fatalf("limited page = %d messages more=%v", len(limited.Messages), limited.More)

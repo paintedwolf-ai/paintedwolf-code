@@ -29,7 +29,7 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 	if w.Charter.Goal != "" {
 		t.Fatalf("brief mutated on oversized instruct: %q", w.Charter.Goal)
 	}
-	msgs, err := f.records.History(t.Context(), f.coord, f.workerID, 0, 10)
+	msgs, err := f.records.Messages.History(t.Context(), f.coord, f.workerID, 0, 10)
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 0 {
 		t.Fatalf("oversized instruct stored messages: %+v", msgs)
@@ -84,7 +84,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 	if w.Charter.Goal != "Original goal" {
 		t.Fatalf("brief changed despite message fault: got %q, want %q", w.Charter.Goal, "Original goal")
 	}
-	msgs, err := f.records.History(t.Context(), f.coord, f.workerID, 0, 10)
+	msgs, err := f.records.Messages.History(t.Context(), f.coord, f.workerID, 0, 10)
 	testutil.FailErr(t, "history after fault", err)
 	if len(msgs) != 0 {
 		t.Fatalf("message stored despite fault: %+v", msgs)

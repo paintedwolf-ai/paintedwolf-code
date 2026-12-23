@@ -66,7 +66,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+	page, err := s.tasks.ListSessionPage(r.Context(), worker.SessionPageQuery{
 		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
 		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
 	})
@@ -221,23 +221,23 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	for _, d := range disps {
 		dispMap[d.ResultID] = d
 	}
-	coordReads, err := records.MessageReads(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerReads, err := records.MessageReads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	coordBlocks, err := records.MessageBlocks(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerBlocks, err := records.MessageBlocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	roundOpenings, err := records.LatestRoundOpenings(ctx, actor, page.Worker.ID)
+	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
@@ -305,8 +305,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
-	if s.workers != nil {
-		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
+	if s.tasks != nil {
+		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure

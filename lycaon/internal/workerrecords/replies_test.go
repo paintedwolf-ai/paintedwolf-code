@@ -45,7 +45,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	})
 	testutil.FailErr(t, "unrelated instruction", err)
 
-	waitingCount, err := f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
+	waitingCount, err := f.store.Messages.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "waiting count", err)
 	if waitingCount != 4 {
 		t.Fatalf("replies waiting = %d, want 4", waitingCount)
@@ -65,7 +65,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 
 	// Stopping the worker's round keeps open reply requests waiting.
 	f.settle(t, "job-1", "")
-	waitingCount, err = f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
+	waitingCount, err = f.store.Messages.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "waiting after settle", err)
 	if waitingCount != 2 {
 		t.Fatalf("replies waiting after settle = %d, want 2", waitingCount)
@@ -82,7 +82,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	})
 	testutil.FailErr(t, "answer q3 after stop", err)
 
-	waitingCount, err = f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
+	waitingCount, err = f.store.Messages.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "waiting after ans2", err)
 	if waitingCount != 1 {
 		t.Fatalf("replies waiting after ans2 = %d, want 1", waitingCount)
@@ -93,13 +93,13 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	_, err = f.store.Close(t.Context(), f.coord, op("close-w"), w.WorkerID, "done")
 	testutil.FailErr(t, "close worker", err)
 
-	waitingCount, err = f.store.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
+	waitingCount, err = f.store.Messages.RepliesWaitingCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "waiting after close", err)
 	if waitingCount != 0 {
 		t.Fatalf("replies waiting after close = %d, want 0", waitingCount)
 	}
 
-	reqs, err := f.store.ReplyRequests(t.Context(), f.coord, w.WorkerID)
+	reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "reply requests", err)
 	if len(reqs) != 4 {
 		t.Fatalf("reply requests = %+v, want 4", reqs)
@@ -122,7 +122,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	}
 
 	// History hydrates ReplyState and ReplyTo for multi-target replies.
-	hist, err := f.store.History(t.Context(), f.coord, w.WorkerID, 0, 20)
+	hist, err := f.store.Messages.History(t.Context(), f.coord, w.WorkerID, 0, 20)
 	testutil.FailErr(t, "history", err)
 	bySeq := make(map[int64]workerrecords.Message, len(hist))
 	for _, m := range hist {
@@ -172,7 +172,7 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 		if gotW.NextMessageSeq != beforeNextSeq {
 			t.Fatalf("%s advanced NextMessageSeq: %d want %d", label, gotW.NextMessageSeq, beforeNextSeq)
 		}
-		reqs, err := f.store.ReplyRequests(t.Context(), f.coord, w1.WorkerID)
+		reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, w1.WorkerID)
 		testutil.FailErr(t, "reply requests", err)
 		if len(reqs) != 1 || reqs[0].State != workerrecords.ReplyStateWaiting {
 			t.Fatalf("%s altered reply requests: %+v", label, reqs)
@@ -295,7 +295,7 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 	running, closed bool,
 ) {
 	t.Helper()
-	reqs, err := f.store.ReplyRequests(t.Context(), f.coord, workerID)
+	reqs, err := f.store.Messages.ReplyRequests(t.Context(), f.coord, workerID)
 	testutil.FailErr(t, step+" list", err)
 	if len(reqs) != len(m.requests) {
 		t.Fatalf("%s: got %d requests, want %d", step, len(reqs), len(m.requests))
@@ -313,25 +313,25 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 			wantWaiting++
 		}
 	}
-	gotWaiting, err := f.store.RepliesWaitingCount(t.Context(), f.coord, workerID)
+	gotWaiting, err := f.store.Messages.RepliesWaitingCount(t.Context(), f.coord, workerID)
 	testutil.FailErr(t, step+" waiting count", err)
 	if gotWaiting != wantWaiting {
 		t.Fatalf("%s: RepliesWaitingCount = %d, want %d", step, gotWaiting, wantWaiting)
 	}
 
-	hist, err := f.store.History(t.Context(), f.coord, workerID, 0, 200)
+	hist, err := f.store.Messages.History(t.Context(), f.coord, workerID, 0, 200)
 	testutil.FailErr(t, step+" history", err)
 	for _, msg := range hist {
 		m.assertMessage(t, step, "history", msg)
 	}
 
 	if !closed {
-		coordOut, err := f.store.ListOutstanding(t.Context(), f.coord, workerID, workerrecords.OutstandingOptions{})
+		coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, workerID, workerrecords.OutstandingOptions{})
 		testutil.FailErr(t, step+" coord outstanding", err)
 		for _, msg := range coordOut.Messages {
 			m.assertMessage(t, step, "outstanding-coord", msg)
 		}
-		workerOut, err := f.store.ListOutstanding(t.Context(), child, workerID, workerrecords.OutstandingOptions{})
+		workerOut, err := f.store.Messages.ListOutstanding(t.Context(), child, workerID, workerrecords.OutstandingOptions{})
 		testutil.FailErr(t, step+" worker outstanding", err)
 		for _, msg := range workerOut.Messages {
 			m.assertMessage(t, step, "outstanding-worker", msg)

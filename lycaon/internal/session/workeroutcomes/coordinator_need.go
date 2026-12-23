@@ -336,17 +336,20 @@ func roundOutcomeFacts(r WorkerRoundFact) (
 	summary string,
 ) {
 	facts := factsFromResult(r.JobStatus, r.Result).withRound(r.NextRound, r.NextRefused)
-	status = facts.status
+	// The job's own status says how it ended. Only a finished job's result can
+	// say more, such as partial or needing a decision.
 	switch r.JobStatus {
 	case api.WorkerStatusFailed:
 		status = api.WorkerSummaryStatusFailed
 	case api.WorkerStatusCanceled:
 		status = api.WorkerSummaryStatusCanceled
 	case api.WorkerStatusComplete:
-		if status == "" {
-			status = api.WorkerSummaryStatusComplete
+		status = api.WorkerSummaryStatusComplete
+		if facts.status != "" {
+			status = facts.status
 		}
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+		status = facts.status
 	}
 	if r.Result != nil {
 		summary = strings.TrimSpace(r.Result.Summary)

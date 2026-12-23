@@ -27,24 +27,24 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	testutil.FailErr(t, "append w-1", err)
 
 	// Store enforcement: missing message, wrong recipient, foreign session, invalid source.
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}, workerrecords.ReadSourcePresented, "resp-bad")
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: 999}}, workerrecords.ReadSourcePresented, "resp-bad")
 	wantErr(t, "missing message", err, workerrecords.ErrMessageNotFound)
-	_, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
 	wantErr(t, "coordinator reading worker instruction", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourcePresented, "resp-wrong-side")
 	wantErr(t, "worker reading coordinator message", err, workerrecords.ErrNotRecipient)
-	_, err = f.store.RecordReads(t.Context(), f.other, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-foreign")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.other, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-foreign")
 	wantErr(t, "foreign session reading", err, workerrecords.ErrWorkerNotFound)
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSource("inferred"), "resp-src")
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSource("inferred"), "resp-src")
 	wantErr(t, "invalid source", err, workerrecords.ErrInvalidRead)
 
 	// Atomic batch: one invalid ref rolls back the whole batch.
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{
 		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: m2.Seq},
 	}, workerrecords.ReadSourcePresented, "resp-atomic")
 	wantErr(t, "mixed batch", err, workerrecords.ErrNotRecipient)
-	reads, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after rolled back batch", err)
 	if len(reads) != 0 {
 		t.Fatalf("rolled back batch wrote reads: %+v", reads)
@@ -53,18 +53,18 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	// First read records host time and ref; repeat after clock advance is a no-op.
 	clock = clock.Add(5 * time.Second)
 	wantReadAt := timelayout.Format(clock)
-	n, err := f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	n, err := f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "first read", err)
 	if n != 1 {
 		t.Fatalf("first read inserted = %d, want 1", n)
 	}
 	clock = clock.Add(10 * time.Minute)
-	n, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourceQuery, "resp-2")
+	n, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m1.Seq}}, workerrecords.ReadSourceQuery, "resp-2")
 	testutil.FailErr(t, "repeat read", err)
 	if n != 0 {
 		t.Fatalf("repeat read inserted = %d, want 0", n)
 	}
-	reads, err = f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	reads, err = f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after repeat", err)
 	got := reads[m1.Seq]
 	if got.ReadAt != wantReadAt || got.Source != workerrecords.ReadSourcePresented || got.Ref != "resp-1" {
@@ -81,35 +81,35 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "append big", err)
 	bigFramed := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: big.Seq, Body: bigBody}, "")
-	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed - 1})
+	bounded, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed - 1})
 	testutil.FailErr(t, "hard byte bound", err)
 	if len(bounded.Messages) != 0 || !bounded.More {
 		t.Fatalf("hard byte bound returned %d messages (more=%v), want 0 (more=true)", len(bounded.Messages), bounded.More)
 	}
-	fit, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed})
+	fit, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed})
 	testutil.FailErr(t, "exact byte bound", err)
 	if len(fit.Messages) != 1 || fit.Messages[0].Seq != big.Seq || fit.More {
 		t.Fatalf("exact byte bound returned %+v", fit)
 	}
 
 	// Block excludes from outstanding across all queries; a later read supersedes the block.
-	testutil.FailErr(t, "record block", f.store.RecordBlock(t.Context(), f.coord, w.WorkerID, m2.Seq, workerrecords.BlockReasonScreened))
-	coordOut, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), f.coord, w.WorkerID, m2.Seq, workerrecords.BlockReasonScreened))
+	coordOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "coord outstanding after block", err)
-	unreadCount, err := f.store.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
+	unreadCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 	testutil.FailErr(t, "unread count after block", err)
-	pendingWorkers, err := f.store.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
+	pendingWorkers, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
 	testutil.FailErr(t, "pending workers after block", err)
 	if len(coordOut.Messages) != 0 || unreadCount != 0 || len(pendingWorkers) != 0 {
 		t.Fatalf("blocked message still outstanding: list=%d count=%d pending=%d", len(coordOut.Messages), unreadCount, len(pendingWorkers))
 	}
 	clock = clock.Add(time.Minute)
-	n, err = f.store.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourceQuery, "cmd-1")
+	n, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: m2.Seq}}, workerrecords.ReadSourceQuery, "cmd-1")
 	testutil.FailErr(t, "read supersedes block", err)
 	if n != 1 {
 		t.Fatalf("read after block inserted = %d, want 1", n)
 	}
-	coordReads, err := f.store.MessageReads(t.Context(), f.coord, w.WorkerID, f.coord.SessionID)
+	coordReads, err := f.store.Messages.Reads(t.Context(), f.coord, w.WorkerID, f.coord.SessionID)
 	testutil.FailErr(t, "coord reads", err)
 	if coordReads[m2.Seq].Ref != "cmd-1" {
 		t.Fatalf("read after block = %+v", coordReads[m2.Seq])
@@ -164,7 +164,7 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 				reader = f.coord
 			}
 			ref := fmt.Sprintf("resp-%d", step)
-			n, err := f.store.RecordReads(t.Context(), reader, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}, workerrecords.ReadSourcePresented, ref)
+			n, err := f.store.Messages.RecordReads(t.Context(), reader, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}, workerrecords.ReadSourcePresented, ref)
 			testutil.FailErr(t, "record read", err)
 			if m.read {
 				if n != 0 {
@@ -185,7 +185,7 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			if m.toCoord {
 				reader = f.coord
 			}
-			testutil.FailErr(t, "record block", f.store.RecordBlock(t.Context(), reader, w.WorkerID, seq, workerrecords.BlockReasonScreened))
+			testutil.FailErr(t, "record block", f.store.Messages.RecordBlock(t.Context(), reader, w.WorkerID, seq, workerrecords.BlockReasonScreened))
 			m.blocked = true
 		case 4: // verify agreement
 			wantCoordOut := 0
@@ -200,13 +200,13 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 					wantWorkerOut++
 				}
 			}
-			cOut, err := f.store.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+			cOut, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
 			testutil.FailErr(t, "list coord outstanding", err)
-			wOut, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+			wOut, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
 			testutil.FailErr(t, "list worker outstanding", err)
-			cCount, err := f.store.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
+			cCount, err := f.store.Messages.UnreadCoordinatorCount(t.Context(), f.coord, w.WorkerID)
 			testutil.FailErr(t, "coord unread count", err)
-			pending, err := f.store.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
+			pending, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
 			testutil.FailErr(t, "pending workers", err)
 			if len(cOut.Messages) != wantCoordOut || cCount != wantCoordOut || (wantCoordOut > 0) != (len(pending) == 1) {
 				t.Fatalf("step %d: coordinator outstanding mismatch: list=%d count=%d pending=%d want=%d", step, len(cOut.Messages), cCount, len(pending), wantCoordOut)
@@ -218,9 +218,9 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 	}
 
 	// Verify every recorded read retained its first read_at and ref.
-	coordReads, err := f.store.MessageReads(t.Context(), f.coord, w.WorkerID, f.coord.SessionID)
+	coordReads, err := f.store.Messages.Reads(t.Context(), f.coord, w.WorkerID, f.coord.SessionID)
 	testutil.FailErr(t, "final coord reads", err)
-	workerReads, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	workerReads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "final worker reads", err)
 	for seq, m := range model {
 		table := workerReads
@@ -315,7 +315,7 @@ func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
 	testutil.FailErr(t, "append max framed message", err)
 
 	for _, budget := range []int{workerrecords.MaxHistoryPageBytes, maxFramedBytes} {
-		page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+		page, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 			Limit:    workerrecords.MaxPageMessages,
 			MaxBytes: budget,
 		})
@@ -328,7 +328,7 @@ func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
 		}
 	}
 
-	under, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+	under, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 		Limit:    workerrecords.MaxPageMessages,
 		MaxBytes: maxFramedBytes - 1,
 	})

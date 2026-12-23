@@ -35,7 +35,7 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 		}
 	}
 	workflowShutsDown := func(t *testing.T, h *roundHistory) {
-		cancel := &worker.CancelService{Queue: h.env.queue}
+		cancel := &worker.CancelService{Queue: h.env.queue, Tasks: h.env.tasks}
 		testutil.FailErr(t, "abort workers", cancel.AbortAllWorkers(t.Context(), h.env.sessionID, h.env.projectID, "workflow stopped"))
 	}
 	for stopName, stop := range map[string]func(*testing.T, *roundHistory){
@@ -72,7 +72,7 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 				if left := h.openJob(t); left != "" {
 					t.Fatalf("job %s is still open after the stop", left)
 				}
-				if job, ok := h.env.queue.Get(open); !ok || job.Status != wire.WorkerStatusCanceled {
+				if job, ok := h.env.tasks.Get(open); !ok || job.Status != wire.WorkerStatusCanceled {
 					t.Fatalf("stopped job = %+v, want canceled", job)
 				}
 				summary, err := h.env.records.ReadStateSummary(t.Context(), h.coord, h.worker.WorkerID)
@@ -100,7 +100,7 @@ func TestAJobIsShownOnceItIsAWorkersRound(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue", err)
 	shown := func() []wire.WorkerTask {
-		page, err := env.queue.ListSessionPage(t.Context(), worker.SessionPageQuery{
+		page, err := env.tasks.ListSessionPage(t.Context(), worker.SessionPageQuery{
 			ProjectID: env.projectID, SessionID: env.sessionID, Limit: 10,
 		})
 		testutil.FailErr(t, "list workers", err)
