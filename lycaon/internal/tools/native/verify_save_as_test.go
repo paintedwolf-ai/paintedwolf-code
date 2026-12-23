@@ -445,12 +445,12 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("duplicate ReceiptResult lost first bounded response:\nsettled: %s\nrec1:    %s\nrec2:    %s", settled1, receiptOut1, receiptOut2)
 	}
 
-	// Revoked/read-only authority at restart fails closed without exposing raw host paths.
+	// Losing write permission later does not undo a save, so the reply stays.
 	authAllowed.Store(false)
 	revokedOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
 	testutil.FailErr(t, "ReceiptResult with revoked authority", err)
-	if !strings.Contains(revokedOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) || strings.Contains(revokedOut, scratchDir) || strings.Contains(revokedOut, metaDir) {
-		t.Fatalf("revoked authority must fail closed without leaking host paths: %s", revokedOut)
+	if revokedOut != settled1 {
+		t.Fatalf("a saved check is reported differently once writing is refused: %s", revokedOut)
 	}
 	authAllowed.Store(true)
 
