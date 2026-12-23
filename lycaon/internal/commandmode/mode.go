@@ -23,7 +23,8 @@ func Facts(bound commandprogram.BoundArgv) toolcontract.ModeFacts {
 }
 
 // SelectMode returns the effect mode a bound command selects: its one mode,
-// the mode its declared conditions select, or the mode of a host selector. A sed script's mode needs its parsed program; see SelectSedMode.
+// the mode its declared conditions select, or the mode of a host selector.
+// A sed script's mode needs its parsed program; see SelectSedMode.
 func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
 	return selectMode(spec, bound, Facts(bound))
 }

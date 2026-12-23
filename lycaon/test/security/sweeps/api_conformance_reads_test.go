@@ -426,6 +426,9 @@ func (e *hostEffects) awaitWatcherBarrier(ctx context.Context, paths ...string) 
 				e.noteUnmatched(changed)
 			}
 			if changed.Resync {
+				// The resync stands for every path written before it, so no
+				// later event need name one of them.
+				clear(remaining)
 				if err := e.placeBarrier(); err != nil {
 					return err
 				}
