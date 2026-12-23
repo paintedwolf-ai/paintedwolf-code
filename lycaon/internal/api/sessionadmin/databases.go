@@ -1,6 +1,7 @@
 package sessionadmin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -32,16 +33,21 @@ func databaseBudget() (projectpaths.DatabaseBudget, error) {
 	return projectpaths.DatabaseBudget{Memory: memory}, err
 }
 
-func (v databaseReviewer) sourcePlan(ctx context.Context, item workspace.Review) wire.DatabasePlan {
-	return wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: string(item.Operation()), State: string(item.State), Reason: string(item.Reason), Files: len(item.Bases), AllowedActions: v.actions(ctx, item.State, item.Intent.Origin)}
+func (v databaseReviewer) sourcePlan(ctx context.Context, item workspace.Review) (wire.DatabasePlan, error) {
+	plan := wire.DatabasePlan{ProposalID: item.Intent.PlanID, Digest: item.Digest, Operation: string(item.Operation()), State: string(item.State), Reason: string(item.Reason), Files: len(item.Bases)}
+	var err error
+	plan.AllowedActions, err = v.actions(ctx, item.State, item.Intent.Origin)
+	return plan, err
 }
 
-func (v databaseReviewer) writePlan(ctx context.Context, c workspace.WriteChallenge, state workspace.ReviewState) wire.DatabasePlan {
-	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: string(workspace.OperationSQL), State: string(state), Generation: c.Generation, ParameterCount: c.Parameters, AllowedActions: v.actions(ctx, state, relation.Origin{})}
+func (v databaseReviewer) writePlan(ctx context.Context, c workspace.WriteChallenge, state workspace.ReviewState) (wire.DatabasePlan, error) {
+	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: string(workspace.OperationSQL), State: string(state), Generation: c.Generation, ParameterCount: c.Parameters}
 	for _, impact := range c.Impacts {
 		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{Table: impact.Table, Effect: string(impact.Effect), ExistingRows: impact.Rows})
 	}
-	return plan
+	var err error
+	plan.AllowedActions, err = v.actions(ctx, state, relation.Origin{})
+	return plan, err
 }
 
 func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, budget projectpaths.DatabaseBudget) (wire.SessionDatabase, error) {
@@ -73,7 +79,11 @@ func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entr
 		pending, err := f.PendingWrites(ctx, e, row.Generation, budget)
 		unread = err
 		for _, challenge := range pending {
-			plans = append(plans, reviewer.writePlan(ctx, challenge, workspace.ReviewAwaitingApproval))
+			plan, err := reviewer.writePlan(ctx, challenge, workspace.ReviewAwaitingApproval)
+			if err != nil {
+				return plans, errors.Join(unread, err)
+			}
+			plans = append(plans, plan)
 		}
 	}
 	reviews, err := f.Reviews(e.Key, budget, nil)
@@ -86,7 +96,12 @@ func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entr
 		return plans, errors.Join(unread, err)
 	}
 	for _, item := range items {
-		plans = append(plans, reviewer.sourcePlan(ctx, item))
+		plan, err := reviewer.sourcePlan(ctx, item)
+		if err != nil {
+			unread = errors.Join(unread, err)
+			continue
+		}
+		plans = append(plans, plan)
 	}
 	return plans, unread
 }
@@ -108,10 +123,11 @@ func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cau
 		return e, "", false, access
 	}
 	current, err := open()
-	if withoutDatabase(err) {
+	if errors.Is(err, workspace.ErrUnavailable) {
 		return e, "", false, nil
 	}
 	if err != nil {
+		// A caller whose access changed again meanwhile may still see the entry.
 		return e, "", false, err
 	}
 	for _, now := range current.Entries() {
@@ -169,7 +185,7 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
 	w.Header().Set("Cache-Control", "no-store")
-	open := func() (*workspace.Frame, error) { return s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile) }
+	open := func() (*workspace.Frame, error) { return s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile) }
 	f, err := open()
 	if errors.Is(err, workspace.ErrUnavailable) {
 		httpio.WriteJSON(w, http.StatusOK, wire.SessionDatabases{})
@@ -244,8 +260,8 @@ func (v databaseReviewer) decideWrite(ctx context.Context, f *workspace.Frame, e
 	if allow {
 		state = workspace.ReviewAuthorized
 	}
-	out.Plan = v.writePlan(ctx, challenge, state)
-	return out, nil
+	out.Plan, err = v.writePlan(ctx, challenge, state)
+	return out, err
 }
 
 func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Session, profile string, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
@@ -263,11 +279,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	}
 	f := tc.Host.Databases
 	if f == nil {
-		// The tool context omits databases it cannot open. Say why.
-		if f, err = s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile); err != nil {
-			return out, err
-		}
-		tc.Host.Databases = f
+		return out, cmp.Or(tc.Host.DatabaseFault, workspace.ErrUnavailable)
 	}
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	budget, err := databaseBudget()
@@ -325,8 +337,14 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, workspace.ErrUnavailable
 	}
 	origin := stored.Intent.Origin
-	if stored.State.Offers(action) && !slices.Contains(reviewer.actions(ctx, stored.State, origin), req.Action) {
-		return out, workspace.ErrUnavailable
+	if stored.State.Offers(action) {
+		offered, err := reviewer.actions(ctx, stored.State, origin)
+		if err != nil {
+			return out, err
+		}
+		if !slices.Contains(offered, req.Action) {
+			return out, workspace.ErrUnavailable
+		}
 	}
 	tc.Identity.UserTurn = origin.Turn
 	tc.Identity.MessageID = origin.MessageID
@@ -344,7 +362,9 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if err != nil {
 			return out, err
 		}
-		out.Plan = reviewer.sourcePlan(ctx, item)
+		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
+			return out, err
+		}
 	case workspace.ActionInspect:
 		item, err := reviews.Inspect(ctx, req.ProposalID, req.Digest)
 		if err != nil {
@@ -358,7 +378,9 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if err := tc.ReviewFileChanges(ctx, changes...); err != nil {
 			return out, err
 		}
-		out.Plan = reviewer.sourcePlan(ctx, item)
+		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
+			return out, err
+		}
 		for _, c := range changes {
 			out.Changes = append(out.Changes, c.Preview)
 		}
@@ -370,9 +392,16 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		if err != nil && item.State != workspace.ReviewPartial && item.State != workspace.ReviewFailed {
 			return out, err
 		}
-		out.Plan = reviewer.sourcePlan(ctx, item)
+		if out.Plan, err = reviewer.sourcePlan(ctx, item); err != nil {
+			return out, err
+		}
 	}
-	return out, f.Guard(ctx, []string{entry.Key}, func() error { return nil })
+	err = f.Guard(ctx, []string{entry.Key}, func() error { return nil })
+	if action != workspace.ActionInspect {
+		// The decision is saved, and source files may have changed.
+		err = workspace.Unconfirmed(err)
+	}
+	return out, err
 }
 
 // enterDatabaseReview holds the chat's source gate while a person's approved
@@ -403,7 +432,10 @@ func (s *Lifecycle) enterDatabaseReview(ctx context.Context, sess *wire.Session,
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
-	anchors := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
+	anchors, err := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
+	if err != nil {
+		return nil, workspace.Unreadable(err)
+	}
 	if actor != profile || len(anchors) == 0 {
 		return nil, workspace.ErrStale
 	}

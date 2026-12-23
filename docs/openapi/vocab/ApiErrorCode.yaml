@@ -1693,6 +1693,11 @@ values:
     status: 409
     comment: >-
       The commit's outcome is unknown. Check the same operation_id for its receipt.
+  - id: database_source_refused
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      A source file in the proposal cannot be changed or checked as it is; details.reason is the DatabaseReviewReason. The proposal stays open.
   - id: database_unreadable
     groups: [database_failure]
     status: 503

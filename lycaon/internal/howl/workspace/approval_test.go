@@ -1,6 +1,7 @@
 package workspace_test
 
 import (
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -21,7 +22,7 @@ func TestSingleDestructiveRetry(t *testing.T) {
 	}
 	f := capture()
 	e := f.Entries()[0]
-	w := shell.Write{RootID: e.Key, SQL: "DELETE FROM work WHERE i=?", Digest: "typed digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (filtered)"}, Parameters: map[string]any{"?": 1}, PriorRows: map[string]int64{"work": 10}}
+	w := shell.Write{RootID: e.Key, SQL: "DELETE FROM work WHERE i=?", Digest: "typed digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteFiltered}, Parameters: map[string]any{"?": 1}, PriorRows: map[string]int64{"work": 10}}
 	admit := func() error { return f.WriteGate(e, []string{"A.db"}).Admit(ctx, w) }
 	if admit() == nil {
 		t.Fatal("first write accepted")
@@ -91,7 +92,7 @@ func TestReviewRequiresAccessToHistoricalPeer(t *testing.T) {
 	frame, err := d.Capture(ctx, r, r.Scope)
 	testutil.FailErr(t, "capture", err)
 	e, p := frame.Entries()[0], frame.Entries()[1]
-	w := shell.Write{RootID: e.Key, SQL: "DELETE FROM work WHERE i IN (SELECT i FROM imported)", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (filtered)"}, Peers: map[string]int64{p.Key: -1}}
+	w := shell.Write{RootID: e.Key, SQL: "DELETE FROM work WHERE i IN (SELECT i FROM imported)", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteFiltered}, Peers: map[string]int64{p.Key: -1}}
 	gate := frame.WriteGate(e, nil)
 	if err := gate.Admit(ctx, w); shell.Kind(err) != shell.ReviewRequired {
 		t.Fatal("missing challenge", err)

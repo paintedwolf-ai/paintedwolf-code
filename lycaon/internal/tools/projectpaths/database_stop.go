@@ -1,10 +1,11 @@
-package toolhost
+package projectpaths
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -93,17 +94,17 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is
-// exact, so an uncertain commit has none. A review authorizes the whole
-// command again, not the rest of it.
+// exact, so an uncertain commit has none, and damaged data cannot be continued.
+// A review authorizes the whole command again, not the rest of it.
 func stoppedAt(data map[string]any, statement *shell.StatementError, reason shell.ErrorKind) {
 	if at := statement.At; at.Line > 0 {
-		data["database_line"], data["database_text"] = int64(at.Line), at.Text
+		data["database_line"], data["database_text"] = int64(at.Line), codeSpan(at.Text)
 	}
 	resume := statement.Resume
-	if resume == nil || reason == shell.Uncertain || reason == shell.ReviewRequired {
+	if resume == nil || reason == shell.Uncertain || reason == shell.Recovery || reason == shell.ReviewRequired {
 		return
 	}
-	data["database_resume_line"], data["database_resume_text"] = int64(resume.Line), resume.Text
+	data["database_resume_line"], data["database_resume_text"] = int64(resume.Line), codeSpan(resume.Text)
 	if resume.Repeat > 0 {
 		data["database_resume_repeat"] = int64(resume.Repeat)
 	}
@@ -112,18 +113,35 @@ func stoppedAt(data map[string]any, statement *shell.StatementError, reason shel
 		"database_lost_attachments": resume.Lost.Attachments,
 		"database_lost_temporary":   resume.Lost.TempTables,
 		"database_lost_parameters":  resume.Lost.Parameters,
-		"database_lost_rowid":       resume.Lost.InsertedRow,
+		"database_lost_rows":        resume.Lost.TempRows,
 	} {
 		if set {
 			data[fact] = true
 		}
 	}
+	var lost []string
+	for _, f := range resume.Lost.Functions {
+		lost = append(lost, fmt.Sprintf("%s() = %d", f.Name, f.Value))
+	}
+	if len(lost) > 0 {
+		data["database_lost_functions"] = strings.Join(lost, ", ")
+	}
 }
 
-// noteLimitedFiles records the files a completed invocation left out at the
-// resource limit and whether any omission came from an unscoped read.
-func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {
-	if limited != nil && result.LimitedFiles > 0 {
-		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
+// codeSpan quotes text exactly, with a fence longer than any it contains.
+func codeSpan(text string) string {
+	longest, run := 0, 0
+	for _, r := range text {
+		if r != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
 	}
+	fence := strings.Repeat("`", longest+1)
+	if longest > 0 {
+		return fence + " " + text + " " + fence
+	}
+	return fence + text + fence
 }

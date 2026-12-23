@@ -57,15 +57,15 @@ func (item Review) proposalWire() ([]byte, error) {
 func (r *Reviews) decode(b []byte, id string, state ReviewState) (Review, error) {
 	var item Review
 	if len(b) > maxReviewBytes || json.Unmarshal(b, &item) != nil || item.Intent.RootID != r.entry.Key || item.Intent.PlanID != id || !item.Intent.ValidID() || item.State != state && !(state == ReviewCanceled && item.State == ReviewReady) {
-		return Review{}, unreadable("invalid saved proposal")
+		return Review{}, damaged("invalid saved proposal")
 	}
 	if item.Digest != "" {
 		wire, err := item.proposalWire()
 		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
-			return Review{}, unreadable("invalid saved proposal")
+			return Review{}, damaged("invalid saved proposal")
 		}
 	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != ReviewPending && state != ReviewRefused && state != ReviewFailed {
-		return Review{}, unreadable("invalid saved proposal")
+		return Review{}, damaged("invalid saved proposal")
 	}
 	item.State = state
 	return item, nil

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -89,15 +88,6 @@ func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, erro
 	return item, nil
 }
 
-// failedRead reports a read that gave no answer about the source.
-func failedRead(err error) bool {
-	switch shell.Kind(err) {
-	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
-		return true
-	}
-	return false
-}
-
 func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, publish Publish) (Review, error) {
 	if r.propose == nil || id == "" || digest == "" {
 		return Review{}, ErrUnavailable
@@ -136,12 +126,12 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	if publish == nil {
 		return Review{}, ErrUnavailable
 	}
-	fresh, err := r.proposal(ctx, item.Intent)
-	if failedRead(err) {
-		// The source was not seen, so nothing shows that it changed.
+	fresh, err := r.current(ctx, item.Intent, digest)
+	if err != nil && !errors.Is(err, ErrSourceChanged) {
+		// Nothing shows that the source changed.
 		return Review{}, err
 	}
-	if err != nil || fresh.Digest != digest || fresh.State != ReviewReady {
+	if err != nil {
 		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
 		return item, errors.Join(ErrStale, r.save(ctx, item, ReviewReady))
 	}
@@ -168,12 +158,36 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		item.State = ReviewApplied
 	case committed > 0 || uncertain:
 		item.State, item.Reason = ReviewPartial, relation.ReasonInspectSourceLedger
+	case errors.Is(pubErr, ErrSourceChanged):
+		item.State, item.Reason = ReviewFailed, relation.ReasonSourceChanged
+	case pubErr != nil:
+		// Nothing was published, and nothing shows that the source changed.
+		item.State, item.JournalIDs = ReviewReady, nil
 	default:
 		item.State, item.Reason = ReviewFailed, relation.ReasonNoPublication
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return item, errors.Join(pubErr, r.save(cleanup, item, ReviewApplying))
+	saveErr := r.save(cleanup, item, ReviewApplying)
+	if committed > 0 || uncertain {
+		saveErr = Unconfirmed(saveErr)
+	}
+	return item, errors.Join(pubErr, saveErr)
+}
+
+// current derives the proposal again. ErrSourceChanged means that the source
+// was read and now gives a different one.
+func (r *Reviews) current(ctx context.Context, in relation.Intent, digest string) (Review, error) {
+	fresh, err := r.proposal(ctx, in)
+	switch {
+	case err != nil:
+		return Review{}, err
+	case fresh.Reason.IsUndecided():
+		return Review{}, &SourceError{fresh.Reason}
+	case fresh.State != ReviewReady || fresh.Digest != digest:
+		return Review{}, ErrSourceChanged
+	}
+	return fresh, nil
 }
 
 // Inspect requires both the stored immutable digest and a newly derived,
@@ -189,12 +203,5 @@ func (r *Reviews) Inspect(ctx context.Context, id, digest string) (Review, error
 	if !item.State.Offers(ActionInspect) {
 		return Review{}, ErrStale
 	}
-	current, err := r.proposal(ctx, item.Intent)
-	if failedRead(err) {
-		return Review{}, err
-	}
-	if err != nil || current.State != ReviewReady || current.Digest != digest {
-		return Review{}, ErrStale
-	}
-	return current, nil
+	return r.current(ctx, item.Intent, digest)
 }

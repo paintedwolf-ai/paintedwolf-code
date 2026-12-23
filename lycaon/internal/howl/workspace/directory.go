@@ -152,7 +152,7 @@ func (d *Directory) open(ctx context.Context) error {
 	stored, err := os.Lstat(filepath.Join(d.dir, ledgerName))
 	if err == nil {
 		if !stored.Mode().IsRegular() || stored.Size() == 0 {
-			return unreadable("empty ledger")
+			return damaged("empty ledger")
 		}
 		if err := d.transfer(ctx, db, true); err != nil {
 			return err

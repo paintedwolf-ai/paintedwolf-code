@@ -8,30 +8,34 @@ type ReviewReason string
 
 const (
 	// ReasonStaleSnapshot is a request made from an earlier reading of the source.
-	ReasonStaleSnapshot    ReviewReason = "stale_snapshot"
-	ReasonInvalidSelection ReviewReason = "invalid_selection"
+	ReasonStaleSnapshot ReviewReason = "stale_snapshot"
 	// ReasonIncompleteInventory is a source folder that was not listed in full.
 	ReasonIncompleteInventory ReviewReason = "incomplete_inventory"
 	// ReasonIncompleteSource is a source folder that was not analyzed in full.
 	ReasonIncompleteSource ReviewReason = "incomplete_source"
 	ReasonUnsafeRename     ReviewReason = "unsafe_rename"
 	ReasonUnsafeRetarget   ReviewReason = "unsafe_retarget"
-	// ReasonInvalidEdits is a request that changes nothing, or too many places.
-	ReasonInvalidEdits       ReviewReason = "invalid_edits"
-	ReasonOverlappingOrStale ReviewReason = "overlapping_or_stale"
+	// ReasonResultTooLarge is a change after which a file is too large to analyze.
+	ReasonResultTooLarge ReviewReason = "result_too_large"
 	// ReasonBindingChanged is a change after which other code would mean something
 	// else.
 	ReasonBindingChanged ReviewReason = "binding_changed"
 	// ReasonIncompleteRecheck is a change whose result could not be analyzed in
 	// full.
-	ReasonIncompleteRecheck    ReviewReason = "incomplete_recheck"
-	ReasonPreviewTooLarge      ReviewReason = "preview_too_large"
+	ReasonIncompleteRecheck ReviewReason = "incomplete_recheck"
+	// ReasonPreviewTooLarge is a proposal with more places than a review can show.
+	ReasonPreviewTooLarge ReviewReason = "preview_too_large"
+	// ReasonCannotValidateSource is a source that changed or stopped answering
+	// while the proposal was made.
 	ReasonCannotValidateSource ReviewReason = "cannot_validate_source"
 	// ReasonDestinationScope is a file this chat may not change.
-	ReasonDestinationScope               ReviewReason = "destination_scope"
-	ReasonDestinationRevisionUnavailable ReviewReason = "destination_revision_unavailable"
-	ReasonDestinationChanged             ReviewReason = "destination_changed"
-	ReasonDestinationUnavailable         ReviewReason = "destination_unavailable"
+	ReasonDestinationScope    ReviewReason = "destination_scope"
+	ReasonDestinationReadOnly ReviewReason = "destination_read_only"
+	// ReasonDestinationTooLarge is a file larger than the editing limit.
+	ReasonDestinationTooLarge ReviewReason = "destination_too_large"
+	// ReasonDestinationUnavailable is a file outside this database's folder, or
+	// one this chat cannot reach.
+	ReasonDestinationUnavailable ReviewReason = "destination_unavailable"
 	// ReasonSourceChanged is a file that changed after the proposal was made.
 	ReasonSourceChanged ReviewReason = "source_changed"
 	// ReasonNoPublication is a publication that saved no file.
@@ -43,20 +47,18 @@ const (
 
 var allReviewReasonValues = []ReviewReason{
 	ReasonStaleSnapshot,
-	ReasonInvalidSelection,
 	ReasonIncompleteInventory,
 	ReasonIncompleteSource,
 	ReasonUnsafeRename,
 	ReasonUnsafeRetarget,
-	ReasonInvalidEdits,
-	ReasonOverlappingOrStale,
+	ReasonResultTooLarge,
 	ReasonBindingChanged,
 	ReasonIncompleteRecheck,
 	ReasonPreviewTooLarge,
 	ReasonCannotValidateSource,
 	ReasonDestinationScope,
-	ReasonDestinationRevisionUnavailable,
-	ReasonDestinationChanged,
+	ReasonDestinationReadOnly,
+	ReasonDestinationTooLarge,
 	ReasonDestinationUnavailable,
 	ReasonSourceChanged,
 	ReasonNoPublication,
@@ -66,4 +68,19 @@ var allReviewReasonValues = []ReviewReason{
 // AllReviewReasonValues returns every ReviewReason in vocab order.
 func AllReviewReasonValues() []ReviewReason {
 	return append([]ReviewReason(nil), allReviewReasonValues...)
+}
+
+// IsUndecided reports whether the value is in the undecided group: It does not
+// show what the source holds, so a saved proposal stays open.
+func (v ReviewReason) IsUndecided() bool {
+	switch v {
+	case ReasonIncompleteInventory, ReasonIncompleteSource, ReasonIncompleteRecheck, ReasonDestinationScope, ReasonDestinationReadOnly, ReasonDestinationTooLarge, ReasonDestinationUnavailable:
+		return true
+	}
+	return false
+}
+
+// ReviewReasonUndecidedValues returns the undecided group in vocab order.
+func ReviewReasonUndecidedValues() []ReviewReason {
+	return []ReviewReason{ReasonIncompleteInventory, ReasonIncompleteSource, ReasonIncompleteRecheck, ReasonDestinationScope, ReasonDestinationReadOnly, ReasonDestinationTooLarge, ReasonDestinationUnavailable}
 }

@@ -1,0 +1,70 @@
+import type {
+  DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
+} from "../../api/types.ts";
+
+/** What a proposal would do. */
+export const databaseReviewOperationCopy: Record<DatabaseReviewOperation, string> = {
+  rename: "Rename a definition",
+  retarget: "Point calls at another definition",
+  sql: "Run an SQL command again",
+};
+
+/** How far a proposal has come. */
+export const databaseReviewStateCopy: Record<DatabaseReviewState, string> = {
+  pending: "Not prepared yet.",
+  ready: "Ready to review.",
+  refused: "Not possible.",
+  canceled: "Canceled.",
+  applying: "Applying. Check file history if it does not finish.",
+  applied: "Applied.",
+  partial: "Some source changes may have applied. Check file history before retrying.",
+  failed: "Source changes failed. Review current files before preparing another proposal.",
+  awaiting_approval: "Waiting for your decision.",
+  authorized: "Authorized for one matching retry.",
+  declined: "Declined.",
+};
+
+/** Why a proposal came to nothing, or to less than it proposed. */
+export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
+  stale_snapshot: "The request came from an earlier reading of the source.",
+  incomplete_inventory: "Not every file in the source folder could be listed.",
+  incomplete_source: "Not every source file could be analyzed.",
+  unsafe_rename: "The new name could change what other code refers to.",
+  unsafe_retarget: "The other definition does not fit these calls.",
+  result_too_large: "A changed file would be too large to analyze.",
+  binding_changed: "Other code would mean something else after the change.",
+  incomplete_recheck: "The changed source could not be analyzed in full.",
+  preview_too_large: "The change is too large to review.",
+  cannot_validate_source: "The source could not be read while the proposal was made.",
+  destination_scope: "This chat may not change one of the files.",
+  destination_read_only: "One of the files is read-only. Make it writable, then apply the proposal again.",
+  destination_too_large: "One of the files is larger than the editing limit.",
+  destination_unavailable: "One of the files is not available to this chat.",
+  source_changed: "A file changed after the proposal was made.",
+  no_publication: "No file was changed.",
+  inspect_source_ledger: "Not every file could be confirmed.",
+};
+
+/** What a statement does to one table. */
+export const databaseWriteEffectCopy: Record<DatabaseWriteEffect, string> = {
+  drop_table: "Drops the table",
+  drop_view: "Drops the view",
+  drop_index: "Drops an index",
+  drop_column: "Drops a column",
+  alter_table: "Changes the table's structure",
+  create_table: "Creates the table",
+  create_view: "Creates the view",
+  create_index: "Creates an index",
+  insert_or_update: "Inserts rows, or updates the ones already there",
+  replace: "Inserts rows and replaces the ones they collide with",
+  delete_or_update: "Deletes or updates rows",
+  delete_all: "Deletes all rows",
+  delete_filtered: "Deletes the rows that match a condition",
+  delete: "Deletes up to all rows",
+  update_or_replace: "Updates rows and replaces the ones they collide with",
+  update_all: "Updates all rows",
+  update_filtered: "Updates the rows that match a condition",
+  update: "Updates up to all rows",
+  insert: "Inserts rows",
+  schema_change: "Changes the database's structure",
+};

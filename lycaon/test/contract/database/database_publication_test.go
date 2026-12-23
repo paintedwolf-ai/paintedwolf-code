@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
 // Exercise the publication boundary directly: the reviewer saw both bases,
@@ -117,5 +119,52 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				}
 			}
 		})
+	}
+}
+
+// Each state of a source file has its own answer, and only a file that was
+// read and differs is a changed source.
+func checkSourceAnswers(t *testing.T, tc tools.ToolContext, owner native.ExecutionRevisions, entry workspace.Entry, dir string) {
+	t.Helper()
+	ctx := sandbox.WithSessionID(t.Context(), tc.Identity.SessionID)
+	const text = "package src\nvar Original = 1\n"
+	path := filepath.Join(dir, "answers.go")
+	refused := func(reason relation.ReviewReason) func(error) bool {
+		return func(err error) bool {
+			var got *workspace.SourceError
+			return errors.As(err, &got) && got.Reason == reason
+		}
+	}
+	for name, state := range map[string]struct {
+		change func() error
+		want   func(error) bool
+	}{
+		"unchanged":  {func() error { return nil }, func(err error) bool { return err == nil }},
+		"edited":     {func() error { return os.WriteFile(path, []byte(text+"// edited\n"), 0o600) }, func(err error) bool { return errors.Is(err, workspace.ErrSourceChanged) }},
+		"removed":    {func() error { return os.Remove(path) }, func(err error) bool { return errors.Is(err, workspace.ErrSourceChanged) }},
+		"unreadable": {func() error { return os.Chmod(path, 0o200) }, func(err error) bool { return errors.Is(err, workspace.ErrUnreadable) }},
+		"read-only":  {func() error { return os.Chmod(path, 0o400) }, refused(relation.ReasonDestinationReadOnly)},
+		"too large":  {func() error { return os.Truncate(path, readcaps.MaxMutationBytes+1) }, refused(relation.ReasonDestinationTooLarge)},
+	} {
+		testutil.FailErr(t, "seed source", os.WriteFile(path, []byte(text), 0o600))
+		offset := strings.Index(text, "Original")
+		preview := relation.Preview{Hunks: []relation.Hunk{{Path: "answers.go", Start: offset, End: offset + len("Original"), Original: "Original", Replacement: "Replacement", Digest: textfile.SHA256([]byte(text))}}}
+		bases, err := owner.DatabaseBases(ctx, tc, entry, preview)
+		testutil.FailErr(t, "bases", err)
+		testutil.FailErr(t, name, state.change())
+		_, err = owner.DatabaseBases(ctx, tc, entry, preview)
+		if !state.want(err) {
+			t.Errorf("%s source, prepared: %v", name, err)
+		}
+		_, done, err := owner.DatabaseChanges(ctx, tc, entry, preview, bases)
+		if !state.want(err) {
+			t.Errorf("%s source, inspected: %v", name, err)
+		}
+		if done != nil {
+			done()
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			testutil.FailErr(t, "remove source", err)
+		}
 	}
 }

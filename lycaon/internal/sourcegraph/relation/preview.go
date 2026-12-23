@@ -60,6 +60,7 @@ type Preview struct {
 	Reason ReviewReason
 	Hunks  []Hunk
 }
+
 type Hunk struct {
 	Path, EvidenceID, Replacement, Original, Digest string
 	Start, End                                      int

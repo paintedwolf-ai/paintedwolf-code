@@ -103,14 +103,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
 		if err != nil {
-			return command.NativePrepared{}, DatabaseStop(shell.Unsupported, err, shell.Result{})
+			return command.NativePrepared{}, projectpaths.DatabaseStop(shell.Unsupported, err, shell.Result{})
 		}
 		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
 		if err != nil {
 			// An operand that names no database in this view says nothing
 			// about any bound database.
 			kind := shell.Kind(err)
-			stop := DatabaseStop(kind, err, shell.Result{})
+			stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
 			if kind == shell.UnknownName {
 				stop.DatabaseRecovery = projectpaths.DatabaseRecovery(paths.ToolContext(), boundary, nil, "")
 			}
@@ -146,7 +146,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		var proof toolcontract.DatabaseBatch
 		if len(opts.Statements) > 0 {
 			if err := check(ctx); err != nil {
-				return command.NativePrepared{}, DatabaseStop(shell.Kind(err), err, shell.Result{})
+				return command.NativePrepared{}, projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
@@ -156,10 +156,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
 				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
-					return fail(DatabaseStop(shell.Stale, workspace.ErrStale, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Stale, workspace.ErrStale, shell.Result{}))
 				}
 				if err := check(ctx); err != nil {
-					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
@@ -169,7 +169,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
-					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				sink, pipe := tools.RecordSinkFromContext(ctx)
 				dbKind := recordrelations.RootDatabase
@@ -192,7 +192,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
-					return fail(DatabaseStop(shell.Kind(err), err, shell.Result{}))
+					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
 				}
 				defer reviews.Close()
 				in.Previews = reviews
@@ -234,7 +234,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, witness
 					}
 					reason := shell.Kind(err)
-					cause := DatabaseStop(reason, err, result)
+					cause := projectpaths.DatabaseStop(reason, err, result)
 					// Recovery is attached only where it cannot replay or extend an
 					// earlier committed write: either the stop kind's recovery is safe
 					// after commits, or the invocation is standalone, complete, and has
@@ -384,3 +384,11 @@ var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
 	}
 	return projectpaths.DatabaseBudget{Memory: m}, nil
 })
+
+// noteLimitedFiles records the files a completed invocation left out at the
+// resource limit and whether any omission came from an unscoped read.
+func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {
+	if limited != nil && result.LimitedFiles > 0 {
+		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
+	}
+}

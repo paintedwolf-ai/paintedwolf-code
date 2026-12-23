@@ -24,21 +24,26 @@ func refusedDatabase(err error) bool {
 // databaseFailure answers every cause that means the same on each database
 // route. It writes nothing for a refusedDatabase error and reports false.
 func (s *Lifecycle) databaseFailure(w http.ResponseWriter, r *http.Request, err error) bool {
-	if refusedDatabase(err) {
+	var source *workspace.SourceError
+	changing := errors.As(err, &source)
+	if !changing && refusedDatabase(err) {
 		return false
 	}
 	kind := shell.Kind(err)
 	switch {
+	case changing:
+		s.responses.FailDetails(w, wire.ApiErrorCodeDatabaseSourceRefused, map[string]any{"reason": source.Reason}, "the source files of the proposal cannot be changed or checked now")
 	case errors.Is(err, workspace.ErrConflict):
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database operation")
 	case kind == shell.Uncertain || kind == shell.AlreadyPublished:
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the commit is unconfirmed; check this operation's receipt")
+		s.responses.Logger.ErrorContext(r.Context(), "database change unconfirmed", "error", err, "path", r.URL.Path, "method", r.Method)
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may already be saved; check it before starting another one")
 	case kind == shell.Busy:
 		s.responses.Fail(w, wire.ApiErrorCodeDatabaseBusy, "another operation is using the database")
 	case kind == shell.BudgetExceeded:
 		s.responses.Fail(w, wire.ApiErrorCodeDatabaseLimitReached, "the database operation reached a resource limit")
 	case kind == shell.Recovery:
-		s.responses.Fail(w, wire.ApiErrorCodeDatabaseDamaged, "the saved database is damaged or incomplete")
+		s.responses.Fail(w, wire.ApiErrorCodeDatabaseDamaged, "the saved database is damaged or incomplete; a new chat starts with a new database")
 	case kind == shell.Unreadable:
 		s.responses.Logger.ErrorContext(r.Context(), "database could not be read", "error", err, "path", r.URL.Path, "method", r.Method)
 		s.responses.Unavailable(w, wire.ApiErrorCodeDatabaseUnreadable, "the database could not be read")

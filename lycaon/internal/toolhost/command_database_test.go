@@ -430,7 +430,7 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 		if noCommandStop[kind] {
 			continue
 		}
-		stop := DatabaseStop(kind, limit, result)
+		stop := projectpaths.DatabaseStop(kind, limit, result)
 		// A stop that leaves the saved state unverified must reach the person.
 		if quiet := stop.Code.UIVisibility() == api.ToolResultUiVisibilityBenign; quiet == kind.IsStateUnverified() {
 			t.Fatalf("%s: %s quiet=%v", kind, stop.Code, quiet)
@@ -442,11 +442,11 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 		}
 		if !stop.NoFallback ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "SELECT 1" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
+			stop.Data["database_partial"] != true || stop.Data["database_line"] != int64(3) || stop.Data["database_text"] != "`SELECT 1`" || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 	}
-	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
+	bare := projectpaths.DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
 	for _, fact := range []string{"database_line", "database_text", "database_resume_line", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
@@ -457,7 +457,7 @@ func TestDatabaseStopNamesOneExplainedReason(t *testing.T) {
 	}
 	// Files left out by a read no path prefix narrows are counted without
 	// the prefix fact.
-	unscoped := DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
+	unscoped := projectpaths.DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
 	if _, set := unscoped.Data["database_limited_prefix"]; set || unscoped.Data["database_limited_files"] != int64(3) {
 		t.Fatalf("unscoped stop facts %v", unscoped.Data)
 	}

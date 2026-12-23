@@ -25,7 +25,9 @@ func TestInvestigationListReportsAnUnreadableWorker(t *testing.T) {
 		testutil.FailErr(t, "session", err)
 		profile, err := host.Profiles.PromptToolProfile(t.Context(), sess)
 		testutil.FailErr(t, "profile", err)
-		name := host.Workspace.DatabaseFrame(t.Context(), sess, profile).Entries()[0].Key + ".sqlite"
+		frame, err := host.Workspace.DatabaseFrame(t.Context(), sess, profile)
+		testutil.FailErr(t, "database frame", err)
+		name := frame.Entries()[0].Key + ".sqlite"
 		var damaged int
 		testutil.FailErr(t, "damage", filepath.WalkDir(e.databases, func(path string, _ os.DirEntry, err error) error {
 			if err != nil || filepath.Base(path) != name {

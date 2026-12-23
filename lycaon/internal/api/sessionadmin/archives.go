@@ -80,7 +80,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	f, err := s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile)
+	f, err := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
 	if err != nil {
 		fail(err)
 		return
@@ -143,7 +143,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		keys = []string{entry.Key}
 	}
 	if err := f.Guard(ctx, keys, ctx.Err); err != nil {
-		fail(err)
+		fail(result.Settle(err))
 		return
 	}
 	httpio.WriteJSON(&archiveDelivery{ResponseWriter: w, ctx: ctx, f: f, keys: keys}, http.StatusOK, out)
