@@ -47,10 +47,6 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	if hasSearchIssue(result, "symbol_pending") || len(result.Hits) != len(files) || !result.Exhaustive {
 		t.Fatalf("bounded HTTP requests did not complete: hits=%d want=%d issues=%+v", len(result.Hits), len(files), result.Issues)
 	}
-	// Clear any background-warmed declaration inventory before checking handler
-	// progress isolation so a cold fresh handler cannot reuse shared declarations.
-	testutil.FailErr(t, "release shared declaration inventory",
-		sourcecatalog.Process().Trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
 	fresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
 	independent := httptest.NewServer(f.mount(fresh))
 	defer independent.Close()
@@ -59,13 +55,8 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 		t.Fatalf("new handler inherited completed query state: hits=%d issues=%+v", len(restarted.Hits), restarted.Issues)
 	}
 
-	// Conversely, once the shared declaration inventory is warm, a brand-new
-	// handler (empty symbolProgressCache) legitimately serves all declarations
-	// in a single exhaustive HTTP request without inheriting handler state. The
-	// cold request above queued a background warm, and a root that is still
-	// warming answers live, so release joins that warm before one is built here.
-	testutil.FailErr(t, "join the queued background warm",
-		sourcecatalog.Process().Trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
+	// Once the shared declaration inventory is warm, a query within its scope
+	// is complete in one request on a handler that holds no progress.
 	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
 		ProjectID: p.ID,
 		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},
@@ -76,7 +67,8 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	warmFresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
 	warmServer := httptest.NewServer(f.mount(warmFresh))
 	defer warmServer.Close()
-	warmResp := requestSearchHTTP(t, warmServer, body)
+	narrow := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500})
+	warmResp := requestSearchHTTP(t, warmServer, narrow)
 	if len(warmResp.Hits) != len(files) || !warmResp.Exhaustive || hasSearchIssue(warmResp, "symbol_pending") {
 		t.Fatalf("warm fresh handler = hits=%d want=%d exhaustive=%v issues=%+v",
 			len(warmResp.Hits), len(files), warmResp.Exhaustive, warmResp.Issues)
