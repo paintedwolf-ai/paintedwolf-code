@@ -41,9 +41,9 @@ var generalTagsQueries = map[string]string{
 `,
 	"c_sharp": `
 (method_declaration name: (identifier) @name) @definition.method
-(class_declaration name: (identifier) @name) @definition.class
-(interface_declaration name: (identifier) @name) @definition.interface
-(enum_declaration name: (identifier) @name) @definition.type
+(class_declaration (identifier) @name) @definition.class
+(interface_declaration (identifier) @name) @definition.interface
+(enum_declaration (identifier) @name) @definition.type
 (constructor_declaration name: (identifier) @name) @definition.constructor
 (invocation_expression
   function: (identifier) @name) @reference.call
@@ -59,8 +59,8 @@ var generalTagsQueries = map[string]string{
 (namespace_declaration name: (_) @name) @definition.module
 (file_scoped_namespace_declaration name: (_) @name) @definition.module
 (delegate_declaration name: (identifier) @name) @definition.type
-(struct_declaration name: (identifier) @name) @definition.type
-(record_declaration name: (identifier) @name) @definition.class
+(struct_declaration (identifier) @name) @definition.type
+(record_declaration (identifier) @name) @definition.class
 (property_declaration name: (identifier) @name) @definition.field
 (local_function_statement name: (identifier) @name) @definition.function
 (invocation_expression
@@ -374,6 +374,7 @@ var generalTagsQueries = map[string]string{
 	"swift": `
 (function_declaration name: (simple_identifier) @name) @definition.function
 (protocol_function_declaration name: (simple_identifier) @name) @definition.method
+(enum_entry name: (simple_identifier) @name) @definition.enum_member
 (class_declaration declaration_kind: ["class" "actor"] name: (type_identifier) @name) @definition.class
 (class_declaration declaration_kind: ["struct" "enum"] name: (type_identifier) @name) @definition.type
 (protocol_declaration name: (type_identifier) @name) @definition.interface

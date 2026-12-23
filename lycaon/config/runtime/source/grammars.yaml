@@ -65,10 +65,10 @@ grammars:
     callable:
       body: [body, arrow_expression_clause]
       scopes:
-        class_declaration: [name]
-        struct_declaration: [name]
-        record_declaration: [name]
-        interface_declaration: [name]
+        class_declaration: [name, identifier]
+        struct_declaration: [name, identifier]
+        record_declaration: [name, identifier]
+        interface_declaration: [name, identifier]
         namespace_declaration: [name]
         method_declaration: [name]
         constructor_declaration: [name]

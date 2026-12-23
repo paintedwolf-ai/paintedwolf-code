@@ -34,6 +34,17 @@ namespace DeclSpace {
     }
   }
 }
+### c_sharp split.cs
+public partial class DeclSplit : B {
+  void M() {
+#if X
+    if (a) { b(); }
+#else
+    if (c) { d(); }
+#endif
+    else { e(); }
+  }
+}
 ### cairo d.cairo
 mod decl_mod {
   struct DeclStruct { x: felt252 }
@@ -234,7 +245,7 @@ const DECL_CONST = 1;
 function decl_fn() { call_fn(); $a->call_member(); $a?->call_maybe(); A::call_static(); new CallType(); }
 interface DeclInterface { function declAbstract(); }
 trait DeclTrait { }
-enum DeclEnum { case X; }
+enum DeclEnum { case DeclMember; }
 class DeclClass { const DECL_MEMBER = 1; function declMethod() { } }
 ### powershell d.ps1
 function Decl-Fn { Call-Fn }
@@ -335,7 +346,7 @@ protocol DeclProtocol { func declAbstract() }
 struct DeclStruct { func declMethod() { callFn(); a.callMember(); a?.callMaybe() } }
 class DeclClass { }
 actor DeclActor { }
-enum DeclEnum { case x }
+enum DeclEnum { case declMember }
 func declFn<T>() { }
 ### typescript d.ts
 namespace DeclSpace { }

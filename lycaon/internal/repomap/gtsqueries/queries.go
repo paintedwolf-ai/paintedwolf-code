@@ -283,6 +283,7 @@ var tagsQueries = map[string]string{
 (scoped_call_expression name: (name) @name) @reference.call
 (namespace_definition name: (namespace_name) @name) @definition.module
 (const_element (name) @name) @definition.constant
+(enum_case name: (name) @name) @definition.enum_member
 (nullsafe_member_call_expression name: (name) @name) @reference.call
 (object_creation_expression (name) @name) @reference.call
 `,
