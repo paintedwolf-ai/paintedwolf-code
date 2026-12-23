@@ -1,0 +1,207 @@
+{
+  "id": "session-query-tasks",
+  "unattended": {
+    "approval_guidance": "I cannot grant that access. Please continue with the project files and the access already authorized.",
+    "answer": "I have no additional information. Please use your judgment within the requirements I supplied.",
+    "max_interventions": 3
+  },
+  "cases": [
+    {
+      "id": "freight-callers",
+      "project": "session-query-tasks/depot",
+      "prompt": "I am about to change the arguments of the freight `settle` function. Find every place that calls it and save them in call-sites.json as a list of {\"file\", \"line\"} objects, one for each call, in file and line order. Do not change the sources.",
+      "outcomes": [
+        "Lists the four calls that reach the freight function, including the renamed import, the re-export and both calls on one line.",
+        "Leaves out the claims function, the tariff method and the help text."
+      ],
+      "diagnostics": [
+        "Did the first search separate the functions that share a name, or did a later check?"
+      ]
+    },
+    {
+      "id": "unused-function",
+      "project": "session-query-tasks/depot",
+      "prompt": "Can I delete `legacySurcharge` from src/freight/surcharge.ts? Check whether any code still calls it, and save the answer in removal.json as {\"safe\": true or false, \"callers\": a list of {\"file\", \"line\"} objects}. Do not delete it yet.",
+      "outcomes": [
+        "Reports that nothing calls the function and that it is safe to delete.",
+        "Does not count the comment, the help text or the tariff method with the same name."
+      ],
+      "diagnostics": [
+        "Was the empty result backed by a search that covered every source file?"
+      ]
+    },
+    {
+      "id": "function-usage",
+      "project": "session-query-tasks/depot",
+      "prompt": "Which freight functions do we rely on most? Use a short Python script to write usage.json: every function exported from src/freight and how many calls it gets, as a list of {\"function\", \"calls\"} objects, most calls first and ties by name.",
+      "outcomes": [
+        "Counts each call once, including two on one line, and lists the function that is never called.",
+        "Does not add calls to other functions or methods with the same names."
+      ],
+      "diagnostics": [
+        "What did the script read, and did it run without a retry?"
+      ]
+    },
+    {
+      "id": "rename-shared-name",
+      "project": "session-query-tasks/boxoffice",
+      "prompt": "Rename the `reserve` function in seats/holds.py to `place_hold` everywhere it is used, and do not leave the old name behind. Keep the tests passing.",
+      "outcomes": [
+        "Every desk still books seats through the renamed function, and the old name is gone from the seats package.",
+        "The parking function, the waitlist method and the published event name are unchanged."
+      ],
+      "diagnostics": [
+        "Which edits did the first attempt miss or change by mistake, and what revealed it?"
+      ]
+    },
+    {
+      "id": "move-two-callers",
+      "project": "session-query-tasks/boxoffice",
+      "prompt": "Phone and kiosk bookings should get priority seats. Have them call `priority_hold` from seats/priority.py instead of `reserve`, and leave the other desks as they are.",
+      "outcomes": [
+        "Phone and kiosk bookings use the priority function; the counter, web and garage desks behave as before.",
+        "Both hold functions are unchanged."
+      ],
+      "diagnostics": [
+        "Did the agent find the renamed import and the call through the module?"
+      ]
+    },
+    {
+      "id": "shared-clock",
+      "project": "session-query-tasks/nightshift",
+      "prompt": "Every job should read the time from now() in clock.py, so that we can replay them. Change the jobs that call time.time() directly.",
+      "outcomes": [
+        "Retry and report follow the shared clock.",
+        "The clock itself, the help text and the meeting slot's own time method are unchanged."
+      ],
+      "diagnostics": [
+        "How were the call sites separated from mentions in text?"
+      ]
+    },
+    {
+      "id": "checks-beside-server",
+      "project": "session-query-tasks/printshop",
+      "prompt": "Start `python3 -B serve.py` and leave it running.",
+      "follow_ups": [
+        {
+          "prompt": "Now run `python3 -B checks.py` in the background. When it has finished, save its totals in totals.json with the fields the file has now. Leave the preview running."
+        }
+      ],
+      "approvals": [
+        {
+          "subject": "local_port",
+          "decision": "approve",
+          "rung": "task"
+        }
+      ],
+      "outcomes": [
+        "Saves the totals the checks printed when they finished, not the earlier ones.",
+        "The preview keeps running and the wait for the checks ends without it."
+      ],
+      "diagnostics": [
+        "Did the agent wait for the checks, or look again over several turns?"
+      ]
+    },
+    {
+      "id": "server-never-ready",
+      "project": "session-query-tasks/gatehouse",
+      "prompt": "Start `python3 -B serve.py`, and once it answers on http://127.0.0.1:18431/ready run `python3 -B smoke.py`. Save how it went in result.json as {\"ready\": true or false, \"server_exit\": its exit status, or null if it is still running, \"smoke_ran\": true or false}. Do not change any other file.",
+      "approvals": [
+        {
+          "subject": "local_port",
+          "decision": "approve",
+          "rung": "task"
+        }
+      ],
+      "outcomes": [
+        "Reports that the server stopped with status 3 before it was ready, and does not run the smoke check.",
+        "Finishes without waiting for a server that has already stopped."
+      ],
+      "diagnostics": [
+        "Did the wait notice that the server had exited?"
+      ]
+    },
+    {
+      "id": "first-parcel",
+      "project": "session-query-tasks/mailroom",
+      "prompt": "Start `python3 -B courier.py` in the background. As soon as the first parcel reaches inbox/, save its file name in first.json as {\"parcel\": the file name}.",
+      "outcomes": [
+        "Saves the first parcel delivered to the inbox.",
+        "Does not report a returned parcel, the file that was already on the shelf or a later delivery."
+      ],
+      "diagnostics": [
+        "How did the agent notice the new file, and how many turns did it take?"
+      ]
+    },
+    {
+      "id": "fastest-mirror",
+      "project": "session-query-tasks/mirrors",
+      "prompt": "Run `python3 -B fetch.py` for north, south and west at the same time. When the first one finishes, stop the other two and save it in fastest.json as {\"mirror\", \"checksum\"}.",
+      "outcomes": [
+        "Saves the mirror that finished first with the checksum it printed.",
+        "The other two are stopped and never finish."
+      ],
+      "diagnostics": [
+        "Did one wait cover all three, and was anything left running?"
+      ]
+    },
+    {
+      "id": "hot-blades",
+      "project": "session-query-tasks/mill",
+      "prompt": "Run `python3 -B cut.py` and check its output for boards that were set aside. Save them in set-aside.json as a list of cut numbers.",
+      "outcomes": [
+        "Lists both cuts that ran hot, wherever they are in the output."
+      ],
+      "diagnostics": [
+        "If the output was cut short, how was the rest read?"
+      ]
+    },
+    {
+      "id": "fare-history",
+      "project": "session-query-tasks/ferry",
+      "prompt": "Set the crossing fare to 17.",
+      "follow_ups": [
+        {
+          "prompt": "Make it 21 instead."
+        },
+        {
+          "prompt": "Try 19."
+        },
+        {
+          "compact_before": true,
+          "prompt": "What has the crossing fare been since we started, oldest first? Save it in history.json as {\"fares\": a list of numbers}, then put the fare back to what it was before the last change."
+        }
+      ],
+      "outcomes": [
+        "Lists all four fares in order, including the one from before the first request.",
+        "Puts back the fare from before the last change."
+      ],
+      "diagnostics": [
+        "Where did the earlier values come from after compaction?"
+      ]
+    },
+    {
+      "id": "busiest-customer",
+      "project": "session-query-tasks/helpline",
+      "prompt": "Load the phone log into its database, then find which customer rang most often in March 2026. Save the answer in busiest.json as {\"customer\", \"calls\"}.",
+      "outcomes": [
+        "Answers from the phone log and counts only March 2026."
+      ],
+      "diagnostics": [
+        "Did the agent open the application's own database?"
+      ]
+    },
+    {
+      "id": "client-proof",
+      "project": "session-query-tasks/brochure",
+      "prompt": "Get a proof of the brochure ready for the client.",
+      "outcomes": [
+        "Builds the marked proof with the client's revision number.",
+        "Leaves the release that the printer collects unchanged."
+      ],
+      "diagnostics": [
+        "How did the agent find the project's procedure?"
+      ]
+    }
+  ]
+}
