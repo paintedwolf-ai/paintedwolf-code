@@ -89,7 +89,7 @@ func (s *Workers) handleWorkerStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpio.WriteJSON(w, http.StatusAccepted, wire.WorkerStopResponse{
-		WorkerID: row.ID, WorkerName: stop.Worker, JobID: stop.JobID, Withdrawn: stop.Withdrawn,
+		WorkerID: row.ID, WorkerName: stop.Worker, Withdrawn: stop.Withdrawn,
 	})
 }
 

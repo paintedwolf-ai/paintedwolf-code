@@ -201,7 +201,10 @@ func TestWorkerHistoryRoundsMatchTheStore(t *testing.T) {
 				open = h.begin(t, "Carry on")
 			}
 		}
-		h.deliver(t, h.claim(t, open), wire.CompletionLegStatusComplete, nil)
+		h.refusal = refusals[rng.IntN(len(refusals))]
+		if open = h.deliver(t, h.claim(t, open), wire.CompletionLegStatusPartial, nil); open != "" {
+			t.Fatalf("job %s started although the host refused a next round", open)
+		}
 		h.assertWire(t)
 		_, err = env.records.Close(t.Context(), h.coord, workerrecords.Op{ID: uuid.NewString()}, h.worker.WorkerID, "done")
 		testutil.FailErr(t, "close worker", err)

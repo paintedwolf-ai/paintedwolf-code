@@ -22,22 +22,22 @@ func (e *workerHistoryTestEnv) stopWorker(workerID string) *httptest.ResponseRec
 // However a stop is ordered with the settlement of the round it interrupts,
 // nothing of the worker is left to run and the coordinator still has to be told.
 func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
-	personStops := func(t *testing.T, h *roundHistory, open string) {
+	personStops := func(t *testing.T, h *roundHistory) {
 		rec := h.env.stopWorker(h.worker.WorkerID)
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("stop status = %d: %s", rec.Code, rec.Body.String())
 		}
 		var stopped wire.WorkerStopResponse
 		testutil.FailErr(t, "decode stop", json.Unmarshal(rec.Body.Bytes(), &stopped))
-		if stopped.WorkerID != h.worker.WorkerID || stopped.JobID != open {
-			t.Fatalf("stopped = %+v, want job %s", stopped, open)
+		if stopped.WorkerID != h.worker.WorkerID || stopped.Withdrawn {
+			t.Fatalf("stopped = %+v, want worker %s stopped and still open", stopped, h.worker.WorkerID)
 		}
 	}
-	workflowShutsDown := func(t *testing.T, h *roundHistory, _ string) {
+	workflowShutsDown := func(t *testing.T, h *roundHistory) {
 		cancel := &worker.CancelService{Queue: h.env.queue}
 		testutil.FailErr(t, "abort workers", cancel.AbortAllWorkers(t.Context(), h.env.sessionID, h.env.projectID, "workflow stopped"))
 	}
-	for stopName, stop := range map[string]func(*testing.T, *roundHistory, string){
+	for stopName, stop := range map[string]func(*testing.T, *roundHistory){
 		"a person stops the worker": personStops,
 		"its workflow shuts down":   workflowShutsDown,
 	} {
@@ -56,7 +56,7 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 						t.Fatal("a delivered part was not followed by a round")
 					}
 				}
-				stop(t, h, open)
+				stop(t, h)
 				if !settledFirst {
 					// The worker's own report arrives after the stop.
 					ok, err := h.env.queue.Complete(t.Context(), claimed, wire.WorkerResult{
