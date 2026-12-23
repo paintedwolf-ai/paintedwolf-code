@@ -417,16 +417,16 @@ func TestMessagesMatchHistory(t *testing.T) {
 	}
 }
 
-// observations and observation_lines hold what recall answers for each handle.
+// observations and observation_lines hold what recall answers for each handle
+// it indexes. It indexes web results by address alone.
 func TestObservationsMatchRecall(t *testing.T) {
 	tr := newTranscript(t)
 	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","offset":4,"end_line":5,"content":"fourth\nfifth"}`)
 	tr.deliver(t, coordinatorSession, "command", "built\n\nin 3 seconds")
-	tr.deliver(t, workerSession, "fetch_url", "https://example.com/a says needle")
 	tr.deliver(t, workerSession, "git_log", "commit needle")
 	rows := tr.observations(t, nil)
-	if len(rows) != 4 {
-		t.Fatalf("observations = %v, want four", rows)
+	if len(rows) != 3 {
+		t.Fatalf("observations = %v, want three", rows)
 	}
 	for key, row := range rows {
 		result := tr.answer(t, coordinator(), "handle:"+row.HandleId, recall.WidenDefault)
