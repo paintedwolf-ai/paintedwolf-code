@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+	"weak"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -248,6 +251,40 @@ func TestSecretReviewIsTransientAndProjectBound(t *testing.T) {
 	release()
 	if _, err := reviews.Value("project", id); !errors.Is(err, ErrReviewUnavailable) {
 		t.Fatalf("released review = %v", err)
+	}
+}
+
+// A review that has ended is unreadable and holds nothing that offered it.
+func TestEndedSecretReviewHoldsNothing(t *testing.T) {
+	for name, end := range map[string]func(cancel, release func()){
+		"canceled": func(cancel, _ func()) { cancel() },
+		"released": func(_, release func()) { release() },
+		"expired":  func(_, _ func()) { time.Sleep(secretReviewLifetime) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var owner weak.Pointer[SecretReviews]
+			synctest.Test(t, func(t *testing.T) {
+				reviews := &SecretReviews{}
+				owner = weak.Make(reviews)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				id, release := reviews.Offer(ctx, "project", "public fixture")
+				_, err := reviews.Value("project", id)
+				testutil.FailErr(t, "read live review", err)
+				end(cancel, release)
+				synctest.Wait()
+				if _, err := reviews.Value("project", id); !errors.Is(err, ErrReviewUnavailable) {
+					t.Fatalf("ended review = %v", err)
+				}
+				if len(reviews.candidates) != 0 {
+					t.Fatal("ended review still holds its value")
+				}
+			})
+			runtime.GC()
+			if owner.Value() != nil {
+				t.Fatal("ended review keeps its service reachable")
+			}
+		})
 	}
 }
 

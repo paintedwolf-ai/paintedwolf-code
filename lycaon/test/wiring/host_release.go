@@ -15,11 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
-// latestHostAllowance bounds the closed hosts that process-wide hooks keeping
-// only the most recent host may still reference after a suite. Retention
-// that grows with the number of tests exceeds it.
-const latestHostAllowance = 4
-
 var builtHosts struct {
 	sync.Mutex
 	hosts []builtHost
@@ -47,7 +42,7 @@ func runReleasingHosts(m *testing.M) int {
 		return code
 	}
 	retained := retainedHosts(time.Minute)
-	if len(retained) <= latestHostAllowance {
+	if len(retained) == 0 {
 		return code
 	}
 	builtHosts.Lock()
@@ -71,7 +66,7 @@ func retainedHosts(wait time.Duration) []string {
 			}
 		}
 		builtHosts.Unlock()
-		if len(retained) <= latestHostAllowance || time.Now().After(deadline) {
+		if len(retained) == 0 || time.Now().After(deadline) {
 			return retained
 		}
 		time.Sleep(100 * time.Millisecond)
