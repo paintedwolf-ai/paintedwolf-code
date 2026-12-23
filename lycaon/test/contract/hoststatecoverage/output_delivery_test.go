@@ -65,16 +65,17 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 // This transport test uses an overflowing advisory to carry a reach list.
 // The source navigation and app suites exercise actual policy selection.
 func outputDecision(state string) *oar.Decision {
-	cov := navcapture.ReachCoverage{ManifestEnumerated: true, EligibleFiles: 31, AnalyzedFiles: 30, State: "partial"}
+	cov := navcapture.ReachCoverage{ManifestEnumerated: true, EligibleFiles: 31, AnalyzedFiles: 30}
 	switch state {
 	case "complete":
 		cov.Complete = true
-		cov.State = "complete"
 		cov.AnalyzedFiles++
 	case "building":
 		cov.PendingFiles = 1
+		cov.PartialReason = navcapture.ReasonIndexing
 	case "terminal-partial":
 		cov.SkippedFiles = 1
+		cov.PartialReason = navcapture.ReasonParseFailure
 	}
 	result := navcapture.ReachResult{Coverage: cov, DistinctFiles: 30, DistinctSites: 30}
 	items := make([]string, 30)
