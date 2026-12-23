@@ -192,9 +192,10 @@ type TransitionEvaluation struct {
 	Checks []TransitionCheck
 	Basis  TransitionBasis
 
-	manifest workflowdef.Manifest
-	vars     map[string]any
-	gate     *runstate.PhaseGateUnmetError
+	manifest  workflowdef.Manifest
+	vars      map[string]any
+	gate      *runstate.PhaseGateUnmetError
+	completes bool
 }
 
 // Met reports whether the transition may be taken.
@@ -311,6 +312,7 @@ func (m *Service) evaluateWay(
 	scaffold TransitionCheck,
 ) {
 	evaluation.Basis.Target, evaluation.Basis.EdgeID = way.target, way.edgeID()
+	evaluation.completes = way.completes
 	checks := append([]TransitionCheck(nil), hostChecks...)
 	checks = append(checks, way.checks(run, request)...)
 	if way.found {
@@ -327,7 +329,7 @@ func (m *Service) evaluateWay(
 			gates, rejection := m.phaseGateChecks(ctx, run, evaluation.manifest, evaluation.vars)
 			evaluation.gate = rejection
 			checks = append(checks, gates...)
-			checks = append(checks, m.entryChecks(ctx, run, evaluation.manifest, way.target, evaluation.vars)...)
+			checks = append(checks, m.entryChecks(ctx, run, evaluation.manifest, way.entersPhase(), evaluation.vars)...)
 		}
 	}
 	evaluation.Checks = checks
@@ -338,8 +340,10 @@ func (m *Service) evaluateWay(
 type transitionWay struct {
 	target string
 	// edge is the declared choice transition, nil for the default advance.
-	edge  *workflowdef.PhaseTransitionDef
-	found bool
+	edge *workflowdef.PhaseTransitionDef
+	// completes ends the run instead of entering target.
+	completes bool
+	found     bool
 }
 
 func (w transitionWay) edgeID() string {
@@ -351,7 +355,7 @@ func (w transitionWay) edgeID() string {
 
 // entersPhase is the phase the route enters, empty when it completes the run.
 func (w transitionWay) entersPhase() string {
-	if w.edge == nil && w.target == TransitionTargetComplete {
+	if w.completes {
 		return ""
 	}
 	return w.target
@@ -370,7 +374,7 @@ func transitionWays(manifest workflowdef.Manifest, run *api.WorkflowRun, request
 		}
 		_, declared := manifest.PhaseByID(next)
 		if target == "" || target == next {
-			ways = append(ways, transitionWay{target: next, found: !ok || declared})
+			ways = append(ways, transitionWay{target: next, completes: !ok, found: !ok || declared})
 		}
 	}
 	if edgeID != "" || target != "" {
