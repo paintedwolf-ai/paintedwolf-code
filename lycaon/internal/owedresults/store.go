@@ -49,7 +49,7 @@ type Occurrence struct {
 type Row struct {
 	Occurrence
 	OpenedAt time.Time
-	// StartsTurn is false for a command's end and for a row an upgrade or a
+	// StartsTurn is false for a command's end, and for a row an upgrade or a
 	// rewind left owed.
 	StartsTurn bool
 	// WorkerID and Round name the round a worker's row settled. Both are zero
@@ -122,7 +122,7 @@ func OpenTx(ctx context.Context, tx *sql.Tx, sessionID string, occurrence Occurr
 
 // OpenProcessTx records that the session is owed the end of one attempt of a
 // command, in the transaction that records the end. Recording the same end
-// again changes nothing. It starts no turn: its session is told at the next one.
+// again changes nothing. It starts no turn: the next turn shows it.
 func OpenProcessTx(ctx context.Context, tx *sql.Tx, sessionID, handle string, attempt int64, at time.Time) error {
 	if attempt < 1 {
 		return fmt.Errorf("owed command %s needs its attempt", handle)

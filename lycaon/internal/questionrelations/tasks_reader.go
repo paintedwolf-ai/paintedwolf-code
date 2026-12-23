@@ -60,12 +60,12 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 // task with no recorded start began before every event of the epoch. A finished
 // one ended before the ledger could record it, so its bounds are unknown and
 // both read NULL.
-func readTaskBounds(ctx context.Context, rc ReaderContext, taskID, epoch, permScope string, state TaskState) (started, settled *int64, err error) {
+func readTaskBounds(ctx context.Context, rc ReaderContext, taskID, epoch, permScope string, state questionledgers.TaskState) (started, settled *int64, err error) {
 	bounds, recorded, err := questionledgers.ReadTaskBoundsTx(ctx, rc.Tx, taskID, rc.sessionID(), epoch, permScope)
 	if err != nil {
 		return nil, nil, err
 	}
-	if state != TaskDone {
+	if state != questionledgers.TaskDone {
 		return &bounds.Started, nil, nil
 	}
 	if !recorded {
@@ -82,7 +82,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	now := rc.nowUTC()
 	out := make([]recordrelations.TasksRow, 0, len(results))
 	for _, r := range results {
-		mapped, err := MapWorkerStatus(r.JobStatus, r.ResultStatus)
+		mapped, err := questionledgers.MapWorkerStatus(r.JobStatus, r.ResultStatus)
 		if err != nil {
 			return nil, fmt.Errorf("map worker status for job %s: %w", r.JobID, err)
 		}
@@ -95,7 +95,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 			acc = 1
 		}
 		var runningMS *int64
-		if mapped.State == TaskRunning && r.StartedAt != "" {
+		if mapped.State == questionledgers.TaskRunning && r.StartedAt != "" {
 			if started, err := time.Parse(time.RFC3339Nano, r.StartedAt); err == nil {
 				ms := max(int64(0), now.Sub(started.UTC()).Milliseconds())
 				runningMS = &ms
@@ -151,7 +151,7 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		if err := rows.Scan(&id, &status, &startedAt); err != nil {
 			return nil, err
 		}
-		mapped, err := MapScanStatus(api.CodeScanStatus(status))
+		mapped, err := questionledgers.MapScanStatus(api.CodeScanStatus(status))
 		if err != nil {
 			return nil, fmt.Errorf("map scan status for %s: %w", id, err)
 		}
@@ -160,12 +160,12 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 			return nil, err
 		}
 		var resultRef *string
-		if mapped.State == TaskDone {
+		if mapped.State == questionledgers.TaskDone {
 			idCopy := id
 			resultRef = &idCopy
 		}
 		var runningMS *int64
-		if mapped.State == TaskRunning && startedAt != "" {
+		if mapped.State == questionledgers.TaskRunning && startedAt != "" {
 			if started, err := time.Parse(time.RFC3339Nano, startedAt); err == nil {
 				ms := max(int64(0), now.Sub(started.UTC()).Milliseconds())
 				runningMS = &ms

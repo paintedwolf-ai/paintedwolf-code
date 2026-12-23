@@ -15,7 +15,7 @@ import (
 )
 
 // Every end of a command is owed once, for its own attempt, if and only if the
-// transaction recording it commits.
+// transaction recording it commits. None of them asks for a turn.
 func TestCommandEndIsOwedOncePerAttempt(t *testing.T) {
 	const session, handle = "session", "cmd-1"
 	type end struct {
@@ -24,7 +24,6 @@ func TestCommandEndIsOwedOncePerAttempt(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		ends []end
-		// want lists the attempts owed.
 		want []int64
 	}{
 		"same end recorded twice": {ends: []end{{attempt: 1}, {attempt: 1}}, want: []int64{1}},
@@ -64,8 +63,8 @@ func TestCommandEndIsOwedOncePerAttempt(t *testing.T) {
 			}
 			asked, err := owedresults.SessionsToAsk(t.Context(), database)
 			testutil.FailErr(t, "list sessions to ask", err)
-			if len(asked) != 0 {
-				t.Fatalf("sessions to ask = %v, a command starts no turn", asked)
+			if slices.Contains(asked, session) {
+				t.Fatalf("a command's end asks for a turn: %v", asked)
 			}
 		})
 	}

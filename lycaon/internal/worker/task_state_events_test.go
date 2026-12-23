@@ -27,7 +27,7 @@ func TestFinishedJobsAreDoneAndSayHowTheyEnded(t *testing.T) {
 				id, reachable := reachJobState(t, database, status, declared)
 				task, outcomes := readTaskAndFinishes(t, database, id)
 
-				if done := task.State == string(questionrelations.TaskDone); done != status.IsTerminal() {
+				if done := task.State == string(questionledgers.TaskDone); done != status.IsTerminal() {
 					t.Fatalf("job %s reads as %+v", status, task)
 				}
 				if !status.IsTerminal() {

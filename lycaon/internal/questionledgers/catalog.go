@@ -2,6 +2,7 @@ package questionledgers
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,8 +31,7 @@ const (
 	OutcomeSucceeded  TaskOutcome = "succeeded"
 )
 
-// taskOutcomePrecedence orders outcomes from worst to best for aggregates.
-var taskOutcomePrecedence = []TaskOutcome{
+var taskOutcomes = []TaskOutcome{
 	OutcomeLost,
 	OutcomeFailed,
 	OutcomeNotRun,
@@ -41,22 +41,12 @@ var taskOutcomePrecedence = []TaskOutcome{
 	OutcomeSucceeded,
 }
 
-// TaskOutcomePrecedence returns a copy of the outcome precedence order from
-// worst to best for aggregates.
-func TaskOutcomePrecedence() []TaskOutcome {
-	out := make([]TaskOutcome, len(taskOutcomePrecedence))
-	copy(out, taskOutcomePrecedence)
-	return out
-}
+// TaskOutcomes lists every outcome a finished task can have.
+func TaskOutcomes() []TaskOutcome { return slices.Clone(taskOutcomes) }
 
 // ValidTaskOutcome reports whether o is in the closed tasks.outcome vocabulary.
 func ValidTaskOutcome(o string) bool {
-	for _, candidate := range taskOutcomePrecedence {
-		if string(candidate) == o {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(taskOutcomes, TaskOutcome(o))
 }
 
 // RequirementState is the closed shared vocabulary for requirements.state.
@@ -70,31 +60,15 @@ const (
 	ReqVoid    RequirementState = "void"
 )
 
-// requirementStatePrecedence orders non-void requirement states worst first.
-var requirementStatePrecedence = []RequirementState{
-	ReqBlocked,
-	ReqUnknown,
-	ReqOpen,
-	ReqMet,
-}
+var requirementStates = []RequirementState{ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid}
 
-// RequirementStatePrecedence returns a copy of the non-void requirement state
-// precedence order, worst first.
-func RequirementStatePrecedence() []RequirementState {
-	out := make([]RequirementState, len(requirementStatePrecedence))
-	copy(out, requirementStatePrecedence)
-	return out
-}
+// RequirementStates lists every state a requirement can have.
+func RequirementStates() []RequirementState { return slices.Clone(requirementStates) }
 
 // ValidRequirementState reports whether s is in the closed requirements.state
 // vocabulary.
 func ValidRequirementState(s string) bool {
-	switch RequirementState(s) {
-	case ReqBlocked, ReqUnknown, ReqOpen, ReqMet, ReqVoid:
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(requirementStates, RequirementState(s))
 }
 
 // TaskMapping is the catalog mapping of a host status into tasks columns.

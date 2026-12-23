@@ -93,9 +93,9 @@ func readWorkersIdleRequirement(ctx context.Context, rc ReaderContext, sessionID
 	if err != nil {
 		return recordrelations.RequirementsRow{}, err
 	}
-	state, reason := string(ReqOpen), "workers_running"
+	state, reason := string(questionledgers.ReqOpen), "workers_running"
 	if idle {
-		state, reason = string(ReqMet), "idle"
+		state, reason = string(questionledgers.ReqMet), "idle"
 	}
 	return recordrelations.RequirementsRow{
 		Id:     id,
@@ -124,20 +124,20 @@ func readScansSettledRequirement(ctx context.Context, rc ReaderContext, sessionI
 		if err := rows.Scan(&status); err != nil {
 			return recordrelations.RequirementsRow{}, err
 		}
-		mapped, err := MapScanStatus(api.CodeScanStatus(status))
+		mapped, err := questionledgers.MapScanStatus(api.CodeScanStatus(status))
 		if err != nil {
 			return recordrelations.RequirementsRow{}, fmt.Errorf("compute scans_settled: %w", err)
 		}
-		if mapped.State != TaskDone {
+		if mapped.State != questionledgers.TaskDone {
 			openScans++
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return recordrelations.RequirementsRow{}, err
 	}
-	state, reason := string(ReqMet), "settled"
+	state, reason := string(questionledgers.ReqMet), "settled"
 	if openScans > 0 {
-		state, reason = string(ReqOpen), "scans_running"
+		state, reason = string(questionledgers.ReqOpen), "scans_running"
 	}
 	return recordrelations.RequirementsRow{
 		Id:     id,
@@ -155,10 +155,10 @@ func readUserInputRequirement(ctx context.Context, rc ReaderContext, sessionID, 
 	if err != nil {
 		return recordrelations.RequirementsRow{}, err
 	}
-	state := string(ReqMet)
+	state := string(questionledgers.ReqMet)
 	var reason *string
 	if pending {
-		state = string(ReqOpen)
+		state = string(questionledgers.ReqOpen)
 		reason = optString("pending_input")
 	}
 	return recordrelations.RequirementsRow{
@@ -177,15 +177,15 @@ func readDecisionRequirements(ctx context.Context, rc ReaderContext, sessionID, 
 	}
 	out := make([]recordrelations.RequirementsRow, 0, len(decisions))
 	for _, d := range decisions {
-		var state RequirementState
+		var state questionledgers.RequirementState
 		var reason string
 		switch d.LatestState {
 		case questionledgers.DecisionAnswered:
-			state, reason = ReqMet, "answered"
+			state, reason = questionledgers.ReqMet, "answered"
 		case questionledgers.DecisionCleared:
-			state, reason = ReqVoid, "cleared"
+			state, reason = questionledgers.ReqVoid, "cleared"
 		default:
-			state, reason = ReqOpen, "awaiting_answer"
+			state, reason = questionledgers.ReqOpen, "awaiting_answer"
 		}
 		out = append(out, recordrelations.RequirementsRow{
 			Id:      d.DecisionID,
@@ -208,7 +208,7 @@ func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID,
 		if !r.KeptChanges {
 			continue
 		}
-		state, reason, ok := MapPromotionState(r.MergeStatus, r.ChangeState)
+		state, reason, ok := questionledgers.MapPromotionState(r.MergeStatus, r.ChangeState)
 		if !ok {
 			continue
 		}

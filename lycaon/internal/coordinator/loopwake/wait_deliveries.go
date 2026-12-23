@@ -29,9 +29,9 @@ type WaitDeliveriesDeps struct {
 	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 }
 type WaitDeliveries struct {
-	depsMu       sync.RWMutex
-	deps         WaitDeliveriesDeps
-	waitWinners  sync.Map
+	depsMu      sync.RWMutex
+	deps        WaitDeliveriesDeps
+	waitWinners sync.Map
 	// endedWaits holds wait ends that no resume turn delivers; the session's
 	// next turn opens with them.
 	endedMu       sync.Mutex

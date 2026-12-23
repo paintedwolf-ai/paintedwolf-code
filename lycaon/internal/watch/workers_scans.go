@@ -172,9 +172,9 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
 				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
 				out = append(out, MatchInput{
-					SourceKind:        "worker_decision_needed",
-					OccurrenceID:      occ,
-					Outcome:           awaitstore.OutcomeNeedsDecision,
+					SourceKind:   "worker_decision_needed",
+					OccurrenceID: occ,
+					Outcome:      awaitstore.OutcomeNeedsDecision,
 					Evidence: map[string]any{
 						"kind":            "worker_decision_needed",
 						"worker":          handle,
