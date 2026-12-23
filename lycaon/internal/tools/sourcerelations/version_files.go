@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,9 @@ type VersionNotRetainedError struct {
 func (e *VersionNotRetainedError) Error() string {
 	return fmt.Sprintf("version %s for %s is not retained", e.Version, e.SourcePath)
 }
+
+// Is reports the version's file as absent.
+func (e *VersionNotRetainedError) Is(target error) bool { return target == fs.ErrNotExist }
 
 // ToolReject builds the structured READ_PATH_NOT_FOUND rejection carrying the
 // version_not_retained fact for host utilities and Python.
@@ -355,13 +359,6 @@ func StageExternalVersionArgs(
 				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(rel))
 				continue
 			}
-			if _, notRetained := IsVersionNotRetained(err); notRetained {
-				if rewritten == nil {
-					rewritten = append([]string(nil), argv...)
-				}
-				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(rel))
-				continue
-			}
 			cleanupStage()
 			return nil, noop, err
 		}
@@ -397,20 +394,23 @@ func extractOutputVersionRel(cleanOutputDir, arg string) (string, bool) {
 	return "", false
 }
 
+// findVisibleRootByLabel finds the root a version path names, spelled as
+// rootBinder.label spells it: by label, or by id for a root without one.
 func findVisibleRootByLabel(roots []projectroot.RootRef, label string) (projectroot.RootRef, bool) {
+	unlabeled := projectroot.RootRef{}
 	for _, r := range roots {
 		if r.Outside || r.ID == "" {
 			continue
 		}
-		rLabel := strings.TrimSpace(r.Label)
-		if rLabel == "" {
-			rLabel = r.ID
-		}
-		if strings.EqualFold(rLabel, label) || r.ID == label {
+		own := strings.TrimSpace(r.Label)
+		if own != "" && strings.EqualFold(own, label) {
 			return r, true
 		}
+		if own == "" && r.ID == label {
+			unlabeled = r
+		}
 	}
-	return projectroot.RootRef{}, false
+	return unlabeled, unlabeled.ID != ""
 }
 
 func resolveVersionForFile(

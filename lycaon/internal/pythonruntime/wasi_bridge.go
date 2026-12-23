@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -229,15 +230,24 @@ func NewWorkspaceSysFS(cfg WorkspaceSysFSConfig) *WorkspaceSysFS {
 }
 
 // materialize lets the mount's host put a file in place before the guest
-// reads it. A file the host cannot provide reads as absent.
-func (w *WorkspaceSysFS) materialize(rel string) experimentalsys.Errno {
+// reads it. Only a file the host does not have reads as absent.
+func (w *WorkspaceSysFS) materialize(opID, rel string) experimentalsys.Errno {
 	if w.prepare == nil {
 		return 0
 	}
-	if err := w.prepare(w.ctx, rel); err != nil {
-		return experimentalsys.ENOENT
+	err := w.prepare(w.ctx, rel)
+	if err == nil {
+		return 0
 	}
-	return 0
+	errno := ErrnoEIO
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		errno = ErrnoENOENT
+	case errors.Is(err, fs.ErrPermission):
+		errno = ErrnoEACCES
+	}
+	w.recordOutcome(opID, errno)
+	return ErrnoToSys(errno)
 }
 
 type parentOpIDContextKey struct{}
@@ -377,8 +387,7 @@ func (w *WorkspaceSysFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 		return nil, sysErr
 	}
 	if !isWrite {
-		if vErr := w.materialize(rel); vErr != 0 {
-			w.recordOutcome(opID, ErrnoENOENT)
+		if vErr := w.materialize(opID, rel); vErr != 0 {
 			return nil, vErr
 		}
 	}
@@ -421,8 +430,7 @@ func (w *WorkspaceSysFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
 	}
-	if vErr := w.materialize(rel); vErr != 0 {
-		w.recordOutcome(opID, ErrnoENOENT)
+	if vErr := w.materialize(opID, rel); vErr != 0 {
 		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Stat(w.ctx, rel)
@@ -449,8 +457,7 @@ func (w *WorkspaceSysFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if sysErr != 0 {
 		return sys.Stat_t{}, sysErr
 	}
-	if vErr := w.materialize(rel); vErr != 0 {
-		w.recordOutcome(opID, ErrnoENOENT)
+	if vErr := w.materialize(opID, rel); vErr != 0 {
 		return sys.Stat_t{}, vErr
 	}
 	st, errno := w.adapter.Lstat(w.ctx, rel)

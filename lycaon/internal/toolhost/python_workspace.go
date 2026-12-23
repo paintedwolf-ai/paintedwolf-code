@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -62,6 +65,10 @@ func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) f
 		}
 		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
 		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, tc.Host.SessionOutputDir, rel)
+		var refused *toolrejection.ToolReject
+		if errors.As(err, &refused) {
+			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
+		}
 		return err
 	}
 }
