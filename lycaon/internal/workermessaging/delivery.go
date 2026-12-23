@@ -7,6 +7,7 @@ package workermessaging
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -163,12 +164,52 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 		role = workerrecords.RoleWorker
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}
-	refs := make([]workerrecords.MessageRef, 0, len(pending))
+	var outcomes workerrecords.MessageOutcomes
 	for _, item := range pending {
-		refs = append(refs, workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq})
+		ref := workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq}
+		switch item.Outcome {
+		case assembly.MessagePresented:
+			outcomes.Presented = append(outcomes.Presented, ref)
+		case assembly.MessageQueried:
+			outcomes.Queried = append(outcomes.Queried, ref)
+		case assembly.MessageScreened:
+			outcomes.Screened = append(outcomes.Screened, ref)
+		}
 	}
-	_, err := d.Records.Messages.RecordReads(ctx, actor, refs, workerrecords.ReadSourcePresented, responseID)
+	// A command result stays in later requests, so most repeat settled messages.
+	var err error
+	if outcomes.Queried, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Queried); err != nil {
+		return err
+	}
+	if outcomes.Screened, err = d.Records.Messages.NotRead(ctx, actor, outcomes.Screened); err != nil {
+		return err
+	}
+	_, err = d.Records.Messages.RecordOutcomes(ctx, actor, outcomes, responseID)
 	return err
+}
+
+// Unread keeps the messages that a coordinator session receives and has yet to
+// read. A worker reads its instructions from its round, never by query.
+func (d *Delivery) Unread(ctx context.Context, sessionID string, messages []api.CommandMessageRead) ([]api.CommandMessageRead, error) {
+	if d == nil || d.Records == nil || len(messages) == 0 {
+		return nil, nil
+	}
+	refs := make([]workerrecords.MessageRef, 0, len(messages))
+	for _, message := range messages {
+		refs = append(refs, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq})
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	unread, err := d.Records.Messages.NotRead(ctx, actor, refs)
+	if err != nil {
+		return nil, err
+	}
+	var out []api.CommandMessageRead
+	for _, message := range messages {
+		if slices.Contains(unread, workerrecords.MessageRef{WorkerID: message.WorkerID, Seq: message.Seq}) {
+			out = append(out, message)
+		}
+	}
+	return out, nil
 }
 
 // RoundFrame reads a worker session's running round for its every request.

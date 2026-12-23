@@ -44,6 +44,32 @@ components:
           description: Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
           items:
             $ref: '#/components/schemas/CommandProgramOutputWindow'
+        message_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandMessageReads'
+    CommandMessageReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+      required: [stdout_digest, messages]
+      properties:
+        stdout_digest: {type: string, description: SHA-256 of the stdout text delivered with this result.}
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandMessageRead'
+    CommandMessageRead:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [worker_id, round, seq, state]
+      properties:
+        worker_id: {type: string}
+        round: {type: integer, format: int64, minimum: 1}
+        seq: {type: integer, format: int64, minimum: 1}
+        state: {type: string, enum: [read_complete, read_incomplete, read_blocked], description: "Whether the message body arrived whole, was cut, or had text replaced by a screening notice."}
+        read_command: {type: string, description: Command that reads this one message whole. Present when the body was cut and fits one result.}
     CommandProgramOutputWindow:
       x-go-generate: true
       type: object

@@ -405,11 +405,12 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
+	plans := planRows(p, colInfo, s.records.BoundTableAliases)
+	credit := &plans.credit
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &plans)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {

@@ -20,7 +20,8 @@ const (
 // MessageState is one message's standing with its recipient. Sender and
 // recipient see the same state.
 type MessageState struct {
-	Read ReadState
+	Recipient Role
+	Read      ReadState
 	// ReadAt is when the recipient read it; empty until then.
 	ReadAt string
 	// OpenedRound is the latest round whose opening set holds the message;
@@ -44,8 +45,8 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 		return nil, err
 	}
 	out := map[int64]MessageState{}
-	add := func(seq int64, state ReadState, readAt string) {
-		out[seq] = MessageState{Read: state, ReadAt: readAt, OpenedRound: openings[seq]}
+	add := func(recipient Role, seq int64, state ReadState, readAt string) {
+		out[seq] = MessageState{Recipient: recipient, Read: state, ReadAt: readAt, OpenedRound: openings[seq]}
 	}
 	for _, reader := range []struct {
 		role      Role
@@ -66,14 +67,14 @@ func (m *Messages) MessageStates(ctx context.Context, actor Actor, workerID stri
 			return nil, err
 		}
 		for _, seq := range seqs {
-			add(seq, ReadStateUnread, "")
+			add(reader.role, seq, ReadStateUnread, "")
 		}
 		for seq := range blocks {
-			add(seq, ReadStateBlocked, "")
+			add(reader.role, seq, ReadStateBlocked, "")
 		}
 		// A read supersedes an earlier block.
 		for seq, read := range reads {
-			add(seq, ReadStateRead, read.ReadAt)
+			add(reader.role, seq, ReadStateRead, read.ReadAt)
 		}
 	}
 	return out, nil

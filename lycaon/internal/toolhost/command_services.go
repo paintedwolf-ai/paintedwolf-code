@@ -245,6 +245,8 @@ type ProgramServices struct {
 	Sessions       command.SessionOwners
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
+	// UnreadMessages finds the worker messages a program's output may complete.
+	UnreadMessages command.UnreadMessages
 	// SourceRuns records the run evidence of a program that ended parked.
 	SourceRuns command.SourceRunRecorder
 	// ExternalHidden withdraws the explicit external selector.
@@ -274,6 +276,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		return fmt.Errorf("command program evidence services are not configured")
 	}
 	programs.Provenance, programs.SourceObserver = services.Provenance, services.SourceObserver
+	programs.UnreadMessages = services.UnreadMessages
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder

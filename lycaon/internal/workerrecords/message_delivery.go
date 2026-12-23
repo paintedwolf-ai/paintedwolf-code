@@ -3,11 +3,13 @@ package workerrecords
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Messages answers what each side of a worker has been shown: the messages
@@ -96,10 +98,9 @@ func (m *Messages) ListOutstanding(ctx context.Context, actor Actor, workerID st
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	recipient := RoleWorker
+	recipient := sd.recipient()
 	framedName := ""
 	if sd == sideCoordinator {
-		recipient = RoleCoordinator
 		framedName = w.Name
 	}
 	var round sql.NullInt64
@@ -204,130 +205,183 @@ func listOutstandingWithQueries(
 	return page, nil
 }
 
-// RecordReads records read facts for an exact set of message identities using
-// the actor's session and host time. Every message must exist and be addressed
-// to the actor's side; the first read stands and repeats are no-ops. Returns
-// the number of newly written read rows.
-func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageRef, source ReadSource, ref string) (int, error) {
+// MessageOutcomes are the messages one answered request settled for its
+// recipient. A message it shows and also queried counts as shown.
+type MessageOutcomes struct {
+	Presented []MessageRef
+	Queried   []MessageRef
+	Screened  []MessageRef
+}
+
+var messageReadWrites = workcount.For("worker_message_reads")
+
+// RecordOutcomes writes one answered request's reads and blocks in one
+// transaction and returns the number of newly written read rows. Every message
+// must exist and be addressed to the actor's side; the first read stands,
+// repeats are no-ops, and a message this request reads takes no block.
+func (m *Messages) RecordOutcomes(ctx context.Context, actor Actor, outcomes MessageOutcomes, ref string) (int, error) {
 	if err := actor.check(); err != nil {
 		return 0, err
 	}
-	if !source.valid() {
-		return 0, ErrInvalidRead
-	}
-	if len(refs) == 0 {
+	if len(outcomes.Presented)+len(outcomes.Queried)+len(outcomes.Screened) == 0 {
 		return 0, nil
 	}
-	ref = strings.TrimSpace(ref)
 	tx, err := m.handle.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := m.q.WithTx(tx)
-	now := m.stamp()
-	type workerSide struct {
-		w  db.Workers
-		sd side
-	}
-	workers := make(map[string]workerSide, 1)
-	seen := make(map[MessageRef]struct{}, len(refs))
-	inserted := 0
-	for _, item := range refs {
-		workerID := strings.TrimSpace(item.WorkerID)
-		if workerID == "" || item.Seq <= 0 {
-			return 0, ErrInvalidRead
-		}
-		key := MessageRef{WorkerID: workerID, Seq: item.Seq}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		ws, ok := workers[workerID]
-		if !ok {
-			w, sd, err := loadWorker(ctx, q, actor, workerID)
+	w := outcomeWriter{q: m.q.WithTx(tx), actor: actor, now: m.stamp(), ref: strings.TrimSpace(ref), workers: map[string]outcomeWorker{}}
+	written := map[ReadSource]int64{}
+	settled := map[MessageRef]bool{}
+	total := 0
+	for _, reads := range []struct {
+		source ReadSource
+		refs   []MessageRef
+	}{{ReadSourcePresented, outcomes.Presented}, {ReadSourceQuery, outcomes.Queried}} {
+		for _, item := range reads.refs {
+			n, err := w.read(ctx, item, reads.source)
 			if err != nil {
 				return 0, err
 			}
-			ws = workerSide{w: w, sd: sd}
-			workers[workerID] = ws
+			settled[item] = true
+			written[reads.source] += n
+			total += int(n)
 		}
-		expected := RoleWorker
-		if ws.sd == sideCoordinator {
-			expected = RoleCoordinator
+	}
+	for _, item := range outcomes.Screened {
+		if settled[item] {
+			continue
 		}
-		msg, err := q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: ws.w.ID, Seq: item.Seq})
-		if db.IsNoRows(err) {
-			return 0, ErrMessageNotFound
-		}
-		if err != nil {
+		if err := w.block(ctx, item, BlockReasonScreened); err != nil {
 			return 0, err
 		}
-		if msg.RecipientRole != string(expected) {
-			return 0, ErrNotRecipient
-		}
-		n, err := q.InsertWorkerMessageRead(ctx, db.InsertWorkerMessageReadParams{
-			WorkerID:        ws.w.ID,
-			Seq:             item.Seq,
-			ReaderSessionID: actor.SessionID,
-			ReadAt:          now,
-			Source:          string(source),
-			Ref:             ref,
-		})
-		if err != nil {
-			return 0, err
-		}
-		inserted += int(n)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
-	return inserted, nil
+	for source, n := range written {
+		messageReadWrites.Add(string(source), n)
+	}
+	return total, nil
+}
+
+// RecordReads records read facts for an exact set of message identities.
+func (m *Messages) RecordReads(ctx context.Context, actor Actor, refs []MessageRef, source ReadSource, ref string) (int, error) {
+	switch source {
+	case ReadSourcePresented:
+		return m.RecordOutcomes(ctx, actor, MessageOutcomes{Presented: refs}, ref)
+	case ReadSourceQuery:
+		return m.RecordOutcomes(ctx, actor, MessageOutcomes{Queried: refs}, ref)
+	default:
+		return 0, ErrInvalidRead
+	}
 }
 
 // RecordBlock records that a message could not be shown whole to the actor's
-// session. The message must exist and be addressed to the actor's side.
+// session.
 func (m *Messages) RecordBlock(ctx context.Context, actor Actor, workerID string, seq int64, reason BlockReason) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	if seq <= 0 || !reason.valid() {
+	if !reason.valid() {
 		return ErrInvalidBlock
 	}
-	tx, err := m.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	_, err := m.RecordOutcomes(ctx, actor, MessageOutcomes{Screened: []MessageRef{{WorkerID: workerID, Seq: seq}}}, "")
+	return err
+}
+
+type outcomeWorker struct {
+	w  db.Workers
+	sd side
+}
+
+type outcomeWriter struct {
+	q        *db.Queries
+	actor    Actor
+	now, ref string
+	workers  map[string]outcomeWorker
+}
+
+// received returns the worker of a message addressed to the actor's side.
+func (o *outcomeWriter) received(ctx context.Context, item MessageRef) (db.Workers, error) {
+	ws, ok := o.workers[item.WorkerID]
+	if !ok {
+		w, sd, err := loadWorker(ctx, o.q, o.actor, item.WorkerID)
+		if err != nil {
+			return db.Workers{}, err
+		}
+		ws = outcomeWorker{w: w, sd: sd}
+		o.workers[item.WorkerID] = ws
 	}
-	defer func() { _ = tx.Rollback() }()
-	q := m.q.WithTx(tx)
-	w, sd, err := loadWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return err
-	}
-	expected := RoleWorker
-	if sd == sideCoordinator {
-		expected = RoleCoordinator
-	}
-	msg, err := q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: w.ID, Seq: seq})
+	msg, err := o.q.GetWorkerMessageBySeq(ctx, db.GetWorkerMessageBySeqParams{WorkerID: ws.w.ID, Seq: item.Seq})
 	if db.IsNoRows(err) {
-		return ErrMessageNotFound
+		return db.Workers{}, ErrMessageNotFound
 	}
+	if err != nil {
+		return db.Workers{}, err
+	}
+	if msg.RecipientRole != string(ws.sd.recipient()) {
+		return db.Workers{}, ErrNotRecipient
+	}
+	return ws.w, nil
+}
+
+func (o *outcomeWriter) read(ctx context.Context, item MessageRef, source ReadSource) (int64, error) {
+	if strings.TrimSpace(item.WorkerID) == "" || item.Seq <= 0 {
+		return 0, ErrInvalidRead
+	}
+	w, err := o.received(ctx, item)
+	if err != nil {
+		return 0, err
+	}
+	return o.q.InsertWorkerMessageRead(ctx, db.InsertWorkerMessageReadParams{
+		WorkerID: w.ID, Seq: item.Seq, ReaderSessionID: o.actor.SessionID, ReadAt: o.now, Source: string(source), Ref: o.ref,
+	})
+}
+
+func (o *outcomeWriter) block(ctx context.Context, item MessageRef, reason BlockReason) error {
+	if strings.TrimSpace(item.WorkerID) == "" || item.Seq <= 0 {
+		return ErrInvalidBlock
+	}
+	w, err := o.received(ctx, item)
 	if err != nil {
 		return err
 	}
-	if msg.RecipientRole != string(expected) {
-		return ErrNotRecipient
+	_, err = o.q.InsertWorkerMessageBlock(ctx, db.InsertWorkerMessageBlockParams{
+		WorkerID: w.ID, Seq: item.Seq, ReaderSessionID: o.actor.SessionID, Reason: string(reason), At: o.now,
+	})
+	return err
+}
+
+// NotRead keeps the messages addressed to the actor's side that hold no read of
+// the actor's session. A blocked message stays, because a later read supersedes
+// its block; messages of workers the actor cannot see are dropped.
+func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) ([]MessageRef, error) {
+	if err := actor.check(); err != nil {
+		return nil, err
 	}
-	if _, err := q.InsertWorkerMessageBlock(ctx, db.InsertWorkerMessageBlockParams{
-		WorkerID:        w.ID,
-		Seq:             seq,
-		ReaderSessionID: actor.SessionID,
-		Reason:          string(reason),
-		At:              m.stamp(),
-	}); err != nil {
-		return err
+	states := map[string]map[int64]MessageState{}
+	sides := map[string]side{}
+	var out []MessageRef
+	for _, item := range refs {
+		if _, loaded := states[item.WorkerID]; !loaded {
+			w, sd, err := loadWorker(ctx, m.q, actor, item.WorkerID)
+			if errors.Is(err, ErrWorkerNotFound) {
+				states[item.WorkerID] = nil
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if states[item.WorkerID], err = m.MessageStates(ctx, actor, w.ID); err != nil {
+				return nil, err
+			}
+			sides[item.WorkerID] = sd
+		}
+		state, known := states[item.WorkerID][item.Seq]
+		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != ReadStateRead {
+			out = append(out, item)
+		}
 	}
-	return tx.Commit()
+	return out, nil
 }
 
 // History reads a worker's messages before a sequence, newest first. Reading

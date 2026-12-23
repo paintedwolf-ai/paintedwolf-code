@@ -182,7 +182,7 @@ func (f format) line(cols []string, values []any, header bool) (string, error) {
 	return b.String(), nil
 }
 
-func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, delivery *rowDelivery, credit *rowCreditPlan) (*output, error) {
+func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, delivery *rowDelivery, plans *rowPlans) (*output, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
@@ -192,7 +192,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		return out, rows.Err()
 	}
 	if f.mode == "column" {
-		out, mappings, err := f.columns(ctx, rows, cols, left, remaining, credit)
+		out, mappings, err := f.columns(ctx, rows, cols, left, remaining, plans)
 		if err != nil {
 			return nil, err
 		}
@@ -273,14 +273,14 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		}
 		chunk := []byte(prefix + row)
 		var mappings []toolcontract.StreamSourceMapping
-		if pin, ok := credit.rowPin(f.mode, values, []byte(row)); ok {
-			mappings = []toolcontract.StreamSourceMapping{{
+		for _, pin := range plans.pins(f.mode, values, []byte(row)) {
+			mappings = append(mappings, toolcontract.StreamSourceMapping{
 				Source:          pin,
 				SourceStartByte: 0,
 				SourceEndByte:   int64(len(row)),
 				OutputStartByte: int64(len(prefix)),
 				OutputEndByte:   int64(len(prefix) + len(row)),
-			}}
+			})
 		}
 		if err := delivery.row(chunk, mappings...); err != nil {
 			return nil, err
@@ -296,7 +296,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 	return out, rows.Err()
 }
 
-func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int, credit *rowCreditPlan) (*output, []toolcontract.StreamSourceMapping, error) {
+func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int, plans *rowPlans) (*output, []toolcontract.StreamSourceMapping, error) {
 	out := &output{}
 	widths := make([]int, len(cols))
 	values := make([]any, len(cols))
@@ -323,7 +323,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, nil, err
 		}
-		if credit.active() {
+		if plans.active() {
 			cloned := make([]any, len(values))
 			copy(cloned, values)
 			rawRows = append(rawRows, cloned)
@@ -424,7 +424,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		}
 		if i < len(rawRows) {
 			rowBytes := out.Bytes()[rowStart:out.Len()]
-			if pin, ok := credit.rowPin(f.mode, rawRows[i], rowBytes); ok {
+			for _, pin := range plans.pins(f.mode, rawRows[i], rowBytes) {
 				mappings = append(mappings, toolcontract.StreamSourceMapping{
 					Source:          pin,
 					SourceStartByte: 0,

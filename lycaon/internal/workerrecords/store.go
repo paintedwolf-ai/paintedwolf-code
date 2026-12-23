@@ -217,6 +217,14 @@ const (
 	sideWorker
 )
 
+// recipient is the role that messages to this side are addressed to.
+func (s side) recipient() Role {
+	if s == sideCoordinator {
+		return RoleCoordinator
+	}
+	return RoleWorker
+}
+
 func actorSide(w db.Workers, actor Actor) side {
 	switch {
 	case actor.SessionID == w.SessionID:

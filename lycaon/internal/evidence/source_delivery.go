@@ -161,6 +161,24 @@ func ParseRecordSourcePin(sourceID string) (relation, identity string, ok bool) 
 	return relation, identity, true
 }
 
+// ConfirmRecordRow checks that delivered is one record row, whole and unchanged.
+func ConfirmRecordRow(pin toolcontract.SourcePin, delivered []byte, mapping toolcontract.StreamSourceMapping) error {
+	if pin.StartByte != 0 || pin.EndByte != int64(len(delivered)) || mapping.Source != pin {
+		return fmt.Errorf("delivered record pin mismatch")
+	}
+	if pin.Representation != toolcontract.UTF8SourceBytes || !utf8.Valid(delivered) {
+		return fmt.Errorf("delivered record is not exact UTF-8 text")
+	}
+	if mapping.SourceStartByte != 0 || mapping.SourceEndByte != pin.EndByte || mapping.OutputStartByte != 0 || mapping.OutputEndByte != int64(len(delivered)) {
+		return fmt.Errorf("delivered record row was cut before delivery")
+	}
+	digest := sha256.Sum256(delivered)
+	if pin.SHA256 != hex.EncodeToString(digest[:]) || pin.Revision == "" {
+		return fmt.Errorf("delivered record bytes were modified or screened")
+	}
+	return nil
+}
+
 // ConfirmDeliveredRecord confirms an exact delivered record row against its
 // provenance pin. Any cut, screening, or byte modification fails digest or
 // span validation and earns no credit.
@@ -172,19 +190,11 @@ func ConfirmDeliveredRecord(relation, identity, kind string, pin toolcontract.So
 	if len(delivered) == 0 || len(delivered) > EvidenceCaptureBodyCapBytes {
 		return out, fmt.Errorf("delivered record bytes out of bounds")
 	}
-	expectedID := "record:" + relation + "/" + identity
-	if pin.SourceID != expectedID || pin.StartByte != 0 || pin.EndByte != int64(len(delivered)) || mapping.Source != pin {
+	if pin.SourceID != "record:"+relation+"/"+identity {
 		return out, fmt.Errorf("delivered record pin mismatch")
 	}
-	if pin.Representation != toolcontract.UTF8SourceBytes || !utf8.Valid(delivered) {
-		return out, fmt.Errorf("delivered record is not exact UTF-8 text")
-	}
-	if mapping.SourceStartByte != 0 || mapping.SourceEndByte != pin.EndByte || mapping.OutputStartByte != 0 || mapping.OutputEndByte != int64(len(delivered)) {
-		return out, fmt.Errorf("delivered record row was cut before delivery")
-	}
-	digest := sha256.Sum256(delivered)
-	if pin.SHA256 != hex.EncodeToString(digest[:]) || pin.Revision == "" {
-		return out, fmt.Errorf("delivered record bytes were modified or screened")
+	if err := ConfirmRecordRow(pin, delivered, mapping); err != nil {
+		return out, err
 	}
 	binding := ActiveBinding()
 	shape := binding.KindShape(kind)
