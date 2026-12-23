@@ -193,7 +193,7 @@ type ProgramProvenanceTarget struct {
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
 	// SourceTool is the tool the record is about; empty means a command program.
-	SourceTool string `json:",omitempty"`
+	SourceTool       string `json:",omitempty"`
 	ProgramID        string
 	UntrustedContent bool
 	ObservedURLs     []string

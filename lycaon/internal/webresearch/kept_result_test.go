@@ -23,7 +23,7 @@ func TestFetchHandsOverTheWholePageWhateverTheReplyShows(t *testing.T) {
 	url := testHTTPServer(t, "text/plain", page.String())
 	for name, args := range map[string]fetchURLToolArgs{
 		"outline": {},
-		"range": {Offset: 3, Limit: 2},
+		"range":   {Offset: 3, Limit: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := &tools.ToolInvocationOut{}
