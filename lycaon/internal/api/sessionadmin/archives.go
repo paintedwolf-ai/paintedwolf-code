@@ -51,7 +51,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	wireBudget, err := archiveWire()
 	if err != nil {
-		fail(err)
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	// JSON decoder growth, decoded strings and base64 bytes. Retain the
@@ -77,7 +77,7 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 	}
 	budget, err := archiveSQLite()
 	if err != nil {
-		fail(err)
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	f, err := s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile)
