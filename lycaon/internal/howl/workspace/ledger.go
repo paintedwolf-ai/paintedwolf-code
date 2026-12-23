@@ -176,7 +176,7 @@ func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, erro
 		return "", err
 	}
 	if owner != key {
-		return "", ErrUnavailable
+		return "", damaged("records name belongs to another database")
 	}
 	return key, nil
 }

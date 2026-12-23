@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,7 +83,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	}
 	validate := func(ctx context.Context) error {
 		if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
-			return workspace.ErrUnavailable
+			return workspace.ErrStale
 		}
 		return f.Guard(ctx, keys, func() error { return nil })
 	}
@@ -116,11 +115,7 @@ func databaseGuestRefusalCode(err error) string {
 }
 
 func databaseGuestStop(err error) *toolrejection.ToolReject {
-	kind := shell.Kind(err)
-	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
-		kind = shell.Stale
-	}
-	return DatabaseStop(kind, err, shell.Result{})
+	return DatabaseStop(shell.Kind(err), err, shell.Result{})
 }
 
 // databaseGuestRefusal is the token a guest exception carries: the database
