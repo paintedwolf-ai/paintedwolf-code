@@ -141,33 +141,10 @@ func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, erro
 }
 
 func ensureContentDigestColumn(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(decl_files)")
-	if err != nil {
+	var present int
+	err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('decl_files') WHERE name = 'content_sha256'").Scan(&present)
+	if err != nil || present > 0 {
 		return err
-	}
-	hasCol := false
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if name == "content_sha256" {
-			hasCol = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if hasCol {
-		return nil
 	}
 	_, err = tx.ExecContext(ctx, "ALTER TABLE decl_files ADD COLUMN content_sha256 TEXT NOT NULL DEFAULT ''")
 	return err

@@ -225,11 +225,9 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					}
 					attemptsAfterPin = len(tr.attempts)
 					editorAfterPin = len(docs.opened)
-				} else {
-					// Delivered pin reuse must perform zero additional scan attempts or captures.
-					if len(tr.attempts) != attemptsAfterPin || len(docs.opened) != editorAfterPin {
-						t.Fatalf("delivered pin reuse performed extra work: attempts %d->%d editor %d->%d", attemptsAfterPin, len(tr.attempts), editorAfterPin, len(docs.opened))
-					}
+				} else if len(tr.attempts) != attemptsAfterPin || len(docs.opened) != editorAfterPin {
+					// A delivered pin is reused without another scan attempt or capture.
+					t.Fatalf("delivered pin reuse performed extra work: attempts %d->%d editor %d->%d", attemptsAfterPin, len(tr.attempts), editorAfterPin, len(docs.opened))
 				}
 			}
 			v.Close()

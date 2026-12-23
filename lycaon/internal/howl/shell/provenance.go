@@ -238,7 +238,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if err := validLease(ctx, lease); err != nil {
 			return nil, err
 		}
-		data, err := s.module.Load(alias, names, scope)
+		data, err := s.module.Load(ctx, alias, names, scope)
 		if err != nil {
 			return nil, err
 		}

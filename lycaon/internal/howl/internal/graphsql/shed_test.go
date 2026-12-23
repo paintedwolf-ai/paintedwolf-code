@@ -124,7 +124,7 @@ func TestShedAtImageLimits(t *testing.T) {
 		s := &shedding{answers: []answer{{full, fullAnalysis}, {narrow, narrowAnalysis}}, limited: limited, limit: step.limit}
 		m, c := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		work := m.Work()
 		counts := s.loads == step.loads && s.trims == step.trims && s.fallback == step.fallback && work.Trimmed == int64(step.trims) && work.Narrowed == int64(step.narrowed) && work.Limited == int64(step.fallback)
 		if step.typed {
@@ -170,7 +170,7 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 		s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: tc.limit, next: tc.next, second: tc.second}
 		m, _ := setup(t, s)
 		m.Begin(t.Context())
-		_, err := m.Load("main", []string{"calls"}, evidence.Scope{})
+		_, err := m.Load(t.Context(), "main", []string{"calls"}, evidence.Scope{})
 		m.End()
 		if errors.Is(err, ErrGeneration) != tc.changed || tc.changed && errors.Is(err, graph.ErrLimit) || err != nil && s.charged() != 0 {
 			t.Fatalf("%s: err=%v source=%+v", tc.name, err, s)

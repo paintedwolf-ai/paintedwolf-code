@@ -82,12 +82,12 @@ func (m *Module) End() { m.statement = nil; m.scans = nil }
 // Load validates an entire relation before publishing even its first row.
 // A source can include extra evidence in the returned snapshot. SQL can
 // only open relations observed by the statement authorizer.
-func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
+func (m *Module) Load(ctx context.Context, alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
 	root := m.aliases[alias]
 	if root == nil || m.statement == nil {
 		return relation.Snapshot{}, errors.New("unbound graph scope")
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
 	names = slices.Clone(names)
@@ -137,7 +137,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	}
 	root.clear()
 	m.yield(alias)
-	snapshot, err := load(m.statement, names)
+	snapshot, err := load(ctx, names)
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
@@ -157,13 +157,13 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
 		return relation.Snapshot{}, ErrGeneration
 	}
-	release, err = m.reserve(m.statement, root, snapshot)
+	release, err = m.reserve(ctx, root, snapshot)
 	if errors.Is(err, graph.ErrLimit) {
 		if snapRelease != nil {
 			snapRelease()
 			snapRelease = nil
 		}
-		snapshot, release, err = m.shed(root, load, names, snapshot)
+		snapshot, release, err = m.shed(ctx, root, load, names, snapshot)
 		if err == nil && snapshot.Retain != nil {
 			snapRelease = snapshot.Retain()
 		}
@@ -177,7 +177,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 		if !ok {
 			return relation.Snapshot{}, fmt.Errorf("unknown graph relation %s", name)
 		}
-		if err := o.Validate(m.statement, rows); err != nil {
+		if err := o.Validate(ctx, rows); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
@@ -189,7 +189,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 			return relation.Snapshot{}, fmt.Errorf("missing graph relation %s", name)
 		}
 	}
-	if err := m.statement.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return relation.Snapshot{}, err
 	}
 	lease := &imageLease{refs: 1, release: release, snapRelease: snapRelease}

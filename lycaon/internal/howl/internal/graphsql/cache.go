@@ -122,20 +122,20 @@ var ErrGeneration = errors.New("graph generation changed")
 // is dropped and the statement analyzed again leaving room for the image, so
 // the files that fit are kept and the rest are omitted with
 // resource_limit. Only when no room remains is every input omitted.
-func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
+func (m *Module) shed(ctx context.Context, s *scope, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
 	limited, ok := s.source.(relation.LimitedSource)
 	if !ok {
 		return relation.Snapshot{}, nil, graph.ErrLimit
 	}
 	if trimAll(limited) {
 		m.work.Trimmed++
-		snapshot, release, err := m.within(s, limited, load, names, loaded)
+		snapshot, release, err := m.within(ctx, s, limited, load, names, loaded)
 		if !errors.Is(err, graph.ErrLimit) {
 			return snapshot, release, err
 		}
 		trimAll(limited)
 	}
-	snapshot, err := limited.LoadLimited(m.statement, names)
+	snapshot, err := limited.LoadLimited(ctx, names)
 	if err != nil {
 		return relation.Snapshot{}, nil, err
 	}
@@ -143,7 +143,7 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 		return relation.Snapshot{}, nil, ErrGeneration
 	}
 	m.work.Limited++
-	release, err := m.reserve(m.statement, s, snapshot)
+	release, err := m.reserve(ctx, s, snapshot)
 	return snapshot, release, err
 }
 
@@ -180,26 +180,26 @@ func trimAll(limited relation.LimitedSource) bool {
 // its omission rows, so a narrower answer can need a larger image; the room
 // then grows to that need and the statement is analyzed again, a bounded
 // number of times.
-func (m *Module) within(s *scope, limited relation.LimitedSource, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
-	room, err := m.imageCost(m.statement, loaded)
+func (m *Module) within(ctx context.Context, s *scope, limited relation.LimitedSource, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
+	room, err := m.imageCost(ctx, loaded)
 	for range maxNarrowing {
 		if err != nil {
 			return relation.Snapshot{}, nil, err
 		}
-		snapshot, err := load(relation.WithRoom(m.statement, room), names)
+		snapshot, err := load(relation.WithRoom(ctx, room), names)
 		if err == nil && snapshot.ID != loaded.ID {
 			err = ErrGeneration
 		}
 		var need int64
 		if err == nil {
-			need, err = m.imageCost(m.statement, snapshot)
+			need, err = m.imageCost(ctx, snapshot)
 		}
 		if err != nil {
 			return relation.Snapshot{}, nil, err
 		}
 		m.work.Narrowed++
 		if need <= room {
-			release, err := s.budget.Reserve(m.statement, s.rootID, need)
+			release, err := s.budget.Reserve(ctx, s.rootID, need)
 			return snapshot, release, err
 		}
 		trimAll(limited)

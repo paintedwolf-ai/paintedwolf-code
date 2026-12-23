@@ -64,7 +64,7 @@ func TestCalleeCursorPinsSnapshotAcrossInterleavedQuery(t *testing.T) {
 	// Statement 1: open cursor over lib.alpha without ORDER BY so SQLite
 	// streams directly from the virtual-table cursor across Next calls.
 	m.Begin(ctx)
-	if _, err := m.Load("main", []string{"calls"}, evidence.Scope{Callee: "lib.alpha"}); err != nil {
+	if _, err := m.Load(ctx, "main", []string{"calls"}, evidence.Scope{Callee: "lib.alpha"}); err != nil {
 		t.Fatalf("load alpha: %v", err)
 	}
 	rowsA, err := c.QueryContext(ctx, "SELECT caller, callee FROM calls WHERE callee = 'lib.alpha'")
@@ -84,7 +84,7 @@ func TestCalleeCursorPinsSnapshotAcrossInterleavedQuery(t *testing.T) {
 
 	// Statement 2 while rowsA is open: query lib.beta.
 	m.Begin(ctx)
-	if _, err := m.Load("main", []string{"calls"}, evidence.Scope{Callee: "lib.beta"}); err != nil {
+	if _, err := m.Load(ctx, "main", []string{"calls"}, evidence.Scope{Callee: "lib.beta"}); err != nil {
 		t.Fatalf("load beta: %v", err)
 	}
 	rowsB, err := c.QueryContext(ctx, "SELECT caller, callee FROM calls WHERE callee = 'lib.beta'")

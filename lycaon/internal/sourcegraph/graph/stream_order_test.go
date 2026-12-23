@@ -225,6 +225,7 @@ func (l *historyLease) Base(context.Context) (View, error) { return l.base, nil 
 // Whatever a source keeps from earlier queries, and whichever they were, the
 // next query answers as it would have alone, with room for any number of files.
 func TestAnswersIgnoreEarlierQueries(t *testing.T) {
+	t.Parallel()
 	const count = 34 // enough to be answered from file summaries
 	now, before := fixture(map[string]string{}), fixture(map[string]string{})
 	before.id.SnapshotID = "zero"

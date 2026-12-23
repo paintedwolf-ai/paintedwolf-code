@@ -43,6 +43,7 @@ func orderProject(t *testing.T) string {
 // A state account smaller than the sources keeps the text of only some files.
 // Which files those are depends on earlier queries, and no answer may show it.
 func TestDatabaseAnswersIgnoreEarlierQueries(t *testing.T) {
+	t.Parallel()
 	root := orderProject(t)
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
