@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 2c95d2e50f286df8e45efca48d835e68d119a9e43f3ca8b9b2276087f60a9e38
+DDL SHA-256 e643df9d893c30dfeba8d65ad516833e2882ab93c1ec4ec5d7044e4b31f7ec46
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -418,7 +418,7 @@ CREATE TABLE path_reservations(path TEXT NOT NULL, task_id TEXT NOT NULL, leg_la
 ## records.overlay_paths
 
 ```sql
-CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, renamed_from TEXT, added INTEGER, deleted INTEGER, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, renamed_from TEXT, complete INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
 ```
 
 ## records.shared_findings

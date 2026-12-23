@@ -93,7 +93,7 @@ var compiled = []Relation{
 	{Name: Observations, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"snippet"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"handle_id", "session_id", "message_id", "worker_id", "agent_type", "leg_id", "run_id", "tool", "operation", "kind", "root_id", "path", "line", "end_line", "url", "status", "exit_code", "rejection_code", "untrusted", "trust", "verified", "resolution", "is_current", "line_count", "complete", "snippet", "created_at"}, Arguments: []string{"scope"}},
 	{Name: OverlayConflicts, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "root_id", "path", "status", "preview", "preview_id"}, Arguments: nil},
 	{Name: OverlayOverlaps, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"root_id", "path", "overlay_count"}, Arguments: nil},
-	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path", "renamed_from"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "renamed_from", "added", "deleted", "complete"}, Arguments: nil},
+	{Name: OverlayPaths, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"worker_id", "path", "renamed_from"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "worker_id", "root_id", "path", "change_kind", "renamed_from", "complete"}, Arguments: nil},
 	{Name: PathReservations, Database: "records", Kind: "coordination", Owner: "handoff", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"path", "leg_label"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"path", "task_id", "leg_label"}, Arguments: nil},
 	{Name: Processes, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"pid", "ppid", "name", "state", "owned", "job_id", "started_at"}, Arguments: nil},
 	{Name: PromotionOrder, Database: "records", Kind: "coordination", Owner: "worker_merge", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"overlay_id", "task_id", "position", "order_kind", "after", "blocked_by", "promotable"}, Arguments: nil},
@@ -526,15 +526,13 @@ type OverlayPathsRow struct {
 	Path        string
 	ChangeKind  string
 	RenamedFrom *string
-	Added       *int64
-	Deleted     *int64
 	Complete    int64
 	// RowUntrusted marks whether this row carries untrusted content.
 	RowUntrusted bool
 }
 
 func (r OverlayPathsRow) values() []any {
-	return []any{r.OverlayId, r.WorkerId, r.RootId, r.Path, r.ChangeKind, text(r.RenamedFrom), integer(r.Added), integer(r.Deleted), r.Complete}
+	return []any{r.OverlayId, r.WorkerId, r.RootId, r.Path, r.ChangeKind, text(r.RenamedFrom), r.Complete}
 }
 func (r OverlayPathsRow) isUntrusted() bool { return r.RowUntrusted }
 
