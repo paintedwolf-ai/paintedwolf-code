@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -42,7 +43,11 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 		CanWriteScratch:          canWriteScratch,
 	}
 	for i := range out.Metas {
-		out.Metas[i].ArgsSchema = scratchexport.ProjectSchema(out.Metas[i].Name, out.Metas[i].ArgsSchema, elig)
+		meta := &out.Metas[i]
+		meta.ArgsSchema = scratchexport.ProjectSchema(meta.Name, meta.ArgsSchema, elig)
+		if scratchexport.ToolSupportsSaveAs(meta.Name) {
+			out.selection.Reproject(*meta, modelcall.ToolSaveAs, elig.Allowed(meta.Name))
+		}
 	}
 	out.DeferredSchemas = scratchexport.ProjectDeferredSchemas(out.DeferredSchemas, elig)
 }

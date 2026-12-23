@@ -239,7 +239,7 @@ def test_read_repaired_output_view():
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	}
-	rawCmdPy, err := f.Call(t, t.Context(), "pytest -s -q test_output_view_a6.py")
+	rawCmdPy, err := f.Call(t, t.Context(), `output="$output" pytest -s -q test_output_view_a6.py`)
 	testutil.FailErr(t, "run embedded Python (pytest) via command", err)
 	outCmdPy := decodeProgramOutcome(t, rawCmdPy)
 	if outCmdPy.Status != 0 || !strings.Contains(outCmdPy.Stdout, "1 passed") {
@@ -543,7 +543,7 @@ print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().
 		ToolCtx: revokedTC,
 		Mode:    "code",
 		Code:    probeCode,
-		Env:     map[string]string{"output": f.OutputDir},
+		Env:     map[string]string{"output": f.OutputDir, "scratch": f.ScratchDir},
 		RootID:  "r1",
 	})
 	testutil.FailErr(t, "embedded ExecuteCommand after output authority removal", err)

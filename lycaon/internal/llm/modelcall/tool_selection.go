@@ -29,13 +29,14 @@ const (
 	ToolProgress       ToolAuthority = "progress"
 	ToolCommandEffects ToolAuthority = "command_effects"
 	ToolPythonSecrets  ToolAuthority = toolschema.PythonSecretClause
+	ToolSaveAs         ToolAuthority = toolschema.SaveAsArgument
 )
 
 // IsAdmittedSchemaAuthority reports whether a is an admitted schema-projection
 // authority for a surviving tool definition change.
 func IsAdmittedSchemaAuthority(a ToolAuthority) bool {
 	switch a {
-	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects, ToolPythonSecrets:
+	case ToolSpawnScope, ToolVerdict, ToolProgress, ToolCommandEffects, ToolPythonSecrets, ToolSaveAs:
 		return true
 	default:
 		return false
@@ -76,6 +77,26 @@ func (s ToolSelection) Decide(input, offer tools.ToolMeta, authority, schema Too
 		Authority: authority, Schema: schema, Input: before, Offered: after,
 		Option: sha256.Sum256(data), Binding: sha256.Sum256([]byte(binding)),
 	}
+}
+
+// Reproject records a projection applied after the offer was decided, so the
+// decision names the schema the request carries.
+func (s ToolSelection) Reproject(offer tools.ToolMeta, schema ToolAuthority, option any) {
+	id := toolSourceID(offer.Name)
+	decision, decided := s[id]
+	if !decided || decision.Offered == [sha256.Size]byte{} {
+		return
+	}
+	data, err := json.Marshal(option)
+	if err != nil {
+		return
+	}
+	offered, n := toolMetaDigest(offer)
+	if n == 0 {
+		return
+	}
+	decision.Offered, decision.Schema, decision.Option = offered, schema, sha256.Sum256(data)
+	s[id] = decision
 }
 
 // Withhold records a negative decision even when no schema reaches the request.

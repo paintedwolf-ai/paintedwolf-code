@@ -50,13 +50,7 @@ func toolWireProjectionBytes(msg api.Message) int {
 // eligible) for a MessageRoleTool payload so the first pass of fitToolOutput
 // reserves close to the final wire budget.
 func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.MessageOrigin, run toolInvocation, toolCtx tools.ToolContext) int {
-	content := "x"
-	var handles []string
-	if run.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)) {
-		const sampleHandle = "command#9999"
-		content = guidance.PrependHandleTag(content, sampleHandle)
-		handles = []string{sampleHandle}
-	}
+	const content = "x"
 	probe := api.Message{
 		ID:              uuid.Nil.String(),
 		Role:            api.MessageRoleTool,
@@ -64,7 +58,7 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 		Authority:       api.ContentAuthorityNone,
 		TrustTier:       api.ContentTrustTierUntrusted,
 		Content:         content,
-		EvidenceHandles: handles,
+		EvidenceHandles: deliveryHandles(run.captures.sourceDeliveries),
 		ToolResult: &api.ToolResult{
 			Tool:       tc.Name,
 			ToolCallID: tc.ID,
@@ -72,7 +66,27 @@ func toolWireProjectionOverhead(sess *api.Session, tc api.ToolCall, origin api.M
 			Invocation: receiptForMeasure(tc, run, toolCtx),
 		},
 	}
-	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len("x"))
+	tagForMeasure(sess, tc, run, &probe)
+	return max(toolWireDataHeaderBytes, toolWireProjectionBytes(probe)-len(content))
+}
+
+// tagForMeasure writes the evidence tags the commit will write: one for each
+// source the program delivered with what it covered, and one for the handle the
+// commit mints, for which the longest expected handle stands in.
+func tagForMeasure(sess *api.Session, tc api.ToolCall, run toolInvocation, msg *api.Message) {
+	const unminted = "command#9999"
+	if run.captures.commandProgram != nil {
+		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
+		tagProgramRow(msg)
+		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
+		return
+	}
+	if sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args) {
+		msg.Content = guidance.PrependHandleTag(msg.Content, unminted)
+		msg.ToolResult.Content = msg.Content
+		msg.EvidenceHandles = append(slices.Clone(msg.EvidenceHandles), unminted)
+		stateCoverage(msg, deliveryCoverage(run.captures.sourceDeliveries))
+	}
 }
 
 // receiptForMeasure holds the facts the settled receipt will show the model, so
@@ -196,15 +210,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		probeMsg := probe.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &candidate)
 		if probeMsg.ToolResult != nil {
 			probeMsg.ToolResult.Invocation = receiptForMeasure(tc, candidate, toolCtx)
-			// Account for the evidence handle tag prepended during commit enrichment
-			// so the initial fit reserves exact handle + projection overhead cleanly.
-			if candidate.captures.commandProgram != nil || (sess != nil && toolEvidenceEligible(candidate, tc.Name, tc.Args)) {
-				sampleHandle := "command#9999"
-				tagged := guidance.PrependHandleTag(probeMsg.Content, sampleHandle)
-				probeMsg.Content = tagged
-				probeMsg.ToolResult.Content = tagged
-				probeMsg.EvidenceHandles = append(append([]string(nil), probeMsg.EvidenceHandles...), sampleHandle)
-			}
+			tagForMeasure(sess, tc, candidate, &probeMsg)
 		}
 		return toolWireProjectionBytes(probeMsg)
 	}

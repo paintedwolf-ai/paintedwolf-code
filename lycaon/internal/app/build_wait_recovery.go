@@ -109,7 +109,9 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			Name: "live-output-views", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: []string{viewsRecovery.Name},
 			Run: func(ctx context.Context) error {
-				return b.sessionFiles().recoverLiveViews(ctx, outputViews)
+				return b.sessionFiles().eachOutputDirectory(ctx, func(sessionID, dir string) error {
+					return outputViews.RecoverInterruptedLiveViews(ctx, sessionID, dir)
+				})
 			},
 		}
 		if err := b.registerRecovery(liveViewsRecovery); err != nil {
@@ -123,7 +125,12 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				Name: "scratch-export-intents", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 				After: append([]string(nil), leases.After...),
 				Run: func(ctx context.Context) error {
-					return b.sessionFiles().recoverScratchExports(ctx, scratchExport)
+					return b.sessionFiles().eachScratchDirectory(ctx, func(sessionID, scratchDir, metaDir string) error {
+						if _, err := scratchExport.Recover(ctx, metaDir, scratchDir, sessionID); err != nil {
+							return fmt.Errorf("scratch export recovery for session %q: %w", sessionID, err)
+						}
+						return nil
+					})
 				},
 			}
 			if err := b.registerRecovery(scratchExportRecovery); err != nil {

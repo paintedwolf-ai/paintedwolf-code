@@ -509,6 +509,50 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 	}
 }
 
+// A program's row is stored as it was fitted: the tags for the sources it
+// delivered are inside the cap, so storing it cuts and refuses nothing.
+func TestFittedProgramResultSurvivesItsDeliveryTags(t *testing.T) {
+	const capBytes = 1536
+	stdout := strings.Repeat("狼🐺界", 400)
+	payload, err := json.Marshal(map[string]any{
+		"program_id": "prog-delivered", "state": "completed", "status": 0, "stdout": stdout, "stderr": "",
+		"outputs": []map[string]any{{"stream": "stdout", "total_bytes": len(stdout), "total_lines": 1, "complete": true}},
+	})
+	testutil.FailErr(t, "marshal command payload", err)
+	for deliveries := range 5 {
+		loop, _ := newFramingBoundaryPromptLoop(t, capBytes)
+		sess := &api.Session{ID: "sess-delivered", ProjectID: "proj-delivered"}
+		tc := api.ToolCall{ID: "tc-delivered", Name: "command", Args: map[string]any{"command": "cat a.txt"}}
+		status := 0
+		captures := toolCaptures{commandProgram: &api.CommandProgramReceipt{ID: "prog-delivered", State: "completed", StatusCode: &status}}
+		for i := range deliveries {
+			captures.sourceDeliveries = append(captures.sourceDeliveries, tools.SourceDeliveryTag{
+				Handle: "read#" + strconv.Itoa(i+1), Coverage: "internal/service/source.go lines 1-240 of 1200",
+			})
+		}
+		run := toolInvocation{content: string(payload), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}, captures: captures}
+		if _, refused := loop.Batch.fitToolOutputToProjectedWire(
+			t.Context(), sess, sess.ID, tc, "asst", api.MessageOriginTool, tools.ToolContext{}, &run,
+		); refused {
+			t.Fatalf("%d deliveries: the fit refused a result it can cut: %q", deliveries, run.content)
+		}
+		stored := loop.Tools.composeToolResultMessage(t.Context(), sess, sess.ID, tc, "asst", api.MessageOriginTool, &run)
+		stored.ToolResult.Invocation = receiptForMeasure(tc, run, tools.ToolContext{})
+		fitted := stored.Content
+		st := &promptLoopTurnState{}
+		st.noteDeliveryCoverage(captures.sourceDeliveries)
+		testutil.FailErr(t, "store the fitted row", loop.Batch.enrichToolRow(
+			t.Context(), sess.ID, sess, tc.Name, tc.Args, &stored, nil, false, run.spill, run.outputBanner, st,
+		))
+		if stored.ToolResult.Outcome == api.ToolResultOutcomeRejected || !strings.HasSuffix(stored.Content, fitted) {
+			t.Fatalf("%d deliveries: storing changed the fitted result: outcome=%q content=%q", deliveries, stored.ToolResult.Outcome, stored.Content)
+		}
+		if got := toolWireProjectionBytes(stored); got > capBytes {
+			t.Fatalf("%d deliveries: stored row projects to %d bytes, over %d", deliveries, got, capBytes)
+		}
+	}
+}
+
 func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	const spillPath = "tool-output/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.txt"
 	const verboseHint = "Full output spilled to `" + spillPath + "`; inspect slices with sed or read instead of replaying."
