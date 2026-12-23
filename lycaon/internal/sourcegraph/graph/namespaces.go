@@ -79,9 +79,7 @@ func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 		}
 	}
 	if d.unit.file.Lang == "swift" {
-		if dir := path.Dir(d.unit.file.Path); dir != "." {
-			add(path.Base(dir), 0)
-		}
+		add(d.analysis.layout.swiftTarget(d.unit.file.Path), 0)
 	}
 	if d.unit.file.Lang == "perl" && d.packageName != "" && d.packageName != "?" {
 		add(d.packageName, 0)
@@ -145,7 +143,7 @@ func (d *document) importOrigins(module string) ([]decl, certainty, importTarget
 		return local, certain, importTarget{}
 	}
 	to := importTarget{place: placeHere, name: module}
-	if has(webLanguages, d.unit.file.Lang) || has(crateLanguages, d.unit.file.Lang) {
+	if has(webLanguages+" "+crateLanguages+" dart", d.unit.file.Lang) {
 		to = d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
 		if to.place != placeHere {
 			return nil, certain, to
@@ -201,8 +199,7 @@ func loadLanguageImport(d *document, i int) bool {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
-		target := d.unit.name(children[0])
-		module := strings.ReplaceAll(path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart")), "/", ".")
+		module := dartModule(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
 			d.bind(i, module, "", d.unit.name(c))
@@ -214,6 +211,11 @@ func loadLanguageImport(d *document, i int) bool {
 		default:
 			d.gap(i, "imports", "unsupported_import")
 		}
+	case "library_export":
+		if d.unit.file.Lang != "dart" {
+			return false
+		}
+		d.dartExport(i)
 	case "arrow_renamed_identifier":
 		if d.unit.file.Lang != "scala" {
 			return false

@@ -44,6 +44,8 @@ func (l sourceLayout) locate(lang, from, written string) importTarget {
 		return l.golang.locate(from, written)
 	case has(crateLanguages, lang):
 		return l.locateCrate(lang, from, written)
+	case lang == "dart":
+		return l.dart.locate(from, written)
 	case has(webLanguages, lang):
 		return l.web.locate(from, written)
 	}

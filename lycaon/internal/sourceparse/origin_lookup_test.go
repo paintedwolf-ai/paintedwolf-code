@@ -1099,7 +1099,7 @@ func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
 			secondOrder: workspace{"a.swift": "func f(other x: Int) -> Int { x }\nfunc f(label x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
 			secondLine:  2,
 			ambiguous:   workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(label y: Int) -> Int { y }\nfunc g() -> Int { f(label: 1) }\n"},
-			crossFile:   workspace{"B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
+			crossFile:   workspace{"Package.swift": "import PackageDescription\n", "Sources/B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
 		},
 		{
 			lang:        "cpp",

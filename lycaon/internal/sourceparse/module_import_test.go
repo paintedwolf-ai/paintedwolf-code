@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
@@ -530,8 +531,8 @@ var namedRenameFixtures = map[string]namedRenameFixture{
 		caller: "m.cpp", callerText: "using B::f;\nint g() { return f(); }\nint keep() { return 2; }\n",
 	},
 	"swift": {
-		provider: "B/b.swift", providerText: "public func f() -> Int { 1 }\n",
-		caller: "m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
+		provider: "Sources/B/b.swift", providerText: "public func f() -> Int { 1 }\n",
+		caller: "Sources/M/m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
 	},
 	"julia": {
 		provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
@@ -811,6 +812,9 @@ func TestDirectImportScopeRejectsUnsupportedLeaves(t *testing.T) {
 func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
 	t.Helper()
 	w := workspace{tc.provider: tc.providerText, tc.caller: tc.callerText}
+	if m, ok := grammar.Manifests[filekind.LanguageForPath(tc.provider)]; ok {
+		w[m.Path] = m.Text
+	}
 	src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 	defer src.Close()
 	facts, err := src.Load(t.Context(), []string{"calls", "imports"})

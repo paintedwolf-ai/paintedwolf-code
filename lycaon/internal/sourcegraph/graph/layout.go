@@ -12,6 +12,7 @@ var layoutMarkers = map[string][]string{
 	"python": {"__init__.py"},
 	"rust":   {"lib.rs", "main.rs"},
 	"cairo":  {"lib.cairo"},
+	"swift":  {"Package.swift"},
 }
 
 type layoutRoot struct{ lang, dir string }
@@ -25,6 +26,7 @@ type sourceLayout struct {
 	golang goModules
 	web    webLayout
 	crates crateLayout
+	dart   dartLayout
 	// entries holds the file a crate starts from, for the marked directories.
 	entries map[layoutRoot]string
 	rows    *packageRows
@@ -35,7 +37,7 @@ type sourceLayout struct {
 func layoutOf(files []File) sourceLayout {
 	unread := map[string]string{}
 	rows := &packageRows{}
-	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), entries: map[layoutRoot]string{}, rows: rows, unread: unread}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), dart: dartLayout{map[string]*dartPackage{}, unread}, entries: map[layoutRoot]string{}, rows: rows, unread: unread}
 	for _, f := range files {
 		l.mark(f)
 	}
@@ -97,6 +99,24 @@ func (l sourceLayout) pythonRoot(f File) string {
 		return ""
 	}
 	return path.Dir(top)
+}
+
+// swiftTarget is the module that a Swift file belongs to: the target of a
+// package whose files are in the directory that Swift Package Manager gives it.
+// It is empty where a manifest or an Xcode project says it in code.
+func (l sourceLayout) swiftTarget(file string) string {
+	root, ok := nearest(path.Dir(file), func(d string) bool { return l.marks[layoutRoot{"swift", d}] })
+	if !ok {
+		return ""
+	}
+	if root != "." {
+		file = strings.TrimPrefix(file, root+"/")
+	}
+	parts := strings.Split(file, "/")
+	if len(parts) < 3 || !has("Sources Source src srcs Tests", parts[0]) {
+		return ""
+	}
+	return parts[1]
 }
 
 // moduleNames lists the names a file is importable under, the name it is

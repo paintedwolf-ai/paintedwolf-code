@@ -49,6 +49,9 @@ var manifests = map[string]manifestReader{
 	"Scarb.toml": {"cairo", true, 48, func(l sourceLayout, name string, data []byte) bool {
 		return l.crates.read("cairo", name, data)
 	}},
+	"pubspec.yaml": {"dart", true, 48, func(l sourceLayout, name string, data []byte) bool {
+		return l.dart.read(name, data)
+	}},
 	"tsconfig.json": {webLanguages, true, 8, readWebConfig},
 	"jsconfig.json": {webLanguages, true, 8, readWebConfig},
 }

@@ -88,6 +88,8 @@ func identityFixtures() map[string]identityFixture {
 	maps.Copy(out, goLayouts())
 	maps.Copy(out, webLayouts())
 	maps.Copy(out, crateLayouts())
+	maps.Copy(out, dartLayouts())
+	maps.Copy(out, swiftLayouts())
 	// Module names turn separators into dots, so src/lib.x and src.lib.x can
 	// share one. The second copy lies outside the caller's prefix.
 	for name, fx := range routes {
