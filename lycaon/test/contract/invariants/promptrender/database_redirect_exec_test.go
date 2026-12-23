@@ -262,8 +262,8 @@ func (h *redirectExecHarness) execute(t *testing.T, exec DatabaseRedirectExecuti
 		if out.Status != 0 {
 			return fmt.Errorf("command %q exited %d (stop=%s): stderr=%q raw=%s", exec.Command, out.Status, out.StopCode, out.Stderr, raw)
 		}
-		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount {
-			return fmt.Errorf("ls listed %q, want %d visible databases", out.Stdout, exec.VisibleCount)
+		if exec.Command == `ls "$db"` && len(strings.Fields(out.Stdout)) != exec.VisibleCount+1 {
+			return fmt.Errorf("ls listed %q, want %s and %d visible databases", out.Stdout, workspace.RecordsName, exec.VisibleCount)
 		}
 	case "python":
 		var resp portablepython.ToolResponse
