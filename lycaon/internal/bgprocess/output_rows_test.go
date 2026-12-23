@@ -8,16 +8,11 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func outputRegistry(t *testing.T, ringBytes int, mono func() time.Duration) *Registry {
 	t.Helper()
-	// Each published write is screened before the next one can evict its start.
-	reg := newTestRegistry(t, Config{RingBufferBytes: ringBytes, Mono: mono}, Hooks{
-		Publish: func(context.Context, string, string, api.BackgroundProcessEvent) {},
-	})
+	reg := newTestRegistry(t, Config{RingBufferBytes: ringBytes, Mono: mono}, Hooks{})
 	reg.Output.SetCaptureProjector(projectionProjector())
 	return reg
 }
@@ -167,6 +162,49 @@ func TestOutputRowsAreContinuousAndScreenedInEverySchedule(t *testing.T) {
 	}
 }
 
+// However many writes land before the first is screened, eviction never leaves
+// the end of a protected value behind.
+func TestEvictionWaitsForScreening(t *testing.T) {
+	for seed := range uint64(300) {
+		random := rand.New(rand.NewPCG(seed, 35))
+		reg := outputRegistry(t, 32, nil)
+		proc := outputProcess(t, reg, "a")
+		for range 6 {
+			unscreened := 0
+			write := func(stream, text string) {
+				proc.buffer.Append(stream, []byte(text))
+				unscreened++
+			}
+			screen := func() {
+				for ; unscreened > 0; unscreened-- {
+					reg.Output.publishStream(t.Context(), proc, "stdout", 0)
+				}
+			}
+			write("stdout", strings.Repeat("x", 1+random.IntN(24))+" ")
+			screen()
+			cut := 1 + random.IntN(len(projectionSecret)-1)
+			write("stdout", projectionSecret[:cut])
+			screen()
+			write("stdout", projectionSecret[cut:]+" ")
+			for range random.IntN(4) {
+				write("stderr", strings.Repeat("y", 1+random.IntN(24))+"\n")
+			}
+			screen()
+			got, err := reg.Output.Rows(t.Context(), "s1")
+			if err != nil {
+				t.Fatalf("read rows: %v", err)
+			}
+			for _, row := range got.Rows {
+				for at := range len(projectionSecret) - begunFixtureBytes + 1 {
+					if strings.Contains(row.Text, projectionSecret[at:at+begunFixtureBytes]) {
+						t.Fatalf("seed %d cut %d: part of a protected value survives in %q", seed, cut, row.Text)
+					}
+				}
+			}
+		}
+	}
+}
+
 // begunFixtureBytes is how much of the fixture value identifies it.
 const begunFixtureBytes = 8
 
@@ -243,6 +281,7 @@ func TestOutputActivityFollowsTheProgram(t *testing.T) {
 					cancel()
 				}
 			}
+			reg.Output.publishStream(t.Context(), proc, "stdout", 0)
 			got, err := reg.Output.OutputActivity("s1", "a")
 			if err != nil || got != want {
 				t.Fatalf("seed %d: activity = %+v (%v), want %+v", seed, got, err, want)
