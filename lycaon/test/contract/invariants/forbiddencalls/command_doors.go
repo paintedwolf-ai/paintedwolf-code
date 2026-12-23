@@ -43,16 +43,13 @@ var commandDoors = []invariants.Invariant{{
 			if f.DotImports(owner) {
 				r.Report("%s dot imports the command evidence owner", f.Rel)
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg != owner || name != "BoundDatabaseBatch" {
-					return
-				}
-				if fn := f.EnclosingFunc(sel.Pos()); f.Dir == "internal/toolhost" && fn != nil && invariants.FuncName(fn) == "databaseOperation" {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if fn := f.EnclosingFunc(ref.Pos); f.Dir == "internal/toolhost" && fn != nil && invariants.FuncName(fn) == "databaseOperation" {
 					references++
 					return
 				}
-				r.ReportAt(sel.Pos(), "a session database batch requires the authorized database owner")
-			})
+				r.ReportAt(ref.Pos, "a session database batch requires the authorized database owner")
+			}, invariants.Identity{Pkg: owner, Name: "BoundDatabaseBatch"})
 		}
 		r.Expect(references, "session database evidence inside databaseOperation")
 	},

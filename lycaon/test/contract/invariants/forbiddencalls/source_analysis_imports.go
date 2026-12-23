@@ -1,6 +1,7 @@
 package forbiddencalls
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -37,7 +38,8 @@ func checkAnalysisImports(r *invariants.Run) {
 		pending = pending[1:]
 		for _, f := range groups[dir] {
 			for _, spec := range f.Syntax().Imports {
-				imported, _ := invariants.StringLit(spec.Path)
+				imported, err := strconv.Unquote(spec.Path.Value)
+				r.Must(err)
 				child, local := strings.CutPrefix(imported, g.Module+"/")
 				if !local {
 					continue

@@ -38,17 +38,19 @@ const (
 	owedWaiting owedState = "waiting"
 )
 
-// gate holds callers until it opens; reached receives when the first arrives.
-type gate struct {
+// holdPoint holds callers until it opens; reached receives when the first arrives.
+type holdPoint struct {
 	opened, reached chan struct{}
 	open, reach     sync.Once
 }
 
-func newGate() *gate { return &gate{opened: make(chan struct{}), reached: make(chan struct{}, 1)} }
+func newHoldPoint() *holdPoint {
+	return &holdPoint{opened: make(chan struct{}), reached: make(chan struct{}, 1)}
+}
 
-func (g *gate) Open() { g.open.Do(func() { close(g.opened) }) }
+func (g *holdPoint) Open() { g.open.Do(func() { close(g.opened) }) }
 
-func (g *gate) pass(ctx context.Context) error {
+func (g *holdPoint) pass(ctx context.Context) error {
 	g.reach.Do(func() { g.reached <- struct{}{} })
 	select {
 	case <-g.opened:
@@ -66,11 +68,11 @@ type owedModel struct {
 	state owedState
 	// work holds the work back until the test lets it finish; turn holds a
 	// busy session's turn open.
-	work, turn *gate
+	work, turn *holdPoint
 }
 
 func newOwedModel(kind owedKind, state owedState) *owedModel {
-	return &owedModel{kind: kind, state: state, work: newGate(), turn: newGate()}
+	return &owedModel{kind: kind, state: state, work: newHoldPoint(), turn: newHoldPoint()}
 }
 
 func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -136,7 +138,7 @@ func calledTool(messages []wire.Message, tool string) bool {
 // gatedScanner finds nothing, once its gate opens.
 type gatedScanner struct {
 	*scannerfixture.MockScanner
-	gate *gate
+	gate *holdPoint
 }
 
 func (s gatedScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
