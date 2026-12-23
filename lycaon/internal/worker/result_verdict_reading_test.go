@@ -3,7 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,11 +45,11 @@ func TestSettlingAResultReadsItsWorkerFirst(t *testing.T) {
 						receipt = out
 						break
 					}
-					if after := state(); err == nil || !slices.Equal(before, after) {
+					if after := state(); err == nil || !reflect.DeepEqual(before, after) {
 						t.Fatalf("read %d of the worker failed: error %v, result %+v, was %+v", failing, err, after, before)
 					}
 				}
-				if slices.Equal(before, state()) {
+				if reflect.DeepEqual(before, state()) {
 					t.Fatal("the result is not settled")
 				}
 				if strings.Contains(receipt, `"worker_stopped_with_work_left":true`) != leg.IsUnfinished() {
