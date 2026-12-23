@@ -225,6 +225,43 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	}
 }
 
+// The first search of a root can start before its catalog publishes anything.
+// What that slice reads belongs to the generation it waited for, so it keeps
+// its declarations and offers a continuation, watched or not.
+func TestSymbolSearchKeepsItsFirstSliceOfAColdRoot(t *testing.T) {
+	for _, watched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("watched=%t", watched), func(t *testing.T) {
+			var e *SymbolExecutor
+			var p *project.Project
+			var leg *search.SymbolPlanLeg
+			if watched {
+				e, p, leg = settledSymbolProgressFixture(t, 60)
+			} else {
+				e, p, leg = symbolProgressFixture(t, 60)
+			}
+			trees := sourcecatalog.Process().Trees
+			testutil.FailErr(t, "return the root to cold", trees.ReleaseTreeRoot(t.Context(), p.Roots[0].Path))
+			first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+			testutil.FailErr(t, "search the cold root", err)
+			if len(first.Hits) == 0 || !hasReason(first.Issues, search.IssueSymbolPending) {
+				t.Fatalf("cold slice discarded what it read: hits=%d issues=%+v", len(first.Hits), first.Issues)
+			}
+			awaitDeclarationIndex(t, p)
+			last := first
+			for range 4 {
+				if len(last.Issues) == 0 {
+					break
+				}
+				last, err = e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+				testutil.FailErr(t, "continue the search", err)
+			}
+			if len(last.Hits) != 60 || len(last.Issues) != 0 {
+				t.Fatalf("cold search did not converge: hits=%d issues=%+v", len(last.Hits), last.Issues)
+			}
+		})
+	}
+}
+
 // watchDeclarationRoot opens and settles the watch before a test writes the
 // files it searches. Writes made after the watch opens are delivered or
 // replaced by a resync, so a test can wait until no late event remains to

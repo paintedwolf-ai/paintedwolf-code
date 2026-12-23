@@ -181,14 +181,21 @@ func symbolStamp(ctx context.Context, p *project.Project, rootIDs []string) (str
 		if !selected {
 			continue
 		}
+		observed := time.Now()
 		status, err := sourcecatalog.Process().Trees.IndexStatus(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path})
 		if err != nil {
 			return "", err
 		}
+		// A root with no published generation has nothing older for this slice to
+		// read, so the generation it goes on to read cannot predate this sample.
+		validated := status.ValidatedAt
+		if validated.IsZero() {
+			validated = observed
+		}
 		watch := repochange.Coverage(root.Path)
 		stamps = append(stamps, symbolSourceStamp{
 			Root: root.Path, Revision: status.Revision, Instance: status.Instance,
-			Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: status.ValidatedAt,
+			Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: validated,
 			Continuity: watch.Continuity(), Watched: watch.Complete,
 		})
 	}
