@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 type Workers struct {
@@ -34,7 +35,7 @@ type Workers struct {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
-	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string)
+	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string)
 }
 
 func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string) {
@@ -66,7 +67,7 @@ func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.W
 	}
 	if m.OnWatchRunning != nil {
 		occ := "worker_notice:" + facts.JobID
-		m.OnWatchRunning(ctx, parentID, facts.JobID, facts.Worker, "notice", "notice", occ, "")
+		m.OnWatchRunning(ctx, parentID, facts.JobID, facts.Worker, watchkind.WorkerEventNotice, "notice", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerRoundNotice(ctx, parentID, facts.JobID, anchor.Envelope{WorkerRoundNotice: &facts})
 	return nil
@@ -128,7 +129,7 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 	}
 	if m.OnWatchRunning != nil {
 		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID
-		m.OnWatchRunning(ctx, parentID, consumerJobID, workerName, "notice", "notice", occ, reason)
+		m.OnWatchRunning(ctx, parentID, consumerJobID, workerName, watchkind.WorkerEventNotice, "notice", occ, reason)
 	}
 	env := anchor.Envelope{Vars: map[string]any{
 		"worker": workerName, "producer": m.Names.Name(ctx, producerJobID), "producer_state": reason,
@@ -161,7 +162,7 @@ func (m *Workers) MessageNeedsReply(ctx context.Context, parentID, jobID string)
 	if m.OnWatchRunning != nil {
 		workerName := m.Names.Name(ctx, jobID)
 		occ := "worker_message:" + strings.TrimSpace(jobID)
-		m.OnWatchRunning(ctx, parentID, strings.TrimSpace(jobID), workerName, "message", "message", occ, "")
+		m.OnWatchRunning(ctx, parentID, strings.TrimSpace(jobID), workerName, watchkind.WorkerEventMessage, "message", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerMessage(ctx, parentID, strings.TrimSpace(jobID))
 }

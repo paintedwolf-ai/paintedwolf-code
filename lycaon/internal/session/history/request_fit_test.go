@@ -12,7 +12,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -22,13 +21,16 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func recallToolMeta(t testing.TB) tools.ToolMeta {
@@ -51,7 +53,6 @@ func (b nativeRequestBudgets) RequestBudget(ctx context.Context, _ string, req m
 }
 
 func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/ps" {
 			t.Errorf("budget planning attempted inference: %s", r.URL.Path)
@@ -94,7 +95,7 @@ func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
 		t.Fatalf("fixture must overflow before request fitting: %v", err)
 	}
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 12288
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 12288})
 	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, Compactor: compaction.NewSimpleCompactor(cfg, nil), recallAvailable: func(context.Context, *api.Session) bool { return true }}
 	fitted, err := history.FitRequest(t.Context(), sess, rows, req, nativeRequestBudgets{provider}, nil)
 	testutil.FailErr(t, "fit complete request", err)
@@ -216,7 +217,6 @@ func TestEveryRequestAdoptsPublishedHistoryProjection(t *testing.T) {
 }
 
 func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"models":[]}`))
 	}))
@@ -435,7 +435,6 @@ func TestRequestFittingDiscardsOtherReceiverCalibration(t *testing.T) {
 }
 
 func TestRequestFittingCanProjectRecallBelowSixteenKilobytes(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	raw, err := json.Marshal(map[string]any{"resolution": "matched", "hits": []any{map[string]any{"snippet": strings.Repeat("recorded observation ", 500)}}})
 	testutil.FailErr(t, "encode recall observation", err)
 	if len(raw) <= 2048 || len(raw) >= 16384 {
@@ -487,7 +486,7 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 	initialHistory := []api.Message{chk, sum, u2, a2}
 	proj := projectRequest(messages, initialHistory)
 
-	notice := api.Message{ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
+	notice := api.Message{RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
 	reorderedHistory := []api.Message{u2, chk, sum, notice, a2}
 	replaced := proj.replace(reorderedHistory)
 
@@ -502,7 +501,6 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 }
 
 func TestFitRequestRecipientAuthorityOverridesCallbackAndBroadContext(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "small", ContextLength: 4096}})}
 
 	t.Run("callback true but recall absent from completion request omits recall calls", func(t *testing.T) {
@@ -536,7 +534,7 @@ func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudg
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"service port is 8080"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "service port is 8080", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}}},
 	}
 	summaryMsg := api.Message{
@@ -603,7 +601,7 @@ func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets Req
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"config loaded"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "config loaded", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources: []messageview.ContinuationSource{
 			{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}},
 			{MessageID: canonical[2].ID, Tool: "command"},
@@ -666,4 +664,34 @@ func joinMessageContents(msgs []api.Message) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
+	roles, err := enumvalues.Of[requestframe.Role]()
+	testutil.FailErr(t, "enumerate frame roles", err)
+	for _, role := range roles {
+		row := api.Message{Role: api.MessageRoleSystem, RequestAssembly: requestframe.State{Role: role}}
+		ir := compaction.ContextMessageFromAPI(row)
+		if got := compaction.ContextMessageToAPI(ir); got.RequestAssembly.Role != role {
+			t.Fatalf("%s round trip returned %s", role, got.RequestAssembly.Role)
+		}
+		body, err := json.Marshal(row)
+		testutil.FailErr(t, "encode message", err)
+		var decoded api.Message
+		testutil.FailErr(t, "decode message", json.Unmarshal(body, &decoded))
+		if decoded.RequestAssembly.Role != "" {
+			t.Fatalf("%s survived wire encoding", role)
+		}
+		conversation := api.Message{ID: "conversation", Ord: 1, Role: api.MessageRoleUser}
+		for _, id := range []string{"", "frame", conversation.ID, historyCoverageNoticeID} {
+			row.ID = id
+			projection := projectRequest([]api.Message{row, conversation}, []api.Message{conversation})
+			if (len(projection.history) == 2) != role.Properties().ProjectedHistory {
+				t.Fatalf("%s with ID %q projected into %v", role, id, projection.history)
+			}
+			kept, _ := rowsFromCut([]api.Message{row, conversation}, 2)
+			if (len(kept) == 0) != role.Properties().HistoryBoundary {
+				t.Fatalf("%s with ID %q left %d rows after cut", role, id, len(kept))
+			}
+		}
+	}
 }

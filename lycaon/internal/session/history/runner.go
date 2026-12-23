@@ -111,7 +111,8 @@ func (r *Runner) CancelSession(sessionID string) {
 	r.attempts.forget(sessionID)
 }
 
-// Wait blocks until all in-flight compaction passes finish.
+// Wait blocks until all in-flight baseline compaction passes finish without
+// waiting for asynchronous continuation synthesis.
 func (r *Runner) Wait() {
 	if r == nil {
 		return
@@ -175,13 +176,26 @@ func (r *Runner) Stop() {
 	}
 }
 
-// WaitContext drains compaction before its stores are released.
+// WaitContext drains compaction and asynchronous synthesis before stores are released.
+// Sampling the baseline epoch before waiting catches both baseline->synthesis and
+// synthesis->baseline handoffs admitted while either group drains.
 func (r *Runner) WaitContext(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
-	if err := r.work.Wait(ctx); err != nil {
-		return err
+	for {
+		workEpoch := r.work.Epoch()
+		if err := r.work.Wait(ctx); err != nil {
+			return err
+		}
+		if err := r.Synthesis.WaitContext(ctx); err != nil {
+			return err
+		}
+		if r.work.Epoch() == workEpoch && !r.work.Busy() {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
-	return r.Synthesis.WaitContext(ctx)
 }

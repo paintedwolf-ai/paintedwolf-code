@@ -6,24 +6,24 @@ import "github.com/lycaon/lycaon/pkg/api"
 // record relation and column that project it, or the typed reason it is not
 // needed as a stored column.
 type BoardFieldHome struct {
-	Section    string
-	Field      string
-	Levels     []api.BoardDetailLevel
-	Relation   string
-	Column     string
-	NotNeeded  string
-	DerivedBy  string
+	Section   string
+	Field     string
+	Levels    []api.BoardDetailLevel
+	Relation  string
+	Column    string
+	NotNeeded string
+	DerivedBy string
 }
 
 var (
-	allBoardLevels    = []api.BoardDetailLevel{api.BoardDetailLevelStatus, api.BoardDetailLevelCompact, api.BoardDetailLevelFull, api.BoardDetailLevelForensic}
-	workerBoardLevels = []api.BoardDetailLevel{api.BoardDetailLevelCompact, api.BoardDetailLevelFull, api.BoardDetailLevelForensic}
+	allBoardLevels    = api.AllBoardDetailLevelValues()
+	workerBoardLevels = api.BoardDetailLevelListsWorkersValues()
 	forensicOnly      = []api.BoardDetailLevel{api.BoardDetailLevelForensic}
 )
 
-// PackBoardFieldTable is the typed mapping of every field returned by
+// packBoardFieldTable is the typed mapping of every field returned by
 // pack_board across status, compact, full, and forensic detail levels.
-var PackBoardFieldTable = []BoardFieldHome{
+var packBoardFieldTable = []BoardFieldHome{
 	// View envelope
 	{Section: "view", Field: "session_id", Levels: allBoardLevels, NotNeeded: "internal_scope"},
 	{Section: "view", Field: "summary", Levels: allBoardLevels, NotNeeded: "derived_from_typed_rows", DerivedBy: "tasks,requirements,overlay_conflicts"},

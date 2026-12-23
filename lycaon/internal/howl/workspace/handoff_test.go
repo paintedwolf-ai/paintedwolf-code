@@ -77,7 +77,7 @@ func TestWorkerHandoff(t *testing.T) {
 	}
 	run(child, "notes", "BEGIN;UPDATE todos SET v='done';CREATE TABLE notes AS SELECT k,v FROM todos;COMMIT", "")
 	run(parent, "unchanged", "SELECT k,v FROM todos", "5|pending\n")
-	run(outsider, "unseen", "SELECT count(*) FROM howl.investigations", "0\n")
+	run(outsider, "unseen", "SELECT count(*) FROM catalog.investigations", "0\n")
 	parent.OperationID = "adopt"
 	adopt := workspace.Assignment{ID: "task-A", Project: "project", SourceSession: "reviewer", DestinationSession: "manager", From: childKey, To: parentKey, Table: "notes", Input: 2, Output: 1, Guard: guard}
 	deny := func(src shell.Invocation, a workspace.Assignment) {

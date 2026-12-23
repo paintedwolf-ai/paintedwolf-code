@@ -6,7 +6,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile/providerprofiletest"
 )
 
 // shippedPromptCache returns the prompt-cache policy the provider kind
@@ -22,8 +24,9 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 		Profiles  map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles"`
 		Rules     []providerprofile.PromptCacheRule            `yaml:"model_prompt_cache"`
 		Providers []struct {
-			Kind    string `yaml:"kind"`
-			Profile string `yaml:"prompt_cache_profile"`
+			Kind      string `yaml:"kind"`
+			Profile   string `yaml:"prompt_cache_profile"`
+			Namespace string `yaml:"model_id_namespace"`
 		} `yaml:"providers"`
 	}
 	if err := yaml.Unmarshal(data, &catalog); err != nil {
@@ -32,12 +35,14 @@ func shippedPromptCache(t *testing.T, kind string) providerprofile.PromptCachePo
 	if err := providerprofile.ValidatePromptCache(catalog.Profiles, catalog.Rules); err != nil {
 		t.Fatalf("validate prompt cache: %v", err)
 	}
-	providerprofile.SetPromptCacheRules(catalog.Rules)
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	providerprofiletest.Publish(t, nil, nil, nil, catalog.Rules)
 	for _, p := range catalog.Providers {
 		if p.Kind == kind {
 			policy := catalog.Profiles[p.Profile]
 			policy.Profile = p.Profile
+			if ns, ok := providerkind.ParseModelIDNamespace(p.Namespace); ok {
+				policy.ModelIDNamespace = ns
+			}
 			return policy
 		}
 	}

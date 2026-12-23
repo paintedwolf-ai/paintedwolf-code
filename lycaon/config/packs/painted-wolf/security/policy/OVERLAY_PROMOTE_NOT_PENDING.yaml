@@ -3,10 +3,8 @@ id: OVERLAY_PROMOTE_NOT_PENDING
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
+  x-paintedwolf-tools:
+    - {class: overlay_promote}
 requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_NOT_PENDING"
 effect: block

@@ -78,7 +78,7 @@ describe("reconcileActiveScope", () => {
       const store = createAppStore();
       const session: Session = { mode: "agent" as const, started: true, root_session_id: "s1", id: "s1", owner_person_id: "00000000-0000-4000-8000-000000000002", project_id: "p1", workspace_path: "/project", posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t" };
       store.actions.setCurrentSession(session);
-      const lease: ActivityEvent = { activity_id: "old", session_id: session.id, kind, status: "active", started_at: "2026-09-15T00:00:00Z" };
+      const lease: ActivityEvent = { activity_id: "old", session_id: session.id, kind, status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-09-15T00:00:00Z" };
       store.actions.setActivity(lease);
       store.actions.setActivity({ ...lease, session_id: "other" });
       const snapshot = bootstrap(session);

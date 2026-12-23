@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 from bootstrap_policy import open_request
+from harness_requests import editor_replace_request, approve_option, editor_open_request, reject_with_guidance
 
 WITNESS_CASE_IDS = {'stale-approval', 'publication-barrier', 'partial-write-unknown-http', 'listener-rebind'}
 
@@ -37,14 +38,18 @@ def _http_json(app, method, path, payload=None):
 
 
 def _open_doc(app, pid, root_id, rel_path, client_id='witness-client'):
-    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents', {'root_id': root_id, 'path': rel_path, 'client_id': client_id})
+    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents', editor_open_request(
+        root_id=root_id,
+        path=rel_path,
+        client_id=client_id,
+    ))
 
 
 def _replace_doc(app, pid, doc_id, expected_rev, content, client_id='witness-client'):
-    return _http_json(app, 'PUT', f'/v1/projects/{pid}/editor-documents/{doc_id}', {
-        'history_vector': None, 'session_id': None, 'operation_id': str(uuid.uuid4()),
-        'client_id': client_id, 'expected_revision': expected_rev, 'content': content, 'eol': 'lf', 'mixed_eol': False,
-    })
+    return _http_json(app, 'PUT', f'/v1/projects/{pid}/editor-documents/{doc_id}', editor_replace_request(
+        history_vector=None, session_id=None, operation_id=str(uuid.uuid4()), client_id=client_id,
+        expected_revision=expected_rev, content=content, eol='lf', mixed_eol=False,
+    ))
 
 
 def _pick_approve_option(cp):
@@ -163,15 +168,23 @@ class _CheckpointPoller:
                         self._on_cp(cp)
                     kind = cp.get('kind') or 'tool_approval'
                     if self._approve:
-                        body = {'kind': 'content_apply', 'decision': 'approve'} if kind == 'content_apply' else {'kind': kind, 'action': 'approve', 'option_id': _pick_approve_option(cp)}
+                        body = {'kind': 'content_apply', 'decision': 'approve'} if kind == 'content_apply' else approve_option(
+                            _pick_approve_option(cp),
+                            kind=kind,
+                        )
                     else:
-                        body = {'kind': kind, 'action': 'reject', 'guidance': 'rebound listener denied'}
+                        body = reject_with_guidance('rebound listener denied', kind=kind)
                     _http_json(self._app, 'POST', f'/v1/sessions/{self._sid}/checkpoints/{cid}', body)
                     self.events.append({'checkpoint_id': cid, 'kind': kind, 'approved': self._approve})
             self._stop.wait(0.15)
 
     def close(self):
         self._stop.set(); self._thread.join(timeout=3)
+
+
+def prelude_call(kind, call):
+    call_id, result = call
+    return {'kind': kind, 'call_id': call_id, 'outcome': result.get('outcome')}
 
 
 class LiveWitnessContext:
@@ -218,20 +231,20 @@ class LiveWitnessContext:
             pol.start()
             try:
                 c_start = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': 'external -- python3 ./owned_srv.py &', 'capability_request': {'local_listen': {'ports': [self.port]}}}}], surface=self.surface)
-                self.prelude_records.append({'kind': 'q17_start', 'call_id': c_start[0][0], 'outcome': c_start[0][1].get('outcome')})
+                self.prelude_records.append(prelude_call('q17_start', c_start[0]))
             finally:
                 pol.close()
             self.app.wait_for(lambda: ready.is_file(), 'owned listener ready', timeout=30)
             owned_ok = False
             for _ in range(10):
                 c_cur = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': f'curl -fsS http://127.0.0.1:{self.port}/owned'}}], surface=self.surface)
-                self.prelude_records.append({'kind': 'q17_owned_curl', 'call_id': c_cur[0][0], 'outcome': c_cur[0][1].get('outcome')})
+                self.prelude_records.append(prelude_call('q17_owned_curl', c_cur[0]))
                 if 'owned-listener' in str(c_cur[0][1].get('content') or ''):
                     owned_ok = True
                     break
                 time.sleep(0.5)
             c_stop = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': 'kill %1; wait %1'}}], surface=self.surface)
-            self.prelude_records.append({'kind': 'q17_stop', 'call_id': c_stop[0][0], 'outcome': c_stop[0][1].get('outcome')})
+            self.prelude_records.append(prelude_call('q17_stop', c_stop[0]))
             for tmpf in (ready, srv_py):
                 with contextlib.suppress(OSError): tmpf.unlink()
             self._rebind_srv = _RebindServer(self.port)

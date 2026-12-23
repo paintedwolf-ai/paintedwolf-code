@@ -9,7 +9,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Root is one filesystem tree in a snapshot, identified by canonical path.
@@ -124,16 +126,6 @@ func fileModeFromDB(mode int64) (uint32, error) {
 	return uint32(mode), nil
 }
 
-// CaptureQuality reports how an observation was gathered.
-type CaptureQuality string
-
-const (
-	// CaptureExact means a confirming pass found no changes.
-	CaptureExact CaptureQuality = "exact"
-	// CaptureObserved means the tree did not settle between passes.
-	CaptureObserved CaptureQuality = "observed"
-)
-
 // Normalized defaults to CaptureObserved, the weaker claim.
 func (q CaptureQuality) Normalized() CaptureQuality {
 	if q == CaptureExact {
@@ -162,7 +154,7 @@ type Boundary struct {
 	// Path is slash-relative to the root; "." is the root itself.
 	Path string
 	// Reason is the walk's reason: a budget name, or "scope".
-	Reason string
+	Reason sandbox.BoundaryReason
 	// Detail is the scope's reason for a scope boundary: "floor", "declared",
 	// or "ignored".
 	Detail string
@@ -173,12 +165,7 @@ type Boundary struct {
 
 // Budgeted reports whether a cost bound, rather than policy, drew the boundary.
 func (b Boundary) Budgeted() bool {
-	switch b.Reason {
-	case "directory_cap", "subtree_cap", "walk_budget":
-		return true
-	default:
-		return false
-	}
+	return api.SourceWindowBoundaryReason(b.Reason).IsBudgeted()
 }
 
 // Snapshot is an atomically published source generation whose entries stream
@@ -197,13 +184,16 @@ type Snapshot struct {
 	Roots         []Root
 	// Boundaries are the directories this generation did not observe.
 	Boundaries []Boundary
+	// ComparisonOnly marks a direct comparison made without delivery proof.
+	// It cannot be reused for a verification receipt.
+	ComparisonOnly bool `json:"-"`
 }
 
 // Unobserved returns coverage gaps from observation caps or unreadable directories.
 func (s Snapshot) Unobserved() []Boundary {
 	var out []Boundary
 	for _, b := range s.Boundaries {
-		if b.Reason != "scope" {
+		if b.Reason != sandbox.BoundaryScope {
 			out = append(out, b)
 		}
 	}
@@ -218,12 +208,14 @@ const (
 	VerifyStat Verify = "stat"
 	// VerifyContent re-hashes every admitted file.
 	VerifyContent Verify = "content"
+	// VerifyContentOnLag allows direct comparison when watcher delivery is uncertain.
+	VerifyContentOnLag Verify = "content_on_lag"
 )
 
 // Normalized returns a recognized mode, defaulting to VerifyStat.
 func (v Verify) Normalized() Verify {
-	if v == VerifyContent {
-		return VerifyContent
+	if v == VerifyContent || v == VerifyContentOnLag {
+		return v
 	}
 	return VerifyStat
 }

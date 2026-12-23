@@ -1,6 +1,6 @@
 -- Unified durable event store across all sessions. Internal global_seq is the
--- single stable private occurrence identity used by reservations, retention,
--- and delivery; it never leaves the host.
+-- single stable private occurrence identity used by retention and
+-- delivery; it never leaves the host.
 CREATE TABLE IF NOT EXISTS event_log_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     epoch TEXT NOT NULL CHECK (epoch != ''),

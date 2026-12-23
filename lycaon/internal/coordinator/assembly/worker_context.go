@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -61,7 +59,7 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 	if err != nil {
 		return nil, fmt.Errorf("worker-leg host projection: %w", err)
 	}
-	parts := workerLegContentParts(hostBlock, legCtx, readerReachesSharedFindings(reader))
+	parts := workerLegContentParts(hostBlock, legCtx)
 	return append(guidance, api.Message{
 		Role:      api.MessageRoleSystem,
 		Content:   block,
@@ -71,11 +69,7 @@ func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *
 	}), nil
 }
 
-func readerReachesSharedFindings(reader prompts.Reader) bool {
-	return reader.CanReadRelation(recordrelations.SharedFindings)
-}
-
-func workerLegContentParts(hostBlock string, legCtx inject.WorkerLegContext, canReadSharedFindings bool) []api.MessageContentPart {
+func workerLegContentParts(hostBlock string, legCtx inject.WorkerLegContext) []api.MessageContentPart {
 	parts := []api.MessageContentPart{{
 		Content:   hostBlock,
 		Origin:    api.MessageOriginHost,
@@ -88,7 +82,7 @@ func workerLegContentParts(hostBlock string, legCtx inject.WorkerLegContext, can
 		})
 	}
 
-	if peer := renderPeerNotesData(legCtx.SiblingNotes, canReadSharedFindings); peer != "" {
+	if peer := renderPeerNotesData(legCtx.SiblingNotes); peer != "" {
 		parts = append(parts,
 			api.MessageContentPart{
 				Content: peer, Origin: api.MessageOriginPeerAgent,
@@ -99,7 +93,7 @@ func workerLegContentParts(hostBlock string, legCtx inject.WorkerLegContext, can
 	return parts
 }
 
-func renderPeerNotesData(notes []inject.SiblingNote, canReadSharedFindings bool) string {
+func renderPeerNotesData(notes []inject.SiblingNote) string {
 	var lines []string
 	for _, note := range notes {
 		summary := strings.TrimSpace(note.Summary)
@@ -109,9 +103,6 @@ func renderPeerNotesData(notes []inject.SiblingNote, canReadSharedFindings bool)
 		line := summary
 		if note.ID > 0 {
 			line = fmt.Sprintf("finding %d: %s", note.ID, line)
-		}
-		if note.HasBody && canReadSharedFindings && note.ID > 0 {
-			line += fmt.Sprintf(` [detail: sqlite3 "$db/records.db" "SELECT * FROM shared_findings WHERE seq = %d"]`, note.ID)
 		}
 		if agent := strings.TrimSpace(note.Agent); agent != "" {
 			line = agent + ": " + line

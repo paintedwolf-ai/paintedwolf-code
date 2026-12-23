@@ -4,9 +4,19 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
-var functionParametersRootForbiddenKeys = []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"}
+// Function parameter roots exclude relational constraints.
+var functionParametersRootForbiddenKeys = append(wireschema.Combinators(), "enum", "const", "not")
+
+// FunctionParametersRootForbiddenKeys returns the keys a function-parameters
+// root must not carry.
+func FunctionParametersRootForbiddenKeys() []string {
+	return slices.Clone(functionParametersRootForbiddenKeys)
+}
 
 var providerSchemaValueKeys = []string{
 	"description", "enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
@@ -94,8 +104,9 @@ func PruneAskUserSchema(schema map[string]any) map[string]any {
 // command, the profile's wait conditions, and Ask-mode ask_user. Tool metadata
 // and reader facts both narrow through it.
 func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOptions) map[string]any {
-	switch strings.TrimSpace(toolName) {
-	case "command":
+	name := strings.TrimSpace(toolName)
+	switch {
+	case toolcontract.IsClass(name, toolcontract.ClassAskReadOnlySurface):
 		if opts.CommandReadOnly {
 			rawSchema = PruneCommandReadOnlySchema(rawSchema)
 		}
@@ -106,11 +117,11 @@ func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOpt
 			properties, _ := rawSchema["properties"].(map[string]any)
 			delete(properties, "progress_update")
 		}
-	case "wait":
+	case name == toolcontract.ToolWait:
 		if opts.PruneWaitConditions {
 			return PruneWaitConditionSchema(rawSchema, opts.WaitConditions)
 		}
-	case "ask_user":
+	case name == toolcontract.ToolAskUser:
 		if opts.AskMode {
 			return PruneAskUserSchema(rawSchema)
 		}
@@ -161,7 +172,7 @@ func findFieldSchemas(node map[string]any, prefix, target string, depth int) []m
 	} else if items, ok := node["items"].(map[string]any); ok {
 		out = append(out, findFieldSchemas(items, prefix, target, depth+1)...)
 	}
-	for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, key := range wireschema.Combinators() {
 		if branches, ok := node[key].([]any); ok {
 			for _, raw := range branches {
 				if branch, ok := raw.(map[string]any); ok {
@@ -230,7 +241,7 @@ func projectSchemaNode(schema map[string]any) map[string]any {
 			out["additionalProperties"] = projectSchemaNode(additional)
 		}
 	}
-	for _, combinator := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, combinator := range wireschema.Combinators() {
 		if trimmed, ok := projectSchemaBranches(combinator, schema[combinator]); ok {
 			out[combinator] = trimmed
 		}
@@ -283,7 +294,7 @@ func schemaTypeValue(schema map[string]any) (any, bool) {
 }
 
 func hasSchemaCombinator(schema map[string]any) bool {
-	for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, key := range wireschema.Combinators() {
 		if items, ok := schema[key].([]any); ok && len(items) > 0 {
 			return true
 		}

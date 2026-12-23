@@ -1,6 +1,10 @@
 package hitl
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/identitykey"
+)
 
 // DirectIPLease identifies reusable direct-IP authority.
 type DirectIPLease struct {
@@ -25,13 +29,8 @@ func (l DirectIPLease) Complete() bool {
 }
 
 // IdentityKey joins the exact-action identity fields.
-func (l DirectIPLease) IdentityKey() string {
-	if !l.Complete() {
-		return ""
-	}
-	return strings.TrimSpace(l.ActionDigest) + "\x00" +
-		strings.TrimSpace(l.RequestDigest) + "\x00" +
-		strings.TrimSpace(l.ConfinementDigest)
+func (l DirectIPLease) IdentityKey() (identitykey.Key, error) {
+	return identitykey.Of(l.ActionDigest, l.RequestDigest, l.ConfinementDigest)
 }
 
 // DirectIPChatConfinementDigest joins the attached roots digest and egress mode.

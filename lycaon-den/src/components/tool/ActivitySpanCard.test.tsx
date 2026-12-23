@@ -3,7 +3,7 @@ import { disclosureToggle, isDisclosureOpen, expectSameCollapsedFace } from "../
 
 import { createSignal, flush } from "solid-js";
 import type { ComponentProps } from "@solidjs/web";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, waitFor } from "@solidjs/testing-library";
 import { ActivitySpanCard as ActivitySpanCardView } from "./ActivitySpanCard.tsx";
 import { ToolPartCard } from "./ToolPartCard.tsx";
@@ -75,6 +75,7 @@ const entries: ActivitySpanEntry[] = parts.map((part) => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   clearTranscriptEntryMemory();
 });
 
@@ -121,16 +122,55 @@ describe("ActivitySpanCard status and failures", () => {
     ).toBe("running");
   });
 
-  it("reports running while any grouped call is active and settles afterward", () => {
-    const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")]);
+  it("keeps one running cue across brief gaps while reporting the actual status", () => {
+    vi.useFakeTimers();
+    const active = [withStatus(parts[0]!, "running"), withStatus(parts[1]!, "completed")];
+    const [current, setCurrent] = createSignal(active);
     const { container } = render(() => <ActivitySpanCard label="read" entries={current()} />);
     const card = container.querySelector('[data-testid="activity-span-card"]')!;
-    expect(card.querySelector(".den-activity-span-running")?.textContent).toBe("Running");
-    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("running");
-    setCurrent(entries);
+    const cue = card.querySelector(".den-activity-span-running");
+    expect(cue).not.toBeNull();
+    const toggle = disclosureToggle(card);
+    toggle.focus();
+    const activeName = toggle.ariaLabel;
+    vi.advanceTimersByTime(80);
+    flush(() => setCurrent(entries));
+    const settledName = toggle.ariaLabel;
+    expect(settledName).not.toBe(activeName);
+    expect(card.getAttribute("data-status")).toBe("done");
+    vi.advanceTimersByTime(80);
+    flush(() => setCurrent(active));
+    expect(toggle.ariaLabel).toBe(activeName);
+    vi.advanceTimersByTime(260);
+    flush(() => setCurrent(entries));
+    expect(card.querySelector(".den-activity-span-running")).toBe(cue);
+    expect(card.getAttribute("data-running-cue")).toBe("visible");
+    vi.advanceTimersByTime(80);
     flush();
+    expect(card.getAttribute("data-running-cue")).toBe("leaving");
+    vi.advanceTimersByTime(120);
+    flush();
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.ariaLabel).toBe(settledName);
     expect(card.querySelector(".den-activity-span-running")).toBeNull();
-    expect(disclosureToggle(card).getAttribute("aria-label")).toContain("done");
+    expect(card.hasAttribute("data-running-cue")).toBe(false);
+  });
+
+  it("clears a fading cue immediately on failure and never replays it", () => {
+    vi.useFakeTimers();
+    const [current, setCurrent] = createSignal([withStatus(parts[0]!, "running")]);
+    const { container } = render(() => <ActivitySpanCard label="read" entries={current()} />);
+    const card = container.querySelector('[data-testid="activity-span-card"]')!;
+    vi.advanceTimersByTime(600);
+    flush(() => setCurrent(entries));
+    expect(card.getAttribute("data-running-cue")).toBe("leaving");
+    flush(() => setCurrent([withStatus(parts[0]!, "error")]));
+    expect(card.hasAttribute("data-running-cue")).toBe(false);
+    expect(card.querySelector('[data-testid="activity-span-failed"]')).toBeTruthy();
+    flush(() => setCurrent([withStatus(parts[0]!, "running")]));
+    vi.advanceTimersByTime(150);
+    flush();
+    expect(card.getAttribute("data-running-cue")).toBe("visible");
   });
 
   it("shows the running status after the sequence in an activity group section", () => {

@@ -11,9 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrReceiptConflict reports a retry with a receipt_id that was already
@@ -109,18 +108,16 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 		return BatchApplyResult{}, fmt.Errorf("begin findings apply tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	qtx := s.queries.WithTx(tx)
 
 	// Idempotent replay bound to original request and principal across reopen.
-	var storedDigest, storedResp string
-	err = tx.QueryRowContext(ctx,
-		`SELECT input_digest, response_json FROM command_invocations WHERE operation_id = ?`, opID,
-	).Scan(&storedDigest, &storedResp)
+	stored, err := qtx.GetFindingBatchReceipt(ctx, opID)
 	if err == nil {
-		if storedDigest != digest {
+		if stored.InputDigest != digest {
 			return BatchApplyResult{}, ErrReceiptConflict
 		}
 		var rows []BatchRowStatus
-		if unmarshalErr := json.Unmarshal([]byte(storedResp), &rows); unmarshalErr != nil {
+		if unmarshalErr := json.Unmarshal([]byte(stored.ResponseJson), &rows); unmarshalErr != nil {
 			return BatchApplyResult{}, fmt.Errorf("decode finding receipt: %w", unmarshalErr)
 		}
 		return BatchApplyResult{Rows: rows, Replayed: true}, nil
@@ -138,11 +135,9 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 		if summary == "" || ref == "" {
 			return BatchApplyResult{}, fmt.Errorf("finding row %d missing summary or ref", row.Ordinal)
 		}
-		var existingID int64
-		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM findings WHERE session_id = ? AND agent = ? AND summary = ? AND ref = ? ORDER BY id ASC LIMIT 1`,
-			rootSession, agent, summary, ref,
-		).Scan(&existingID)
+		existingID, err := qtx.FindFindingID(ctx, db.FindFindingIDParams{
+			SessionID: rootSession, Agent: agent, Summary: summary, Ref: ref, Body: row.Body,
+		})
 		if err == nil {
 			statuses = append(statuses, BatchRowStatus{
 				Ordinal:   row.Ordinal,
@@ -156,27 +151,18 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 			return BatchApplyResult{}, fmt.Errorf("check existing finding row %d: %w", row.Ordinal, err)
 		}
 
-		var seq int64
-		if err := tx.QueryRowContext(ctx,
-			`INSERT INTO findings (session_id, agent, summary, ref, body, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`,
-			rootSession, agent, summary, ref, row.Body, now,
-		).Scan(&seq); err != nil {
+		seq, err := qtx.InsertFindingRow(ctx, db.InsertFindingRowParams{
+			SessionID: rootSession, Agent: agent, Summary: summary, Ref: ref, Body: row.Body, CreatedAt: now,
+		})
+		if err != nil {
 			return BatchApplyResult{}, fmt.Errorf("insert finding row %d: %w", row.Ordinal, err)
 		}
-		fid := FormatFindingID(rootSession, seq)
-		key := events.PublishKey{
-			Project:        strings.TrimSpace(req.ProjectID),
-			Session:        rootSession,
-			Facet:          "shared_findings",
-			EventID:        "shared_findings:" + fid,
-			EntityRevision: uint64(seq),
-		}
-		if err := s.outbox.EnqueueTx(ctx, tx, api.EventTopicFindings, key, api.FindingsEvent{Revision: uint64(seq)}); err != nil {
-			return BatchApplyResult{}, fmt.Errorf("enqueue finding outbox row %d: %w", row.Ordinal, err)
+		if err := s.announceTx(ctx, tx, req.ProjectID, rootSession, seq); err != nil {
+			return BatchApplyResult{}, fmt.Errorf("finding row %d: %w", row.Ordinal, err)
 		}
 		statuses = append(statuses, BatchRowStatus{
 			Ordinal:   row.Ordinal,
-			FindingID: fid,
+			FindingID: FormatFindingID(rootSession, seq),
 			Seq:       seq,
 			Status:    "appended",
 		})
@@ -186,10 +172,9 @@ func (s *SQLStore) ApplyBatchTx(ctx context.Context, req BatchApplyRequest) (Bat
 	if err != nil {
 		return BatchApplyResult{}, fmt.Errorf("marshal finding receipt: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO command_invocations (operation_id, input_digest, response_json, created_at) VALUES (?, ?, ?, ?)`,
-		opID, digest, string(respJSON), outboxNow,
-	); err != nil {
+	if err := qtx.InsertFindingBatchReceipt(ctx, db.InsertFindingBatchReceiptParams{
+		OperationID: opID, InputDigest: digest, ResponseJson: string(respJSON), CreatedAt: outboxNow,
+	}); err != nil {
 		return BatchApplyResult{}, fmt.Errorf("record finding receipt: %w", err)
 	}
 

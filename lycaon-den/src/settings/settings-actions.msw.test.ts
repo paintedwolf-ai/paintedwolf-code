@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { MODEL_RULE_TABLE, MODEL_RULE_WARNING_REASON } from "../api/vocab.generated.ts";
 import { operationHandler } from "../api/mocks/operation-handler.ts";
 import { providerModel } from "../test/provider-fixtures.ts";
 import {
@@ -18,6 +19,7 @@ describe("settings-actions MSW", () => {
   afterAll(() => mswServer.close());
 
   it("loads model policy via MSW-backed client", async () => {
+    const warning = { table: MODEL_RULE_TABLE.MODEL_THINKING, index: 1, reason: MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING };
     mswServer.use(
       operationHandler("getModelPolicySettings", () => ({
         coordinator: { provider_id: "openai", model: "gpt-4o" },
@@ -27,6 +29,7 @@ describe("settings-actions MSW", () => {
           models: [{ provider_id: "openai", model: "gpt-4o" }],
         },
       })),
+      operationHandler("listModelRuleWarnings", () => ({ model_rule_warnings: [warning] })),
       operationHandler("listProviders", () => ({
         providers: [
           {
@@ -36,6 +39,7 @@ describe("settings-actions MSW", () => {
             configured: true,
             ready_to_assign: true,
             credential_present: true,
+            credential_source: "stored" as const,
             requires_api_key: true,
             models: [providerModel("gpt-4o")],
           },
@@ -54,6 +58,7 @@ describe("settings-actions MSW", () => {
     await loadSettingsPanel(settingsStore, client, emptyProjects, "providers");
     expect(settingsStore.state.modelPolicy?.coordinator?.model).toBe("gpt-4o");
     expect(settingsStore.state.providers[0]?.id).toBe("openai");
+    expect(settingsStore.state.modelRuleWarnings).toEqual([warning]);
 
   });
 

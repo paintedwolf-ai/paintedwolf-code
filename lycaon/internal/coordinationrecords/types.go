@@ -84,15 +84,12 @@ type ReviewSubjectRecord struct {
 
 // OverlayPathEntry is one root-resolved overlay path from the overlay plan owner.
 type OverlayPathEntry struct {
-	OverlayID   string
-	WorkerID    string
-	RootID      string
-	Path        string
-	ChangeKind  string
-	RenamedFrom string
-	Added       *int64
-	Deleted     *int64
-	Complete    bool
+	OverlayID  string
+	WorkerID   string
+	RootID     string
+	Path       string
+	ChangeKind string
+	Complete   bool
 }
 
 // OverlaySource supplies root-resolved overlay paths from the overlay owner.
@@ -173,15 +170,18 @@ type SecretListSource interface {
 // Deps holds the host services that back coordination, catalog, cost, and
 // secret relations for one invocation.
 type Deps struct {
-	SessionID         string
-	RootSessionID     string
-	ProjectID         string
-	ChatSessionID     string
-	ActiveRootPath    string
-	IsWorker          bool
-	WorkerID          string
-	WorkerJobID       string
-	ActiveRunID       string
+	SessionID      string
+	RootSessionID  string
+	ProjectID      string
+	ChatSessionID  string
+	ActiveRootPath string
+	IsWorker       bool
+	WorkerID       string
+	WorkerJobID    string
+	ActiveRunID    string
+	// ActiveRunErr says the active run is unknown. Reads that depend on it fail
+	// rather than answer as if no run were active.
+	ActiveRunErr      error
 	Roots             []projectroot.RootRef
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool
@@ -206,39 +206,39 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		return
 	}
 	if deps.Workers != nil {
-		target.Workers = deps.readWorkers
-		target.WorkerRounds = deps.readWorkerRounds
-		target.WorkerReports = deps.readWorkerReports
-		target.WorkerPaths = deps.readWorkerPaths
-		target.PathReservations = deps.readPathReservations
+		target.Workers = recordrelations.CompleteReader(deps.readWorkers)
+		target.WorkerRounds = recordrelations.CompleteReader(deps.readWorkerRounds)
+		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
+		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
+		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)
 	}
 	if deps.Overlays != nil {
-		target.OverlayPaths = deps.readOverlayPaths
+		target.OverlayPaths = recordrelations.CompleteReader(deps.readOverlayPaths)
 	}
 	if deps.Findings != nil {
-		target.SharedFindings = deps.readSharedFindings
+		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)
 	}
 	if deps.Reviews != nil {
-		target.ReviewRuns = deps.readReviewRuns
-		target.ReviewAssignments = deps.readReviewAssignments
-		target.ReviewSubjects = deps.readReviewSubjects
+		target.ReviewRuns = recordrelations.CompleteReader(deps.readReviewRuns)
+		target.ReviewAssignments = recordrelations.CompleteReader(deps.readReviewAssignments)
+		target.ReviewSubjects = recordrelations.CompleteReader(deps.readReviewSubjects)
 	}
 	if deps.Costs != nil {
-		target.Costs = deps.readCosts
-		target.CostPricing = deps.readCostPricing
+		target.Costs = recordrelations.CompleteReader(deps.readCosts)
+		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
-		target.Workflows = deps.readWorkflows
+		target.Workflows = recordrelations.CompleteReader(deps.readWorkflows)
 	}
 	if deps.WorkflowRuns != nil {
-		target.WorkflowRunDetails = deps.readWorkflowRunDetails
-		target.WorkflowPhases = deps.readWorkflowPhases
+		target.WorkflowRunDetails = recordrelations.CompleteReader(deps.readWorkflowRunDetails)
+		target.WorkflowPhases = recordrelations.CompleteReader(deps.readWorkflowPhases)
 	}
 	if deps.Secrets != nil {
-		target.Secrets = deps.readSecrets
+		target.Secrets = recordrelations.CompleteReader(deps.readSecrets)
 	}
 	if deps.GitWorktree != nil {
-		target.GitWorktree = deps.readGitWorktree
+		target.GitWorktree = recordrelations.CompleteReader(deps.readGitWorktree)
 	}
 }
 

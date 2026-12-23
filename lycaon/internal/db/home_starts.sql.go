@@ -211,7 +211,16 @@ func (q *Queries) LatestPromptSubmissionForSession(ctx context.Context, sessionI
 const listResumableHomeStarts = `-- name: ListResumableHomeStarts :many
 SELECT launch_id
 FROM home_starts
-WHERE progress != 'session_bound' AND disposition = 'active'
+WHERE progress IN (
+    -- codegen:HomeStartProgress.resumable:start
+    'reserved', 'project_created'
+    -- codegen:HomeStartProgress.resumable:end
+)
+  AND disposition IN (
+    -- codegen:HomeStartDisposition.admits_work:start
+    'active'
+    -- codegen:HomeStartDisposition.admits_work:end
+)
   AND (failure_code = '' OR failure_resumable = 1)
 ORDER BY created_at, launch_id
 `

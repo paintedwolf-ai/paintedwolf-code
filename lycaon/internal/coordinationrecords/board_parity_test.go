@@ -132,13 +132,13 @@ func build45WorkerFixture() *stubWorkerSource {
 	return src
 }
 
-// TestPackBoardFieldTableParity validates PackBoardFieldTable and verifies
+// TestPackBoardFieldTableParity validates packBoardFieldTable and verifies
 // stable worker IDs are never substituted with display names.
 func TestPackBoardFieldTableParity(t *testing.T) {
-	if len(PackBoardFieldTable) == 0 {
-		t.Fatal("PackBoardFieldTable must not be empty")
+	if len(packBoardFieldTable) == 0 {
+		t.Fatal("packBoardFieldTable must not be empty")
 	}
-	for _, entry := range PackBoardFieldTable {
+	for _, entry := range packBoardFieldTable {
 		if len(entry.Levels) == 0 {
 			t.Errorf("field %s has no detail levels", entry.Field)
 		}
@@ -157,7 +157,7 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Workers: src})
 
-	rows, err := readers.Workers(t.Context(), recordrelations.Request{})
+	rows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read workers: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 		{Seq: 4, RoundOrdinal: 1, SenderRole: workerrecords.RoleCoordinator, Body: "q", CreatedAt: "2026-12-22T00:00:00Z"},
 		{Seq: 5, RoundOrdinal: 1, SenderRole: workerrecords.RoleWorker, Body: "a", ReplyToSeq: 4, CreatedAt: "2026-12-22T00:01:00Z"},
 	}
-	roundRows, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}})
+	roundRows, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}})
 	if err != nil || len(roundRows) != 2 {
 		t.Fatalf("read worker_rounds: len=%d err=%v", len(roundRows), err)
 	}
@@ -256,7 +256,7 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 		"SELECT worker_id FROM workers ORDER BY attention_rank IS NULL, attention_rank, updated_at, worker_id LIMIT 20",
 		shell.Parameters{},
 	)
-	rawRows, err := readers.Workers(t.Context(), recordrelations.Request{})
+	rawRows, _, err := readers.Workers(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read workers for oracle: %v", err)
 	}

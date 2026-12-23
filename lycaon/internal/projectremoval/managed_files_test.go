@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"os"
@@ -18,7 +19,7 @@ type limitedRemoval struct {
 	failed   bool
 }
 
-func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, projectDeleted bool) (string, error) {
+func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, projectDeleted bool) (wire.ManagedFilesState, error) {
 	m.attempts++
 	if m.failed {
 		original, staged, err := m.paths(id, operation)
@@ -104,5 +105,34 @@ func TestManagedCleanupLeavesReplacementAndExternalTargetIntact(t *testing.T) {
 	}
 	if _, err := os.Stat(outside); err != nil {
 		t.Fatalf("outside changed: %v", err)
+	}
+}
+
+func TestManagedCleanupRefusesInvalidInputsCanceledContextAndNonRegularMarker(t *testing.T) {
+	m := ManagedFiles{DataDir: t.TempDir()}
+	projID := uuid.NewString()
+	opID := uuid.NewString()
+
+	if state, err := m.Remove(t.Context(), "../bad", opID, true); err == nil || state != wire.ManagedFilesStatePending {
+		t.Fatalf("invalid project id = (%q, %v), want pending + error", state, err)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if state, err := m.Remove(canceled, projID, opID, true); !errors.Is(err, context.Canceled) || state != wire.ManagedFilesStatePending {
+		t.Fatalf("canceled context = (%q, %v), want pending + context.Canceled", state, err)
+	}
+
+	missingBase := ManagedFiles{DataDir: filepath.Join(t.TempDir(), "missing")}
+	if state, err := missingBase.Remove(t.Context(), projID, opID, true); err == nil || state != wire.ManagedFilesStatePending {
+		t.Fatalf("missing base dir = (%q, %v), want pending + error", state, err)
+	}
+
+	markerOpID := uuid.NewString()
+	original, _, err := m.paths(projID, markerOpID)
+	testutil.FailErr(t, "paths", err)
+	testutil.FailErr(t, "mkdir original", os.MkdirAll(filepath.Join(original, ".removal-"+markerOpID), 0o700))
+	if state, err := m.Remove(t.Context(), projID, markerOpID, true); err != nil || state != wire.ManagedFilesStateRetained {
+		t.Fatalf("non-regular marker = (%q, %v), want retained + nil", state, err)
 	}
 }

@@ -3,7 +3,9 @@ id: COMMAND_RECORDS_FILTER_REQUIRED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.records_required, paintedwolf.records_example, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_FILTER_REQUIRED"
 effect: block
@@ -27,7 +29,7 @@ x-paintedwolf-scenarios:
       database_relation: observation_lines
       records_required: handle_id
       records_example: "SELECT r.* FROM (SELECT handle_id AS v0 FROM observations WHERE handle_id IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS s0 CROSS JOIN observation_lines AS r WHERE r.handle_id = s0.v0 LIMIT 20"
-      database_discovery: '@db/records.db'
+      database_discovery: '"$db/records.db"'
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0

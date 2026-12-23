@@ -31,3 +31,24 @@ func TestInvocationPermissionIsExactAndDetached(t *testing.T) {
 		t.Fatal("local connection permission widened")
 	}
 }
+
+func TestReviewedHandoffRejectsInvalidRecipientSets(t *testing.T) {
+	primary := secretmatch.LocalRecipient
+	for _, invalid := range []secretmatch.Recipient{
+		{ID: "local", Label: "Unknown", Surface: "unknown", Kind: secretmatch.DestinationProcess},
+		{ID: "process", Label: "Missing", Surface: secretmatch.SurfaceCommand},
+		{ID: "service", Label: "Wrong", Surface: secretmatch.SurfaceHTTPRequest, Kind: secretmatch.DestinationProcess},
+	} {
+		resolution := &Resolution{}
+		release := Release{Fingerprints: []secretmatch.SecretFingerprint{"one"}, Recipients: []secretmatch.Recipient{primary, invalid}}
+		resolution.ApproveRelease(release)
+		if resolution.UseCovered("one", primary) || resolution.RecipientApproved(primary) {
+			t.Fatalf("partial handoff accepted with invalid recipient %+v", invalid)
+		}
+		release.Recipients = release.Recipients[:1]
+		resolution.ApproveRelease(release)
+		if !resolution.UseCovered("one", primary) || resolution.UseCovered("one", invalid) || resolution.RecipientApproved(invalid) {
+			t.Fatalf("local authority crossed a destination boundary with %+v", invalid)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -69,7 +70,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databaseLabelsLocked(id), params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databases.labels(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +81,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -145,14 +146,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if !forcedLifecycle(ctx) {
 		var blockers int64
 		if len(allRoots) > 1 {
-			if err := tx.QueryRowContext(ctx, `SELECT (
-                    SELECT COUNT(*) FROM sessions WHERE project_id = ? AND status = 'busy'
-                ) + (
-                    SELECT COUNT(*) FROM worker_jobs WHERE project_id = ? AND (
-                        status IN ('pending', 'running', 'waiting', 'held')
-                        OR (status = 'complete' AND merge_status = 'pending')
-                    )
-                )`, id, id).Scan(&blockers); err != nil {
+			if err := tx.QueryRowContext(ctx, rootBlockersSQL, id, id).Scan(&blockers); err != nil {
 				return nil, err
 			}
 		} else {
@@ -230,7 +224,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +316,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			}
 		}
 		if current.Label != normalized {
-			if rootLabelInUse(r.databaseLabelsLocked(id), normalized) {
+			if rootLabelInUse(r.databases.labels(id), normalized) {
 				return nil, ErrReservedRootLabel
 			}
 			occupied := make(map[string]struct{}, len(rows))
@@ -383,7 +377,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +389,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}
 	publish()
 	if current.Label != afterLabel(after, rootID) {
-		r.advanceDatabaseEpochLocked(rootID)
+		r.databases.advanceEpoch(rootID)
 	}
 	if retiredVar != "" {
 		r.recordRetiredVariableLocked(id, retiredVar)
@@ -518,3 +512,6 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 	}
 	return out, nil
 }
+
+//go:embed root_blockers.sql
+var rootBlockersSQL string

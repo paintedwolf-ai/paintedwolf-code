@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,12 +20,160 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
-@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
-class BatchFixture(unittest.TestCase):
+def _decode_stream(data):
+    if data is None:
+        return ""
+    return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
+
+
+def _has_open_pipes(process):
+    return any(stream is not None and not stream.closed for stream in (process.stdout, process.stderr))
+
+
+def _close_pipes(process):
+    for stream in (process.stdout, process.stderr):
+        if stream is not None and not stream.closed:
+            stream.close()
+
+
+DRAIN_MAX_BYTES = 65536
+
+
+def _drain_stream(stream, *, max_bytes=DRAIN_MAX_BYTES):
+    if stream is None or stream.closed:
+        return ""
+    chunks = []
+    total = 0
+    fd = stream.fileno()
+    try:
+        # The producer has exited. Descendants may still own a writer.
+        os.set_blocking(fd, False)
+        while total < max_bytes:
+            try:
+                chunk = os.read(fd, max_bytes - total)
+            except BlockingIOError:
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+    finally:
+        stream.close()
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _capture_exited_output(process):
+    """Collect available output from an exited process without blocking on descendants holding pipes."""
+    if os.name == "nt":
+        try:
+            out, err = process.communicate(timeout=1)
+        except subprocess.TimeoutExpired as exc:
+            out, err = exc.output, exc.stderr
+            _close_pipes(process)
+        return _decode_stream(out)[:DRAIN_MAX_BYTES].strip(), _decode_stream(err)[:DRAIN_MAX_BYTES].strip()
+    process.wait()
+    return _drain_stream(process.stdout).strip(), _drain_stream(process.stderr).strip()
+
+
+def _signal_process(process, sig, *, process_group=False):
+    try:
+        if process_group and os.name != "nt":
+            os.killpg(process.pid, sig)
+        else:
+            process.send_signal(sig)
+    except ProcessLookupError:
+        pass
+
+
+def reap_process(process, *, timeout=5, process_group=False):
+    """Terminate if still running and reap without blocking on descendants that inherited pipes."""
+    if process.poll() is None:
+        _signal_process(process, signal.SIGTERM, process_group=process_group)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _signal_process(process, signal.SIGKILL, process_group=process_group)
+        process.wait()
+    finally:
+        _close_pipes(process)
+
+
+def await_state(test_case, predicate, *, processes=(), describe=None, interval=0.01):
+    """Wait until `predicate()` holds, failing immediately if any watched process exits first."""
+    watched = tuple(processes)
+    while not predicate():
+        for process in watched:
+            if process.poll() is not None:
+                if predicate():
+                    return
+                stdout, stderr = _capture_exited_output(process)
+                details = [f"child pid={process.pid} exited with status {process.returncode} before expected state"]
+                if describe is not None:
+                    details.append(f"state: {describe()}")
+                if stderr:
+                    details.append(f"stderr:\n{stderr}")
+                if stdout:
+                    details.append(f"stdout:\n{stdout}")
+                test_case.fail("\n".join(details))
+        time.sleep(interval)
+
+
+def write_fixture_gitengine_pin(repo: Path, git_version="9.9.9", lfs_version="9.8.7", sha256="0" * 64):
+    """Write a self-contained gitengine pin manifest independent of the live repository pin."""
+    pin = repo / "lycaon" / "config" / "gitengine" / "pin.yaml"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f'git_version: "{git_version}"',
+        f'lfs_version: "{lfs_version}"',
+        "platforms:",
+    ]
+    for plat in ("darwin-arm64", "linux-amd64", "linux-arm64"):
+        lines.extend([
+            f"  {plat}:",
+            '    url: "https://example.invalid/git.tar.gz"',
+            '    build: "fixture.1"',
+            f'    reported_version: "{git_version}"',
+            f'    sha256: "{sha256}"',
+            '    git: "bin/git"',
+            '    lfs: "bin/git-lfs"',
+            '    exec_path: "libexec/git-core"',
+        ])
+    pin.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return pin
+
+
+def stage_fixture_gitengine(repo: Path, git_version="9.9.9", lfs_version="9.8.7", bin_git_version=None):
+    """Stage a self-contained pin manifest and matching executable git/git-lfs stubs."""
+    write_fixture_gitengine_pin(repo, git_version=git_version, lfs_version=lfs_version)
+    base = repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
+    (base / "bin").mkdir(parents=True, exist_ok=True)
+    (base / "libexec" / "git-core").mkdir(parents=True, exist_ok=True)
+    reported = bin_git_version or git_version
+    for name, out in (("git", f"git version {reported}"), ("git-lfs", f"git-lfs/{lfs_version} (fixture)")):
+        tool = base / "bin" / name
+        tool.write_text(f"#!/bin/sh\necho '{out}'\n", encoding="utf-8")
+        tool.chmod(0o755)
+    return base
+
+
+class GoFixture(unittest.TestCase):
+    """A private queue must never maintain the enclosing verification run's caches."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="verification-fixture-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.host_temp = self.root / "host-temp"
+        self.host_temp.mkdir()
+        self.enterContext(unittest.mock.patch.dict(os.environ,
+            GOCACHE=str(self.root / "go-cache"), GOMODCACHE=str(self.root / "go-mod"),
+            GOTMPDIR=str(self.host_temp), PW_HOST_TMPDIR=str(self.host_temp)))
+
+
+@unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
+class BatchFixture(GoFixture):
+    def setUp(self):
+        super().setUp()
         self.repo = self.root / "repo"
         self.repo.mkdir()
         self.scripts = self.repo / "scripts"
@@ -37,11 +186,12 @@ class BatchFixture(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name in ["test-execution.py", "test-source-snapshot.sh", "test-run-isolation.sh", "test-run-lease.py",
                      "digest-run-lock.sh", "repo-snapshot-lock.sh", "snapshot-publish.sh",
-                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh"]:
+                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh",
+                     "gitengine-fetch.sh"]:
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},
-            "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
+            "worktree_inputs": {}, "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
             "passthrough_arguments": {}, "impact": live["impact"], "scheduling": live["scheduling"],
             "fuzz": {"tags": [], "smoke_seconds": 1, "targets": {"./good": {"FuzzFixture": 1}}},
             "ci": {"fixture": {"targets": ["test:digest"], "minutes": 30}},
@@ -139,7 +289,7 @@ sys.exit(code)
         self.env = {**host, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
                     "PW_ARTIFACT_ROOT": str(self.artifacts),
                     "PW_LOCK_ROOT": str(self.root / "locks"),
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
+                    "XDG_CACHE_HOME": str(self.root / "user-cache"),
                     "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"), "FIXTURE_CALLS": str(self.calls),
                     "FIXTURE_HOLD": str(self.hold), "FIXTURE_RELEASE": str(self.release),
                     "PATH": str(self.tools) + os.pathsep + os.environ["PATH"]}
@@ -151,6 +301,7 @@ sys.exit(code)
         env_patcher.start()
         self.addCleanup(env_patcher.stop)
         self.processes = []
+        self.collected = set()
         self.addCleanup(self.cleanup_processes)
         self.queue.pause("fixture")
 
@@ -169,20 +320,19 @@ sys.exit(code)
 
     def await_condition(self, predicate, producer=None):
         """Wait for queue state; a producer that exits before it holds fails the wait with its output."""
-        while not predicate():
-            if producer is not None and producer.poll() is not None and not predicate():
-                out, err = producer.communicate()
-                self.fail(f"request exited {producer.returncode} before the expected state: "
-                          + json.dumps(self.queue.status()) + "\n" + out + err)
-            time.sleep(.02)
+        await_state(self, predicate, processes=(producer,) if producer is not None else (),
+                    describe=lambda: json.dumps(self.queue.status()), interval=.02)
 
     def queued(self, count):
-        """Wait for `count` queued requests; the newest request, while it still runs, is the one expected to queue."""
-        newest = self.processes[-1] if self.processes and self.processes[-1].poll() is None else None
+        """Wait for `count` queued requests; the newest uncollected request is the one expected to queue."""
+        newest = (self.processes[-1]
+                  if self.processes and self.processes[-1] not in self.collected and _has_open_pipes(self.processes[-1])
+                  else None)
         self.await_condition(lambda: len([e for e in self.queue.status()["runs"] if e.get("kind") == "request"]) == count,
                              newest)
 
     def collect(self, process, code=0):
+        self.collected.add(process)
         out, err = process.communicate()
         self.assertEqual(process.returncode, code, out + err)
         return out + err
@@ -204,12 +354,6 @@ sys.exit(code)
     def cleanup_processes(self):
         self.release.touch()
         for process in self.processes:
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
+            reap_process(process, timeout=15)
         while self.queue.status()["runs"]:
             time.sleep(.05)

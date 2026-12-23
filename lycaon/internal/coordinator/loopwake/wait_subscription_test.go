@@ -132,9 +132,7 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return false, nil // siblings still running
-	}
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -143,7 +141,7 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		return api.WakeReasonNonActionable
 	}
 	loop.SetDeps(deps)
-	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	var env anchor.Envelope
 	env.WithWorkerDecision(api.WorkerDecisionRequest{
@@ -175,9 +173,7 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusIdle}, nil
 	}
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return false, nil
-	}
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts++
 		return &promptresult.Result{}, nil
@@ -186,7 +182,7 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "batch scouts", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerAllWorkersIdle,
-	}, nil, SleepMoverHost)
+	}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 	if prompts != 0 {
 		t.Fatalf("prompts=%d want 0 filtered wake", prompts)

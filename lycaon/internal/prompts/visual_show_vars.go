@@ -1,36 +1,43 @@
 package prompts
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 var (
-	visualShowPageTools         = []string{"capture_page", "page_open"}
-	visualShowTerminalTools     = []string{"command", "terminal_open", "terminal_snapshot"}
-	visualShowHeldTerminalTools = []string{"terminal_open", "terminal_snapshot"}
+	visualShowPageTools         = toolcontract.ClassMembers(toolcontract.ClassPageView)
+	visualShowHeldTerminalTools = toolcontract.ClassMembers(toolcontract.ClassHeldTerminalView)
+	visualShowTerminalTools     = append([]string{toolcontract.ToolCommand}, visualShowHeldTerminalTools...)
 )
 
-// fillVisualShowFacts sets visual capture availability and requestable flags
+// publishVisualShowFacts publishes visual capture availability and requestable flags
 // from offered and requestable tool sets. Requestable flags require request_tools
 // and a mutation-capable agent.
-func fillVisualShowFacts(offered, requestable []string, f *ReaderFacts) {
-	if f == nil {
-		return
-	}
+func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable []string, deps *factToolRecorder) error {
 	set := toolNameSet(offered)
 	loadable := toolNameSet(requestable)
-	page := anyPresent(visualShowPageTools, set)
-	terminal := anyPresent(visualShowTerminalTools, set)
-	canRequest := set["request_tools"] && (hasMutationRole(set) || hasMutationRole(loadable))
+	pageTools := orderedEnabledTools(visualShowPageTools, set)
+	terminalTools := orderedEnabledTools(visualShowTerminalTools, set)
+	page := len(pageTools) > 0
+	terminal := len(terminalTools) > 0
+	canRequest := set[toolcontract.ToolRequestTools] && (hasMutationRole(set) || hasMutationRole(loadable))
 	needsRequest := !page && canRequest && anyPresent(visualShowPageTools, loadable)
-	terminalNeedsRequest := canRequest && !set["terminal_open"] && allPresent(visualShowHeldTerminalTools, loadable)
-	f.VisualShowPage = page
-	f.VisualShowTerminal = terminal
-	f.VisualShowNeedsRequest = needsRequest
-	f.VisualShowTerminalNeedsRequest = terminalNeedsRequest
-	f.VisualShowAvailable = page || terminal || needsRequest || terminalNeedsRequest
+	terminalNeedsRequest := canRequest && !set[toolcontract.ToolTerminalOpen] && allPresent(visualShowHeldTerminalTools, loadable)
+	availContributors := slices.Concat(pageTools, terminalTools)
+	if needsRequest || terminalNeedsRequest {
+		availContributors = append(availContributors, toolcontract.ToolRequestTools)
+	}
+	return firstErr(
+		PublishReaderScalar(visPub, ReaderFactVisualShowPage, deps.bool("visual_show_page", page, pageTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, deps.bool("visual_show_terminal", terminal, terminalTools...)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowNeedsRequest, deps.bool("visual_show_needs_request", needsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowTerminalNeedsRequest, deps.bool("visual_show_terminal_needs_request", terminalNeedsRequest, toolcontract.ToolRequestTools)),
+		PublishReaderScalar(visPub, ReaderFactVisualShowAvailable, deps.bool("visual_show_available", page || terminal || needsRequest || terminalNeedsRequest, availContributors...)),
+	)
 }
 
 func allPresent(names []string, set map[string]bool) bool {

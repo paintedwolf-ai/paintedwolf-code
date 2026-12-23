@@ -187,11 +187,23 @@ func (h *nativeWASIHost) handleFdFilestatSetTimes(args []uint64) uint32 {
 		return wasiErrnoInval
 	}
 	entry, ok := h.getFD(wasiWord(args[0]))
-	if !ok || entry.file == nil {
+	if !ok {
 		return wasiErrnoBadf
 	}
-	atim, mtim := resolveWasiTimes(h.clock, wasiDuration(args[1]).Nanoseconds(), wasiDuration(args[2]).Nanoseconds(), wasiWord(args[3]))
-	return sysErrnoToWASI(entry.file.Utimens(atim, mtim))
+	atim, mtim, validTimes := resolveWASITimesChecked(h.clock, wasiDuration(args[1]).Nanoseconds(), wasiDuration(args[2]).Nanoseconds(), wasiWord(args[3]))
+	if !validTimes {
+		return wasiErrnoInval
+	}
+	if entry.file != nil {
+		return sysErrnoToWASI(entry.file.Utimens(atim, mtim))
+	}
+	if entry.fs != nil {
+		if ufs, ok := entry.fs.(utimensFollowFS); ok {
+			return sysErrnoToWASI(ufs.UtimensWithFollow(entry.relPath, atim, mtim, false))
+		}
+		return sysErrnoToWASI(entry.fs.Utimens(entry.relPath, atim, mtim))
+	}
+	return wasiErrnoBadf
 }
 
 func (h *nativeWASIHost) handleFdClose(args []uint64) uint32 {

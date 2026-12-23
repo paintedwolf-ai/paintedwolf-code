@@ -34,7 +34,7 @@ func TestOverlapsPerRoot(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	Bind(readers, Deps{SessionID: "sess-1", Overlays: ovSrc})
 
-	rows, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
+	rows, _, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
 	if err != nil {
 		t.Fatalf("read overlay_paths: %v", err)
 	}
@@ -135,11 +135,11 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		VisibleRoots: map[string]bool{"root-visible": true},
 		Reviews:      revSrc,
 	})
-	coordRuns, err := coordReaders.ReviewRuns(t.Context(), recordrelations.Request{})
+	coordRuns, _, err := coordReaders.ReviewRuns(t.Context(), recordrelations.Request{})
 	if err != nil || len(coordRuns) != 1 || coordRuns[0].RunId != "run-1" {
 		t.Fatalf("coordinator review_runs: got %+v err=%v", coordRuns, err)
 	}
-	coordSubjs, err := coordReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
+	coordSubjs, _, err := coordReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
 	if err != nil || len(coordSubjs) != 2 {
 		t.Fatalf("coordinator review_subjects: len=%d err=%v", len(coordSubjs), err)
 	}
@@ -173,7 +173,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		ReviewAssignments: map[string]bool{"assign-1": true, "assign-foreign": true},
 		Reviews:           revSrc,
 	})
-	wSubjs, err := workerReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
+	wSubjs, _, err := workerReaders.ReviewSubjects(t.Context(), recordrelations.Request{})
 	if err != nil || len(wSubjs) != 1 || wSubjs[0].AssignmentId != "assign-1" {
 		t.Fatalf("worker review_subjects: got %+v err=%v", wSubjs, err)
 	}
@@ -191,7 +191,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 		ReviewAssignments: map[string]bool{"assign-2": true},
 		Reviews:           revSrc,
 	})
-	if swappedSubjs, err := swappedReaders.ReviewSubjects(t.Context(), recordrelations.Request{}); err != nil || len(swappedSubjs) != 0 {
+	if swappedSubjs, _, err := swappedReaders.ReviewSubjects(t.Context(), recordrelations.Request{}); err != nil || len(swappedSubjs) != 0 {
 		t.Fatalf("swapped assignment under worker saw %d subjects, want 0 (err=%v)", len(swappedSubjs), err)
 	}
 
@@ -220,7 +220,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	for _, tc := range missingCases {
 		r := &recordrelations.Readers{}
 		Bind(r, tc.deps)
-		got, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
+		got, _, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%s: worker with incomplete identity saw %d review_subjects, want 0 (err=%v)", tc.name, len(got), err)
 		}
@@ -239,7 +239,7 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 		WorkerID:      "w-01",
 		Workers:       src,
 	})
-	rows, err := readers.Workers(t.Context(), recordrelations.Request{
+	rows, _, err := readers.Workers(t.Context(), recordrelations.Request{
 		Equal: map[string]any{"worker_id": "w-02"},
 	})
 	if err != nil || len(rows) != 0 {
@@ -251,19 +251,19 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	src.reservations = []api.BoardReservationEntry{{Path: "shared/lock.go", JobID: "job-01", LegLabel: "leg-1"}}
 	anon := &recordrelations.Readers{}
 	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src})
-	if anonRows, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
+	if anonRows, _, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d workers rows, want 0 (err=%v)", len(anonRows), err)
 	}
-	if anonRounds, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
+	if anonRounds, _, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_rounds rows, want 0 (err=%v)", len(anonRounds), err)
 	}
-	if anonReports, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
+	if anonReports, _, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_reports rows, want 0 (err=%v)", len(anonReports), err)
 	}
-	if anonPaths, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
+	if anonPaths, _, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_paths rows, want 0 (err=%v)", len(anonPaths), err)
 	}
-	if anonRes, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
+	if anonRes, _, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
 		t.Fatalf("worker with missing WorkerID saw %d path_reservations rows, want shared reservations retained (err=%v)", len(anonRes), err)
 	}
 }
@@ -300,7 +300,7 @@ func TestSecretsHasNoValueColumn(t *testing.T) {
 			CreatedAt: "2026-12-22T00:00:00Z",
 		}}},
 	})
-	rows, err := readers.Secrets(t.Context(), recordrelations.Request{})
+	rows, _, err := readers.Secrets(t.Context(), recordrelations.Request{})
 	if err != nil || len(rows) != 1 || rows[0].Reference != "sec_ref_1" {
 		t.Fatalf("read secrets: rows=%+v err=%v", rows, err)
 	}

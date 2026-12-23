@@ -18,6 +18,9 @@ PLATFORM_FLOOR = GO_MODULE / "internal" / "platformfloor" / "linux_floor.txt"
 SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_EXECUTION_FD", "PW_TEST_RESOURCE_FD",
                  "PW_TEST_COMPLETION_FD",
                  "PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS", "PW_TEST_STAGE_PROGRESS",
+                 "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
+                 "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
+                 "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
                  "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
 # Verification is offline and fixtures are repository-local, so proxy routes stay
@@ -96,21 +99,43 @@ def backstop_seconds(name):
     return 60 * max(declared or [lane["minutes"] for lane in lanes])
 
 
+def valid_input_declarations(section_name, entries, allow_worktree_fields=False):
+    """Validate `{targets, packages, go_recipes, consumers}` input declarations."""
+    if not isinstance(entries, dict):
+        raise ValueError(f"{section_name} must be a mapping")
+    allowed = {"targets", "packages"} | ({"go_recipes", "consumers"} if allow_worktree_fields else set())
+    for name, spec in entries.items():
+        targets = spec.get("targets", {})
+        packages = spec.get("packages", [])
+        go_recipes = spec.get("go_recipes", False)
+        consumers = spec.get("consumers", {})
+        if (not isinstance(spec, dict) or set(spec) - allowed
+                or not isinstance(targets, dict) or not isinstance(consumers, dict)
+                or type(go_recipes) is not bool
+                or not (targets or packages or go_recipes or consumers)
+                or not all(isinstance(legs, list) and all(isinstance(leg, str) and leg for leg in legs)
+                           for legs in targets.values())
+                or not isinstance(packages, list) or not all(isinstance(p, str) and p.startswith("./") for p in packages)):
+            raise ValueError(f"{section_name} {name} needs declared targets, packages, consumers, or go_recipes")
+        for consumer, req in consumers.items():
+            if (not isinstance(req, dict) or set(req) - {"bins", "packages", "legs"}
+                    or not (req.get("bins") or req.get("packages"))
+                    or not all(isinstance(req.get(k, []), list)
+                               and all(isinstance(item, str) and item for item in req.get(k, []))
+                               for k in ("bins", "packages", "legs"))):
+                raise ValueError(f"{section_name} {name} consumer {consumer} needs non-empty bins or packages")
+
+
 def catalog():
     value = json.loads(CATALOG.read_text())
     if set(value) != {"groups", "go", "tasks", "private", "selection", "passthrough_arguments", "resources",
                       "environment", "ci", "ready_drift", "impact", "capacity", "fuzz", "provisions", "not_run",
-                      "den_shell", "scheduling"}:
+                      "den_shell", "scheduling", "worktree_inputs"}:
         raise ValueError("invalid verification catalog")
     if not isinstance(value["den_shell"], list) or not all(isinstance(name, str) and name for name in value["den_shell"]):
         raise ValueError("den_shell lists the targets that launch the Den shell or its sidecar")
-    for name, provision in value["provisions"].items():
-        targets, packages = provision.get("targets"), provision.get("packages", [])
-        if (set(provision) - {"targets", "packages"} or not isinstance(targets, dict) or not targets and not packages
-                or not all(isinstance(legs, list) and all(isinstance(leg, str) and leg for leg in legs)
-                           for legs in targets.values())
-                or not isinstance(packages, list) or not all(isinstance(p, str) and p.startswith("./") for p in packages)):
-            raise ValueError(f"provision {name} needs targets mapped to the arguments that need them, or packages")
+    valid_input_declarations("provision", value["provisions"])
+    valid_input_declarations("worktree input", value["worktree_inputs"], allow_worktree_fields=True)
     names = set()
     for section in ("groups", "go", "tasks"):
         if not isinstance(value[section], dict) or names.intersection(value[section]):
@@ -172,8 +197,13 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts"}
+        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling"}
+                or ("floor" in spec and (name not in {"go", "arch-lint:changes"} or spec.get("workers") != "shared"
+                                         or type(spec["floor"]) is not int or spec["floor"] < 1))
+                or ("ceiling" in spec and (spec.get("workers") != "shared"
+                                           or type(spec["ceiling"]) is not int or spec["ceiling"] < 2))
                 or not {"locks", "workers"}.issubset(spec) or spec.get("browser_artifacts", True) is not True
+                or ("continuable" in spec and (spec["continuable"] is not True or name not in value["tasks"]))
                 or not isinstance(spec["locks"], list) or not isinstance(spec.get("shared_locks", []), list)
                 or not all(isinstance(lock, str) and lock for lock in spec["locks"])
                 or not all(isinstance(lock, str) for lock in spec.get("shared_locks", []))
@@ -222,19 +252,21 @@ def valid_scheduling(scheduling):
 
 
 def valid_ready_drift(drift, names, drift_group):
-    """Each entry runs a declared stage when a change reaches its generator package or input globs; every
+    """Each entry runs a declared stage when a change reaches any generator package or input glob; every
     generator check of the drift gate has one, so a new generator cannot skip the fast tier."""
     if not isinstance(drift, dict):
         raise ValueError("ready_drift maps each check to what it runs and the inputs that select it")
     for name, entry in drift.items():
         entry = entry if isinstance(entry, dict) else {"invalid": entry}
-        run, inputs, generator = entry.get("run"), entry.get("inputs"), entry.get("generator", "./")
-        if (set(entry) - {"run", "generator", "inputs"} or not isinstance(run, list) or not run
+        run, inputs, generators = entry.get("run"), entry.get("inputs"), entry.get("generators", [])
+        if (set(entry) - {"run", "generators", "inputs"} or not isinstance(run, list) or not run
                 or not all(isinstance(item, str) and item for item in run) or run[0] not in names
                 or not isinstance(inputs, list) or not inputs
                 or not all(isinstance(item, str) and item for item in inputs)
-                or not isinstance(generator, str) or not generator.startswith("./")):
-            raise ValueError(f"ready_drift {name} needs a declared stage to run, input globs, and a ./ generator")
+                or not isinstance(generators, list) or ("generators" in entry and not generators)
+                or not all(isinstance(path, str) and path.startswith("./") and len(path) > 2 for path in generators)
+                or len(set(generators)) != len(generators)):
+            raise ValueError(f"ready_drift {name} needs a declared stage, input globs and distinct ./ generator paths")
     single = {entry["run"][0] for entry in drift.values() if len(entry["run"]) == 1}
     missing = sorted(stage for stage in drift_group if stage.startswith("codegen:") and stage not in single)
     if missing:
@@ -502,8 +534,8 @@ def validate_selection(names, arguments):
                              "No verification was queued")
 
 
-def expand(names, cli=()):
-    data = catalog()
+def expand(names, cli=(), data=None):
+    data = data if data is not None else catalog()
     stages = []
 
     def visit(name, ancestors):
@@ -632,6 +664,90 @@ def resolve_request(member):
     args = member["arguments"]
     cli = args[args.index("--") + 1:] if "--" in args else []
     return expand(names, cli)
+
+
+def selects_package(pattern, package):
+    """Whether a Go package pattern names package, directly or through a `/...` tree."""
+    if pattern.endswith("/..."):
+        root = pattern[:-len("/...")]
+        return package == root or package.startswith(root + "/")
+    return pattern == package
+
+
+def resolve_target_scope(invocations, data=None):
+    """Expand `(target, arguments)` invocations into stage names, Go targets, per-target arguments, and Go packages."""
+    data = data if data is not None else catalog()
+    declared = set(data["groups"]) | set(data["go"]) | set(data["tasks"])
+    names = set()
+    go_targets = set()
+    target_arguments = {}
+    packages = []
+    for target, raw_args in invocations:
+        args = list(raw_args)
+        names.add(target)
+        if target in declared:
+            if target in data["go"]:
+                stages = expand([target], args, data=data)
+            elif target in data["tasks"] and args and data["selection"].get(target) in SELECTION_GRAMMARS:
+                stages = expand([target], args, data=data)
+            else:
+                stages = expand([target], data=data)
+        else:
+            stages = [{"kind": "task", "name": target}]
+        for stage in stages:
+            stage_name = stage["name"]
+            names.add(stage_name)
+            if stage["kind"] == "go":
+                go_targets.add(stage_name)
+                packages.extend(stage["packages"])
+            elif stage_name == target:
+                target_arguments.setdefault(stage_name, []).extend(args)
+        if target not in data["go"]:
+            target_arguments.setdefault(target, []).extend(args)
+    return {"names": names, "go_targets": go_targets, "target_arguments": target_arguments, "packages": packages}
+
+
+def matching_consumers(spec, scope):
+    """Return consumer specs whose target and optional argument legs match a resolved scope."""
+    matched = []
+    for target, req in spec.get("consumers", {}).items():
+        if target not in scope["names"]:
+            continue
+        legs = req.get("legs", [])
+        args = scope["target_arguments"].get(target, [])
+        if not legs or not args or set(legs) & set(args):
+            matched.append((target, req))
+    return matched
+
+
+def needs_declared_input(spec, scope, data=None):
+    """Whether a declared input `{targets, packages, go_recipes, consumers}` is needed by a resolved scope."""
+    if spec.get("go_recipes"):
+        free = (data or {}).get("provisions", {}).get("engine_free", {}).get("targets", {})
+        for go_target in scope.get("go_targets", ()):
+            if go_target not in free:
+                return True
+            legs = free[go_target]
+            args = scope["target_arguments"].get(go_target, [])
+            if legs and not (set(legs) & set(args)):
+                return True
+    for target, legs in spec.get("targets", {}).items():
+        if target not in scope["names"]:
+            continue
+        args = scope["target_arguments"].get(target, [])
+        if not legs or not args or set(legs) & set(args):
+            return True
+    if matching_consumers(spec, scope):
+        return True
+    for pattern in scope["packages"]:
+        normalized = pattern
+        if pattern.endswith(".go"):
+            parent = Path(pattern).parent.as_posix().lstrip("./")
+            normalized = "./" + parent if parent and parent != "." else "./"
+        for needed in spec.get("packages", []):
+            if selects_package(normalized, needed) or selects_package(needed, normalized):
+                return True
+    return False
 
 
 def digest_command(stage, packages):

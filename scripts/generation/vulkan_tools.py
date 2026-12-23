@@ -1,13 +1,19 @@
 """Prepare the shader compiler and headers without replacing the system loader."""
 
 import fcntl
-import hashlib
 from pathlib import Path, PurePosixPath
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import download_file
 
 VERSION = "1.4.335.0"
 CACHE_NAME = "vulkan-tools-" + VERSION + "-cmake"
@@ -117,14 +123,15 @@ def prepare(cache):
         with tempfile.TemporaryDirectory(prefix=".vulkan-", dir=cache) as temporary:
             root = Path(temporary)
             archive = root / "sdk.tar.xz"
-            subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error",
-                            "--max-filesize", str(512 << 20), "--output", str(archive), URL], check=True)
-            digest = hashlib.sha256()
-            with archive.open("rb") as source:
-                for block in iter(lambda: source.read(1 << 20), b""):
-                    digest.update(block)
-            if digest.hexdigest() != SHA256:
-                raise ValueError("Vulkan SDK digest mismatch")
+            download_file(
+                URL,
+                archive,
+                max_bytes=512 << 20,
+                sha256=SHA256,
+                https_only=True,
+                socket_timeout=60.0,
+                total_timeout=600.0,
+            )
             tree = root / "tools"
             tree.mkdir()
             unpack(archive, tree, arch)

@@ -1,0 +1,7 @@
+# ThinkingMode — who controls a model's reasoning setting.
+name: ThinkingMode
+description: Whether the application chooses reasoning per request or one fixed control applies.
+go_const_prefix: ThinkingMode
+values:
+  - id: application
+  - id: fixed

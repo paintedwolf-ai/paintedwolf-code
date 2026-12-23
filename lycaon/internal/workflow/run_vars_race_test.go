@@ -9,6 +9,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An ask injected while turn-boundary batch events write the same scaffold blob
@@ -42,7 +43,7 @@ func TestAskInjectSurvivesConcurrentBatchWrites(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Which layout should the CLI use?",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 	})
 	testutil.FailErr(t, "RequestUserInput", err)
 	close(stop)

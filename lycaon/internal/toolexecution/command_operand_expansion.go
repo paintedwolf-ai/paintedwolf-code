@@ -2,15 +2,17 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolcommand"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcommand"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -27,7 +29,7 @@ func (e *Boundary) expandCommandOperands(
 	args map[string]any,
 	tc *tools.ToolContext,
 ) (map[string]any, error) {
-	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return args, nil
 	}
 	if err := e.rejectRetiredScratchOperands(ctx, tool, profileID, args); err != nil {
@@ -51,7 +53,7 @@ func (e *Boundary) rejectRetiredScratchOperands(
 	tool, profileID string,
 	args map[string]any,
 ) error {
-	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return nil
 	}
 	if retired, ok := commandsurface.FindRetiredScratchOperand(args); ok {
@@ -71,7 +73,7 @@ func (e *Boundary) rejectRetiredFolderVariables(
 	args map[string]any,
 	tc tools.ToolContext,
 ) error {
-	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return nil
 	}
 	retired := tc.Source.RootHistory.RetiredVariables()
@@ -126,7 +128,7 @@ func (e *Boundary) inspectionArgsForFolderVariables(
 	args map[string]any,
 	tc tools.ToolContext,
 ) map[string]any {
-	if tool != "command" && tool != "verify" && tool != "terminal_open" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return args
 	}
 	vars := projectpaths.FolderVariables(tc)
@@ -239,7 +241,7 @@ func withStages(args map[string]any, stages []exec.Stage) map[string]any {
 // operand matched before execution.
 func retiredScratchReject(retired commandsurface.RetiredScratchOperand) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: commandsurface.RetiredScratchOperandCode,
+		Code: policycode.CommandScratchOperandRetired,
 		Data: map[string]any{
 			"retired_word":   retired.Word,
 			"successor_word": retired.Successor,

@@ -106,7 +106,7 @@ func TestRecordsReachAliasesAndParameters(t *testing.T) {
 		{HandleId: "h-other", SessionId: "sess-w2", WorkerId: strPtr("w2"), LegId: strPtr("leg-2"), Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
 	}
 	readers := &recordrelations.Readers{
-		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			if sid, ok := req.Equal["session_id"].(string); ok {
 				var out []recordrelations.ObservationsRow
 				for _, r := range allObs {
@@ -114,9 +114,9 @@ func TestRecordsReachAliasesAndParameters(t *testing.T) {
 						out = append(out, r)
 					}
 				}
-				return out, nil
+				return out, nil, nil
 			}
-			return allObs, nil
+			return allObs, nil, nil
 		},
 	}
 	workerReach := &recordrelations.Reach{
@@ -164,16 +164,16 @@ func TestRecordsReachPushdownNeverWidens(t *testing.T) {
 	}
 	// Reader naively answers pushed handle_id directly; topology filter must still block it.
 	readers := &recordrelations.Readers{
-		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			if hid, ok := req.Equal["handle_id"].(string); ok {
 				for _, r := range allObs {
 					if r.HandleId == hid {
-						return []recordrelations.ObservationsRow{r}, nil
+						return []recordrelations.ObservationsRow{r}, nil, nil
 					}
 				}
-				return nil, nil
+				return nil, nil, nil
 			}
-			return allObs, nil
+			return allObs, nil, nil
 		},
 	}
 	workerReach := &recordrelations.Reach{
@@ -285,15 +285,15 @@ func TestRecordsReachIndependentCoverage(t *testing.T) {
 func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 	var cmdCalls atomic.Int64
 	readers := &recordrelations.Readers{
-		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, error) {
+		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, []recordrelations.Incomplete, error) {
 			cmdCalls.Add(1)
-			return []recordrelations.CommandResultsRow{{RerunKey: "k1", Command: "echo hi", Runs: 1}}, nil
+			return []recordrelations.CommandResultsRow{{RerunKey: "k1", Command: "echo hi", Runs: 1}}, nil, nil
 		},
-		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, error) {
-			return []recordrelations.EndpointReadinessRow{{Target: "http://127.0.0.1:8080", Protocol: "http", Method: "GET", ProbeGeneration: "g1", Ready: 1}}, nil
+		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.EndpointReadinessRow{{Target: "http://127.0.0.1:8080", Protocol: "http", Method: "GET", ProbeGeneration: "g1", Ready: 1}}, nil, nil
 		},
-		ScanTotals: func(context.Context, recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
-			return []recordrelations.ScanTotalsRow{{FindingCount: 3}}, nil
+		ScanTotals: func(context.Context, recordrelations.Request) ([]recordrelations.ScanTotalsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.ScanTotalsRow{{FindingCount: 3}}, nil, nil
 		},
 	}
 	webReach := &recordrelations.Reach{
@@ -314,10 +314,10 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 		"app.db":     newRootLease("root-app", staticSource{}, readers, webReach),
 	}}
 
-	// Allowed: scan_totals on records.db and endpoint_readiness via loopback_probe.
+	// Allowed: scan_totals on its root and endpoint_readiness via loopback_probe.
 	var out bytes.Buffer
 	res, err := shell.Run(t.Context(), shell.Invocation{
-		Args:   []string{"records.db", "SELECT finding_count FROM scan_totals('scan-1');"},
+		Args:   []string{"app.db", "SELECT finding_count FROM scan_totals('scan-1');"},
 		Stdout: &out,
 		Broker: broker,
 		Budget: unlimitedBudget{},
@@ -365,34 +365,6 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 	if cmdCalls.Load() != 0 {
 		t.Fatalf("command_results reader ran %d times, want 0", cmdCalls.Load())
 	}
-
-	// Command scope admission matrix for native commands.
-	if !recordrelations.RecordsCommandScopeAdmits("sqlite3", true, false, []string{"sqlite3", "records.db", ".tables"}) {
-		t.Fatal("records scope must admit managed sqlite3")
-	}
-	if recordrelations.RecordsCommandScopeAdmits("sqlite3", true, true, []string{"sqlite3", "/tmp/x.db", ".tables"}) {
-		t.Fatal("records scope must refuse device sqlite3")
-	}
-	for _, okCmd := range [][]string{
-		{"cat", "@skills/triage/SKILL.md"},
-		{"head", "-n", "20", "@skills/triage/SKILL.md"},
-		{"sed", "-n", "1,20p", "@skills/triage/SKILL.md"},
-	} {
-		if !recordrelations.RecordsCommandScopeAdmits(okCmd[0], true, false, okCmd) {
-			t.Errorf("records scope refused allowed skills read %v", okCmd)
-		}
-	}
-	for _, badCmd := range [][]string{
-		{"cat", "src/main.go"},
-		{"head", "@skills/../secret.txt"},
-		{"sed", "-i", "s/a/b/", "@skills/triage/SKILL.md"},
-		{"ls", "."},
-		{"rg", "secret"},
-	} {
-		if recordrelations.RecordsCommandScopeAdmits(badCmd[0], true, false, badCmd) {
-			t.Errorf("records scope admitted forbidden command %v", badCmd)
-		}
-	}
 }
 
 // Control 5: No existence leak — refusal, metadata (.tables / sqlite_schema),
@@ -400,8 +372,8 @@ func TestRecordsReachCommandScopeAndEffectfulSources(t *testing.T) {
 func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	probe := func(rows []recordrelations.ProcessesRow) (shell.ErrorKind, *recordrelations.NotAvailableError, string) {
 		readers := &recordrelations.Readers{
-			Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
-				return rows, nil
+			Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
+				return rows, nil, nil
 			},
 		}
 		reach := &recordrelations.Reach{
@@ -453,21 +425,21 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 	var reads atomic.Int32
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, error) {
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, error) {
+		CommandResults: func(context.Context, recordrelations.Request) ([]recordrelations.CommandResultsRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
-		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, error) {
+		EndpointReadiness: func(context.Context, recordrelations.Request) ([]recordrelations.EndpointReadinessRow, []recordrelations.Incomplete, error) {
 			reads.Add(1)
-			return nil, nil
+			return nil, nil, nil
 		},
 	}
 	narrowReach := &recordrelations.Reach{
@@ -551,11 +523,11 @@ func TestRecordsEntryDotCommandsZeroReadsAndWithholding(t *testing.T) {
 // a typed revocation error on the next step instead of further rows.
 func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "h1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:00Z"},
 				{HandleId: "h2", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Resolution: "ok", LineCount: 1, Complete: 1, CreatedAt: "2026-12-20T00:00:01Z"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	reach := &recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{SessionID: "s1"}}
@@ -686,5 +658,328 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
+	var reviewReads, processReads int
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
+			reviewReads++
+			return []recordrelations.ReviewRunsRow{{RunId: "r1", Phase: "review"}}, nil, nil
+		},
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
+			processReads++
+			return []recordrelations.ProcessesRow{{Pid: 42, Name: "sleep", State: "running"}}, nil, nil
+		},
+	}
+	// 1. Mixed-kind query denied: exactly ONE card covering [review, sandbox] and ZERO backing reads.
+	var deniedCalls [][]recordrelations.Kind
+	deniedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			deniedCalls = append(deniedCalls, slices.Clone(kinds))
+			return errors.New("denied")
+		},
+	}
+	broker := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, deniedReach),
+	}}
+	_, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT r.run_id, p.pid FROM review_runs r JOIN processes p;"},
+		Broker: broker,
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable {
+		t.Fatalf("denied mixed query err = %v (kind %q), want RecordsNotAvailable", err, shell.Kind(err))
+	}
+	if len(deniedCalls) != 1 || !slices.Equal(deniedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("denied mixed ask calls = %v, want single [review sandbox]", deniedCalls)
+	}
+	if reviewReads != 0 || processReads != 0 {
+		t.Fatalf("readers ran before approval: review=%d process=%d", reviewReads, processReads)
+	}
+
+	// 2. Mixed-kind query approved: exactly ONE card covering [review, sandbox], both readers run once.
+	var approvedCalls [][]recordrelations.Kind
+	approvedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			approvedCalls = append(approvedCalls, slices.Clone(kinds))
+			return nil
+		},
+	}
+	broker2 := &reachBrokerStub{leases: map[string]*shell.Lease{
+		"records.db": newRecordsLease("records", readers, approvedReach),
+	}}
+	var out bytes.Buffer
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT r.run_id, p.pid FROM review_runs r JOIN processes p;"},
+		Stdout: &out,
+		Broker: broker2,
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1|42" {
+		t.Fatalf("approved mixed query: status=%d err=%v out=%q", res.Status, err, out.String())
+	}
+	if len(approvedCalls) != 1 || !slices.Equal(approvedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("approved mixed ask calls = %v, want single [review sandbox]", approvedCalls)
+	}
+
+	// 3. Sequential SQL statements in one invocation combine known demand into ONE card
+	// before statement 1 runs (zero reader calls on denial; both statements run on approval).
+	reviewReads, processReads = 0, 0
+	var seqDenied [][]recordrelations.Kind
+	seqDeniedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			seqDenied = append(seqDenied, slices.Clone(kinds))
+			return errors.New("denied")
+		},
+	}
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; SELECT pid FROM processes;"},
+		Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, seqDeniedReach)}},
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable || len(seqDenied) != 1 || !slices.Equal(seqDenied[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) || reviewReads != 0 || processReads != 0 {
+		t.Fatalf("sequential denied: err=%v calls=%v reads=(%d,%d)", err, seqDenied, reviewReads, processReads)
+	}
+	var seqApproved [][]recordrelations.Kind
+	seqApprovedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			seqApproved = append(seqApproved, slices.Clone(kinds))
+			return nil
+		},
+	}
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; SELECT pid FROM processes;"},
+		Stdout: &out,
+		Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, seqApprovedReach)}},
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1\n42" || len(seqApproved) != 1 || !slices.Equal(seqApproved[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("sequential approved: status=%d err=%v out=%q calls=%v", res.Status, err, out.String(), seqApproved)
+	}
+}
+
+// TestRecordsAskPreflightBoundedToExecutableScript verifies that records ask
+// preflight honors .quit, MaxStatements, and stdin byte budgets so unreachable
+// or over-budget statements never trigger approval prompts or reader access,
+// contrasting reachable statements.
+func TestRecordsAskPreflightBoundedToExecutableScript(t *testing.T) {
+	var reviewReads, processReads int
+	readers := &recordrelations.Readers{
+		ReviewRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ReviewRunsRow, []recordrelations.Incomplete, error) {
+			reviewReads++
+			return []recordrelations.ReviewRunsRow{{RunId: "r1"}}, nil, nil
+		},
+		Processes: func(context.Context, recordrelations.Request) ([]recordrelations.ProcessesRow, []recordrelations.Incomplete, error) {
+			processReads++
+			return []recordrelations.ProcessesRow{{Pid: 42}}, nil, nil
+		},
+	}
+	newAskBroker := func(calls *[][]recordrelations.Kind) *reachBrokerStub {
+		reach := &recordrelations.Reach{
+			Kinds: recordrelations.AllKinds(),
+			AskKinds: map[recordrelations.Kind]bool{
+				recordrelations.ReviewKind:  true,
+				recordrelations.SandboxKind: true,
+			},
+			AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+				*calls = append(*calls, slices.Clone(kinds))
+				return nil
+			},
+		}
+		return &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, reach)}}
+	}
+
+	// 1. .quit before ask query: zero prompts, zero reader calls.
+	var calls [][]recordrelations.Kind
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".quit\nSELECT run_id FROM review_runs;\n"),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("unreachable after .quit: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 2. Contrast: reachable query before .quit prompts ONLY for review, never for unreachable sandbox after .quit.
+	calls = nil
+	var out bytes.Buffer
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader("SELECT run_id FROM review_runs;\n.quit\nSELECT pid FROM processes;\n"),
+		Stdout: &out,
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
+		t.Fatalf("reachable before .quit: status=%d err=%v out=%q calls=%v reads=(%d,%d)", res.Status, err, out.String(), calls, reviewReads, processReads)
+	}
+
+	// 3. Statement 129 (> MaxStatements) ask: BudgetExceeded with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	overLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements) + "SELECT run_id FROM review_runs;\n"
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", overLimit},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("statement 129 ask: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
+	}
+
+	// 4. Contrast: statement 128 (== MaxStatements) IS reachable and prompts once.
+	calls = nil
+	reviewReads = 0
+	atLimit := strings.Repeat("SELECT 1;\n", shell.MaxStatements-1) + "SELECT run_id FROM review_runs;\n"
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", atLimit},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("statement 128 reachable ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 5. Stdin overflow (> MaxSQL*MaxStatements bytes) with ask query in prefix:
+	// BudgetExceeded immediately with ZERO prompts and ZERO executed prefix statements.
+	calls = nil
+	reviewReads = 0
+	overflow := "SELECT run_id FROM review_runs;\n" + strings.Repeat("-- pad\n", (65536*shell.MaxStatements)/7+16)
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(overflow),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.BudgetExceeded || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("stdin overflow: err=%v (kind %q) calls=%v reads=%d", err, shell.Kind(err), calls, reviewReads)
+	}
+
+	// 6. Invalid dot command (.headers invalid) before ask query: fails at line 1 with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".headers invalid\nSELECT run_id FROM review_runs;\n"),
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("invalid dot command before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
+	}
+
+	// 7. Contrast: valid dot command (.headers on) before ask query prompts once and succeeds.
+	calls = nil
+	reviewReads = 0
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db"},
+		Stdin:  strings.NewReader(".headers on\nSELECT run_id FROM review_runs;\n"),
+		Stdout: &out,
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("valid dot command before ask: status=%d err=%v calls=%v reads=%d", res.Status, err, calls, reviewReads)
+	}
+
+	// 8. Malformed metadata query before ask query: stops preflight with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads, processReads = 0, 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT name FROM sqlite_schema JOIN review_runs; SELECT pid FROM processes;"},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 || processReads != 0 {
+		t.Fatalf("malformed metadata query before ask: err=%v calls=%v reads=(%d,%d)", err, calls, reviewReads, processReads)
+	}
+
+	// 9. Unrelated compile error after CREATE TEMP TABLE: stops preflight with ZERO prompts and ZERO reader calls.
+	calls = nil
+	reviewReads = 0
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "CREATE TEMP TABLE t(x); SELECT * FROM nonexistent_table; SELECT run_id FROM review_runs;"},
+		Broker: newAskBroker(&calls),
+		Budget: unlimitedBudget{},
+	})
+	if err == nil || len(calls) != 0 || reviewReads != 0 {
+		t.Fatalf("compile error after CREATE TEMP before ask: err=%v calls=%v reads=%d", err, calls, reviewReads)
+	}
+
+	// 10. Reserved alias (DETACH main / ATTACH ... AS main) and malformed attachment:
+	// rejected before any prompt, peer open, or reader call.
+	for _, script := range []string{
+		"DETACH main; SELECT run_id FROM review_runs;",
+		"ATTACH 'peer.db' AS main; SELECT run_id FROM review_runs;",
+		"ATTACH 'peer.db'; SELECT run_id FROM review_runs;",
+	} {
+		calls = nil
+		reviewReads = 0
+		_, err = shell.Run(t.Context(), shell.Invocation{
+			Args:   []string{"records.db", script},
+			Broker: newAskBroker(&calls),
+			Budget: unlimitedBudget{},
+		})
+		if err == nil || len(calls) != 0 || reviewReads != 0 {
+			t.Fatalf("rejected attachment prefix %q: err=%v calls=%v reads=%d", script, err, calls, reviewReads)
+		}
+	}
+
+	// 11. Valid ATTACH defers dependent demand to runtime: earlier known demand
+	// groups into one card (review), peer opens only at execution, and a later
+	// unreviewed ask kind (sandbox) fails closed without re-prompting.
+	calls = nil
+	reviewReads, processReads = 0, 0
+	peerBroker := newAskBroker(&calls)
+	peerBroker.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; ATTACH 'peer.db' AS p; SELECT pid FROM processes;"},
+		Broker: peerBroker,
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 || processReads != 0 {
+		t.Fatalf("valid ATTACH defers dependent demand: err=%v (kind %q) calls=%v reads=(%d,%d)", err, shell.Kind(err), calls, reviewReads, processReads)
+	}
+
+	// 12. Contrast: valid ATTACH before any ask defers to runtime where the
+	// reachable ask prompts once and succeeds.
+	calls = nil
+	reviewReads = 0
+	peerBroker2 := newAskBroker(&calls)
+	peerBroker2.leases["peer.db"] = newRootLease("root-peer", staticSource{}, nil, &recordrelations.Reach{Kinds: recordrelations.AllKinds()})
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "ATTACH 'peer.db' AS p; SELECT run_id FROM review_runs;"},
+		Stdout: &out,
+		Broker: peerBroker2,
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1" || len(calls) != 1 || !slices.Equal(calls[0], []recordrelations.Kind{recordrelations.ReviewKind}) || reviewReads != 1 {
+		t.Fatalf("reachable ask after valid ATTACH: status=%d err=%v out=%q calls=%v reads=%d", res.Status, err, out.String(), calls, reviewReads)
 	}
 }

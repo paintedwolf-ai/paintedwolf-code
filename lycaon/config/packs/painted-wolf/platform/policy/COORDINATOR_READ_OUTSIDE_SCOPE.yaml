@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Coordinator read outside allowed read scope
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope
 cause: Narrow the path to your read_globs — coordinator may sync-read product paths within scope

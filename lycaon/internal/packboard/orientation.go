@@ -174,22 +174,26 @@ func FormatWorkLine(tasks []api.WorkerTask, now time.Time) string {
 	return line
 }
 
-// FormatBranchMergeLine counts write results by merge status for board
-// orientation; the worker roster names them.
-func FormatBranchMergeLine(tasks []api.WorkerTask) string {
-	counts := map[api.WorkerMergeStatus]int{}
-	for _, t := range tasks {
-		if strings.TrimSpace(t.WorkspaceRoot) == "" && t.MergeStatus == "" {
-			continue
-		}
-		status := t.MergeStatus
+// CountOverlayMerges folds a live merge claim into the pending count on both board surfaces.
+func CountOverlayMerges(tasks []api.WorkerTask) map[api.WorkerMergeStatus]int {
+	counts := make(map[api.WorkerMergeStatus]int)
+	for _, task := range tasks {
+		status := task.MergeStatus
 		if status == api.WorkerMergeStatusApplying {
 			status = api.WorkerMergeStatusPending
 		}
-		counts[status]++
+		if status != "" {
+			counts[status]++
+		}
 	}
+	return counts
+}
+
+// FormatBranchMergeLine counts write results by merge status for board orientation.
+func FormatBranchMergeLine(tasks []api.WorkerTask) string {
+	counts := CountOverlayMerges(tasks)
 	var parts []string
-	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected} {
+	for _, status := range api.WorkerMergeStatusByBoardOrder() {
 		if n := counts[status]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, status))
 		}
@@ -312,7 +316,7 @@ func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 		}
 	}
 	if !when.IsZero() {
-		if s.Status == api.CodeScanStatusRunning || s.Status == api.CodeScanStatusPending {
+		if s.Status.IsActive() {
 			if rel := FormatRelativeSince(now, *when); rel != "" {
 				parts = append(parts, rel)
 			}
@@ -459,18 +463,61 @@ func formatFindingsLevelTail(byLevel map[string]int) string {
 	return strings.Join(parts, " ")
 }
 
-func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
+// quoteSQLStringLiteral quotes v as a single-quoted SQL string literal,
+// rejecting NUL bytes.
+func quoteSQLStringLiteral(v string) (string, bool) {
+	if strings.ContainsRune(v, '\x00') {
+		return "", false
+	}
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'", true
+}
+
+// quoteShellSingle quotes a SQL statement as a single-quoted POSIX shell word
+// so metacharacters inside literals never expand.
+func quoteShellSingle(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ScanCoverageQuery returns the host-supplied sqlite3 command over scan_coverage
+// using an authorized database operand from workspace.QuotedOperand and proper
+// SQL + shell quoting. Returns empty when the operand or identifier is invalid.
+func ScanCoverageQuery(quotedRootOperand, passID string) string {
+	quotedRootOperand = strings.TrimSpace(quotedRootOperand)
+	passID = strings.TrimSpace(passID)
+	if quotedRootOperand == "" || strings.ContainsRune(quotedRootOperand, '\x00') {
+		return ""
+	}
+	var sqlText string
+	if passID != "" {
+		lit, ok := quoteSQLStringLiteral(passID)
+		if !ok {
+			return ""
+		}
+		sqlText = "SELECT c.scan_id, c.scanner, c.warning_kind, c.path, c.line, c.construct, c.detail FROM scan_coverage c JOIN scan_runs r ON r.scan_id = c.scan_id WHERE r.pass_id = " + lit
+	} else {
+		sqlText = "SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage"
+	}
+	return "sqlite3 -readonly " + quotedRootOperand + " " + quoteShellSingle(sqlText)
+}
+
+// ScanLimitationCount returns the total count of analysis limitations in summaries.
+func ScanLimitationCount(summaries []api.ScanWarningSummary) int {
 	count := 0
 	for _, summary := range summaries {
 		count += summary.Count
 	}
+	return count
+}
+
+func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
+	count := ScanLimitationCount(summaries)
 	if count == 0 {
 		return ""
 	}
 	if count == 1 {
-		return "1 analysis limitation; inspect scan_summary"
+		return "1 analysis limitation"
 	}
-	return fmt.Sprintf("%d analysis limitations; inspect scan_summary", count)
+	return fmt.Sprintf("%d analysis limitations", count)
 }
 
 func shortScanBoardID(id string) string {

@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -20,12 +20,7 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 	if len(grants) == 0 {
 		return nil, nil
 	}
-	overlayByPair := capabilitygrants.SocketGrantPairSet(tctx.Socket.DurableSocketGrants)
-	if rt != nil {
-		for k := range capabilitygrants.SocketGrantPairSet(rt.AppliedGrants(tctx.ChatSessionID())) {
-			overlayByPair[k] = struct{}{}
-		}
-	}
+	overlayByPair := socketOverlays(tctx)
 	out := make([]confine.SocketGrant, 0, len(grants))
 	for _, g := range grants {
 		g = capabilitygrants.NormalizeToolSocketGrant(g)
@@ -37,20 +32,20 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 		}
 		if _, overlay := overlayByPair[capabilitygrants.SocketGrantPairKey(g)]; !overlay {
 			if rt == nil {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": "missing current-call socket permit",
 				}}
 			}
 			ok, err := rt.ConsumePermit(tctx.PermitIdentity(), tctx.Socket.SocketActionDigest, g)
 			if err != nil {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": err.Error(),
 				}}
 			}
 			if !ok {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": "missing current-call socket permit",
 				}}
@@ -66,24 +61,40 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 // the returned grant's retained binding, never either pathname.
 func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (confine.SocketGrant, *toolrejection.ToolReject) {
 	requested := SocketArgPath(tctx, raw)
-	grants, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
+	grant, found := reviewedSocketForPath(tctx.Socket.SocketGrants, requested)
+	if !found {
+		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
+			"path": requested, "reason": "no reviewed socket authority for this call",
+		}}
+	}
+	if grant.Binding.Mode() != socketref.RetainedObject {
+		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
+	}
+	finalized, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
 	if reject != nil {
 		return confine.SocketGrant{}, reject
 	}
+	// Permit consumption may change which socket an alias selects.
+	selected, ok := reviewedSocketForPath(finalized, requested)
+	if !ok || capabilitygrants.SocketGrantPairKey(selected) != capabilitygrants.SocketGrantPairKey(grant) {
+		return confine.SocketGrant{}, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: requested})
+	}
+	if err := confine.RevalidateSocketGrant(selected); err != nil {
+		return confine.SocketGrant{}, capabilityrequest.SocketResolveReject(err)
+	}
+	recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{selected})
+	return selected, nil
+}
+
+func reviewedSocketForPath(grants []confine.SocketGrant, requested string) (confine.SocketGrant, bool) {
 	resolved := fspath.CanonicalPath(requested)
-	for _, g := range grants {
-		if g.ApprovedPath == requested || (resolved != "" && g.ResolvedPath == resolved) {
-			if g.Binding.Mode() != socketref.RetainedObject {
-				return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
-			}
-			recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{g})
-			return g, nil
+	for _, raw := range grants {
+		grant := capabilitygrants.NormalizeToolSocketGrant(raw)
+		if grant.ApprovedPath == requested || (resolved != "" && grant.ResolvedPath == resolved) {
+			return grant, true
 		}
 	}
-	return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
-		"path":   requested,
-		"reason": "no reviewed socket authority for this call",
-	}}
+	return confine.SocketGrant{}, false
 }
 
 // ConfineRequestForSpawn finalizes the gate-reviewed confinement.

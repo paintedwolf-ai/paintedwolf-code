@@ -11,7 +11,7 @@ import (
 
 // The reference uses only positive finite domains. A new form of CHECK
 // must extend the validator before it can enter the runtime.
-var domainCheck = regexp.MustCompile(`CHECK\(([a-z_]+) IN \((['a-z0-9_,]+)\)\)`)
+var domainCheck = regexp.MustCompile(`CHECK\(([a-z_]+) IN \((['a-z0-9_, ]+)\)\)`)
 
 func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 	matches := domainCheck.FindAllStringSubmatch(o.SQL, -1)
@@ -25,6 +25,7 @@ func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 		}
 		allowed := map[any]bool{}
 		for _, value := range strings.Split(m[2], ",") {
+			value = strings.TrimSpace(value)
 			if value[0] == '\'' && value[len(value)-1] == '\'' {
 				allowed[value[1:len(value)-1]] = true
 				continue

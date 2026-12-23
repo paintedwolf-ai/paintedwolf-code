@@ -48,9 +48,9 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	tcSvc := toolcontext.New(nil, nil, nil, nil, nil, nil, nil)
 	siblingCalled := false
 	tcSvc.AddRecordReaderBinder(func(_ context.Context, _ tools.ToolContext, readers *recordrelations.Readers) {
-		readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			siblingCalled = true
-			return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil
+			return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil, nil
 		}
 	})
 
@@ -59,7 +59,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		Version: "1.0.0",
 		Phases:  []string{"plan", "review"},
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "plan", Next: "review", AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto},
+			{ID: "plan", Next: "review", AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto},
 			{ID: "review", Terminal: true, HumanApproval: &workflowdef.HumanApprovalConfig{}},
 		},
 	}
@@ -94,9 +94,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 						UpdatedAt: "2026-12-22T00:00:00Z",
 					}}, nil
 				},
-				Worktree: func(_ context.Context, _ string) *api.BoardGitWorktree {
-					return &api.BoardGitWorktree{Branch: "feat/demo", BaseBranch: "main"}
-				},
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{
@@ -120,21 +117,21 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-coord", RootSessionID: "sess-coord", ProjectID: "proj-1"},
 	}
 	// Run both binders through the same additive contract.
-	readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+	readers.Messages = func(_ context.Context, _ recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 		siblingCalled = true
-		return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil
+		return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil, nil
 	}
-	b.bindCoordinationReaders(ctx, tctx, readers)
+	b.recordReaders().bindCoordination(ctx, tctx, readers)
 
 	if readers.Messages == nil {
 		t.Fatal("coordination binder clobbered sibling Messages reader")
 	}
-	if _, err := readers.Messages(ctx, recordrelations.Request{}); err != nil || !siblingCalled {
+	if _, _, err := readers.Messages(ctx, recordrelations.Request{}); err != nil || !siblingCalled {
 		t.Fatalf("sibling Messages reader failed: called=%v err=%v", siblingCalled, err)
 	}
-	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil || readers.WorkflowPhases == nil || readers.GitWorktree == nil {
-		t.Fatalf("expected real host readers wired: workers=%v reviews=%v phases=%v worktree=%v",
-			readers.Workers != nil, readers.ReviewSubjects != nil, readers.WorkflowPhases != nil, readers.GitWorktree != nil)
+	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil || readers.WorkflowPhases == nil {
+		t.Fatalf("expected real host readers wired: workers=%v reviews=%v phases=%v",
+			readers.Workers != nil, readers.ReviewSubjects != nil, readers.WorkflowPhases != nil)
 	}
 
 	// 2. Verify real WorkflowPhases (not nil, nil) and Workers through assembled SQL (shell.OpenReader).
@@ -203,7 +200,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	}
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{coordProfile})
-	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID})
+	authReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, authorizedDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
 	if !ok || !authReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("authorized boundary.RecordsReach missing coordination kind: ok=%v reach=%+v", ok, authReach)
 	}
@@ -248,7 +245,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if canOrient, _ := narrowReader.Facts()["can_orient"].(bool); canOrient {
 		t.Fatal("narrower recipient with denied coordination has can_orient = true, want false")
 	}
-	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID})
+	narrowReach, ok := boundary.RecordsReach(ctx, sess.ID, coordProfile.ID, narrowDenied, nil, recordrelations.Topology{SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"}})
 	if !ok || narrowReach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("narrow boundary.RecordsReach still admits coordination: ok=%v reach=%+v", ok, narrowReach)
 	}

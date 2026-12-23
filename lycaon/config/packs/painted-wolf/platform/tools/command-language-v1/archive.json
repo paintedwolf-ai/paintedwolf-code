@@ -204,7 +204,14 @@
           "requires": [
             "read"
           ],
-          "mode": "listing-or-stream-decode"
+          "mode": "listing-or-stream-decode",
+          "when": [
+            {
+              "any_option": [
+                "-t"
+              ]
+            }
+          ]
         },
         {
           "requires": [
@@ -286,6 +293,20 @@
         "tar-option-X-excludefrom",
         "tar-option-excludevcs",
         "tar-option-T-filesfrom"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -392,7 +413,15 @@
           "requires": [
             "read"
           ],
-          "mode": "listing-or-stream-decode"
+          "mode": "listing-or-stream-decode",
+          "when": [
+            {
+              "any_option": [
+                "-l",
+                "-p"
+              ]
+            }
+          ]
         },
         {
           "requires": [
@@ -466,6 +495,20 @@
         "unzip-option-x",
         "unzip-option-j",
         "unzip-option-n"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -528,12 +571,6 @@
         "2": "usage or utility error"
       },
       "effects": [
-        {
-          "requires": [
-            "read"
-          ],
-          "mode": "listing-or-stream-decode"
-        },
         {
           "requires": [
             "read",
@@ -602,6 +639,20 @@
         "zip-option-q",
         "zip-option-x-exclude",
         "zip-option-j-junkpaths"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -763,7 +814,15 @@
           "requires": [
             "read"
           ],
-          "mode": "listing-or-stream-decode"
+          "mode": "listing-or-stream-decode",
+          "when": [
+            {
+              "any_option": [
+                "-t",
+                "-c"
+              ]
+            }
+          ]
         },
         {
           "requires": [
@@ -841,6 +900,20 @@
         "gzip-option-N-name",
         "gzip-option-q-quiet",
         "gzip-option-t-test"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -930,7 +1003,17 @@
           "requires": [
             "read"
           ],
-          "mode": "listing-or-stream-decode"
+          "mode": "listing-or-stream-decode",
+          "when": [
+            {
+              "any_option": [
+                "-c"
+              ]
+            },
+            {
+              "max_operands": 0
+            }
+          ]
         },
         {
           "requires": [
@@ -1002,6 +1085,20 @@
         "gunzip-option-l-list",
         "gunzip-option-q-quiet",
         "gunzip-option-t-test"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1079,6 +1176,14 @@
       "fixture_ids": [
         "zcat-operands-valid",
         "zcat-rejection"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        }
       ]
     }
   ]

@@ -8,14 +8,21 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
+
 from release_distribution import PUBLIC_READ_HEADERS, cask_version
 from release_distribution_contract import confirmation
 from release_distribution_contract.ledger import require_publishable
-from release_semver import parse
+from release_semver import publication_channels, release_channels, parse
 from release_distribution_contract.withdrawal import identities
 from release_distribution_contract.halt_plan import FIELDS, FACTS
 
@@ -42,18 +49,19 @@ def api(token: str, endpoint: str, method: str = "GET", body: dict | None = None
 
 def download(key: str) -> bytes:
     url = os.environ["DOWNLOAD_BASE_URL"].rstrip("/") + "/" + key
-    request = urllib.request.Request(url, headers=PUBLIC_READ_HEADERS)
-    with urllib.request.urlopen(request, timeout=30) as response:
-        value = response.read(2 * 1024 * 1024 + 1)
-        if len(value) > 2 * 1024 * 1024:
-            raise ValueError("release metadata exceeds its bound")
-        return value
+    return fetch_bytes(
+        url,
+        max_bytes=2 * 1024 * 1024,
+        headers=PUBLIC_READ_HEADERS,
+        socket_timeout=30.0,
+        total_timeout=90.0,
+    )
 
 
 def token_for(channel: str) -> str:
-    if channel not in ("stable", "preview"):
+    if channel not in release_channels():
         raise ValueError("invalid distribution channel")
-    return "painted-wolf-code" + ("@preview" if channel == "preview" else "")
+    return release_channels()[channel]["cask"].removesuffix(".rb")
 
 
 def website_receipt(channel):
@@ -116,7 +124,7 @@ def prepare(distribution: dict, *, receipt=None, binding=None) -> dict:
             if good in distribution["bad_versions"]:
                 raise ValueError("a withdrawal cannot restore another version in the same plan")
             require_publishable(good)
-            if channel == "stable" and parse(good).channel != "stable":
+            if channel not in publication_channels(parse(good).channel):
                 raise ValueError("Stable cannot restore a prerelease")
             if tap_action == "withdraw":
                 replacement = download(f"release-metadata/{good}/{token}.rb")
@@ -153,10 +161,11 @@ def wait_for_withdrawal(row: dict, seconds: int = 1800) -> None:
                 release = channel["release"]
                 if release is not None and release["version"] == row["bad"]:
                     raise ValueError("website still advertises the withdrawn version")
-                expected = {"channel": row["channel"], "version": release["version"] if release else None,
-                    "manifest_sha256": release["manifest_sha256"] if release else None,
-                    "distribution_sha256": release.get("distribution_sha256") if release else None,
-                    "withdrawn_version": channel["withdrawn_version"]}
+                expected = confirmation.WebsiteState(
+                    channel=row["channel"], version=release["version"] if release else None,
+                    manifest_sha256=release["manifest_sha256"] if release else None,
+                    distribution_sha256=release.get("distribution_sha256") if release else None,
+                    withdrawn_version=channel["withdrawn_version"])
                 legacy = (release is not None and release["version"] == row["last_good"] and row["last_good_legacy"])
                 if release is not None and release.get("distribution_sha256") is None and not legacy:
                     raise ValueError("website restored an unclassified legacy release")

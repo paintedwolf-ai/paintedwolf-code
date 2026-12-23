@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 )
 
 // loadReportInputFixture mirrors reporttest.LoadReportInputFixture for tests
@@ -233,7 +233,7 @@ func TestRender_GoldenFixtures(t *testing.T) {
 }
 
 func goldenPDFDir() string {
-	_, file, _, _ := runtime.Caller(0)
+	file := testpath.CallerFile()
 	return filepath.Join(filepath.Dir(file), "testdata", "golden")
 }
 

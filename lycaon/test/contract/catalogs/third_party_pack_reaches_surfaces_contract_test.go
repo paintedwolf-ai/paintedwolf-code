@@ -114,7 +114,7 @@ func TestThirdPartyPackReachesEverySurface(t *testing.T) {
 	}
 
 	action := findProjectedEditorAction(t, projected.EditorActions, "acme/review-kit:action-review")
-	if action.Preset != string(contribution.PresetInspectFile) {
+	if action.Preset != api.EditorActionPresetInspectFile {
 		t.Errorf("preset = %q, want inspect_file", action.Preset)
 	}
 	if !action.TargetRequired || action.TargetKind != string(contribution.TargetSelection) {

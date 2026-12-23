@@ -257,7 +257,6 @@ func TestInvestigationRoute(t *testing.T) {
 func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "1")
-	t.Setenv(prompts.DatabaseTrialEnv, string(prompts.DatabaseWorked))
 	ctx := t.Context()
 	e, _, _, id := activeInvestigation(t)
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
@@ -285,11 +284,6 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	denied(sandbox.WithActorScope(active, sess.ID, "other", id))
 	refs, err := host.Workspace.Roots(ctx, sess)
 	testutil.FailErr(t, "roots", err)
-	checks := 0
-	host.Workspace.BindDatabasePython(func() bool { return true }, func(ctx context.Context, _ *wire.Session, _ []projectroot.RootRef, _ string, _ *sandbox.Boundary) bool {
-		checks++
-		return sandbox.SessionIDFromContext(ctx) == sess.ID && sandbox.ScopeTokensFromContext(ctx) == (sandbox.ScopeTokens{Self: profile, Job: id})
-	})
 	ambient := sandbox.WithActorScope(ctx, e.sessionID, "parent", "old-job")
 	rows, _ := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
 	rows = host.Workspace.ProjectDatabases(ambient, sess.ID, profile, rows)
@@ -300,8 +294,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 			t.Fatalf("worker rows %+v", projection)
 		}
 		candidate, ok := projection[0]["database_candidate"].(prompts.DatabaseCandidate)
-		if !ok || !candidate.Python || candidate.Profile != profile || checks != 2 {
-			t.Fatalf("worker projection %+v checks=%d", projection, checks)
+		if !ok || candidate.Profile != profile || candidate.RootGeneration != frame.Epoch() {
+			t.Fatalf("worker projection %+v", projection)
 		}
 	}
 	task, found, err := e.tasks.ReadTask(ctx, id)

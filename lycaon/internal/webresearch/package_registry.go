@@ -145,7 +145,7 @@ func parseJsrHits(body []byte, s Settings, providerID string) ([]WebHit, error) 
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, providerID), "/")
 	if base == "" {
-		base = "https://jsr.io"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 	}
 	hits := make([]WebHit, 0, len(data.Items))
 	for _, it := range data.Items {
@@ -289,7 +289,7 @@ func parseRubygemsHits(body []byte, s Settings, providerID string) ([]WebHit, er
 		hitURL := strings.TrimSpace(it.ProjectURL)
 		if hitURL == "" {
 			if base == "" {
-				base = "https://rubygems.org"
+				return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 			}
 			hitURL = base + "/gems/" + url.PathEscape(name)
 		}
@@ -424,7 +424,7 @@ func parsePkgGoDevHits(body []byte, s Settings, providerID string) ([]WebHit, er
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, providerID), "/")
 	if base == "" {
-		base = "https://pkg.go.dev"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 	}
 	hits := make([]WebHit, 0, len(data.Items))
 	for _, it := range data.Items {
@@ -488,7 +488,7 @@ func parsePubDevHits(body []byte, s Settings, providerID string) ([]WebHit, erro
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, providerID), "/")
 	if base == "" {
-		base = "https://pub.dev"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 	}
 	hits := make([]WebHit, 0, len(data.Packages))
 	for _, it := range data.Packages {
@@ -545,7 +545,7 @@ func parseHexHits(body []byte, s Settings, providerID string) ([]WebHit, error) 
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, providerID), "/")
 	if base == "" {
-		base = "https://hex.pm"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 	}
 	hits := make([]WebHit, 0, len(items))
 	for _, it := range items {
@@ -603,7 +603,7 @@ func parseHackageHits(body []byte, s Settings, providerID string) ([]WebHit, err
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, providerID), "/")
 	if base == "" {
-		base = "https://hackage.haskell.org"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for %s", providerID)
 	}
 	hits := make([]WebHit, 0, len(items))
 	for _, it := range items {

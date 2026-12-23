@@ -12,6 +12,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from verification_lifecycle import backstop
+
 SCRIPTS = Path(__file__).resolve().parents[2]
 TESTUTIL = SCRIPTS.parent / "lycaon" / "internal" / "testutil"
 
@@ -202,6 +204,78 @@ class FailureReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             report = wrapper.failure_report(str(Path(directory) / "stage-events.jsonl"), "fixture/p", output)
         self.assertEqual(report["tests"], ["TestFailed", "TestHung/sub"])
+
+
+def load_wrapper():
+    spec = importlib.util.spec_from_file_location("go_test_exec", SCRIPTS / "go-test-exec.py")
+    wrapper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wrapper)
+    return wrapper
+
+
+class RunDeadlineTests(unittest.TestCase):
+    def test_an_inherited_deadline_bounds_the_budget_and_never_extends_it(self):
+        earlier = {backstop.DEADLINE_ENV: "130"}
+        later = {backstop.DEADLINE_ENV: "500"}
+        self.assertEqual(backstop.run_deadline("60", {}, 100), 160)
+        self.assertEqual(backstop.run_deadline("60", earlier, 100), 130)
+        self.assertEqual(backstop.run_deadline("60", later, 100), 160)
+        for budget, environ in (("0", {}), ("inf", {}), ("60", {backstop.DEADLINE_ENV: "nan"})):
+            with self.subTest(budget=budget, environ=environ), self.assertRaises(ValueError):
+                backstop.run_deadline(budget, environ, 100)
+
+    def test_each_binary_times_out_on_what_is_left_before_the_watchdog_acts(self):
+        wrapper = load_wrapper()
+        arguments = ["-test.paniconexit0", "-test.timeout=0s", "-test.v=test2json"]
+        window = 10 * backstop.REPORT_SECONDS
+        for started in (100, 100 + window / 2):
+            with self.subTest(started=started):
+                watchdog = backstop.run_deadline(backstop.BINARY_LEAD_SECONDS + window, {}, 100)
+                bounded, report_at = wrapper.bounded(arguments, {backstop.DEADLINE_ENV: repr(watchdog)}, started)
+                timeouts = [argument for argument in bounded if argument.startswith("-test.timeout=")]
+                self.assertEqual(len(timeouts), 1)
+                timeout = float(timeouts[0].removeprefix("-test.timeout=").removesuffix("s"))
+                # A binary that starts later gets less, so every binary's Go timeout precedes the watchdog.
+                self.assertAlmostEqual(started + timeout + backstop.BINARY_LEAD_SECONDS, watchdog, places=3)
+                self.assertAlmostEqual(report_at + backstop.REPORT_SECONDS, started + timeout, places=3)
+                self.assertGreater(report_at, started)
+                self.assertEqual([argument for argument in bounded if argument not in timeouts],
+                                 ["-test.paniconexit0", "-test.v=test2json"])
+
+    def test_the_watchdog_alone_bounds_a_binary_with_no_room_left_or_no_run_deadline(self):
+        wrapper = load_wrapper()
+        arguments = ["-test.timeout=0s", "-test.run=^TestX$"]
+        late = repr(100 + backstop.BINARY_LEAD_SECONDS + backstop.REPORT_SECONDS)
+        for environ in ({}, {backstop.DEADLINE_ENV: late}):
+            with self.subTest(environ=environ):
+                self.assertEqual(wrapper.bounded(arguments, environ, 100), (arguments, None))
+
+    @unittest.skipIf(os.name == "nt", "the wait report is a POSIX signal")
+    def test_a_binary_is_asked_for_its_pending_waits_when_its_report_falls_due(self):
+        wrapper = load_wrapper()
+        # The wrapper forwards these signals to its binary; this process keeps its own handlers.
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGUSR1):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        with tempfile.TemporaryDirectory() as directory:
+            ready = Path(directory) / "ready"
+            binary = Path(directory) / "fixture.test"
+            binary.write_text(f"""#!{sys.executable}
+import os, signal, sys
+signal.signal(signal.SIGUSR1, lambda *_: (print("pending wait: TestHung: the job ends", flush=True), sys.exit(0)))
+open({str(ready)!r}, "w").close()
+while True:
+    signal.pause()
+""")
+            binary.chmod(0o755)
+            report_at = 1000.0
+            # The report falls due once the fixture's handler is installed, so no host speed decides it.
+            clock = lambda: report_at if ready.exists() else report_at - 1  # noqa: E731
+            with tempfile.NamedTemporaryFile(dir=directory) as owner, \
+                    patch.object(wrapper.time, "monotonic", clock), patch.object(wrapper, "write_all"):
+                status, output, _, _, _, _ = wrapper.execute(str(binary), [], dict(os.environ), owner, False,
+                                                             lambda: {}, report_at=report_at)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        self.assertIn(b"pending wait: TestHung: the job ends", output)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,6 @@ package toolexecution_test
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -11,16 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolhost"
 )
 
 // TestExecutorListConcurrentCommandSchema checks immutable canonical schema reads.
 func TestExecutorListConcurrentCommandSchema(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..")
+	root := testpath.ModuleRoot()
 	content, err := extpacks.DiscoverStockContent()
 	testutil.FailErr(t, "DiscoverStockContent", err)
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{

@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"io"
 	"sync"
 )
@@ -11,7 +12,7 @@ import (
 // Ordinary entries still require their native mutation operation and admission.
 func (p BoundPath) OpenNullOutput(ctx context.Context) (io.WriteCloser, error) {
 	if ctx == nil || !p.Null {
-		return nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Cause: errors.New("null output requires context and a typed null operand")}
+		return nil, &PathError{Code: policycode.CommandOperandInvalid, Cause: errors.New("null output requires context and a typed null operand")}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

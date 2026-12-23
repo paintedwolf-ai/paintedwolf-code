@@ -2,15 +2,14 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -26,23 +25,23 @@ type appWorkerRosterSource struct {
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
-	reservations func(sessionID string) []api.BoardReservationEntry
+	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
-func (b *serveBuilder) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
+func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coordinationrecords.WorkerRosterSource {
 	var named func(context.Context, string) ([]api.BoardWorker, error)
-	if b.boards != nil && b.boards.Snapshot != nil {
-		named = b.boards.Snapshot.NamedWorkers
+	if r.boards != nil && r.boards.Snapshot != nil {
+		named = r.boards.Snapshot.NamedWorkers
 	}
 	var tasks *worker.TaskReads
 	var records *workerrecords.Store
-	if b.workerRuntime != nil {
-		tasks = b.workerRuntime.Tasks
-		records = b.workerRuntime.Records
+	if r.workers != nil {
+		tasks = r.workers.Tasks
+		records = r.workers.Records
 	}
-	var reservations func(string) []api.BoardReservationEntry
-	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Workers != nil && b.sessions.Manager.Workers.Workspaces != nil {
-		reservations = b.sessions.Manager.Workers.Workspaces.ReservationEntries
+	var reservations func(context.Context, string) ([]api.BoardReservationEntry, error)
+	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
+		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
 	}
 	if named == nil && tasks == nil && records == nil && reservations == nil {
 		return nil
@@ -92,18 +91,24 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	if err != nil {
 		return nil, nil, err
 	}
-	msgs, err := s.records.History(ctx, actor, workerID, 0, 200)
-	if err != nil {
-		return rounds, nil, err
+	var msgs []workerrecords.Message
+	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
+		page, err := s.records.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
+		if err != nil {
+			return nil, nil, err
+		}
+		msgs = append(msgs, page...)
+		if len(page) < workerrecords.MaxPageMessages {
+			return rounds, msgs, nil
+		}
 	}
-	return rounds, msgs, nil
 }
 
-func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
+func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
 	if s.reservations == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	return s.reservations(sessionID), nil
+	return s.reservations(ctx, sessionID)
 }
 
 type checkpointManifestLoader interface {
@@ -121,25 +126,25 @@ type appOverlaySource struct {
 	checkpoints    checkpointManifestLoader
 }
 
-func (b *serveBuilder) newOverlaySource(tctx tools.ToolContext, isWorker bool, workerID string) coordinationrecords.OverlaySource {
-	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Promotion == nil {
+func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelations.Topology) coordinationrecords.OverlaySource {
+	if r.sessions == nil || r.sessions.Manager == nil || r.sessions.Manager.Promotion == nil {
 		return nil
 	}
-	if b.workerRuntime == nil || b.workerRuntime.Tasks == nil || b.workerRuntime.Records == nil {
+	if r.workers == nil || r.workers.Tasks == nil || r.workers.Records == nil {
 		return nil
 	}
 	var checkpoints checkpointManifestLoader
-	if b.workerRuntime.Recovery != nil && b.workerRuntime.Recovery.CheckpointStore() != nil {
-		checkpoints = b.workerRuntime.Recovery.CheckpointStore()
+	if r.workers.Recovery != nil && r.workers.Recovery.CheckpointStore() != nil {
+		checkpoints = r.workers.Recovery.CheckpointStore()
 	}
 	return appOverlaySource{
 		projectID:      tctx.Identity.ProjectID,
-		isWorker:       isWorker,
-		workerID:       strings.TrimSpace(workerID),
-		childSessionID: strings.TrimSpace(tctx.Identity.SessionID),
-		mergePlan:      b.sessions.Manager.Promotion.MergePlan(),
-		tasks:          b.workerRuntime.Tasks,
-		records:        b.workerRuntime.Records,
+		isWorker:       top.IsWorker,
+		workerID:       top.WorkerID,
+		childSessionID: top.SessionID,
+		mergePlan:      r.sessions.Manager.Promotion.MergePlan(),
+		tasks:          r.workers.Tasks,
+		records:        r.workers.Records,
 		checkpoints:    checkpoints,
 	}
 }
@@ -325,14 +330,12 @@ func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordina
 		RunID: run.ID,
 		Phase: run.CurrentPhase,
 	}
-	if s.assignments.Resolver != nil && s.assignments.Coverage != nil {
-		if manifest, mErr := s.assignments.Resolver.ForRun(ctx, run); mErr == nil {
-			if phase, ok := manifest.PhaseByID(run.CurrentPhase); ok && phase.ReviewLoop != nil {
-				if facts, fErr := s.assignments.Coverage.CoverageFacts(ctx, run, manifest); fErr == nil {
-					rec.Revision = facts.Revision
-				}
-			}
-		}
+	summary, err := s.assignments.Summary(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	if summary != nil {
+		rec.Revision, rec.WorkIDs, rec.Questions, rec.ReviewPrerequisite = summary.Revision, summary.WorkIDs, summary.Questions, summary.ReviewPrerequisite
 	}
 	return []coordinationrecords.ReviewRunRecord{rec}, nil
 }
@@ -379,11 +382,13 @@ func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coor
 	}
 	taskRootByID := map[string]string{}
 	if s.assignments.WorkerTasks != nil {
-		if tasks, tErr := s.assignments.WorkerTasks(ctx, run.ID); tErr == nil {
-			for _, task := range tasks {
-				if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
-					taskRootByID[task.ID] = rid
-				}
+		tasks, err := s.assignments.WorkerTasks(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range tasks {
+			if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
+				taskRootByID[task.ID] = rid
 			}
 		}
 	}
@@ -476,74 +481,30 @@ func projectReviewBindingSubject(
 	}
 }
 
-// resolveReviewPathRoot binds a review fact path strictly through the
-// canonical projectroot owner and positive source bindings:
-//  1. absolute paths use projectroot.MatchRoot (most specific canonical root,
-//     independent of root slice order) and reject escaping or ambiguous roots;
-//  2. @label-qualified paths use projectroot.ParseBaselinePath and fail closed
-//     if unknown or escaping (never falling back to task roots);
-//  3. bare relative paths preserve legitimate punctuation (including ':'),
-//     reject traversal/escape, and require EVERY task ID in taskIDs to resolve
-//     to the same positive root in roots.
+// resolveReviewPathRoot binds a review fact path to its root. A bare path
+// belongs to the root every one of taskIDs ran in, or to none.
 func resolveReviewPathRoot(
 	raw string,
 	taskIDs []string,
 	taskRootByID map[string]string,
 	roots []projectroot.RootRef,
 ) (rootID, rel string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "\x00") {
-		return "", ""
-	}
-	if filepath.IsAbs(raw) {
-		root, matchedRel, ok := projectroot.MatchRoot(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || matchedRel == "" || matchedRel == "." || sandbox.HasParentTraversal(matchedRel) {
-			return "", ""
-		}
-		// Reject ambiguous duplicate roots resolving to the same most-specific depth.
-		for _, other := range roots {
-			if other.ID == root.ID {
-				continue
-			}
-			if otherRoot, otherRel, ok := projectroot.MatchRoot([]projectroot.RootRef{other}, raw); ok && otherRoot.ID != root.ID && len(otherRel) == len(matchedRel) {
-				return "", ""
-			}
-		}
-		return root.ID, matchedRel
-	}
-	slash := filepath.ToSlash(raw)
-	if strings.HasPrefix(slash, "@") {
-		root, parsedRel, ok := projectroot.ParseBaselinePath(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || parsedRel == "" || parsedRel == "." || sandbox.HasParentTraversal(parsedRel) {
-			// Unbound or escaping qualified path must fail closed, never fall back to task roots.
-			return "", ""
-		}
-		return root.ID, parsedRel
-	}
-	clean := filepath.ToSlash(filepath.Clean(slash))
-	if clean == "" || clean == "." || filepath.IsAbs(clean) || sandbox.HasParentTraversal(clean) {
-		return "", ""
-	}
-	if len(taskIDs) == 0 {
-		return "", clean
+	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
+	if !bare {
+		return rootID, rel
 	}
 	var resolved string
 	for _, tid := range taskIDs {
 		rid := strings.TrimSpace(taskRootByID[tid])
-		if rid == "" {
-			// Any unresolved task ID makes ownership incomplete: fail closed.
-			return "", clean
+		if rid == "" || resolved != "" && resolved != rid {
+			return "", rel
 		}
-		if resolved == "" {
-			resolved = rid
-		} else if resolved != rid {
-			return "", clean
-		}
+		resolved = rid
 	}
 	if _, ok := projectroot.RootRefByID(roots, resolved); !ok {
-		return "", clean
+		return "", rel
 	}
-	return resolved, clean
+	return resolved, rel
 }
 
 type appWorkflowRunSource struct {
@@ -595,7 +556,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 			Terminal:              def.Terminal,
 			NextPhase:             nextPhase,
 			HumanApproval:         def.HumanApproval != nil,
-			AdvancesAutomatically: def.AdvanceWhenGateMet == workflowdef.AdvanceWhenGateMetAuto,
+			AdvancesAutomatically: workflowdef.PhaseHostPhaseAdvance(manifest, def.ID),
 		})
 	}
 	return out

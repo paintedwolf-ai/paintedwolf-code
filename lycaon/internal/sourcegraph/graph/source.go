@@ -8,17 +8,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
-
-// SnapshotMetaView is optionally implemented by a View that tracks when the
-// graph snapshot was generated and whether a newer snapshot is building.
-type SnapshotMetaView interface {
-	SnapshotGeneratedAt() time.Time
-	SnapshotRefreshing() bool
-}
 
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
@@ -65,20 +57,22 @@ func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.
 	return s
 }
 
-func (s *Source) generatedAt() any {
-	if mv, ok := s.view.(SnapshotMetaView); ok {
-		if ts := mv.SnapshotGeneratedAt(); !ts.IsZero() {
-			return ts.UTC().Format(time.RFC3339)
+func (s *Source) snapshotRow(ctx context.Context) []any {
+	var meta SnapshotMeta
+	if v, ok := s.view.(SnapshotMetaView); ok {
+		meta = v.SnapshotMeta(ctx)
+	}
+	var generated, refreshing any
+	if meta.GeneratedAt != "" {
+		generated = meta.GeneratedAt
+	}
+	if meta.Refreshing != nil {
+		refreshing = int64(0)
+		if *meta.Refreshing {
+			refreshing = int64(1)
 		}
 	}
-	return nil
-}
-
-func (s *Source) refreshingFlag() int64 {
-	if mv, ok := s.view.(SnapshotMetaView); ok && mv.SnapshotRefreshing() {
-		return 1
-	}
-	return 0
+	return []any{int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, generated, refreshing}
 }
 
 func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
@@ -96,6 +90,13 @@ func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
 		return nil, ErrRevoked
 	}
 	return bound, bound.Err()
+}
+
+func (s *Source) addCapabilities(ctx context.Context, r rows) {
+	capabilities(r)
+	if gv, ok := s.view.(GitCapabilityView); ok {
+		gitCapabilities(r, gv.HasGitRepository(ctx))
+	}
 }
 
 func (s *Source) Close() error {
@@ -153,6 +154,25 @@ func (s *Source) valid(ctx context.Context) error {
 func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.load(ctx, tables, "")
+}
+
+var _ relation.PrefixSource = (*Source)(nil)
+
+// LoadPrefix analyzes only the files a path prefix can match. Relations
+// that need the whole inventory or history are answered unscoped.
+func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range tables {
+		if !relation.PrefixLocal(r) {
+			prefix = ""
+		}
+	}
+	return s.load(ctx, tables, prefix)
+}
+
+func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
 	ctx, err := s.acquisition(ctx)
 	if err != nil {
 		return relation.Snapshot{}, err
@@ -190,13 +210,13 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 		}
 		s.moduleRead = true
 	}
-	if body && s.canProject(tables) {
+	if body && prefix == "" && s.canProject(tables) {
 		return s.project(ctx, tables, "")
 	}
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	if inventory && body {
 		rows["files"] = nil
@@ -205,7 +225,7 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 		}
 	}
 	if body {
-		if err := s.analyze(ctx, want, nil); err != nil {
+		if err := s.analyze(ctx, want, prefix, nil); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {
@@ -281,9 +301,9 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	}
 	want := closure(tables)
 	rows := make(rows)
-	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label, s.generatedAt(), s.refreshingFlag())
+	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
 	a.files(s.inventory, s.partial)

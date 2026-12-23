@@ -113,6 +113,9 @@ func TestAPIConformance(t *testing.T) {
 	projectDir := h.ProjectDir(t, "conformance")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("conformance\n"), 0o644))
 	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	if len(project.Roots) > 0 && project.Roots[0].Path != "" {
+		projectDir = project.Roots[0].Path
+	}
 	// The sweep reads as an open window does; without a claim the host parks
 	// the project and stops watching its files.
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
@@ -169,7 +172,7 @@ func createConformanceProvider(t *testing.T, srv http.Handler) string {
 	t.Helper()
 	const id = "conformance-provider"
 	req := security.AuthedRequest(t, http.MethodPost, "/v1/providers",
-		strings.NewReader(`{"id":"`+id+`","base_url":"https://example.invalid/v1","requires_api_key":true}`))
+		strings.NewReader(`{"id":"`+id+`","kind":"openai-compatible","base_url":"https://example.invalid/v1","requires_api_key":true}`))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {

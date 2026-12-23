@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -84,7 +85,7 @@ func (r *removals) RemoveRecoverable(_ context.Context, _ tools.ToolContext, tar
 	}
 	if err := os.Remove(target.Resolved.Abs); err != nil {
 		if entries, _ := os.ReadDir(target.Resolved.Abs); len(entries) > 0 {
-			return &toolrejection.ToolReject{Code: "DELETE_NOT_EMPTY", Data: map[string]any{"path": target.Resolved.DisplayPath}}
+			return &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": target.Resolved.DisplayPath}}
 		}
 		return err
 	}
@@ -117,7 +118,7 @@ func (d *childDispatch) Invoke(ctx context.Context, request commandprogram.Opera
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	d.record(request)
@@ -136,7 +137,7 @@ func (d *childDispatch) Launch(ctx context.Context, request commandprogram.Opera
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	d.record(request)
@@ -146,13 +147,13 @@ func (d *childDispatch) Launch(ctx context.Context, request commandprogram.Opera
 func (d *childDispatch) echo(request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	argv := request.Argv.Values()
 	if _, err := io.WriteString(streams.Output, "argv: "+strings.Join(argv, "|")+"\n"); err != nil {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	status := 0
 	if d.status != nil {
 		status = d.status(argv)
 	}
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func (d *childDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
@@ -290,7 +291,7 @@ func (r run) expect(t *testing.T, label, stdout, stderr string, status int) {
 func (r run) refused(t *testing.T, label, code string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code || r.result.PublicationEligible {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code || r.result.PublicationEligible {
 		t.Fatalf("%s: want refusal %s, got result %+v err %v stdout %q", label, code, r.result, r.err, r.stdout)
 	}
 }
@@ -309,7 +310,7 @@ func (d *childDispatch) InvokeEvaluator(ctx context.Context, request commandprog
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	return body(ctx, streams)
@@ -318,7 +319,7 @@ func (d *childDispatch) InvokeEvaluator(ctx context.Context, request commandprog
 func invokeSearch(o *Owners, ctx context.Context, tc tools.ToolContext, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	prepared, err := o.Prepare(paths, dispatch, request)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}

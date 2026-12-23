@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/project"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProvenanceMethod names the structured fact that decided a port's ownership.
@@ -36,33 +37,22 @@ const (
 	ProvenanceUnverified ProvenanceMethod = "unverified"
 )
 
-// LoopbackHolderKind classifies a single listener holding a loopback port.
-type LoopbackHolderKind string
-
-const (
-	HolderThisSession        LoopbackHolderKind = "this_session"
-	HolderOtherSession       LoopbackHolderKind = "other_session"
-	HolderContainerForwarder LoopbackHolderKind = "container_forwarder"
-	HolderExternalProcess    LoopbackHolderKind = "external_process"
-	HolderUnknown            LoopbackHolderKind = "unknown"
-)
-
 // LoopbackHolder describes one process or socket holding a listening port.
 type LoopbackHolder struct {
-	Kind          LoopbackHolderKind `json:"kind"`
-	PID           int                `json:"pid,omitempty"`
-	Addr          netip.AddrPort     `json:"addr"`
-	IPv6Only      bool               `json:"ipv6_only,omitempty"`
-	ProcessName   string             `json:"process_name,omitempty"`
-	SessionID     string             `json:"session_id,omitempty"`
-	SessionTitle  string             `json:"session_title,omitempty"`
-	ProjectID     string             `json:"project_id,omitempty"`
-	ProjectName   string             `json:"project_name,omitempty"`
-	Handle        string             `json:"handle,omitempty"`
-	Command       string             `json:"command,omitempty"`
-	Background    bool               `json:"background,omitempty"`
-	ContainerID   string             `json:"container_id,omitempty"`
-	ContainerName string             `json:"container_name,omitempty"`
+	Kind          api.LoopbackHolderKind `json:"kind"`
+	PID           int                    `json:"pid,omitempty"`
+	Addr          netip.AddrPort         `json:"addr"`
+	IPv6Only      bool                   `json:"ipv6_only,omitempty"`
+	ProcessName   string                 `json:"process_name,omitempty"`
+	SessionID     string                 `json:"session_id,omitempty"`
+	SessionTitle  string                 `json:"session_title,omitempty"`
+	ProjectID     string                 `json:"project_id,omitempty"`
+	ProjectName   string                 `json:"project_name,omitempty"`
+	Handle        string                 `json:"handle,omitempty"`
+	Command       string                 `json:"command,omitempty"`
+	Background    bool                   `json:"background,omitempty"`
+	ContainerID   string                 `json:"container_id,omitempty"`
+	ContainerName string                 `json:"container_name,omitempty"`
 }
 
 // ContainerPortPublication describes a workspace or session container publishing a port.
@@ -364,10 +354,10 @@ func (p *DefaultLoopbackProvenance) ownership(
 	var firstOther *LoopbackHolder
 	for i := range holders {
 		h := &holders[i]
-		if h.Kind == HolderOtherSession && firstOther == nil {
+		if h.Kind == api.LoopbackHolderKindOtherSession && firstOther == nil {
 			firstOther = h
 		}
-		if h.Kind != HolderThisSession && h.Kind != HolderContainerForwarder {
+		if h.Kind != api.LoopbackHolderKindThisSession && h.Kind != api.LoopbackHolderKindContainerForwarder {
 			hasForeignOrUnverified = true
 		}
 	}
@@ -395,7 +385,7 @@ func (p *DefaultLoopbackProvenance) ownership(
 	if len(holders) > 0 && !hasForeignOrUnverified {
 		for i, l := range held {
 			h := holders[i]
-			if h.Kind == HolderThisSession && !l.loopbackBound() {
+			if h.Kind == api.LoopbackHolderKindThisSession && !l.loopbackBound() {
 				return false, ProvenanceEvidence{
 					Method:             ProvenanceExposed,
 					OwnerID:            strconv.Itoa(l.PID),
@@ -404,7 +394,7 @@ func (p *DefaultLoopbackProvenance) ownership(
 					PublishedContainer: pubPtr,
 				}
 			}
-			if h.Kind == HolderContainerForwarder && (!pub.LoopbackOnly || !l.loopbackBound()) {
+			if h.Kind == api.LoopbackHolderKindContainerForwarder && (!pub.LoopbackOnly || !l.loopbackBound()) {
 				return false, ProvenanceEvidence{
 					Method:             ProvenanceExposed,
 					OwnerID:            pub.ContainerName,
@@ -416,7 +406,7 @@ func (p *DefaultLoopbackProvenance) ownership(
 		}
 		allThisSession := true
 		for _, h := range holders {
-			if h.Kind != HolderThisSession {
+			if h.Kind != api.LoopbackHolderKindThisSession {
 				allThisSession = false
 				break
 			}
@@ -487,7 +477,7 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 	}
 	if l.PID <= 0 {
 		return LoopbackHolder{
-			Kind:     HolderUnknown,
+			Kind:     api.LoopbackHolderKindUnknown,
 			Addr:     addrPort,
 			IPv6Only: l.IPv6Only,
 		}
@@ -499,9 +489,9 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 		callerRoot := p.rootSessionID(ctx, sessionID)
 		sameSession := sessionID != "" && (info.SessionID == sessionID ||
 			(callerRoot != "" && (meta.RootSessionID == callerRoot || info.SessionID == callerRoot)))
-		kind := HolderOtherSession
+		kind := api.LoopbackHolderKindOtherSession
 		if sameSession {
-			kind = HolderThisSession
+			kind = api.LoopbackHolderKindThisSession
 		}
 		targetSessionID := meta.RootSessionID
 		if targetSessionID == "" {
@@ -528,7 +518,7 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 	// this address family and port, and the process is a known container forwarder.
 	if p.baseline != nil && !p.baseline[l.Port] && hasPub && pub.coversListener(l) && isContainerForwarderProcess(procName) {
 		return LoopbackHolder{
-			Kind:          HolderContainerForwarder,
+			Kind:          api.LoopbackHolderKindContainerForwarder,
 			PID:           l.PID,
 			Addr:          addrPort,
 			IPv6Only:      l.IPv6Only,
@@ -539,7 +529,7 @@ func (p *DefaultLoopbackProvenance) classifyListener(
 	}
 
 	return LoopbackHolder{
-		Kind:        HolderExternalProcess,
+		Kind:        api.LoopbackHolderKindExternalProcess,
 		PID:         l.PID,
 		Addr:        addrPort,
 		IPv6Only:    l.IPv6Only,

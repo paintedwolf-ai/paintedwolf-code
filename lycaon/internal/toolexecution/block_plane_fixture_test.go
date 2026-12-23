@@ -1,10 +1,10 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -17,11 +17,7 @@ import (
 // stockBlockPlane mirrors production policy rendering.
 func stockBlockPlane(t *testing.T) *toolfeedback.BlockPlane {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..")
+	moduleRoot := testpath.ModuleRoot()
 	repoRoot := filepath.Join(moduleRoot, "..")
 	testutil.FailErr(t, "install catalog", anchorcatalog.InstallFile(
 		filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))

@@ -16,6 +16,7 @@ from collections import Counter
 from typing import Any
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wea.controls import make_healthy_baseline
 from wea.tb07_approvals import (
     H1_PROGRAM_STATE_LIMIT_BYTES,
@@ -427,7 +428,8 @@ class TestTB07InProcManifestAndSidecarRunner(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = pathlib.Path(tmp)
-            db_path = app_dir / "store.db"
+            ledger_path(app_dir).parent.mkdir(exist_ok=True)
+            db_path = ledger_path(app_dir)
             conn = sqlite3.connect(db_path)
             conn.execute("CREATE TABLE messages (session_id TEXT, tool_result_call_id TEXT, tool_result_json TEXT)")
             conn.commit()

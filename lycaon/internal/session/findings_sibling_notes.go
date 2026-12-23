@@ -18,5 +18,6 @@ func (m *Host) SetProgressStore(store progress.Store) {
 	m.Workers.State.SetProgressReconciliation(m.Coordinator.ProgressClosure)
 	m.Coordinator.Closeout.SetProgress(store)
 	m.Runner.Instructions.SetProgress(store)
+	m.Runner.Settlement.SetProgress(store)
 	m.Coordinator.Context.Progress = store
 }

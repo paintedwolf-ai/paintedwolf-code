@@ -31,7 +31,7 @@ func TestCheckpointRefusesMatchingEmptyActionDigests(t *testing.T) {
 	}
 	response, err := manager.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
 		SessionID: "session", Kind: api.CheckpointKindToolApproval,
-		ProposedAction: &action, ApprovalPlan: &hitl.ApprovalPlan{ActionDigest: hitl.GrantKey(action)},
+		ProposedAction: &action, ApprovalPlan: &hitl.ApprovalPlan{ActionDigest: hitl.GrantKey(action).String()},
 	})
 	if err == nil || response != nil || !strings.Contains(err.Error(), "does not match proposed action") {
 		t.Fatalf("matching empty identities reached checkpoint storage: response=%+v err=%v", response, err)

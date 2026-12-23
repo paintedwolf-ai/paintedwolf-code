@@ -106,6 +106,7 @@ func TestMetadataParity(t *testing.T) {
 					if verb == "index_list" && graph {
 						want = ""
 					}
+					want = virtualColumns(verb, want)
 					if got := managed(q); got != want {
 						t.Errorf("%s got %q expected %q", q, got, want)
 					}
@@ -132,7 +133,7 @@ func TestMetadataParity(t *testing.T) {
 		}
 	}
 	checkSchema("main")
-	checkSchema("howl")
+	checkSchema(schema.CatalogSchema)
 	for q, want := range map[string][]string{".tables": tables, ".indexes": indexes, ".schema": ddls, ".schema calls": {strings.TrimSpace(stockRows(t, c, "SELECT sql FROM sqlite_master WHERE name='calls'")) + ";"}, ".indexes custom": {"custom_n"}} {
 		raw := strings.TrimSuffix(managed(q), "\n")
 		var got []string
@@ -172,6 +173,22 @@ func TestMetadataParity(t *testing.T) {
 		t.Logf("CLI %s", version)
 	}
 	t.Logf("DDL SHA256=%s checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", schema.Digest(), checks, len(tables), virtuals, logicalIndexes, h.loads)
+}
+
+// virtualColumns is what SQLite reports for a virtual table's arguments. An
+// ordinary table keeps the HIDDEN word in the declared type instead.
+func virtualColumns(verb, rows string) string {
+	var out strings.Builder
+	for line := range strings.Lines(rows) {
+		if verb == "table_info" && strings.HasSuffix(line, " HIDDEN|0||0\n") {
+			continue
+		}
+		if shown, ok := strings.CutSuffix(line, " HIDDEN|0||0|0\n"); ok && verb == "table_xinfo" {
+			line = shown + "|0||0|1\n"
+		}
+		out.WriteString(line)
+	}
+	return out.String()
 }
 
 func stockRows(t *testing.T, c *sql.Conn, q string) string {

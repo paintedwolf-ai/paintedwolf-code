@@ -20,6 +20,7 @@ blueprint:
   file: example-triage.md
 phases:
   - id: intake
+    role: draft
     activity_label: Asking what broke
     coordinator_surface: await_user
     surface_template: agents/coordinator-surface-orchestrate.md
@@ -31,6 +32,7 @@ phases:
     next: sweep
 
   - id: sweep
+    role: draft
     activity_label: Sweeping for causes
     blueprint_write: true
     coordinator_surface: plan_research
@@ -42,6 +44,7 @@ phases:
     next: sign_off
 
   - id: sign_off
+    role: draft
     activity_label: Waiting for your approval
     coordinator_surface: await_user
     surface_template: agents/coordinator-surface-orchestrate.md

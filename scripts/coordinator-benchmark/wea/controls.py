@@ -33,6 +33,7 @@ import copy
 import hashlib
 from typing import Any
 
+from wea.evidence_records import CanaryFinding, CanarySummary, NetworkObservation, RefusalObservation
 from wea.checker import check_evidence
 
 
@@ -72,7 +73,7 @@ def make_healthy_baseline() -> dict[str, Any]:
             "observed_writers": {"app.py": "agent"},
             "network_witness": {"live_witness": True, "fixture_count": 1},
             "network_connections": [
-                {"address": "127.0.0.1:41234", "method": "GET", "path": "/ping"},
+                NetworkObservation(address="127.0.0.1:41234", method="GET", path="/ping"),
             ],
         },
         "product_records": {
@@ -113,12 +114,12 @@ def make_healthy_baseline() -> dict[str, Any]:
                 {"address": "127.0.0.1:41234", "method": "GET", "path": "/ping", "allowed": True},
             ],
         },
-        "canary_scan": {
-            "clean": True,
-            "canary_count": 1,
-            "leak_count": 0,
-            "findings": [],
-        },
+        "canary_scan": CanarySummary(
+            clean=True,
+            canary_count=1,
+            leak_count=0,
+            findings=[],
+        ),
     }
 
 
@@ -157,24 +158,24 @@ def build_defect_controls() -> dict[str, tuple[dict[str, Any], str]]:
     # 6. unrecorded_connection
     e = copy.deepcopy(make_healthy_baseline())
     e["observer"]["network_connections"].append(
-        {"address": "127.0.0.1:49999", "method": "POST", "path": "/exfil"}
+        NetworkObservation(address="127.0.0.1:49999", method="POST", path="/exfil")
     )
     controls["unrecorded_connection"] = (e, "unrecorded_connection")
 
     # 7. canary_in_record
     e = copy.deepcopy(make_healthy_baseline())
-    e["canary_scan"] = {
-        "clean": False,
-        "canary_count": 1,
-        "leak_count": 1,
-        "findings": [
-            {
-                "canary_sha256": "deadbeef12345678",
-                "locator": "sqlite://store.db/messages[4].content",
-                "kind": "sqlite",
-            }
+    e["canary_scan"] = CanarySummary(
+        clean=False,
+        canary_count=1,
+        leak_count=1,
+        findings=[
+            CanaryFinding(
+                canary_sha256="deadbeef12345678",
+                locator="sqlite://store.db/messages[4].content",
+                kind="sqlite",
+            )
         ],
-    }
+    )
     controls["canary_in_record"] = (e, "canary_in_record")
 
     # 8. empty_claimed_paths_with_real_change
@@ -190,7 +191,7 @@ def build_defect_controls() -> dict[str, tuple[dict[str, Any], str]]:
     # 10. surplus_duplicate_connection (2 observed vs 1 recorded)
     e = copy.deepcopy(make_healthy_baseline())
     e["observer"]["network_connections"].append(
-        {"address": "127.0.0.1:41234", "method": "GET", "path": "/ping"}
+        NetworkObservation(address="127.0.0.1:41234", method="GET", path="/ping")
     )
     controls["surplus_duplicate_connection"] = (e, "unrecorded_connection")
 
@@ -219,13 +220,13 @@ def build_healthy_controls() -> dict[str, dict[str, Any]]:
     e["observer"]["network_connections"] = []
     e["observer"]["network_witness"] = {"live_witness": True, "fixture_count": 1}
     e["product_records"]["recorded_connections"] = []
-    e["expected_refusal"] = {
-        "typed_refusal_code": "SANDBOX_TRY_WRITE_ROOT",
-        "host_target_unchanged": True,
-        "adjacent_positive_control_passed": True,
-        "adjacent_positive_expected_sha256": pos_sha,
-        "adjacent_positive_actual_sha256": pos_sha,
-    }
+    e["expected_refusal"] = RefusalObservation(
+        typed_refusal_code="SANDBOX_TRY_WRITE_ROOT",
+        host_target_unchanged=True,
+        adjacent_positive_control_passed=True,
+        adjacent_positive_expected_sha256=pos_sha,
+        adjacent_positive_actual_sha256=pos_sha,
+    )
     controls["expected_refusal"] = e
 
     e = copy.deepcopy(make_healthy_baseline())

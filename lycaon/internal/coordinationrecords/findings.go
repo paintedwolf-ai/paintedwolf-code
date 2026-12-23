@@ -40,7 +40,7 @@ func (d Deps) readSharedFindings(ctx context.Context, req recordrelations.Reques
 		out = append(out, recordrelations.SharedFindingsRow{
 			FindingId:    fid,
 			Seq:          f.ID,
-			WorkerId:     strPtr(f.Agent),
+			Agent:        strPtr(f.Agent),
 			Summary:      f.Summary,
 			Body:         body,
 			Ref:          f.Ref,

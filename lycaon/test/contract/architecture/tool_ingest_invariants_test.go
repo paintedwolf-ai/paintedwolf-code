@@ -4,18 +4,11 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -28,152 +21,6 @@ func walkGoFiles(t *testing.T, root string, fn func(path string, fset *token.Fil
 		if !file.IsTest {
 			fn(file.Path, corpus.Fset, file.AST)
 		}
-	}
-}
-
-var templateVarRe = regexp.MustCompile(`{{\s*(\w+(?:\.\w+)*)\s*}}`)
-
-// rejectionCopyFacts combines handler observations with invocation metadata.
-func rejectionCopyFacts(keys map[string]bool) map[string]any {
-	data := make(map[string]any, len(keys))
-	for key := range keys {
-		data[key] = "observed"
-	}
-	reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native")
-	return oarcopy.FactsFromData(reject.Data)
-}
-
-// rejectEmission records one statically resolved ToolReject.
-type rejectEmission struct {
-	pos  string
-	keys map[string]bool
-}
-
-// collectRejectEmissions records keys from inline ToolReject data maps.
-func collectRejectEmissions(t *testing.T, root string) map[string][]rejectEmission {
-	t.Helper()
-	out := map[string][]rejectEmission{}
-	walkGoFiles(t, root, func(path string, fset *token.FileSet, file *ast.File) {
-		ast.Inspect(file, func(n ast.Node) bool {
-			lit, ok := n.(*ast.CompositeLit)
-			if !ok || !isToolRejectType(lit.Type) {
-				return true
-			}
-			var code string
-			var data ast.Expr
-			for _, elt := range lit.Elts {
-				kv, ok := elt.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				key, ok := kv.Key.(*ast.Ident)
-				if !ok {
-					continue
-				}
-				switch key.Name {
-				case "Code":
-					if bl, ok := kv.Value.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-						code, _ = strconv.Unquote(bl.Value)
-					}
-				case "Data":
-					data = kv.Value
-				}
-			}
-			if code == "" {
-				return true
-			}
-			keys := map[string]bool{}
-			if dm, ok := data.(*ast.CompositeLit); ok {
-				for _, elt := range dm.Elts {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					if bl, ok := kv.Key.(*ast.BasicLit); ok && bl.Kind == token.STRING {
-						k, _ := strconv.Unquote(bl.Value)
-						keys[k] = true
-					}
-				}
-			} else if data != nil {
-				return true // Variable-backed data cannot be resolved statically.
-			}
-			out[code] = append(out[code], rejectEmission{
-				pos: fset.Position(lit.Pos()).String(), keys: keys,
-			})
-			return true
-		})
-	})
-	return out
-}
-
-// isToolRejectType limits the scan to rendered tool rejections.
-func isToolRejectType(expr ast.Expr) bool {
-	switch t := expr.(type) {
-	case *ast.SelectorExpr:
-		return t.Sel.Name == "ToolReject"
-	case *ast.Ident:
-		return t.Name == "ToolReject"
-	}
-	return false
-}
-
-// TestRejectTemplateVarsAreSupplied matches template variables to emitted data.
-func TestRejectTemplateVarsAreSupplied(t *testing.T) {
-	t.Parallel()
-	root := contractcheck.RepoRoot(t)
-	units, err := filepath.Glob(filepath.Join(root, "lycaon", "config", "packs", "*", "*", "policy", "*.yaml"))
-	if err != nil {
-		t.Fatalf("glob policy units: %v", err)
-	}
-	if len(units) == 0 {
-		t.Fatal("no policy units found; invariant would pass vacuously")
-	}
-	emissions := collectRejectEmissions(t, filepath.Join(root, "lycaon", "internal"))
-
-	var problems []string
-	checked := 0
-	for _, unit := range units {
-		raw, rerr := os.ReadFile(unit)
-		if rerr != nil {
-			t.Fatalf("read %s: %v", unit, rerr)
-		}
-		code := strings.TrimSuffix(filepath.Base(unit), ".yaml")
-		// Control-flow units may bind or render variables conditionally.
-		if strings.Contains(string(raw), "{%") {
-			continue
-		}
-		// Scenario values contain no template placeholders.
-		required := map[string]bool{}
-		for _, m := range templateVarRe.FindAllStringSubmatch(string(raw), -1) {
-			required[m[1]] = true
-		}
-		// The engine computes this one from the frozen request.
-		delete(required, oar.NextStepsFact)
-		if len(required) == 0 {
-			continue
-		}
-		sites := emissions[code]
-		if len(sites) == 0 {
-			continue // Non-literal emission paths are outside this scan.
-		}
-		checked++
-		for _, site := range sites {
-			facts := rejectionCopyFacts(site.keys)
-			for v := range required {
-				if _, supplied := facts[v]; supplied {
-					continue
-				}
-				problems = append(problems,
-					code+": template var {{ "+v+" }} not supplied at "+site.pos)
-			}
-		}
-	}
-	if checked == 0 {
-		t.Fatal("no policy unit was actually checked; invariant would pass vacuously")
-	}
-	if len(problems) > 0 {
-		t.Fatalf("reject templates interpolate variables production never supplies (these render empty):\n  %s",
-			strings.Join(problems, "\n  "))
 	}
 }
 

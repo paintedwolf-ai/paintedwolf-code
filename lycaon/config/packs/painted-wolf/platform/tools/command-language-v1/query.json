@@ -158,7 +158,17 @@
           "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-readonly"
+              ]
+            },
+            {
+              "read_only_authority": true
+            }
+          ]
         },
         {
           "requires": [
@@ -581,6 +591,17 @@
         "jq-option-stream",
         "jq-option-yamlinput",
         "jq-option-yamloutput"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "headline_tier": 1,
+          "label": "Query data",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        }
       ]
     },
     {
@@ -946,7 +967,21 @@
             "revision",
             "recovery"
           ],
-          "mode": "-i"
+          "mode": "-i",
+          "when": [
+            {
+              "any_option": [
+                "-i"
+              ]
+            }
+          ],
+          "alternative": {
+            "next_action": "preview_query",
+            "drop_options": [
+              "-i"
+            ],
+            "requires_path_targets": true
+          }
         }
       ],
       "platform_capabilities": [
@@ -1031,6 +1066,17 @@
         "yq-option-R-rawinput",
         "yq-option-rawoutput0",
         "yq-option-stream"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "headline_tier": 1,
+          "label": "Query data",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        }
       ]
     }
   ]

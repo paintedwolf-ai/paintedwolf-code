@@ -2,11 +2,12 @@ package page
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestRequireCaptureProcess_optionalWhenEmpty(t *testing.T) {
@@ -20,7 +21,7 @@ func TestRequireCaptureProcess_missingHandle(t *testing.T) {
 	err := requireCaptureProcess(reg, "sess", "http://127.0.0.1:1/", "missing-handle")
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_PROCESS_NOT_RUNNING" {
+	if !ok || rej.Code != policycode.CaptureProcessNotRunning {
 		t.Fatalf("got %#v", err)
 	}
 }

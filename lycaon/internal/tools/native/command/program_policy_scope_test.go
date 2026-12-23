@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -58,7 +59,7 @@ func TestProgramPreservesResolvedCwdAcrossOverlappingRootsAndReview(t *testing.T
 					if target.Path == nested && target.Mutation {
 						cwdChecks++
 						if target.RootID != "r1" || changed && preparations >= 2 {
-							return &toolrejection.ToolReject{Code: "POLICY_CONTEXT_CHANGED"}
+							return &toolrejection.ToolReject{Code: policycode.PolicyContextChanged}
 						}
 					}
 					if target.Path == filepath.Join(nested, "target") && target.Mutation && target.RootID != "inner" {

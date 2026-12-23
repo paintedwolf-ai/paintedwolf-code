@@ -1,0 +1,13 @@
+# SourceMutationKind: stored in source_mutations.kind.
+name: SourceMutationKind
+go_package: lycaon/internal/db
+go_const_prefix: SourceMutationKind
+description: The file operation a source mutation performs.
+values:
+  - id: write
+  - id: batch_write
+  - id: create
+  - id: rename
+  - id: copy
+  - id: delete
+  - id: restore

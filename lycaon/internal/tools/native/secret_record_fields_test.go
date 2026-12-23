@@ -17,7 +17,7 @@ func TestSecretListIsAccountedByRecordRelations(t *testing.T) {
 			reflect.TypeFor[secretcap.Metadata](),
 		},
 		recordtest.Rows{
-			reflect.TypeFor[secretListResult]():  recordrelations.Secrets,
+			reflect.TypeFor[secretListResult]():   recordrelations.Secrets,
 			reflect.TypeFor[secretcap.Metadata](): recordrelations.Secrets,
 		},
 		recordrelations.Secrets,

@@ -13,7 +13,20 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"modernc.org/sqlite"
 )
+
+func finalizeRunResult(stderr io.Writer, result Result, err error) (Result, error) {
+	if err != nil {
+		result.Status = 1
+		err = &diagnostic{err}
+		fmt.Fprintf(stderr, "sqlite3: %.512s\n", err.Error())
+	} else if result.Partial() {
+		result.Status = 3
+	}
+	return result, err
+}
 
 // Run executes one broker-bound invocation. Status 3 preserves incomplete
 // evidence and prior commits. Any failure rolls back only the open unit.
@@ -24,23 +37,27 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if in.Stderr == nil {
 		in.Stderr = io.Discard
 	}
-	defer func() {
-		if err != nil {
-			result.Status = 1
-			err = &diagnostic{err}
-			fmt.Fprintf(in.Stderr, "sqlite3: %.512s\n", err.Error())
-		} else if result.Partial() {
-			result.Status = 3
-		}
-	}()
 	opts, err := Parse(in.Args)
 	if err != nil {
-		return result, classify(Unsupported, err)
+		return finalizeRunResult(in.Stderr, result, classify(Unsupported, err))
 	}
 	s, err := openWorkspace(ctx, in, opts.Operand, opts.ReadOnly)
 	if err != nil {
-		return result, err
+		return finalizeRunResult(in.Stderr, result, err)
 	}
+	return runOpenedSession(ctx, in, s, opts)
+}
+
+func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Options) (result Result, err error) {
+	if in.Stdout == nil {
+		in.Stdout = io.Discard
+	}
+	if in.Stderr == nil {
+		in.Stderr = io.Discard
+	}
+	defer func() {
+		result, err = finalizeRunResult(in.Stderr, result, err)
+	}()
 	defer func() {
 		closeErr := s.close(ctx)
 		if closeErr != nil {
@@ -59,12 +76,31 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			err = s.script(ctx, in.Stdin)
+			if s.records.HasAnyAsk() {
+				var buf []byte
+				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
+				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
+					err = fail(BudgetExceeded, "script exceeds input limit")
+				}
+				if err == nil {
+					err = preflightAsk(ctx, s, []string{string(buf)})
+				}
+				if err == nil {
+					err = s.script(ctx, bytes.NewReader(buf))
+				}
+			} else {
+				err = s.script(ctx, in.Stdin)
+			}
 		}
 	} else {
-		for _, text := range opts.Statements {
-			if err = s.script(ctx, strings.NewReader(text)); err != nil {
-				break
+		if s.records.HasAnyAsk() {
+			err = preflightAsk(ctx, s, opts.Statements)
+		}
+		if err == nil {
+			for _, text := range opts.Statements {
+				if err = s.script(ctx, strings.NewReader(text)); err != nil {
+					break
+				}
 			}
 		}
 	}
@@ -77,6 +113,43 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 }
 
 var errQuit = errors.New("end of SQLite input")
+
+type stmtClass int
+
+const (
+	stmtEmpty stmtClass = iota
+	stmtAttach
+	stmtMetadata
+	stmtSQL
+)
+
+type stmtDispatch struct {
+	class   stmtClass
+	attach  attachRequest
+	metaDB  string
+	metaSQL string
+}
+
+// classifyStatement performs side-effect-free statement classification and
+// static admission shared by preflight and execution.
+func (s *session) classifyStatement(toks []string) (stmtDispatch, error) {
+	if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+		return stmtDispatch{class: stmtEmpty}, nil
+	}
+	switch admit.Fold(toks[0]) {
+	case "attach", "detach":
+		req, err := s.admitAttach(toks)
+		return stmtDispatch{class: stmtAttach, attach: req}, err
+	}
+	db, query, err := metadataQuery(toks)
+	if err != nil {
+		return stmtDispatch{class: stmtMetadata}, err
+	}
+	if query != "" {
+		return stmtDispatch{class: stmtMetadata, metaDB: db, metaSQL: query}, nil
+	}
+	return stmtDispatch{class: stmtSQL}, nil
+}
 
 func (s *session) statement(ctx context.Context, text string, toks []string) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
@@ -91,24 +164,18 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	start := len(s.result.Evidence)
 	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
-		switch admit.Fold(toks[0]) {
-		case "attach", "detach":
-			clear(s.store.evaluated)
-			return s.attach(ctx, toks)
-		}
-		if db, query, err := metadataQuery(toks); err != nil {
+		d, err := s.classifyStatement(toks)
+		if err != nil {
 			return err
-		} else if query != "" {
-			return s.metadata(ctx, db, query)
 		}
-		before := s.module.Declarations()
-		p, err := s.store.policy.Compile(s.store.c, text, toks)
-		// On first connect SQLite also authorizes primary key reads from the
-		// module's trusted schema declaration. Reprepare after declarations
-		// settle to distinguish those from actual SQL dependencies.
-		if err == nil && before != s.module.Declarations() {
-			p, err = s.store.policy.Compile(s.store.c, text, toks)
+		switch d.class {
+		case stmtAttach:
+			clear(s.store.evaluated)
+			return s.executeAttach(ctx, d.attach)
+		case stmtMetadata:
+			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		}
+		p, err := s.compile(text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -123,6 +190,19 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	return err
 }
 
+// compile prepares one statement. On first connect SQLite also authorizes
+// primary key reads from the module's trusted schema declaration, so it
+// prepares again once declarations settle, to tell those from the statement's own.
+func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
+	before := s.module.Declarations()
+	p, err := s.store.policy.Compile(s.store.c, text, toks)
+	if err == nil && before != s.module.Declarations() {
+		p, err = s.store.policy.Compile(s.store.c, text, toks)
+	}
+	return p, err
+}
+
+// executePlan runs one compiled statement for the command and the guest reader.
 func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	if err := s.bind(p); err != nil {
 		return err
@@ -133,14 +213,22 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	}
 	s.module.Begin(ctx)
 	defer s.module.End()
-	s.records.Begin(ctx)
+	s.records.BeginStatement(ctx, s.statements)
 	defer s.records.End()
 	s.records.SetReadColumns(recordReadColumns(p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) != 0 {
+		// Any write may add temp pages: its own, or the evidence the
+		// host records for it.
 		clear(s.store.evaluated)
+		return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
 	}
-	deps, err := s.dependencies(ctx, p)
+	return s.evaluate(ctx, p)
+}
+
+// evaluate runs one admitted statement and records what it wrote.
+func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
+	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -165,6 +253,11 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
+	var ask askDemand
+	ask.add(s.records, p)
+	if err := ask.check(ctx); err != nil {
+		return err
+	}
 	if err := s.execute(ctx, p, deps); err != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
@@ -179,8 +272,24 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		s.result.Untrusted = true
 		s.copyState.MarkUntrusted()
 	}
-	if p.Persistent() && !p.DDL && p.Intent == "" {
-		s.store.tx.affected += s.changes
+	for _, cov := range s.records.StatementCoverage() {
+		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
+		s.result.Coverage = append(s.result.Coverage, cov.Entry)
+	}
+	if len(s.records.StatementCoverageReads()) > 0 {
+		if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+			return err
+		}
+		if err := s.store.authorize(ctx, deps); err != nil {
+			return err
+		}
+	}
+	if p.Persistent() && p.Intent == "" {
+		// The gaps a read reported while it ran belong to the commit too.
+		s.store.tx.mark(deps)
+		if !p.DDL {
+			s.store.tx.affected += s.changes
+		}
 	}
 	if p.Intent != "" {
 		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
@@ -198,10 +307,19 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		}
 	}
 	s.store.retainViews()
+	stmt := StatementResult{Index: s.statements}
 	if reason := s.result.recordSources(deps); reason != "" {
-		s.result.UnresolvedCalls += s.unresolved
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
+		stmt.Status = 3
+		stmt.IncompleteEvidence = true
+		stmt.UnresolvedCalls = left.unresolved
+		stmt.LimitedFiles = left.limited
+		stmt.LimitedUnscoped = left.unscoped
+		s.result.UnresolvedCalls += left.unresolved
+		s.result.LimitedFiles += left.limited
+		s.result.LimitedUnscoped = s.result.LimitedUnscoped || left.unscoped
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(left.unresolved, left.limited))
 	}
+	s.result.Statements = append(s.result.Statements, stmt)
 	return nil
 }
 
@@ -264,14 +382,17 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	// Catalog writes and receipt inserts share this connection. Restore
 	// the user-visible SQLite counters before every user statement, even
 	// when it reads them through a view or inside another expression.
+	var colInfo []sqlite.ColumnInfo
 	if err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 		raw.RestoreStatementEffects(s.changes, s.rowID)
+		raw.SetStatementColumns(func(info []sqlite.ColumnInfo) { colInfo = info })
 		return nil
 	}); err != nil {
 		return err
 	}
 	defer func() {
 		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
+			raw.SetStatementColumns(nil)
 			s.changes, s.rowID = raw.StatementEffects()
 			return nil
 		}))
@@ -284,11 +405,20 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	delivery := rowDelivery{emit: func(b []byte) error { return s.emit(ctx, deps, b) }}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery)
+	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
+	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
+		return s.emit(ctx, deps, b, mappings)
+	}}
+	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
+		if credit.active() {
+			credit.noteCut()
+		}
+		if len(credit.uncredited) > 0 {
+			s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
+		}
 		return streamErr
 	}
 	s.delivered += out.rows
@@ -297,12 +427,17 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		if len(p.Writes) > 0 {
 			return errors.New("truncated write output")
 		}
+		credit.noteCut()
 		s.result.OutputTruncated = true
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
+		s.records.RecordDeliveryTruncation("output_truncated")
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
+	}
+	if len(credit.uncredited) > 0 {
+		s.result.UncreditedRecordReads = append(s.result.UncreditedRecordReads, credit.uncredited...)
 	}
 	return nil
 }
-func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
+func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []toolcontract.StreamSourceMapping) error {
 	if len(b) == 0 {
 		return nil
 	}
@@ -310,7 +445,10 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
-		return s.hold(ctx, deps, b)
+		return s.hold(ctx, deps, b, mappings)
+	}
+	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
+		return err
 	}
 	var admitted []byte
 	err := s.store.in.Broker.Guard(ctx, deps.roots(s.store.leases["main"].RootID), func() error {
@@ -323,10 +461,30 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	chunkBase := int64(s.bytes)
 	n, err := s.store.in.Stdout.Write(admitted)
 	s.bytes += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
+	}
+	if len(mappings) > 0 {
+		if err == nil {
+			if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
+				for _, m := range mappings {
+					m.OutputStartByte += chunkBase
+					m.OutputEndByte += chunkBase
+					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+						_ = recorder.RecordSourceMapping(m)
+					}
+				}
+			}
+		} else if pinRecorder, ok := s.store.in.Stdout.(interface {
+			RecordEmittedPin(toolcontract.SourcePin)
+		}); ok {
+			for _, m := range mappings {
+				pinRecorder.RecordEmittedPin(m.Source)
+			}
+		}
 	}
 	return err
 }

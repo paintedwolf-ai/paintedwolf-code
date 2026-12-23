@@ -2,6 +2,7 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 
@@ -20,7 +21,7 @@ var coordinator = []invariants.Invariant{{
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
-				if !ok || !isMatchContext(f, lit.Type) || !setsField(lit, "Workflow") || r.Exempt(f.Site(lit.Pos())) {
+				if !ok || !isMatchContext(r, f, lit.Type) || !setsField(lit, "Workflow") || r.Exempt(f.Site(lit.Pos())) {
 					return true
 				}
 				r.ReportAt(lit.Pos(), "builds MatchContext{Workflow: ...}; use anchor.RunMatch to bind the workflow version")
@@ -30,12 +31,15 @@ var coordinator = []invariants.Invariant{{
 	},
 }}
 
-func isMatchContext(f *invariants.GoFile, typ ast.Expr) bool {
+func isMatchContext(r *invariants.Run, f *invariants.GoFile, typ ast.Expr) bool {
 	if id, ok := typ.(*ast.Ident); ok {
 		return id.Name == "MatchContext" && f.Pkg == anchorPkg
 	}
-	pkg, name, ok := f.Qualified(typ)
-	return ok && pkg == anchorPkg && name == "MatchContext"
+	if invariants.TypeName(typ) != "MatchContext" {
+		return false
+	}
+	id, ok := r.Qualified(f, typ)
+	return ok && id.Is(anchorPkg, "MatchContext")
 }
 
 // setsField reports a keyed composite literal element for field.
@@ -56,23 +60,34 @@ var transcriptPublish = []invariants.Invariant{{
 	Name:    "publish-message-append-uses-the-stamped-copy",
 	Anchors: []invariants.Anchor{invariants.Func("internal/events", "Publisher.PublishMessageAppend"), invariants.Func("internal/session/store", "sqlTranscript.AppendMessages")},
 	Check: func(r *invariants.Run) {
+		publishAppend := invariants.Identity{
+			Pkg:  "github.com/lycaon/lycaon/internal/events",
+			Recv: "Publisher",
+			Name: "PublishMessageAppend",
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				copied := map[string]bool{}
-				f.Calls(fn.Body, func(call *ast.CallExpr, _, _ string) {
-					switch invariants.CalleeName(call) {
-					case "AppendMessages":
+				invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+					// AppendMessages is called through several local interfaces and a
+					// function-typed struct field, so matching by name keeps the net
+					// wide while PublishMessageAppend is resolved by identity.
+					if invariants.CalleeName(call) == "AppendMessages" {
 						if len(call.Args) >= 3 && !call.Ellipsis.IsValid() {
 							if id, ok := call.Args[len(call.Args)-1].(*ast.Ident); ok {
 								copied[id.Name] = true
 							}
 						}
-					case "PublishMessageAppend":
-						if len(call.Args) < 4 {
-							return
-						}
-						if id, ok := call.Args[len(call.Args)-1].(*ast.Ident); ok && copied[id.Name] {
-							r.ReportAt(call.Pos(), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
+						return
+					}
+					if invariants.CalleeName(call) == "PublishMessageAppend" {
+						if res := r.ResolveCall(f, call); res.IsResolved() && res.Object == publishAppend {
+							if len(call.Args) < 4 {
+								return
+							}
+							if id, ok := call.Args[len(call.Args)-1].(*ast.Ident); ok && copied[id.Name] {
+								r.ReportAt(call.Pos(), "publishes %s after appending it by value; publish the stamped slice element", id.Name)
+							}
 						}
 					}
 				})
@@ -81,38 +96,39 @@ var transcriptPublish = []invariants.Invariant{{
 	},
 }}
 
-// sleepMovers are the arguments that may name who ends a sleep. A defaulted
-// SleepMover reads as "not the host" and would publish no lease.
-var sleepMovers = []string{
-	"SleepMoverHost", "SleepMoverUser", "loopwake.SleepMoverHost", "loopwake.SleepMoverUser",
-	// A re-arm carries forward the mover of the wait it continues.
-	"l.activeSleepMover",
-}
-
 var coordinatorWaits = []invariants.Invariant{{
-	// Every armed sleep names who ends it.
-	Name:    "enter-sleep-names-its-mover",
-	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost")},
+	// Every armed sleep names who ends it and why it holds.
+	Name:    "enter-sleep-names-its-mover-and-hold",
+	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost"), invariants.Decl("internal/coordinator/loopwake", "SleepHoldNone")},
 	Check: func(r *invariants.Run) {
+		enterSleep := invariants.Identity{
+			Pkg:  loopwakePkg,
+			Recv: "Waits",
+			Name: "EnterSleep",
+		}
 		calls := 0
-		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if invariants.CalleeName(call) != "EnterSleep" {
-					return
-				}
-				calls++
-				if len(call.Args) != 7 {
-					r.ReportAt(call.Pos(), "EnterSleep takes a mover; this call passes %d arguments", len(call.Args))
-					return
-				}
-				mover := call.Args[6]
-				if inner, ok := mover.(*ast.CallExpr); ok {
-					mover = inner.Fun
-				}
-				if text := exprString(mover); !contains(sleepMovers, text) {
-					r.ReportAt(call.Pos(), "mover %s is not a SleepMover constant", text)
-				}
-			})
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			syntax := pkg.Syntax()
+			for i, f := range pkg.Files {
+				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						r.ReportAt(ref.Pos, "EnterSleep used as a value; its arguments cannot be checked")
+						return
+					}
+					call := ref.Node.(*ast.CallExpr)
+					calls++
+					if len(call.Args) != 8 {
+						r.ReportAt(call.Pos(), "EnterSleep takes a mover and a hold kind; this call passes %d arguments", len(call.Args))
+						return
+					}
+					if !namedLoopwakeConstant(pkg, call.Args[6], "SleepMover") {
+						r.ReportAt(call.Pos(), "mover %s is not a named SleepMover constant", exprString(call.Args[6]))
+					}
+					if !namedLoopwakeConstant(pkg, call.Args[7], "SleepHoldKind") {
+						r.ReportAt(call.Pos(), "hold kind %s is not a named SleepHoldKind constant", exprString(call.Args[7]))
+					}
+				}, enterSleep)
+			}
 		}
 		r.Expect(calls, "EnterSleep calls")
 	},
@@ -150,6 +166,30 @@ var coordinatorWaits = []invariants.Invariant{{
 		}
 	},
 }}
+
+const loopwakePkg = "github.com/lycaon/lycaon/internal/coordinator/loopwake"
+
+// namedLoopwakeConstant reports an argument that names a loopwake constant of
+// the given type other than its zero value, which reads as no mover or no hold.
+func namedLoopwakeConstant(pkg *invariants.TypedPackage, arg ast.Expr, typeName string) bool {
+	var id *ast.Ident
+	switch e := ast.Unparen(arg).(type) {
+	case *ast.Ident:
+		id = e
+	case *ast.SelectorExpr:
+		id = e.Sel
+	}
+	if id == nil {
+		return false
+	}
+	c, ok := pkg.Info.Uses[id].(*types.Const)
+	if !ok || c.Pkg() == nil || c.Pkg().Path() != loopwakePkg {
+		return false
+	}
+	named, ok := c.Type().(*types.Named)
+	return ok && named.Obj().Name() == typeName && named.Obj().Pkg() == c.Pkg() &&
+		c.Val().Kind() == constant.String && constant.StringVal(c.Val()) != ""
+}
 
 // isSleepState reports a field selection on the per-session sleep state,
 // the struct that holds both until and armed.

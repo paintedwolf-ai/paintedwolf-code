@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -166,7 +167,7 @@ func TestSkillsReadReturnsListedResource(t *testing.T) {
 		"need": "example", "resource": "../outside.md",
 	}, tools.ToolContext{})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SKILL_RESOURCE_UNKNOWN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SkillResourceUnknown {
 		t.Fatalf("invalid resource err = %v", err)
 	}
 }
@@ -412,7 +413,7 @@ func TestSkillsReadTemplateInvalid(t *testing.T) {
 	}
 	_, err := tool.Run(context.Background(), map[string]any{"need": "broken"}, tools.ToolContext{})
 	var tr *toolrejection.ToolReject
-	if !errors.As(err, &tr) || tr.Code != "SKILL_TEMPLATE_INVALID" {
+	if !errors.As(err, &tr) || tr.Code != policycode.SkillTemplateInvalid {
 		t.Fatalf("err=%v want SKILL_TEMPLATE_INVALID", err)
 	}
 	if name, _ := tr.Data["name"].(string); name != "broken" {

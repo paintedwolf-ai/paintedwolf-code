@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -11,7 +12,7 @@ import (
 // GapLaunchable reports whether a native name may run as its installed
 // program: a request that names one, found by the launch's own lookup.
 func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationRequest) bool {
-	if len(request.Argv) == 0 || request.Argv[0].Value == "external" {
+	if len(request.Argv) == 0 || toolcontract.IsExternalLaunchForm(request.Argv[0].Value) {
 		return false
 	}
 	native := d.natives[request.Argv[0].Value]
@@ -19,7 +20,7 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 	if native.ClosedForms || (native.DisallowGap != nil && native.DisallowGap(request.Argv)) {
 		return false
 	}
-	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.baseEnv}).Installed(request.Argv[0].Value, request.Environment)
+	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.launch.environment}).Installed(request.Argv[0].Value, request.Environment)
 }
 
 // unsupportedForm is the native gap a typed unsupported-form refusal names;
@@ -28,15 +29,15 @@ func unsupportedForm(spec toolcontract.CommandSpecification, cause error) *toolc
 	code, form := "", ""
 	var argv *commandprogram.ArgvError
 	if errors.As(cause, &argv) {
-		code, form = argv.Code, argv.Word
+		code, form = argv.Code.String(), argv.Word
 	} else if reject := toolrejection.AsToolReject(cause); reject != nil {
 		if reject.NoFallback {
 			return nil
 		}
-		code = reject.Code
+		code = reject.Code.String()
 		form, _ = reject.Data["word"].(string)
 	}
-	if code != "COMMAND_OPTION_UNSUPPORTED" && code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+	if code != policycode.CommandOptionUnsupported.String() && code != policycode.CommandNativeFormUnsupported.String() {
 		return nil
 	}
 	return &toolcontract.NativeGap{Command: spec.Name, Code: code, Form: form}

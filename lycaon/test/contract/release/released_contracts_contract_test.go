@@ -17,6 +17,7 @@ func TestCandidateKeepsReleasedContracts(t *testing.T) {
 	if err := releasecontract.CheckCompatibility(t.Context(), root, "", &report); err != nil {
 		t.Fatalf("release compatibility: %v\n%s", err, &report)
 	}
+	contractcheck.FailErr(t, "compatibility-only stock consumers", releasecontract.CheckBundledCompatibilityOnlyConsumers(t.Context()))
 	versions, err := releasecontract.ReleasedVersions(t.Context(), root)
 	contractcheck.FailErr(t, "list released versions", err)
 	if len(versions) == 0 {

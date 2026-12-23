@@ -11,6 +11,7 @@ from unittest.mock import patch
 import verification_batch as batch
 import verification_plan as planning
 import verification_resources as resources
+from verification_lifecycle.grants import allocated
 from verification_results import package_results
 from verification_execute import shared_peers
 from verification_state import read_json, write_json
@@ -146,15 +147,9 @@ class PlanningTests(unittest.TestCase):
         lightweight = ["comments:check", "docs:links", "oar:vendor:check", "openapi:bundle:check",
                        "openapi:lint", "scan:rules:vendor:check", "secret-mint:vendor:check",
                        "test:fail-messages:check"]
-        generators = ["codegen:approval-explanations:check", "codegen:client-notices:check",
-                      "codegen:contribution-facts:check", "codegen:contribution-inventory:check",
-                      "codegen:den-fonts:check", "codegen:den-types:check", "codegen:detection-packs:check",
-                      "codegen:guidance-registry:check", "codegen:host-markers:check",
-                      "codegen:native-tool-contracts:check", "codegen:theme-tokens:check",
-                      "codegen:tool-command-equivalence:check", "codegen:tool-presentation:check",
-                      "codegen:web-research-catalog:check", "codegen:wire-enums:check",
-                      "codegen:worker-branch-tools:check", "db:sqlc:check", "db:sqlc:vet",
-                      "oar:conformance", "validate:workflows"]
+        generators = [name for name in catalog["groups"]["check:drift"] if name.startswith("codegen:")]
+        self.assertTrue(generators)
+        generators.extend(["db:sqlc:check", "db:sqlc:vet", "oar:conformance", "validate:workflows"])
 
         def operation(name, ticket, state):
             stage = planning.expand([name])[0]
@@ -162,9 +157,11 @@ class PlanningTests(unittest.TestCase):
             return {**spec, "workers": resources.demand(spec, 6), "name": name,
                     "ticket": ticket, "state": state}
 
-        with patch.object(resources, "capacity", return_value=6):
+        with patch.object(resources, "capacity", return_value=6), \
+                patch.object(resources, "dedicated_host", return_value=False):
             harness = operation("den:harness:test", "1", "running")
             go = operation("test:digest", "3", "queued")
+            fixed = resources.bounded_profile(go, {}, ["-race"])
             for name in lightweight + generators:
                 with self.subTest(stage=name):
                     check = operation(name, "2", "queued")
@@ -173,7 +170,15 @@ class PlanningTests(unittest.TestCase):
                     self.assertIn("earlier operation", resources.blocked_reason(go, [harness, check, go]))
                     check["state"] = "running"
                     self.assertIsNone(resources.blocked_reason(go, [check, go]))
-                    self.assertEqual(resources.blocked_reason(go, [harness, check, go]), "worker capacity")
+                    running = [harness, check]
+                    self.assertEqual(resources.blocked_reason(fixed, running), "worker capacity")
+                    if name in lightweight:
+                        self.assertIsNone(resources.blocked_reason(go, running))
+                        self.assertEqual(allocated(go, running, 6)["workers"], 2)
+                    else:
+                        self.assertEqual(resources.blocked_reason(go, running), "worker capacity")
+                    below_floor = [harness, {**check, "workers": 2}]
+                    self.assertEqual(resources.blocked_reason(go, below_floor), "worker capacity")
                     exclusive = {**check, "locks": ["*"], "ticket": "0", "name": "exclusive"}
                     self.assertIsNotNone(resources.blocked_reason(check, [exclusive, check]))
                     busy = {**harness, "workers": 5}
@@ -373,7 +378,8 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(key(base), key({**base, "SHLVL": "2", "CLAUDE_CODE_SESSION_ID": "a", "TERM": "x"}))
         # The engine's own namespace is this run's state, so it never splits requests.
         self.assertEqual(key(base), key({**base, "LYCAON_DEBUG_SESSION_DIR": "/c/debug/boot-a"}))
-        for env in ({**base, "PATH": "two"}, {**base, "PW_NEW_INPUT": "value"}, {**base, "GOFLAGS": "-tags=x"}):
+        for env in ({**base, "PATH": "two"}, {**base, "JAVA_HOME": "/jdk"},
+                    {**base, "PW_NEW_INPUT": "value"}, {**base, "GOFLAGS": "-tags=x"}):
             with self.subTest(env=env):
                 self.assertNotEqual(key(base), key(env))
         self.assertNotEqual(key(base), key(base, root.parent))
@@ -381,7 +387,8 @@ class PlanningTests(unittest.TestCase):
     def test_only_declared_variables_reach_shared_execution(self):
         agent = {"CODEX_THREAD_ID": "one", "CLAUDE_CODE_SESSION_ID": "two", "CLAUDE_CODE_MESSAGING_TOKEN": "secret",
                  "SENTRY-TRACE": "trace", "SSH_AUTH_SOCK": "/socket", "TERM": "xterm"}
-        declared = {"PATH": "/bin", "HOME": "/home/user", "GOFLAGS": "-mod=mod", "LC_ALL": "C",
+        declared = {"PATH": "/bin", "HOME": "/home/user", "JAVA_HOME": "/jdk",
+                    "GOFLAGS": "-mod=mod", "LC_ALL": "C",
                     "PW_TEST_WORKERS": "2", "UPDATE_REPORT_GOLDEN": "1"}
         scheduler = {"PW_TEST_RESOURCE_FD": "201", "PW_TEST_EXECUTION_TICKET": "1", "PW_TEST_STAGE_EVENTS": "x"}
         # This run's state and a live network route are not inputs to a shared stage.
@@ -427,13 +434,38 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(batch.batch_prefix([frontend, request("2", ["frontend"], 20)], [busy]), [])
 
     def test_a_request_is_admissible_when_any_of_its_stages_could_start(self):
-        busy = {"ticket": "active", "locks": ["frontend"], "workers": 1, "state": "running", "name": "typecheck"}
-        gate = {"ticket": "1", "kind": "request", "state": "queued", "name": "gate", "compatibility": "a",
-                "queued_at": 1, "admissions": [{"locks": ["frontend"], "workers": 1}, {"locks": [], "workers": 1}],
-                "admission": {"locks": ["frontend"], "workers": 1}}
-        with patch.object(resources, "capacity", return_value=6):
-            self.assertEqual(batch.batch_prefix([gate], [busy]), [gate])
-            self.assertEqual(batch.batch_prefix([{**gate, "admissions": gate["admissions"][:1]}], [busy]), [])
+        exclusive = {"locks": ["frontend"], "workers": 2}
+        profiles = {
+            "build": exclusive, "lint": exclusive,
+            "reader": {**exclusive, "shared_locks": ["frontend"]},
+            "small": {**exclusive, "workers": 1},
+            "other": {**exclusive, "locks": ["backend"]},
+        }
+        plan = {"stages": [{"name": name, "kind": "task"} for name in profiles]}
+        with tempfile.TemporaryDirectory() as root, patch.object(resources, "capacity", return_value=3), \
+                patch.object(planning, "catalog", return_value={"resources": profiles}):
+            queue = execution.Queue(Path(root) / "queue", Path(root) / "history")
+            write_json(queue.history / "durations.json", {
+                "build": {"samples": [80, 80, 80]}, "lint": {"samples": [20, 20, 20]},
+            })
+            admissions = batch.request_admissions(queue, plan, requested=3)
+            self.assertEqual(len(admissions), 4)
+            self.assertEqual(admissions[0]["estimate"], 20)
+            gate = {"ticket": "1", "kind": "request", "state": "queued", "name": "gate",
+                    "compatibility": "a", "queued_at": 1, "admission": admissions[0]}
+            active = {"ticket": "active", "state": "running", "name": "typecheck", "workers": 1}
+            # Each busy host admits exactly one alternative. Losing it would block the whole request.
+            for index, held in (
+                (1, {"locks": ["frontend", "backend"], "shared_locks": ["frontend"]}),
+                (2, {"locks": [], "workers": 2}),
+                (3, {"locks": ["frontend"]}),
+            ):
+                with self.subTest(held=held):
+                    busy = [{**active, **held}]
+                    full = {**gate, "admissions": admissions}
+                    self.assertEqual(batch.batch_prefix([full], busy), [full])
+                    without = {**gate, "admissions": admissions[:index] + admissions[index + 1:]}
+                    self.assertEqual(batch.batch_prefix([without], busy), [])
 
     def test_backfill_passes_a_waiter_only_within_its_expected_start(self):
         now = 1000.0

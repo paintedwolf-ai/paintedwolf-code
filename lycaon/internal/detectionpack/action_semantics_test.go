@@ -2,6 +2,7 @@ package detectionpack
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -115,7 +116,6 @@ mappings:
 
 func TestDeviceActionSemanticsAreAdditive(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
 	body := `version: 1
 mappings:
   - id: device-provider-archive
@@ -127,15 +127,42 @@ mappings:
     target_scopes: [dataset]
     bulk_action: 'true'
 `
-	testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(body), 0o600))
-	catalog, err := LoadActionSemantics(dir)
-	testutil.FailErr(t, "LoadActionSemantics", err)
-	if len(catalog.Warnings) != 0 {
-		t.Fatalf("warnings=%v", catalog.Warnings)
+	floor, _, err := readBundledActionSemantics()
+	testutil.FailErr(t, "load shipped actions", err)
+	if len(floor) == 0 {
+		t.Fatal("no shipped actions")
 	}
-	facts := catalog.Resolve("mcp_provider_archive", "mcp", "provider.archive", nil)
-	if strings.Join(facts.ActionEffects, ",") != "export" || facts.BulkAction != PresenceTrue {
-		t.Fatalf("device facts=%+v", facts)
+	for _, tc := range []struct {
+		name, data string
+		accepted   bool
+	}{
+		{"add", body, true},
+		{"collision", strings.Replace(body, "device-provider-archive", floor[0].ID, 1), false},
+		{"invalid", "mappings: [", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(tc.data), 0o600))
+			catalog, err := LoadActionSemantics(dir)
+			testutil.FailErr(t, "LoadActionSemantics", err)
+			want := len(floor)
+			if tc.accepted {
+				want++
+			}
+			if len(catalog.mappings) != want || (len(catalog.Warnings) == 0) != tc.accepted {
+				t.Fatalf("mappings=%d, want %d, warnings=%v", len(catalog.mappings), want, catalog.Warnings)
+			}
+			for i, mapping := range floor {
+				if !reflect.DeepEqual(mapping.actionMappingYAML, catalog.mappings[i].actionMappingYAML) {
+					t.Fatalf("device changed shipped action %q", mapping.ID)
+				}
+			}
+			facts := catalog.Resolve("mcp_provider_archive", "mcp", "provider.archive", nil)
+			if tc.accepted && (strings.Join(facts.ActionEffects, ",") != "export" || facts.BulkAction != PresenceTrue) {
+				t.Fatalf("device facts=%+v", facts)
+			}
+		})
 	}
 }
 
@@ -146,4 +173,27 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestPresenceResolutionConservativelyCombinesEveryMapping(t *testing.T) {
+	t.Parallel()
+	evidence := []string{"", PresenceFalse, PresenceUnknown, PresenceTrue}
+	if len(allowedPresence) != len(evidence)-1 {
+		t.Fatal("presence coverage differs from accepted consequence evidence")
+	}
+	mapping := func(value string) actionMapping {
+		return actionMapping{actionMappingYAML: actionMappingYAML{
+			ApprovalCategory: "mcp", AmountPresent: value, TargetPresent: value, BulkAction: value,
+		}}
+	}
+	for i, left := range evidence {
+		for j, right := range evidence {
+			catalog := ActionSemanticsCatalog{mappings: []actionMapping{mapping(left), mapping(right)}}
+			facts := catalog.Resolve("mcp_payments_create_transfer", "mcp", "payments.create_transfer", nil)
+			want := evidence[max(i, j)]
+			if facts.BulkAction != want || facts.AmountPresent != want || facts.TargetPresent != want {
+				t.Errorf("resolving %q followed by %q gave %+v, want presence %q", left, right, facts, want)
+			}
+		}
+	}
 }

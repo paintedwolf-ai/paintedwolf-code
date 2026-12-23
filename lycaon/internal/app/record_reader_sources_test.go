@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/boards"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
-	"github.com/lycaon/lycaon/internal/app/workflows"
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/findings"
@@ -29,9 +28,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workflow"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -176,7 +175,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			),
 		},
 	})
-	_, err = coordManifestReaders.OverlayPaths(ctx, recordrelations.Request{})
+	_, _, err = coordManifestReaders.OverlayPaths(ctx, recordrelations.Request{})
 	var unavail *coordinationrecords.OverlayDataUnavailableError
 	if !errors.As(err, &unavail) || unavail.OverlayID != "res-2" || unavail.Stage != "manifest" {
 		t.Fatalf("coordinator OverlayPaths with missing authorized manifest: err=%v, want OverlayDataUnavailableError(res-2, manifest)", err)
@@ -199,7 +198,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			),
 		},
 	})
-	_, err = coordResultReaders.OverlayPaths(ctx, recordrelations.Request{})
+	_, _, err = coordResultReaders.OverlayPaths(ctx, recordrelations.Request{})
 	unavail = nil
 	if !errors.As(err, &unavail) || unavail.OverlayID != "res-2-missing" || unavail.Stage != "result" {
 		t.Fatalf("coordinator OverlayPaths with unavailable Result: err=%v, want OverlayDataUnavailableError(res-2-missing, result)", err)
@@ -228,7 +227,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			),
 		},
 	})
-	_, err = workerOwnMissingReaders.OverlayPaths(ctx, recordrelations.Request{})
+	_, _, err = workerOwnMissingReaders.OverlayPaths(ctx, recordrelations.Request{})
 	unavail = nil
 	if !errors.As(err, &unavail) || unavail.OverlayID != "res-1-missing" || unavail.Stage != "result" {
 		t.Fatalf("worker OverlayPaths with own unavailable Result: err=%v, want OverlayDataUnavailableError(res-1-missing, result)", err)
@@ -261,7 +260,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			VisibleRoots:  map[string]bool{"root-vis": true},
 			Overlays:      workerSrc,
 		})
-		rows, err := workerReaders.OverlayPaths(ctx, recordrelations.Request{})
+		rows, _, err := workerReaders.OverlayPaths(ctx, recordrelations.Request{})
 		if err != nil {
 			t.Fatalf("stale=%v: worker OverlayPaths failed due to denied peer: %v", stale, err)
 		}
@@ -324,7 +323,7 @@ func (r stubReviewAssignmentsRepo) ReviewBindings(_ context.Context, runID, phas
 }
 
 // TestAppReviewSourceRootProjectionCandidateAndKeyedLookup exercises
-// appReviewSource, resolveReviewPathRoot, and resolveWorkerReviewAssignments:
+// appReviewSource and resolveReviewPathRoot:
 //   - binds paths through canonical projectroot owner and positive task bindings;
 //   - handles overlapping roots in either order;
 //   - rejects unresolved task ownership, unbound @label qualified paths, and traversal escapes;
@@ -414,24 +413,6 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		},
 	}
 
-	// 1. Keyed lookup finds binding #105 for its job-bound worker and rejects mismatched child session.
-	builder := &serveBuilder{
-		workflows: &workflows.Runtime{
-			Manager: &workflow.RunManager{Assignments: assigns},
-		},
-	}
-	gotAssigns := builder.resolveWorkerReviewAssignments(ctx, run, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-worker-105", WorkerJobID: "job-105"},
-	})
-	if !gotAssigns["job-105"] || len(gotAssigns) != 1 {
-		t.Fatalf("keyed resolveWorkerReviewAssignments = %v, want {job-105: true}", gotAssigns)
-	}
-	if wrongChild := builder.resolveWorkerReviewAssignments(ctx, run, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-other-worker", WorkerJobID: "job-105"},
-	}); len(wrongChild) != 0 {
-		t.Fatalf("mismatched child session got assignments %v, want empty", wrongChild)
-	}
-
 	// 2. appReviewSource paginates past 100 bindings and projects structured roots & candidate.
 	revSrc := appReviewSource{
 		assignments: assigns,
@@ -455,10 +436,10 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 		WorkerJobID:       "job-105",
 		ActiveRunID:       run.ID,
 		VisibleRoots:      map[string]bool{"root-vis": true},
-		ReviewAssignments: gotAssigns,
+		ReviewAssignments: map[string]bool{"job-105": true},
 		Reviews:           revSrc,
 	})
-	subjs, err := workerReaders.ReviewSubjects(ctx, recordrelations.Request{})
+	subjs, _, err := workerReaders.ReviewSubjects(ctx, recordrelations.Request{})
 	if err != nil || len(subjs) != 1 || subjs[0].AssignmentId != "job-105" {
 		t.Fatalf("worker ReviewSubjects = %+v err=%v", subjs, err)
 	}
@@ -488,8 +469,7 @@ func TestAppReviewSourceRootProjectionCandidateAndKeyedLookup(t *testing.T) {
 }
 
 // TestBoundCommandReaderWorkerMissingIDAndMultiRoot proves through the bound
-// command SQL reader (serveBuilder -> bindCoordinationTopology ->
-// bindCoordinationReaders -> boundary.RecordsReach -> shell.OpenReader):
+// command SQL reader (serveBuilder -> recordReaders -> boundary.RecordsReach -> shell.OpenReader):
 //   - a worker with an unresolved worker ID sees zero own-only rows across
 //     workers, worker_rounds, worker_reports, and worker_paths, while retaining
 //     intentional shared grants (shared_findings);
@@ -630,18 +610,9 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 
 	openBoundReader := func(tctx tools.ToolContext) *shell.Reader {
 		t.Helper()
-		top := &recordrelations.Topology{
-			SessionID: tctx.Identity.SessionID,
-			VisibleRoots: map[string]bool{
-				"root-a": true,
-				"root-b": true,
-			},
-		}
-		b.bindCoordinationTopology(ctx, tctx, top)
-		tctx.Host.RecordTopology = top
 		readers := &recordrelations.Readers{}
-		b.bindCoordinationReaders(ctx, tctx, readers)
-		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, *top)
+		b.recordReaders().bindCoordination(ctx, tctx, readers)
+		reach, ok := boundary.RecordsReach(ctx, tctx.Identity.SessionID, workerProfile.ID, nil, nil, recordaccess.Topology(tctx))
 		if !ok {
 			t.Fatalf("RecordsReach returned ok=false for %s", tctx.Identity.SessionID)
 		}
@@ -702,6 +673,7 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			RootSessionID:   "sess-coord",
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkerJobID:     "job-1",
+			WorkerRecordID:  w1.WorkerID,
 		},
 		Source: tools.InvocationSource{Roots: roots},
 	})
@@ -728,5 +700,17 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("multi-root worker_paths = %v, want %v", got, want)
+	}
+
+	// A long conversation keeps its first message.
+	for i := range workerrecords.MaxPageMessages + 5 {
+		_, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: fmt.Sprintf("op-long-%d", i)}, w1.WorkerID, workerrecords.MessageSpec{Body: "more"})
+		if err != nil {
+			t.Fatalf("append message %d: %v", i, err)
+		}
+	}
+	_, history, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
+	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one for w1" {
+		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
 	}
 }

@@ -1,6 +1,5 @@
 """Recover suppressed merge-group events without replacing existing verification."""
 import os
-from urllib.parse import urlencode
 
 from .github import api
 
@@ -11,7 +10,7 @@ def entries(repository):
     owner, name = repository.split('/')
     result = api('graphql', 'POST', {'query': '''query($owner:String!,$name:String!){
       repository(owner:$owner,name:$name){mergeQueue{entries(first:100){nodes{
-      state baseCommit{oid} headCommit{oid}}}}}}''', 'variables': {'owner': owner, 'name': name}})
+      state enqueuedAt baseCommit{oid} headCommit{oid}}}}}}''', 'variables': {'owner': owner, 'name': name}})
     if result.get('errors'):
         raise ValueError(str(result['errors']))
     return result['data']['repository']['mergeQueue']['entries']['nodes']
@@ -29,20 +28,37 @@ def context(repository, ref, sha):
     raise ValueError('commit is no longer an active merge group')
 
 
-def certify(repository, ref, sha):
+def certification_started(repository, sha):
+    from . import dispatch_identity as identity
     statuses = api(f'repos/{repository}/commits/{sha}/status')['statuses']
-    if any(row['context'] == 'DCO-owned' for row in statuses):
-        return
-    runs = api(f'repos/{repository}/actions/workflows/dco.yml/runs?event=workflow_dispatch&per_page=100')['workflow_runs']
-    if any(row.get('display_title') == f'DCO queue {sha}' for row in runs):
-        return
-    context(repository, ref, sha)
-    api(f'repos/{repository}/actions/workflows/dco.yml/dispatches', 'POST',
-        {'ref': 'main', 'inputs': {'queue_ref': ref, 'queue_sha': sha}})
+    return any(row['context'] == 'DCO-owned' for row in statuses) or any(
+        run['event'] == 'merge_group' and run['head_sha'] == sha
+        for run in identity.runs(repository, 'dco.yml', head_sha=sha, event='merge_group'))
+
+
+def certification_dispatched(repository, ref, sha, since=None):
+    from . import dispatch_identity as identity
+    return identity.dispatched(repository, identity.DCO.format(ref, sha, '', '-'), since)
+
+
+def integration_started(repository, ref, sha):
+    from . import dispatch_identity as identity
+    branch = ref.removeprefix('refs/heads/')
+    # Never replace failed merge-group verification. Diagnostics cannot issue its result.
+    return any(run['head_sha'] == sha and run['head_branch'] == branch and (
+        run['event'] == 'merge_group' or
+        (run['event'] == 'workflow_dispatch' and run['conclusion'] not in identity.NO_CHECK
+         and run['display_title'] == identity.CI.format('integration', '', '', sha)))
+        for run in identity.runs(repository, 'ci.yml', head_sha=sha, branch=branch))
+
+
+def missing(repository, ref, sha):
+    dco = certification_started(repository, sha) or certification_dispatched(repository, ref, sha)
+    return not dco, not integration_started(repository, ref, sha)
 
 
 def recover(repository):
-    active = {row['headCommit']['oid'] for row in entries(repository)
+    active = {row['headCommit']['oid']: row.get('enqueuedAt') for row in entries(repository)
               if row['state'] == 'AWAITING_CHECKS' and row.get('headCommit')}
     if not active:
         return []
@@ -52,14 +68,20 @@ def recover(repository):
         sha = ref['object']['sha']
         if sha not in active:
             continue
-        certify(repository, ref['ref'], sha)
-        branch = ref['ref'].removeprefix('refs/heads/')
-        query = urlencode({'head_sha': sha, 'branch': branch, 'per_page': 100})
-        runs = api(f'repos/{repository}/actions/workflows/ci.yml/runs?{query}')['workflow_runs']
-        # Failed or cancelled verification needs diagnosis, never a fresh green replacement.
-        if runs:
+        since = active.pop(sha)
+        certification, integration = missing(repository, ref['ref'], sha)
+        # Native runs can start while the controller pages through older dispatches.
+        if certification and not certification_dispatched(repository, ref['ref'], sha, since):
+            context(repository, ref['ref'], sha)
+            if not certification_started(repository, sha):
+                api(f'repos/{repository}/actions/workflows/dco.yml/dispatches', 'POST',
+                    {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': sha}})
+        if not integration:
             continue
+        branch = ref['ref'].removeprefix('refs/heads/')
         context(repository, ref['ref'], sha)
+        if integration_started(repository, ref['ref'], sha):
+            continue
         api(f'repos/{repository}/actions/workflows/ci.yml/dispatches', 'POST',
             {'ref': branch, 'inputs': {'profile': 'integration'}})
         dispatched.append({'ref': branch, 'sha': sha})

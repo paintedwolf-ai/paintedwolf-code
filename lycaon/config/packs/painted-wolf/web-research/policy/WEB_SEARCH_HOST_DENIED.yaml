@@ -3,9 +3,8 @@ id: WEB_SEARCH_HOST_DENIED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - web_search
-    - fetch_url
+  x-paintedwolf-tools:
+    - {family: web_research}
 requires_facts: [paintedwolf.host, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WEB_SEARCH_HOST_DENIED"
 effect: block

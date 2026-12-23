@@ -3,10 +3,8 @@ id: HOST_RESOURCE_POLICY_DENIED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface}
 requires_facts: [paintedwolf.action_host_resource_denials]
 when: 'size(paintedwolf.action_host_resource_denials) > 0'
 effect: block

@@ -13,6 +13,7 @@ import time
 from artifact_paths import artifact_root
 from ci_policy.evidence import oom_events, classify
 from ci_policy import hosted_plan, ready_scope, timings, verification_report
+from verification_lifecycle.backstop import DEADLINE_ENV
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -87,14 +88,14 @@ def lane_commands(name, lane, profile, scope, goos=None):
             packages = selected
     if phases == "changed-packages":
         from ci_policy.impact import buildable, changed_packages
-        # The plan deals the change's packages into this job's share; a run outside a plan selects them itself.
-        # The planner selects this lane only for a change that edits Go source, so no scope is a fault.
-        packages = planned_share() or changed_packages(scope or {"paths": []})
-        if packages:
-            packages = buildable(packages, recipe_tags(targets[0]), goos)
-        if not packages:
-            raise ValueError(f"CI lane {name} found no changed Go package that builds on this runner")
-        command += ["--", *packages]
+        # A diagnostic or a missing comparison runs the full recipe. A known selection
+        # still has to yield runnable packages, even when this job has only one share.
+        share = planned_share()
+        if share or scope and (scope["paths"] or not scope["full"]):
+            packages = buildable(share or changed_packages(scope), recipe_tags(targets[0]), goos)
+            if not packages:
+                raise ValueError(f"CI lane {name} found no changed Go package that builds on this runner")
+            command += ["--", *packages]
     commands = [command]
     # A selection reaches one target at a time, so a lane's arguments run as one phase per target.
     if "arguments" in lane and len(hosted_plan.invocation(targets)) > 1:
@@ -156,7 +157,7 @@ def run_lane(name, shard="", clock=time.monotonic, profile=hosted_plan.GATE):
     path.write_text(json.dumps(record, indent=2) + "\n")
     environment = dict(os.environ)
     # Admission and preparation consume this same budget; a child must not restart it.
-    environment["PW_TEST_WATCHDOG_DEADLINE"] = str(deadline)
+    environment[DEADLINE_ENV] = str(deadline)
     if scope and scope["base"]:
         environment["PW_CHANGE_BASE"] = scope["base"]
     # Memory-heavy lanes cap process parallelism.
