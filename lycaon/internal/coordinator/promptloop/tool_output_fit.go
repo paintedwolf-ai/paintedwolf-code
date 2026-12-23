@@ -32,9 +32,9 @@ func toolWireProjectionBytes(msg api.Message) int {
 	return len(msg.Content)
 }
 
-// maxProjectionShrink bounds how much shorter projection makes a result: an
-// escaped control character is six bytes in JSON and one in the text shown.
-// A text longer than this multiple of the limit is too long without projecting it.
+// maxProjectionShrink is the multiple of the limit past which a text is
+// shortened without projecting it. Projection saves most by unescaping JSON,
+// which turns at most six bytes into one.
 const maxProjectionShrink = 6
 
 func projectsWithin(msg api.Message, maxBytes int) bool {
