@@ -111,8 +111,9 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 	return paths
 }
 
-// recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
-// trees need no settlement: nothing but their own tree holds their state.
+// recordedViewForBranch reads a branch's mounted view from its job metadata, and reports whether the
+// view is still held: a released one stays on record until the branch is rebuilt, and must not be
+// settled again. Materialized trees need no settlement: nothing but their own tree holds their state.
 func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if errors.Is(err, os.ErrNotExist) {
@@ -142,7 +143,7 @@ func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedVie
 		WorkerID: jobID, ViewID: meta.ViewID, TaskID: jobID, ProjectID: projectKey,
 		AdapterID: meta.AdapterID, Mounted: true, BackingDir: backing, RuntimeViewDir: runtimeViewDir,
 		MountPaths: mountPaths, Connections: connections,
-	}, true, nil
+	}, meta.SnapshotComplete, nil
 }
 
 func (m *Manager) recoveryCoordinator() *recovery.Coordinator {
@@ -284,13 +285,13 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string) (*recove
 		return nil, m.settleMaterializedRuntime(ctx, root)
 	}
 	owner := jobIDForBranch(root)
-	view, recorded, err := recordedViewForBranch(m.branchRoot, owner, root)
+	view, held, err := recordedViewForBranch(m.branchRoot, owner, root)
 	if err != nil {
 		return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: owner, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
 		}}
 	}
-	if recorded {
+	if held {
 		if err := m.recovery.AdoptRecordedView(view); err != nil {
 			return nil, &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 				WorkerID: owner, ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -304,15 +305,15 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string) (*recove
 	if !report.Deletable() {
 		return nil, &recovery.RuntimeBlockedError{Report: report}
 	}
-	if recorded {
+	if held {
 		// The content left with the view, so whoever uses the branch next rebuilds it.
 		if err := markBranchNeedsRebuild(root); err != nil {
 			return nil, err
 		}
-		if report.Interrupted == nil {
-			// An engine that started after the view was lost moved its work there already.
-			return m.interruptedWorkOf(owner, view.ViewID)
-		}
+	}
+	if report.Interrupted == nil && view.ViewID != "" {
+		// An engine that started after the view was lost moved its work there already.
+		return m.interruptedWorkOf(owner, view.ViewID)
 	}
 	return report.Interrupted, nil
 }
