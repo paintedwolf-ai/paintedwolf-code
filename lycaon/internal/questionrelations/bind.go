@@ -79,70 +79,32 @@ func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) 
 	if readers == nil || getCtx == nil {
 		return
 	}
-	readers.Tasks = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.TasksRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadTasks(ctx, rc, req)
-	}
-	readers.Events = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.EventsRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadEvents(ctx, rc, req)
-	}
-	readers.Requirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.RequirementsRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadRequirements(ctx, rc, req)
-	}
-	readers.WorkerDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerDetailsRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadWorkerDetails(ctx, rc, req)
-	}
-	readers.ScanDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadScanDetails(ctx, rc, req)
-	}
-	readers.DecisionDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.DecisionDetailsRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
-		return ReadDecisionDetails(ctx, rc, req)
-	}
-	readers.Elapsed = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer rc.release()
+	readers.Tasks = bindReader(getCtx, ReadTasks)
+	readers.Events = bindReader(getCtx, ReadEvents)
+	readers.Requirements = bindReader(getCtx, ReadRequirements)
+	readers.WorkerDetails = bindReader(getCtx, ReadWorkerDetails)
+	readers.ScanDetails = bindReader(getCtx, ReadScanDetails)
+	readers.DecisionDetails = bindReader(getCtx, ReadDecisionDetails)
+	readers.Elapsed = bindReader(getCtx, func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
-	}
-	readers.Calendar = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
+	})
+	readers.Calendar = bindReader(getCtx, func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
+		return ReadCalendar(rc, req)
+	})
+}
+
+func bindReader[R any](
+	getCtx func(context.Context) (ReaderContext, error),
+	read func(context.Context, ReaderContext, recordrelations.Request) ([]R, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]R, error) {
 		rc, err := getCtx(ctx)
 		if err != nil {
 			return nil, err
 		}
 		defer rc.release()
-		return ReadCalendar(rc, req)
-	}
+		return read(ctx, rc, req)
+	})
 }
 
 func stringFilter(req recordrelations.Request, col string) string {
