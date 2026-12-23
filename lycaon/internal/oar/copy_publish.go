@@ -126,7 +126,6 @@ func resolveRuleEmittedValues(
 ) map[string][]pongoplain.EmittedValue {
 	var obsData map[string]any
 	var published map[string]any
-	recovered := gc.snapshotLazyObservations()
 	if gc != nil {
 		obsData = gc.ObservationData
 		published = gc.Published
@@ -163,7 +162,7 @@ func resolveRuleEmittedValues(
 				continue
 			}
 			bare := strings.TrimPrefix(strings.TrimSpace(binding.Name), oarcopy.HostFactNamespace+".")
-			raw, ok := recovered[binding.Name].call, recovered[binding.Name].call != nil
+			raw, ok := gc.RecoveryCall(binding.Name)
 			if !ok {
 				raw, ok = lookupRawBinding(obsData, binding.Name, bare)
 			}

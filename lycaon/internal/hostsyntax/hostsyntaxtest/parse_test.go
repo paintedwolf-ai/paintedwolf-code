@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Every call NewToolCall emits reads back to the canonical arguments it
@@ -41,9 +42,7 @@ func TestParseToolCallInvertsNewToolCall(t *testing.T) {
 
 func TestParseToolCallReadsPlaceholderSlots(t *testing.T) {
 	got, err := hostsyntaxtest.ParseToolCall("`read_findings(finding_id=<finding id>, …)`")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "parse placeholder call", err)
 	if got.Args["finding_id"] != hostsyntaxtest.Placeholder("finding id") || !got.Partial {
 		t.Fatalf("got %#v", got)
 	}

@@ -136,10 +136,15 @@ func assembleRecoveryFacts(t *testing.T, request toolreach.Request) map[string]a
 	t.Helper()
 	gc := oar.NewGuardContext()
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), request), gc)
+	facts := map[string]any{}
 	for fact := range oarcopytest.ExecutableFacts() {
-		testutil.FailErr(t, "resolve "+fact, gc.Ensure(oarcopy.HostFactNamespace+"."+fact))
+		name := oarcopy.HostFactNamespace + "." + fact
+		testutil.FailErr(t, "resolve "+fact, gc.Ensure(name))
+		if call, ok := gc.RecoveryCall(name); ok {
+			facts[fact] = call
+		}
 	}
-	return gc.ObservationData
+	return facts
 }
 
 func isEmptyFact(value any) bool {

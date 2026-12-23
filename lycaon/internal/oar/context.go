@@ -252,6 +252,18 @@ func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
 	return out
 }
 
+// RecoveryCall returns the encoder-built call the named recovery fact holds,
+// or false when the fact holds none or is not resolved.
+func (gc *GuardContext) RecoveryCall(name string) (any, bool) {
+	if gc == nil {
+		return nil, false
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	call := gc.lazy.observations[name].call
+	return call, call != nil
+}
+
 func (gc *GuardContext) lazyVersion() uint64 {
 	if gc == nil {
 		return 0
