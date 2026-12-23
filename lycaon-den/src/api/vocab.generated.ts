@@ -84,6 +84,8 @@ import type {
   CostScope,
   CoverageDisposition,
   CredentialIndexingStepReason,
+  DatabaseGapReason,
+  DatabaseGapScope,
   DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
@@ -819,6 +821,12 @@ export const API_ERROR_CODE = {
   WATCH_NOT_PERSON_OWNED: "watch_not_person_owned",
   WATCH_KEEP_UNAVAILABLE: "watch_keep_unavailable",
   WATCH_CONDITION_INVALID: "watch_condition_invalid",
+  DATABASE_ACCESS_CHANGED: "database_access_changed",
+  DATABASE_BUSY: "database_busy",
+  DATABASE_LIMIT_REACHED: "database_limit_reached",
+  DATABASE_DAMAGED: "database_damaged",
+  DATABASE_COMMIT_UNCONFIRMED: "database_commit_unconfirmed",
+  DATABASE_UNREADABLE: "database_unreadable",
   WATCH_CAPACITY_REACHED: "watch_capacity_reached",
 } as const satisfies Record<string, ApiErrorCode>;
 
@@ -1385,6 +1393,20 @@ export const CREDENTIAL_INDEXING_STEP_REASON = {
   COVERAGE_REPAIR: "coverage_repair",
   PUBLICATION_WAIT: "publication_wait",
 } as const satisfies Record<string, CredentialIndexingStepReason>;
+
+export const DATABASE_GAP_REASON = {
+  RECOVERY: "recovery",
+  LIMIT: "limit",
+  BUSY: "busy",
+  WRITING: "writing",
+  CHANGED: "changed",
+  UNAVAILABLE: "unavailable",
+} as const satisfies Record<string, DatabaseGapReason>;
+
+export const DATABASE_GAP_SCOPE = {
+  DATABASE: "database",
+  PLANS: "plans",
+} as const satisfies Record<string, DatabaseGapScope>;
 
 export const DETECTION_PACK_REJECT_CODE = {
   PROJECT_UNKNOWN_ID: "project_unknown_id",

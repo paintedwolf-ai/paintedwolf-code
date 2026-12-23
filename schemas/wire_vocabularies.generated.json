@@ -468,6 +468,12 @@
         "watch_not_person_owned",
         "watch_keep_unavailable",
         "watch_condition_invalid",
+        "database_access_changed",
+        "database_busy",
+        "database_limit_reached",
+        "database_damaged",
+        "database_commit_unconfirmed",
+        "database_unreadable",
         "watch_capacity_reached"
       ],
       "groups": {
@@ -1311,6 +1317,22 @@
         "full_refresh",
         "coverage_repair",
         "publication_wait"
+      ]
+    },
+    "DatabaseGapReason": {
+      "values": [
+        "recovery",
+        "limit",
+        "busy",
+        "writing",
+        "changed",
+        "unavailable"
+      ]
+    },
+    "DatabaseGapScope": {
+      "values": [
+        "database",
+        "plans"
       ]
     },
     "DetectionPackRejectCode": {

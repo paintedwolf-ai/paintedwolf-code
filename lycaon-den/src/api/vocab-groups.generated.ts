@@ -427,6 +427,12 @@ export const API_ERROR_CODE_GROUPS = {
   watch_not_person_owned: [],
   watch_keep_unavailable: [],
   watch_condition_invalid: [],
+  database_access_changed: [],
+  database_busy: [],
+  database_limit_reached: [],
+  database_damaged: [],
+  database_commit_unconfirmed: [],
+  database_unreadable: [],
   watch_capacity_reached: [],
 } as const satisfies Record<ApiErrorCode, readonly ApiErrorCodeGroup[]>;
 
