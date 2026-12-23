@@ -2,6 +2,7 @@ package overlayplan
 
 import (
 	"cmp"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -154,8 +155,8 @@ func (p Plan) Wire() api.OverlayMergePlan {
 	}
 	for _, e := range p.Entries {
 		var changed []string
-		for _, path := range e.Paths {
-			changed = append(changed, path.Display)
+		for _, at := range e.Paths {
+			changed = append(changed, at.Display)
 		}
 		slices.Sort(changed)
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
@@ -239,9 +240,13 @@ func ResolvePaths(roots []projectroot.RootRef, displays []string) []Path {
 	return out
 }
 
+// sharedPaths finds the files two or more results change. A result's paths
+// include the folders it created; results that only add to one folder share no file.
 func sharedPaths(entries []Entry) []SharedPath {
 	index := map[pathKey]*SharedPath{}
+	fileIn := map[pathKey]bool{}
 	for _, e := range entries {
+		folders := foldersOf(e.Paths)
 		for _, p := range e.Paths {
 			row := index[p.key()]
 			if row == nil {
@@ -249,14 +254,28 @@ func sharedPaths(entries []Entry) []SharedPath {
 				index[p.key()] = row
 			}
 			row.Handles = append(row.Handles, e.Handle)
+			if !folders[p.key()] {
+				fileIn[p.key()] = true
+			}
 		}
 	}
 	var out []SharedPath
-	for _, row := range index {
-		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 {
+	for key, row := range index {
+		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 && fileIn[key] {
 			out = append(out, *row)
 		}
 	}
 	slices.SortFunc(out, func(a, b SharedPath) int { return comparePaths(a.Path, b.Path) })
 	return out
+}
+
+// foldersOf is every folder that holds one of paths.
+func foldersOf(paths []Path) map[pathKey]bool {
+	folders := map[pathKey]bool{}
+	for _, p := range paths {
+		for dir := path.Dir(p.Rel); dir != "." && dir != "/" && !folders[pathKey{p.RootID, dir}]; dir = path.Dir(dir) {
+			folders[pathKey{p.RootID, dir}] = true
+		}
+	}
+	return folders
 }

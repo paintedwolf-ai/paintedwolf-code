@@ -317,6 +317,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 	testutil.FailErr(t, "move", os.Remove(h.edit(t, one, "root-a", "old/moved.go")))
 	write(t, h.edit(t, two, "root-a", "main.go"), "package main // two\n")
 	write(t, h.edit(t, three, "root-b", "gone.go"), "package gone // three\n")
+	write(t, h.edit(t, three, "root-a", "new/other.go"), "package other\n")
 
 	h.finish(t, one)
 	if shared := rows(t, h.readers(coordinator).OverlayOverlaps); len(shared) != 0 {
@@ -343,7 +344,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 			{"root-a", "new/moved.go", "renamed", "old/moved.go"}, {"root-a", "old/moved.go", "deleted", ""}, {"root-b", "main.go", "modified", ""},
 		},
 		two.id:   {{"root-a", "main.go", "modified", ""}},
-		three.id: {{"root-b", "gone.go", "modified", ""}},
+		three.id: {{"root-a", "new/other.go", "added", ""}, {"root-b", "gone.go", "modified", ""}},
 	}
 	for id, changes := range paths {
 		slices.SortFunc(changes, func(x, y change) int {

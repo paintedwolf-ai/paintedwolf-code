@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -31,9 +32,10 @@ const sealedCheckpointPrefix = "sealed-"
 // SealedCheckpointID names the checkpoint a sealed overlay is stated as.
 func SealedCheckpointID(overlayID string) string { return sealedCheckpointPrefix + overlayID + ".db" }
 
-// BranchLineage names the checkpoints a branch was prepared from, as recorded
-// when it was: parents directly, and ancestors through their manifests.
-func BranchLineage(branchRoot string) (parents, ancestors []string, err error) {
+// BranchLineage names the checkpoints a branch was prepared from: those it was
+// stacked on, and the ancestors their manifests name. A branch records its
+// whole chain, so a recorded checkpoint that another one names is an ancestor.
+func BranchLineage(branchRoot string) (direct, ancestors []string, err error) {
 	clean, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return nil, nil, err
@@ -42,14 +44,14 @@ func BranchLineage(branchRoot string) (parents, ancestors []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	parents = append(parents, meta.ParentCheckpointIDs...)
-	seen := map[string]bool{}
-	for _, id := range parents {
-		seen[id] = true
-	}
-	for queue := append([]string(nil), parents...); len(queue) > 0; {
+	named, read := map[string]bool{}, map[string]bool{}
+	for queue := slices.Clone(meta.ParentCheckpointIDs); len(queue) > 0; {
 		id := queue[0]
 		queue = queue[1:]
+		if read[id] {
+			continue
+		}
+		read[id] = true
 		dir := branchCheckpointStoreDir(clean, meta, id)
 		if dir == "" {
 			return nil, nil, fmt.Errorf("%w: %s", checkpoint.ErrCheckpointNotFound, id)
@@ -63,14 +65,19 @@ func BranchLineage(branchRoot string) (parents, ancestors []string, err error) {
 			return nil, nil, err
 		}
 		for _, parent := range manifest.ParentCheckpoints {
-			if !seen[parent] {
-				seen[parent] = true
+			if !named[parent] {
+				named[parent] = true
 				ancestors = append(ancestors, parent)
 				queue = append(queue, parent)
 			}
 		}
 	}
-	return parents, ancestors, nil
+	for _, id := range meta.ParentCheckpointIDs {
+		if !named[id] {
+			direct = append(direct, id)
+		}
+	}
+	return direct, ancestors, nil
 }
 
 // CheckpointCoordinator returns the recovery coordinator this Manager's checkpoints live under.

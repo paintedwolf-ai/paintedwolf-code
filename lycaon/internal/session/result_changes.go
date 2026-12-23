@@ -47,7 +47,9 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 		return nil, false, err
 	case found:
 		for _, e := range manifest.Entries {
-			changes = append(changes, checkpointChange(e))
+			if c, file := checkpointChange(e); file {
+				changes = append(changes, c)
+			}
 		}
 	case strings.TrimSpace(task.WorkspaceOverlayPath) != "" && strings.TrimSpace(task.WorkspaceBaselinePath) != "":
 		err := workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(c workspacebaseline.OverlayChange) error {
@@ -87,23 +89,31 @@ func ResultReadable(ctx context.Context, task *api.WorkerTask) bool {
 	return reader.Close() == nil
 }
 
-func checkpointChange(e checkpoint.ManifestEntry) ResultChange {
-	c := ResultChange{RootID: e.Path.RootID, Rel: filepath.ToSlash(filepath.Clean(e.Path.Rel)), Kind: ChangeModified}
-	if e.Base.Kind == layeredfs.EntryRegular {
-		c.before = e.Base.SHA256
+// checkpointChange is what an entry does to the file at its path. file is false
+// when the path held no file before or after: the manifest records folders too.
+func checkpointChange(e checkpoint.ManifestEntry) (c ResultChange, file bool) {
+	c = ResultChange{RootID: e.Path.RootID, Rel: filepath.ToSlash(filepath.Clean(e.Path.Rel)), Kind: ChangeModified}
+	noFile := func(kind layeredfs.EntryKind) bool {
+		return kind == layeredfs.EntryAbsent || kind == layeredfs.EntryDirectory
 	}
+	removed := e.Deleted || noFile(e.Kind)
 	switch {
-	case e.Deleted || e.Kind == layeredfs.EntryAbsent:
+	case noFile(e.Base.Kind) && removed, e.Base.Kind == "" && e.Kind == layeredfs.EntryDirectory:
+		return ResultChange{}, false
+	case removed:
 		c.Kind = ChangeDeleted
-	case e.Base.Kind == layeredfs.EntryAbsent:
+	case noFile(e.Base.Kind):
 		c.Kind = ChangeAdded
 	case e.Base.Kind == "":
 		c.Kind = ChangeUnknown
 	}
-	if c.Kind != ChangeDeleted && e.Kind == layeredfs.EntryRegular && e.Final.Size > 0 {
+	if e.Base.Kind == layeredfs.EntryRegular {
+		c.before = e.Base.SHA256
+	}
+	if !removed && e.Kind == layeredfs.EntryRegular && e.Final.Size > 0 {
 		c.after = e.Final.SHA256
 	}
-	return c
+	return c, true
 }
 
 func overlayChange(o workspacebaseline.OverlayChange) ResultChange {

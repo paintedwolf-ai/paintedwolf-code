@@ -134,23 +134,30 @@ func TestPlacedResultsFollowTheirAncestry(t *testing.T) {
 	}
 }
 
-func TestTheSamePathInAnotherRootIsAnotherFile(t *testing.T) {
+func TestResultsShareOnlyTheFilesBothChange(t *testing.T) {
 	roots := func(api.WorkerTask) []projectroot.RootRef {
 		return []projectroot.RootRef{{ID: "one", Label: "one", Path: "/one", IsPrimary: true}, {ID: "two", Label: "two", Path: "/two"}}
 	}
-	overlaps := func(first, second string) int {
-		task := func(id, path string) api.WorkerTask {
+	overlaps := func(first, second []string) int {
+		task := func(id string, paths []string) api.WorkerTask {
 			return api.WorkerTask{ID: id, ParentSessionID: planned, Status: api.WorkerStatusComplete, MergeStatus: pending, WorkspaceRoot: "/branches/" + id,
-				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{path}}}}
+				Result: &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{ChangedPaths: paths}}}
 		}
 		return len(overlayplan.Build(planned, []api.WorkerTask{task("a", first), task("b", second)}, overlayplan.Sources{
 			Roots: roots, Latest: map[string]overlayplan.LatestResult{"a": {Handle: "a"}, "b": {Handle: "b"}},
 		}).Shared)
 	}
 	for _, tc := range []struct {
-		first, second string
+		first, second []string
 		want          int
-	}{{"main.go", "main.go", 1}, {"@two/main.go", "@two/main.go", 1}, {"main.go", "@two/main.go", 0}} {
+	}{
+		{[]string{"main.go"}, []string{"main.go"}, 1},
+		{[]string{"@two/main.go"}, []string{"@two/main.go"}, 1},
+		{[]string{"main.go"}, []string{"@two/main.go"}, 0},
+		{[]string{"new", "new/a.go"}, []string{"new", "new/b.go"}, 0},
+		{[]string{"new", "new/a.go"}, []string{"new", "new/a.go"}, 1},
+		{[]string{"new", "new/a.go"}, []string{"new"}, 1},
+	} {
 		if got := overlaps(tc.first, tc.second); got != tc.want {
 			t.Fatalf("%s and %s share %d paths, want %d", tc.first, tc.second, got, tc.want)
 		}
