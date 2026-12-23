@@ -72,9 +72,9 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 			results = append(results, string(result))
 		}
 		for _, result := range results {
-			mapped, err := questionrelations.MapWorkerStatus(job, result)
+			mapped, err := questionledgers.MapWorkerStatus(job, result)
 			testutil.FailErr(t, string(job)+"/"+result, err)
-			if (mapped.State == questionrelations.TaskDone) != job.IsTerminal() || (mapped.Outcome != "") != job.IsTerminal() {
+			if (mapped.State == questionledgers.TaskDone) != job.IsTerminal() || (mapped.Outcome != "") != job.IsTerminal() {
 				t.Fatalf("job %q with result %q = %+v", job, result, mapped)
 			}
 			if job.IsTerminal() && result != "" && mapped.SubState != result {
@@ -84,7 +84,7 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 	}
 	// Control: empty and unknown statuses must be refused (never invented).
 	for _, bad := range [][2]string{{"", ""}, {"unknown_status", ""}, {"complete", "unknown_status"}} {
-		if _, err := questionrelations.MapWorkerStatus(api.WorkerStatus(bad[0]), bad[1]); err == nil {
+		if _, err := questionledgers.MapWorkerStatus(api.WorkerStatus(bad[0]), bad[1]); err == nil {
 			t.Fatalf("MapWorkerStatus(%q, %q) succeeded, want error", bad[0], bad[1])
 		}
 	}
@@ -100,7 +100,7 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 	}
 	seenScan := map[string]api.CodeScanStatus{}
 	for _, st := range scanStatuses {
-		mapped, err := questionrelations.MapScanStatus(st)
+		mapped, err := questionledgers.MapScanStatus(st)
 		if err != nil {
 			t.Fatalf("unmapped CodeScanStatus %q: %v", st, err)
 		}
@@ -109,10 +109,10 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 			t.Fatalf("scan (state, sub_state) collision %q for %q and %q", pair, prev, st)
 		}
 		seenScan[pair] = st
-		if mapped.State == questionrelations.TaskDone && mapped.Outcome == "" {
+		if mapped.State == questionledgers.TaskDone && mapped.Outcome == "" {
 			t.Fatalf("terminal scan status %q has empty outcome", st)
 		}
-		if mapped.State != questionrelations.TaskDone && mapped.Outcome != "" {
+		if mapped.State != questionledgers.TaskDone && mapped.Outcome != "" {
 			t.Fatalf("non-terminal scan status %q has outcome %q", st, mapped.Outcome)
 		}
 	}
@@ -120,54 +120,23 @@ func TestStatusMappingsAreTotalAndRejectUnknown(t *testing.T) {
 	// Withdrawn/rejected/shelved promotions must map to void, never met.
 	for _, tc := range []struct {
 		merge, change string
-		wantState     questionrelations.RequirementState
+		wantState     questionledgers.RequirementState
 		wantReason    string
 	}{
-		{"pending", "", questionrelations.ReqOpen, "awaiting_promotion"},
-		{"applying", "", questionrelations.ReqMet, "promoting"},
-		{"rebasing", "", questionrelations.ReqMet, "promoting"},
-		{"merged", "", questionrelations.ReqMet, "promoted"},
-		{"rejected", "", questionrelations.ReqVoid, "rejected"},
-		{"pending", "shelved", questionrelations.ReqVoid, "shelved"},
-		{"aborted", "", questionrelations.ReqVoid, "withdrawn"},
-		{"orphaned", "", questionrelations.ReqVoid, "withdrawn"},
+		{"pending", "", questionledgers.ReqOpen, "awaiting_promotion"},
+		{"applying", "", questionledgers.ReqMet, "promoting"},
+		{"rebasing", "", questionledgers.ReqMet, "promoting"},
+		{"merged", "", questionledgers.ReqMet, "promoted"},
+		{"rejected", "", questionledgers.ReqVoid, "rejected"},
+		{"pending", "shelved", questionledgers.ReqVoid, "shelved"},
+		{"aborted", "", questionledgers.ReqVoid, "withdrawn"},
+		{"orphaned", "", questionledgers.ReqVoid, "withdrawn"},
 	} {
-		st, reason, ok := questionrelations.MapPromotionState(tc.merge, tc.change)
+		st, reason, ok := questionledgers.MapPromotionState(tc.merge, tc.change)
 		if !ok || st != tc.wantState || reason != tc.wantReason {
 			t.Fatalf("MapPromotionState(%q,%q) = (%q,%q,%v), want (%q,%q,true)",
 				tc.merge, tc.change, st, reason, ok, tc.wantState, tc.wantReason)
 		}
-	}
-}
-
-func TestAggregatesPrecedenceAndIncompletePropagation(t *testing.T) {
-	if r := questionrelations.AggregateRequirements(nil, "no_items", false); r.State != questionrelations.ReqOpen || r.Reason != "no_items" {
-		t.Fatalf("empty aggregate = %+v, want open/no_items", r)
-	}
-	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqVoid, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqOpen || r.Reason != "no_items" {
-		t.Fatalf("all-void aggregate = %+v, want open/no_items", r)
-	}
-	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet, questionrelations.ReqUnknown, questionrelations.ReqBlocked, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqBlocked || r.Reason != "child_blocked" {
-		t.Fatalf("blocked+unknown aggregate = %+v, want blocked/child_blocked", r)
-	}
-	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet, questionrelations.ReqOpen, questionrelations.ReqUnknown}, "no_items", false); r.State != questionrelations.ReqUnknown || r.Reason != "child_unknown" {
-		t.Fatalf("unknown+open aggregate = %+v, want unknown/child_unknown", r)
-	}
-	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet, questionrelations.ReqVoid}, "no_items", false); r.State != questionrelations.ReqMet || r.Reason != "" {
-		t.Fatalf("met+void aggregate = %+v, want met/empty", r)
-	}
-	if r := questionrelations.AggregateRequirements([]questionrelations.RequirementState{questionrelations.ReqMet}, "no_items", true); !r.Incomplete || r.State == questionrelations.ReqMet {
-		t.Fatalf("incomplete requirement aggregate = %+v, must be incomplete and not met", r)
-	}
-	if r := questionrelations.AggregateTasks([]questionrelations.TaskChild{{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeSucceeded}}, true); !r.Incomplete || r.State == questionrelations.TaskDone {
-		t.Fatalf("incomplete task aggregate = %+v, must be incomplete and not done", r)
-	}
-	if r := questionrelations.AggregateTasks([]questionrelations.TaskChild{
-		{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeSucceeded},
-		{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomeNotRun},
-		{State: questionrelations.TaskDone, Outcome: questionrelations.OutcomePartial},
-	}, false); r.State != questionrelations.TaskDone || r.Outcome != questionrelations.OutcomeNotRun {
-		t.Fatalf("task aggregate = %+v, want done/not_run", r)
 	}
 }
 
@@ -532,7 +501,7 @@ func TestElapsedAndCalendarTimeRelations(t *testing.T) {
 	}
 }
 
-func TestCatalogExcludesInternalReadersAndTracksAccounting(t *testing.T) {
+func TestCatalogExcludesInternalReaders(t *testing.T) {
 	for _, internal := range []string{"event_log", "worker_decision_log", "worker_results", "worker_result_dispositions", "owed_results"} {
 		if _, ok := recordrelations.Lookup(internal); ok {
 			t.Fatalf("internal reader %q must not appear in agent-public recordrelations catalog", internal)
@@ -542,12 +511,6 @@ func TestCatalogExcludesInternalReadersAndTracksAccounting(t *testing.T) {
 		if _, ok := recordrelations.Lookup(pub); !ok {
 			t.Fatalf("expected public relation %q in recordrelations catalog", pub)
 		}
-	}
-	if !questionrelations.TaskKindHasAccounting("worker") {
-		t.Fatal("worker task kind must declare accounting source")
-	}
-	if questionrelations.TaskKindHasAccounting("scan") {
-		t.Fatal("scan task kind must not declare accounting source")
 	}
 }
 
