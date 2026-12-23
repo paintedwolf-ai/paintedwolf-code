@@ -199,7 +199,7 @@ func (f *replayFixture) mountHostServices() {
 	svcs := worker.NewSQLServices(f.sqlDB, 8)
 	f.queue = svcs.Queue
 	f.records = workerrecords.New(f.sqlDB)
-	f.opsReader = workerops.NewReader(f.records, replayWorkerJobs{queue: f.queue}, nil, nil)
+	f.opsReader = workerops.NewReader(f.records, replayWorkerJobs{queue: f.queue}, nil, f.queue.Branches, nil)
 	f.progressStore = progress.NewSQLStore(f.sqlDB, f.sessionStore)
 	f.workerState = workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers:         f.queue,

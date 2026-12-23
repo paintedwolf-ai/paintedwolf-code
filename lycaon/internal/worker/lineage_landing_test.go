@@ -247,8 +247,16 @@ func (h *lineageHistory) interrupt(t *testing.T, id string) {
 	h.merge.Scans = nil
 	var related []string
 	for _, other := range h.pending() {
-		if other != id && (slices.Contains(h.unlanded(other), id) || slices.Contains(h.unlanded(id), other)) {
+		if other == id {
+			continue
+		}
+		shares := slices.ContainsFunc(h.unlanded(other), func(held string) bool { return slices.Contains(h.unlanded(id), held) })
+		if shares {
 			related = append(related, other)
+		}
+		unsettled, err := h.queue.Branches.LandingUnsettled(t.Context(), other)
+		if err != nil || unsettled != shares {
+			h.fail(t, "%s shares changes with the landing of %s = %v, %v, want %v", other, id, unsettled, err, shares)
 		}
 	}
 	h.note("interrupt %s, shared by %v", id, related)

@@ -142,9 +142,9 @@ func (l *Lineage) CarriedBy(jobIDs ...string) (carriers []Result, unread []strin
 	return carriers, unread
 }
 
-// Landings returns the unsettled landings that jobID shares changes with: those
-// it carries, and those that carry it. A landing whose lineage cannot be read
-// counts, because it may carry it.
+// Landings returns the unsettled landings that share changes with jobID's
+// result: landings of what it carries, and of whatever carries any of the same.
+// A landing whose lineage cannot be read counts, because it may.
 func (l *Lineage) Landings(jobID string) ([]string, error) {
 	r, err := l.result(jobID)
 	if err != nil {
@@ -154,28 +154,31 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var found []string
+	shared := []string{jobID}
 	err = l.visit(starts, func(_ string, carried Result, known bool) (step, error) {
 		if known && carried.Status == api.WorkerMergeStatusMerged {
 			return skipParents, nil
 		}
-		if known && carried.JobID != jobID && carried.Status == api.WorkerMergeStatusApplying {
-			found = append(found, carried.JobID)
+		if known && carried.JobID != jobID {
+			shared = append(shared, carried.JobID)
 		}
 		return toParents, nil
 	})
-	carriers, unread := l.CarriedBy(jobID)
-	for _, carrier := range carriers {
-		if carrier.Status == api.WorkerMergeStatusApplying {
-			found = append(found, carrier.JobID)
-		}
+	if err != nil {
+		return nil, err
 	}
-	for _, id := range unread {
-		if l.byJob[id].Status == api.WorkerMergeStatusApplying {
+	candidates := slices.Clone(shared[1:])
+	carriers, unread := l.CarriedBy(shared...)
+	for _, carrier := range carriers {
+		candidates = append(candidates, carrier.JobID)
+	}
+	var found []string
+	for _, id := range append(candidates, unread...) {
+		if l.byJob[id].Status == api.WorkerMergeStatusApplying && !slices.Contains(found, id) {
 			found = append(found, id)
 		}
 	}
-	return found, err
+	return found, nil
 }
 
 // BuildOn returns the newest checkpoint, from jobID's result down, that holds no
