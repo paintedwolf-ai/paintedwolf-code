@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"hash"
 	"io"
@@ -120,6 +121,10 @@ func boundSampleDisplay(v any) (any, bool) {
 	return s[:cut] + suffix, true
 }
 
+// observableRowIDAlias mirrors image.go's storedColumns alias selection so the
+// staged review digest binds the exact observable rowid identity copied at
+// import time, distinguishing genuine WITHOUT ROWID tables from tables whose
+// rowid aliases are all shadowed by user columns.
 func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
 	if ti.WithoutRowID {
 		return "", false
@@ -259,6 +264,22 @@ func streamHashHeader(h hash.Hash, in *stagedInspect, summary *StagedChangeSumma
 	}
 }
 
+// streamHashProofs binds the evidence each published object will carry.
+func streamHashProofs(h hash.Hash, in *stagedInspect) error {
+	for _, name := range in.publishedProofs() {
+		raw, err := json.Marshal(approvalSources(in.stagedProofs[name].sources))
+		if err != nil {
+			return err
+		}
+		writeHashStr(h, "proof_name", name)
+		writeHashStr(h, "proof", string(raw))
+	}
+	return nil
+}
+
+// streamDigestRowsAndSamples streams every row of every changed table directly
+// into h without materializing the full table in memory, keeping only the
+// bounded ReviewSampleLimit preview and charging working memory to budget.
 func streamDigestRowsAndSamples(
 	ctx context.Context,
 	in *stagedInspect,
@@ -316,7 +337,8 @@ func tableDigestQuery(ti tableInfo, selectExprs []string) (rowIDMode, rowIDAlias
 	default:
 		orderBy = strings.Join(selectExprs, ",")
 	}
-	selectList := strings.Join(selectExprs, ",")
+	// Unary plus stops the driver from converting values by declared type.
+	selectList := "+" + strings.Join(selectExprs, ",+")
 	if rowIDAlias != "" {
 		selectList = "+" + rowIDAlias + "," + selectList
 	}
@@ -529,8 +551,3 @@ func streamHashFiles(
 	}
 	return reviews, totalScreened, nil
 }
-
-// reserveDestructiveCheckpoint verifies and retains checkpoint capacity before
-// requesting approval for a destructive staged change set, refusing early when
-// the checkpoint will not fit in the root image or session budget. The caller
-// owns the returned release function and must hold it until commit or discharge.

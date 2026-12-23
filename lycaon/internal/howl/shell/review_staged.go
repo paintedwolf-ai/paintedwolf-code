@@ -27,6 +27,10 @@ const (
 // has been posted and is awaiting human review rather than explicitly denied.
 var ErrReviewPending = errors.New("write review pending")
 
+// ErrReviewLimit is wrapped by WriteGate when a change touches more than one
+// review can show. Nobody decided anything; the change has to be smaller.
+var ErrReviewLimit = errors.New("change is too large to review")
+
 // ReviewDecisionKind records the typed review decision for a staged commit.
 type ReviewDecisionKind string
 
@@ -121,10 +125,6 @@ func (b *budgetHold) releaseAll() {
 	b.releases = nil
 }
 
-// observableRowIDAlias mirrors image.go's storedColumns alias selection so the
-// staged review digest binds the exact observable rowid identity copied at
-// import time, distinguishing genuine WITHOUT ROWID tables from tables whose
-// rowid aliases are all shadowed by user columns.
 type countingWriter struct{ n int64 }
 
 func (c *countingWriter) Write(p []byte) (int, error) {
@@ -243,6 +243,10 @@ func buildStagedReviewAndDigest(
 		streamHashHeader(h, in, summary, invBases, req.InvocationRootDigests)
 	}
 
+	if err := streamHashProofs(h, in); err != nil {
+		return nil, err
+	}
+
 	remainingSampleBytes := int64(ReviewSampleMaxBytes)
 	samples, rowScreened, err := streamDigestRowsAndSamples(ctx, in, h, screen, key, budget, hold, &remainingSampleBytes, summary.RootID)
 	if err != nil {
@@ -303,9 +307,10 @@ func buildStagedReviewAndDigest(
 	return hold.releaseAll, nil
 }
 
-// streamDigestRowsAndSamples streams every row of every changed table directly
-// into h without materializing the full table in memory, keeping only the
-// bounded ReviewSampleLimit preview and charging working memory to budget.
+// reserveDestructiveCheckpoint verifies and retains checkpoint capacity before
+// requesting approval for a destructive staged change set, refusing early when
+// the checkpoint will not fit in the root image or session budget. The caller
+// owns the returned release function and must hold it until commit or discharge.
 func reserveDestructiveCheckpoint(ctx context.Context, s *session, summary *StagedChangeSummary) (func(), error) {
 	var needed int64
 	for _, name := range summary.AllObjects() {

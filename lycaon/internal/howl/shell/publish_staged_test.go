@@ -1,6 +1,7 @@
 package shell_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -39,6 +40,9 @@ func (*noopSource) Load(context.Context, []string) (relation.Snapshot, error) {
 func (*noopSource) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
 type publishHarness struct {
+	registry  *publishRegistry
+	frame     *workspace.Frame
+	key       string
 	private   string
 	dir       string
 	broker    shell.Broker
@@ -50,11 +54,19 @@ type publishHarness struct {
 
 func newPublishHarness(t *testing.T, seed string) *publishHarness {
 	t.Helper()
+	h := newPublishRoots(t, "root-A")[0]
+	h.seed(t, seed)
+	return h
+}
+
+// newPublishRoots gives one session a database per root over one directory.
+func newPublishRoots(t *testing.T, ids ...string) []*publishHarness {
+	t.Helper()
 	private, dir := t.TempDir(), t.TempDir()
-	reg := &publishRegistry{inv: workspace.Inventory{
-		Scope: workspace.Scope{Project: "proj", Session: "sess", Actor: "coordinator"},
-		Roots: []workspace.Root{{ID: "root-A", Label: "src", Authority: "v1", Visible: true}},
-	}}
+	reg := &publishRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "proj", Session: "sess", Actor: "coordinator"}}}
+	for _, id := range ids {
+		reg.inv.Roots = append(reg.inv.Roots, workspace.Root{ID: id, Label: id, Authority: "v1", Visible: true})
+	}
 	d := workspace.NewDirectory(private, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
 	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
@@ -64,29 +76,39 @@ func newPublishHarness(t *testing.T, seed string) *publishHarness {
 		return s, s, nil
 	})
 	testutil.FailErr(t, "broker", err)
-	e := frame.Entries()[0]
-	h := &publishHarness{
-		private:   private,
-		dir:       dir,
-		broker:    b,
-		stager:    b.(shell.Stager),
-		budget:    &noopSource{},
-		operand:   filepath.Join(dir, e.Name),
-		committed: filepath.Join(private, e.Key+".sqlite"),
-	}
-	if seed != "" {
-		res, err := shell.Run(t.Context(), shell.Invocation{
-			Args:        []string{h.operand, seed},
-			Broker:      h.broker,
-			Budget:      h.budget,
-			OperationID: "seed",
-			AdmitWrite:  func(context.Context, shell.Write) error { return nil },
-		})
-		if err != nil || res.Status != 0 {
-			t.Fatalf("seed failed: res=%+v err=%v", res, err)
+	hs := make([]*publishHarness, len(ids))
+	for _, e := range frame.Entries() {
+		hs[slices.Index(ids, e.RootID())] = &publishHarness{
+			registry:  reg,
+			frame:     frame,
+			key:       e.Key,
+			private:   private,
+			dir:       dir,
+			broker:    b,
+			stager:    b.(shell.Stager),
+			budget:    &noopSource{},
+			operand:   filepath.Join(dir, e.Name),
+			committed: filepath.Join(private, e.Key+".sqlite"),
 		}
 	}
-	return h
+	return hs
+}
+
+func (h *publishHarness) seed(t *testing.T, sqlText string) {
+	t.Helper()
+	if sqlText == "" {
+		return
+	}
+	res, err := shell.Run(t.Context(), shell.Invocation{
+		Args:        []string{h.operand, sqlText},
+		Broker:      h.broker,
+		Budget:      h.budget,
+		OperationID: "seed-" + h.key,
+		AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+	})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("seed failed: res=%+v err=%v", res, err)
+	}
 }
 
 func (h *publishHarness) stageAndRun(t *testing.T, stmts ...string) shell.Staging {
@@ -233,37 +255,26 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 
 func dumpTableRows(t *testing.T, db *sql.DB, tbl string) []string {
 	t.Helper()
-	rows, err := db.QueryContext(t.Context(), `SELECT * FROM "`+tbl+`"`)
+	cols, err := db.QueryContext(t.Context(), "SELECT name FROM pragma_table_xinfo(?)", tbl)
+	testutil.FailErr(t, "columns "+tbl, err)
+	defer func() { _ = cols.Close() }()
+	var parts []string
+	for cols.Next() {
+		var name string
+		testutil.FailErr(t, "column "+tbl, cols.Scan(&name))
+		q := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		// SQLite states the storage class and exact bytes itself.
+		parts = append(parts, "typeof("+q+")||':'||hex("+q+")||':'||quote("+q+")")
+	}
+	testutil.FailErr(t, "columns "+tbl, cols.Err())
+	rows, err := db.QueryContext(t.Context(), "SELECT "+strings.Join(parts, "||'|'||")+` FROM "`+tbl+`"`)
 	testutil.FailErr(t, "dump "+tbl, err)
 	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	testutil.FailErr(t, "cols "+tbl, err)
-	vals := make([]any, len(cols))
-	dest := make([]any, len(cols))
-	for i := range vals {
-		dest[i] = &vals[i]
-	}
 	var out []string
 	for rows.Next() {
-		testutil.FailErr(t, "scan "+tbl, rows.Scan(dest...))
-		var parts []string
-		for _, v := range vals {
-			switch x := v.(type) {
-			case nil:
-				parts = append(parts, "NULL")
-			case []byte:
-				parts = append(parts, "BLOB:"+string(x))
-			case int64:
-				parts = append(parts, fmt.Sprintf("I:%d", x))
-			case float64:
-				parts = append(parts, fmt.Sprintf("F:%g", x))
-			case string:
-				parts = append(parts, "S:"+x)
-			default:
-				parts = append(parts, fmt.Sprintf("%T:%v", x, x))
-			}
-		}
-		out = append(out, strings.Join(parts, "|"))
+		var row string
+		testutil.FailErr(t, "scan "+tbl, rows.Scan(&row))
+		out = append(out, row)
 	}
 	testutil.FailErr(t, "dump "+tbl+" rows", rows.Err())
 	slices.Sort(out)
@@ -352,6 +363,53 @@ func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 				"INSERT INTO child(rowid, pid) VALUES('r1', 1),('r2', 2)",
 				"COMMIT",
 			},
+		},
+		{
+			name:  "invalid_utf8_bytes_change",
+			seed:  "CREATE TABLE raw(id INTEGER PRIMARY KEY, v); INSERT INTO raw VALUES(1,x'80'),(2,CAST(x'80' AS TEXT))",
+			stmts: []string{"UPDATE raw SET v=x'81' WHERE id=1", "UPDATE raw SET v=CAST(x'81' AS TEXT) WHERE id=2"},
+		},
+		{
+			name:  "storage_class_change",
+			seed:  "CREATE TABLE raw(id INTEGER PRIMARY KEY, v); INSERT INTO raw VALUES(1,1),(2,'2'),(3,x'33')",
+			stmts: []string{"UPDATE raw SET v=1.0 WHERE id=1", "UPDATE raw SET v=2 WHERE id=2", "UPDATE raw SET v='3' WHERE id=3"},
+		},
+		{
+			name:  "declared_dates_keep_their_text",
+			seed:  "CREATE TABLE seen(id INTEGER PRIMARY KEY, at DATETIME, ok BOOLEAN); INSERT INTO seen VALUES(1,'2024-01-01',1)",
+			stmts: []string{"UPDATE seen SET at='2024-01-01 00:00:00', ok=2 WHERE id=1", "INSERT INTO seen VALUES(2,1700000000,'yes')"},
+		},
+		{
+			name:  "rows_recorded_under_a_temporary_column",
+			seed:  "CREATE TABLE items(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO items VALUES(1,'a')",
+			stmts: []string{"ALTER TABLE items ADD COLUMN extra", "INSERT INTO items VALUES(2,'b',1)", "ALTER TABLE items DROP COLUMN extra"},
+		},
+		{
+			name:  "own_table_trigger_runs_once",
+			seed:  "CREATE TABLE log(id INTEGER PRIMARY KEY, n INTEGER); INSERT INTO log VALUES(1,0); CREATE TRIGGER bump AFTER INSERT ON log BEGIN UPDATE log SET n=n+1; END",
+			stmts: []string{"INSERT INTO log VALUES(2,10)"},
+		},
+		{
+			name:  "trigger_effect_on_another_table_undone",
+			seed:  "CREATE TABLE src(n INTEGER); CREATE TABLE audit(n INTEGER); CREATE TRIGGER note AFTER INSERT ON src BEGIN INSERT INTO audit VALUES(new.n); END",
+			stmts: []string{"INSERT INTO src VALUES(1)", "DELETE FROM audit"},
+		},
+		{
+			name:  "unique_index_removed_before_duplicates",
+			seed:  "CREATE TABLE tags(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO tags VALUES(1,'a'); CREATE UNIQUE INDEX one ON tags(v)",
+			stmts: []string{"DROP INDEX one", "INSERT INTO tags VALUES(2,'a')"},
+		},
+		{
+			name:      "new_table_keeps_a_deleted_tail_key",
+			seed:      "CREATE TABLE other(n)",
+			stmts:     []string{"CREATE TABLE keyed(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)", "INSERT INTO keyed(v) VALUES('a'),('b'),('c')", "DELETE FROM keyed WHERE id>1"},
+			nextKeyOf: "keyed",
+			wantKey:   4,
+		},
+		{
+			name:  "renamed_table_and_column",
+			seed:  "CREATE TABLE old(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO old VALUES(7,'a'); CREATE INDEX by_v ON old(v)",
+			stmts: []string{"ALTER TABLE old RENAME TO fresh", "ALTER TABLE fresh RENAME COLUMN v TO w"},
 		},
 	}
 
@@ -588,5 +646,54 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 	}
 	if got := h.queryScalar(t, "SELECT count(*) FROM items").(int64); got != 2 {
 		t.Fatalf("expected 2 rows after restore, got %d", got)
+	}
+}
+
+// A program's file changes are saved with its database change whatever their
+// size, and come back byte for byte until acknowledged.
+func TestOverlayOutboxHoldsAnySize(t *testing.T) {
+	for _, size := range []int{0, 1, shell.OverlayOutboxPart, shell.OverlayOutboxPart + 1, 2*shell.OverlayOutboxPart + 7} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			h := newPublishHarness(t, "CREATE TABLE items(id INTEGER PRIMARY KEY)")
+			st := h.stageAndRun(t, "INSERT INTO items VALUES(1)")
+			payload := make([]byte, size)
+			for i := range payload {
+				payload[i] = byte('a' + i%7)
+			}
+			entry := shell.OverlayOutboxEntry{ID: shell.OverlayOutboxPrefix + "one", Payload: payload}
+			req := h.publishRequest(st, "one", admitAll)
+			req.OverlayOutbox = &entry
+			_, _, err := publishStaged(t.Context(), req)
+			testutil.FailErr(t, "publish", err)
+			in := shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "read"}
+			got, err := shell.ReadOverlayOutbox(t.Context(), in)
+			testutil.FailErr(t, "read outbox", err)
+			if len(got) != 1 || got[0].ID != entry.ID || !bytes.Equal(got[0].Payload, payload) {
+				t.Fatalf("outbox returned %d entries that differ from the saved one", len(got))
+			}
+			testutil.FailErr(t, "acknowledge", shell.DeleteOverlayOutbox(t.Context(), in, entry.ID))
+			if left := h.queryScalar(t, "SELECT count(*) FROM howl_outbox"); left != int64(0) {
+				t.Fatalf("%v outbox rows remain after acknowledgement", left)
+			}
+		})
+	}
+}
+
+// A change with more objects than a review can show is a limit, never a
+// person's refusal.
+func TestOversizedReviewIsALimit(t *testing.T) {
+	var seed, drop strings.Builder
+	for i := range 65 {
+		fmt.Fprintf(&seed, "CREATE TABLE t%d(n); INSERT INTO t%d VALUES(1);", i, i)
+		fmt.Fprintf(&drop, "DROP TABLE t%d;", i)
+	}
+	h := newPublishHarness(t, seed.String())
+	st := h.stageAndRun(t, strings.Split(strings.TrimSuffix(drop.String(), ";"), ";")...)
+	gate := h.frame.StagedGate("python")
+	entry, err := h.frame.Lookup(filepath.Base(h.operand))
+	testutil.FailErr(t, "entry", err)
+	prepared, err := shell.PreflightStaged(t.Context(), h.publishRequest(st, "large", func(ctx context.Context, w shell.Write) error { return gate.Admit(ctx, entry, w) }))
+	if shell.Kind(err) != shell.BudgetExceeded || prepared.Summary.Review.Decision != shell.ReviewDecisionRequired {
+		t.Fatalf("kind=%q decision=%q err=%v", shell.Kind(err), prepared.Summary.Review.Decision, err)
 	}
 }

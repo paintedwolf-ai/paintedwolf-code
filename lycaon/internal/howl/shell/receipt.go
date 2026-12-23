@@ -23,6 +23,12 @@ func (s *workspaceStore) inputGenerations(deps proof) map[string]int64 {
 			v[l.RootID] = s.generations[alias]
 		}
 	}
+	// Staged statements read their inputs before this connection opened.
+	for id, generation := range s.stagedInputs {
+		if current, used := v[id]; used && current < 0 {
+			v[id] = generation
+		}
+	}
 	return v
 }
 func (s *workspaceStore) receiptInputs() (string, error) {

@@ -128,6 +128,7 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 		out.SequenceChanged = !maps.Equal(s.stagedSeq, afterSeq)
 	}
 	out.Written = s.stagedWritten
+	out.Inputs = s.stagedInputs
 	if len(s.stagedDropped) > 0 {
 		out.DroppedTables = slices.Sorted(maps.Keys(s.stagedDropped))
 	}
@@ -220,7 +221,7 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 	if s.staged == nil {
 		return nil
 	}
-	out := StagedClose{Opened: s.stagedSchema, Committed: true}
+	out := StagedClose{Opened: s.stagedSchema, Committed: true, Inputs: s.stagedInputs}
 	err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
 		session := s.staged
 		s.staged = nil
@@ -254,6 +255,8 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	inputs := s.store.inputGenerations(s.store.tx.deps)
+	delete(inputs, s.store.leases["main"].RootID)
 	err := s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -262,6 +265,12 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		if err == nil {
 			if s.store.tx.writes > 0 {
 				s.store.stagedWritten = true
+			}
+			for id, generation := range inputs {
+				if s.store.stagedInputs == nil {
+					s.store.stagedInputs = map[string]int64{}
+				}
+				s.store.stagedInputs[id] = generation
 			}
 			for name := range s.store.tx.dropped {
 				if s.store.stagedDropped == nil {

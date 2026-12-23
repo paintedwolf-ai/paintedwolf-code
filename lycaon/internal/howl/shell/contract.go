@@ -93,6 +93,9 @@ type StagedClose struct {
 	DroppedTables   []string
 	SequenceChanged bool
 	Written         bool
+	// Inputs names each other root the committed statements read and the
+	// generation it held then, or -1 for evidence without a live lease.
+	Inputs map[string]int64
 }
 
 // StagedChanges is everything an invocation staged. Generation is the base
@@ -105,6 +108,7 @@ type StagedChanges struct {
 	DroppedTables   []string
 	Written         bool
 	Generation      int64
+	Inputs          map[string]int64
 }
 
 // Empty reports whether nothing would change on publication.

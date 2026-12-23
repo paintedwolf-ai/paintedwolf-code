@@ -2,14 +2,15 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/celldigest"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
@@ -111,6 +112,9 @@ type stagedInspect struct {
 	destSeq   map[string]int64
 	stagedSeq map[string]int64
 
+	// Evidence of each saved object by folded name.
+	destProofs, stagedProofs map[string]objectProof
+
 	droppedTables map[string]bool
 	changedTables map[string]bool // tables created, dropped, schema-changed, recreated, or row/seq-changed
 }
@@ -143,6 +147,12 @@ func inspectStaged(ctx context.Context, dest, staged *sql.Conn, policy admit.Pol
 		return nil, err
 	}
 	if in.stagedSeq, err = readAgentSequences(ctx, staged, policy); err != nil {
+		return nil, err
+	}
+	if in.destProofs, err = readObjectProofs(ctx, dest, policy); err != nil {
+		return nil, err
+	}
+	if in.stagedProofs, err = readObjectProofs(ctx, staged, policy); err != nil {
 		return nil, err
 	}
 	if err := in.computeChangedTables(ctx); err != nil {
@@ -265,8 +275,15 @@ func tableRowSnapshot(ctx context.Context, c *sql.Conn, ti tableInfo, where stri
 	if err != nil {
 		return nil, err
 	}
+	return rowDigests(ctx, c, ti.Name, cols, where)
+}
+
+// rowDigests returns one sorted digest per row over the storage class and
+// exact bytes of each selected column. Unary plus stops the driver from
+// converting values by declared type.
+func rowDigests(ctx context.Context, c *sql.Conn, table string, cols []string, where string) ([]string, error) {
 	// #nosec G202 -- quote and storedColumns escape identifiers; where uses quoted column names.
-	query := "SELECT +" + strings.Join(cols, ",+") + " FROM main." + quote(ti.Name)
+	query := "SELECT +" + strings.Join(cols, ",+") + " FROM main." + quote(table)
 	if where != "" {
 		query += " WHERE " + where
 	}
@@ -275,48 +292,24 @@ func tableRowSnapshot(ctx context.Context, c *sql.Conn, ti tableInfo, where stri
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	args, dest := make([]any, len(cols)), make([]any, len(cols))
-	for i := range args {
-		dest[i] = &args[i]
+	d := celldigest.Stream{Hash: sha256.New()}
+	dest := make([]any, len(cols))
+	for i := range dest {
+		dest[i] = d
 	}
 	var out []string
 	for rows.Next() {
+		d.Reset()
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		encoded, err := encodeRowValues(args)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, encoded)
+		out = append(out, string(d.Sum(nil)))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	slices.Sort(out)
 	return out, nil
-}
-
-func encodeRowValues(vals []any) (string, error) {
-	typed := make([]any, len(vals))
-	for i, v := range vals {
-		switch x := v.(type) {
-		case nil:
-			typed[i] = []any{"null"}
-		case int64:
-			typed[i] = []any{"i", x}
-		case float64:
-			typed[i] = []any{"f", fmt.Sprintf("%g", x)}
-		case string:
-			typed[i] = []any{"s", x}
-		case []byte:
-			typed[i] = []any{"b", string(x)}
-		default:
-			typed[i] = []any{fmt.Sprintf("%T", x), fmt.Sprint(x)}
-		}
-	}
-	b, err := json.Marshal(typed)
-	return string(b), err
 }
 
 func (in *stagedInspect) checkShapes(ctx context.Context) error {

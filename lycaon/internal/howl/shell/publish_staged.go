@@ -2,9 +2,7 @@ package shell
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -44,6 +42,7 @@ type StagedChangeSummary struct {
 	Recreated      map[string]bool
 	Digest         string
 	Review         StagedReviewRecord
+	sources        proof
 }
 
 // AllObjects returns the sorted deduplicated list of all affected object names.
@@ -134,7 +133,7 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 		if err != nil {
 			return err
 		}
-		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in)
 		if err != nil {
 			return err
 		}
@@ -192,7 +191,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err != nil {
 			return err
 		}
-		summary, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		summary, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in)
 		if err != nil {
 			return err
 		}
@@ -232,6 +231,10 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err := callStepHook(ctx, req.BeforeStep, "approve"); err != nil {
 			return err
 		}
+		s.store.stagedInputs = changes.Inputs
+		if err := s.store.authorize(ctx, summary.sources); err != nil {
+			return err
+		}
 		w := buildStagedWrite(summary)
 		if s.store.in.AdmitWrite == nil {
 			if summary.Destructive {
@@ -245,10 +248,13 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 			return nil
 		}
 		if err := s.approve(ctx, w); err != nil {
-			if errors.Is(err, ErrReviewPending) {
+			switch {
+			case errors.Is(err, ErrReviewPending):
 				summary.Review.Decision = ReviewDecisionPending
-			} else {
+			case Kind(err) == ReviewDenied:
 				summary.Review.Decision = ReviewDecisionDenied
+			default:
+				summary.Review.Decision = ReviewDecisionRequired
 			}
 			prepared.Summary = summary
 			return err
@@ -320,7 +326,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		if err != nil {
 			return err
 		}
-		rebuilt, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		rebuilt, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in)
 		if err != nil {
 			return err
 		}
@@ -333,6 +339,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 			return fail(ReviewDenied, "staged change set changed after approval")
 		}
 		pub.in = in
+		s.store.stagedInputs = changes.Inputs
 		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
 			return err
 		}
@@ -411,7 +418,7 @@ func (p *stagedPublisher) verifyBase(ctx context.Context, objects []string) erro
 	return nil
 }
 
-func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *stagedInspect, changes StagedChanges) (StagedChangeSummary, error) {
+func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *stagedInspect) (StagedChangeSummary, error) {
 	summary := StagedChangeSummary{
 		RootID:         rootID,
 		BaseGeneration: baseGen,
@@ -420,6 +427,11 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 		Sequences:      maps.Clone(in.stagedSeq),
 		Recreated:      map[string]bool{},
 	}
+	deps, err := in.evidence(rootID)
+	if err != nil {
+		return summary, err
+	}
+	summary.sources = deps
 	allObjs := map[string]bool{}
 	for k := range in.destObjs {
 		allObjs[k] = true
@@ -438,9 +450,14 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 			}
 		case inDest && !inStaged:
 			summary.Dropped = append(summary.Dropped, do.Name)
-			summary.Destructive = true
 			if do.Type == "table" {
-				summary.PriorRows[do.Name] = in.destTables[schema.Fold(do.Name)].RowCount
+				dt := in.destTables[schema.Fold(do.Name)]
+				summary.PriorRows[do.Name] = dt.RowCount
+				kept, err := in.keptUnderNewName(ctx, dt)
+				if err != nil {
+					return summary, err
+				}
+				summary.Destructive = summary.Destructive || !kept
 			}
 		case inDest && inStaged:
 			fold := schema.Fold(so.Name)
@@ -454,21 +471,16 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 					summary.Changed = append(summary.Changed, so.Name)
 					summary.PriorRows[so.Name] = dt.RowCount
 					summary.ResultingRows[so.Name] = st.RowCount
-					if recreated || dt.SQL != st.SQL || st.RowCount < dt.RowCount {
+					preserved, err := baseRowsPreserved(ctx, in, dt, st)
+					if err != nil {
+						return summary, err
+					}
+					if !preserved || recreated && dt.RowCount > 0 {
 						summary.Destructive = true
-					} else if dt.RowCount > 0 {
-						preserved, err := baseRowsPreserved(ctx, in.dest, in.staged, dt)
-						if err != nil {
-							return summary, err
-						}
-						if !preserved {
-							summary.Destructive = true
-						}
 					}
 				}
 			} else if do.SQL != so.SQL {
 				summary.Changed = append(summary.Changed, so.Name)
-				summary.Destructive = true
 			}
 		}
 	}
@@ -476,23 +488,40 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 	slices.Sort(summary.Changed)
 	slices.Sort(summary.Dropped)
 
-	raw, err := json.Marshal(struct {
-		StagedChangeSummary
-		Changeset []byte
-	}{summary, changes.Changeset})
-	if err != nil {
-		return summary, err
-	}
-	summary.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	return summary, nil
 }
 
-func baseRowsPreserved(ctx context.Context, dest, staged *sql.Conn, ti tableInfo) (bool, error) {
-	baseRows, err := tableRowSnapshot(ctx, dest, ti, "")
+// baseRowsPreserved reports whether every saved row survives with its row
+// identity and its saved values in the same leading columns. Added columns
+// and renames keep rows; only a removed or replaced value needs approval, the
+// same boundary the shell draws for one statement.
+func baseRowsPreserved(ctx context.Context, in *stagedInspect, dt, st tableInfo) (bool, error) {
+	if dt.RowCount == 0 {
+		return true, nil
+	}
+	if st.RowCount < dt.RowCount {
+		return false, nil
+	}
+	saved, savedID, err := orderedStoredColumns(ctx, in.dest, dt)
 	if err != nil {
 		return false, err
 	}
-	stagedRows, err := tableRowSnapshot(ctx, staged, ti, "")
+	staged, stagedID, err := orderedStoredColumns(ctx, in.staged, st)
+	if err != nil {
+		return false, err
+	}
+	if len(staged) < len(saved) || (savedID == "") != (stagedID == "") {
+		return false, nil
+	}
+	staged = staged[:len(saved)]
+	if savedID != "" {
+		saved, staged = append(saved, savedID), append(staged, stagedID)
+	}
+	baseRows, err := rowDigests(ctx, in.dest, dt.Name, saved, "")
+	if err != nil {
+		return false, err
+	}
+	stagedRows, err := rowDigests(ctx, in.staged, st.Name, staged, "")
 	if err != nil {
 		return false, err
 	}
@@ -507,6 +536,37 @@ func baseRowsPreserved(ctx context.Context, dest, staged *sql.Conn, ti tableInfo
 		counts[r]--
 	}
 	return true, nil
+}
+
+// orderedStoredColumns separates the addressable rowid storedColumns appends
+// from the declared columns, so positions compare across an added column.
+func orderedStoredColumns(ctx context.Context, c *sql.Conn, ti tableInfo) ([]string, string, error) {
+	cols, err := storedColumns(ctx, c, ti.Name)
+	if err != nil {
+		return nil, "", err
+	}
+	if alias, _ := observableRowIDAlias(ti); alias != "" {
+		return cols[:len(cols)-1], alias, nil
+	}
+	return cols, "", nil
+}
+
+// keptUnderNewName recognizes a renamed table by its rows. An empty table
+// has nothing to keep.
+func (in *stagedInspect) keptUnderNewName(ctx context.Context, dt tableInfo) (bool, error) {
+	if dt.RowCount == 0 {
+		return true, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(in.stagedTables)) {
+		if _, existed := in.destTables[name]; existed {
+			continue
+		}
+		kept, err := baseRowsPreserved(ctx, in, dt, in.stagedTables[name])
+		if err != nil || kept {
+			return kept, err
+		}
+	}
+	return false, nil
 }
 
 func buildStagedWrite(summary StagedChangeSummary) Write {
@@ -538,7 +598,7 @@ func buildStagedWrite(summary StagedChangeSummary) Write {
 		Destructive:   summary.Destructive,
 		Digest:        summary.Digest,
 		SQL:           "PUBLISH_STAGED " + summary.Digest,
-		Sources:       []Source{{Root: summary.RootID, Relation: "workspace"}},
+		Sources:       summary.sources.ordered(),
 		Review:        &revCopy,
 	}
 }
@@ -570,7 +630,10 @@ func (p *stagedPublisher) importStaged(
 	if err := p.applyStagedObjects(ctx); err != nil {
 		return err
 	}
-	if err := p.reconcileStagedProvenance(ctx); err != nil {
+	if err := p.verifyImported(ctx); err != nil {
+		return err
+	}
+	if err := p.publishEvidence(ctx); err != nil {
 		return err
 	}
 	var fkInvalid bool
@@ -584,14 +647,12 @@ func (p *stagedPublisher) importStaged(
 		return err
 	}
 	if outbox != nil {
-		if _, err := s.store.c.ExecContext(ctx, "INSERT OR REPLACE INTO main.howl_outbox VALUES(?,?)", outbox.ID, string(outbox.Payload)); err != nil {
+		if err := s.store.writeOverlayOutbox(ctx, *outbox); err != nil {
 			return err
 		}
 	}
-	deps := proof{}
-	deps.add(Source{Root: s.store.leases["main"].RootID, Relation: "workspace"})
-	s.store.tx.mark(deps)
-	s.result.recordSources(deps)
+	s.store.tx.mark(p.summary.sources)
+	s.result.recordSources(p.summary.sources)
 	if err := callStepHook(ctx, beforeStep, "commit"); err != nil {
 		return err
 	}
@@ -599,70 +660,95 @@ func (p *stagedPublisher) importStaged(
 }
 
 func (p *stagedPublisher) applyStagedObjects(ctx context.Context) error {
-	s, in, changes, summary := p.s, p.in, p.changes, p.summary
-	recreateOrDrop := map[string]bool{}
-	changesetTables := map[string]bool{}
-	var toCreate []tableInfo
-
-	for _, k := range slices.Sorted(maps.Keys(in.destTables)) {
-		dt := in.destTables[k]
-		st, inStaged := in.stagedTables[k]
-		if !inStaged {
-			recreateOrDrop[k] = true
-			continue
+	in := p.in
+	rebuild := map[string]bool{}
+	replay := map[string]bool{}
+	for k, dt := range in.destTables {
+		st, kept := in.stagedTables[k]
+		switch {
+		case !kept || dt.SQL != st.SQL || in.droppedTables[k]:
+			rebuild[k] = true
+		case in.changedTables[k]:
+			replay[k] = true
 		}
-		if dt.SQL != st.SQL || in.droppedTables[k] {
-			recreateOrDrop[k] = true
-			toCreate = append(toCreate, st)
-			continue
-		}
-		if in.changedTables[k] {
-			changesetTables[k] = true
+	}
+	if err := p.dropReplaced(ctx, rebuild); err != nil {
+		return err
+	}
+	missed, err := p.replayChangeset(ctx, replay)
+	if err != nil {
+		return err
+	}
+	if len(missed) > 0 {
+		maps.Copy(rebuild, missed)
+		if err := p.dropReplaced(ctx, missed); err != nil {
+			return err
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(in.stagedTables)) {
-		if _, inDest := in.destTables[k]; !inDest {
-			toCreate = append(toCreate, in.stagedTables[k])
+		if _, saved := in.destTables[k]; saved && !rebuild[k] {
+			continue
 		}
-	}
-
-	if err := p.dropRemovedDependents(ctx, recreateOrDrop); err != nil {
-		return err
-	}
-	for _, k := range slices.Sorted(maps.Keys(recreateOrDrop)) {
-		dt := in.destTables[k]
-		// #nosec G202 -- quote escapes the verified table name.
-		if _, err := s.store.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+quote(dt.Name)); err != nil {
-			return err
-		}
-	}
-	if len(changes.Changeset) > 0 && len(changesetTables) > 0 {
-		err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
-			return raw.ApplyChangesetFiltered(changes.Changeset, func(table string) bool {
-				return changesetTables[schema.Fold(table)]
-			})
-		})
-		if err != nil {
-			return &ConflictError{
-				Reason:             "changeset_conflict",
-				Objects:            summary.AllObjects(),
-				ExpectedGeneration: summary.BaseGeneration,
-				CurrentGeneration:  s.store.generations["main"],
-			}
-		}
-	}
-	for _, ti := range toCreate {
+		ti := in.stagedTables[k]
 		if err := p.execAgentDDL(ctx, ti.SQL); err != nil {
 			return err
 		}
-		if err := copyValues(ctx, in.staged, s.store.c, ti.Name, ti.Name); err != nil {
+		if err := copyValues(ctx, in.staged, p.s.store.c, ti.Name, ti.Name); err != nil {
 			return err
 		}
 	}
-	if err := p.createStagedDependents(ctx, recreateOrDrop); err != nil {
+	if err := p.createStagedDependents(ctx, rebuild); err != nil {
 		return err
 	}
-	return p.reconcileSequences(ctx, changesetTables)
+	return p.reconcileSequences(ctx)
+}
+
+func (p *stagedPublisher) dropReplaced(ctx context.Context, tables map[string]bool) error {
+	if err := p.dropRemovedDependents(ctx, tables); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(tables)) {
+		// #nosec G202 -- quote escapes the verified table name.
+		if _, err := p.s.store.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+quote(p.in.destTables[k].Name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// replayChangeset applies recorded row changes in place and returns the
+// tables they did not reproduce. A changeset recorded across a schema that
+// was later changed back omits its rows. Those tables are rebuilt from the
+// staged image instead.
+func (p *stagedPublisher) replayChangeset(ctx context.Context, tables map[string]bool) (map[string]bool, error) {
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	c := p.s.store.c
+	if err := p.s.store.openStatement(ctx); err != nil {
+		return nil, err
+	}
+	applied := sqlconn.Access(c, func(raw sqlconn.Control) error {
+		return raw.ApplyChangesetFiltered(p.changes.Changeset, func(table string) bool { return tables[schema.Fold(table)] })
+	})
+	missed := map[string]bool{}
+	for k := range tables {
+		same := applied == nil
+		if same {
+			var err error
+			if same, err = tablesEqual(ctx, c, p.in.staged, p.in.stagedTables[k]); err != nil {
+				return nil, errors.Join(err, p.s.store.closeStatement(ctx, false))
+			}
+		}
+		if !same {
+			missed[k] = true
+		}
+	}
+	// Undo everything on any miss so no table keeps a partial replay.
+	if len(missed) > 0 {
+		missed = tables
+	}
+	return missed, p.s.store.closeStatement(ctx, len(missed) == 0)
 }
 
 func (p *stagedPublisher) dropRemovedDependents(ctx context.Context, recreateOrDrop map[string]bool) error {
@@ -674,7 +760,9 @@ func (p *stagedPublisher) dropRemovedDependents(ctx context.Context, recreateOrD
 				continue
 			}
 			so, inStaged := in.stagedObjs[k]
-			if inStaged && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(do.TblName)] {
+			// Every trigger goes: its effects are already in the staged rows,
+			// and imported rows must not run it again.
+			if kind != "trigger" && inStaged && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(do.TblName)] {
 				continue
 			}
 			// #nosec G202 -- kind is from closed list; quote escapes verified name.
@@ -695,7 +783,7 @@ func (p *stagedPublisher) createStagedDependents(ctx context.Context, recreateOr
 				continue
 			}
 			do, inDest := in.destObjs[k]
-			if inDest && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(so.TblName)] {
+			if kind != "trigger" && inDest && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(so.TblName)] {
 				continue
 			}
 			if err := p.execAgentDDL(ctx, so.SQL); err != nil {
@@ -726,91 +814,29 @@ func (p *stagedPublisher) execAgentDDL(ctx context.Context, ddl string) error {
 	return errors.Join(step, sqlconn.Authorize(s.store.c, nil))
 }
 
-func (p *stagedPublisher) reconcileSequences(ctx context.Context, changesetTables map[string]bool) error {
-	s, in := p.s, p.in
-	if len(in.stagedSeq) == 0 {
-		return nil
-	}
-	var seqExists bool
-	if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seqExists); err != nil {
+// reconcileSequences keeps the AUTOINCREMENT high-water mark of every
+// changed table, including rows the invocation inserted and removed.
+func (p *stagedPublisher) reconcileSequences(ctx context.Context) error {
+	c, in := p.s.store.c, p.in
+	var exists bool
+	if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&exists); err != nil || !exists {
 		return err
 	}
-	if !seqExists {
-		return nil
-	}
-	for _, k := range slices.Sorted(maps.Keys(changesetTables)) {
-		st := in.stagedTables[k]
-		stagedVal, ok := in.stagedSeq[st.Name]
-		if !ok {
+	for _, k := range slices.Sorted(maps.Keys(in.stagedTables)) {
+		if !in.changedTables[k] {
 			continue
 		}
-		target := stagedVal
-		if destVal, hasDest := in.destSeq[st.Name]; hasDest && destVal > target {
-			target = destVal
-		}
-		if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main.sqlite_sequence WHERE name=?", st.Name); err != nil {
+		name := in.stagedTables[k].Name
+		if _, err := c.ExecContext(ctx, "DELETE FROM main.sqlite_sequence WHERE name=?", name); err != nil {
 			return err
 		}
-		if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.sqlite_sequence VALUES(?,?)", st.Name, target); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (p *stagedPublisher) reconcileStagedProvenance(ctx context.Context) error {
-	s, in, summary := p.s, p.in, p.summary
-	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main.howl_objects WHERE name NOT IN (SELECT name FROM main.sqlite_schema)"); err != nil {
-		return err
-	}
-	deps := proof{}
-	deps.add(Source{Root: s.store.leases["main"].RootID, Relation: "workspace"})
-	evidenceJSON, err := json.Marshal(deps.ordered())
-	if err != nil {
-		return err
-	}
-	nextGen := s.store.generations["main"] + 1
-	affected := map[string]bool{}
-	for _, name := range summary.Created {
-		affected[schema.Fold(name)] = true
-	}
-	for _, name := range summary.Changed {
-		affected[schema.Fold(name)] = true
-	}
-	for _, k := range slices.Sorted(maps.Keys(in.stagedObjs)) {
-		so := in.stagedObjs[k]
-		if !affected[schema.Fold(so.Name)] {
-			continue
-		}
-		if _, err := s.store.c.ExecContext(ctx, "INSERT OR REPLACE INTO main.howl_objects VALUES(?,?,?,?)", so.Name, so.Type, nextGen, string(evidenceJSON)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ReadOverlayOutbox returns pending file-overlay outbox entries persisted in
-// main.howl_outbox.
-func ReadOverlayOutbox(ctx context.Context, in Invocation) ([]OverlayOutboxEntry, error) {
-	var out []OverlayOutboxEntry
-	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		rows, err := s.store.c.QueryContext(ctx, "SELECT id, payload FROM main.howl_outbox WHERE id LIKE 'overlay:%' ORDER BY rowid")
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var e OverlayOutboxEntry
-			var payload string
-			if err := rows.Scan(&e.ID, &payload); err != nil {
+		if seq, ok := in.stagedSeq[name]; ok {
+			if _, err := c.ExecContext(ctx, "INSERT INTO main.sqlite_sequence VALUES(?,?)", name, seq); err != nil {
 				return err
 			}
-			e.Payload = []byte(payload)
-			out = append(out, e)
 		}
-		return rows.Err()
-	})
-	return out, err
+	}
+	return nil
 }
 
 // ReadCommitReceipt inspects main.howl_commits for an operation's committed
@@ -833,23 +859,4 @@ func ReadCommitReceipt(ctx context.Context, in Invocation, operationID string) (
 		return nil
 	})
 	return gen, found, err
-}
-
-// DeleteOverlayOutbox removes a settled file-overlay outbox entry from
-// main.howl_outbox.
-func DeleteOverlayOutbox(ctx context.Context, in Invocation, id string) error {
-	if !strings.HasPrefix(id, OverlayOutboxPrefix) {
-		return fail(Admission, "invalid overlay outbox identity")
-	}
-	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		if err := s.store.acquireWriter(ctx); err != nil {
-			return err
-		}
-		defer s.store.releaseWriter()
-		return s.store.in.Broker.Guard(ctx, []string{s.store.leases["main"].RootID}, func() error {
-			_, err := s.store.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
-			return err
-		})
-	})
-	return err
 }

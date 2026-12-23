@@ -41,6 +41,7 @@ type workspaceStore struct {
 	stagedCommitted bool
 	stagedSeq       map[string]int64
 	stagedDropped   map[string]bool
+	stagedInputs    map[string]int64
 	stagedWritten   bool
 }
 
