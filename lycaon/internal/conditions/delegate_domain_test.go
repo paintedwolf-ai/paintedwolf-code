@@ -1,6 +1,7 @@
 package conditions
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
