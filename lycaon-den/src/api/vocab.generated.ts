@@ -1050,6 +1050,7 @@ export const BACKGROUND_PROCESS_TERMINATION_REASON = {
   APP_QUIT: "app_quit",
   WORKER_COMPLETED: "worker_completed",
   WORKER_CANCELED: "worker_canceled",
+  RULE_CHANGED: "rule_changed",
 } as const satisfies Record<string, BackgroundProcessTerminationReason>;
 
 export const BLUEPRINT_CARD_PHASE = {

@@ -292,6 +292,12 @@ host_facts:
  - name: paintedwolf.refused_terminal_write_paths
    type: list<string>
    observation: Kernel-observed write paths whose floor no approval opens.
+ - name: paintedwolf.rule_refused_write_paths
+   type: list<string>
+   observation: Kernel-observed write paths a project or approval rule refuses.
+ - name: paintedwolf.refused_write_rules
+   type: list<string>
+   observation: Patterns or conditions of the rules behind the refused writes; empty when no rule was.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.

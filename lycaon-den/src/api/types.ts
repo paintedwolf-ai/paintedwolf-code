@@ -6726,10 +6726,10 @@ export interface components {
         /** @enum {string} */
         JobLiveness: "active" | "unknown";
         /**
-         * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
+         * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, host teardown of the owning chat, project, detached root, app process, or worker runtime, or a changed rule that refuses what the process could change.
          * @enum {string}
          */
-        BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled";
+        BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled" | "rule_changed";
         /** @description The settled command activity, including handled nonzero exits. */
         BackgroundProcessActivity: {
             state: components["schemas"]["CommandActivityState"];

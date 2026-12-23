@@ -129,6 +129,7 @@ var confineFacts = []string{
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_signals",
 	"paintedwolf.unsandboxed_refusals", "paintedwolf.refused_terminal_write_paths",
+	"paintedwolf.rule_refused_write_paths", "paintedwolf.refused_write_rules",
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
@@ -725,7 +726,8 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 		case confine.RecoverWriteRoot, confine.RecoverReadPath, confine.RecoverNone:
 			out = append(out, "paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_write_grants",
 				"paintedwolf.ordinary_write_grants", "paintedwolf.refused_read_paths", "paintedwolf.refused_read_grants",
-				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths")
+				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths",
+				"paintedwolf.rule_refused_write_paths", "paintedwolf.refused_write_rules")
 		}
 	}
 	if len(out) > 0 {

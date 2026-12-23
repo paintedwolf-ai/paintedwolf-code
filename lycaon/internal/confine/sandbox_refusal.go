@@ -172,6 +172,7 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 			Access:     access,
 			Layer:      r.Layer,
 			Grant:      r.Grant,
+			Rule:       r.Rule,
 			Folder:     r.CreatesDirectory,
 			Operations: []string{r.Operation},
 		})
@@ -250,6 +251,8 @@ type BoundaryPath struct {
 	Path   string
 	Access FilesystemAccess
 	Layer  FloorLayer
+	// Rule is the project or approval rule behind the layer, when one is.
+	Rule string
 	// Grant is the path the layer's recovery asks for; empty when terminal.
 	Grant      string
 	Folder     bool

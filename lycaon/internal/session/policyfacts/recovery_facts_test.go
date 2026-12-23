@@ -49,6 +49,7 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 			{Operation: "file-write-data", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 			{Operation: "file-write-data", Target: "/workspace/output.txt", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Grant: "/workspace"},
 			{Operation: "file-read-metadata", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
+			{Operation: "file-write-create", Target: "/workspace/api.gen.ts", Layer: confine.FloorRuleRefused, Recovery: confine.RecoverNone, Rule: "*.gen.ts"},
 			{Operation: "file-write-create", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 		},
 	}})
@@ -60,6 +61,8 @@ func TestMixedRefusalsSeparateTerminalPathsFromRecoveryGrants(t *testing.T) {
 		{"write paths", gc.Refusals.RefusedWritePaths, []string{"/workspace/output.txt"}},
 		{"terminal reads", gc.Refusals.RefusedTerminalReadPaths, []string{"/state/store.db"}},
 		{"terminal writes", gc.Refusals.RefusedTerminalWritePaths, []string{"/state/approvals.yaml"}},
+		{"writes a rule refuses", gc.Refusals.RuleRefusedWritePaths, []string{"/workspace/api.gen.ts"}},
+		{"rules behind refused writes", gc.Refusals.RefusedWriteRules, []string{"*.gen.ts"}},
 		{"read grants", gc.Refusals.RefusedReadGrants, []string{"/credentials/token"}},
 		{"credential store paths", gc.Refusals.RefusedCredentialStorePaths, []string{"/Users/person/Library/Keychains/login.keychain-db"}},
 		{"write grants", gc.Refusals.RefusedWriteGrants, []string{"/workspace"}},

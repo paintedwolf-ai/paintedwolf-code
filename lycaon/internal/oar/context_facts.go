@@ -189,6 +189,8 @@ type RefusalsFacts struct {
 	RefusedCredentialStorePaths []string
 	RefusedTerminalReadPaths    []string
 	RefusedTerminalWritePaths   []string
+	RuleRefusedWritePaths       []string
+	RefusedWriteRules           []string
 	RefusedSocketPaths          []string
 	// RefusedOwnSocketPaths are chat-owned sockets refused by raw path that are
 	// reachable by reference without review.

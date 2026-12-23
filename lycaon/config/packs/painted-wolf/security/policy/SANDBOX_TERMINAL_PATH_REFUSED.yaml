@@ -6,18 +6,18 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {family: command_job, class: polls_work}
-requires_facts: [paintedwolf.confine_applied, paintedwolf.failed_stages, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.scratch_available, paintedwolf.tool_is_program]
+requires_facts: [paintedwolf.confine_applied, paintedwolf.failed_stages, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.refused_write_rules, paintedwolf.rule_refused_write_paths, paintedwolf.scratch_available, paintedwolf.tool_is_program]
 when: >-
-  paintedwolf.confine_applied && (size(paintedwolf.refused_terminal_read_paths) > 0 || size(paintedwolf.refused_terminal_write_paths) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
+  paintedwolf.confine_applied && (size(paintedwolf.refused_terminal_read_paths) > 0 || size(paintedwolf.refused_terminal_write_paths) > 0 || size(paintedwolf.rule_refused_write_paths) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
-message: the sandbox refused a terminal control-plane path
-what: The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}.
-cause: These paths belong to the host control plane; no approval opens them.
-why: Capability requests cannot authorize access to the host's own authority.
-fix: '{% if paintedwolf.scratch_available %}Use `$scratch` for working files. {% endif %}If host data is required, ask the user to copy it into an attached folder.{% if paintedwolf.process_running %} {{ paintedwolf.next_steps }} A stop request alone does not establish exit. Do not reissue while the job is running.{% endif %}'
+message: the sandbox refused a path no approval opens
+what: 'The sandbox refused paths that no approval opens.{% if paintedwolf.refused_terminal_read_paths %} Reads: {{ paintedwolf.refused_terminal_read_paths }}.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes: {{ paintedwolf.refused_terminal_write_paths }}.{% endif %}{% if paintedwolf.rule_refused_write_paths %} Writes refused by a rule: {{ paintedwolf.rule_refused_write_paths }}.{% endif %}'
+cause: '{% if paintedwolf.rule_refused_write_paths %}The rules {{ paintedwolf.refused_write_rules }} apply to the writes this program attempted.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} {{ paintedwolf.refused_terminal_read_paths }} belong to the host control plane.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} {{ paintedwolf.refused_terminal_write_paths }} belong to the host control plane.{% endif %}'
+why: A capability request cannot open a path that a rule or the host keeps closed.
+fix: '{% if paintedwolf.scratch_available %}Use `$scratch` for working files. {% endif %}{% if paintedwolf.rule_refused_write_paths %}Leave the files the rules name unchanged. If the task needs them changed, tell the user which rule prevents it. {% endif %}{% if paintedwolf.refused_terminal_read_paths %}If host data is required, ask the user to copy it into an attached folder.{% endif %}{% if paintedwolf.process_running %} {{ paintedwolf.next_steps }} A stop request alone does not establish exit. Do not reissue while the job is running.{% endif %}'
 instead: Continue without these paths; do not request read_path, write_root, or host_execution to bypass this refusal
 x-paintedwolf-scenarios:
   - id: control_plane_read_with_scratch
@@ -32,3 +32,11 @@ x-paintedwolf-scenarios:
       refused_terminal_read_paths: [/state/store.db]
       refused_terminal_write_paths: []
       scratch_available: false
+  - id: rule_refused_write
+    vars:
+      tool: command
+      refused_terminal_read_paths: []
+      refused_terminal_write_paths: []
+      rule_refused_write_paths: [/work/project/api.gen.ts]
+      refused_write_rules: ["*.gen.ts"]
+      scratch_available: true
