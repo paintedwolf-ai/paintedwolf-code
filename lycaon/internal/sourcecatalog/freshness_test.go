@@ -50,7 +50,7 @@ func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 		// epoch advances again and settlement needs one more pass. Each pass
 		// consumes what the watcher published, so join until one settles.
 		testutil.WaitFor(t, "catalog generation settles", func() bool {
-			snapshot, err = joinBuild(t.Context(), catalog, "p", []Root{root})
+			snapshot, err = catalog.Snapshot(t.Context(), "p", []Root{root})
 			testutil.FailErr(t, "join reconciliation", err)
 			return !snapshot.Moving
 		})
@@ -62,7 +62,7 @@ func settledSnapshot(t *testing.T, catalog *Catalog, root Root) Snapshot {
 // tree; the catalog classifies it and keeps its generation.
 func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 	catalog, root, walks := countedCatalog(t, nil)
-	first, err := joinBuild(t.Context(), catalog, "p", []Root{root})
+	first, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
 	repochangetest.Touch(t, root.Path)
@@ -80,7 +80,7 @@ func TestClassifiedEpochAdvanceKeepsGenerationWithoutWalk(t *testing.T) {
 // nothing pending for the tree, instead of re-walking it.
 func TestUnclassifiedEpochAdvanceRepinsWithoutWalk(t *testing.T) {
 	catalog, root, walks := countedCatalog(t, nil)
-	_, err := joinBuild(t.Context(), catalog, "p", []Root{root})
+	_, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 
 	repochangetest.Touch(t, root.Path)
@@ -103,7 +103,7 @@ func TestWalkOvertakenByClassifiedAdvanceIsPinned(t *testing.T) {
 		repochangetest.Touch(t, root.Path)
 		catalog.observeEpoch(root.Path)
 	})
-	snapshot, err := joinBuild(t.Context(), catalog, "p", []Root{root})
+	snapshot, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "generation", err)
 	if snapshot.Moving || !repochange.EpochCurrent(root.Path, snapshot.Epochs[root.ID]) {
 		t.Fatalf("generation moving=%v epochs=%v, want pinned at the current epoch", snapshot.Moving, snapshot.Epochs)
@@ -125,7 +125,7 @@ func TestWalkOvertakenByTrackedWriteReconcilesIncrementally(t *testing.T) {
 		repochangetest.Touch(t, root.Path)
 		catalog.InvalidateRootChange(root.Path, []string{"late.txt"}, repochange.StructuralPathSet{Paths: []string{"late.txt"}})
 	})
-	moving, err := joinBuild(t.Context(), catalog, "p", []Root{root})
+	moving, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "overtaken generation", err)
 	if !moving.Moving {
 		t.Fatal("overtaken walk published as settled")
@@ -152,7 +152,7 @@ func TestWriteDuringRewalkKeepsPathsBelowPreviousBoundaries(t *testing.T) {
 		catalog.InvalidateRootChange(root.Path, []string{"big/new.txt"}, repochange.StructuralPathSet{Paths: []string{"big/new.txt"}})
 	})
 	writeCatalogFile(t, root.Path, "big/old.txt")
-	first, err := joinBuild(t.Context(), catalog, "p", []Root{root})
+	first, err := catalog.Snapshot(t.Context(), "p", []Root{root})
 	testutil.FailErr(t, "first generation", err)
 	bounded := map[string]Entry{}
 	for _, entry := range first.Entries {
@@ -184,7 +184,7 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	catalog.now = func() time.Time { return now }
 	writeCatalogFile(t, root.Path, "src/a.txt")
 	scoped := Root{ID: "root\x00src", Path: filepath.Join(root.Path, "src"), Within: root.Path}
-	_, err := joinBuild(t.Context(), catalog, "p", []Root{scoped})
+	_, err := catalog.Snapshot(t.Context(), "p", []Root{scoped})
 	testutil.FailErr(t, "subtree generation", err)
 
 	now = now.Add(incompleteCoverageTTL + time.Second)
@@ -201,7 +201,7 @@ func TestSubtreeGenerationFollowsItsAttachedRootWatcher(t *testing.T) {
 	if _, settled := catalog.CurrentSettled(t.Context(), "p", []Root{scoped}); settled {
 		t.Fatal("subtree generation stayed settled across a change below it")
 	}
-	reconciled, err := joinBuild(t.Context(), catalog, "p", []Root{scoped})
+	reconciled, err := catalog.Snapshot(t.Context(), "p", []Root{scoped})
 	testutil.FailErr(t, "reconciled subtree generation", err)
 	if _, ok := reconciled.Entry(scoped.ID, "c.txt"); !ok {
 		t.Fatal("subtree generation missed the change below it")

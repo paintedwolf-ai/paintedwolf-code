@@ -70,7 +70,7 @@ func TestChangesBelowABoundaryDoNotMarkTheGenerationStale(t *testing.T) {
 	catalog := New()
 	catalog.SetScopes(fixedScopes{budgets: sandbox.SurveyBudgets{DirectoryEntries: 8, SubtreeEntries: 1000, WalkEntries: 100000}})
 	roots := []Root{{ID: "r", Path: root}}
-	snapshot, err := joinBuild(context.Background(), catalog, "p", roots)
+	snapshot, err := catalog.Snapshot(context.Background(), "p", roots)
 	testutil.FailErr(t, "snapshot", err)
 	if entry, ok := snapshot.Entry("r", "wide"); !ok || !entry.Boundary {
 		t.Fatalf("wide/ boundary missing: %+v", entry)
