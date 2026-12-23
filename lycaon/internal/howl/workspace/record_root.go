@@ -25,11 +25,7 @@ func (d *Directory) HoldRoot(ctx context.Context, key string) (recordcommits.Hel
 		return nil, err
 	}
 	path := filepath.Join(d.dir, key+".sqlite")
-	release, err := d.acquire(ctx, key)
-	if errors.Is(err, ErrStale) {
-		// The file changed since the last inventory, which acquire has dropped.
-		release, err = d.acquire(ctx, key)
-	}
+	release, err := d.acquireReader(ctx, key)
 	if err != nil {
 		unpin()
 		if errors.Is(err, ErrBusy) {
