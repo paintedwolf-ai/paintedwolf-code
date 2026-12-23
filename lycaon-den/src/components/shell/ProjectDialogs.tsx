@@ -3,7 +3,6 @@ import { pickProjectFolder } from "../../platform/files/folder.ts";
 import { ProjectRemovalDialog, createProjectRemovalReview } from "./ProjectRemovalDialog.tsx";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { Show } from "solid-js";
-import { type Project } from "../../api/types.ts";
 import { projectScope } from "../../notices/notice-scope.ts";
 import { getLycaonClient, noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { CloneRepoDialog } from "../home/CloneRepoDialog.tsx";
