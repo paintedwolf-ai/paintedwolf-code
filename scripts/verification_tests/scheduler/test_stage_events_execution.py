@@ -8,7 +8,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -16,7 +15,6 @@ from ci_policy import resources
 from verification_execute import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
 from verification_lifecycle import backstop, custody
-from verification_plan import backstop_seconds
 
 WRAPPER = Path(__file__).resolve().parents[2] / "go-test-exec.py"
 
@@ -153,7 +151,8 @@ exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.
         self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
         self.assertIn(b"LEAD unset\n", result.stdout)
 
-        deadline = backstop.run_deadline(backstop_seconds("test:digest"), {}, time.monotonic())
+        # Use a fixed future instant within the wrapper’s valid range.
+        deadline = backstop.GO_DURATION_LIMIT_SECONDS / 2
         result, event = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: repr(deadline)})
         self.assertEqual((result.returncode, event["exit_code"]), (0, 0), result.stderr)
         arguments = [line.removeprefix(b"ARG ") for line in result.stdout.splitlines() if line.startswith(b"ARG ")]
