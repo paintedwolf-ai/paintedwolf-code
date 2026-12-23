@@ -184,7 +184,7 @@ func TestMessageReadsGeneratedSequenceInvariant(t *testing.T) {
 			if m.toCoord {
 				reader = f.coord
 			}
-			_, err = f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, "")
+			_, err := f.store.Messages.RecordOutcomes(t.Context(), reader, workerrecords.MessageOutcomes{Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: seq}}}, "")
 			testutil.FailErr(t, "record block", err)
 			m.blocked = true
 		case 4: // verify agreement
