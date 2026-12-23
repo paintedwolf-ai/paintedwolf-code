@@ -36,6 +36,20 @@ type Budget interface {
 	Reserve(ctx context.Context, rootID string, n int64) (release func(), err error)
 }
 
+type roomKey struct{}
+
+// WithRoom asks a load to leave n bytes of its account free beside everything
+// its answer keeps. Work the load releases before returning may use them.
+func WithRoom(ctx context.Context, n int64) context.Context {
+	return context.WithValue(ctx, roomKey{}, n)
+}
+
+// Room is what the caller of this load still has to charge for its answer.
+func Room(ctx context.Context) int64 {
+	n, _ := ctx.Value(roomKey{}).(int64)
+	return n
+}
+
 // LimitedSource answers a demand whose loaded snapshot the caller could not
 // admit. Trim releases analysis kept only for reuse by later statements and
 // reports whether anything was released; returned rows stay valid.

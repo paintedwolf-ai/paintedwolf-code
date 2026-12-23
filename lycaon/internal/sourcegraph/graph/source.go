@@ -126,6 +126,13 @@ func (s *Source) charge(ctx context.Context, n int64) error {
 }
 
 func (s *Source) chargeTo(ctx context.Context, dst *[]func(), n int64) error {
+	if room := relation.Room(ctx); room > 0 && s.transient != nil {
+		probe, err := s.transient.Reserve(ctx, s.id.RootID, room)
+		if err != nil {
+			return err
+		}
+		defer probe()
+	}
 	free, err := s.cache.reserveTransient(ctx, s.id.RootID, n, s.transient)
 	if err != nil {
 		return err

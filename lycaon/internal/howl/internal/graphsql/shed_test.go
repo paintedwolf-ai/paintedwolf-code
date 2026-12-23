@@ -28,11 +28,11 @@ type answer struct {
 	analysis int64
 }
 
-func (s *shedding) Load(context.Context, []string) (relation.Snapshot, error) {
+func (s *shedding) Load(ctx context.Context, _ []string) (relation.Snapshot, error) {
 	s.loads++
 	snapshot := s.limited
 	for _, a := range s.answers {
-		if s.held+a.analysis <= s.limit {
+		if s.held+a.analysis+relation.Room(ctx) <= s.limit {
 			s.held += a.analysis
 			s.retained += a.analysis
 			snapshot = a.snapshot

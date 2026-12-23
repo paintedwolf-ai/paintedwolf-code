@@ -119,8 +119,8 @@ const maxImage = 128 << 20
 var ErrGeneration = errors.New("graph generation changed")
 
 // A charged limit never ends a read untyped. The source's reusable analysis
-// is dropped and the statement analyzed again with the image's room already
-// held, so the files that fit are kept and the rest are omitted with
+// is dropped and the statement analyzed again leaving room for the image, so
+// the files that fit are kept and the rest are omitted with
 // resource_limit. Only when no room remains is every input omitted.
 func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
 	limited, ok := s.source.(relation.LimitedSource)
@@ -147,7 +147,8 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 	return snapshot, release, err
 }
 
-// within reloads with room for the image held first. Omitting a file adds
+// within reloads leaving room for the image. Parsing may use that room, since
+// it ends before the image is built. Omitting a file adds
 // its omission rows, so a narrower answer can need a larger image; the room
 // then grows to that need and the statement is analyzed again, a bounded
 // number of times.
@@ -157,11 +158,7 @@ func (m *Module) within(s *scope, limited relation.LimitedSource, load loader, n
 		if err != nil {
 			return relation.Snapshot{}, nil, err
 		}
-		hold, err := s.budget.Reserve(m.statement, s.rootID, room)
-		if err != nil {
-			return relation.Snapshot{}, nil, err
-		}
-		snapshot, err := load(m.statement, names)
+		snapshot, err := load(relation.WithRoom(m.statement, room), names)
 		if err == nil && snapshot.ID != loaded.ID {
 			err = ErrGeneration
 		}
@@ -170,14 +167,13 @@ func (m *Module) within(s *scope, limited relation.LimitedSource, load loader, n
 			need, err = m.imageCost(m.statement, snapshot)
 		}
 		if err != nil {
-			hold()
 			return relation.Snapshot{}, nil, err
 		}
 		m.work.Narrowed++
 		if need <= room {
-			return snapshot, hold, nil
+			release, err := s.budget.Reserve(m.statement, s.rootID, need)
+			return snapshot, release, err
 		}
-		hold()
 		limited.Trim()
 		room = need
 	}

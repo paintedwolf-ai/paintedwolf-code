@@ -224,7 +224,7 @@ print("UNRESOLVED:" + str(unresolved))
 	if req.CompletedEffects == 0 {
 		t.Fatalf("%s edit preview request lacked a receipt: %+v", step, req)
 	}
-	planLines := nonEmptyLines(r.runSQL(t, "SELECT plan_id || '|' || state || '|' || changed_files || '|' || COALESCE(reason,'') FROM howl.edit_plans").Stdout)
+	planLines := nonEmptyLines(r.runSQL(t, "SELECT plan_id || '|' || state || '|' || changed_files || '|' || COALESCE(reason,'') FROM catalog.edit_plans").Stdout)
 	var created []capturedPreview
 	for _, line := range planLines {
 		parts := strings.SplitN(line, "|", 4)
@@ -243,7 +243,7 @@ print("UNRESOLVED:" + str(unresolved))
 	}
 	preview := created[0]
 	r.seenPlans[preview.planID] = true
-	preview.hunks = nonEmptyLines(r.runSQL(t, "SELECT path || '|' || start_byte || '|' || end_byte || '|' || preview FROM howl.edit_hunks WHERE plan_id='"+preview.planID+"' ORDER BY path, start_byte, end_byte").Stdout)
+	preview.hunks = nonEmptyLines(r.runSQL(t, "SELECT path || '|' || start_byte || '|' || end_byte || '|' || preview FROM catalog.edit_hunks WHERE plan_id='"+preview.planID+"' ORDER BY path, start_byte, end_byte").Stdout)
 	if err := verifyPreviewMatchesOracle(preview, oracle); err != nil {
 		t.Fatalf("%s edit preview mismatch (plan_id=%s): %v", step, preview.planID, err)
 	}
