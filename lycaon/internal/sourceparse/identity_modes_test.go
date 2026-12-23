@@ -243,6 +243,7 @@ func everyThree(n int) []int {
 // A statement answers as it does alone whatever ran before it, also where a
 // file outside its prefix makes a name ambiguous.
 func TestIdentityIgnoresEarlierStatements(t *testing.T) {
+	t.Parallel()
 	fixtures := identityFixtures()
 	fixtures["python module in two roots"] = identityFixture{workspace{
 		"app/x.py":         "def f():\n    return 1\n",
