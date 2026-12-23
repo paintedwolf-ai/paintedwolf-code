@@ -2,8 +2,8 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/types"
 	"path"
-	"strconv"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -22,29 +22,48 @@ func builtFiles(r *invariants.Run) map[string]bool {
 	})
 }
 
-// qualifier returns the import path of a package-qualified name. In a file
-// without types, asking the resolver would record every method call as
-// unresolved, so the file's own imports answer.
+// qualifier returns the import path of a package-qualified name in a file with
+// no types. Asking the resolver would record every method call as unresolved.
 func qualifier(r *invariants.Run, f *invariants.GoFile, sel *ast.SelectorExpr) (string, bool) {
 	x, ok := ast.Unparen(sel.X).(*ast.Ident)
 	if !ok {
 		return "", false
 	}
-	for _, spec := range f.Syntax().Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		r.Must(err)
-		name := packageNames(r)[importPath]
-		if name == "" {
-			name = path.Base(importPath)
+	importPath, ok := packageUses(r, f)[r.Go().Fset.Position(x.Pos()).Offset]
+	return importPath, ok
+}
+
+// packageUses maps the offset of each name that refers to an import to the
+// import's path. The type checker applies Go's scopes, so a local variable
+// that shares a package's name counts only where it is in scope. Its errors
+// are expected: the imports are empty and the rest of the package is absent.
+func packageUses(r *invariants.Run, f *invariants.GoFile) map[int]string {
+	return invariants.RunPart(r, "package uses in "+f.Rel, func(r *invariants.Run) (map[int]string, error) {
+		fset := r.Go().Fset
+		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+		conf := types.Config{Importer: emptyPackages(packageNames(r)), Error: func(error) {}}
+		_, _ = conf.Check(f.Pkg, fset, []*ast.File{f.Syntax()}, info)
+		uses := map[int]string{}
+		for id, obj := range info.Uses {
+			if pkg, ok := obj.(*types.PkgName); ok {
+				uses[fset.Position(id.Pos()).Offset] = pkg.Imported().Path()
+			}
 		}
-		if spec.Name != nil {
-			name = spec.Name.Name
-		}
-		if name == x.Name {
-			return importPath, true
-		}
+		return uses, nil
+	})
+}
+
+// emptyPackages imports a package as its name alone.
+type emptyPackages map[string]string
+
+func (names emptyPackages) Import(importPath string) (*types.Package, error) {
+	name := names[importPath]
+	if name == "" {
+		name = path.Base(importPath)
 	}
-	return "", false
+	pkg := types.NewPackage(importPath, name)
+	pkg.MarkComplete()
+	return pkg, nil
 }
 
 func packageNames(r *invariants.Run) map[string]string {

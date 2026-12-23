@@ -214,13 +214,35 @@ func TestInventoryTokenNeedsWatchTrust(t *testing.T) {
 // still need watch coverage.
 func TestUnbuiltFilesNeedWatchTrust(t *testing.T) {
 	t.Parallel()
-	argumentCase{
-		"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go",
-		"//go:build plan9\n\npackage probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\ntype watcher struct{}\n\nfunc (watcher) covered() bool { return repochange.$() }\nfunc probe() {}\nfunc (w watcher) probe(epoch, seen int) bool { return w.covered() && epoch == seen }\n",
-		"CurrentEpoch", "Coverage", 11, map[string]string{
-			"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+	support := map[string]string{
+		"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{}\n\nfunc CurrentEpoch() bool { return true }\nfunc EpochCurrent() bool { return true }\nfunc Coverage() bool { return true }\nfunc DirWatched() bool { return true }\n",
+	}
+	const key = "internal/probe/probe.go:watcher.probe"
+	const head = "//go:build plan9\n\npackage probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\ntype watcher struct{}\n\n"
+	for name, tc := range map[string]argumentCase{
+		"method": {
+			"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go",
+			head + "func (watcher) covered() bool { return repochange.$() }\nfunc probe() {}\nfunc (w watcher) probe(epoch, seen int) bool { return w.covered() && epoch == seen }\n",
+			"CurrentEpoch", "Coverage", 11, support,
 		},
-	}.checkKey(t, forbiddencalls.Family, "internal/probe/probe.go:watcher.probe")
+		// A local that shares the package's name is not the watch check.
+		"local variable": {
+			"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go",
+			head + "var _ = repochange.CurrentEpoch\nfunc (watcher) probe($ interface{ Coverage() bool }, epoch, seen int) bool { return repochange.Coverage() && epoch == seen }\n",
+			"repochange", "other", 10, support,
+		},
+		// The package is still meant before a local of that name is declared.
+		"later local variable": {
+			"epoch-fast-paths-consult-watch-coverage", "internal/probe/probe.go",
+			head + "func (watcher) probe(epoch, seen int) bool {\n\tcovered := repochange.$()\n\trepochange := epoch\n\treturn covered && repochange == seen && epoch == seen\n}\n",
+			"CurrentEpoch", "Coverage", 12, support,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.checkKey(t, forbiddencalls.Family, key)
+		})
+	}
 }
 
 // An unrelated receiver method in an unimported package must never satisfy
