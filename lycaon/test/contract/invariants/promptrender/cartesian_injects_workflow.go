@@ -416,7 +416,7 @@ func runWorkerInjectRenders(
 			{Repo: api.RepoBrief{Languages: []string{"Go"}, FileCount: 12, Layout: api.RepoLayout{Files: []string{"main.go"}}}},
 			scanLimitedBoard(),
 		} {
-			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, wr.auth.Reader, "wsess", snap, packboard.InjectScopeFull, true, false, now)
+			bText, err := inject.RenderWorkerBoardInject(ctx, injRenderer, scanBoardReader(wr.auth.Reader), "wsess", snap, packboard.InjectScopeFull, true, false, now)
 			if err != nil {
 				return err
 			}
