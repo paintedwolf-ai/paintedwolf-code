@@ -101,7 +101,7 @@ var duplicateSetExemptions = []invariants.Exemption{
 		participant("lycaon/internal/project/labels.go", "=reservedVarKeys", "map"),
 	), Reason: "Frozen folder-variable conversion must reproduce historical keys if current project label reservations change."},
 	{Key: duplicateIdentity([]string{"access", "path", "tree"},
-		participant("lycaon/internal/approvals/approval_grants.go", "populatePathSubject", "map"),
+		participant("lycaon/internal/approvals/approval_grants.go", "populatePathSubject=details", "map"),
 		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewritePathListDelta", "map"),
 		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteGrantedPathDelta", "map"),
 		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteLegacyGenericGrant=pred[\"path\"]", "map"),

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/apitest"
 	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	approvalsapi "github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -353,8 +354,14 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		Settings: svc}, Host: api.HostDependencies{Events: hub}, Approvals: api.ApprovalsDependencies{Checkpoints: chkMgr, ApprovalGate: approvals,
 		Authority: capabilityadmin.Authority{}}}), nil, api.TestAPIToken)
 
-	proposed := filepath.Join(tmp, "shared-cache")
-	testutil.FailErr(t, "create proposed write root", os.MkdirAll(proposed, 0o755))
+	realRoot := filepath.Join(tmp, "shared-cache")
+	testutil.FailErr(t, "create proposed write root", os.MkdirAll(realRoot, 0o755))
+	resolvedTmp, err := filepath.EvalSymlinks(tmp)
+	testutil.FailErr(t, "resolve fixture parent", err)
+	wantRoot := filepath.Join(resolvedTmp, "shared-cache")
+	aliasParent := filepath.Join(t.TempDir(), "alias")
+	testutil.FailErr(t, "create symlinked ancestor", os.Symlink(tmp, aliasParent))
+	proposed := filepath.Join(aliasParent, "shared-cache")
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "write_root",
@@ -392,7 +399,7 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	}, hitl.ApprovalPresentation{
 		Action: "Write outside the project", Impact: "Allow writes under this root.",
 		Gate: primaryGate, Cited: cited,
-	}, reasons, []hitl.ApprovalOption{hitl.GrantOption(selected)}, []hitl.ApprovalPathSubject{{Path: pathgrant.Canonical(proposed), Access: pathgrant.AccessWrite, Folder: true}}, hitl.FaceContext{})
+	}, reasons, []hitl.ApprovalOption{hitl.GrantOption(selected)}, []hitl.ApprovalPathSubject{{Path: pathgrant.Canonical(proposed), Requested: proposed, Access: pathgrant.AccessWrite, Folder: true}}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlanWithPathSubjects", err)
 	dec, err := chkMgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
 		SessionID: sess.ID, Kind: wire.CheckpointKindToolApproval, Type: hitl.DecisionTypeApprove,
@@ -410,11 +417,11 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		t.Fatalf("resolve status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != proposed {
-		t.Fatalf("projected write roots = %v, want [%s]", roots, proposed)
+	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != wantRoot {
+		t.Fatalf("projected write roots = %v, want [%s]", roots, wantRoot)
 	}
-	if grants := approvals.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != proposed {
-		t.Fatalf("PathGrants = %+v want [%s]", grants, proposed)
+	if grants := approvals.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != wantRoot {
+		t.Fatalf("PathGrants = %+v want [%s]", grants, wantRoot)
 	}
 
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/approval-grants", nil)
@@ -436,9 +443,11 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		len(grant.Subject.Targets) != 1 {
 		t.Fatalf("expected one durable path grant, got %+v", grant)
 	}
-	if d := grant.Subject.Targets[0].Details; d["path"] != proposed || d["access"] != "write" || d["tree"] != true {
-		t.Fatalf("path grant subject = %+v, want a write tree at %q", d, proposed)
+	if d := grant.Subject.Targets[0].Details; grant.Subject.Title != proposed || grant.Subject.Targets[0].Label != proposed ||
+		d["path"] != proposed || d["resolved_path"] != wantRoot || d["access"] != "write" || d["tree"] != true {
+		t.Fatalf("path grant subject = %+v, want granted %q resolving to %q", grant.Subject, proposed, wantRoot)
 	}
+	assertReloadedAliasGrantStaysPinned(t, tmp, p.ID, aliasParent, proposed, wantRoot)
 
 	revokeBody := `{"ids":["` + grant.ID + `"]}`
 	revokeReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(revokeBody))
@@ -454,6 +463,33 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	}
 	if grants := approvals.PathGrants("", p.ID); len(grants) != 0 {
 		t.Fatalf("durable path grants after revoke = %+v", grants)
+	}
+}
+
+func assertReloadedAliasGrantStaysPinned(t *testing.T, tmp, projectID, aliasParent, proposed, wantRoot string) {
+	t.Helper()
+	otherDir := filepath.Join(tmp, "retargeted")
+	otherTarget := filepath.Join(otherDir, "shared-cache")
+	testutil.FailErr(t, "create retargeted dir", os.MkdirAll(otherTarget, 0o755))
+	testutil.FailErr(t, "remove original alias", os.Remove(aliasParent))
+	testutil.FailErr(t, "retarget alias symlink", os.Symlink(otherDir, aliasParent))
+
+	reloadedSvc, err := settings.NewService()
+	testutil.FailErr(t, "reload settings after alias retarget", err)
+	reloadedGate := settings.NewRuleApprovalGate(reloadedSvc.Approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	reloadedPaths := reloadedGate.PathGrants("", projectID)
+	if len(reloadedPaths) != 1 || reloadedPaths[0].Path != wantRoot ||
+		!pathgrant.Covers(reloadedPaths[0], wantRoot, pathgrant.AccessWrite) ||
+		pathgrant.Covers(reloadedPaths[0], otherTarget, pathgrant.AccessWrite) ||
+		pathgrant.Covers(reloadedPaths[0], proposed, pathgrant.AccessWrite) {
+		t.Fatalf("reloaded PathGrants = %+v, want canonical authority pinned to %q only", reloadedPaths, wantRoot)
+	}
+	reloadedWire := approvalsapi.ApprovalGrants(reloadedGate.ListGrants(""))
+	if len(reloadedWire) != 1 {
+		t.Fatalf("reloaded wire grants = %+v, want 1", reloadedWire)
+	}
+	if d := reloadedWire[0].Subject.Targets[0].Details; d["path"] != proposed || d["resolved_path"] != wantRoot {
+		t.Fatalf("reloaded display subject = %+v, want granted %q resolving to %q", reloadedWire[0].Subject, proposed, wantRoot)
 	}
 }
 

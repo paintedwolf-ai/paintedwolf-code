@@ -15,11 +15,7 @@ import (
 
 // newBudgetedRegistry returns a registry capped at `descriptors`.
 func newBudgetedRegistry(capacity int) *watcherRegistry {
-	return &watcherRegistry{
-		byDir:   map[string]*worktreeWatcher{},
-		maxDirs: descriptors.MaxWatchDirectories,
-		budget:  descriptors.NewWatchRegistrations(capacity),
-	}
+	return newLimitedWatcherRegistry(descriptors.MaxWatchDirectories, capacity)
 }
 
 // skipUnlessBudgeted skips a test whose claim is that a short budget leaves
