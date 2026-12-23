@@ -123,7 +123,7 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
 	})
 
-	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
+	// 3. Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
 	// exercised through a fresh composed execution.Build runtime (never opening
 	// FileReceiptStore or BlobRetainedStreamPort manually in the test).
 	t.Run("Files/Den/session reopen and cross-session/worker isolation", func(t *testing.T) {
