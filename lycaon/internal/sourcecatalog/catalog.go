@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -95,6 +96,8 @@ type Catalog struct {
 	onJoinWait  func()
 	Literals    *LiteralSearch
 	Captures    *navcapture.CaptureIndex
+	// Syntax holds parsed files by content, for every reader of every project.
+	Syntax *graph.Cache
 }
 
 type scopeRegistration struct {
@@ -145,6 +148,7 @@ func New() *Catalog {
 		byteBudget:  defaultByteBudget,
 		now:         time.Now, build: buildSnapshot,
 		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
+		Syntax:   newSyntaxCache(),
 	}
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
@@ -309,10 +313,11 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Epoch:     repochange.CurrentEpoch(rootPath).Value,
 					Lane:      rootPath,
 					Priority:  backgroundwork.PriorityProactive,
-					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata, backgroundwork.ResourceCPU},
 				})
 			},
-			StampOf: fileStampOf,
+			YieldBackground: yieldMetadata,
+			StampOf:         fileStampOf,
 			PathAllowed: func(rel string, scope declindex.Scope) bool {
 				if skippedIndexPath(rel) {
 					return false
@@ -461,7 +466,7 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		Admits:         req.Admits,
 		AdmitsDir:      req.AdmitsDir,
 		AdmitsCacheKey: req.AdmitsCacheKey,
-		Boundary:       policy.boundaryPath,
+		Boundary:       func(dir string) string { return policy.boundaryPath(dir, true) },
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
 			// A subtree catalog settles its own epoch. It cannot prove an
 			// advance of the attached root before observer delivery.
@@ -585,8 +590,9 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
-	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return treeChangesForRoot(rootPath, storeRootPath, paths)
+	c.declManager().Invalidate(func(storeRootPath string) bool {
+		_, affected := treeChangesForRoot(rootPath, storeRootPath, paths)
+		return affected
 	})
 }
 

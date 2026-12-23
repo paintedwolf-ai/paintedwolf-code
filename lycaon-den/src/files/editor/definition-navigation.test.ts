@@ -8,11 +8,13 @@ import type { SourceDefinitionCandidate } from "../../api/types.ts";
 import type { FileBuffer, ProjectFilesState } from "../documents/files-buffer-state.ts";
 import { createDefinitionNavigation } from "./definition-navigation.ts";
 
-const { openBuffer, pushJump, getView, markPending, clearPending } = vi.hoisted(() => ({
+const { openBuffer, pushJump, getView, markPending, clearPending, flushDraft } = vi.hoisted(() => ({
+  flushDraft: vi.fn(async () => undefined),
   openBuffer: vi.fn(() => "destination"), pushJump: vi.fn(), getView: vi.fn(),
   markPending: vi.fn(), clearPending: vi.fn(),
 }));
 vi.mock("../documents/project-files-buffer-lifecycle.ts", () => ({ openFilesBuffer: openBuffer }));
+vi.mock("../documents/editor-document.ts", () => ({ flushEditorDocumentDraft: flushDraft }));
 vi.mock("../components/project-files-jump-bridge.ts", () => ({ pushProjectJump: pushJump }));
 vi.mock("./files-editor-host.ts", () => ({ getFilesEditorView: getView }));
 vi.mock("../../components/source/editor/codemirror-theme.ts", () => ({
@@ -33,7 +35,7 @@ function navigation(request: LycaonClient["resolveProjectSourceDefinition"]) {
   return createRoot(dispose => {
     const subject = createDefinitionNavigation({
       projectId: () => "project", state: () => ({ activeKey: "source" }) as ProjectFilesState,
-      activeBuffer: () => ({ key: "source", kind: "text", rootId: "root", path: "source.ts" }) as FileBuffer,
+      activeBuffer: () => ({ key: "source", kind: "text", documentId: "document", rootId: "root", path: "source.ts" }) as FileBuffer,
       client: () => ({ resolveProjectSourceDefinition: request }) as LycaonClient,
       sourceSessionId: () => "session", rootLabelFor: () => "Project root",
       cursor: () => ({ line: 2, col: 3 }),
@@ -90,6 +92,29 @@ describe("definition navigation request lifetime", () => {
     window.dispatchEvent(afterDispose);
     expect(afterDispose.defaultPrevented).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("definition question", () => {
+  it("names the place of the word once the host holds what was typed", async () => {
+    const line = "const \u{1F6D2} = other(resolve());";
+    getView.mockReturnValue({ state: EditorState.create({
+      doc: `resolve\n${line}`, selection: { anchor: 8 + line.indexOf("resolve") + 3 },
+    }) } as EditorView);
+    let delivered!: () => void;
+    flushDraft.mockReturnValueOnce(new Promise<undefined>((yes) => { delivered = () => yes(undefined); }));
+    const request = vi.fn(async () => ({ candidates: [], truncated: false }));
+    const subject = navigation(request);
+    try {
+      const asked = subject.runGoToDefinition();
+      expect(flushDraft).toHaveBeenCalledWith("document");
+      expect(request).not.toHaveBeenCalled();
+      delivered();
+      await asked;
+      expect(request).toHaveBeenCalledWith("project", {
+        root_id: "root", path: "source.ts", symbol: "resolve", line: 2, column: line.indexOf("resolve") + 1,
+      }, "session");
+    } finally { subject.dispose(); }
   });
 });
 

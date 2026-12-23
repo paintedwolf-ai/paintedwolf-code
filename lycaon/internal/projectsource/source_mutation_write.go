@@ -176,7 +176,7 @@ func (s *SourceMutationService) Create(ctx context.Context, operationID string, 
 		if resolveErr != nil {
 			return nil, resolveErr
 		}
-		root, resolveErr := selectSingleSourceRoot(p, req.RootID)
+		root, resolveErr := SelectSourceRoot(p, req.RootID)
 		if resolveErr != nil {
 			return nil, resolveErr
 		}

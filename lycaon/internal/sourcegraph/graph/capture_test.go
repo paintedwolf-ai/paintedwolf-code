@@ -89,7 +89,7 @@ func TestCapturedAuthorityRetirementDuringPin(t *testing.T) {
 			}
 			v.retireAt = retireAt
 			v.captures.Store(0)
-			v.retire = func() { c.Revoke(v.id.RootID) }
+			v.retire = func() { _ = c.Close() }
 			s := NewSourceWithBudget(c, v, p, c.memory.external)
 			got, err := s.Load(t.Context(), []string{"nodes"})
 			s.Close()

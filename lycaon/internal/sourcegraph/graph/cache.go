@@ -12,9 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+// key names content, never who read it. A file that changes gets another key,
+// so nothing stored can be out of date, and what one reader caused to be parsed
+// serves every other reader that can form the same key.
 type key struct {
-	root, visibility, parser string
-	file                     File
+	parser string
+	file   File
 }
 
 // summaryKey names a file summary: its syntax and the context fingerprint
@@ -41,8 +44,10 @@ type work struct {
 	err       error
 }
 
-// Cache shares immutable syntax only. Import bindings, negative lookups and
-// evidence coverage are derived independently for each pinned inventory.
+// Cache shares immutable syntax and file summaries between all readers of a
+// project. Permission is the reader's View: only a file it listed itself has the
+// digest a key needs. Import bindings, negative lookups and evidence coverage
+// are derived for each pinned inventory.
 type Cache struct {
 	residentSyntax int64
 	modules        map[summaryKey]*list.Element
@@ -51,7 +56,6 @@ type Cache struct {
 	lru            list.List
 	byKey          map[key]*list.Element
 	pending        map[key]*work
-	retired        map[string]bool
 	closed         bool
 	memory         budget
 	slots          chan struct{}
@@ -69,7 +73,7 @@ type Stats struct {
 func NewCacheWithBudget(b relation.Budget) *Cache {
 	return &Cache{modules: make(map[summaryKey]*list.Element),
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),
-		retired: make(map[string]bool), memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
+		memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
 	}
 }
 
@@ -122,7 +126,7 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if id != v.Identity() || id.RootID != k.root || id.Visibility != k.visibility || p.Version() != k.parser {
+	if id != v.Identity() || p.Version() != k.parser {
 		return nil, ErrRevoked
 	}
 	if err := v.Validate(ctx); err != nil {
@@ -146,7 +150,7 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 		return nil, err
 	}
 	c.mu.Lock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		c.mu.Unlock()
 		return nil, ErrRevoked
 	}
@@ -171,14 +175,14 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 		return nil, err
 	}
 	if resident {
-		err = c.admitResident(ctx, k.root, hit.data, transient)
+		err = c.admitResident(ctx, v.Identity().RootID, hit.data, transient)
 	}
 	if err == nil {
 		err = validateFile(ctx, v, k.file)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		err = ErrRevoked
 	}
 	if err == nil {
@@ -210,7 +214,7 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 // allocation reservation to shared work, never an editor lease or path.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
 	var data []byte
-	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient, func() (err error) {
+	a, done, err := c.reserveProjection(ctx, v.Identity().RootID, k.file.Size, transient, func() (err error) {
 		data, err = v.Read(ctx, k.file)
 		return err
 	})
@@ -227,7 +231,7 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 		return nil, err
 	}
 	c.mu.Lock()
-	if c.closed || c.retired[k.root] {
+	if c.closed {
 		c.mu.Unlock()
 		done()
 		return nil, ErrRevoked
@@ -303,11 +307,11 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	}
 	var release func()
 	if err == nil {
-		release, err = c.reserveResult(ctx, k.root, u)
+		release, err = c.retain(ctx, u.bytes())
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pending[k] != w || c.closed || c.retired[k.root] {
+	if c.pending[k] != w || c.closed {
 		if release != nil {
 			release()
 		}
@@ -331,40 +335,23 @@ func (c *Cache) drop(e *list.Element) {
 	c.stats.Evicted++
 }
 
-// Revoke permanently retires this incarnation. IDs cannot be reused.
-func (c *Cache) Revoke(root string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.retired[root] = true
-	c.discard(root)
-}
-
 // Close prevents new admissions, cancels pending parses and drops cache
 // ownership. Live readers retain their own charges until they release.
 func (c *Cache) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closed = true
-	c.discard("")
-	return nil
-}
-func (c *Cache) discard(root string) {
-	for k, e := range c.byKey {
-		if c.closed || k.root == root {
-			c.drop(e)
-		}
+	for _, e := range c.byKey {
+		c.drop(e)
 	}
-	for k, e := range c.modules {
-		if c.closed || k.root == root {
-			c.dropModule(e)
-		}
+	for _, e := range c.modules {
+		c.dropModule(e)
 	}
 	for k, w := range c.pending {
-		if c.closed || k.root == root {
-			w.cancel()
-			delete(c.pending, k)
-		}
+		w.cancel()
+		delete(c.pending, k)
 	}
+	return nil
 }
 
 var errOwnerCanceled = errors.New("source parse owner canceled")

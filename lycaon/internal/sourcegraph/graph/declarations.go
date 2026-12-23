@@ -8,15 +8,15 @@ import (
 )
 
 // DeclarationReader returns exact declarations for an already pinned syntax
-// entry. The key includes authorization, parser generation and byte digest.
+// entry. The key includes parser generation and byte digest.
 // Names and lines alone cannot supply a node identity or prove completeness.
 type DeclarationReader struct {
-	cache                     *Cache
-	root, visibility, version string
+	cache   *Cache
+	version string
 }
 
 func (s *Source) declarationReader() DeclarationReader {
-	return DeclarationReader{s.cache, s.id.RootID, s.id.Visibility, s.version}
+	return DeclarationReader{s.cache, s.version}
 }
 
 type declarationSummary struct {
@@ -33,7 +33,7 @@ type declaration struct {
 }
 
 func (r DeclarationReader) declarations(e *entry, file File, module string) *declarationSummary {
-	if e.key != (key{r.root, r.visibility, r.version, file}) {
+	if e.key != (key{r.version, file}) {
 		return nil
 	}
 	c := r.cache
@@ -62,7 +62,7 @@ func (c *Cache) remember(ctx context.Context, e *entry, d *document) {
 	for _, v := range d.definitions {
 		size += int64(len(v.name) + len(v.kind) + len(v.qualified))
 	}
-	release, err := c.memory.reserve(ctx, e.key.root, size, c.memory.external)
+	release, err := c.memory.retain(ctx, size)
 	if err != nil {
 		return
 	}

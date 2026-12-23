@@ -150,7 +150,7 @@ func (s *Source) valid(ctx context.Context) error {
 	}
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
-	if s.cache.closed || s.cache.retired[s.id.RootID] {
+	if s.cache.closed {
 		return ErrRevoked
 	}
 	return nil

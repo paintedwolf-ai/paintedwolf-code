@@ -155,16 +155,49 @@ func summaryContext(f File, layout sourceLayout) string {
 	return fingerprint(parts...)
 }
 
-// Reuse ordinary declaration lowering, masks, import handling and lexical
-// lookup. Only the cross-file step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary, error) {
+// loneDocument is a file bound by itself. Only a reference that other files
+// decide is left open.
+type loneDocument struct {
+	*document
+	modified    []string
+	pkg         string
+	packages    []packageExport
+	goFunctions []goFuncSlot
+}
+
+func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*loneDocument, error) {
 	a := newAnalysis(rows{}, demand{})
-	a.origins = a
 	a.layout = layout
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
-	d := a.docs[0]
+	d := &loneDocument{document: a.docs[0]}
+	if u.malformed {
+		return d, nil
+	}
+	for i := range u.nodes {
+		d.formImport(i)
+		d.loadImport(i)
+		d.slots(i)
+	}
+	d.modified = d.modifiedModules()
+	if u.file.Lang == "python" {
+		d.finalizePythonExports()
+	}
+	d.pkg, d.packages, d.goFunctions = extractDocNamespaces(d.document)
+	if u.file.Lang == "go" && d.pkg != "" {
+		d.packageName = d.pkg
+	}
+	return d, nil
+}
+
+// Reuse ordinary declaration lowering, masks, import handling and lexical
+// lookup. Only the cross-file step waits for the complete inventory.
+func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary, error) {
+	d, err := bindAlone(ctx, u, layout)
+	if err != nil {
+		return nil, err
+	}
 	names := layout.moduleNames(d.unit.file)
 	clonedNames := make([]string, len(names))
 	for i, name := range names {
@@ -191,18 +224,8 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 		sites: fileSites{nodes: len(d.unit.nodes)},
 	}
 	slots := make(map[int]int, len(d.definitions))
-	for i := range d.unit.nodes {
-		if !d.unit.malformed {
-			d.formImport(i)
-			d.loadImport(i)
-			d.slots(i)
-		}
-	}
 	m.exports.py = d.py
-	m.exports.modified = d.modifiedModules()
-	if d.unit.file.Lang == "python" {
-		d.finalizePythonExports()
-	}
+	m.exports.modified = d.modified
 	for i, n := range d.unit.nodes {
 		if dec, ok := d.decls[i]; ok {
 			slots[i] = len(m.exports.decls)
@@ -222,18 +245,14 @@ func summarize(ctx context.Context, u *unit, layout sourceLayout) (*fileSummary,
 	if d.unit.malformed {
 		return m, nil
 	}
-	pkg, pkgs, goFns := extractDocNamespaces(d)
-	if d.unit.file.Lang == "go" && pkg != "" {
-		d.packageName = pkg
-	}
-	for _, p := range pkgs {
+	for _, p := range d.packages {
 		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})
 	}
-	for _, g := range goFns {
+	for _, g := range d.goFunctions {
 		if slot, ok := slots[g.index]; ok {
 			m.exports.goFunctions = append(m.exports.goFunctions, goFuncExport{
 				dir:  strings.Clone(path.Dir(d.unit.file.Path)),
-				pkg:  strings.Clone(pkg),
+				pkg:  strings.Clone(d.pkg),
 				name: strings.Clone(g.name),
 				slot: slot,
 			})
@@ -293,7 +312,7 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, layout sourceLayout)
 	c := s.cache
 	sk := summaryKey{k, summaryContext(k.file, layout)}
 	c.mu.Lock()
-	if c.retired[k.root] || c.closed {
+	if c.closed {
 		c.mu.Unlock()
 		return nil, false, ErrRevoked
 	}
@@ -345,7 +364,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 		return nil, err
 	}
 	analysis := demand{"calls": true}.estimate(body.data)
-	free, err := c.reserveTransient(ctx, k.root, analysis, s.transient)
+	free, err := c.reserveTransient(ctx, s.id.RootID, analysis, s.transient)
 	if err != nil {
 		c.unpin(body)
 		return nil, err
@@ -365,13 +384,13 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 	if nodes < 0 || size < 0 {
 		return nil, ErrLimit
 	}
-	release, err := c.reserve(ctx, k.root, m.bytes(), c.memory.external)
+	release, err := c.retain(ctx, m.bytes())
 	if err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.retired[k.root] || c.closed {
+	if c.closed {
 		release()
 		return nil, ErrRevoked
 	}

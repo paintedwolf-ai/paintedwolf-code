@@ -92,9 +92,7 @@ func managedRoots(t *testing.T, w, peer workspace) *command {
 	})
 	testutil.FailErr(t, "workspace broker", err)
 	t.Cleanup(func() {
-		for _, entry := range f.Entries() {
-			c.cache.Revoke(entry.Key)
-		}
+		testutil.FailErr(t, "close cache", c.cache.Close())
 		if after := directoryState(t, dir); before != after {
 			t.Errorf("read-only query modified private storage: before=%s after=%s", before, after)
 		}

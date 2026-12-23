@@ -129,7 +129,7 @@ func Run(
 	search projectsource.DeclarationSearch,
 ) (Result, error) {
 	query := strings.TrimSpace(req.Query)
-	if utf8.RuneCountInString(query) < MinQueryRunes {
+	if utf8.RuneCountInString(query) < MinQueryRunes && !req.Exact || query == "" {
 		return Result{Symbols: []Match{}}, nil
 	}
 	if p == nil || len(p.SourceRoots()) == 0 {

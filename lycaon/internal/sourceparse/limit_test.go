@@ -87,9 +87,7 @@ func runWithin(t *testing.T, w workspace, limit int64, sql string) limitRun {
 	testutil.FailErr(t, "workspace broker", err)
 	var out bytes.Buffer
 	res, runErr := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "1"})
-	for _, entry := range f.Entries() {
-		cache.Revoke(entry.Key)
-	}
+	testutil.FailErr(t, "close cache", cache.Close())
 	testutil.FailErr(t, "release directory", directory.Close())
 	run := limitRun{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(runErr), peak: budget.peak, parses: int64(p.ParseCount()), held: budget.held, retired: retained.held, graphPeak: analysis.peak.Load()}
 	for line := range strings.Lines(out.String()) {

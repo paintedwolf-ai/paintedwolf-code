@@ -31,7 +31,7 @@ func TestMetadataAndInventoryDemand(t *testing.T) {
 		t.Fatalf("revocation missed: %v", err)
 	}
 	s.Close()
-	c.Revoke(l.id.RootID)
+	_ = c.Close()
 	if c.Stats().Bytes != 0 {
 		t.Fatalf("leak: %+v", c.Stats())
 	}
@@ -93,7 +93,7 @@ func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
 		t.Fatalf("repeated work: %+v", previous)
 	}
 	s.Close()
-	c.Revoke(v.id.RootID)
+	_ = c.Close()
 	if c.Stats().Bytes != 0 {
 		t.Fatal("unit remained pinned")
 	}

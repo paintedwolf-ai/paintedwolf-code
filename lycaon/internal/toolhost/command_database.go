@@ -112,7 +112,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
 				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
-				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
+				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, catalog.Syntax, parser, budget, execution, allow)
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
@@ -210,17 +210,9 @@ func incompleteMeaning(ctx context.Context, result shell.Result) (string, error)
 
 // databaseBroker is shared by managed command and Portable Python. It never
 // derives an identity, view or storage decision from the guest environment.
-func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
-	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, syntax *graph.Cache, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+	if frame == nil || syntax == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
-	}
-	retained, err := databaseCacheBudget()
-	if err != nil {
-		return nil, err
-	}
-	cache, err := frame.SyntaxCache(retained)
-	if err != nil {
-		return nil, err
 	}
 	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
@@ -240,7 +232,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
 			capture, closeReads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
 			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
+			source := graph.NewScopedSource(syntax, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
@@ -279,17 +271,3 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		return repomap.AttachAnalysisScope(child, current.owner, version)
 	}
 }
-
-// This account caps retained syntax across all open sessions. Source capture,
-// parsing scratch and statement buffers use each invocation's working account.
-var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return nil, err
-	}
-	m, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return nil, err
-	}
-	return projectpaths.DatabaseBudget{Memory: m}, nil
-})

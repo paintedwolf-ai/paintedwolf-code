@@ -2,11 +2,13 @@ package projectsource
 
 import (
 	"context"
-	"runtime"
-	"sync"
-	"sync/atomic"
+	"path"
+	"strings"
 	"time"
 )
+
+// DeclarationSearchHitCap bounds the lines one discovery pass returns.
+const DeclarationSearchHitCap = 200
 
 // DeclarationMatch selects how discovery matches a pattern in file content.
 type DeclarationMatch int
@@ -96,53 +98,6 @@ func DeclarationFilesFromHits(hits []DeclarationSearchHit) []DeclarationFile {
 	return files
 }
 
-// declarationParseWorkers bounds concurrent per-file parsing.
-func declarationParseWorkers(files int) int {
-	n := min(runtime.NumCPU(), 8)
-	return max(1, min(n, files))
-}
-
-// parseDeclarations outlines files concurrently; pick projects each file's
-// declarations, and results keep file order. incomplete reports files that
-// could not be read or analyzed.
-func parseDeclarations[T any](
-	ctx context.Context,
-	p ProjectSource,
-	files []DeclarationFile,
-	pick func(file DeclarationFile, symbols []SourceSymbol, content string) []T,
-) (perFile [][]T, incomplete bool) {
-	perFile = make([][]T, len(files))
-	var wg sync.WaitGroup
-	var sawIncomplete atomic.Bool
-	sem := make(chan struct{}, declarationParseWorkers(len(files)))
-	for i, file := range files {
-		if ctx.Err() != nil {
-			sawIncomplete.Store(true)
-			break
-		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			symbols, content, ok := ReadSourceDeclarations(ctx, p, file.RootID, file.Path)
-			if !ok {
-				sawIncomplete.Store(true)
-				return
-			}
-			perFile[i] = pick(file, symbols, content)
-		}()
-	}
-	wg.Wait()
-	return perFile, sawIncomplete.Load()
-}
-
-// ReadSourceDeclarations reads and analyzes one root-relative source file.
-func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, bool) {
-	syms, content, _, ok := ReadSourceDeclarationsVersioned(ctx, p, rootID, rel)
-	return syms, content, ok
-}
-
 // ReadSourceDeclarationsVersioned reads and analyzes one root-relative source
 // file through the root-confined reader, returning the raw content SHA-256
 // observed at that exact read alongside the extracted declarations and text.
@@ -214,3 +169,36 @@ type DeclarationCoverage struct {
 }
 
 func (c DeclarationCoverage) Incomplete() bool { return c.Limited || len(c.Gaps) != 0 }
+
+func filepathToSlash(p string) string {
+	s := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	s = strings.TrimPrefix(s, "/")
+	s = path.Clean("/" + s)
+	s = strings.TrimPrefix(s, "/")
+	if s == "." {
+		return ""
+	}
+	return s
+}
+
+// DeclarationLine extracts the trimmed source line at a declaration.
+func DeclarationLine(content string, line int) string {
+	if line < 1 || content == "" {
+		return ""
+	}
+	start := 0
+	cur := 1
+	for i := 0; i < len(content); i++ {
+		if content[i] == '\n' {
+			if cur == line {
+				return strings.TrimSpace(content[start:i])
+			}
+			cur++
+			start = i + 1
+		}
+	}
+	if cur == line {
+		return strings.TrimSpace(content[start:])
+	}
+	return ""
+}

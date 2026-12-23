@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -290,7 +291,6 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *api.Session, rows []map[string]any, claim prompts.DatabaseClaim, example, route string, warm bool) {
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
-	retained := databaseCacheBudget(t)
 	frame := service.DatabaseFrame(ctx, sess, "fixture")
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
 	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
@@ -321,8 +321,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		}
 	}
 	checkIdentity()
-	cache, err := frame.SyntaxCache(retained)
-	testutil.FailErr(t, "cache", err)
+	cache := sourcecatalog.Process().Syntax
 	before := cache.Stats()
 	listing := callComposedProgram(t, f, example)
 	tables := strings.Fields(listing.Stdout)

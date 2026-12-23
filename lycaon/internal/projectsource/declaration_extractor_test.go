@@ -23,7 +23,7 @@ func writeDeclFixture(t *testing.T, root, rel, content string) {
 
 // TestA07MultiLanguageCompleteDeclarationInventory exercises A07 end to end:
 // Go, TypeScript, Python, Rust, C declarations; >250 matches across >60 files
-// (exceeding OutlineFileCap=48, MaxLimit=200, and DefinitionSearchHitCap=200);
+// (exceeding OutlineFileCap=48, MaxLimit=200, and DeclarationSearchHitCap=200);
 // duplicate names, 1-letter names, synthetic headings excluded, atomic edit/rename/delete,
 // session-scoped draft overlays, partial parse errors, parser-version upgrade,
 // and warm exact/prefix lookup opening zero unchanged files.
@@ -219,11 +219,6 @@ int SharedDecl(int n) {
 
 func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 	ext := DefaultDeclarationExtractor()
-	ce, ok := ext.(declindex.ConcurrentDeclarationExtractor)
-	if !ok || !ce.ConcurrentSafe() {
-		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
-	}
-
 	samples := []struct {
 		path string
 		body string
