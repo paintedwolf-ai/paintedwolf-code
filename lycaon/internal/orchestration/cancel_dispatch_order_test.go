@@ -152,8 +152,11 @@ func TestDispatchKeepsErrorsThatAreNotABatchAbort(t *testing.T) {
 		requireRawError(t, <-run.finished, context.Canceled)
 	})
 	t.Run("every probe fails", func(t *testing.T) {
-		orch, request := newDispatchRun(t, &recordingWorkers{failStages: map[string]bool{"probe-0": true, "probe-1": true}},
-			packTopologySpec(2, orchestration.MergeFirstValid))
+		workers := &recordingWorkers{
+			TopologyWorkers: orchestration.NewMemoryTopologyWorkers(),
+			failStages:      map[string]bool{"probe-0": true, "probe-1": true},
+		}
+		orch, request := newDispatchRun(t, workers, packTopologySpec(2, orchestration.MergeFirstValid))
 		_, err := orch.Run(t.Context(), request)
 		requireRawError(t, err, nil)
 	})
