@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -280,7 +281,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	if err := native.RegisterTerminalSessionTools(rt.Registry, bgReg); err != nil {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
 	}
-	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil)); err != nil {
+	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil, processruns.Discard)); err != nil {
 		contractcheck.FailErr(t, "heldtools.Register failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
