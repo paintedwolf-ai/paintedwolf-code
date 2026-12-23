@@ -754,6 +754,10 @@ func collectAuthorizedDirEntries(
 			samples = append(samples, name)
 		}
 	}
+	// allowRead also answers false when the budget ends during its check.
+	if ctx.Err() != nil {
+		return 0, 0, false, false, nil
+	}
 	sort.Strings(samples)
 	return directFiles, directDirs, true, truncated, samples
 }
