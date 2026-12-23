@@ -294,8 +294,8 @@ type stubWorkflowManifest struct {
 	ok       bool
 }
 
-func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error { return nil }
-func (s stubWorkflowManifest) CurrentPhase(context.Context, string) string         { return "" }
+func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error  { return nil }
+func (s stubWorkflowManifest) CurrentPhase(context.Context, string) (string, error) { return "", nil }
 func (s stubWorkflowManifest) ActiveReviewVerdictPending(context.Context, string) (bool, error) {
 	return false, nil
 }

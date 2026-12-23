@@ -49,7 +49,7 @@ type WorkflowRuns interface {
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
 	AssertSessionRunnable(ctx context.Context, sessionID string) error
-	CurrentPhase(ctx context.Context, sessionID string) string
+	CurrentPhase(ctx context.Context, sessionID string) (string, error)
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
 	ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error)
 	PendingObligations(ctx context.Context, sessionID string) (workflowfacts.PendingObligations, error)
