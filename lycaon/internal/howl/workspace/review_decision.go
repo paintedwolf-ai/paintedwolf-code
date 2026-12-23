@@ -115,8 +115,7 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 		item.State = ReviewCanceled
 		return item, r.save(ctx, item, ReviewReady)
 	}
-	switch item.State {
-	case ReviewApplied, ReviewPartial, ReviewFailed:
+	if item.State == ReviewApplied || item.State == ReviewPartial || item.State == ReviewFailed {
 		return item, nil
 	}
 	if !item.State.Offers(ActionApply) {

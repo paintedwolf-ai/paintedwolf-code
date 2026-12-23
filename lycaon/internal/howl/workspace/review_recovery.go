@@ -32,8 +32,7 @@ func (r *Reviews) Reconcile(ctx context.Context, id, digest string, observe Obse
 		return Review{}, err
 	}
 	from := item.State
-	switch from {
-	case ReviewApplied, ReviewFailed:
+	if from == ReviewApplied || from == ReviewFailed {
 		return item, nil
 	}
 	if !from.Offers(ActionReconcile) {
