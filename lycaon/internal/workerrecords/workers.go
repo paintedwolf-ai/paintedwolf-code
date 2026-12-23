@@ -325,7 +325,7 @@ func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason 
 	if reason == "" {
 		return CloseReceipt{}, ErrReasonRequired
 	}
-	return run(ctx, s, actor, op, "close_worker", []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
+	return run(ctx, s, actor, op, db.WorkerOperationCloseWorker, []string{workerID, reason}, func(q *db.Queries, _ *sql.Tx) (CloseReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return CloseReceipt{}, err

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -430,8 +431,6 @@ func (r *Runtime) recordBatchAbortIntent(
 	return &intent, nil
 }
 
-const batchAbortJobCancelKind = "topology_batch_abort_job"
-
 func batchAbortJobCancelOpID(batchID, jobID string) string {
 	return "topology:" + strings.TrimSpace(batchID) + ":abort:job:" + strings.TrimSpace(jobID)
 }
@@ -444,7 +443,7 @@ func withBatchAbortCancelOwnership(ctx context.Context, sessionID, batchID, jobI
 	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
 		OperationID: batchAbortJobCancelOpID(batchID, jobID),
 		SessionID:   strings.TrimSpace(sessionID),
-		Kind:        batchAbortJobCancelKind,
+		Kind:        db.WorkerOperationBatchAbortJob,
 		BatchID:     strings.TrimSpace(batchID),
 	})
 }
@@ -453,7 +452,7 @@ func withBatchAbortHeldCancelOwnership(ctx context.Context, sessionID, batchID, 
 	return worker.WithCancelOwnership(ctx, worker.CancelOwnership{
 		OperationID: batchAbortHeldCancelOpID(batchID, unitID),
 		SessionID:   strings.TrimSpace(sessionID),
-		Kind:        batchAbortJobCancelKind,
+		Kind:        db.WorkerOperationBatchAbortJob,
 		BatchID:     strings.TrimSpace(batchID),
 	})
 }
@@ -474,7 +473,7 @@ func (r *Runtime) abortWonInStorage(
 			if err != nil {
 				return false, err
 			}
-			if ok && kind == batchAbortJobCancelKind {
+			if ok && kind == db.WorkerOperationBatchAbortJob {
 				return true, nil
 			}
 		}
@@ -483,7 +482,7 @@ func (r *Runtime) abortWonInStorage(
 			if err != nil {
 				return false, err
 			}
-			if ok && kind == batchAbortJobCancelKind {
+			if ok && kind == db.WorkerOperationBatchAbortJob {
 				return true, nil
 			}
 		}
