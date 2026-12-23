@@ -116,12 +116,15 @@ func recordsShellStep(main string, attach, sql []string) wiring.CitableStep {
 func recordsPythonStep(main string, attach, sql []string) wiring.CitableStep {
 	return recordScript(fmt.Sprintf(`import os, sqlite3
 db = os.environ["db"]
-con = sqlite3.connect(f"{db}/%s.db")
-for i, name in enumerate(%s):
-    con.execute(f"ATTACH DATABASE ? AS db{i + 1}", (f"{db}/{name}",))
-for sql in %s:
-    for row in con.execute(sql):
-        print("~".join(str(v) for v in row))
+try:
+    con = sqlite3.connect(f"{db}/%s.db")
+    for i, name in enumerate(%s):
+        con.execute(f"ATTACH DATABASE ? AS db{i + 1}", (f"{db}/{name}",))
+    for sql in %s:
+        for row in con.execute(sql):
+            print("~".join(str(v) for v in row))
+except sqlite3.DatabaseError as err:
+    print("refused~" + err.host_code)
 `, main, pythonList(attach), pythonList(sql)))
 }
 
@@ -148,6 +151,20 @@ func recordsTurn(t *testing.T, run *secretSinkRun, steps ...wiring.CitableStep) 
 	t.Helper()
 	earlier := run.script.Steps
 	return runRecordSteps(t, run, slices.Concat(earlier, steps)...)[len(earlier):]
+}
+
+// partialStdout returns the rows of a read whose evidence is incomplete, which
+// sqlite3 reports as status 3 and Python as a warning.
+func partialStdout(t *testing.T, out *wire.ToolResult, tool string) string {
+	t.Helper()
+	if tool != "command" {
+		return completedProbeStdout(t, out, tool)
+	}
+	result, ok := probeOutcome(t, out)
+	if !ok || result.Status != 3 || result.Refusal != nil {
+		t.Fatalf("want rows with incomplete evidence, got %+v", result)
+	}
+	return result.Stdout
 }
 
 func sorted(values []string) []string {
@@ -180,7 +197,7 @@ func TestApplicationRecordsKeepEachRootsRowsApart(t *testing.T) {
 	results := recordsTurn(t, r.run, steps...)
 	for i, out := range results {
 		surface, view := surfaces[i/len(views)], views[i%len(views)]
-		got := recordsRows(completedProbeStdout(t, out, surface.tool))
+		got := recordsRows(partialStdout(t, out, surface.tool))
 		for key, want := range view.want {
 			if !slices.Equal(got[key], want) {
 				t.Errorf("%s over %s: %s = %q, want %q", surface.tool, view.main, key, got[key], want)
@@ -232,8 +249,9 @@ func TestApplicationRecordsWithheldAndRevoked(t *testing.T) {
 	}
 	pythonRefused := func(out *wire.ToolResult, code policycode.Code) {
 		t.Helper()
-		if out.Tool != "python" || !slices.ContainsFunc(out.Feedback, func(f wire.ToolFeedback) bool { return f.Code == code.String() }) || strings.Contains(out.Content, recordsNote) {
-			t.Errorf("want Python refusal %s, got %s %+v", code, out.Outcome, out.Feedback)
+		got := recordsRows(completedProbeStdout(t, out, "python"))
+		if len(got) != 1 || !slices.Equal(got["refused"], []string{code.String()}) {
+			t.Errorf("want Python refusal %s alone, got %q", code, got)
 		}
 	}
 	out := recordsTurn(t, r.run, recordsShellStep("alpha", []string{"gamma.db"}, foreign), recordsPythonStep("alpha", []string{"gamma.db"}, foreign))

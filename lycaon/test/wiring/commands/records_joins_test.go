@@ -10,10 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
-	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	scanmock "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -42,29 +39,6 @@ func joinsWrite(t *testing.T, dir string, files map[string]string) {
 		path := filepath.Join(dir, name)
 		testutil.FailErr(t, "create "+name, os.MkdirAll(filepath.Dir(path), 0o750))
 		testutil.FailErr(t, "write "+name, os.WriteFile(path, []byte(body), 0o600))
-	}
-}
-
-// joinsScan completes one scan of dir as its files are now.
-func joinsScan(t *testing.T, h *wiring.Harness, dir string, findings ...wire.SecurityFinding) {
-	t.Helper()
-	store := scan.NewSQLStore(h.DB)
-	coordinator := scantest.Coordinator(t, store, nil)
-	scanner := &scanmock.MockScanner{}
-	coordinator.Registry = &scanmock.MockRegistry{Scanner: scanner}
-	snapshot, _, err := coordinator.PublishSourceGeneration(t.Context(), dir)
-	testutil.FailErr(t, "publish scanned source", err)
-	_, err = coordinator.Enqueue(t.Context(), scan.EnqueueRequest{
-		ProjectDir: dir, Categories: []wire.ScanCategory{wire.ScanCategorySecurity}, ScannerID: scanner.ID(),
-		SourceSnapshotID: snapshot.ID, Trigger: wire.ScanTriggerManual,
-	})
-	testutil.FailErr(t, "enqueue scan", err)
-	claimed, err := store.Runs.ClaimNext(t.Context())
-	testutil.FailErr(t, "claim scan", err)
-	won, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{FindingsCount: len(findings), Findings: findings})
-	testutil.FailErr(t, "complete scan", err)
-	if !won {
-		t.Fatal("another worker completed the scan")
 	}
 }
 
@@ -104,14 +78,21 @@ func TestApplicationJoinsKeepVersionsAndRootsApart(t *testing.T) {
 	beta := t.TempDir()
 	joinsWrite(t, beta, map[string]string{"go.mod": joinsModule, "shop.go": joinsGo})
 	betaID := run.h.AttachProjectRoot(t, sess.ProjectID, beta)
-	for label, where := range map[string]string{"alpha": "is_primary = 1", "beta": "id = '" + betaID + "'"} {
-		_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE project_id = ? AND "+where, label, sess.ProjectID)
-		testutil.FailErr(t, "label "+label, err)
+	joinsLabels(t, run.h, sess.ProjectID, betaID)
+	alphaDir, err := scan.CanonicalPath(run.dir)
+	testutil.FailErr(t, "canonical folder", err)
+	pass := startScanPass(t, run.h, sess.ProjectID)
+	for range 2 {
+		run.h.SettleNextScan(t, pass, func(dir string) []wire.SecurityFinding {
+			if dir != alphaDir {
+				return nil
+			}
+			return []wire.SecurityFinding{
+				findingstest.Finding("dep-go", wire.FindingLevelHigh, "vulnerable library", "go.mod", 3),
+				findingstest.Finding("dep-none", wire.FindingLevelHigh, "unused library", "go.mod", 2),
+			}
+		})
 	}
-	joinsScan(t, run.h, run.dir,
-		findingstest.Finding("dep-go", wire.FindingLevelHigh, "vulnerable library", "go.mod", 3),
-		findingstest.Finding("dep-none", wire.FindingLevelHigh, "unused library", "go.mod", 2),
-	)
 
 	reach := []string{"dep-go|example.org/lib|Checkout|", "dep-go|example.org/lib|Refund|", "dep-go|example.org/lib|Total|Checkout"}
 	joinsWant(t, "reach of a current finding", joinsRows(t, run, joinsReach(joinsCurrent)), reach...)
@@ -127,7 +108,7 @@ func TestApplicationJoinsKeepVersionsAndRootsApart(t *testing.T) {
 	foreign := "SELECT count(*) FROM db1.scan_findings; SELECT count(*) FROM scan_findings f JOIN db1.package_evidence p ON" + joinsCurrent
 	joinsWant(t, "findings of the other root, then the join across roots", joinsRows(t, run, foreign), "0", "1")
 
-	churn := "SELECT g.path, count(DISTINCT g.sha), count(DISTINCT d.id) FROM git_commit_files g LEFT JOIN definitions d ON d.path = g.path WHERE g.path LIKE '%.go' GROUP BY g.path"
+	churn := "SELECT g.path, count(DISTINCT g.sha), count(DISTINCT d.id) FROM git_commit_files g LEFT JOIN definitions d ON d.path = g.path AND d.kind = 'function' WHERE g.path LIKE '%.go' GROUP BY g.path"
 	joinsWant(t, "churn against structure on a detached HEAD", joinsRows(t, run, churn), "shop.go|2|3")
 	joinsWant(t, "churn in a root with no repository", joinsRows(t, run, "SELECT count(*) FROM db1.git_commit_files"), "0")
 
