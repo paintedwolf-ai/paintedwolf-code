@@ -413,7 +413,7 @@ func (d *ProgramDispatcher) NativeBound(name string) bool {
 }
 
 func (d *ProgramDispatcher) BaseEnvironment() []string {
-	return d.run.baseEnv
+	return d.run.launch.environment
 }
 
 type trackingWriter struct {
