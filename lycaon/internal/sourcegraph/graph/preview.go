@@ -151,6 +151,11 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return relation.Preview{}, err
 	}
 	checked := selectNodes(after.live)
+	for _, h := range q.hunks {
+		if d := checked.docs[h.Path]; d == nil || d.unit.generated {
+			return refusal("unsafe_rename")
+		}
+	}
 	if !q.preserved(checked) {
 		return refusal("binding_changed")
 	}
