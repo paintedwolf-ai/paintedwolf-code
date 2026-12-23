@@ -335,7 +335,7 @@ func FormatParamFlag(p ParamValue) string {
 }
 
 // ShellQuote wraps s in safe POSIX shell single quotes, escaping embedded
-// single quotes as '\'' so every character survives shell parsing verbatim.
+// single quotes as '\” so every character survives shell parsing verbatim.
 func ShellQuote(s string) string {
 	if s == "" {
 		return "''"

@@ -205,7 +205,7 @@ type workConn struct {
 	changed, settled int64
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
-	txTally, stmtTally *WorkTally
+	txTally, stmtTally     *WorkTally
 	inTx                   bool
 	observe                CommitObserver
 	revTracker             *revisionTracker

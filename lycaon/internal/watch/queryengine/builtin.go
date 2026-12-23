@@ -23,28 +23,28 @@ const (
 
 // ParsedBuiltin is the typed result of parsing a `wait` or `subscribe` argv.
 type ParsedBuiltin struct {
-	Kind      BuiltinKind
+	Kind BuiltinKind
 	// Bash job wait fields (when Kind == BuiltinBashJobWait).
-	WaitNext  bool   // -n
-	WaitVar   string // -p VAR
-	JobIDs    []string
+	WaitNext bool   // -n
+	WaitVar  string // -p VAR
+	JobIDs   []string
 	// Handle wait / control fields.
 	Handle    string
 	ControlOp string // stop | pause | resume | deliver
 	// Query wait / subscribe fields.
-	Database  string // empty means default "$db/records.db" for wait when records row exists
-	SQL       string
-	Mode      sqlshape.Mode
-	On        []sqlshape.Transition
-	Keys      []string
-	Since     sqlshape.Since
-	Params    []sqlshape.ParamValue
-	Attached  map[string]string
-	Preview   bool
-	Repeat    bool
-	Deliver   string // collect | wake
-	Expires   string
-	Standing  bool
+	Database string // empty means default "$db/records.db" for wait when records row exists
+	SQL      string
+	Mode     sqlshape.Mode
+	On       []sqlshape.Transition
+	Keys     []string
+	Since    sqlshape.Since
+	Params   []sqlshape.ParamValue
+	Attached map[string]string
+	Preview  bool
+	Repeat   bool
+	Deliver  string // collect | wake
+	Expires  string
+	Standing bool
 }
 
 // ParseWaitArgs parses the arguments following `wait` (argv[1:]).

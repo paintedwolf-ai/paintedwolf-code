@@ -75,6 +75,13 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: repository, contract: observed }
+      keys:
+        - { columns: [path], stability: stable, disclosure: retained }
   git_worktree:
     database: root
     kind: root
@@ -84,14 +91,6 @@ relations:
     persistable: true
     completeness: git_history
     reader: none
-
-    watch:
-      kind: state
-      revision_scope: project
-      revision_inputs:
-        - { store: repository, contract: observed }
-      keys:
-        - { columns: [path], stability: stable, disclosure: retained }
   messages:
     database: records
     kind: session
@@ -183,7 +182,6 @@ relations:
       - { field: heldtools.resultPayload.handle, column: held_id }
       - { field: heldtools.resultPayload.codes, column: rejection_codes }
       - { field: heldtools.resultPayload.result, column: result_handle }
-
     watch:
       unwatchable_reason: feeds_delivery
   source_files:
@@ -264,7 +262,7 @@ relations:
       revision_inputs:
         - { store: source_catalog, contract: observed }
       keys:
-        - { columns: [ordinal], stability: stable, disclosure: retained }
+        - { columns: [epoch, seq], stability: stable, disclosure: retained }
   source_lines:
     database: root
     kind: root
@@ -290,7 +288,6 @@ relations:
     fields:
       - { field: survey.sourceHistoryResponse.diff, column: text }
       - { field: survey.sourceHistoryResponse.base_version_id, column: base_version_id }
-
   workers:
     database: records
     kind: coordination
@@ -388,7 +385,6 @@ relations:
       - { field: api.Finding.has_body, drop: derived }
       - { field: api.Finding.agent, column: agent }
       - { field: api.Finding.recorded_at, column: created_at }
-
     watch:
       kind: state
       revision_scope: session
@@ -443,7 +439,6 @@ relations:
     completeness: delivery_only
     fields:
       - { field: review.reviewSubjectResult.next_cursor, drop: paging }
-
   scan_passes:
     database: root
     kind: root
@@ -757,7 +752,6 @@ relations:
     persistable: false
     completeness: ledger_window
     reader: none
-
   host_resources:
     database: records
     kind: sandbox

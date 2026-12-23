@@ -14,57 +14,57 @@ const (
 
 // FunctionSpec is one entry in the typed watchfunctions catalog.
 type FunctionSpec struct {
-	Name                     string
-	Class                    FunctionClass
-	Aggregate                bool
-	OrderSensitive           bool
-	OrderInsensitiveIfInt    bool // sum, avg, total are order-insensitive only when input is proven INTEGER
-	Reads                    []string
+	Name                  string
+	Class                 FunctionClass
+	Aggregate             bool
+	OrderSensitive        bool
+	OrderInsensitiveIfInt bool // sum, avg, total are order-insensitive only when input is proven INTEGER
+	Reads                 []string
 }
 
 // watchFunctions is the closed catalog of SQLite and host functions for subscriptions.
 var watchFunctions = map[string]FunctionSpec{
 	// Deterministic scalar functions
-	"abs":             {Name: "abs", Class: FuncDeterministic},
-	"char":            {Name: "char", Class: FuncDeterministic},
-	"coalesce":        {Name: "coalesce", Class: FuncDeterministic},
-	"concat":          {Name: "concat", Class: FuncDeterministic},
-	"concat_ws":       {Name: "concat_ws", Class: FuncDeterministic},
-	"format":          {Name: "format", Class: FuncDeterministic},
-	"glob":            {Name: "glob", Class: FuncDeterministic},
-	"hex":             {Name: "hex", Class: FuncDeterministic},
-	"ifnull":          {Name: "ifnull", Class: FuncDeterministic},
-	"iif":             {Name: "iif", Class: FuncDeterministic},
-	"instr":           {Name: "instr", Class: FuncDeterministic},
-	"length":          {Name: "length", Class: FuncDeterministic},
-	"like":            {Name: "like", Class: FuncDeterministic},
-	"lower":           {Name: "lower", Class: FuncDeterministic},
-	"ltrim":           {Name: "ltrim", Class: FuncDeterministic},
-	"max":             {Name: "max", Class: FuncDeterministic, Aggregate: true},
-	"min":             {Name: "min", Class: FuncDeterministic, Aggregate: true},
-	"nullif":          {Name: "nullif", Class: FuncDeterministic},
-	"octet_length":    {Name: "octet_length", Class: FuncDeterministic},
-	"printf":          {Name: "printf", Class: FuncDeterministic},
-	"quote":           {Name: "quote", Class: FuncDeterministic},
-	"replace":         {Name: "replace", Class: FuncDeterministic},
-	"round":           {Name: "round", Class: FuncDeterministic},
-	"rtrim":           {Name: "rtrim", Class: FuncDeterministic},
-	"sign":            {Name: "sign", Class: FuncDeterministic},
-	"substr":          {Name: "substr", Class: FuncDeterministic},
-	"substring":       {Name: "substring", Class: FuncDeterministic},
-	"trim":            {Name: "trim", Class: FuncDeterministic},
-	"typeof":          {Name: "typeof", Class: FuncDeterministic},
-	"unhex":           {Name: "unhex", Class: FuncDeterministic},
-	"unicode":         {Name: "unicode", Class: FuncDeterministic},
-	"upper":           {Name: "upper", Class: FuncDeterministic},
-	"zeroblob":        {Name: "zeroblob", Class: FuncDeterministic},
-	"json":            {Name: "json", Class: FuncDeterministic},
-	"json_array":      {Name: "json_array", Class: FuncDeterministic},
+	"abs":               {Name: "abs", Class: FuncDeterministic},
+	"char":              {Name: "char", Class: FuncDeterministic},
+	"coalesce":          {Name: "coalesce", Class: FuncDeterministic},
+	"concat":            {Name: "concat", Class: FuncDeterministic},
+	"concat_ws":         {Name: "concat_ws", Class: FuncDeterministic},
+	"format":            {Name: "format", Class: FuncDeterministic},
+	"glob":              {Name: "glob", Class: FuncDeterministic},
+	"hex":               {Name: "hex", Class: FuncDeterministic},
+	"ifnull":            {Name: "ifnull", Class: FuncDeterministic},
+	"iif":               {Name: "iif", Class: FuncDeterministic},
+	"instr":             {Name: "instr", Class: FuncDeterministic},
+	"length":            {Name: "length", Class: FuncDeterministic},
+	"like":              {Name: "like", Class: FuncDeterministic},
+	"lower":             {Name: "lower", Class: FuncDeterministic},
+	"ltrim":             {Name: "ltrim", Class: FuncDeterministic},
+	"max":               {Name: "max", Class: FuncDeterministic, Aggregate: true},
+	"min":               {Name: "min", Class: FuncDeterministic, Aggregate: true},
+	"nullif":            {Name: "nullif", Class: FuncDeterministic},
+	"octet_length":      {Name: "octet_length", Class: FuncDeterministic},
+	"printf":            {Name: "printf", Class: FuncDeterministic},
+	"quote":             {Name: "quote", Class: FuncDeterministic},
+	"replace":           {Name: "replace", Class: FuncDeterministic},
+	"round":             {Name: "round", Class: FuncDeterministic},
+	"rtrim":             {Name: "rtrim", Class: FuncDeterministic},
+	"sign":              {Name: "sign", Class: FuncDeterministic},
+	"substr":            {Name: "substr", Class: FuncDeterministic},
+	"substring":         {Name: "substring", Class: FuncDeterministic},
+	"trim":              {Name: "trim", Class: FuncDeterministic},
+	"typeof":            {Name: "typeof", Class: FuncDeterministic},
+	"unhex":             {Name: "unhex", Class: FuncDeterministic},
+	"unicode":           {Name: "unicode", Class: FuncDeterministic},
+	"upper":             {Name: "upper", Class: FuncDeterministic},
+	"zeroblob":          {Name: "zeroblob", Class: FuncDeterministic},
+	"json":              {Name: "json", Class: FuncDeterministic},
+	"json_array":        {Name: "json_array", Class: FuncDeterministic},
 	"json_array_length": {Name: "json_array_length", Class: FuncDeterministic},
-	"json_extract":    {Name: "json_extract", Class: FuncDeterministic},
-	"json_object":     {Name: "json_object", Class: FuncDeterministic},
-	"json_type":       {Name: "json_type", Class: FuncDeterministic},
-	"json_valid":      {Name: "json_valid", Class: FuncDeterministic},
+	"json_extract":      {Name: "json_extract", Class: FuncDeterministic},
+	"json_object":       {Name: "json_object", Class: FuncDeterministic},
+	"json_type":         {Name: "json_type", Class: FuncDeterministic},
+	"json_valid":        {Name: "json_valid", Class: FuncDeterministic},
 
 	// Deterministic aggregates
 	"count": {Name: "count", Class: FuncDeterministic, Aggregate: true},
@@ -79,14 +79,14 @@ var watchFunctions = map[string]FunctionSpec{
 	"json_group_object": {Name: "json_group_object", Class: FuncDeterministic, Aggregate: true, OrderSensitive: true},
 
 	// Nondeterministic functions
-	"random":         {Name: "random", Class: FuncNondeterministic},
-	"randomblob":     {Name: "randomblob", Class: FuncNondeterministic},
-	"changes":        {Name: "changes", Class: FuncNondeterministic},
-	"total_changes":  {Name: "total_changes", Class: FuncNondeterministic},
+	"random":            {Name: "random", Class: FuncNondeterministic},
+	"randomblob":        {Name: "randomblob", Class: FuncNondeterministic},
+	"changes":           {Name: "changes", Class: FuncNondeterministic},
+	"total_changes":     {Name: "total_changes", Class: FuncNondeterministic},
 	"last_insert_rowid": {Name: "last_insert_rowid", Class: FuncNondeterministic},
-	"likelihood":     {Name: "likelihood", Class: FuncDeterministic},
-	"likely":         {Name: "likely", Class: FuncDeterministic},
-	"unlikely":       {Name: "unlikely", Class: FuncDeterministic},
+	"likelihood":        {Name: "likelihood", Class: FuncDeterministic},
+	"likely":            {Name: "likely", Class: FuncDeterministic},
+	"unlikely":          {Name: "unlikely", Class: FuncDeterministic},
 
 	// Temporal functions (require affirmative argument proof)
 	"date":      {Name: "date", Class: FuncTemporal},
