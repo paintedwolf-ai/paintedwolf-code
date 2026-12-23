@@ -399,7 +399,7 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	testutil.FailErr(t, "store", err)
 	for _, change := range []string{"UPDATE decl_incarnation SET token=randomblob(16)", "DROP TABLE decl_incarnation"} {
 		store.drainAndCloseDB()
-		db, err := connectDB(ctx, store.File(), false)
+		db, err := openDB(ctx, store.File())
 		testutil.FailErr(t, "open existing database", err)
 		_, err = db.ExecContext(ctx, change)
 		testutil.FailErr(t, "simulate replaced or legacy owner", err)
