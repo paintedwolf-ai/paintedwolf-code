@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.database_discovery, paintedwolf.next_steps, painted
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-emit: guard:scan_drilldown
 message: Scan id not found for this root
 what: scan_id does not match a stored scan row in this root database.
 cause: The supplied id is missing, truncated, stale, or belongs to a different root.
