@@ -595,7 +595,7 @@ func TestA4LanguageInventoryExactSetEquality(t *testing.T) {
 func TestA4SupportedLanguageMatrix(t *testing.T) {
 	for _, fx := range a4LanguageFixtures {
 		t.Run(fx.lang, func(t *testing.T) {
-			out := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.src))
+			out := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.src))
 			if out.Language != fx.lang {
 				t.Fatalf("detected language = %q, want %q (skip=%+v failure=%v)", out.Language, fx.lang, out.Skip, out.Failure)
 			}
@@ -635,13 +635,13 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 					}
 				}
 				// Verify call-only file retains @reference.call at exact line before early return.
-				callOnly := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.callOnlySrc))
+				callOnly := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.callOnlySrc))
 				if !hasCallAtLine(callOnly.Calls, fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line) {
 					t.Errorf("call-only file for %s lost call %q@%d: calls=%+v skip=%+v",
 						fx.lang, fx.callOnlyWant.name, fx.callOnlyWant.line, callOnly.Calls, callOnly.Skip)
 				}
 				// Verify comments/strings do not produce false @reference.call captures.
-				look := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.lookalikeSrc))
+				look := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.lookalikeSrc))
 				if hasCallNamed(look.Calls, fx.lang, fx.lookalikeName) {
 					t.Errorf("lookalike comment/string for %s produced false call %q: %+v", fx.lang, fx.lookalikeName, look.Calls)
 				}
@@ -660,13 +660,13 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 				if bodyEditedSrc == fx.src {
 					t.Fatalf("bodyEditFrom %q did not match fixture for %s", fx.bodyEditFrom, fx.lang)
 				}
-				outBody := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(bodyEditedSrc))
+				outBody := repomap.NavigationTags(t.Context(), fx.filename, []byte(bodyEditedSrc))
 				assertOnlyCallableBodyChanged(t, fx.lang, out.Callables, outBody.Callables, "", fx.wantCallableName)
 				sigEditedSrc := strings.Replace(fx.src, fx.sigEditFrom, fx.sigEditTo, 1)
 				if sigEditedSrc == fx.src {
 					t.Fatalf("sigEditFrom %q did not match fixture for %s", fx.sigEditFrom, fx.lang)
 				}
-				outSig := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(sigEditedSrc))
+				outSig := repomap.NavigationTags(t.Context(), fx.filename, []byte(sigEditedSrc))
 				assertOnlyCallableHeaderChanged(t, fx.lang, out.Callables, outSig.Callables, "", fx.wantCallableName)
 			} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
 				// Declarative formats (excluding embedded script blocks in HTML/Vue) must not invent call rows.
@@ -696,7 +696,7 @@ func hasCallAtLine(calls []repomap.CallReference, lang, want string, line int) b
 
 func assertFixtureExtraction(t *testing.T, filename string, fx a4LanguageFixture) {
 	t.Helper()
-	out := repomap.TagsFromBytes(t.Context(), filename, []byte(fx.src))
+	out := repomap.NavigationTags(t.Context(), filename, []byte(fx.src))
 	if out.Language != fx.lang {
 		t.Fatalf("%s: detected language = %q, want %q (skip=%+v failure=%v)", filename, out.Language, fx.lang, out.Skip, out.Failure)
 	}
@@ -776,7 +776,7 @@ func TestA4ProductionAliasesAndSpecialFilenames(t *testing.T) {
 		if det.Grammar == nil || (det.Grammar.Name != "javascript" && det.Grammar.Name != "jsx") {
 			t.Fatalf("Detect(Card.jsx) = %+v, want javascript/jsx", det.Grammar)
 		}
-		out := repomap.TagsFromBytes(t.Context(), "Card.jsx", []byte(jsxSrc))
+		out := repomap.NavigationTags(t.Context(), "Card.jsx", []byte(jsxSrc))
 		if out.Failure != nil || !hasCallAtLine(out.Calls, out.Language, "helper", 2) {
 			t.Fatalf("Card.jsx extraction failed: lang=%q calls=%+v failure=%v", out.Language, out.Calls, out.Failure)
 		}
@@ -804,7 +804,7 @@ func TestA4DartSiblingCallableBoundaries(t *testing.T) {
 		"}",                    // 14
 	}, "\n") + "\n"
 
-	base := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(baseSrc))
+	base := repomap.NavigationTags(t.Context(), "siblings.dart", []byte(baseSrc))
 	byKey := map[string]repomap.CallableFact{}
 	for _, f := range base.Callables {
 		byKey[f.Scope+"."+f.Name] = f
@@ -827,12 +827,12 @@ func TestA4DartSiblingCallableBoundaries(t *testing.T) {
 
 	// Edit strictly inside second's body: first's header and body MUST remain unchanged.
 	editedTop := strings.Replace(baseSrc, "other(b);", "other(b + 1);", 1)
-	afterTop := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedTop))
+	afterTop := repomap.NavigationTags(t.Context(), "siblings.dart", []byte(editedTop))
 	assertOnlyCallableBodyChanged(t, "dart", base.Callables, afterTop.Callables, "", "second")
 
 	// Edit strictly inside Box.beta's expression body: Box.alpha MUST remain unchanged.
 	editedMethod := strings.Replace(baseSrc, "y + 2;", "y + 3;", 1)
-	afterMethod := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedMethod))
+	afterMethod := repomap.NavigationTags(t.Context(), "siblings.dart", []byte(editedMethod))
 	assertOnlyCallableBodyChanged(t, "dart", base.Callables, afterMethod.Callables, "Box", "beta")
 }
 
@@ -876,7 +876,7 @@ func TestA4NamedArrowExpressionBodies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.lang, func(t *testing.T) {
-			outBase := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.base))
+			outBase := repomap.NavigationTags(t.Context(), tc.filename, []byte(tc.base))
 			if len(outBase.Callables) != 1 || outBase.Callables[0].Name != "compute" {
 				t.Fatalf("%s base callables = %+v, want single compute", tc.lang, outBase.Callables)
 			}
@@ -886,11 +886,11 @@ func TestA4NamedArrowExpressionBodies(t *testing.T) {
 					t.Fatalf("%s published tags changed: %+v", tc.lang, outBase.Tags)
 				}
 			}
-			outComment := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.comment))
+			outComment := repomap.NavigationTags(t.Context(), tc.filename, []byte(tc.comment))
 			assertCallableHashesUnchanged(t, outBase.Callables, outComment.Callables)
-			outBody := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.bodyEdit))
+			outBody := repomap.NavigationTags(t.Context(), tc.filename, []byte(tc.bodyEdit))
 			assertOnlyCallableBodyChanged(t, tc.lang, outBase.Callables, outBody.Callables, "", "compute")
-			outSig := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.sigEdit))
+			outSig := repomap.NavigationTags(t.Context(), tc.filename, []byte(tc.sigEdit))
 			assertOnlyCallableHeaderChanged(t, tc.lang, outBase.Callables, outSig.Callables, "", "compute")
 		})
 	}
@@ -898,7 +898,7 @@ func TestA4NamedArrowExpressionBodies(t *testing.T) {
 
 func TestA4EmbeddedHostLineMapping(t *testing.T) {
 	htmlSrc := "<html>\n<body>\n<script>\nfunction greet() {\n  notify(1);\n}\n</script>\n</body>\n</html>\n"
-	out := repomap.TagsFromBytes(t.Context(), "page.html", []byte(htmlSrc))
+	out := repomap.NavigationTags(t.Context(), "page.html", []byte(htmlSrc))
 	foundUnit := false
 	for _, u := range out.Units {
 		if u.Named && u.Name == "greet" && u.FirstLine == 4 && u.LastLine == 6 {
@@ -922,7 +922,7 @@ func TestA4EmbeddedHostLineMapping(t *testing.T) {
 func TestA4TopLevelCollectionsAndEdgeLineEndings(t *testing.T) {
 	// Top-level JSON array with CRLF and no trailing newline.
 	jsonArr := "[\r\n  1,\r\n  2,\r\n  3\r\n]"
-	out := repomap.TagsFromBytes(t.Context(), "items.json", []byte(jsonArr))
+	out := repomap.NavigationTags(t.Context(), "items.json", []byte(jsonArr))
 	foundArr := false
 	for _, u := range out.Units {
 		if u.Kind == "array" && u.FirstLine == 1 && u.LastLine == 5 {
@@ -957,7 +957,7 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 	b.WriteString("## Next Peer\n") // line 69
 	b.WriteString("peer body\n")    // line 70
 
-	out := repomap.TagsFromBytes(t.Context(), "guide.md", []byte(b.String()))
+	out := repomap.NavigationTags(t.Context(), "guide.md", []byte(b.String()))
 	if out.Language != "markdown" {
 		t.Fatalf("language = %q, want markdown", out.Language)
 	}
@@ -986,7 +986,7 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 
 	// Setext headings with underline and EOF without newline.
 	setext := "Top\n===\n\nLine 4\n\nSub\n---\nLine 8"
-	sout := repomap.TagsFromBytes(t.Context(), "setext.md", []byte(setext))
+	sout := repomap.NavigationTags(t.Context(), "setext.md", []byte(setext))
 	smap := map[string]repomap.StructuralUnit{}
 	for _, u := range sout.Units {
 		smap[u.Name] = u
@@ -1006,11 +1006,11 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	sigEditGo := "package p\n\nfunc Compute(x int, y int) int {\n\treturn x + 1\n}\n"
 	renamedGo := "package p\n\nfunc ComputeV2(x int) int {\n\treturn x + 1\n}\n"
 
-	base := repomap.TagsFromBytes(t.Context(), "p.go", []byte(baseGo))
-	commentOnly := repomap.TagsFromBytes(t.Context(), "p.go", []byte(commentOnlyGo))
-	bodyEdit := repomap.TagsFromBytes(t.Context(), "p.go", []byte(bodyEditGo))
-	sigEdit := repomap.TagsFromBytes(t.Context(), "p.go", []byte(sigEditGo))
-	renamed := repomap.TagsFromBytes(t.Context(), "p.go", []byte(renamedGo))
+	base := repomap.NavigationTags(t.Context(), "p.go", []byte(baseGo))
+	commentOnly := repomap.NavigationTags(t.Context(), "p.go", []byte(commentOnlyGo))
+	bodyEdit := repomap.NavigationTags(t.Context(), "p.go", []byte(bodyEditGo))
+	sigEdit := repomap.NavigationTags(t.Context(), "p.go", []byte(sigEditGo))
+	renamed := repomap.NavigationTags(t.Context(), "p.go", []byte(renamedGo))
 
 	assertCallableHashesUnchanged(t, base.Callables, commentOnly.Callables)
 	assertOnlyCallableBodyChanged(t, "go", base.Callables, bodyEdit.Callables, "", "Compute")
@@ -1028,7 +1028,7 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 		t.Fatal("renamed callable with identical body must preserve BodyHash")
 	}
 	// Absent -> present creation & present -> absent removal.
-	emptyOut := repomap.TagsFromBytes(t.Context(), "p.go", []byte("package p\n"))
+	emptyOut := repomap.NavigationTags(t.Context(), "p.go", []byte("package p\n"))
 	if len(emptyOut.Callables) != 0 {
 		t.Fatalf("empty file callables = %+v, want none", emptyOut.Callables)
 	}
@@ -1036,8 +1036,8 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	// Python semantic decorator change must alter HeaderHash while keeping BodyHash.
 	pyA := "@route(\"/v1\")\ndef handle(req):\n    return req\n"
 	pyB := "@route(\"/v2\")\ndef handle(req):\n    return req\n"
-	outPyA := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyA))
-	outPyB := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyB))
+	outPyA := repomap.NavigationTags(t.Context(), "api.py", []byte(pyA))
+	outPyB := repomap.NavigationTags(t.Context(), "api.py", []byte(pyB))
 	assertOnlyCallableHeaderChanged(t, "python", outPyA.Callables, outPyB.Callables, "", "handle")
 	if outPyA.Callables[0].BodyHash != outPyB.Callables[0].BodyHash {
 		t.Fatal("python decorator-only edit must preserve BodyHash")
@@ -1045,7 +1045,7 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 
 	// Declarations with no callable body (interface/prototype) are excluded.
 	tsNoBody := "export declare function externalFn(x: number): void;\n"
-	outNoBody := repomap.TagsFromBytes(t.Context(), "defs.ts", []byte(tsNoBody))
+	outNoBody := repomap.NavigationTags(t.Context(), "defs.ts", []byte(tsNoBody))
 	if len(outNoBody.Callables) != 0 {
 		t.Fatalf("bodyless declaration should be excluded from callables: %+v", outNoBody.Callables)
 	}
@@ -1065,7 +1065,7 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 		"(let loop ((n (init_named 4))) (loop n))",
 	}, "\n") + "\n"
 
-	out := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(src))
+	out := repomap.NavigationTags(t.Context(), "precision.scm", []byte(src))
 	if out.Language != "scheme" || out.Failure != nil {
 		t.Fatalf("scheme parse = lang:%q failure:%v", out.Language, out.Failure)
 	}
@@ -1105,9 +1105,9 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 	bodyEdited := strings.Replace(src, "  (helper a)", "  (helper 99)", 1)
 	sigEdited := strings.Replace(src, "(define (run a)", "(define (run a b)", 1)
 
-	outComment := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(commentOnly))
-	outBody := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(bodyEdited))
-	outSig := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(sigEdited))
+	outComment := repomap.NavigationTags(t.Context(), "precision.scm", []byte(commentOnly))
+	outBody := repomap.NavigationTags(t.Context(), "precision.scm", []byte(bodyEdited))
+	outSig := repomap.NavigationTags(t.Context(), "precision.scm", []byte(sigEdited))
 
 	assertCallableHashesUnchanged(t, out.Callables, outComment.Callables)
 	assertOnlyCallableBodyChanged(t, "scheme", out.Callables, outBody.Callables, "", "run")

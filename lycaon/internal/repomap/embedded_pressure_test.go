@@ -73,7 +73,7 @@ func TestHostReservationIncludesSynchronousChild(t *testing.T) {
 func TestStructuralBudgetDoesNotHideLateScript(t *testing.T) {
 	for _, n := range []int{maxStructuralUnits - 1, maxStructuralUnits, maxStructuralUnits + 1} {
 		src := []byte(strings.Repeat("<div>\nbody\n</div>\n", n) + "<script>late()</script>")
-		out := TagsFromBytes(t.Context(), "example.html", src)
+		out := navigationTags(t.Context(), "example.html", src)
 		if n > maxStructuralUnits {
 			if out.Failure == nil || !out.Failure.Incomplete() || out.Failure.ResourceLimit != maxStructuralUnits || len(out.Calls)+len(out.Units) != 0 {
 				t.Fatalf("overflow reported a successful or partial capture: %v", out.Failure)

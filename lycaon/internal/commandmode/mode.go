@@ -25,19 +25,31 @@ func Facts(bound commandprogram.BoundArgv) toolcontract.ModeFacts {
 // SelectMode returns the effect mode a bound command selects: its one mode,
 // the mode its declared conditions select, or the mode of a host selector. A sed script's mode needs its parsed program; see SelectSedMode.
 func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
+	return selectMode(spec, bound, Facts(bound))
+}
+
+func selectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv, facts toolcontract.ModeFacts) (string, bool) {
 	switch spec.ModeSelector {
 	case toolcontract.ModeSelectorCurlTransfer:
 		return curlModeFromBound(spec, bound), true
 	case toolcontract.ModeSelectorFzfInvocation:
 		return FzfModeFromBound(bound)
 	}
-	return spec.SelectMode(Facts(bound))
+	return spec.SelectMode(facts)
 }
 
 // UnresolvedMode returns the declared mode a command takes while SelectMode
 // cannot settle its invocation.
 func UnresolvedMode(spec toolcontract.CommandSpecification) (string, bool) {
 	return spec.UnresolvedMode, spec.UnresolvedMode != ""
+}
+
+// SelectModeUnder returns the effect mode a bound command selects when the
+// program holds read-only authority or not.
+func SelectModeUnder(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv, readOnly bool) (string, bool) {
+	facts := Facts(bound)
+	facts.ReadOnlyAuthority = readOnly
+	return selectMode(spec, bound, facts)
 }
 
 // SelectAuthorityMode returns the mode a command selects under the program's

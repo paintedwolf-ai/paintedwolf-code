@@ -26,7 +26,7 @@ func TestBorrowedTreeParity(t *testing.T) {
 			if entry == nil || entry.Name != fx.lang {
 				t.Fatalf("unexpected routing for %s: %v", fx.filename, entry)
 			}
-			want := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(fx.src))
+			want := repomap.NavigationTags(t.Context(), fx.filename, []byte(fx.src))
 			if want.Failure != nil || len(want.Units) == 0 {
 				t.Fatalf("missing independent navigation evidence: %+v", want)
 			}

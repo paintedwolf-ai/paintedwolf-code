@@ -347,3 +347,6 @@ replace github.com/willscott/go-nfs => ../third_party/go-nfs
 
 // Isolated fzf scoring, option parsing, and field transforms; provenance and patch in third_party/README.md.
 replace github.com/junegunn/fzf => ../third_party/fzf
+
+// Scoped workspace SQL limits and private module registration. See third_party/README.md.
+replace modernc.org/sqlite => ../third_party/sqlite

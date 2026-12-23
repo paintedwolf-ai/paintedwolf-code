@@ -128,8 +128,9 @@ func TestDeletedSourceKeepsContentAvailabilityAndScreening(t *testing.T) {
 
 func TestDeletedWorkerSourceDoesNotOpenThePrimaryReplacement(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	queue := worker.NewSQLServices(ledgerDB, 1).Queue
-	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithWorkers(queue))
+	queueServices := worker.NewSQLServices(ledgerDB, 1)
+	queue := queueServices.Queue
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithWorkers(queue, queueServices.Tasks))
 	primary, branchRoot := t.TempDir(), workertest.NewBranch(t, ledgerDB)
 	p := contractfixture.CreateProjectForTest(t, srv, primary)
 	rootID := p.Roots[0].ID

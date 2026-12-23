@@ -426,6 +426,21 @@
       "emit": "guard:command_job",
       "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
     },
+    "COMMAND_DATABASE_LIMITED_FILES": {
+      "category": "informational",
+      "emit": "guard:command_database_limited_files",
+      "summary": "sqlite3 statements left {{ paintedwolf.database_limited_files }} files out at the resource limit."
+    },
+    "COMMAND_DATABASE_STATE_UNVERIFIED": {
+      "category": "recoverable",
+      "emit": "rule:command_database",
+      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}, and its saved state could not be confirmed."
+    },
+    "COMMAND_DATABASE_STOPPED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}."
+    },
     "COMMAND_DUPLICATE_RUNNING": {
       "branch_instruction": "Continue the existing command job",
       "category": "recoverable",

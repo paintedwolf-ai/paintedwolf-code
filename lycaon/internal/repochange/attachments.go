@@ -67,7 +67,7 @@ func (a *attachmentRegistry) snapshot() []*attachmentRegistration {
 	return slices.Clone(a.registrations)
 }
 
-func allowsRootWatch(ctx context.Context, registrations []*attachmentRegistration, root string) bool {
+func attachedByAny(ctx context.Context, registrations []*attachmentRegistration, root string) bool {
 	if len(registrations) == 0 {
 		return true
 	}
@@ -84,10 +84,10 @@ func SetAttachments(attached Attachments) func() {
 	return watcherLifetimes.attachments.set(attached)
 }
 
-// RootAttached reports whether some project attaches root. With no authority
-// registered, every root counts as attached.
+// RootAttached reports whether a project attaches root. A process with no
+// registered authority treats every root as attached.
 func RootAttached(ctx context.Context, root string) bool {
-	return allowsRootWatch(ctx, watcherLifetimes.attachments.snapshot(), root)
+	return attachedByAny(ctx, watcherLifetimes.attachments.snapshot(), rootKey(root))
 }
 
 // EnsureAttachedRoot starts watching a root only while a project attaches it.

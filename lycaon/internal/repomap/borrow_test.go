@@ -3,12 +3,14 @@ package repomap
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
@@ -35,21 +37,41 @@ func requireDrained(t *testing.T, ctx context.Context, released int) {
 	}
 }
 
+// borrowedTags reads navigation facts as a borrower, the non-retaining path
+// scoped readers share, and projects them as file tags.
+func borrowedTags(ctx context.Context, rel string, src []byte) (FileTagOutcome, error) {
+	entry := detectGrammar(ctx, filepath.Base(rel), src, filekind.DepthDeep)
+	var out FileTagOutcome
+	err := BorrowFacts(ctx, *entry, src, NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
+		out = f.FileTags(rel, entry.Name, src)
+		return nil
+	})
+	return out, err
+}
+
+// incompleteFailure reports a typed parse stop that leaves the reader's
+// facts incomplete, the stop a tag reader records as ParseIncomplete.
+func incompleteFailure(err error) bool {
+	var failure *tsparse.Failure
+	return errors.As(err, &failure) && failure.Incomplete()
+}
+
 func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
 	for _, first := range []FactScope{DefinitionFacts, NavigationFacts} {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, release, calls := blockedScope(t)
 			e := *grammars.DetectLanguageByName("go")
 			src := []byte("package p\nfunc Run() { next() }\n")
-			cold := TagsFromBytes(t.Context(), "sample.go", src)
+			cold, err := borrowedTags(t.Context(), "sample.go", src)
+			testutil.FailErr(t, "cold navigation", err)
 			if len(cold.Calls) != 1 || len(cold.Units) == 0 || len(cold.Callables) == 0 {
 				t.Fatalf("incomplete control: %+v", cold)
 			}
 			var out FileTagOutcome
 			var defs []DefinitionSpan
-			var spansErr, visitErr error
+			var spansErr, visitErr, tagErr error
 			var borrowed TreeFacts
-			tag := func() { out = TagsFromBytes(ctx, "sample.go", src) }
+			tag := func() { out, tagErr = borrowedTags(ctx, "sample.go", src) }
 			decl := func() { defs, _, _, spansErr = DefinitionSpans(ctx, "go", "sample.go", src) }
 			if first == DefinitionFacts {
 				go decl()
@@ -74,6 +96,7 @@ func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
 			close(release)
 			synctest.Wait()
 			testutil.FailErr(t, "visit declaration tree", visitErr)
+			testutil.FailErr(t, "borrow navigation", tagErr)
 			testutil.FailErr(t, "project spans", spansErr)
 			if calls.Load() != 1 || !reflect.DeepEqual(cold, out) || !reflect.DeepEqual(cold.Definitions, defs) || borrowed.Definitions[0].Name != "private" {
 				t.Fatalf("lost projection or repeated host parse (%d): %+v, %+v", calls.Load(), defs, out)
@@ -90,20 +113,23 @@ func TestCanceledBorrowerLeavesPeerAndAuthorityIsolated(t *testing.T) {
 		src := []byte("package p\nfunc Run() {}\n")
 		owner, cancel := context.WithCancel(tsparse.WithParseObserver(ctx, func(*gotreesitter.Language, []byte) { panic("used waiter-specific observer") }))
 		var left, kept, isolated FileTagOutcome
-		go func() { left = TagsFromBytes(owner, "owner.go", src) }()
+		var leftErr, keptErr, isolatedErr error
+		go func() { left, leftErr = borrowedTags(owner, "owner.go", src) }()
 		synctest.Wait()
 		sibling, err := AttachAnalysisScope(t.Context(), ctx, "generation")
 		testutil.FailErr(t, "attach peer context", err)
-		go func() { kept = TagsFromBytes(sibling, "kept.go", src) }()
-		go func() { isolated = TagsFromBytes(peer, "peer.go", src) }()
+		go func() { kept, keptErr = borrowedTags(sibling, "kept.go", src) }()
+		go func() { isolated, isolatedErr = borrowedTags(peer, "peer.go", src) }()
 		synctest.Wait()
 		cancel()
 		synctest.Wait()
-		if left.Failure == nil || !errors.Is(left.Failure, context.Canceled) || len(left.Tags) > 0 {
-			t.Fatalf("canceled owner not detached: %+v", left)
+		if !errors.Is(leftErr, context.Canceled) || len(left.Tags) > 0 {
+			t.Fatalf("canceled owner not detached: %v %+v", leftErr, left)
 		}
 		close(release)
 		synctest.Wait()
+		testutil.FailErr(t, "attached peer", keptErr)
+		testutil.FailErr(t, "isolated peer", isolatedErr)
 		if calls.Load() != 2 || len(kept.Tags) != 1 || len(isolated.Tags) != 1 || kept.Tags[0].File != "kept.go" || isolated.Tags[0].File != "peer.go" {
 			t.Fatalf("scope collision or repeated work (%d): %+v %+v", calls.Load(), kept, isolated)
 		}
@@ -118,16 +144,16 @@ func TestFailedNavigationStillYieldsDefinitions(t *testing.T) {
 		src := []byte("<h1>Title</h1>" + strings.Repeat("<script>run()</script>\n", maxEmbeddedElements+1))
 		var out FileTagOutcome
 		var decl []DefinitionSpan
-		var err error
-		go func() { out = TagsFromBytes(ctx, "example.html", src) }()
+		var err, navErr error
+		go func() { out, navErr = borrowedTags(ctx, "example.html", src) }()
 		synctest.Wait()
 		go func() { decl, _, _, err = DefinitionSpans(ctx, "html", "", src) }()
 		synctest.Wait()
 		close(release)
 		synctest.Wait()
 		testutil.FailErr(t, "read definitions despite exhausted navigation", err)
-		if calls.Load() != 1+maxEmbeddedElements || out.Skip.ParseIncomplete != 1 || len(out.Units) > 0 || len(decl) == 0 {
-			t.Fatalf("hidden gap, extra parse or lost declarations (%d): %+v %+v", calls.Load(), out, decl)
+		if calls.Load() != 1+maxEmbeddedElements || !incompleteFailure(navErr) || len(out.Units) > 0 || len(decl) == 0 {
+			t.Fatalf("hidden gap, extra parse or lost declarations (%d): %v %+v %+v", calls.Load(), navErr, out, decl)
 		}
 		requireDrained(t, ctx, maxEmbeddedElements+1)
 	})
@@ -139,14 +165,14 @@ func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 		for i := range maxAnalysisFiles {
 			src := []byte("package p\nfunc " + string(rune('a'+i)) + "(){}\n")
 			go func() {
-				if tags := TagsFromBytes(ctx, "sample.go", src); len(tags.Tags) != 1 {
-					t.Errorf("admitted parse failed: %+v", tags)
+				if tags, err := borrowedTags(ctx, "sample.go", src); err != nil || len(tags.Tags) != 1 {
+					t.Errorf("admitted parse failed: %v %+v", err, tags)
 				}
 			}()
 		}
 		synctest.Wait()
-		if out := TagsFromBytes(ctx, "sample.go", []byte("package full")); out.Skip.ParseIncomplete != 1 {
-			t.Fatalf("overcommit yielded %+v", out)
+		if out, err := borrowedTags(ctx, "sample.go", []byte("package full")); !incompleteFailure(err) || len(out.Tags) > 0 {
+			t.Fatalf("overcommit yielded %v %+v", err, out)
 		}
 		close(release)
 		synctest.Wait()
@@ -202,9 +228,10 @@ func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
 			panic("fault in nested grammar")
 		}
 	}), "v1")
-	out := TagsFromBytes(ctx, "child.html", src)
-	if out.Failure == nil || out.Failure.Reason != "panic" || len(out.Units) != 0 || regions.Load() != 1 {
-		t.Fatalf("lost region failure: %+v, parses=%d", out, regions.Load())
+	out, err := borrowedTags(ctx, "child.html", src)
+	var failure *tsparse.Failure
+	if !errors.As(err, &failure) || failure.Reason != "panic" || len(out.Units) != 0 || regions.Load() != 1 {
+		t.Fatalf("lost region failure: %v %+v, parses=%d", err, out, regions.Load())
 	}
 	requireDrained(t, ctx, 1)
 }
@@ -240,19 +267,27 @@ func TestAttachRequiresMatchingLiveScope(t *testing.T) {
 		t.Fatal("scope attachment changed origin or dropped caller state")
 	}
 	cancel()
-	out := TagsFromBytes(attached, "p.go", []byte("package p"))
-	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) || owner.Err() != nil {
-		t.Fatalf("child cancellation leaked: %+v", out)
+	if _, err := borrowedTags(attached, "p.go", []byte("package p")); !errors.Is(err, context.Canceled) || owner.Err() != nil {
+		t.Fatalf("child cancellation leaked: %v", err)
 	}
 	late, err := AttachAnalysisScope(t.Context(), owner, "root-a.revision")
 	testutil.FailErr(t, "attach live caller", err)
 	revoke()
-	out = TagsFromBytes(late, "p.go", []byte("package p"))
-	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) {
-		t.Fatalf("released authority still admitted work: %+v", out)
+	if _, err := borrowedTags(late, "p.go", []byte("package p")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("released authority still admitted work: %v", err)
 	}
 	if _, err = AttachAnalysisScope(t.Context(), owner, "root-a.revision"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("reattached to released authority: %v", err)
 	}
 	requireDrained(t, owner, 0)
+}
+
+// navigationTags tags src through TagsFromBytesWithGrammar after the same
+// grammar detection the file outline uses, releasing any retained tree.
+func navigationTags(ctx context.Context, rel string, src []byte) FileTagOutcome {
+	out, tree := TagsFromBytesWithGrammar(ctx, rel, src, detectGrammar(ctx, filepath.Base(strings.TrimSpace(rel)), src, filekind.DepthDeep), NavigationFacts)
+	if tree != nil {
+		tree.Release()
+	}
+	return out
 }

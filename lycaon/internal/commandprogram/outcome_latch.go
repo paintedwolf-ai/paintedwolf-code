@@ -33,7 +33,28 @@ type OutcomeLatch struct {
 	stop *HostStop
 	// settled is the pipeline latch a stage latch forwards to once every
 	// stage has settled.
-	settled *OutcomeLatch
+	settled   *OutcomeLatch
+	parent    *OutcomeLatch
+	abandoned bool
+}
+
+// Stream returns the latch of a <(list) producer evaluated under l. Its stops
+// latch l as well, except an interruption after the consumer abandoned the
+// stream: that cancellation ends only the producer.
+func (l *OutcomeLatch) Stream() *OutcomeLatch { return &OutcomeLatch{parent: l} }
+
+// Abandon records that the stream's consumer closed it.
+func (l *OutcomeLatch) Abandon() {
+	l.mu.Lock()
+	l.abandoned = true
+	l.mu.Unlock()
+}
+
+// Contained reports a stop that ended only this abandoned stream.
+func (l *OutcomeLatch) Contained() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.abandoned && l.stop != nil && l.stop.Kind == StopInterrupted
 }
 
 func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerResult, requiredInputComplete bool) error {
@@ -60,7 +81,8 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 	return err
 }
 
-// hold keeps stop unless a stop is already held.
+// hold keeps stop unless a stop is already held. A stream passes its stops on
+// to its parent, except an interruption after its consumer abandoned it.
 func (l *OutcomeLatch) hold(stop HostStop) {
 	l.mu.Lock()
 	if settled := l.settled; settled != nil {
@@ -71,7 +93,14 @@ func (l *OutcomeLatch) hold(stop HostStop) {
 	if l.stop == nil {
 		l.stop = &stop
 	}
+	parent := l.parent
+	if l.abandoned && stop.Kind == StopInterrupted {
+		parent = nil
+	}
 	l.mu.Unlock()
+	if parent != nil {
+		parent.hold(stop)
+	}
 }
 
 // settleStages runs once every pipeline stage has settled. The leftmost stage
@@ -95,11 +124,15 @@ func (l *OutcomeLatch) Stop() (HostStop, bool) {
 		l.mu.Unlock()
 		return settled.Stop()
 	}
-	defer l.mu.Unlock()
-	if l.stop == nil {
-		return HostStop{}, false
+	stop, parent := l.stop, l.parent
+	l.mu.Unlock()
+	if stop != nil {
+		return *stop, true
 	}
-	return *l.stop, true
+	if parent != nil {
+		return parent.Stop()
+	}
+	return HostStop{}, false
 }
 
 func (l *OutcomeLatch) AdmitNext() error {

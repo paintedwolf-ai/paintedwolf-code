@@ -1207,6 +1207,7 @@
     "shasum",
     "sleep",
     "sort",
+    "sqlite3",
     "source",
     "stat",
     "strings",
