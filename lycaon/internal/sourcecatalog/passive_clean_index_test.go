@@ -29,9 +29,8 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 	cat.Trees.watch = func(context.Context, string) {
 		watchAttachCalls.Add(1)
 	}
-	writeDeclFile(t, root.Path, "allowed/a.go", "DECL function AlphaOne\nDECL function AlphaTwo\n")
-	writeDeclFile(t, root.Path, "allowed/b.go", "DECL type BetaType\n")
-	writeDeclFile(t, root.Path, "denied/secret.go", "DECL function SecretSym\n")
+	writeDeclFile(t, root.Path, "a.go", "DECL function AlphaOne\nDECL function AlphaTwo\n")
+	writeDeclFile(t, root.Path, "b.go", "DECL type BetaType\n")
 	startWatch()
 
 	ctx := context.Background()
@@ -50,18 +49,12 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 	writeAdmitsBefore := workcount.For("catalog_write_admissions").Count("acquired")
 
 	ext := &stubDeclExtractor{version: "passive-v1"}
-	admits := func(rel string) bool { return strings.HasPrefix(rel, "allowed/") }
-	admitsDir := func(rel string) bool { return rel == "allowed" || strings.HasPrefix(rel, "allowed/") }
-
-	// 1. Cold lookup with readtags-style Admits + AdmitsCacheKey scans cold without starting a tree index.
+	// A cold lookup scans without starting a tree index.
 	cold, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-fresh",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Extractor:      ext,
-		Admits:         admits,
-		AdmitsDir:      admitsDir,
-		AdmitsCacheKey: "readtags-allowed-only",
+		ProjectID: "p-fresh",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
 	})
 	testutil.FailErr(t, "cold enumerate", err)
 	if cold.Incomplete || cold.TreeWalks != 1 || cold.FilesScanned != 2 || len(cold.Rows) != 3 {
@@ -84,17 +77,13 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 		t.Fatalf("tree-index catalog_write_admissions delta = %d, want 0", got)
 	}
 
-	// 2. Repeated lookup with same AdmitsCacheKey hits the zero-walk, zero-scan warm fast path without OpenIndex.
 	callsBefore := ext.calls.Load()
 	warm, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-fresh",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Prefix:         "Alpha",
-		Extractor:      ext,
-		Admits:         admits,
-		AdmitsDir:      admitsDir,
-		AdmitsCacheKey: "readtags-allowed-only",
+		ProjectID: "p-fresh",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Prefix:    "Alpha",
+		Extractor: ext,
 	})
 	testutil.FailErr(t, "warm enumerate", err)
 	if warm.Incomplete || warm.TreeWalks != 0 || warm.FilesScanned != 0 || ext.calls.Load() != callsBefore {
@@ -105,25 +94,6 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 		t.Fatalf("warm enumerate rows = %+v, want 2 Alpha* rows", warm.Rows)
 	}
 
-	// 3. QueryWarmDeclarationsWithSummary also hits the warm fast path without OpenIndex.
-	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-		ProjectID:      "p-fresh",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Prefix:         "Alpha",
-		Extractor:      ext,
-		Admits:         admits,
-		AdmitsDir:      admitsDir,
-		AdmitsCacheKey: "readtags-allowed-only",
-	}, true, false)
-	testutil.FailErr(t, "warm summary without OpenIndex", err)
-	if !warmOK {
-		t.Fatal("QueryWarmDeclarationsWithSummary returned warmOK=false, want true without OpenIndex")
-	}
-	defer snap.Close()
-	if snap.TotalRows != 3 || len(snap.Rows) != 2 || !snap.Revalidate(ctx) {
-		t.Fatalf("warm summary = total=%d rows=%d revalidate=%v", snap.TotalRows, len(snap.Rows), snap.Revalidate(ctx))
-	}
 	if got := indexStoreCount(cat); got != 0 {
 		t.Fatalf("warm lookups created %d tree stores, want 0", got)
 	}
@@ -191,22 +161,6 @@ func TestPassiveOpenReadyIndexReopenedPersistedRootWarmWithoutTreeIndex(t *testi
 			reopen2.Incomplete, reopen2.TreeWalks, reopen2.FilesScanned, ext2.calls.Load(), reopen2.Rows)
 	}
 
-	// QueryWarmDeclarationsWithSummary also succeeds without OpenIndex.
-	snap, warmOK, err := cat2.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-		ProjectID: "p-reopen",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Prefix:    "Reopen",
-		Extractor: ext2,
-	}, false, false)
-	testutil.FailErr(t, "session2 warm summary", err)
-	if !warmOK {
-		t.Fatal("session2 QueryWarmDeclarationsWithSummary returned warmOK=false, want true")
-	}
-	defer snap.Close()
-	if snap.TotalRows != 2 || len(snap.Rows) != 2 || !snap.Revalidate(ctx) {
-		t.Fatalf("session2 warm summary = total=%d rows=%d revalidate=%v", snap.TotalRows, len(snap.Rows), snap.Revalidate(ctx))
-	}
 	if got := indexStoreCount(cat2); got != 0 {
 		t.Fatalf("reopened root created %d tree stores, want 0", got)
 	}
@@ -216,74 +170,6 @@ func TestPassiveOpenReadyIndexReopenedPersistedRootWarmWithoutTreeIndex(t *testi
 	if got := workcount.For("catalog_write_admissions").Count("acquired") - writeAdmitsBefore; got != 0 {
 		t.Fatalf("reopened root catalog_write_admissions delta = %d, want 0", got)
 	}
-}
-
-func TestPassiveDirtyEditInvalidatesWatchedWarmSnapshot(t *testing.T) {
-	ctx := context.Background()
-	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
-	writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
-	startWatch()
-
-	ext := &stubDeclExtractor{version: "passive-v1"}
-	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-dirty",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "initial enumerate", err)
-
-	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-		ProjectID: "p-dirty",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Prefix:    "Old",
-		Extractor: ext,
-	}, false, false)
-	testutil.FailErr(t, "warm summary before edit", err)
-	if !warmOK {
-		t.Fatal("expected warm summary before edit")
-	}
-	defer snap.Close()
-
-	// Mutate file and signal invalidation deterministically.
-	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-	repochangetest.Touch(t, root.Path)
-	cat.InvalidateRoot(root.Path, "a.go")
-
-	if snap.Revalidate(ctx) {
-		t.Fatal("warm summary Revalidate returned true after dirty edit")
-	}
-
-	after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-dirty",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "enumerate after dirty edit", err)
-	if len(after.Rows) != 1 || after.Rows[0].Name != "NewName" {
-		t.Fatalf("after dirty edit rows = %+v, want [NewName]", after.Rows)
-	}
-	if got := indexStoreCount(cat); got != 0 {
-		t.Fatalf("dirty edit recovery created %d tree stores, want 0", got)
-	}
-
-	// Subsequent lookup re-enters warm fast path.
-	callsBefore := ext.calls.Load()
-	rewarmed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-dirty",
-		Root:      root,
-		Scope:     FileScope{IncludeHidden: true},
-		Name:      "NewName",
-		Extractor: ext,
-	})
-	testutil.FailErr(t, "rewarmed enumerate", err)
-	if rewarmed.TreeWalks != 0 || rewarmed.FilesScanned != 0 || ext.calls.Load() != callsBefore || len(rewarmed.Rows) != 1 {
-		t.Fatalf("rewarmed = walks=%d scanned=%d callsDelta=%d rows=%+v",
-			rewarmed.TreeWalks, rewarmed.FilesScanned, ext.calls.Load()-callsBefore, rewarmed.Rows)
-	}
-
 }
 
 func TestPassiveRevokedAuthorityNeverLeaksCachedDeclarations(t *testing.T) {
@@ -296,46 +182,27 @@ func TestPassiveRevokedAuthorityNeverLeaksCachedDeclarations(t *testing.T) {
 	ext := &stubDeclExtractor{version: "passive-v1"}
 	allowAll := func(string) bool { return true }
 	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-revoke",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Extractor:      ext,
-		Admits:         allowAll,
-		AdmitsCacheKey: "scope-all",
+		ProjectID: "p-revoke",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+		Admits:    allowAll,
 	})
 	testutil.FailErr(t, "warm broad enumerate", err)
 
 	// Revoke secret/b.go.
 	allowPublicOnly := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
 	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-revoke",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Extractor:      ext,
-		Admits:         allowPublicOnly,
-		AdmitsCacheKey: "scope-public",
+		ProjectID: "p-revoke",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+		Admits:    allowPublicOnly,
 	})
 	testutil.FailErr(t, "revoked enumerate", err)
 	if len(res.Rows) != 1 || res.Rows[0].Name != "PublicSym" {
 		t.Fatalf("revoked enumerate leaked rows: %+v", res.Rows)
 	}
-
-	// QueryWarmDeclarationsWithSummary must decline when decl_files contains an unadmitted file.
-	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-		ProjectID:      "p-revoke",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Prefix:         "Secret",
-		Extractor:      ext,
-		Admits:         allowPublicOnly,
-		AdmitsCacheKey: "scope-public",
-	}, false, false)
-	testutil.FailErr(t, "revoked warm summary", err)
-	if warmOK {
-		snap.Close()
-		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite unadmitted file in store")
-	}
-
 }
 
 func TestPassiveDetachedAndReplacedRootStartsNoBackgroundWork(t *testing.T) {
@@ -537,33 +404,32 @@ type staticScopeProvider struct {
 func (p staticScopeProvider) Catalog(context.Context, string) *sourcescope.Scope { return p.scope }
 
 func TestInvalidateRootExpiresWarmDeclarations(t *testing.T) {
-	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-race-pub")
-	writeDeclFile(t, root.Path, "a.go", "DECL function InitialSym\n")
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-invalidate-warm")
+	writeDeclFile(t, root.Path, "a.go", "DECL function Before\n")
 	startWatch()
-
-	ctx := context.Background()
 	query := DeclarationQuery{
-		ProjectID: "p-race-pub",
+		ProjectID: "p-invalidate-warm",
 		Root:      root,
 		Scope:     FileScope{IncludeHidden: true},
-		Prefix:    "Initial",
 		Extractor: &stubDeclExtractor{version: "passive-v1"},
 	}
-	_, err := cat.Trees.EnumerateDeclarations(ctx, query)
-	testutil.FailErr(t, "enumerate", err)
-	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, query, false, false)
-	testutil.FailErr(t, "warm summary", err)
-	if !warmOK {
-		t.Fatal("expected warm summary after a complete enumeration")
+	lookup := func(name string, walks int) {
+		t.Helper()
+		got, err := cat.Trees.EnumerateDeclarations(t.Context(), query)
+		testutil.FailErr(t, "enumerate", err)
+		if got.Incomplete || got.TreeWalks != walks || len(got.Rows) != 1 || got.Rows[0].Name != name {
+			t.Fatalf("result %+v, want %s after %d walks", got, name, walks)
+		}
 	}
-	defer snap.Close()
-	if !snap.Revalidate(ctx) {
-		t.Fatal("expected Revalidate=true before invalidation")
-	}
-	// The watch epoch has not advanced, so only the invalidation can expire it.
+	lookup("Before", 1)
+	lookup("Before", 0)
+	writeDeclFile(t, root.Path, "a.go", "DECL function After\n")
+	// The watch epoch has not advanced, so only the invalidation can expire the rows.
 	cat.InvalidateRoot(root.Path, "a.go")
-	if snap.Revalidate(ctx) {
-		t.Fatal("Revalidate returned true after InvalidateRoot without epoch advance")
+	lookup("After", 1)
+	lookup("After", 0)
+	if got := indexStoreCount(cat); got != 0 {
+		t.Fatalf("declaration lookups created %d tree stores, want 0", got)
 	}
 }
 
@@ -585,26 +451,21 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 		})
 		testutil.FailErr(t, "initial enumerate", err)
 
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		warm, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-gitignore",
 			Root:      root,
 			Scope:     FileScope{IncludeHidden: true},
-			Prefix:    "Keep",
 			Extractor: ext,
-		}, false, false)
-		testutil.FailErr(t, "warm summary before gitignore edit", err)
-		if !warmOK {
-			t.Fatal("expected warm summary before .gitignore edit")
+		})
+		testutil.FailErr(t, "enumerate before gitignore edit", err)
+		if warm.TreeWalks != 0 {
+			t.Fatalf("before .gitignore edit TreeWalks = %d, want 0", warm.TreeWalks)
 		}
-		defer snap.Close()
 
 		// Edit .gitignore ONLY — do not touch a.go or gen/b.go.
 		writeDeclFile(t, root.Path, ".gitignore", "gen/\n")
 		cat.InvalidateRoot(root.Path, ".gitignore")
 
-		if snap.Revalidate(ctx) {
-			t.Fatal("Revalidate returned true after .gitignore edit")
-		}
 		after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-gitignore",
 			Root:      root,
@@ -644,18 +505,16 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 			t.Fatalf("broad boundary rows = %+v, want 2", first.Rows)
 		}
 
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		warm, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-boundary",
 			Root:      root,
 			Scope:     FileScope{IncludeHidden: true},
-			Prefix:    "Gen",
 			Extractor: ext,
-		}, false, false)
-		testutil.FailErr(t, "warm summary before boundary change", err)
-		if !warmOK {
-			t.Fatal("expected warm summary before boundary change")
+		})
+		testutil.FailErr(t, "enumerate before boundary change", err)
+		if warm.TreeWalks != 0 {
+			t.Fatalf("before boundary change TreeWalks = %d, want 0", warm.TreeWalks)
 		}
-		defer snap.Close()
 
 		// Change boundary policy in-memory to exclude gen/ with ZERO filesystem edits.
 		planeOmitGen := cfg.Catalog
@@ -665,10 +524,6 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 		})
 		drainOmit := cat.SetScopes(staticScopeProvider{scope: scopeOmitGen})
 		t.Cleanup(func() { _ = drainOmit(context.Background()) })
-
-		if snap.Revalidate(ctx) {
-			t.Fatal("Revalidate returned true after boundary policy change")
-		}
 
 		after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-boundary",
@@ -694,39 +549,35 @@ func TestPassiveOpenReadyIndexInterleavedNarrowerAndBroaderAuthority(t *testing.
 	narrowAdmits := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
 	narrowAdmitsDir := func(rel string) bool { return rel == "public" || strings.HasPrefix(rel, "public/") }
 
-	// 1. Cold narrower lookup skips secret/b.go -> records scoped watched snapshot (completeRoot=false).
+	// A narrower lookup skips secret/b.go, so it proves nothing about the root.
 	narrow1, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-interleave",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Extractor:      ext,
-		Admits:         narrowAdmits,
-		AdmitsDir:      narrowAdmitsDir,
-		AdmitsCacheKey: "narrow",
+		ProjectID: "p-interleave",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+		Admits:    narrowAdmits,
+		AdmitsDir: narrowAdmitsDir,
 	})
 	testutil.FailErr(t, "narrow cold", err)
 	if narrow1.TreeWalks != 1 || len(narrow1.Rows) != 1 || narrow1.Rows[0].Name != "PublicSym" {
 		t.Fatalf("narrow1 = walks=%d rows=%+v", narrow1.TreeWalks, narrow1.Rows)
 	}
 
-	// 2. Repeated narrower lookup hits warm fast path (TreeWalks=0, FilesScanned=0).
 	narrow2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-interleave",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Name:           "PublicSym",
-		Extractor:      ext,
-		Admits:         narrowAdmits,
-		AdmitsDir:      narrowAdmitsDir,
-		AdmitsCacheKey: "narrow",
+		ProjectID: "p-interleave",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Name:      "PublicSym",
+		Extractor: ext,
+		Admits:    narrowAdmits,
+		AdmitsDir: narrowAdmitsDir,
 	})
-	testutil.FailErr(t, "narrow warm", err)
-	if narrow2.TreeWalks != 0 || narrow2.FilesScanned != 0 || len(narrow2.Rows) != 1 {
+	testutil.FailErr(t, "narrow repeat", err)
+	if narrow2.TreeWalks != 1 || narrow2.FilesScanned != 0 || len(narrow2.Rows) != 1 {
 		t.Fatalf("narrow2 = walks=%d scanned=%d rows=%+v", narrow2.TreeWalks, narrow2.FilesScanned, narrow2.Rows)
 	}
 
-	// 3. Interleaved broader lookup (Admits=nil) MUST NOT reuse the narrow snapshot:
-	//    it walks, scans secret/b.go, returns both symbols, and upgrades to completeRoot=true.
+	// The broader lookup scans the file the narrower ones skipped.
 	broad1, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-interleave",
 		Root:      root,
@@ -739,8 +590,7 @@ func TestPassiveOpenReadyIndexInterleavedNarrowerAndBroaderAuthority(t *testing.
 			broad1.TreeWalks, broad1.FilesScanned, broad1.Rows)
 	}
 
-	// 4. Subsequent broader lookup AND narrower lookup BOTH hit the warm fast path
-	//    with zero walks, zero scans, and zero leakage of SecretSym to narrow caller.
+	// Both now answer from the proved root, and the narrower one still sees only its own files.
 	callsBefore := ext.calls.Load()
 	broad2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-interleave",
@@ -755,13 +605,12 @@ func TestPassiveOpenReadyIndexInterleavedNarrowerAndBroaderAuthority(t *testing.
 	}
 
 	narrow3, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID:      "p-interleave",
-		Root:           root,
-		Scope:          FileScope{IncludeHidden: true},
-		Extractor:      ext,
-		Admits:         narrowAdmits,
-		AdmitsDir:      narrowAdmitsDir,
-		AdmitsCacheKey: "narrow",
+		ProjectID: "p-interleave",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+		Admits:    narrowAdmits,
+		AdmitsDir: narrowAdmitsDir,
 	})
 	testutil.FailErr(t, "narrow warm after broad", err)
 	if narrow3.TreeWalks != 0 || narrow3.FilesScanned != 0 || ext.calls.Load() != callsBefore {
@@ -899,17 +748,6 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	lookup(1)
 	for _, path := range []string{root.Path, inner.Path} {
 		lookup(0)
-		summaryQ := q
-		summaryQ.Name, summaryQ.Prefix = "", "Sym"
-		snap, ok, err := cat.Trees.QueryWarmDeclarationsWithSummary(t.Context(), summaryQ, true, true)
-		testutil.FailErr(t, "nested summary", err)
-		if !ok {
-			t.Fatal("no nested warm summary")
-		}
-		if !snap.Revalidate(t.Context()) {
-			snap.Close()
-			t.Fatal("unexpected expired summary")
-		}
 		charges := 0
 		q.RowBudget = func(int64) error {
 			charges++
@@ -917,11 +755,6 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 			return nil
 		}
 		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
-		current := snap.Revalidate(t.Context())
-		snap.Close()
-		if current {
-			t.Fatal("nested summary survived an epoch change")
-		}
 		if !errors.Is(err, pagedview.ErrExpired) || len(r.Rows) != 0 || charges != 1 {
 			t.Fatalf("advanced %s: rows=%v err=%v charges=%d", path, r.Rows, err, charges)
 		}

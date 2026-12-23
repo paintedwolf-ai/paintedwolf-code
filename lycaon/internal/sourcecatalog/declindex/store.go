@@ -386,11 +386,6 @@ type Store struct {
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
 	coverage        *coverageSnapshot
-
-	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
-	// complete snapshots.
-	summaryMu     sync.Mutex
-	cachedSummary *declWarmSummaryCache
 }
 
 // File returns the SQLite file path for this store.
@@ -528,13 +523,11 @@ func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof 
 func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
 
 type coverageSnapshot struct {
-	proof          coverageProof
-	parserVersion  string
-	revision       uint64
-	verifiedSeq    uint64
-	verifiedScope  int
-	completeRoot   bool
-	admitsCacheKey string
+	proof         coverageProof
+	parserVersion string
+	revision      uint64
+	verifiedSeq   uint64
+	verifiedScope int
 }
 
 func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
@@ -566,9 +559,6 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
 		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
-		return 0, false
-	}
-	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {
 		return 0, false
 	}
 	return ws.verifiedSeq, true
@@ -801,16 +791,10 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 	}
 }
 
-func (s *Store) hasCoverage(parser string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
-}
-
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.
 // Idle handle eviction preserves the same owner's proof. Replacing the file
 // discards it, even when parser and revision numbers coincide.
-func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
+func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) {
 	info, err := os.Stat(s.file)
 	var incarnation string
 	if err == nil {
@@ -820,13 +804,9 @@ func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
 	s.dbIdentity = info
 	s.dbIncarnation = incarnation
 	if same {
-		return true
+		return
 	}
 	s.mu.Lock()
 	s.coverage = nil
 	s.mu.Unlock()
-	s.summaryMu.Lock()
-	s.cachedSummary = nil
-	s.summaryMu.Unlock()
-	return false
 }
