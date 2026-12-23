@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 

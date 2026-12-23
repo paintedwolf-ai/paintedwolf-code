@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
-	"github.com/lycaon/lycaon/internal/filekind"
 )
 
 func pageOf(names ...string) []Tag {
