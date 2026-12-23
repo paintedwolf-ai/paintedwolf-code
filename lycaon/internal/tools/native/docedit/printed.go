@@ -27,7 +27,9 @@ var (
 )
 
 // lineKey is what a line states without the layout a printer chooses.
-func lineKey(line string) string { return lineLayout.ReplaceAllString(line, " ") }
+func lineKey(line string) string {
+	return strings.TrimSpace(lineLayout.ReplaceAllString(line, " "))
+}
 
 func tokenKey(token string) string {
 	switch strings.TrimSpace(token) {

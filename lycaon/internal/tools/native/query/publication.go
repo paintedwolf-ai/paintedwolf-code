@@ -46,11 +46,6 @@ func (inv *invocation) publishBytes(source *source, destination toolcontract.Exe
 	return inv.publishText(source, destination, string(data), work)
 }
 
-// publishedOperation returns empty so yq -i publishes as a plain write.
-func (inv *invocation) publishedOperation() string {
-	return ""
-}
-
 // publishText preserves an accepted document's authority or a disk file's
 // captured encoding. Disk bytes use the reviewed, recoverable write door;
 // the whole-file bound does not change editor mutation limits.
@@ -62,7 +57,7 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	if err := work.resize(int64(len(text))); err != nil {
 		return err
 	}
-	input := native.WriteInput{Operation: inv.publishedOperation(), Path: source.abs, Content: text, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
+	input := native.WriteInput{Path: source.abs, Content: text, Admission: native.WriteExecutionPinned, Destination: destination, Sources: []toolcontract.ExecutionRevision{source.revision}, Memory: inv.owners.Revisions.Memory}
 	sourceBytes, err := textfile.EncodedSize(source.text, source.encoding)
 	if err != nil {
 		return err
@@ -73,17 +68,13 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	}
 	preserveTextGates := source.revision.Mode == toolcontract.AcceptedDocumentRevision || (int64(len(text)) <= readcaps.MaxMutationBytes && sourceBytes <= readcaps.MaxMutationBytes && encodedBytes <= readcaps.MaxMutationBytes)
 	if !preserveTextGates {
-		encodedBound, err := textfile.EncodedSize(text, source.encoding)
-		if err != nil {
-			return err
-		}
-		if encodedBound > maximum {
-			return tools.CommandLimitExceeded("whole_file_bytes", maximum, encodedBound)
+		if encodedBytes > maximum {
+			return tools.CommandLimitExceeded("whole_file_bytes", maximum, encodedBytes)
 		}
 		release := func() {}
 		if memory := inv.owners.Revisions.Memory; memory != nil {
 			var err error
-			release, err = memory.ReserveProgramState(inv.ctx, encodedBound)
+			release, err = memory.ReserveProgramState(inv.ctx, encodedBytes)
 			if err != nil {
 				return err
 			}
@@ -97,8 +88,5 @@ func (inv *invocation) publishText(source *source, destination toolcontract.Exec
 	}
 	result, err := inv.owners.Write.Apply(inv.ctx, input, inv.tc)
 	inv.published = inv.published || result.Accepted || result.Saved
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }

@@ -64,22 +64,20 @@ type tomlReader struct {
 
 func readTOML(text string) (*tomlDocument, error) {
 	var check map[string]any
-	if _, err := toml.Decode(strings.TrimPrefix(text, "\ufeff"), &check); err != nil {
+	if _, err := toml.Decode(text, &check); err != nil {
 		return nil, err
 	}
 	r := &tomlReader{source: newSource(text), doc: &tomlDocument{root: &Value{Kind: Mapping, Origin: 1}}, ids: 1}
 	r.parser.KeepComments = true
-	body := strings.TrimPrefix(text, "\ufeff")
-	shift := len(text) - len(body)
-	r.parser.Reset([]byte(body))
+	r.parser.Reset([]byte(text))
 	var section tomlPath
 	for r.parser.NextExpression() {
 		node := r.parser.Expression()
-		r.note(node, shift)
+		r.note(node)
 		if node.Kind == unstable.Comment {
 			continue
 		}
-		s, err := r.statement(node, section, shift)
+		s, err := r.statement(node, section)
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +89,7 @@ func readTOML(text string) (*tomlDocument, error) {
 	return r.doc, r.parser.Error()
 }
 
-func (r *tomlReader) statement(node *unstable.Node, section tomlPath, shift int) (tomlStatement, error) {
+func (r *tomlReader) statement(node *unstable.Node, section tomlPath) (tomlStatement, error) {
 	s := tomlStatement{section: section, header: node.Kind != unstable.KeyValue}
 	target := r.doc.root
 	if !s.header {
@@ -102,7 +100,7 @@ func (r *tomlReader) statement(node *unstable.Node, section tomlPath, shift int)
 	var names []string
 	for it.Next() {
 		k := it.Node()
-		from := int(k.Raw.Offset) + shift
+		from := int(k.Raw.Offset)
 		s.keys = append(s.keys, tomlKeyPart{from: from, to: from + int(k.Raw.Length)})
 		names = append(names, string(k.Data))
 	}
@@ -157,7 +155,7 @@ func (r *tomlReader) statement(node *unstable.Node, section tomlPath, shift int)
 }
 
 // note records the comments and dates in a statement.
-func (r *tomlReader) note(n *unstable.Node, shift int) {
+func (r *tomlReader) note(n *unstable.Node) {
 	kind := ""
 	switch n.Kind {
 	case unstable.Comment:
@@ -166,13 +164,13 @@ func (r *tomlReader) note(n *unstable.Node, shift int) {
 		kind = "datetime"
 	}
 	if kind != "" {
-		r.doc.unprinted = append(r.doc.unprinted, Unsayable{Kind: kind, Line: r.line(int(n.Raw.Offset) + shift)})
+		r.doc.unprinted = append(r.doc.unprinted, Unsayable{Kind: kind, Line: r.line(int(n.Raw.Offset))})
 	}
 	for it := n.Children(); it.Next(); {
-		r.note(it.Node(), shift)
+		r.note(it.Node())
 	}
 	if next := n.Next(); n.Kind != unstable.Comment && next != nil && next.Kind == unstable.Comment {
-		r.note(next, shift)
+		r.note(next)
 	}
 }
 

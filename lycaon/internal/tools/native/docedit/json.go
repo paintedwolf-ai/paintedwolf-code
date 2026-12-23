@@ -23,8 +23,7 @@ func (r *jsonReader) space() {
 
 // readJSON returns every value of a JSON stream with its places.
 func readJSON(text string) ([]*place, []*Value, error) {
-	body := strings.TrimPrefix(text, "\ufeff")
-	check := json.NewDecoder(strings.NewReader(body))
+	check := json.NewDecoder(strings.NewReader(text))
 	for {
 		var raw json.RawMessage
 		if err := check.Decode(&raw); errors.Is(err, io.EOF) {
@@ -33,7 +32,7 @@ func readJSON(text string) ([]*place, []*Value, error) {
 			return nil, nil, err
 		}
 	}
-	r := &jsonReader{text: text, at: len(text) - len(body)}
+	r := &jsonReader{text: text}
 	var places []*place
 	var values []*Value
 	for r.space(); r.at < len(text); r.space() {

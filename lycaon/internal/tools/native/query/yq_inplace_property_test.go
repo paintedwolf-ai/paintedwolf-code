@@ -23,13 +23,16 @@ type inPlaceSample struct {
 	// added creates a member that is not there; empty when the format's
 	// documents have no place for one.
 	added string
+	// first is where the second document starts, for programs that cannot
+	// name a document.
+	first string
 	// encoded marks a format whose whole text encodes one value.
 	encoded bool
 }
 
 var inPlaceSamples = map[string]inPlaceSample{
 	"json": {added: ".added", text: "{ \"ratio\": 3.10,\"big\":12345678901234567890.10,\n\t\"text\" : \"a\\u002fb \\ud800\",\n\t\"list\": [1.0, 2e3,[], {}],\n\t\"rows\": [ {\"z\": 1, \"a\": 1.50}, {\"a\": 2, \"z\": null} ],\n\n  \"off\": false }\n"},
-	"yaml": {added: ".added", text: "%YAML 1.2\n---\n# settings\nratio:   3.10   # exact\nport: 0x1F\nbig: 1_000\n\n'quoted key': 'it''s'\ndouble: \"tab\\tend\"\nnone:\nempty: {}\nnothing: []\nflow: { b: 1.0,  a: [ 1.50, x ] }\n# above list\nlist:\n- 1.10\n# between\n-   name: one   # first\n    size: 2.0\n- - 5.10\n  - six\nbase: &base\n  image: api\n  level: 1.20\nweb:\n  <<: *base\n  own: 1e3\nwhen: 2024-01-02\nnote: |\n  keep  this\n    text\nlast: !Ref bucket\n---\n# second\nratio: 4.10\n...\n"},
+	"yaml": {added: ".added", first: "---\n# second", text: "%YAML 1.2\n---\n# settings\nratio:   3.10   # exact\nport: 0x1F\nbig: 1_000\n\n'quoted key': 'it''s'\ndouble: \"tab\\tend\"\nnone:\nempty: {}\nnothing: []\nflow: { b: 1.0,  a: [ 1.50, x ] }\n# above list\nlist:\n- 1.10\n# between\n-   name: one   # first\n    size: 2.0\n- - 5.10\n  - six\nbase: &base\n  image: api\n  level: 1.20\nweb:\n  <<: *base\n  own: 1e3\nwhen: 2024-01-02\nnote: |\n  keep  this\n    text\nlast: !Ref bucket\n---\n# second\nratio: 4.10\n...\n"},
 	"toml": {added: ".added", text: "# settings\ntitle = 'raw'   # name\nratio = 3.10\nbig = 1_000\nhex = 0xFF\nwhen = 1979-05-27T07:32:00Z\nday = 1979-05-27\n\n[ server ]  # main\n  # the port\n  port   = 8080\n  tags = [ 'a',\n    'b', # second\n  ]\n  limits = { low = 1.0,  high = 2.50 }\n  dotted.key = 5.10\n\n[server.deep]\nx = 1.10\n\n[[bin]]\nname = \"one\"\n\n[[bin]]\nname = \"two\"\nsize = 1.20\n"},
 	"csv":  {scalars: []string{".[0].size", ".[1].name"}, members: []string{".[0]", ".[2]"}, text: "name,size\n\"one\",3.10\ntwo,\"4.10\"\n\"three\",5.10\n"},
 	"tsv":  {scalars: []string{".[0].size", ".[1].name"}, members: []string{".[0]", ".[2]"}, text: "name\tsize\n\"one\"\t3.10\ntwo\t4.10\nthree\t5.10\n"},
@@ -82,19 +85,23 @@ func TestInPlaceEditsKeepEveryOtherByte(t *testing.T) {
 		for edge, shape := range edges {
 			text := shape(sample.text)
 			check := &inPlaceCheck{h: h, format: name, label: name + ", " + edge, text: text, optional: edge != "plain" && !structured}
+			check.run = check.yq
 			scalars, members := sample.scalars, sample.members
 			if structured {
 				scalars, members = documentPaths(t, name, text)
 			}
-			for _, path := range scalars {
-				check.assigned(t, path)
+			check.all(t, scalars, members, sample.added)
+			if !structured || edge == "byte order mark" {
+				continue
 			}
-			for _, path := range members {
-				check.deleted(t, path)
+			check.text = text
+			if sample.first != "" {
+				one, _, _ := strings.Cut(sample.text, sample.first)
+				check.text = shape(one)
 			}
-			if sample.added != "" {
-				check.addedMember(t, sample.added)
-			}
+			check.label, check.run = "jq program, "+check.label, check.jq
+			scalars, members = documentPaths(t, name, check.text)
+			check.all(t, scalars, members, sample.added)
 		}
 	}
 }
@@ -104,16 +111,41 @@ type inPlaceCheck struct {
 	format, label, text string
 	// optional formats may refuse a text their reader cannot follow.
 	optional bool
+	// run edits a text. It returns false for a refusal.
+	run func(t *testing.T, text, expression string) (string, bool)
 }
 
-// run edits a fresh copy. It returns false for a permitted refusal, which
-// must have left the file alone.
-func (c *inPlaceCheck) run(t *testing.T, expression string) (string, bool) {
+func (c *inPlaceCheck) all(t *testing.T, scalars, members []string, added string) {
 	t.Helper()
-	c.h.write("sample", c.text)
+	for _, path := range scalars {
+		c.assigned(t, path)
+	}
+	for _, path := range members {
+		c.deleted(t, path)
+	}
+	if added != "" {
+		c.addedMember(t, added)
+	}
+}
+
+// jq edits with a program that sees plain values, as python yq and guarded
+// writes do.
+func (c *inPlaceCheck) jq(t *testing.T, text, expression string) (string, bool) {
+	t.Helper()
+	got, err := nativejq.Edit(t.Context(), nativejq.EditRequest{Path: "sample." + c.format, Query: expression, Text: text})
+	if err != nil {
+		t.Errorf("%s: %s refused: %s", c.label, expression, describe(err))
+	}
+	return got, err == nil
+}
+
+// yq edits the file; a refusal must leave it alone.
+func (c *inPlaceCheck) yq(t *testing.T, text, expression string) (string, bool) {
+	t.Helper()
+	c.h.write("sample", text)
 	r := c.h.exec("", "yq", "-i", "-p", c.format, "-o", c.format, expression, "sample")
 	if r.err != nil || r.result.Status != 0 {
-		if c.h.disk("sample") != c.text {
+		if c.h.disk("sample") != text {
 			t.Errorf("%s: %s failed and changed the file", c.label, expression)
 		}
 		if !c.optional {
@@ -134,24 +166,27 @@ func describe(err error) string {
 func (c *inPlaceCheck) assigned(t *testing.T, path string) {
 	t.Helper()
 	expression := path + " = " + newLiteral
-	got, ok := c.run(t, expression)
+	got, ok := c.run(t, c.text, expression)
 	if !ok {
 		return
 	}
 	before, after, found := strings.Cut(got, newLiteral)
+	if value := strings.TrimSuffix(before, " "); strings.HasSuffix(value, ":") && !strings.HasPrefix(c.text, before) {
+		before = value // a member without a value has no space for one
+	}
 	if !found || !strings.HasPrefix(c.text, before) || !strings.HasSuffix(c.text[len(before):], after) {
 		t.Errorf("%s: %s changed more than its value:\n%q\n%q", c.label, expression, c.text, got)
 		return
 	}
-	if r := c.h.exec("", "yq", "-i", "-p", c.format, "-o", c.format, expression, "sample"); r.err != nil || c.h.disk("sample") != got {
-		t.Errorf("%s: %s again gives %q after %q (%v)", c.label, expression, c.h.disk("sample"), got, describe(r.err))
+	if again, _ := c.run(t, got, expression); again != got {
+		t.Errorf("%s: %s again gives %q after %q", c.label, expression, again, got)
 	}
 }
 
 func (c *inPlaceCheck) deleted(t *testing.T, path string) {
 	t.Helper()
 	expression := "del(" + path + ")"
-	if got, ok := c.run(t, expression); ok && (len(got) >= len(c.text) || shared(c.text, got) < len(got)) {
+	if got, ok := c.run(t, c.text, expression); ok && (len(got) >= len(c.text) || shared(c.text, got) < len(got)) {
 		t.Errorf("%s: %s took more than one run of bytes:\n%q\n%q", c.label, expression, c.text, got)
 	}
 }
@@ -159,7 +194,7 @@ func (c *inPlaceCheck) deleted(t *testing.T, path string) {
 func (c *inPlaceCheck) addedMember(t *testing.T, path string) {
 	t.Helper()
 	expression := path + " = " + newLiteral
-	if got, ok := c.run(t, expression); ok && (!strings.Contains(got, newLiteral) || shared(c.text, got) < len(c.text) && c.format != "yaml") {
+	if got, ok := c.run(t, c.text, expression); ok && (!strings.Contains(got, newLiteral) || shared(c.text, got) < len(c.text) && c.format != "yaml") {
 		t.Errorf("%s: %s added more than one run of bytes:\n%q\n%q", c.label, expression, c.text, got)
 	}
 }
@@ -178,11 +213,12 @@ func shared(a, b string) int {
 	return lead + tail
 }
 
-// documentPaths lists a yq path for every scalar and every member of a
-// document that no alias refers to.
+// documentPaths lists a yq path for every scalar, and for every member that
+// can leave: no alias refers to it and it is not its mapping's only one.
 func documentPaths(t *testing.T, format, text string) (scalars, members []string) {
 	t.Helper()
-	doc, err := nativejq.OpenDocument("sample", format, text)
+	// A reader of the file never sees its byte order mark.
+	doc, err := nativejq.OpenDocument("sample", format, strings.TrimPrefix(text, "\ufeff"))
 	testutil.FailErr(t, "open the "+format+" sample", err)
 	for i, root := range doc.Values() {
 		within := ""
@@ -203,7 +239,7 @@ func documentPaths(t *testing.T, format, text string) (scalars, members []string
 				if path == "" {
 					next = "." + next
 				}
-				walk(m.Value, next, m.Value.Meta.Anchor != "")
+				walk(m.Value, next, m.Value.Meta.Anchor != "" || len(v.Members) == 1)
 			}
 			for n, item := range v.Items {
 				walk(item, fmt.Sprintf("%s[%d]", path, n), false)

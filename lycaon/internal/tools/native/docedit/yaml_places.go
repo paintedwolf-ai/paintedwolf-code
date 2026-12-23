@@ -60,8 +60,8 @@ func readYAML(text string) (docs []yamlDocument, err error) {
 
 // yamlLines lists where each line starts, by the breaks YAML 1.1 counts.
 func yamlLines(text string) []int {
-	at := len(text) - len(strings.TrimPrefix(text, "\ufeff"))
-	lines := []int{at}
+	at := 0
+	lines := []int{0}
 	for at < len(text) {
 		c, n := utf8.DecodeRuneInString(text[at:])
 		at += n

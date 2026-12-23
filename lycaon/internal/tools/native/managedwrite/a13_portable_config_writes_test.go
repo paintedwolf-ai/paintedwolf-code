@@ -325,11 +325,11 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 	// Seed files.
 	envFile := filepath.Join(h.fixture.Dir, "app.env")
 	yamlFile := filepath.Join(h.fixture.Dir, "config.yaml")
-	commentedTOML := filepath.Join(h.fixture.Dir, "commented.toml")
+	duplicateKeys := filepath.Join(h.fixture.Dir, "twice.yaml")
 	testutil.FailErr(t, "seed app.env", os.WriteFile(envFile, []byte("API_KEY="+h.oldVal+"\nOTHER=1\n"), 0o600))
 	escapedOld := strings.ReplaceAll(strings.ReplaceAll(h.oldVal, `\`, `\\`), `"`, `\"`)
 	testutil.FailErr(t, "seed config.yaml", os.WriteFile(yamlFile, []byte("# db\ndatabase:\n  password: \""+escapedOld+"\"\n"), 0o600))
-	testutil.FailErr(t, "seed commented.toml", os.WriteFile(commentedTOML, []byte("[db]\n# keep\npassword = \"old\"\n"), 0o600))
+	testutil.FailErr(t, "seed twice.yaml", os.WriteFile(duplicateKeys, []byte("db:\n  password: old\n  password: older\n"), 0o600))
 
 	// 1. Denied syntax and denied targets produce ZERO resolutions and ZERO writes.
 	deniedCommands := []string{
@@ -339,7 +339,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 		`sed -i "s/^API_KEY=$OLD$/API_KEY=$NEW/" /etc/hosts`,
 		`yq --arg v "$NEW" '.database.password = $v' config.yaml`,
 		`yq -i --arg v "$NEW" '.database.password = "x-\($v)"' config.yaml`,
-		`yq -i --arg v "$NEW" '.db.password = $v' commented.toml`,
+		`yq -i --arg v "$NEW" '.db.password = $v' twice.yaml`,
 		`yq -i --arg v "$NEW" '.database.password = $v' /etc/hosts`,
 	}
 	for _, cmd := range deniedCommands {

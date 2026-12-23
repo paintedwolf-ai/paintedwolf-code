@@ -1,7 +1,8 @@
 // Package docedit changes a JSON, YAML or TOML text where a program's result
 // differs from what the program was given, and nowhere else.
 //
-// A document is a tree of places: byte ranges in the text. The program's input
+// A document is a tree of places: byte ranges in the text, which holds no byte
+// order mark; reading and writing the file keeps that. The program's input
 // and result are Values made by one conversion. Walking both beside the places
 // yields the new text; whatever is equal is copied from the source, never
 // written again.

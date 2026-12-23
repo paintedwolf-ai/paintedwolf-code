@@ -5,16 +5,30 @@ package docedit
 // left alone keeps them. source is the document's value, given what the
 // program saw of it and result what it returned.
 func Trace(source, given, result *Value) (*Value, error) {
-	if same(given, result) {
+	return (&tracer{anchors: map[string]*Value{}}).value(source, given, result)
+}
+
+// tracer knows the anchored values the program changed so far. An alias of
+// one stays only if the program changed what it shows in the same way.
+type tracer struct{ anchors map[string]*Value }
+
+func (t *tracer) value(source, given, result *Value) (*Value, error) {
+	unchanged := same(given, result)
+	if unchanged && len(t.anchors) == 0 {
 		return source, nil
+	}
+	if source.Meta.Anchor != "" && !unchanged {
+		t.anchors[source.Meta.Anchor] = result
 	}
 	switch {
 	case source.Kind == Alias:
-		return result, nil
+		return t.alias(source, given, result), nil
 	case source.Kind == Mapping && result.Kind == Mapping:
-		return traceMembers(source, given, result)
+		return t.members(source, given, result)
 	case source.Kind == Sequence && result.Kind == Sequence:
-		return traceItems(source, given, result)
+		return t.items(source, given, result)
+	case unchanged:
+		return source, nil
 	}
 	out := *result
 	out.Origin = source.Origin
@@ -32,11 +46,45 @@ func Trace(source, given, result *Value) (*Value, error) {
 	return &out, nil
 }
 
+func (t *tracer) alias(source, given, result *Value) *Value {
+	shown, changed := t.anchors[source.Text]
+	if !changed {
+		shown = given
+	}
+	if same(shown, result) {
+		return source
+	}
+	out := *result
+	out.Meta = source.Meta
+	return &out
+}
+
 // merges reports whether a member is a YAML merge, which states other
 // members instead of one of its own.
 func (m Member) merges() bool { return m.Key == "<<" && m.KeyKind != String }
 
-func traceMembers(source, given, result *Value) (*Value, error) {
+// inherited is what a mapping's merges show for key after the edit.
+func (t *tracer) inherited(source *Value, key string, given *Value) *Value {
+	for _, m := range source.Members {
+		if !m.merges() {
+			continue
+		}
+		from := []*Value{m.Value}
+		if m.Value.Kind == Sequence {
+			from = m.Value.Items
+		}
+		for _, alias := range from {
+			if anchor, changed := t.anchors[alias.Text]; changed && alias.Kind == Alias {
+				if v, ok := anchor.Member(key); ok {
+					return v
+				}
+			}
+		}
+	}
+	return given
+}
+
+func (t *tracer) members(source, given, result *Value) (*Value, error) {
 	out := &Value{Kind: Mapping, Meta: source.Meta, Origin: source.Origin}
 	own := make(map[string]int, len(source.Members))
 	for i, m := range source.Members {
@@ -50,7 +98,7 @@ func traceMembers(source, given, result *Value) (*Value, error) {
 		i, stated := own[m.Key]
 		switch {
 		case stated && known:
-			child, err := Trace(source.Members[i].Value, seen, m.Value)
+			child, err := t.value(source.Members[i].Value, seen, m.Value)
 			if err != nil {
 				return nil, err
 			}
@@ -58,7 +106,7 @@ func traceMembers(source, given, result *Value) (*Value, error) {
 			next.Value = child
 			out.Members = append(out.Members, next)
 			after[i] = len(out.Members)
-		case !known || !same(seen, m.Value):
+		case !known || !same(t.inherited(source, m.Key, seen), m.Value):
 			out.Members = append(out.Members, m)
 		}
 	}
@@ -81,7 +129,7 @@ func traceMembers(source, given, result *Value) (*Value, error) {
 	return out, nil
 }
 
-func traceItems(source, given, result *Value) (*Value, error) {
+func (t *tracer) items(source, given, result *Value) (*Value, error) {
 	pairs, ok := planItems(given, result, func(i, j int) bool { return same(source.Items[i], source.Items[j]) })
 	if !ok {
 		return nil, &Unsayable{Kind: ambiguous}
@@ -89,7 +137,7 @@ func traceItems(source, given, result *Value) (*Value, error) {
 	out := &Value{Kind: Sequence, Meta: source.Meta, Origin: source.Origin}
 	for j, item := range result.Items {
 		if pairs[j] != fresh {
-			traced, err := Trace(source.Items[pairs[j]], given.Items[pairs[j]], item)
+			traced, err := t.value(source.Items[pairs[j]], given.Items[pairs[j]], item)
 			if err != nil {
 				return nil, err
 			}

@@ -323,7 +323,7 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 		t.Fatalf("config.json did not preserve layout or multiline value (len=%d)", len(gotJSON))
 	}
 
-	// TOML plain assignment + commented TOML refusal with ZERO secret resolutions.
+	// TOML assignment, and a refused document that resolves no secret.
 	tomlPath := filepath.Join(env.root, "config.toml")
 	testutil.FailErr(t, "write config.toml", os.WriteFile(tomlPath, []byte("[db]\npassword = \"old\"\n"), 0o600))
 	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.multiRef, ".db.password = $v", "config.toml")
@@ -340,18 +340,18 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 		t.Fatalf("config.toml missing multiline value (len=%d)", len(gotTOML))
 	}
 
-	commentedTOML := filepath.Join(env.root, "commented.toml")
-	testutil.FailErr(t, "write commented.toml", os.WriteFile(commentedTOML, []byte("[db]\n# keep\npassword = \"old\"\n"), 0o600))
+	twice := filepath.Join(env.root, "twice.yaml")
+	testutil.FailErr(t, "write twice.yaml", os.WriteFile(twice, []byte("db:\n  password: old\n  password: older\n"), 0o600))
 	callsBefore := env.resolveCalls.Load()
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".db.password = $v", "commented.toml")
+	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".db.password = $v", "twice.yaml")
 	req, err = managedwrite.ParseYqRequest(bound, fields)
-	testutil.FailErr(t, "parse commented toml", err)
+	testutil.FailErr(t, "parse twice.yaml", err)
 	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.JqEditLossy {
-		t.Fatalf("commented.toml err = %v, want JQ_EDIT_LOSSY", err)
+		t.Fatalf("twice.yaml err = %v, want JQ_EDIT_LOSSY", err)
 	}
 	if env.resolveCalls.Load() != callsBefore {
-		t.Fatalf("commented.toml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
+		t.Fatalf("twice.yaml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
 	}
 
 	// Multi-document YAML refuses BEFORE secret resolution.

@@ -256,7 +256,7 @@ func (e *editor) yamlRoot(d yamlDocument, was, now *Value) (string, error) {
 		above = e.text[d.from:p.propsFrom]
 	}
 	body, err := e.yaml.root(e.adopt(p, was, now))
-	started := strings.TrimPrefix(above, "\ufeff") != "" && !strings.HasSuffix(above, "\n")
+	started := above != "" && !strings.HasSuffix(above, "\n")
 	if absent := p.start == p.end; started && (absent || now.collection()) {
 		above = strings.TrimRight(above, " \t") + e.newline
 	}
@@ -275,7 +275,7 @@ func yamlOwnLines(above string) string {
 		if n := strings.IndexByte(above[i:], '\n'); n >= 0 {
 			end = i + n + 1
 		}
-		if line := strings.TrimSpace(strings.TrimPrefix(above[i:end], "\ufeff")); line != "" && line[0] != '#' {
+		if line := strings.TrimSpace(above[i:end]); line != "" && line[0] != '#' {
 			at = end
 		}
 		i = end
