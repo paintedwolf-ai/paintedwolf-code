@@ -230,7 +230,7 @@ func replaceScan(t *testing.T, scans *scan.SQLStore) (asked, replacement api.Cod
 func TestEveryOfferedEventKindIsWrittenByItsTransition(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	runEveryTransition(t, store)
-	events, err := coordinatorReaders(store).Events(t.Context(), recordrelations.Request{})
+	events, _, err := coordinatorReaders(store).Events(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read events", err)
 	written := map[string]bool{}
 	for _, ev := range events {
@@ -269,7 +269,7 @@ func TestScanDetailsCountOnlyRecordedFindings(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	runEveryTransition(t, store)
 	for id, want := range map[string]*int64{"scan-1": new(int64(1)), "scan-asked": nil} {
-		rows, err := coordinatorReaders(store).ScanDetails(t.Context(), recordrelations.Request{Equal: map[string]any{"id": id}})
+		rows, _, err := coordinatorReaders(store).ScanDetails(t.Context(), recordrelations.Request{Equal: map[string]any{"id": id}})
 		testutil.FailErr(t, "read details of "+id, err)
 		if len(rows) != 1 || !reflect.DeepEqual(rows[0].FindingCount, want) {
 			t.Errorf("details of %s = %+v, want finding count %v", id, rows, want)
