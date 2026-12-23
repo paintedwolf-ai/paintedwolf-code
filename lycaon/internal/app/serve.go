@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/app/boards"
-	"github.com/lycaon/lycaon/internal/app/scanning"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
@@ -21,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectliveness"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -77,10 +75,8 @@ type ServeApp struct {
 	// recovery holds every registered startup recovery entry.
 	recovery *bootrecovery.Registry
 
-	projects        clisocket.Projects
-	projectRegistry *project.SQLRegistry
-	scanning        *scanning.Runtime
-	eventPub        *events.Publisher
+	projects clisocket.Projects
+	eventPub *events.Publisher
 }
 
 const (
