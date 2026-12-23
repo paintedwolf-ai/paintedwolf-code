@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -366,8 +368,8 @@ func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
-	// While root B is scanning, rotate root A! Await must recheck all roots and
-	// observe root A's rotation before returning.
+	// A rotation of root A during root B's scan must be read before Await returns.
+	repochangetest.Settle(t, rootA)
 	var rotatedOnce sync.Once
 	files.index.onScan = func(rootPath, _ string) {
 		if filepath.Clean(rootPath) == filepath.Clean(rootB) {
@@ -450,6 +452,42 @@ func TestCredentialAnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
 	files.index.mu.Unlock()
 	if hasLower || !hasUpper {
 		t.Fatalf("known after case rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
+	}
+}
+
+// A folder renamed to another spelling of its name is known by the spelling on
+// disk, whether or not the file system tells the two apart.
+func TestCredentialFolderSpellingChangeMovesItsValues(t *testing.T) {
+	for name, spelling := range map[string]struct{ before, after string }{
+		"case":          {"sub", "SUB"},
+		"normalization": {"caf\u00e9", "cafe\u0301"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := credentialFilesFixture(t)
+			root := attachCredentialRoot(t, files)
+			t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+			testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, spelling.before), 0o700))
+			testutil.FailErr(t, "write credential", os.WriteFile(filepath.Join(root, spelling.before, ".env"), []byte("TOKEN=spelling-one-1111\n"), 0o600))
+			testutil.FailErr(t, "first admission", awaitCredentials(t.Context(), files))
+
+			testutil.FailErr(t, "rename folder", os.Rename(filepath.Join(root, spelling.before), filepath.Join(root, spelling.after)))
+			testutil.FailErr(t, "rotate credential", os.WriteFile(filepath.Join(root, spelling.after, ".env"), []byte("TOKEN=spelling-two-2222\n"), 0o600))
+			testutil.FailErr(t, "admit after the rename", awaitCredentials(t.Context(), files))
+			entries, err := os.ReadDir(root)
+			testutil.FailErr(t, "list root", err)
+			if len(entries) != 1 {
+				t.Fatalf("root holds %d entries, want the renamed folder", len(entries))
+			}
+			files.index.mu.Lock()
+			known := slices.Collect(maps.Keys(files.index.roots[credentialRootKey("proj-1", "r1")].known))
+			files.index.mu.Unlock()
+			if want := entries[0].Name() + "/.env"; !slices.Equal(known, []string{want}) {
+				t.Fatalf("known paths = %+q, want only %+q", known, want)
+			}
+			if active := activeCredentialSecrets(files, "proj-1"); len(active) != 1 || !active["spelling-two-2222"] {
+				t.Fatalf("active values after the rename = %d, want only the rotated one", len(active))
+			}
+		})
 	}
 }
 
