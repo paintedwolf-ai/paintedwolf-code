@@ -494,3 +494,59 @@ func TestRewindRemovesHeldResult(t *testing.T) {
 		t.Errorf("after the rewind = %+v", row)
 	}
 }
+
+// messages holds what recall's history returns, in the same order and with the
+// same bodies, and message_parts holds the calls and results of its record form.
+func TestMessagesMatchHistory(t *testing.T) {
+	tr := newTranscript(t)
+	call := api.ToolCall{ID: "call-1", Name: "read", Args: map[string]any{"path": "notes.txt"}}
+	testutil.FailErr(t, "append turn", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession,
+		api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "read the notes"},
+		api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Content: "reading", ToolCalls: []api.ToolCall{call}},
+	))
+	tr.deliver(t, coordinatorSession, "read", `{"path":"notes.txt","content":"first\nsecond"}`)
+
+	history := func(request recall.HistoryRequest) []recall.HistoryEntry {
+		t.Helper()
+		result, err := tr.svc.Answer(t.Context(), recall.Request{Caller: recall.Caller{SessionID: coordinatorSession, ProjectID: projectID}, History: &request})
+		testutil.FailErr(t, "read history", err)
+		return result.History.Entries
+	}
+	rows, gaps, err := tr.readers.Messages(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "read messages", err)
+	index := history(recall.HistoryRequest{ThroughOrd: rows[len(rows)-1].Ord})
+	if len(rows) != 3 || len(index) != len(rows) || len(gaps) != 0 {
+		t.Fatalf("messages %d, history %d, gaps %v", len(rows), len(index), gaps)
+	}
+	for i, row := range rows {
+		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || row.Role != index[i].Role || row.SourceSeq != index[i].Seq {
+			t.Errorf("message %d = %+v, history %+v", i, row, index[i])
+		}
+		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || text[0].Content != row.Body {
+			t.Errorf("body of message %d = %q, history %+v", i, row.Body, text)
+		}
+		var record struct {
+			ToolCalls  []api.ToolCall  `json:"tool_calls"`
+			ToolResult *api.ToolResult `json:"tool_result"`
+		}
+		full := history(recall.HistoryRequest{MessageID: row.MessageId, Format: "record"})
+		testutil.FailErr(t, "decode record", json.Unmarshal([]byte(full[0].Content), &record))
+		var want, got []string
+		if record.ToolResult != nil {
+			want = append(want, record.ToolResult.Tool+" "+record.ToolResult.ToolCallID)
+		}
+		for _, call := range record.ToolCalls {
+			want = append(want, call.Name+" "+call.ID)
+		}
+		parts, _, err := tr.readers.MessageParts(t.Context(), recordrelations.Request{Equal: map[string]any{"message_id": row.MessageId}})
+		testutil.FailErr(t, "read parts", err)
+		for _, part := range parts {
+			if part.ToolCallId != nil {
+				got = append(got, deref(part.Tool)+" "+*part.ToolCallId)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("parts of message %d = %q, history record %q", i, got, want)
+		}
+	}
+}
