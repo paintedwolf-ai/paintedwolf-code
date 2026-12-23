@@ -1,9 +1,10 @@
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import type { DatabaseGap, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
+import { databaseGapCopy } from "./database-gap-copy.ts";
 import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
 
 type Props = {
@@ -18,6 +19,7 @@ export function SessionDatabasesPanel(props: Props) {
   const pendingInvestigations = new InvestigationReceipts();
   const [open, setOpen] = createSignal(false);
   const [entries, setEntries] = createSignal<SessionDatabase[]>([]);
+  const [gaps, setGaps] = createSignal<DatabaseGap[]>([]);
   const [selection, setSelection] = createSignal<DatabaseReviewResult>();
   const [error, setError] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -32,6 +34,7 @@ export function SessionDatabasesPanel(props: Props) {
     loaded = "";
     client = undefined;
     setEntries([]);
+    setGaps([]);
     setSelection(undefined);
     setError(false);
     setBusy(false);
@@ -52,6 +55,7 @@ export function SessionDatabasesPanel(props: Props) {
       client = recipient;
       loaded = owner;
       setEntries(result.entries);
+      setGaps(result.gaps);
     } catch {
       if (ticket === sequence) setError(true);
     } finally {
@@ -111,7 +115,13 @@ export function SessionDatabasesPanel(props: Props) {
         <DenButton compact variant="ghost" disabled={busy()} onClick={() => void refresh()}>Refresh</DenButton>
         <p role="status">{status()}</p>
         <Show when={error()}><p role="alert">Database unavailable or changed. Refresh before continuing.</p></Show>
-        <Show when={!busy() && !error() && !entries().length}><p>No available databases</p></Show>
+        <Show when={!busy() && !error() && !entries().length && !gaps().length}><p>No available databases</p></Show>
+        <For each={gaps()}>{(gap) => (
+          <p>
+            <strong>{gap.name}</strong> · {gap.label} · {gap.scope === "plans" ? "Reviews not shown." : "Not shown."}
+            {" "}{databaseGapCopy[gap.reason]}
+          </p>
+        )}</For>
         <For each={entries()}>{(row) => (
           <section class="mb-2 wrap-break-word">
             <strong>{row.name}</strong> · {row.label}

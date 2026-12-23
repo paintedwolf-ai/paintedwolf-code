@@ -1,9 +1,10 @@
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { InvestigationOffer, InvestigationTransfer } from "../../api/types.ts";
+import type { InvestigationGap, InvestigationOffer, InvestigationTransfer } from "../../api/types.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
+import { databaseGapCopy } from "./database-gap-copy.ts";
 
 // Pending requests stay with this panel across metadata refreshes. Never
 // reinstate selection details or a write action from a detached component.
@@ -32,6 +33,7 @@ type Props = {
 
 export function InvestigationActions(props: Props) {
   const [offers, setOffers] = createSignal<InvestigationOffer[]>([]);
+  const [gaps, setGaps] = createSignal<InvestigationGap[]>([]);
   const [nextCursor, setNextCursor] = createSignal<string>();
   const [selected, setSelected] = createSignal<InvestigationOffer>();
   const [name, setName] = createSignal("");
@@ -45,6 +47,7 @@ export function InvestigationActions(props: Props) {
     sequence++;
     setBusy(false);
     setOffers([]);
+    setGaps([]);
     setNextCursor(undefined);
     setRetry(undefined);
     setSelected(undefined);
@@ -70,8 +73,9 @@ export function InvestigationActions(props: Props) {
       const data = await props.client.listSessionInvestigations(props.sessionId, props.rootId, cursor);
       if (token !== sequence || owner !== identity()) return;
       setOffers(data.offers);
+      setGaps(data.gaps);
       setNextCursor(data.next_cursor);
-      if (!data.offers.length) setStatus("No eligible worker tables.");
+      if (!data.offers.length && !data.gaps.length) setStatus("No eligible worker tables.");
     } catch {
       if (token === sequence) setStatus("Worker tables are unavailable.");
     } finally {
@@ -139,6 +143,9 @@ export function InvestigationActions(props: Props) {
           Next worker tables
         </DenButton>
       </Show>
+      <For each={gaps()}>{(gap) => (
+        <p><bdi>{gap.worker}</bdi> · Tables not shown. {databaseGapCopy[gap.reason]}</p>
+      )}</For>
       <Show when={offers().length > 0}>
         <DenSelect
           aria-label="Worker table"

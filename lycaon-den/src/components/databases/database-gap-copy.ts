@@ -1,0 +1,9 @@
+import type { DatabaseGapReason } from "../../api/types.ts";
+
+/** Why a database this chat may see could not be read, and what to do next. */
+export const databaseGapCopy: Record<DatabaseGapReason, string> = {
+  recovery: "Its saved data is damaged or incomplete. A new chat starts with a new database.",
+  limit: "Reading it reached a resource limit. Refresh to try again.",
+  busy: "Its folder is being moved. Refresh when the move finishes.",
+  unavailable: "It could not be opened. Refresh to try again.",
+};

@@ -38,16 +38,16 @@ describe("worker investigations", () => {
       requests.push(path);
       if ((init?.method ?? "GET") !== "GET") throw new Error("unexpected mutation");
       if (path === firstPage) {
-        return { offers: [{ ...offer, table: "previous", digest: "b".repeat(64) }], next_cursor: cursor } as T;
+        return { offers: [{ ...offer, table: "previous", digest: "b".repeat(64) }], gaps: [], next_cursor: cursor } as T;
       }
-      if (path === secondPage) return { offers: [offer] } as T;
+      if (path === secondPage) return { offers: [offer], gaps: [] } as T;
       throw new Error("unrecognized request");
     };
     const client = stubClient({
       listSessionDatabases: async () => ({ entries: [{
         root_id: server.root, name: "src.db", generation: server.generation, read_only: false,
         label: "src", bytes: 512, partial: false, last_commit: "", plans: [],
-      }] }),
+      }], gaps: [] }),
       listSessionInvestigations: createSessionsClient(list, { baseUrl: "", apiToken: "" }).listSessionInvestigations,
       transferSessionInvestigation: createSessionsClient(transfer, { baseUrl: "", apiToken: "" }).transferSessionInvestigation,
     });
