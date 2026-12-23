@@ -271,7 +271,7 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 					lines = append(lines, name)
 				}
 			case ".schema":
-				if o := s.store.policy.Objects[table]; o.Kind == schema.Graph || o.Kind == schema.Record {
+				if o := s.store.policy.Object(db, table); o.Kind == schema.Graph || o.Kind == schema.Record {
 					ddl = o.SQL
 				}
 				if ddl != "" {

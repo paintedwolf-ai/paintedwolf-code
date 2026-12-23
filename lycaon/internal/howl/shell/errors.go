@@ -312,7 +312,7 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}
-	obj := s.store.policy.Objects[name]
+	obj := s.store.policy.Object("", name)
 	if obj.Kind != schema.Graph && obj.Kind != schema.Record && obj.Kind != schema.View {
 		return &lookupFailure{cause: err}
 	}

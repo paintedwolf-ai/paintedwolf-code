@@ -92,7 +92,7 @@ func (s *session) resolveRecordCoverageAliases(db string) ([]string, bool, error
 	if s.records.HasBoundTable("main", "coverage") {
 		return []string{"main"}, true, nil
 	}
-	if s.store.policy.Objects["coverage"].Kind == schema.Graph {
+	if s.store.policy.Object("", "coverage").Kind == schema.Graph {
 		return nil, false, nil
 	}
 	return aliases, true, nil
@@ -173,7 +173,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 	if db == "main" && s.tracing != nil {
 		used := map[string]bool{}
 		for o := range plan.Reads {
-			if (o.DB == "main" || o.DB == "") && s.policy.Objects[o.Name].Kind == schema.Graph {
+			if (o.DB == "main" || o.DB == "") && s.policy.Object(o.DB, o.Name).Kind == schema.Graph {
 				used[o.Name] = true
 			}
 		}
@@ -248,7 +248,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 				continue
 			}
 		}
-		if s.store.policy.Objects[o.Name].Kind == schema.Record {
+		if s.store.policy.Object(o.DB, o.Name).Kind == schema.Record {
 			// A record relation is read by its cursor; planning reads nothing.
 			// Persistable relations read from the records entry belong to the
 			// destination root so any reader of that root can read their lineage.
@@ -265,7 +265,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			}
 			continue
 		}
-		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
+		if s.store.policy.Object(o.DB, o.Name).Kind == schema.Graph {
 			if metadataOnly {
 				for alias, l := range s.store.leases {
 					if o.DB == "" || o.DB == alias {

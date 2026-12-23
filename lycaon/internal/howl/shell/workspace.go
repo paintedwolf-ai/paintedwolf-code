@@ -310,7 +310,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	for _, o := range records {
-		s.policy.Objects[o.Name] = o
+		s.policy.Objects[o.Qualified()] = o
 	}
 	var n int
 	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main.sqlite_schema").Scan(&n); err != nil {

@@ -123,9 +123,20 @@ func Identifier(token string) string {
 	return Fold(token)
 }
 
+// Object returns the relation declared as name in schema db. The root and
+// records databases may declare the same name; an empty db resolves main first,
+// as SQLite does.
+func (a Policy) Object(db, name string) schema.Object {
+	root, record := a.Objects[name], a.Objects[schema.RecordsSchema+"."+name]
+	if record.Kind != 0 && (root.Kind == 0 || a.Sourceless[db] || db == "" && a.Sourceless["main"]) {
+		return record
+	}
+	return root
+}
+
 func (a Policy) Reserved(name string) bool {
 	name = Fold(name)
-	o := a.Objects[name]
+	o := a.Object("", name)
 	return o.Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
 }
 
@@ -257,13 +268,12 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// Every graph-bearing schema is a possible origin for graph tables,
 		// and every schema except temp and the catalog (including sourceless records
 		// databases) is a possible origin for record relations.
-		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
-			isRecordsObj := a.Objects[x].Kind == schema.Record && a.Objects[x].Records
+		if kind := a.Object("", x).Kind; db == "" && (kind == schema.Graph || kind == schema.Record) {
 			for alias := range a.Schemas {
 				if alias == "temp" || alias == schema.CatalogSchema {
 					continue
 				}
-				if isRecordsObj != a.Sourceless[alias] {
+				if a.Object(alias, x).Records != a.Sourceless[alias] {
 					continue
 				}
 				p.read(Object{alias, x}, y)
@@ -378,14 +388,15 @@ func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, stri
 	default:
 		return 0, "", false
 	}
+	var db string
 	if len(rest) > 2 && rest[1] == "." {
-		rest = rest[2:]
+		db, rest = Identifier(rest[0]), rest[2:]
 	}
 	if len(rest) == 0 {
 		return 0, "", false
 	}
 	name := Identifier(rest[0])
-	if a.Objects[name].Kind != schema.Record {
+	if a.Object(db, name).Kind != schema.Record {
 		return 0, "", false
 	}
 	return code, name, true
@@ -409,7 +420,7 @@ func (a Policy) recordWrite(v Action) (string, bool) {
 	default:
 		return "", false
 	}
-	if a.Objects[x].Kind == schema.Record || a.Records && db == "main" {
+	if a.Object(db, x).Kind == schema.Record || a.Records && db == "main" {
 		return x, true
 	}
 	return "", false
@@ -457,7 +468,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 			continue
 		}
 		isRootDB := !a.Sourceless[alias]
-		if !isRootDB && a.Objects[target].Kind != schema.Record {
+		if !isRootDB && a.Object(alias, target).Kind != schema.Record {
 			continue
 		}
 		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {
