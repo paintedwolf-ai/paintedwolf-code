@@ -128,7 +128,7 @@ function mountArchive() {
     setSession(next);
     flush();
     await click("Refresh");
-    await screen.findByText(row.name);
+    await screen.findByText(listed.name);
   };
   return { archive, refresh };
 }
@@ -146,11 +146,17 @@ it("keeps an archive review and its operation across refreshes of the reviewed d
   await screen.findByRole("button", { name: "Check transfer receipt" });
   expect(archive.mock.calls[1]).toEqual([sessionId, { ...reviewed, mode: "apply", digest: "d".repeat(64) }]);
   // The commit may have landed, so the database can come back changed.
-  await refresh({ generation: row.generation + 1 });
+  await refresh({ generation: row.generation + 1, name: "renamed.db" });
   expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  screen.getByText(`restore · ${row.name}`, { exact: false });
+  archive.mockRejectedValueOnce(new Error("reply lost"));
   await click("Check transfer receipt");
   await waitFor(() => expect(archive).toHaveBeenCalledTimes(3));
-  expect(archive.mock.calls[2]).toEqual([sessionId, { ...reviewed, mode: "check", digest: "d".repeat(64), image: "" }]);
+  await refresh();
+  screen.getByText(`restore · ${row.name}`, { exact: false });
+  await click("Check transfer receipt");
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(4));
+  expect(archive.mock.calls[3]).toEqual([sessionId, { ...reviewed, mode: "check", digest: "d".repeat(64), image: "" }]);
   await screen.findByRole("button", { name: "Review recovery" });
   await refresh();
   expect(screen.queryByRole("button", { name: "Check transfer receipt" })).toBeNull();
