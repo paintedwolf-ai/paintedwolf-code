@@ -3,12 +3,15 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"path/filepath"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,6 +26,9 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Folder is the destination the call named, when it named a folder and the
+	// tool chose this file's name.
+	Folder string
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
@@ -159,4 +165,47 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 // ConsumeContentApproval releases the exact bytes reviewed in this invocation once.
 func (tc ToolContext) ConsumeContentApproval(changes []FileChange) bool {
 	return tc.Files.contentReviews.consume(changes)
+}
+
+// FileChangeText returns the text a review shows for one side of a change, or the
+// note that stands in for bytes it cannot show.
+func FileChangeText(raw []byte, size int64) (string, string) {
+	if size > sourceblob.MaxRevisionContentBytes {
+		return "", "This file is too large for a text preview. The change identifies its size and content hash."
+	}
+	if size > int64(len(raw)) {
+		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+	}
+	if len(raw) == 0 {
+		return "", ""
+	}
+	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
+	if err != nil {
+		return "", "This file has no text preview. The change identifies its size and content hash."
+	}
+	return text, ""
+}
+
+// ContentChange describes a whole-file change whose bytes the caller holds.
+func ContentChange(tc ToolContext, path string, before []byte, exists bool, after []byte) FileChange {
+	preview := api.ApprovalFileChange{
+		Path: path, Operation: string(api.SourceChangeOpCreate),
+		AfterSHA256: textfile.SHA256(after), AfterBytes: int64(len(after)),
+	}
+	for _, root := range tc.Source.Roots {
+		if rel, err := filepath.Rel(root.Path, path); err == nil && filepath.IsLocal(rel) {
+			preview.RootID, preview.Path = root.ID, filepath.ToSlash(rel)
+		}
+	}
+	var beforeNote string
+	if exists {
+		preview.Operation = string(api.SourceChangeOpWrite)
+		preview.BeforeSHA256, preview.BeforeBytes = textfile.SHA256(before), int64(len(before))
+		preview.Before, beforeNote = FileChangeText(before, preview.BeforeBytes)
+	}
+	preview.After, preview.PreviewNote = FileChangeText(after, preview.AfterBytes)
+	if preview.PreviewNote == "" {
+		preview.PreviewNote = beforeNote
+	}
+	return FileChange{Preview: preview, Path: path}
 }

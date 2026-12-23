@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -127,8 +125,8 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 		return p
 	}
 	var beforeNote, afterNote string
-	p.Before, beforeNote = approvalText(m.Before, p.BeforeBytes)
-	p.After, afterNote = approvalText(m.After, p.AfterBytes)
+	p.Before, beforeNote = tools.FileChangeText(m.Before, p.BeforeBytes)
+	p.After, afterNote = tools.FileChangeText(m.After, p.AfterBytes)
 	// The review carries the reference the call named, never the value it resolves.
 	p.Before, p.After = tc.Effects.Secrets.ReferenceEchoes(p.Before), tc.Effects.Secrets.ReferenceEchoes(p.After)
 	if beforeNote != "" {
@@ -141,21 +139,4 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 		p.PreviewNote = "Encoded file bytes change; decoded text is unchanged."
 	}
 	return p
-}
-
-func approvalText(raw []byte, size int64) (string, string) {
-	if size > sourceblob.MaxRevisionContentBytes {
-		return "", "This file is too large for a text preview. The change identifies its size and content hash."
-	}
-	if size > int64(len(raw)) {
-		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
-	}
-	if len(raw) == 0 {
-		return "", ""
-	}
-	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
-	if err != nil {
-		return "", "This file has no text preview. The change identifies its size and content hash."
-	}
-	return text, ""
 }

@@ -32,7 +32,7 @@ func (g *RuleApprovalGate) declaredFileTarget(cfg ApprovalConfig, action hitl.Pr
 	}
 	pool := make([]*gate.FileTarget, 0, len(targets))
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, cfg.Grants, action, target) {
+		if !g.pathAuthorityCoversTarget(cfg.Grants, action, target) {
 			pool = append(pool, target)
 		}
 	}
@@ -113,15 +113,15 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 		}
 		mode := gate.ModeRead
 		catalogMode := sensitivepath.ModeRead
-		pathWrite := write
+		pathWrite, folder := write, ""
 		if action.Invocation.NativePathTargets != nil {
-			pathWrite = action.Invocation.NativePathTargets[i].Write
+			pathWrite, folder = action.Invocation.NativePathTargets[i].Write, action.Invocation.NativePathTargets[i].Folder
 		}
 		if pathWrite {
 			mode, catalogMode = gate.ModeWrite, sensitivepath.ModeWrite
 		}
 		target := &gate.FileTarget{
-			Path: path, Mode: mode,
+			Path: path, Mode: mode, Folder: folder,
 			OutsideRoots: PathEscapesRoots(roots, path),
 		}
 		if target.OutsideRoots {

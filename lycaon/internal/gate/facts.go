@@ -176,6 +176,8 @@ const (
 type FileTarget struct {
 	Path string
 	Mode FileMode
+	// Folder is the destination the call named for this file, when it named one.
+	Folder string
 	// OutsideRoots is true when the path falls outside every attached root.
 	OutsideRoots bool
 	// WithinConfinement is OS scratch/cache or write-root authority the posture
