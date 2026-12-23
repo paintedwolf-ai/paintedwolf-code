@@ -172,6 +172,16 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	ok = true
 	return s, nil
 }
+func (s *workspaceStore) recordsSchemas() map[string]bool {
+	out := make(map[string]bool, len(s.leases))
+	for alias, l := range s.leases {
+		if l != nil && l.Records {
+			out[admit.Fold(alias)] = true
+		}
+	}
+	return out
+}
+
 func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	if main.Memory && (!main.New || !s.policy.ReadOnly) {
 		return errors.New("invalid memory-only lease")
@@ -374,7 +384,11 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
 			continue
 		}
-		if s.leases[alias].Records && o.Kind != schema.Record {
+		if s.leases[alias].Records {
+			if o.Kind != schema.Record || !o.Records {
+				continue
+			}
+		} else if o.Records {
 			continue
 		}
 		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {

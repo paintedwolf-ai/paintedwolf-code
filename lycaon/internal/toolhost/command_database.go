@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -36,31 +37,69 @@ type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
+func recordEmittedPin(out *tools.ToolInvocationOut, pin toolcontract.SourcePin, sink tools.RecordSink, pipe any, dbKind recordrelations.Database, dbOperand, rootID string) {
+	relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
+	if !ok {
+		return
+	}
+	rel, ok := recordrelations.Lookup(relName)
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+		return
+	}
+	directQuery := shell.DirectRecordQueryForDatabase(rel, dbKind, dbOperand)
+	out.AddEmittedRecordPin(tools.EmittedRecordPin{
+		SourceID:     pin.SourceID,
+		Relation:     relName,
+		EvidenceKind: string(rel.Evidence.Kind),
+		RecordID:     id,
+		DirectQuery:  directQuery,
+		RootID:       rootID,
+		Sink:         sink,
+		Pipe:         pipe,
+	})
+}
+
+func recordDatabaseUncreditedReads(out *tools.ToolInvocationOut, reads []shell.UncreditedRecordRead, rootID string) {
+	for _, u := range reads {
+		out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			DirectQuery:  u.DirectQuery,
+			RootID:       rootID,
+		})
+	}
+}
+
+func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary, root *projectpaths.ProgramPaths, args commandprogram.Fields) (string, bool) {
+	spec, ok, err := commandprogram.ResolveCommand(args)
+	if err != nil || !ok {
+		return "", false
+	}
+	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
+	if err != nil || len(bound.Operands()) == 0 {
+		return "", false
+	}
+	_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
+	if err != nil {
+		return "", false
+	}
+	tc := root.ToolContext()
+	effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
+	if err != nil {
+		return "", false
+	}
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	recordsScoped := false
+	if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
+		recordsScoped = true
+	}
+	return commandmode.SelectDatabaseMode(bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+}
+
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
-		spec, ok, err := commandprogram.ResolveCommand(args)
-		if err != nil || !ok {
-			return "", false
-		}
-		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
-		if err != nil || len(bound.Operands()) == 0 {
-			return "", false
-		}
-		_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
-		if err != nil {
-			return "", false
-		}
-		tc := root.ToolContext()
-		effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
-		if err != nil {
-			return "", false
-		}
-		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		recordsScoped := false
-		if reach, ok := boundary.ProfileRecordsReach(ctx, tc.Identity.SessionID, tc.ProfileID(), recordrelations.Topology{}); ok && reach.CommandScope == recordrelations.CommandScopeRecords {
-			recordsScoped = true
-		}
-		return commandmode.SelectDatabaseMode(bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -137,7 +176,19 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
-				output := &databaseOutput{sink: streams.Output}
+				sink, pipe := tools.RecordSinkFromContext(ctx)
+				dbKind := recordrelations.RootDatabase
+				if entry.Records() {
+					dbKind = recordrelations.RecordsDatabase
+				}
+				dbOperand, _, _ := frame.Operand(entry.RootID(), entry.Label)
+				rootID := entry.RootID()
+				output := &databaseOutput{
+					sink: streams.Output,
+					onRecordPin: func(pin toolcontract.SourcePin) {
+						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, dbKind, dbOperand, rootID)
+					},
+				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
@@ -165,6 +216,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					command.MarkUntrustedOutput(ctx)
 				}
 				gate.Finish(ctx, result, err)
+				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]

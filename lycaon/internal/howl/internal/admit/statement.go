@@ -258,11 +258,15 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// and every schema except temp and the catalog (including sourceless records
 		// databases) is a possible origin for record relations.
 		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
-			isRecord := a.Objects[x].Kind == schema.Record
+			isRecordsObj := a.Objects[x].Kind == schema.Record && a.Objects[x].Records
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != schema.CatalogSchema && (isRecord || !a.Sourceless[alias]) {
-					p.read(Object{alias, x}, y)
+				if alias == "temp" || alias == schema.CatalogSchema {
+					continue
 				}
+				if isRecordsObj != a.Sourceless[alias] {
+					continue
+				}
+				p.read(Object{alias, x}, y)
 			}
 			return true
 		}

@@ -175,7 +175,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		}
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
-			_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			if !recordsEntry {
+				_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			}
 			out.Relation = ""
 		}
 		if boundary != nil {

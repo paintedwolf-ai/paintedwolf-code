@@ -41,6 +41,9 @@ func (ev *sqlEvidence) CommitProgramObservation(ctx context.Context, sessionID, 
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
+	if receipt != nil {
+		evidence.BindUncreditedCommandHandle(sessionID, receipt.ID, rec.Handle)
+	}
 	bumpUntrusted(s, sessionID, rec)
 	bumpSecretExposure(s, sessionID, rec)
 	return rec.Handle, nil

@@ -67,7 +67,7 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		st.closeoutRetry.prevKey = ""
 		st.closeoutRetry.codes = nil
 	}
-	observation, err := l.observeCloseoutReport(ctx, sess, history, surfaceID, read, completionReportBinding(st).PhaseDeliversRunReport)
+	observation, err := l.observeCloseoutReport(ctx, sess, history, surfaceID, read, completionReportBinding(st).PhaseDeliversRunReport, st.requestReach())
 	if err != nil {
 		return out, err
 	}

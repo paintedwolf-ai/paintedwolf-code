@@ -194,8 +194,8 @@ func decideWorkerSummary(
 	report WorkerCompletionReport,
 ) (WorkerSummaryEvalResult, error) {
 	data := guidance.OffenderHintData(obs.Offenders)
+	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
 	if audit != nil {
-		roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
 		report.Findings = append([]WorkerFinding(nil), report.Findings...)
 		for i, finding := range report.Findings {
 			report.Findings[i].Cite = guidance.FindingCitation(roots, audit.ev, finding.Path, finding.Line, finding.Excerpt)
@@ -218,7 +218,7 @@ func decideWorkerSummary(
 	gc.Session.WorkerLeg = true
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
-	putWorkerRejectData(gc, obs, data)
+	putWorkerRejectData(gc, in.ChildSessionID, api.UserTurnOrdinal(in.ChildMessages), in.Reach, roots.VisibleRootIDs(), obs, data)
 	var code string
 	var effect oarcore.Effect
 	var copy map[string]string
@@ -275,7 +275,7 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 	}
 }
 
-func putWorkerRejectData(gc *oar.GuardContext, obs workerSummaryObs, data map[string]any) {
+func putWorkerRejectData(gc *oar.GuardContext, sessionID string, currentTurn int, reach toolreach.Request, visibleRoots map[string]bool, obs workerSummaryObs, data map[string]any) {
 	if gc == nil {
 		return
 	}
@@ -301,7 +301,19 @@ func putWorkerRejectData(gc *oar.GuardContext, obs workerSummaryObs, data map[st
 		gc.PutRejectData(guidance.PageMeasureUngroundedCode, data)
 	}
 	if len(obs.UnobservedCitedHandles) > 0 {
-		gc.PutRejectData(guidance.WorkerEvidenceHandleUnknownCode, data)
+		handleData := maps.Clone(data)
+		if handleData == nil {
+			handleData = map[string]any{}
+		}
+		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, obs.UnobservedCitedHandles, func(relation, rootID string) bool {
+			return reach.RecordRelation(relation, rootID, visibleRoots)
+		}); ok {
+			handleData["citation_uncredited_reason"] = resolved.Reason
+			if resolved.DirectQuery != "" {
+				handleData["citation_uncredited_query"] = resolved.DirectQuery
+			}
+		}
+		gc.PutRejectData(guidance.WorkerEvidenceHandleUnknownCode, handleData)
 	}
 	if len(obs.UnobservedCitedURLs) > 0 {
 		gc.PutRejectData(guidance.WorkerURLNotObservedCode, data)

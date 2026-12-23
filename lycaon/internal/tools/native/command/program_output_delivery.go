@@ -130,6 +130,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
 		}()
 	}
+	settledStdoutRecords := false
 	for _, stream := range staged {
 		err := r.recordProgramStreamDelivery(ctx, run, stream)
 		window := stream.window
@@ -138,6 +139,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			out.Truncated = out.Truncated || window.Truncated
 		}
 		if stream.name == "stdout" {
+			settledStdoutRecords = true
 			out.Stdout, out.StdoutRef = stream.inline, window.Ref
 		} else {
 			out.Stderr, out.StderrRef = stream.inline, window.Ref
@@ -148,6 +150,9 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			}
 			break
 		}
+	}
+	if !settledStdoutRecords {
+		settleRecordProvenance(run, nil, nil)
 	}
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
@@ -333,10 +338,12 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 		return err
 	}
 	defer resolved.Close()
+	creditedRecords := map[string]bool{}
 	for _, part := range output.ranges {
-		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}})
+		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}}, creditedRecords)
 	}
 	if window.Stream == "stdout" {
+		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
 		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
 	}
 	if output.spill != nil {

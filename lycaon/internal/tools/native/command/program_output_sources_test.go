@@ -192,3 +192,69 @@ func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 		t.Fatalf("raw secret leaked into durable source preview: %q", preview)
 	}
 }
+
+func TestReasonForEmittedRecordPinPerSourceAndUnknownOmitted(t *testing.T) {
+	pin := tools.EmittedRecordPin{SourceID: "record:messages/m1", Relation: "messages", RecordID: "m1"}
+
+	if got := reasonForEmittedRecordPin(pin, map[string]bool{pin.SourceID: true}, nil); got != "cut" {
+		t.Fatalf("inFinal pin = %q want cut", got)
+	}
+	pinRedirect := pin
+	pinRedirect.Sink = tools.RecordSinkRedirected
+	if got := reasonForEmittedRecordPin(pinRedirect, nil, nil); got != "cut" {
+		t.Fatalf("redirected pin = %q want cut", got)
+	}
+	pinStdout := pin
+	pinStdout.Sink = tools.RecordSinkStdout
+	if got := reasonForEmittedRecordPin(pinStdout, nil, nil); got != "cut" {
+		t.Fatalf("stdout pin = %q want cut", got)
+	}
+	pipeA := new(byte)
+	pipeB := new(byte)
+	pinPiped := pin
+	pinPiped.Sink = tools.RecordSinkPiped
+	pinPiped.Pipe = pipeA
+	// Direct redirection on the pipe stage proves the record was cut.
+	edges := map[any]pipeStageDisposition{
+		pipeA: {redirected: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("piped redirected pin = %q want cut", got)
+	}
+	// Multi-stage projection ending in redirection proves the record was cut.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {nextPipe: pipeB, projected: map[string]bool{pin.SourceID: true}},
+		pipeB: {projected: map[string]bool{pin.SourceID: true}, redirected: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("multi-stage projected redirected pin = %q want cut", got)
+	}
+	// Multi-stage projection reaching top-level stdout without surviving delivery proves cut.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {projected: map[string]bool{pin.SourceID: true}, topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "cut" {
+		t.Fatalf("projected top-level pin = %q want cut", got)
+	}
+	// Stage that did not project this specific sourceID and did not redirect omits unproven reason,
+	// even if another record was projected on the same stage.
+	edges = map[any]pipeStageDisposition{
+		pipeA: {projected: map[string]bool{"record:messages/m0": true}, topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
+		t.Fatalf("unprojected piped pin with sibling projection = %q want empty", got)
+	}
+	edges = map[any]pipeStageDisposition{
+		pipeA: {topLevel: true},
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, edges); got != "" {
+		t.Fatalf("unprojected piped pin without redirection = %q want empty", got)
+	}
+	// When cause cannot be established (unknown sink or piped with no settled stage), omit reason.
+	if got := reasonForEmittedRecordPin(pin, nil, nil); got != "" {
+		t.Fatalf("unknown sink pin = %q want empty", got)
+	}
+	if got := reasonForEmittedRecordPin(pinPiped, nil, nil); got != "" {
+		t.Fatalf("piped pin with no settled stage = %q want empty", got)
+	}
+}

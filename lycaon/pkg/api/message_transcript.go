@@ -87,6 +87,17 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
+// UserTurnOrdinal counts visible user intent messages in history.
+func UserTurnOrdinal(history []Message) int {
+	n := 0
+	for _, msg := range history {
+		if IsUserIntentMessage(msg) {
+			n++
+		}
+	}
+	return n
+}
+
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
 // canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
