@@ -255,14 +255,9 @@ func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
 				for _, name := range []string{path, path + ".lock"} {
 					replaying = name
 					refs.observe(t.Context(), fsnotify.Event{Name: name, Op: fsnotify.Create | fsnotify.Write | fsnotify.Remove}, register)
-					refs.mu.Lock()
-					if refs.timer != nil {
+					if takeHeadMove(refs) {
 						reported = append(reported, name)
-						refs.timer.Stop()
-						refs.finish()
-						refs.timer = nil
 					}
-					refs.mu.Unlock()
 				}
 				return nil
 			}))
@@ -276,27 +271,51 @@ func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
 // A linked checkout that is added, switched and removed is reported each time,
 // also when only its folder is announced.
 func TestLinkedCheckoutChangesAreReported(t *testing.T) {
-	f := newGitWatchFixture(t)
-	moved := make(chan struct{}, 8)
-	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == f.root && ev.Kind == HeadMoved {
-			moved <- struct{}{}
-		}
-	}))
-	admin := filepath.Join(f.gitDir, "worktrees", "side")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	gitDir := filepath.Join(root, ".git")
+	admin := filepath.Join(gitDir, "worktrees", "side")
 	head := filepath.Join(admin, "HEAD")
-	report := func(step string, ev fsnotify.Event) {
-		t.Helper()
-		f.watcher.refs.observe(t.Context(), ev, func(string) addOutcome { return addRegistered })
-		testutil.Receive(t, step+" is reported", moved)
+	makeDir(t, filepath.Join(gitDir, "refs", "heads"))
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+	refs := &refObserver{root: root, physicalRoot: root}
+	t.Cleanup(refs.close)
+	register := func(string) addOutcome { return addRegistered }
+	refs.arm(register)
+	for _, step := range []struct {
+		name   string
+		change func() error
+		event  fsnotify.Event
+	}{
+		{"adding", func() error {
+			makeDir(t, admin)
+			return os.WriteFile(head, []byte("ref: refs/heads/one\n"), 0o600)
+		}, fsnotify.Event{Name: filepath.Dir(admin), Op: fsnotify.Create}},
+		{"switching", func() error {
+			return os.WriteFile(head, []byte("ref: refs/heads/two\n"), 0o600)
+		}, fsnotify.Event{Name: head + ".lock", Op: fsnotify.Rename}},
+		{"removing", func() error { return os.RemoveAll(admin) }, fsnotify.Event{Name: admin, Op: fsnotify.Remove}},
+	} {
+		testutil.FailErr(t, step.name, step.change())
+		refs.observe(t.Context(), step.event, register)
+		if !takeHeadMove(refs) {
+			t.Errorf("%s the linked checkout was not reported", step.name)
+		}
 	}
-	makeDir(t, admin)
-	testutil.FailErr(t, "write linked HEAD", os.WriteFile(head, []byte("ref: refs/heads/one\n"), 0o600))
-	report("adding", fsnotify.Event{Name: filepath.Dir(admin), Op: fsnotify.Create})
-	testutil.FailErr(t, "switch linked checkout", os.WriteFile(head, []byte("ref: refs/heads/two\n"), 0o600))
-	report("switching", fsnotify.Event{Name: head + ".lock", Op: fsnotify.Rename})
-	testutil.FailErr(t, "remove linked checkout", os.RemoveAll(admin))
-	report("removing", fsnotify.Event{Name: admin, Op: fsnotify.Remove})
+}
+
+// takeHeadMove reports whether a head move was scheduled, and withdraws it.
+func takeHeadMove(refs *refObserver) bool {
+	refs.mu.Lock()
+	defer refs.mu.Unlock()
+	if refs.timer == nil {
+		return false
+	}
+	if refs.timer.Stop() {
+		refs.finish()
+	}
+	refs.timer, refs.finish = nil, nil
+	return true
 }
 
 func makeDir(t *testing.T, path string) string {
