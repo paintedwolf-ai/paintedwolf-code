@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -685,7 +686,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 			seen[e.Path] = struct{}{}
 		}
 		merged := append([]orderedEntry(nil), emitted...)
-		err := it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
+		for _, f := range it.Frontier() {
 			if f.ResumeAfter != last {
 				t.Errorf("frontier scope %+v missing ResumeAfter=%q", f, last)
 			}
@@ -696,9 +697,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 				seen[e.Path] = struct{}{}
 				merged = append(merged, e)
 			}
-			return nil
-		})
-		testutil.FailErr(t, "visit resumed frontier", err)
+		}
 		// Assert exact un-sorted ordered delivery (page 1 followed directly by resumed frontier).
 		want := walkAuthorizedOrdered(rootPath, FileScope{Audience: HumanAudience, IncludeHidden: true}, ".", "")
 		if !slices.Equal(merged, want) {
@@ -790,16 +789,14 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		}
 
 		var live []orderedEntry
-		err = it.VisitFrontier(t.Context(), func(f LiveFrontierScope) error {
+		for _, f := range it.Frontier() {
 			for _, e := range walkAuthorizedOrdered(rootPath, scope, f.Path, f.ResumeAfter) {
 				if len(live) > 0 && CompareTraversalOrder(live[len(live)-1].Path, e.Path) >= 0 {
 					t.Errorf("%s: live frontier stream out of traversal order or duplicate at %q -> %q", stage, live[len(live)-1].Path, e.Path)
 				}
 				live = append(live, e)
 			}
-			return nil
-		})
-		testutil.FailErr(t, stage+": visit frontier", err)
+		}
 
 		// Perform an exact two-way ordered merge (NO post-hoc sorting!) and assert
 		// strict disjointness + exact un-sorted sequence equality.
@@ -1044,7 +1041,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 		Unrepresentable: true,
 	})
 	testutil.FailErr(t, "open frontier visit", err)
-	testutil.FailErr(t, "visit frontier", itUnrep.VisitFrontier(t.Context(), func(LiveFrontierScope) error { return nil }))
+	itUnrep.RecordFrontierVisit(1)
 	testutil.FailErr(t, "close frontier visit", itUnrep.Close())
 	if catalogFrontierVisits.Count(root.ID) <= beforeFrontier {
 		t.Fatal("expected catalog_frontier_visits to increment")
@@ -1074,8 +1071,10 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 
 func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "concurrent-root")
-	for i := range 30 {
-		writeIndexFile(t, root.Path, path.Join("pkg", "file_"+string(rune('a'+i%26))+".go"), "package pkg\n")
+	var files []string
+	for i := range 26 {
+		files = append(files, path.Join("pkg", "file_"+string(rune('a'+i))+".go"))
+		writeIndexFile(t, root.Path, files[i], "package pkg\n")
 	}
 	startWatch()
 	waitIndex(t, c, root)
@@ -1099,6 +1098,7 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	testutil.FailErr(t, "close cancelled", it.Close())
 
 	// Invalidate while an iterator is open, even when readers finish in one scheduling turn.
+	// Pages and the live frontier together hold every unchanged file once, in order.
 	opened := make(chan int)
 	updated := make(chan struct{})
 	defer close(updated)
@@ -1131,6 +1131,7 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 						return
 					}
 				}
+				var found []string
 				for {
 					p, nextErr := rIt.NextPage(t.Context())
 					if errors.Is(nextErr, ErrCoverageInvalidated) {
@@ -1144,8 +1145,26 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 					if len(p) == 0 {
 						break
 					}
+					for _, entry := range p {
+						if len(q.RequiredLiterals) > 0 && !strings.Contains(entry.Path, "file_") {
+							t.Errorf("reader %d: %q lacks the required text", id, entry.Path)
+						}
+						found = append(found, entry.Path)
+					}
 				}
-				_ = rIt.Frontier()
+				if !slices.IsSortedFunc(found, CompareTraversalOrder) {
+					t.Errorf("reader %d pages out of order: %v", id, found)
+				}
+				for _, f := range rIt.Frontier() {
+					for _, entry := range walkAuthorizedOrdered(root.Path, q.Scope, f.Path, f.ResumeAfter) {
+						found = append(found, entry.Path)
+					}
+				}
+				found = slices.DeleteFunc(found, func(p string) bool { return !strings.HasPrefix(p, "pkg/file_") })
+				slices.Sort(found)
+				if !slices.Equal(found, files) {
+					t.Errorf("reader %d found %v, want every file once", id, found)
+				}
 				_ = rIt.Close()
 			}
 		}(g)

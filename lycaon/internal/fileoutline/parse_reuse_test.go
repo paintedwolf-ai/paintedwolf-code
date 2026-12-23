@@ -178,7 +178,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 
 			// Verify exact parity with independent un-reused repomap + syntaxhealth calls.
 			detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: tc.filename, HeadSample: src, Mode: filekind.DepthDeep})
-			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), tc.filename, src, detected.Grammar, repomap.NavigationFacts)
+			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), tc.filename, src, detected.Grammar)
 			if refTree != nil {
 				refTree.Release()
 			}
