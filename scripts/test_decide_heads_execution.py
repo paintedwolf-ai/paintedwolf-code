@@ -95,15 +95,15 @@ class DecisionReleaseTests(unittest.TestCase):
             tool.parent.mkdir(exist_ok=True)
             tool.write_text("#!/bin/bash\nset -eu\n" + code + "\n")
             tool.chmod(0o755)
-        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PW_BIN_DIR": str(self.root / "bin"),
-                    "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
 
     def cached(self):
         with patch.dict(os.environ, {"PW_BIN_DIR": str(self.root / "bin")}):
             return staging.cache_dir(staging.read_manifest(self.manifest))
 
     def setup_dev(self):
-        return subprocess.run(["bash", "scripts/setup-dev.sh"], env=self.env, cwd=self.root,
+        return subprocess.run(["bash", "scripts/setup-dev.sh"], cwd=self.root,
+                              env={**self.env, "PW_BIN_DIR": str(self.root / "bin")},
                               capture_output=True, text=True, check=False)
 
     def test_full_setup_supplies_a_pinned_release_before_browser_build_then_works_offline(self):
