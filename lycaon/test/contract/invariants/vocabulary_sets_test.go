@@ -2,6 +2,7 @@ package invariants_test
 
 import (
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,8 +14,8 @@ import (
 )
 
 // The vocabulary rules compare sets across the whole repository, so their
-// control is the repository itself and their failing example adds files to a
-// copy of it.
+// control is the repository itself. Their failing example puts seeded files
+// beside its documents, frontend and scripts. Go tables are left out.
 func TestVocabularySets(t *testing.T) {
 	shared, err := invariants.Shared()
 	contractcheck.FailErr(t, "load the repository", err)
@@ -42,32 +43,42 @@ message: The example was refused
 		rule, file string
 		line       int
 		key        string
+		count      int // zero where the rule also reports the missing Go tables
 	}{
-		{policies, "policy-selectors-follow-tool-schemas", policy, 5, policy + ":no_such_tool"},
-		{policies, "policy-dependencies-follow-compiled-reads", policy, 6, policy + ":paintedwolf.rejection_code"},
-		{literals, "literal-sets-do-not-copy-declared-vocabularies", "scripts/example_buttons.py", 1, `"scripts/example_buttons.py" "=BUTTONS/tuple" "tuple" "BrowserButton" ["left" "right"]`},
-		{literals, "literal-sets-do-not-pad-declared-vocabularies", "scripts/example_buttons.py", 2, `"scripts/example_buttons.py" "=POINTER/tuple" "tuple" "BrowserButton" ["left" "middle" "right" "wheel"]`},
-		{literals, "literal-sets-do-not-duplicate-across-files", "scripts/example_paint.py", 1, `["amber" "teal" "violet"] at ["\"scripts/example_paint.py\" \"=COLORS/tuple\" \"tuple\"" "\"scripts/example_theme.py\" \"=COLORS/tuple\" \"tuple\""]`},
+		{policies, "policy-selectors-follow-tool-schemas", policy, 5, policy + ":no_such_tool", 1},
+		{policies, "policy-dependencies-follow-compiled-reads", policy, 6, policy + ":paintedwolf.rejection_code", 1},
+		{literals, "literal-sets-do-not-copy-declared-vocabularies", "scripts/example_buttons.py", 1, `"scripts/example_buttons.py" "=BUTTONS/tuple" "tuple" "BrowserButton" ["left" "right"]`, 0},
+		{literals, "literal-sets-do-not-pad-declared-vocabularies", "scripts/example_buttons.py", 2, `"scripts/example_buttons.py" "=POINTER/tuple" "tuple" "BrowserButton" ["left" "middle" "right" "wheel"]`, 0},
+		{literals, "literal-sets-do-not-duplicate-across-files", "scripts/example_paint.py", 1, `["amber" "teal" "violet"] at ["\"scripts/example_paint.py\" \"=COLORS/tuple\" \"tuple\"" "\"scripts/example_theme.py\" \"=COLORS/tuple\" \"tuple\""]`, 0},
 	} {
 		t.Run(tc.rule, func(t *testing.T) {
 			rule := invariantstest.Rule(t, vocabsets.Family, tc.rule)
-			result := invariants.Evaluate(tc.seeded, rule)
-			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			result := invariants.Evaluate(tc.seeded, invariantstest.Bare(rule))
+			invariantstest.Expect(t, result, invariantstest.Violates, tc.count)
 			invariantstest.ExpectSite(t, result.Violations, tc.file, tc.line, tc.key)
 			invariantstest.Expect(t, invariants.Evaluate(shared, rule), invariantstest.Passes, 0)
 		})
 	}
 }
 
-// repositoryWith returns a corpus over the trees the vocabulary rules read,
-// linked from the repository, with extra files added.
+// repositoryWith returns a corpus over the repository's documents, frontend and
+// scripts, with extra files and an empty package for each generated vocabulary.
 func repositoryWith(t *testing.T, source *invariants.Corpus, extra map[string]string) *invariants.Corpus {
 	t.Helper()
+	files := map[string]string{
+		"lycaon/go.mod":         invariantstest.FixtureModule,
+		"lycaon/cmd/run.go":     "package cmd\n",
+		"lycaon/config/load.go": "package config\n",
+		"lycaon/internal/in.go": "package internal\n",
+	}
+	for _, vocab := range invariants.Vocabularies(source).All() {
+		if vocab.GoPackage != "" {
+			files["lycaon/"+vocab.GoPackage+"/vocabulary.go"] = "package vocabulary\n"
+		}
+	}
+	maps.Copy(files, extra)
 	root := t.TempDir()
-	for _, tree := range []string{
-		"docs/openapi", "lycaon-den/src", "lycaon-den/shared", "lycaon/cmd", "lycaon/config", "lycaon/go.mod", "lycaon/go.sum",
-		"lycaon/internal", "lycaon/pkg", "lycaon/test", "schemas", "scripts", "third_party/gotreesitter",
-	} {
+	for _, tree := range []string{"docs/openapi", "lycaon-den/src", "lycaon-den/shared", "lycaon/config", "schemas", "scripts"} {
 		from := source.Path(tree)
 		contractcheck.FailErr(t, "link "+tree, filepath.WalkDir(from, func(file string, entry fs.DirEntry, err error) error {
 			if err != nil {
@@ -81,14 +92,16 @@ func repositoryWith(t *testing.T, source *invariants.Corpus, extra map[string]st
 			if entry.IsDir() {
 				return os.MkdirAll(to, 0o755)
 			}
-			if !entry.Type().IsRegular() {
+			if !entry.Type().IsRegular() || filepath.Ext(file) == ".go" {
 				return nil
 			}
 			return linkOrCopy(file, to)
 		}))
 	}
-	for rel, text := range extra {
-		contractcheck.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(text), 0o600))
+	for rel, text := range files {
+		to := filepath.Join(root, filepath.FromSlash(rel))
+		contractcheck.FailErr(t, "create the folder of "+rel, os.MkdirAll(filepath.Dir(to), 0o755))
+		contractcheck.FailErr(t, "write "+rel, os.WriteFile(to, []byte(text), 0o600))
 	}
 	corpus := invariants.LoadFixture(root)
 	t.Cleanup(func() { contractcheck.FailErr(t, "close the copy", corpus.Close()) })
