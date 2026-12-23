@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 )
@@ -56,7 +57,6 @@ var parserWrapperKinds = map[string]bool{
 type embeddedAnalysis struct {
 	units     []StructuralUnit
 	calls     []CallReference
-	callables []CallableFact
 	gaps      []EmbeddedGap
 	truncated bool
 	failure   *tsparse.Failure
@@ -137,7 +137,7 @@ func extractStructuralUnits(
 			}
 		}
 
-		if shouldEmitStructuralUnit(isRoot, comments, lang, node, src, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+		if shouldEmitStructuralUnit(isRoot, comments, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -203,35 +203,7 @@ func extractStructuralUnits(
 	return normalized, walkTruncated || normTruncated || embedded.truncated, embedded
 }
 
-// isSignificantDirective reports whether a comment-shaped token carries an
-// interpreter shebang or compiler/build directive that must remain semantically
-// visible rather than being discarded as an inert comment.
-func isSignificantDirective(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	return strings.HasPrefix(trimmed, "#!") ||
-		strings.HasPrefix(trimmed, "//go:") ||
-		strings.HasPrefix(trimmed, "// +build") ||
-		strings.HasPrefix(trimmed, "//+build") ||
-		strings.HasPrefix(trimmed, "#pragma")
-}
-
-// isCommentNode reports whether node holds only a comment, given the grammar's
-// comment kinds. A shebang or a compiler directive is not one.
-func isCommentNode(comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) bool {
-	if node == nil || !slices.Contains(comments, node.Type(lang)) {
-		return false
-	}
-	if len(src) > 0 {
-		sb := int(node.StartByte())
-		eb := int(node.EndByte())
-		if sb >= 0 && eb <= len(src) && eb > sb && isSignificantDirective(string(src[sb:eb])) {
-			return false
-		}
-	}
-	return true
-}
-
-func shouldEmitStructuralUnit(isRoot bool, comments []string, lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
+func shouldEmitStructuralUnit(isRoot bool, comments []string, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
 	if isRoot && genericFileRoots[kind] {
 		return false
 	}
@@ -245,10 +217,7 @@ func shouldEmitStructuralUnit(isRoot bool, comments []string, lang *gotreesitter
 	if namedChildren == 0 || lastLine <= firstLine {
 		return false
 	}
-	if isCommentNode(comments, lang, node, src) {
-		return false
-	}
-	return true
+	return !slices.Contains(comments, kind)
 }
 
 func declarativePairKey(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) (string, int) {

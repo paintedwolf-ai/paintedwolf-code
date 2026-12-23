@@ -95,26 +95,21 @@ type areaReadInput struct {
 
 // recordObservedRead records the lines a call delivered from one revision. The
 // span is a fact of the delivery and is kept even when the source cannot be
-// parsed; the parse adds what the notes need to name.
+// parsed; the parse adds what a note about a partial read names.
 func recordObservedRead(ctx context.Context, nav *guidance.SourceNavObservation, in areaReadInput, window bool) {
-	source, parsed := deliveredParse(ctx, nav, in, parseSourceNavUnits)
 	if window {
+		source, parsed := deliveredParse(ctx, nav, in, parseSourceNavUnits)
 		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
 			RootID: in.rootID, ViewID: in.viewID, Path: in.fileRel, Revision: in.revision,
 			FirstLine: in.firstLine, LastLine: in.lastLine, SourceBytes: source, ParsedUnits: parsed,
 		})
 	}
-	area := guidance.SourceNavAreaRead{
+	nav.AreaReads = append(nav.AreaReads, guidance.SourceNavAreaRead{
 		RootID: in.rootID, ViewID: in.viewID, Dir: in.dirRel, Path: in.fileRel, Revision: in.revision,
 		FirstLine: in.firstLine, LastLine: in.lastLine, ObservedLines: in.lastLine - in.firstLine + 1,
+		Generated: sourcenav.DetectGeneratedSource(filekind.LanguageForPath(in.fileRel), in.captured) == sourcenav.GeneratedDeclared,
 		Directory: directoryListing(ctx, in),
-	}
-	if parsed != nil {
-		area.Language = parsed.Language
-		area.DeclaredCallables = callablesInLines(parsed, in.firstLine, in.lastLine)
-		area.Generated = sourcenav.DetectGeneratedSource(parsed.Language, source) == sourcenav.GeneratedDeclared
-	}
-	nav.AreaReads = append(nav.AreaReads, area)
+	})
 }
 
 type parseUnits func(context.Context, areaReadInput) *guidance.SourceNavParsedUnits
@@ -169,7 +164,7 @@ func parseSourceNavUnits(ctx context.Context, in areaReadInput) *guidance.Source
 			Named:     u.Named,
 		}
 	}
-	parsed := &guidance.SourceNavParsedUnits{
+	return &guidance.SourceNavParsedUnits{
 		RootID:         in.rootID,
 		ViewID:         in.viewID,
 		Path:           in.fileRel,
@@ -178,39 +173,6 @@ func parseSourceNavUnits(ctx context.Context, in areaReadInput) *guidance.Source
 		Units:          units,
 		UnitsTruncated: out.UnitsTruncated,
 	}
-	for _, c := range out.Callables {
-		if filekind.IsCallableLanguage(lang) {
-			parsed.Callables = append(parsed.Callables, guidance.SourceNavCallable{Name: c.Name, FirstLine: c.FirstLine, LastLine: c.LastLine})
-		}
-	}
-	parsed.DeclarationCounts = make(map[string]int, len(out.Definitions))
-	for _, def := range out.Definitions {
-		if name := filekind.NormalizeIdentifier(lang, def.Name); name != "" {
-			parsed.DeclarationCounts[name]++
-		}
-	}
-	return parsed
-}
-
-// callablesInLines names each callable declared in the delivered lines once.
-func callablesInLines(parsed *guidance.SourceNavParsedUnits, firstLine, lastLine int) []string {
-	seen := make(map[string]struct{}, len(parsed.Callables))
-	var names []string
-	for _, c := range parsed.Callables {
-		if c.FirstLine < 1 || c.LastLine < c.FirstLine || c.LastLine < firstLine || c.FirstLine > lastLine {
-			continue
-		}
-		norm := filekind.NormalizeIdentifier(parsed.Language, c.Name)
-		if norm == "" {
-			continue
-		}
-		if _, dup := seen[norm]; dup {
-			continue
-		}
-		seen[norm] = struct{}{}
-		names = append(names, c.Name)
-	}
-	return names
 }
 
 // ObservedAreaReadInput describes one authorized, revision-verified workspace

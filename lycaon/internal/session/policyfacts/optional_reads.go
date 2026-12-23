@@ -21,9 +21,7 @@ func (m *Service) ForgetSession(sessionID string) {
 	m.optionalReads.mu.Lock()
 	delete(m.optionalReads.shown, sessionID)
 	m.optionalReads.mu.Unlock()
-	if m.sourceNav != nil {
-		m.sourceNav.ClearSession(sessionID)
-	}
+	m.sourceNav.ClearSession(sessionID)
 }
 
 func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResultFacts) ([]string, bool) {

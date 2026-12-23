@@ -75,7 +75,7 @@ func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEnt
 			}
 			if scope == repomap.DefinitionFacts {
 				decl = f
-				if before != embedded || len(f.Units)+len(f.Calls)+len(f.Callables) != 0 {
+				if before != embedded || len(f.Units)+len(f.Calls) != 0 {
 					t.Fatalf("declaration-only performed navigation work: %+v", f)
 				}
 			} else {
@@ -93,7 +93,7 @@ func borrowAndCompare(t *testing.T, fx a4LanguageFixture, entry grammars.LangEnt
 	}
 	// Both projections must remain independent after release and source reuse.
 	clear(src)
-	if !reflect.DeepEqual(nav.Units, want.Units) || !reflect.DeepEqual(nav.Calls, want.Calls) || !reflect.DeepEqual(nav.Callables, want.Callables) || !reflect.DeepEqual(decl.Definitions, want.Definitions) {
+	if !reflect.DeepEqual(nav.Units, want.Units) || !reflect.DeepEqual(nav.Calls, want.Calls) || !reflect.DeepEqual(decl.Definitions, want.Definitions) {
 		t.Fatalf("detached projections changed: %+v / %+v", nav, decl)
 	}
 }

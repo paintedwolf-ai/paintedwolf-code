@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 )
 
@@ -37,7 +36,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	longName := "VeryLongFunctionNameWithEscaped" + strings.Repeat("Segment", 8)
 	goSrc := "package demo\n\nfunc " + longName + "() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := sourcenav.NewService()
 	svc.BeginTurn("s-frame", "t-1")
 	budget := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
@@ -98,9 +97,8 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 		svc.Settle(p2, true, true)
 	}
 
-	// 3. SOURCE_AREA_CONTEXT with long pointer & directory name.
-	pub := &stubPublisher{pointer: "@output/reach/very-long-reach-pointer-identifier-1234567890.txt", ok: true}
-	areaSvc := sourcenav.NewService(nil, nil, pub)
+	// 3. SOURCE_AREA_CONTEXT with a long directory name.
+	areaSvc := sourcenav.NewService()
 	areaSvc.BeginTurn("s-area-frame", "t-1")
 	p3, ok := areaSvc.Prepare(ctx, sourcenav.EvaluateInput{
 		EnabledPolicies: everyPolicy,
@@ -210,71 +208,10 @@ func TestDetectGeneratedSourceAuthoritative(t *testing.T) {
 	}
 }
 
-func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
-	warmGoGrammar(t)
-	vA := []byte("package demo\n\nfunc Target() {}\n")
-	vB := []byte("package demo\n\nfunc Target(x int) {}\n")
-	callerSrc := []byte("package demo\n\nfunc Use() { Target() }\n")
-
-	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	manifest := navcapture.CaptureManifest{
-		ScopeID:    "r1",
-		ViewID:     "v1",
-		Revision:   1,
-		Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			pinned(t, "r1", "target.go", vB),
-			pinned(t, "r1", "other.go", vB),
-			pinned(t, "r1", "caller.go", callerSrc),
-		},
-	}
-	pub := &stubPublisher{pointer: "@output/reach/w.txt", ok: true}
-	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
-
-	// 1. Delete then recreate with identical bytes (A -> delete -> A) yields zero net diff -> no note.
-	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		EnabledPolicies: everyPolicy,
-		SessionID:       "s-write",
-		TurnID:          "t-1",
-		CallerID:        "c1",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-del-recreate",
-			Writes: []guidance.SourceNavCommittedWrite{
-				{RootID: "r1", ViewID: "v1", Path: "target.go", BeforeRevision: "revA", AfterAbsent: true, BeforeBytes: vA},
-				{RootID: "r1", ViewID: "v1", Path: "target.go", BeforeAbsent: true, AfterRevision: "revA", AfterBytes: vA},
-			},
-		},
-	}); ok {
-		t.Fatalf("expected no note for A -> delete -> A rollback, got %+v", note)
-	}
-
-	// 2. Failed-write discontinuity on target.go breaks ONLY target.go while preserving proven other.go.
-	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		EnabledPolicies: everyPolicy,
-		SessionID:       "s-write",
-		TurnID:          "t-2",
-		CallerID:        "c1",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-partial",
-			Writes: []guidance.SourceNavCommittedWrite{
-				{RootID: "r1", ViewID: "v1", Path: "target.go", BeforeRevision: "revA", AfterRevision: "revB", BeforeBytes: vA, AfterBytes: vB},
-				{RootID: "r1", ViewID: "v1", Path: "target.go"}, // discontinuity marker from failed stage
-				{RootID: "r1", ViewID: "v1", Path: "other.go", BeforeRevision: "revOtherA", AfterRevision: "revOtherB", BeforeBytes: vA, AfterBytes: vB},
-			},
-		},
-	})
-	if !ok {
-		t.Fatalf("expected proven write on other.go to emit note despite target.go failure")
-	}
-	if note.Path != "other.go" {
-		t.Fatalf("expected note for proven other.go, got path %q", note.Path)
-	}
-}
-
 func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := sourcenav.NewService()
 
 	// Two distinct paths whose display spellings would collide if invisible/whitespace were stripped or collapsed:
 	// path1 has U+200B zero-width space + bidi RLO U+202E; path2 has literal `\u200b` + `\u202e`.
@@ -366,44 +303,14 @@ func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
-	vA := []byte("package demo\n\nfunc Target() {}\n")
-	vB := []byte("package demo\n\nfunc Target(x int) {}\n")
-	callerSrc := []byte("package demo\n\nfunc Use() { Target() }\n")
-
 	enteredOldPrepare := make(chan struct{})
 	releaseOldPrepare := make(chan struct{})
-
-	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	manifest := navcapture.CaptureManifest{
-		ScopeID:    "r1",
-		ViewID:     "v1",
-		Revision:   1,
-		Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			pinned(t, "r1", "target.go", vB),
-			pinned(t, "r1", "caller.go", callerSrc),
-		},
-	}
-	manifests := stubManifests{
-		manifest: manifest,
-		ok:       true,
-		onCall: func(ctx context.Context) {
-			select {
-			case enteredOldPrepare <- struct{}{}:
-			default:
-			}
-			select {
-			case <-releaseOldPrepare:
-			case <-ctx.Done():
-			}
-		},
-	}
-	svc := sourcenav.NewService(captures, manifests, &stubPublisher{pointer: "@output/reach/t.txt", ok: true})
+	svc := sourcenav.NewService()
 
 	// Use non-monotonic opaque turn IDs ("turn-z" followed by "turn-a") to prove no lexical ordering is used.
 	svc.BeginTurn("s-turn", "turn-z")
 
-	// Start an in-flight Prepare on turn-z that blocks inside SnapshotManifest.
+	// Start an in-flight Prepare on turn-z that blocks in its folder listing.
 	type prepRes struct {
 		p  sourcenav.PendingNote
 		ok bool
@@ -417,9 +324,12 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 			CallerID:        "c1",
 			Observation: guidance.SourceNavObservation{
 				InvocationID: "inv-old-inflight",
-				Writes: []guidance.SourceNavCommittedWrite{{
-					RootID: "r1", ViewID: "v1", Path: "target.go",
-					BeforeRevision: "revA", AfterRevision: "revB", BeforeBytes: vA, AfterBytes: vB,
+				AreaReads: []guidance.SourceNavAreaRead{{
+					RootID: "r1", ViewID: "v1", Dir: "pkg", ObservedLines: 10, Directory: func(ctx context.Context) guidance.SourceNavDirectory {
+						close(enteredOldPrepare)
+						<-releaseOldPrepare
+						return listed(2, 0)(ctx)
+					},
 				}},
 			},
 		})

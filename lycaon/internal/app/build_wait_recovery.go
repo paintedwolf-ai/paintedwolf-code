@@ -8,14 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -26,30 +22,13 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	var outputViews *outputviews.Manager
 	if b.storage.Database != nil && b.storage.Directory != "" {
 		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes)
-		var manifests workspaceManifestProvider
-		if b.sessions != nil && b.sessions.Manager != nil && b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
-			manifests = workspaceManifestProvider{
-				getSession: b.storage.Sessions.Sessions.Get,
-				getRoots:   b.sessions.Manager.Workspace.Roots,
-				databaseFrame: func(ctx context.Context, sess *api.Session) *workspace.Frame {
-					profile, err := b.sessions.Manager.Profiles.PromptToolProfile(ctx, sess)
-					if err != nil {
-						return nil
-					}
-					return b.sessions.Manager.Workspace.DatabaseFrame(ctx, sess, profile)
-				},
-			}
-			if b.execution.Host != nil && b.execution.Host.Authority != nil {
-				manifests.readPathRules = b.execution.Host.Authority.ReadPathRules
-			}
-		}
-		outputViews.SetReachAuthorizer(manifests.authorizeReach)
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
-				if rules := manifests.readPathRules; rules != nil {
+				if b.execution.Host != nil && b.execution.Host.Authority != nil {
+					authority := b.execution.Host.Authority
 					b.sessions.Manager.ToolContext.SetWithheldPaths(func(ctx context.Context, projectID, projectDir string) tools.PathWithheld {
-						return rules(ctx, projectID, projectDir).Withholds
+						return authority.ReadPathRules(ctx, projectID, projectDir).Withholds
 					})
 				}
 			}
@@ -74,18 +53,6 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					CommitAdvisoryEvidence: commitEvidence,
 					ScreenText:             screenText,
 				})
-				if b.sessions.Manager.ToolPolicy != nil {
-					publisher := outputReachPublisher{
-						dataDir:     b.storage.Directory,
-						outputViews: outputViews,
-						screenText:  screenText,
-					}
-					b.sessions.Manager.ToolPolicy.SetSourceNav(sourcenav.NewService(
-						sourcecatalog.Process().Captures,
-						manifests,
-						publisher,
-					))
-				}
 			}
 		}
 		// The process registry is created later by wireRuntimeServices.

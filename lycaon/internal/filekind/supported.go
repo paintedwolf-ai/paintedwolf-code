@@ -7,11 +7,11 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // EmbeddedElementSpec declares one sub-language element hosted by a document
-// grammar, such as <script> or <style> in HTML. Reach-family eligibility and
-// embedded-block parsing both read it.
+// grammar, such as <script> or <style> in HTML.
 type EmbeddedElementSpec struct {
 	ElementKind string `yaml:"element"`          // CST node kind in the host grammar
 	DefaultLang string `yaml:"default_language"` // grammar used when no attribute selects one
@@ -21,8 +21,6 @@ type grammarSupport struct {
 	Name                 string                `yaml:"name"`
 	StructuralNavigation bool                  `yaml:"structural_navigation"`
 	Comments             []string              `yaml:"comments"`
-	Identifiers          identifierRules       `yaml:"identifiers"`
-	Callable             *CallableGrammar      `yaml:"callable"`
 	EmbeddedScripts      bool                  `yaml:"embedded_scripts"`
 	EmbeddedElements     []EmbeddedElementSpec `yaml:"embedded_elements"`
 }
@@ -59,8 +57,8 @@ func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport
 		if !entry.StructuralNavigation && !entry.EmbeddedScripts {
 			return nil, fmt.Errorf("grammar support: %q declares no support", entry.Name)
 		}
-		if err := entry.checkFacts(); err != nil {
-			return nil, err
+		if entry.StructuralNavigation && len(entry.Comments) == 0 {
+			return nil, fmt.Errorf("grammar support: %q needs comments", entry.Name)
 		}
 		for j, spec := range entry.EmbeddedElements {
 			if spec.ElementKind == "" || !registeredGrammar(spec.DefaultLang) {
@@ -84,6 +82,31 @@ var supportByName = sync.OnceValue(func() map[string]grammarSupport {
 
 func supportFor(name string) grammarSupport {
 	return supportByName()[name]
+}
+
+// supportedDialects maps recognized grammar dialects to their parent supported language.
+var supportedDialects = map[string]string{
+	"tsx": "typescript",
+	"jsx": "javascript",
+}
+
+// parentGrammar normalizes lang and maps a dialect to its supported grammar.
+func parentGrammar(lang string) string {
+	norm := strings.ToLower(strings.TrimSpace(lang))
+	if parent, ok := supportedDialects[norm]; ok {
+		return parent
+	}
+	return norm
+}
+
+func registeredGrammar(name string) bool {
+	entry := grammars.DetectLanguageByName(name)
+	return entry != nil && entry.Name == name
+}
+
+// CommentKinds returns the node kinds of lang that hold only comments.
+func CommentKinds(lang string) []string {
+	return supportFor(parentGrammar(lang)).Comments
 }
 
 // SupportedLanguages returns the grammars editor navigation offers, sorted.

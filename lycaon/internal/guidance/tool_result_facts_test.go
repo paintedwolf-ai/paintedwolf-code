@@ -211,9 +211,7 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 		AreaReads: []SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
 			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
-			Directory:         func(context.Context) SourceNavDirectory { return SourceNavDirectory{Files: 4, Known: true} },
-			Language:          "go",
-			DeclaredCallables: []string{"Run"},
+			Directory: func(context.Context) SourceNavDirectory { return SourceNavDirectory{Files: 4, Known: true} },
 		}},
 	}
 	deduped := base.Merge(richerDup)
@@ -221,7 +219,7 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 		t.Fatalf("genuine duplicate span: areas=%d, want 1", len(deduped.AreaReads))
 	}
 	got := deduped.AreaReads[0]
-	if got.Directory == nil || got.Directory(t.Context()).Files != 4 || got.Language != "go" || len(got.DeclaredCallables) != 1 {
+	if got.Directory == nil || got.Directory(t.Context()).Files != 4 {
 		t.Fatalf("expected richer eligible metadata preserved on duplicate span, got %+v", got)
 	}
 }

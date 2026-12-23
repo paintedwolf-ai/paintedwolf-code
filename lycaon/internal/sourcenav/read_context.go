@@ -322,5 +322,5 @@ func formatReadContextSummary(ctx context.Context, path string, readFirst, readL
 		"named":        unit.Named && cleanName != "",
 		"read_first":   readFirst, "read_last": readLast,
 		"first": unit.FirstLine, "last": unit.LastLine, "name_line": unit.NameLine,
-	}, available, "")
+	}, available)
 }

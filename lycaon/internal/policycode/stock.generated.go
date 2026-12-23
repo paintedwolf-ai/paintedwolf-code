@@ -575,7 +575,6 @@ var stock = map[string]Code{
 	"SOURCE_VERSION_PATH_MISMATCH":                     {"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"SOURCE_VERSION_REQUIRED":                          {"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign},
 	"SOURCE_VERSION_UNAVAILABLE":                       {"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
-	"SOURCE_WRITE_CALLS":                               {"SOURCE_WRITE_CALLS", api.ToolResultUiVisibilityBenign},
 	"SPEC_POSTURE_BREAKING_REQUIRED":                   {"SPEC_POSTURE_BREAKING_REQUIRED", api.ToolResultUiVisibilityNormal},
 	"SPEC_POSTURE_DELEGATION_FORBIDDEN":                {"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal},
 	"SPEC_POSTURE_HANDOFF_FORBIDDEN":                   {"SPEC_POSTURE_HANDOFF_FORBIDDEN", api.ToolResultUiVisibilityNormal},

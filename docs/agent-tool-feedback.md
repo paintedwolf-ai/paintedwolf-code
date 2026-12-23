@@ -77,7 +77,7 @@ When Python leaves unresolved references in published files or delivered streams
 
 ### Source notes
 
-A command's result can end with one short note about source: the declaration a partial read sits in, where the functions a write changed are called, or what surrounds the first file read in a folder. [`internal/sourcenav`](../lycaon/internal/sourcenav) selects it, and the pack's `SOURCE_*` policies turn each kind on or off.
+A command's result can end with one short note about source: the declaration a partial read sits in, or what surrounds the first file read in a folder. [`internal/sourcenav`](../lycaon/internal/sourcenav) selects it, and the pack's `SOURCE_*` policies turn each kind on or off.
 
 - **Recorded facts decide, not speed.** Files, bytes and entries bound the work. A note about calls says when files are still being indexed, and its `@output` list is updated as they are read.
 - **A call never waits past its own end.** Its optional parse may finish after it left.

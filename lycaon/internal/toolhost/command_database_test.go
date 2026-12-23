@@ -153,7 +153,7 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				testutil.FailErr(t, "structure", structureErr)
 				testutil.FailErr(t, "peer", peerErr)
 				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || parser.ParseCount() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
-					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
+					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 {
 					t.Fatalf("parses=%d then %d then %d (adapter %d), SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), parser.ParseCount(), result.Status, &output, defs, structure)
 				}
 			})

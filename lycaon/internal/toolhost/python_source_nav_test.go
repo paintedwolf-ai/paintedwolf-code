@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -16,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -27,11 +25,7 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestPythonAndCommandRoutesShareContentAwareAreaCaptureOwner(t *testing.T) {
-	// Warm tree-sitter grammars once so the 25 ms foreground budget measures capture, not cold grammar init.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package w\nfunc f() {}\n"))
-	_ = repomap.TagsFromBytes(t.Context(), "warm.py", []byte("def f():\n    return 1\n"))
-
+func TestPythonAndCommandReadsGiveTheSameAreaFacts(t *testing.T) {
 	rootDir := t.TempDir()
 	pkgDir := filepath.Join(rootDir, "pkg")
 	hiddenDir := filepath.Join(rootDir, ".hidden")
@@ -49,7 +43,7 @@ func TestPythonAndCommandRoutesShareContentAwareAreaCaptureOwner(t *testing.T) {
 	genPath := filepath.Join(pkgDir, "types.go")
 	testutil.FailErr(t, "write file", os.WriteFile(genPath, genContent, 0o644))
 
-	// 3. Extensionless Python script identified only by content (shebang) — proves content-aware owner.
+	// 3. Extensionless Python script identified only by content (shebang).
 	shebangContent := []byte("#!/usr/bin/env python3\ndef compute(x):\n    return x + 1\n")
 	shebangPath := filepath.Join(pkgDir, "toolscript")
 	testutil.FailErr(t, "write file", os.WriteFile(shebangPath, shebangContent, 0o644))
@@ -155,25 +149,16 @@ func TestPythonAndCommandRoutesShareContentAwareAreaCaptureOwner(t *testing.T) {
 	}
 	for i := range got {
 		pyR, cmdR := got[i], cmdNav.AreaReads[i]
-		if pyR.Path != cmdR.Path || pyR.Generated != cmdR.Generated || pyR.Language != cmdR.Language ||
-			pyR.FirstLine != cmdR.FirstLine || pyR.LastLine != cmdR.LastLine ||
-			!slices.Equal(pyR.DeclaredCallables, cmdR.DeclaredCallables) {
+		if pyR.Path != cmdR.Path || pyR.Generated != cmdR.Generated ||
+			pyR.FirstLine != cmdR.FirstLine || pyR.LastLine != cmdR.LastLine {
 			t.Fatalf("route mismatch at %d:\n  python:  %+v\n  command: %+v", i, pyR, cmdR)
 		}
 	}
 
-	// Check specific invariants across the 4 admitted files.
-	if got[0].Generated || got[0].Language != "go" || !slices.Equal(got[0].DeclaredCallables, []string{"Hello"}) {
-		t.Fatalf("hand-written Go file with comments/raw string misclassified: %+v", got[0])
-	}
-	if !got[1].Generated || got[1].Language != "go" {
-		t.Fatalf("authoritative generated Go file not marked Generated: %+v", got[1])
-	}
-	if got[2].Generated || got[2].Language != "python" || !slices.Equal(got[2].DeclaredCallables, []string{"compute"}) {
-		t.Fatalf("extensionless shebang script not detected via content-aware owner: %+v", got[2])
-	}
-	if got[3].Generated || got[3].Language != "" || len(got[3].DeclaredCallables) != 0 {
-		t.Fatalf("unsupported plain text file should have empty language/callables: %+v", got[3])
+	for i, generated := range []bool{false, true, false, false} {
+		if got[i].Generated != generated {
+			t.Fatalf("%s: generated = %v, want %v", got[i].Path, got[i].Generated, generated)
+		}
 	}
 
 	// Negative control: stdout-only Python run with empty DocumentEvidence produces zero AreaReads.

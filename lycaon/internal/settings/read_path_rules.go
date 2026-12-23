@@ -1,8 +1,6 @@
 package settings
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"path"
 	"path/filepath"
 	"slices"
@@ -13,10 +11,9 @@ import (
 )
 
 // ReadPathRules are the path rules that keep a file from a reader who has not
-// been approved for it. Host text that names files the agent did not ask for,
-// such as a list of callers, follows them.
+// been approved for it. Host text that names files the agent did not ask for
+// follows them.
 type ReadPathRules struct {
-	identity string
 	matchAll bool
 	patterns pathglob.RuleSet
 	present  bool
@@ -37,17 +34,10 @@ func (l ApprovalRuleLayers) ReadPathRules(asks bool) ReadPathRules {
 	if len(patterns) == 0 {
 		return ReadPathRules{}
 	}
-	slices.Sort(patterns)
-	patterns = slices.Compact(patterns)
-	sum := sha256.Sum256([]byte(strings.Join(patterns, "\x00")))
 	return ReadPathRules{
-		identity: hex.EncodeToString(sum[:]), present: true,
-		matchAll: slices.Contains(patterns, "*"), patterns: pathglob.Compile(patterns),
+		present: true, matchAll: slices.Contains(patterns, "*"), patterns: pathglob.Compile(patterns),
 	}
 }
-
-// Identity names this set of rules. It is empty when no rule withholds a file.
-func (r ReadPathRules) Identity() string { return r.identity }
 
 // Withholds reports whether a rule covers a file, or a directory with all it
 // holds, under any spelling a tool call could use for it.

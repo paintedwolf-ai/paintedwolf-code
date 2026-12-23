@@ -2374,10 +2374,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.source_nav_policy
    type: string
-   observation: Winning CT04 source navigation policy name for the current post-invoke tool result, or empty when none applies.
+   observation: Winning source navigation policy name for the current post-invoke tool result, or empty when none applies.
  - name: paintedwolf.source_nav_summary
    type: string
-   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning CT04 policy.
+   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning policy.
  - name: paintedwolf.watch_inspect_call
    type: string
    diagnostic: true

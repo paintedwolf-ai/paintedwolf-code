@@ -64,7 +64,7 @@ func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
 			src := []byte("package p\nfunc Run() { next() }\n")
 			cold, err := borrowedTags(t.Context(), "sample.go", src)
 			testutil.FailErr(t, "cold navigation", err)
-			if len(cold.Calls) != 1 || len(cold.Units) == 0 || len(cold.Callables) == 0 {
+			if len(cold.Calls) != 1 || len(cold.Units) == 0 {
 				t.Fatalf("incomplete control: %+v", cold)
 			}
 			var out FileTagOutcome
@@ -84,7 +84,7 @@ func TestMixedBorrowersShareWithoutDowngrading(t *testing.T) {
 			}
 			go func() {
 				visitErr = BorrowFacts(ctx, e, src, DefinitionFacts, func(tree *gotreesitter.Tree, f TreeFacts) error {
-					if tree.RootNode() == nil || len(f.Calls)+len(f.Units)+len(f.Callables) > 0 {
+					if tree.RootNode() == nil || len(f.Calls)+len(f.Units) > 0 {
 						return errors.New("unexpected scope")
 					}
 					borrowed = f

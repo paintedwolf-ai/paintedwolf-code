@@ -518,7 +518,6 @@ var (
 	SourceVersionPathMismatch                   = Code{"SOURCE_VERSION_PATH_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionRequired                       = Code{"SOURCE_VERSION_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SourceVersionUnavailable                    = Code{"SOURCE_VERSION_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	SourceWriteCalls                            = Code{"SOURCE_WRITE_CALLS", api.ToolResultUiVisibilityBenign}
 	SpecPostureBreakingRequired                 = Code{"SPEC_POSTURE_BREAKING_REQUIRED", api.ToolResultUiVisibilityNormal}
 	SpecPostureDelegationForbidden              = Code{"SPEC_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal}
 	SpecPostureHandoffForbidden                 = Code{"SPEC_POSTURE_HANDOFF_FORBIDDEN", api.ToolResultUiVisibilityNormal}

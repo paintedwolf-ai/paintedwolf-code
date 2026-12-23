@@ -1,16 +1,11 @@
 package sourcenav_test
 
 import (
-	"context"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
@@ -47,7 +42,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := sourcenav.NewService(nil, nil, nil)
+			svc := sourcenav.NewService()
 			svc.BeginTurn("s-mismatch", "t1")
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				EnabledPolicies: everyPolicy,
@@ -78,7 +73,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	t.Parallel()
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := sourcenav.NewService()
 	svc.BeginTurn("s-empty-units", "t1")
 	// SourceBytes contains a function that would emit a note if reparsed, but
 	// matching ParsedUnits explicitly records a completed parse with zero units.
@@ -115,100 +110,5 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	}
 	if cand.HasNote() {
 		t.Fatalf("expected no note when matching empty ParsedUnits is reused, got %+v", cand.Note)
-	}
-}
-
-type reachPublisherFunc func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach
-
-func (f reachPublisherFunc) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-	return f(ctx, req)
-}
-
-// What ends a staged list is a recorded event: its note is not delivered or its
-// session closes. Each of them ends it once.
-func TestStagedListEndsWithItsNoteOrSession(t *testing.T) {
-	for _, mode := range []string{"suppressed", "cleared_before_settlement", "cleared_while_waiting"} {
-		t.Run(mode, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkStagedListEnd(t, mode) })
-		})
-	}
-}
-
-func checkStagedListEnd(t *testing.T, mode string) {
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	withdrawn := make(chan struct{})
-	publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-		return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
-			Advance:  func(context.Context, string) bool { t.Error("a list that ended was advanced"); return false },
-			Withdraw: func() { close(withdrawn) }}
-	})
-	provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", IncompleteReason: "indexing",
-		AwaitFirst: func(ctx context.Context) (navcapture.CaptureManifest, bool) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-			return navcapture.CaptureManifest{}, false
-		}}}
-	svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, publisher)
-	svc.BeginTurn("session", "turn")
-	defer svc.ClearSession("session")
-	pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
-		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
-	}})
-	if !pending.HasNote() || pending.Note.Pointer == "" {
-		t.Fatalf("no authorized staged pointer: %+v", pending.Note)
-	}
-	if mode == "cleared_before_settlement" {
-		svc.ClearSession("session")
-	}
-	svc.Settle(pending, true, mode != "suppressed")
-	if mode == "cleared_while_waiting" {
-		testutil.AwaitClosed(t, "admitted wait", started)
-		svc.ClearSession("session")
-		testutil.AwaitClosed(t, "wait cancellation", canceled)
-	}
-	testutil.AwaitClosed(t, "withdrawal", withdrawn)
-	if mode != "cleared_while_waiting" {
-		select {
-		case <-started:
-			t.Fatal("unadmitted background work")
-		default:
-		}
-	}
-}
-
-// A list whose next generation cannot be written would claim to be indexing for
-// ever. It is withdrawn, whichever generation fails.
-func TestListThatCannotAdvanceIsWithdrawn(t *testing.T) {
-	for _, build := range []string{"progress", "manifest_changed"} {
-		t.Run(build, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ready := navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", Enumerated: true, Files: []navcapture.PinnedFile{
-					pinned(t, "r", "caller/use.go", []byte("package user\nfunc Use(){Target()}\n")),
-				}}
-				indexing := ready
-				indexing.Enumerated, indexing.Files, indexing.IncompleteReason = false, nil, "indexing"
-				indexing.AwaitFirst = func(context.Context) (navcapture.CaptureManifest, bool) { return ready, build == "progress" }
-				withdrawn := 0
-				publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-					return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
-						Advance:  func(context.Context, string) bool { return false },
-						Withdraw: func() { withdrawn++ }}
-				})
-				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{ok: true, manifest: indexing}, publisher)
-				svc.BeginTurn("session", "turn")
-				defer svc.ClearSession("session")
-				pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
-					AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
-				}})
-				svc.Settle(pending, true, pending.HasNote())
-				time.Sleep(time.Minute)
-				synctest.Wait()
-				if withdrawn != 1 {
-					t.Fatalf("a list that cannot be written was withdrawn %d times", withdrawn)
-				}
-			})
-		})
 	}
 }

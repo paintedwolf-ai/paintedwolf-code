@@ -18,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -62,35 +60,21 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-// This transport test uses an overflowing advisory to carry a reach list.
-// The source navigation and app suites exercise actual policy selection.
+// The decision carries more text than a result holds, so its list has to be
+// delivered through a file or a handle.
 func outputDecision(state string) *oar.Decision {
-	cov := navcapture.ReachCoverage{ManifestEnumerated: true, EligibleFiles: 31, AnalyzedFiles: 30, State: "partial"}
-	switch state {
-	case "complete":
-		cov.Complete = true
-		cov.State = "complete"
-		cov.AnalyzedFiles++
-	case "building":
-		cov.PendingFiles = 1
-	case "terminal-partial":
-		cov.SkippedFiles = 1
-	}
-	result := navcapture.ReachResult{Coverage: cov, DistinctFiles: 30, DistinctSites: 30}
 	items := make([]string, 30)
 	for i := range items {
 		items[i] = fmt.Sprintf("dir/subdir/file_with_a_long_name_%02d.go", i)
-		result.Rows = append(result.Rows, navcapture.ReachRow{Path: items[i], Name: "Resolve", Line: 12})
 	}
-	detail := sourcenav.FormatReachList(sourcenav.ReachListInput{Result: result})
 	total := guidance.UnknownListTotal
-	if cov.Complete {
+	if state == "complete" {
 		total = len(items)
 	}
 	data := map[string]any{}
 	guidance.StateList(data, "grep_stopped_inputs", items, total)
 	return &oar.Decision{Effect: oarcore.EffectWarn, Category: "informational", Code: policycode.GrepStoppedFiles, ReadsList: true, Data: data,
-		Copy: map[string]string{"message": "Search stopped", "what": detail, "cause": "Search budget reached."}}
+		Copy: map[string]string{"message": "Search stopped", "what": strings.Join(items, "\n"), "cause": "Search budget reached."}}
 }
 
 func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn hoststate.OutputTurn, key string) string {

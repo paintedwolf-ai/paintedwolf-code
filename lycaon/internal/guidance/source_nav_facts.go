@@ -22,22 +22,13 @@ type SourceNavStructuralUnit struct {
 // SourceNavParsedUnits binds a successful per-invocation parse to the exact
 // authorized (RootID, ViewID, Path, Revision) identity it came from.
 type SourceNavParsedUnits struct {
-	RootID            string
-	ViewID            string
-	Path              string
-	Revision          string
-	Language          string
-	Units             []SourceNavStructuralUnit
-	UnitsTruncated    bool
-	Callables         []SourceNavCallable
-	DeclarationCounts map[string]int
-}
-
-// SourceNavCallable is one callable declaration and the lines it spans.
-type SourceNavCallable struct {
-	Name      string
-	FirstLine int
-	LastLine  int
+	RootID         string
+	ViewID         string
+	Path           string
+	Revision       string
+	Language       string
+	Units          []SourceNavStructuralUnit
+	UnitsTruncated bool
 }
 
 // SourceNavReadWindow describes one exact contiguous source slice delivered to
@@ -54,22 +45,6 @@ type SourceNavReadWindow struct {
 	ParsedUnits *SourceNavParsedUnits `json:"-"`
 }
 
-// SourceNavCommittedWrite describes one attributable committed source mutation
-// from a pinned before revision to a committed after revision in the same view.
-// Missing bytes (nil slice with Absent=false) are distinct from an authorized
-// empty file (non-nil empty slice) and from a pinned absent file (Absent=true).
-type SourceNavCommittedWrite struct {
-	RootID         string
-	ViewID         string
-	Path           string
-	BeforeRevision string
-	AfterRevision  string
-	BeforeAbsent   bool
-	AfterAbsent    bool
-	BeforeBytes    []byte
-	AfterBytes     []byte
-}
-
 // SourceNavDirectory lists what one directory shows to the caller who read in
 // it. Counts are meaningful only when Known.
 type SourceNavDirectory struct {
@@ -84,17 +59,15 @@ type SourceNavDirectory struct {
 // SourceNavAreaRead describes one authorized source read observation used for
 // first-area directory context, including guest-only Python reads.
 type SourceNavAreaRead struct {
-	RootID            string
-	ViewID            string
-	Dir               string
-	Path              string
-	Revision          string
-	FirstLine         int
-	LastLine          int
-	ObservedLines     int
-	Generated         bool
-	Language          string
-	DeclaredCallables []string
+	RootID        string
+	ViewID        string
+	Dir           string
+	Path          string
+	Revision      string
+	FirstLine     int
+	LastLine      int
+	ObservedLines int
+	Generated     bool
 	// Directory lists Dir under the read's own authority. It runs only for the
 	// one area a note is about.
 	Directory func(context.Context) SourceNavDirectory `json:"-"`
@@ -122,7 +95,6 @@ type SourceNavObservation struct {
 	TurnID       string
 	CallerID     string
 	Reads        []SourceNavReadWindow
-	Writes       []SourceNavCommittedWrite
 	AreaReads    []SourceNavAreaRead
 	readCache    map[sourceNavReadCacheKey]sourceNavReadCacheEntry
 }
@@ -177,7 +149,7 @@ func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision str
 
 // Empty reports whether no source navigation observations were recorded.
 func (o SourceNavObservation) Empty() bool {
-	return len(o.Reads) == 0 && len(o.Writes) == 0 && len(o.AreaReads) == 0
+	return len(o.Reads) == 0 && len(o.AreaReads) == 0
 }
 
 // Merge combines observations from staged tool execution and settlement while
@@ -195,7 +167,6 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 			TurnID:       o.TurnID,
 			CallerID:     o.CallerID,
 			Reads:        mergeDistinctReadWindows(o.Reads, other.Reads),
-			Writes:       mergeDistinctCommittedWrites(o.Writes, other.Writes),
 			AreaReads:    mergeDistinctAreaReads(o.AreaReads, other.AreaReads),
 			readCache:    mergeReadCaches(o.readCache, other.readCache),
 		}
@@ -212,7 +183,6 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		TurnID:       o.TurnID,
 		CallerID:     o.CallerID,
 		Reads:        append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
-		Writes:       append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
 		AreaReads:    append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
 		readCache:    mergeReadCaches(o.readCache, other.readCache),
 	}
@@ -264,34 +234,6 @@ func mergeDistinctReadWindows(a, b []SourceNavReadWindow) []SourceNavReadWindow 
 	return out
 }
 
-type committedWriteMergeKey struct {
-	rootID, viewID, path, beforeRev, afterRev string
-	beforeAbsent, afterAbsent                 bool
-}
-
-func mergeDistinctCommittedWrites(a, b []SourceNavCommittedWrite) []SourceNavCommittedWrite {
-	if len(a) == 0 {
-		return append([]SourceNavCommittedWrite(nil), b...)
-	}
-	if len(b) == 0 {
-		return append([]SourceNavCommittedWrite(nil), a...)
-	}
-	out := append(make([]SourceNavCommittedWrite, 0, len(a)+len(b)), a...)
-	seen := make(map[committedWriteMergeKey]struct{}, len(out))
-	for _, w := range out {
-		seen[committedWriteMergeKey{w.RootID, w.ViewID, w.Path, w.BeforeRevision, w.AfterRevision, w.BeforeAbsent, w.AfterAbsent}] = struct{}{}
-	}
-	for _, w := range b {
-		k := committedWriteMergeKey{w.RootID, w.ViewID, w.Path, w.BeforeRevision, w.AfterRevision, w.BeforeAbsent, w.AfterAbsent}
-		if _, exists := seen[k]; exists {
-			continue
-		}
-		seen[k] = struct{}{}
-		out = append(out, w)
-	}
-	return out
-}
-
 type areaReadMergeKey struct {
 	rootID, viewID, dir, path, revision string
 	firstLine, lastLine                 int
@@ -328,12 +270,6 @@ func mergeAreaReadMetadata(base, extra SourceNavAreaRead) SourceNavAreaRead {
 	base.Generated = base.Generated || extra.Generated
 	if base.Directory == nil {
 		base.Directory = extra.Directory
-	}
-	if base.Language == "" && extra.Language != "" {
-		base.Language = extra.Language
-	}
-	if len(extra.DeclaredCallables) > len(base.DeclaredCallables) {
-		base.DeclaredCallables = append([]string(nil), extra.DeclaredCallables...)
 	}
 	return base
 }

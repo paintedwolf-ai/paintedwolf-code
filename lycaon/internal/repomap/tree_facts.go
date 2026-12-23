@@ -58,7 +58,6 @@ type TreeFacts struct {
 	Calls          []CallReference
 	Units          []StructuralUnit
 	UnitsTruncated bool
-	Callables      []CallableFact
 	Gaps           []EmbeddedGap
 }
 
@@ -113,7 +112,7 @@ func (s *taggerSlot) failure(name string, size int) *tsparse.Failure {
 
 func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitter.Tree, scope FactScope) (TreeFacts, *tsparse.Failure) {
 	src := tree.Source()
-	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(s.query, tree)}
+	facts := TreeFacts{HasTagger: true, Tags: queryTags(s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	if scope == NavigationFacts {
 		return facts.navigation(ctx, name, tree)
@@ -132,9 +131,7 @@ func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotree
 			return TreeFacts{}, embedded.failure
 		}
 		if ctx.Err() == nil {
-			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)
 			facts.Calls = append(facts.Calls, embedded.calls...)
-			facts.Callables = append(facts.Callables, embedded.callables...)
 			facts.Gaps = embedded.gaps
 		}
 	}

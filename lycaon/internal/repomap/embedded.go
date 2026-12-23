@@ -192,7 +192,6 @@ func analyzeEmbedded(ctx context.Context, host string, tree *gotreesitter.Tree, 
 		}
 		out.units = append(out.units, region.units...)
 		out.calls = append(out.calls, region.calls...)
-		out.callables = append(out.callables, region.callables...)
 		out.gaps = append(out.gaps, region.gaps...)
 		out.truncated = out.truncated || region.truncated
 	}
@@ -263,17 +262,6 @@ func analyzeRegion(ctx context.Context, host EmbeddedRegion, src []byte) embedde
 		mapped.StartByte += baseStartByte
 		mapped.EndByte += baseStartByte
 		out.calls = append(out.calls, mapped)
-	}
-	for _, f := range child.Callables {
-		mapped := f
-		mapped.FirstLine += baseRow
-		mapped.LastLine += baseRow
-		if mapped.NameLine > 0 {
-			mapped.NameLine += baseRow
-		}
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.callables = append(out.callables, mapped)
 	}
 	return out
 }

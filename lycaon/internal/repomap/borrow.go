@@ -290,7 +290,6 @@ func (f TreeFacts) clone() TreeFacts {
 	f.Definitions = slices.Clone(f.Definitions)
 	f.Calls = slices.Clone(f.Calls)
 	f.Units = slices.Clone(f.Units)
-	f.Callables = slices.Clone(f.Callables)
 	f.Gaps = slices.Clone(f.Gaps)
 	return f
 }

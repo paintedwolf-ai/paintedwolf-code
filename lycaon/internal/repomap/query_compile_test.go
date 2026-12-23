@@ -11,8 +11,8 @@ import (
 )
 
 // One query cache serves every registered grammar. Each distinct tags query
-// compiles exactly once, whether declarations or navigation (calls, units
-// and callables) asks first, alone or concurrently, with or without a
+// compiles exactly once, whether declarations or navigation (calls and
+// units) asks first, alone or concurrently, with or without a
 // transferred tree. A grammar without a tags query compiles nothing.
 func TestEveryRegisteredGrammarCompilesOnce(t *testing.T) {
 	cache := &taggerCache{}

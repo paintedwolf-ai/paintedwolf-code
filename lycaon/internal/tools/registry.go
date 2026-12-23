@@ -98,9 +98,7 @@ type ToolInvocationOut struct {
 	OverlayPromotion *api.OverlayPromotion
 	// Log holds the call's text changes.
 	fileedit.Log
-	sourceWritesIncomplete bool
-	sourceWriteBytes       int
-	Visual                 *VisualCapture
+	Visual *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.

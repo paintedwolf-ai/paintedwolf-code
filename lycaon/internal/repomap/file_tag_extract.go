@@ -18,7 +18,6 @@ type FileTagOutcome struct {
 	Units       []StructuralUnit
 	// UnitsTruncated reports that Units stops at its bound; other facts are whole.
 	UnitsTruncated bool
-	Callables      []CallableFact
 	Gaps           []EmbeddedGap
 	Language       string
 	Failure        *tsparse.Failure
@@ -84,42 +83,60 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 	return out
 }
 
-func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
-	if q == nil || tree == nil || tree.RootNode() == nil {
-		return nil
-	}
-	matches := q.Execute(tree)
-	if len(matches) == 0 {
+// queryTags reads the tags of a parsed tree. It holds no node once it returns:
+// the tree's memory goes back to the parser. A declaration that several patterns
+// match is what the first of them says.
+func queryTags(query *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+	if query == nil || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
 	source := tree.Source()
-	tags := make([]gotreesitter.Tag, 0, len(matches))
-	for _, m := range matches {
-		tag := extractTagFromMatch(m, source)
-		if tag.Kind != "" {
-			tags = append(tags, tag)
+	var tags []gotreesitter.Tag
+	type declaration struct{ node, name gotreesitter.Range }
+	type kept struct{ tag, pattern int }
+	declared := make(map[declaration]kept)
+	for _, match := range query.Execute(tree) {
+		var tag gotreesitter.Tag
+		for _, capture := range match.Captures {
+			switch {
+			case capture.Name == "name":
+				tag.Name, tag.NameRange = capture.Node.Text(source), capture.Node.Range()
+			case strings.HasPrefix(capture.Name, "definition."), strings.HasPrefix(capture.Name, "reference."):
+				tag.Kind, tag.Range = capture.Name, capture.Node.Range()
+			}
 		}
+		if tag.Kind == "" {
+			continue
+		}
+		if tag.Name == "" {
+			tag.Name, tag.NameRange = string(source[tag.Range.StartByte:tag.Range.EndByte]), tag.Range
+		}
+		trimName(&tag)
+		if strings.HasPrefix(tag.Kind, "definition.") {
+			key := declaration{node: tag.Range, name: tag.NameRange}
+			if earlier, ok := declared[key]; ok {
+				if match.PatternIndex < earlier.pattern {
+					tags[earlier.tag] = tag
+					declared[key] = kept{tag: earlier.tag, pattern: match.PatternIndex}
+				}
+				continue
+			}
+			declared[key] = kept{tag: len(tags), pattern: match.PatternIndex}
+		}
+		tags = append(tags, tag)
 	}
 	return tags
 }
 
-func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
-	var tag gotreesitter.Tag
-	for _, c := range m.Captures {
-		switch {
-		case c.Name == "name":
-			tag.Name = c.Node.Text(source)
-			tag.NameRange = c.Node.Range()
-		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
-			tag.Kind = c.Name
-			tag.Range = c.Node.Range()
-		}
+// trimName drops the blank a grammar may include before a name.
+func trimName(tag *gotreesitter.Tag) {
+	if tag.Name = strings.TrimLeft(tag.Name, " \t"); tag.Name == "" {
+		return
 	}
-	if tag.Kind != "" && tag.Name == "" {
-		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
-		tag.NameRange = tag.Range
+	if at := tag.NameRange.EndByte - uint32(len(tag.Name)); at > tag.NameRange.StartByte { //nolint:gosec // a name is shorter than its file
+		tag.NameRange.StartPoint.Column += at - tag.NameRange.StartByte
+		tag.NameRange.StartByte = at
 	}
-	return tag
 }
 
 func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
@@ -146,7 +163,6 @@ func (f TreeFacts) FileTags(rel, language string) FileTagOutcome {
 		Calls:          f.Calls,
 		Units:          f.Units,
 		UnitsTruncated: f.UnitsTruncated,
-		Callables:      f.Callables,
 		Gaps:           f.Gaps,
 		Language:       language,
 	}
