@@ -185,17 +185,8 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 			continue
 		}
 		rootScans = append(rootScans, sc)
-		switch sc.Status {
-		case api.CodeScanStatusComplete:
-			if sc.CoverageStatus != api.ScanCoverageComplete {
-				allComplete = false
-			}
-		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
-			allTerminal = false
-			allComplete = false
-		default:
-			allComplete = false
-		}
+		allTerminal = allTerminal && sc.Status.IsTerminal()
+		allComplete = allComplete && sc.Status == api.CodeScanStatusComplete && sc.CoverageStatus == api.ScanCoverageComplete
 	}
 	if !allTerminal || len(rootScans) == 0 {
 		return nil

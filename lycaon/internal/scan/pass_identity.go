@@ -46,7 +46,7 @@ type PassRecord struct {
 	StartOrder     int64
 	RequiredRoots  []RequiredRoot
 	HasFrozenRoots bool
-	State          string // running | settled
+	State          string // a ScanPassState value
 	Complete       bool
 }
 
@@ -574,8 +574,7 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 	}
 	anyRunning := false
 	for _, sc := range scans {
-		st := api.CodeScanStatus(sc.Status)
-		if st == api.CodeScanStatusPending || st == api.CodeScanStatusRunning {
+		if api.CodeScanStatus(sc.Status).IsActive() {
 			anyRunning = true
 			break
 		}
@@ -583,9 +582,9 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 	// Historical rows lacking frozen required roots never become complete.
 	if len(reqRoots) == 0 {
 		if !anyRunning && len(scans) > 0 {
-			return "settled", false, nil
+			return PassStateSettled, false, nil
 		}
-		return "running", false, nil
+		return PassStateRunning, false, nil
 	}
 	allRootsProven := true
 	for _, req := range reqRoots {
@@ -600,16 +599,16 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 		}
 	}
 	if allRootsProven && !anyRunning {
-		return "settled", true, nil
+		return PassStateSettled, true, nil
 	}
 	if !anyRunning && (len(scans) > 0 || len(proofs) > 0) {
 		var scanners []string
 		_ = json.Unmarshal([]byte(scannersJSON), &scanners)
 		if len(scanners) == 0 || len(scans) >= len(scanners) || len(proofs) >= len(reqRoots) {
-			return "settled", false, nil
+			return PassStateSettled, false, nil
 		}
 	}
-	return "running", false, nil
+	return PassStateRunning, false, nil
 }
 
 func flag(set bool) int64 {

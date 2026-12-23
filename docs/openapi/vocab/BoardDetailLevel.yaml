@@ -1,0 +1,11 @@
+# BoardDetailLevel: how much board detail a read renders.
+name: BoardDetailLevel
+go_const_prefix: BoardDetailLevel
+description: How much board detail a read renders.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/pack_board.yaml
+values:
+  - id: status
+  - id: compact
+  - id: full
+  - id: forensic
