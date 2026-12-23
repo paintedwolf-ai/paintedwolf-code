@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -191,15 +190,6 @@ func scanBatches(
 		}
 		if cancelErr != nil {
 			return finishPipeline(cancelErr)
-		}
-		if backgroundWarm && end < len(stale) {
-			timer := time.NewTimer(2 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return scanned, lastRev, pubErrors, pubReasons, ctx.Err()
-			case <-timer.C:
-			}
 		}
 	}
 	return finishPipeline(nil)
