@@ -130,6 +130,10 @@ type messageReadWorld struct {
 	history  []api.Message
 	// carries holds what each command result still in the history carries.
 	carries []carriedReads
+	// shortened are messages whose result lost text before a request was
+	// answered; withheld counts those that no other text of the request carried.
+	shortened []workerrecords.MessageRef
+	withheld  int
 	// notice is what screening puts in place of the screened text.
 	notice  string
 	out     *tools.ToolInvocationOut
@@ -340,6 +344,9 @@ func (w *messageReadWorld) cut() {
 		return
 	}
 	i := w.rng.IntN(len(w.carries))
+	if w.rng.IntN(2) == 0 {
+		i = len(w.carries) - 1
+	}
 	message := &w.history[2*i+1]
 	if w.rng.IntN(2) == 0 {
 		message.Content = "This result was removed to make room."
@@ -356,6 +363,7 @@ func (w *messageReadWorld) cut() {
 		shorter, err := json.Marshal(fields)
 		testutil.FailErr(w.t, "shorten result", err)
 		message.Content = string(shorter)
+		w.shortened = append(w.shortened, w.carries[i].whole...)
 	}
 	w.carries[i] = carriedReads{}
 }
@@ -407,6 +415,12 @@ func (w *messageReadWorld) ask(answered bool) {
 			}
 		}
 	}
+	for _, ref := range w.shortened {
+		if _, done := w.reads[ref]; !done && !w.blocks[ref] {
+			w.withheld++
+		}
+	}
+	w.shortened = nil
 	if read != int64(len(w.reads)-was) {
 		w.t.Fatalf("request %d wrote %d read rows, want %d", w.request, read, len(w.reads)-was)
 	}
@@ -440,20 +454,24 @@ func (w *messageReadWorld) agree(when string) {
 // that later requests shorten or drop.
 func TestAMessageIsReadOnlyWhenItsWholeBodyReachedAnAnsweredRequest(t *testing.T) {
 	shapes := readShapes()
-	queried, blocked := 0, 0
+	queried, blocked, withheld := 0, 0, 0
 	for seed := range uint64(6) {
 		w := newMessageReadWorld(t, seed)
+		// More than one request presents, so a query can be the only carrier.
+		for range 24 {
+			w.send()
+		}
 		for range 45 {
-			switch w.rng.IntN(12) {
+			switch w.rng.IntN(13) {
 			case 0, 1, 2, 3:
 				w.send()
 			case 4, 5, 6, 7:
 				w.query(shapes)
-			case 8:
+			case 8, 9:
 				w.cut()
-			case 9:
-				w.ask(false)
 			case 10:
+				w.ask(false)
+			case 11:
 				w.ask(false)
 				w.restart()
 			default:
@@ -468,9 +486,10 @@ func TestAMessageIsReadOnlyWhenItsWholeBodyReachedAnAnsweredRequest(t *testing.T
 			}
 		}
 		blocked += len(w.blocks)
+		withheld += w.withheld
 	}
-	if queried == 0 || blocked == 0 {
-		t.Fatalf("the sequences read %d messages by query and blocked %d", queried, blocked)
+	if queried == 0 || blocked == 0 || withheld == 0 {
+		t.Fatalf("the sequences read %d messages by query, blocked %d and withheld %d with a shortened result", queried, blocked, withheld)
 	}
 }
 
