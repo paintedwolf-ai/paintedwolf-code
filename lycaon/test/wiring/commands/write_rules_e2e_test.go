@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -236,6 +237,37 @@ func TestOpenedTerminalKeepsWriteRules(t *testing.T) {
 				if s.wrote(t, file) == tc.ruled {
 					t.Errorf("%s written = %t: %s", file, !tc.ruled, strings.TrimSpace(rawToolResult(t, s.h, s.session, "program-1")))
 				}
+			}
+		})
+	}
+}
+
+// Git keeps working under a rule about files, reads under a rule against every
+// write, and changes nothing there.
+func TestGitUnderWriteRules(t *testing.T) {
+	p := ruledHost(t)
+	commit := "printf after > notes.txt && git add notes.txt && git commit -q -m agent"
+	external := "external -- /bin/sh -c 'printf after > notes.txt; git add notes.txt; git commit -q -m agent'"
+	for _, tc := range []struct {
+		name, rule, command string
+		works, commits      bool
+	}{
+		{"status under a rule against writes", refuseWrites, "git status --short", true, false},
+		{"commit under a rule against writes", refuseWrites, commit, false, false},
+		{"started commit under a rule against writes", refuseWrites, external, false, false},
+		{"commit beside ruled files", refuseGenerated, commit, true, true},
+		{"started commit beside ruled files", refuseGenerated, external, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := p.program(t, tc.command, tc.rule)
+			gittest.InitCommit(t, s.dir, "seed")
+			before := gittest.Run(t, s.dir, "rev-parse", "HEAD")
+			runCommandWithApprovals(t, s)
+			if outcome := s.outcome(t, "program-1"); (outcome.Status == 0) != tc.works {
+				t.Fatalf("status = %d, want success %t: %+v", outcome.Status, tc.works, outcome)
+			}
+			if after := gittest.Run(t, s.dir, "rev-parse", "HEAD"); (after != before) != tc.commits {
+				t.Fatalf("committed = %t, want %t", !tc.commits, tc.commits)
 			}
 		})
 	}
