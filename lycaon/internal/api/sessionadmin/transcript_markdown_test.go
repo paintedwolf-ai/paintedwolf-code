@@ -8,6 +8,52 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOpts) string {
+	var b strings.Builder
+	writeMarkdownPreamble(&b, opts)
+	writeMarkdownMessages(&b, messages)
+	return b.String()
+}
+
+// A result is quoted whole, and nothing in it ends its own code block.
+func TestRenderTranscriptMarkdownQuotesResultsWhole(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"long":            strings.Repeat("line of output é\n", 4000),
+		"fenced":          "before\n```go\nfmt.Println(1)\n```\nafter",
+		"longer fence":    "````md\n```\ninner\n```\n````",
+		"ends in ticks":   "echo `date`",
+		"blank last line": "one\n\n",
+		"empty":           "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			md := renderTranscriptMarkdown([]wire.Message{
+				{
+					Role: wire.MessageRoleTool, Visibility: wire.MessageVisibilityTranscript,
+					ToolResult: &wire.ToolResult{Tool: "read", ToolCallID: "c1", Content: content},
+				},
+				{Role: wire.MessageRoleUser, Content: "next", Visibility: wire.MessageVisibilityTranscript},
+			}, transcriptMarkdownOpts{SessionID: "s"})
+			_, block, found := strings.Cut(md, "> tool: read\n\n")
+			if !found {
+				t.Fatalf("result missing: %.200s", md)
+			}
+			fence, block, _ := strings.Cut(block, "\n")
+			quoted, rest, closed := strings.Cut(block, fence+"\n\n")
+			if len(fence) < 3 || strings.Trim(fence, "`") != "" || !closed {
+				t.Fatalf("result has no closed code block, fence %q", fence)
+			}
+			if strings.TrimSuffix(quoted, "\n") != strings.TrimSuffix(content, "\n") {
+				t.Fatalf("quoted %d bytes, want %d", len(quoted), len(content))
+			}
+			if rest != "## You\n\nnext\n\n" {
+				t.Fatalf("text after the block = %q", rest)
+			}
+		})
+	}
+}
+
 func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
 	t.Parallel()
 	msgs := []wire.Message{

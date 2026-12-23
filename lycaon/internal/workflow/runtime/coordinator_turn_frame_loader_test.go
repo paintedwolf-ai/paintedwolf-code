@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/workflow"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
@@ -94,6 +95,22 @@ phases:
 	_ = result
 	loader := &workflowruntime.CoordinatorFrames{Runs: wfMgr.Store.Runs, Resolver: &wfMgr.Resolver, Snapshots: wfMgr.Snapshots, Policy: wfMgr.Policy, Obligations: wfMgr.Obligations, SessionStore: sessionWF}
 	return loader, sess, wfMgr, sessionWF
+}
+
+// A run whose workflow the catalog no longer holds is refused by name.
+func TestCoordinatorTurnFrameNamesARunThatCannotContinue(t *testing.T) {
+	loader, sess, manager, _ := setupCoordinatorTurnFrameLoader(t)
+	run, err := manager.Store.Runs.ActiveBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read active run", err)
+	loader.Resolver = &workflowcatalog.Resolver{Overlay: workflowdef.NewRegistry(nil)}
+	frame, err := loader.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+	if !runstate.RunCannotContinue(err) {
+		t.Fatalf("frame error = %v, want a run that cannot continue", err)
+	}
+	got := frame.RunContext
+	if got.RunID != run.ID || got.WorkflowID != run.WorkflowID || got.CurrentPhase != run.CurrentPhase || got.RunStatus != string(run.Status) {
+		t.Fatalf("run context = %+v, want run %+v", got, run)
+	}
 }
 
 func TestBuildCoordinatorTurnFrameActiveRunAndBrief(t *testing.T) {

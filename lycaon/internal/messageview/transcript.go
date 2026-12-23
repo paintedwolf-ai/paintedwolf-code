@@ -15,6 +15,10 @@ func TranscriptMessage(msg api.Message) api.Message {
 // TranscriptMessageWithCallOrigin projects one message using the owning
 // assistant message's origin for tool-result action cards.
 func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrigin) api.Message {
+	return projectMessage(msg, callOrigin, referencedBodies)
+}
+
+func projectMessage(msg api.Message, callOrigin api.MessageOrigin, bodies contentBodies) api.Message {
 	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
@@ -23,7 +27,7 @@ func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrig
 		out.NavigationRefs = nil
 		out.SourceContext = nil
 	}
-	return describeActions(projectContent(out), callOrigin)
+	return describeActions(projectContent(out, bodies), callOrigin)
 }
 
 // describeActions attaches each action's card. It runs on every projection,
@@ -99,6 +103,16 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 // tool result's call_origin from its owning assistant message in msgs or from
 // extraAssistantOrigins (keyed by assistant message ID) across page edges.
 func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, referencedBodies)
+}
+
+// WholeTranscriptMessagesWithOrigins is TranscriptMessagesWithOrigins for a copy
+// that leaves the host: tool arguments and results are carried in full.
+func WholeTranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, wholeBodies)
+}
+
+func projectMessages(msgs []api.Message, extraAssistantOrigins map[string]api.MessageOrigin, bodies contentBodies) []api.Message {
 	originByMsgID := make(map[string]api.MessageOrigin, len(extraAssistantOrigins))
 	for id, origin := range extraAssistantOrigins {
 		if id != "" && origin != "" {
@@ -129,7 +143,7 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 				callOrigin = origin
 			}
 		}
-		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)
+		out[i] = projectMessage(msg, callOrigin, bodies)
 	}
 	return out
 }

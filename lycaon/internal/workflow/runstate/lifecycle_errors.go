@@ -92,6 +92,16 @@ func IsNotRunnable(err error) (*NotRunnableError, bool) {
 	return nil, false
 }
 
+// RunCannotContinue reports whether err is a settled fact about the run rather
+// than a read that failed.
+func RunCannotContinue(err error) bool {
+	if _, ok := IsNotRunnable(err); ok {
+		return true
+	}
+	var unavailable *WorkflowVersionUnavailableError
+	return errors.As(err, &unavailable)
+}
+
 // NoticeCode reports the workflow-not-runnable notice.
 func (e *NotRunnableError) NoticeCode() api.NoticeCode {
 	return api.NoticeCodeWorkflowNotRunnable

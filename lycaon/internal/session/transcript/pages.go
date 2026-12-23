@@ -27,7 +27,11 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	stamped := m.Streams.StampMessages(id, page.Messages)
-	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, m.missingCallOrigins(ctx, id, stamped))
+	origins, err := m.missingCallOrigins(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, origins)
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -39,10 +43,20 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 
 // missingCallOrigins resolves the owning assistant message's origin for any
 // tool result whose call sits on an earlier transcript page in one batched query.
-func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) map[string]api.MessageOrigin {
-	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
-		return nil
+func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) (map[string]api.MessageOrigin, error) {
+	if m == nil || m.transcriptStore == nil {
+		return nil, nil
 	}
+	missing := missingCallOwners(msgs)
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	return m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
+}
+
+// missingCallOwners lists the assistant messages that own a result in msgs and
+// are not in msgs themselves.
+func missingCallOwners(msgs []api.Message) []string {
 	present := make(map[string]bool)
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleAssistant && msg.ID != "" {
@@ -62,14 +76,7 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 		seen[assistantID] = true
 		missing = append(missing, assistantID)
 	}
-	if len(missing) == 0 {
-		return nil
-	}
-	origins, err := m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
-	if err != nil {
-		return nil
-	}
-	return origins
+	return missing
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page
@@ -88,12 +95,7 @@ func (m *Service) withPageTurnFacts(ctx context.Context, page api.SessionTranscr
 	if err != nil {
 		return page, err
 	}
-	page.TurnLoads = map[string][]api.TurnLoad{}
-	for _, load := range loads {
-		if load.OpeningMessageID != "" {
-			page.TurnLoads[load.OpeningMessageID] = append(page.TurnLoads[load.OpeningMessageID], load)
-		}
-	}
+	page.TurnLoads = turnLoadsByOpening(loads)
 	return page, nil
 }
 
@@ -103,13 +105,7 @@ func (m *Service) TurnLoadsForPage(ctx context.Context, page api.SessionTranscri
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || len(page.Messages) == 0 {
 		return out, nil
 	}
-	ids := make([]string, 0, len(page.Messages))
-	for _, msg := range page.Messages {
-		if msg.Role == api.MessageRoleUser {
-			ids = append(ids, msg.ID)
-		}
-	}
-	receipts, err := m.turnStore.ListTurnLoadReceiptsForTurns(ctx, ids)
+	receipts, err := m.turnStore.ListTurnLoadReceiptsForTurns(ctx, openingMessageIDs(page.Messages))
 	if err != nil {
 		return nil, err
 	}
@@ -117,4 +113,24 @@ func (m *Service) TurnLoadsForPage(ctx context.Context, page api.SessionTranscri
 		out = append(out, TurnLoadWire(r))
 	}
 	return out, nil
+}
+
+func turnLoadsByOpening(loads []api.TurnLoad) map[string][]api.TurnLoad {
+	out := map[string][]api.TurnLoad{}
+	for _, load := range loads {
+		if load.OpeningMessageID != "" {
+			out[load.OpeningMessageID] = append(out[load.OpeningMessageID], load)
+		}
+	}
+	return out
+}
+
+func openingMessageIDs(msgs []api.Message) []string {
+	ids := make([]string, 0, len(msgs))
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleUser {
+			ids = append(ids, msg.ID)
+		}
+	}
+	return ids
 }

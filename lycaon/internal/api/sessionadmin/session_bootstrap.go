@@ -39,10 +39,17 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 	if transcript.Messages == nil {
 		transcript.Messages = []wire.Message{}
 	}
-	root := sessiontree.RootID(r.Context(), s.SessionStore, id)
+	root, err := sessiontree.ReadRootID(r.Context(), s.SessionStore, id)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	var progressSnapshot progress.Snapshot
 	if s.ProgressStore != nil {
-		progressSnapshot, _ = s.ProgressStore.Snapshot(r.Context(), root)
+		if progressSnapshot, err = s.ProgressStore.Snapshot(r.Context(), root); err != nil {
+			s.responses.InternalError(w, r, err)
+			return
+		}
 	}
 	progressDigest := progress.BuildDigest(progressSnapshot)
 	rows, err := s.Sessions.Workers.Notes.ListFindings(r.Context(), root, findings.DefaultListCap)
@@ -52,7 +59,11 @@ func (s *Bootstrap) HandleSessionBootstrap(w http.ResponseWriter, r *http.Reques
 	}
 	findingsDigest := findings.BuildDigestFromRows(rows, root)
 	queue := s.Sessions.Chats.Drafts.Snapshot(id)
-	coordinator, _ := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
+	coordinator, err := s.Sessions.Coordinator.Context.RunContext(r.Context(), id)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	workers, checkpoints, err := s.sessionBootstrapWorkersAndCheckpoints(
 		r.Context(), sess.ProjectID, id,
 	)

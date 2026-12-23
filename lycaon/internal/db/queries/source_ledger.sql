@@ -1005,11 +1005,15 @@ SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
 WHERE project_id = ? AND kind = 'turn' AND session_id = ? AND turn = ?;
 
--- name: EarliestTurnCheckpointForSession :one
+-- SessionActivityStart is where a chat's own work starts: its first turn, or
+-- its creation when that turn's boundary was not recorded. A later turn stands
+-- in only for a chat that has neither.
+-- name: SessionActivityStart :one
 SELECT id, project_id, kind, label, parent_id, session_id, turn,
        created_ordinal, created_ts FROM source_checkpoints
-WHERE project_id = ? AND kind = 'turn' AND session_id = ?
-ORDER BY created_ordinal ASC, created_ts ASC LIMIT 1;
+WHERE project_id = ? AND session_id = ? AND kind IN ('session', 'turn')
+ORDER BY (kind = 'turn' AND turn = 1) DESC, kind = 'session' DESC,
+         created_ordinal ASC, created_ts ASC LIMIT 1;
 
 -- name: UpdateNamedSourceCheckpointLabel :execrows
 UPDATE source_checkpoints SET label = ? WHERE id = ? AND project_id = ? AND kind = 'named';

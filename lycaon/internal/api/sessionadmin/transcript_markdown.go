@@ -9,10 +9,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	toolResultMarkdownMaxRunes = 500
-	exportTitleMaxRunes        = 80
-)
+const exportTitleMaxRunes = 80
 
 // transcriptMarkdownOpts configures the human-readable export preamble.
 type transcriptMarkdownOpts struct {
@@ -21,29 +18,24 @@ type transcriptMarkdownOpts struct {
 	ExportedAt time.Time
 }
 
-// renderTranscriptMarkdown turns the conversation shown to a person into Markdown.
-func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOpts) string {
-	exported := opts.ExportedAt
-	if exported.IsZero() {
-		exported = time.Now().UTC()
-	} else {
-		exported = exported.UTC()
-	}
+// writeMarkdownPreamble names the exported conversation.
+func writeMarkdownPreamble(b *strings.Builder, opts transcriptMarkdownOpts) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
 		title = "session"
 	}
+	fmt.Fprintf(b, "# %s\n\n", title)
+	fmt.Fprintf(b, "- Session: `%s`\n", strings.TrimSpace(opts.SessionID))
+	fmt.Fprintf(b, "- Exported: %s\n\n", opts.ExportedAt.UTC().Format(time.RFC3339))
+}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n\n", title)
-	fmt.Fprintf(&b, "- Session: `%s`\n", strings.TrimSpace(opts.SessionID))
-	fmt.Fprintf(&b, "- Exported: %s\n\n", exported.Format(time.RFC3339))
-
+// writeMarkdownMessages turns the conversation shown to a person into Markdown.
+func writeMarkdownMessages(b *strings.Builder, messages []wire.Message) {
 	for _, msg := range messagesForMarkdownExport(messages) {
 		switch msg.Role {
 		case wire.MessageRoleUser:
 			b.WriteString("## You\n\n")
-			writeBody(&b, msg.Content)
+			writeBody(b, msg.Content)
 		case wire.MessageRoleAssistant:
 			b.WriteString("## Assistant\n\n")
 			if len(msg.ToolCalls) > 0 {
@@ -52,30 +44,29 @@ func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOp
 					if name == "" {
 						name = "tool"
 					}
-					fmt.Fprintf(&b, "> tool: %s\n\n", name)
+					fmt.Fprintf(b, "> tool: %s\n\n", name)
 				}
 			}
-			writeBody(&b, msg.Content)
+			writeBody(b, msg.Content)
 		case wire.MessageRoleTool:
 			name := "tool"
 			if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Tool) != "" {
 				name = strings.TrimSpace(msg.ToolResult.Tool)
 			}
-			fmt.Fprintf(&b, "> tool: %s\n\n", name)
+			fmt.Fprintf(b, "> tool: %s\n\n", name)
 			body := msg.Content
 			if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 				body = msg.ToolResult.Content
 			}
-			writeTruncatedFence(&b, body)
+			writeFence(b, body)
 		case wire.MessageRoleSystem:
 			b.WriteString("## System\n\n")
-			writeBody(&b, msg.Content)
+			writeBody(b, msg.Content)
 		default:
-			fmt.Fprintf(&b, "## %s\n\n", string(msg.Role))
-			writeBody(&b, msg.Content)
+			fmt.Fprintf(b, "## %s\n\n", string(msg.Role))
+			writeBody(b, msg.Content)
 		}
 	}
-	return b.String()
 }
 
 // messagesForMarkdownExport keeps the conversation a person sees: a row's kind
@@ -194,20 +185,24 @@ func writeBody(b *strings.Builder, content string) {
 	b.WriteString("\n\n")
 }
 
-func writeTruncatedFence(b *strings.Builder, content string) {
-	content = strings.TrimRight(content, "\n")
-	truncated := false
-	runes := []rune(content)
-	if len(runes) > toolResultMarkdownMaxRunes {
-		content = string(runes[:toolResultMarkdownMaxRunes])
-		truncated = true
+// writeFence quotes content whole. The fence is longer than any run of
+// backticks inside, so nothing in the content can close it.
+func writeFence(b *strings.Builder, content string) {
+	longest, run := 0, 0
+	for _, r := range content {
+		if r != '`' {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
 	}
-	b.WriteString("```\n")
-	b.WriteString(content)
-	if truncated {
-		b.WriteString("\n…")
+	fence := strings.Repeat("`", max(3, longest+1))
+	b.WriteString(fence + "\n" + content)
+	if !strings.HasSuffix(content, "\n") {
+		b.WriteByte('\n')
 	}
-	b.WriteString("\n```\n\n")
+	b.WriteString(fence + "\n\n")
 }
 
 func runeCount(s string) int {

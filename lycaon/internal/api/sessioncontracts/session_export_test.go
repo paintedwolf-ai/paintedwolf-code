@@ -2,6 +2,7 @@ package sessioncontracts
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,5 +116,70 @@ func TestExportSessionTranscriptFormats(t *testing.T) {
 	srv.ServeHTTP(missingRec, missingReq)
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("missing status=%d", missingRec.Code)
+	}
+}
+
+// Both formats carry every message and every tool result whole, however many
+// batches the transcript is read in, and a row that cannot be read is an error
+// response, never a download that ends early.
+func TestExportSessionTranscriptIsWholeOrAnError(t *testing.T) {
+	const messages = 250
+	repositories := storetest.New(t)
+	srv := contractfixture.NewTestServer(t, contractfixture.WithSessionStore(repositories))
+	chat := contractfixture.CreateSessionAtPathOnServer(t, srv, t.TempDir(), wire.SessionPostureBuild)
+	output := strings.Repeat("a line of tool output\n", 2000) + "```\ntail of the output"
+	rows := make([]wire.Message, 0, messages+2)
+	for i := range messages {
+		rows = append(rows, wire.Message{ID: fmt.Sprintf("message-%d", i), Role: wire.MessageRoleUser, Content: fmt.Sprintf("<message %d>", i)})
+	}
+	rows = append(rows,
+		wire.Message{ID: "call", Role: wire.MessageRoleAssistant, ToolCalls: []wire.ToolCall{{ID: "c1", Name: "read"}}},
+		wire.Message{ID: "result", Role: wire.MessageRoleTool, ToolResult: &wire.ToolResult{Tool: "read", ToolCallID: "c1", AssistantMessageID: "call", Content: output}},
+	)
+	testutil.FailErr(t, "append transcript", repositories.Transcript.AppendMessages(t.Context(), chat.ID, rows...))
+	export := func(format string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+chat.ID+"/export?format="+format, nil))
+		return w
+	}
+
+	response := export("json")
+	var page wire.SessionTranscriptPage
+	testutil.FailErr(t, "decode JSON export", json.Unmarshal(response.Body.Bytes(), &page))
+	byID := map[string]wire.Message{}
+	for i, msg := range page.Messages {
+		if i > 0 && msg.Ord <= page.Messages[i-1].Ord {
+			t.Fatalf("row %d is out of order", i)
+		}
+		byID[msg.ID] = msg
+	}
+	for _, row := range rows {
+		if got, found := byID[row.ID]; !found || got.Content != row.Content {
+			t.Fatalf("JSON export row %s = %+v", row.ID, got)
+		}
+	}
+	if got := byID["result"].ToolResult; got == nil || got.Content != output || got.ContentRef != nil {
+		t.Fatal("JSON export does not carry the whole tool result")
+	}
+	if page.Watermark == 0 || page.OrdBounds == nil || page.OrdBounds.LastOrd != page.Messages[len(page.Messages)-1].Ord || page.BeforeCursor != "" || page.AfterCursor != "" {
+		t.Fatalf("JSON export page facts = %+v %+v", page.Watermark, page.OrdBounds)
+	}
+
+	markdown := export("md").Body.String()
+	for i := range messages {
+		if strings.Count(markdown, rows[i].Content+"\n") != 1 {
+			t.Fatalf("Markdown export does not carry message %d once", i)
+		}
+	}
+	if !strings.Contains(markdown, output) {
+		t.Fatal("Markdown export does not carry the whole tool result")
+	}
+
+	_, err := repositories.DB().ExecContext(t.Context(), `UPDATE messages SET ts = 'unreadable' WHERE id = 'result'`)
+	testutil.FailErr(t, "damage the last row", err)
+	for _, format := range []string{"json", "md"} {
+		if got := export(format); got.Code != http.StatusInternalServerError || got.Header().Get("Content-Disposition") != "" {
+			t.Fatalf("%s export of an unreadable transcript = %d with %d bytes", format, got.Code, got.Body.Len())
+		}
 	}
 }

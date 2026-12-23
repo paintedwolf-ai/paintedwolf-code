@@ -67,10 +67,14 @@ func (s *sqlTranscript) ToolResultMessageID(ctx context.Context, sessionID, tool
 
 // MessageOrigins returns the stored origin for each matching message ID in sessionID.
 func (s *sqlTranscript) MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error) {
+	return messageOrigins(ctx, s.core.queries, sessionID, ids)
+}
+
+func messageOrigins(ctx context.Context, queries *db.Queries, sessionID string, ids []string) (map[string]api.MessageOrigin, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.core.queries.ListMessageOriginsByIDs(ctx, db.ListMessageOriginsByIDsParams{
+	rows, err := queries.ListMessageOriginsByIDs(ctx, db.ListMessageOriginsByIDsParams{
 		SessionID: sessionID,
 		Ids:       ids,
 	})
@@ -144,7 +148,16 @@ func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.Tran
 		return api.SessionTranscriptPage{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	qtx := s.queries.WithTx(tx)
+	page, err := readTranscriptPage(ctx, s.queries.WithTx(tx), id, q)
+	if err != nil {
+		return api.SessionTranscriptPage{}, err
+	}
+	return page, tx.Commit()
+}
+
+// readTranscriptPage reads one window, with its watermark and bounds, through qtx.
+func readTranscriptPage(ctx context.Context, qtx *db.Queries, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
+	var err error
 	page := api.SessionTranscriptPage{TurnClocks: map[string]api.TurnClock{}, TurnLoads: map[string][]api.TurnLoad{}}
 	page.Watermark, err = qtx.GetSessionTranscriptSeq(ctx, id)
 	if err != nil {
@@ -161,7 +174,7 @@ func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.Tran
 		if err := SetTranscriptPageCursors(id, &page, hasBefore, hasAfter, q); err != nil {
 			return api.SessionTranscriptPage{}, err
 		}
-		return page, tx.Commit()
+		return page, nil
 	}
 	page.Messages, err = loadSessionTranscriptMessages(ctx, qtx, id, q)
 	if err != nil {
@@ -188,7 +201,7 @@ func getTranscriptPageSQL(ctx context.Context, s *sqlCore, id string, q api.Tran
 	if err := SetTranscriptPageCursors(id, &page, hasBefore, hasAfter, q); err != nil {
 		return api.SessionTranscriptPage{}, err
 	}
-	return page, tx.Commit()
+	return page, nil
 }
 
 func loadSessionTranscriptMessages(
