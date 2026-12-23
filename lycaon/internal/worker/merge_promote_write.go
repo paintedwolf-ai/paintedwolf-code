@@ -162,11 +162,14 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
-	sessionID     string
-	task          *api.WorkerTask
-	checkpointID  string
-	jobID         string
-	out           *api.WorkerMergeResult
+	sessionID    string
+	task         *api.WorkerTask
+	checkpointID string
+	jobID        string
+	out          *api.WorkerMergeResult
+	// paths are what the landing was planned from. Applying records its earlier rounds as landed,
+	// so composing the result again would name different ones.
+	paths         []string
 	resolved      []string
 	dropped       []string
 	landed        []string
@@ -177,13 +180,12 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths, err := s.jobPromotePaths(ctx, in.task, in.checkpointID)
-	if err != nil {
-		return err
-	}
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID)
-	if err != nil {
-		return err
+	var fullAssessment PromoteAssessment
+	if len(in.paths) > 0 {
+		var err error
+		if fullAssessment, err = s.assessMerge(ctx, in.sessionID, in.task, in.paths, in.checkpointID); err != nil {
+			return err
+		}
 	}
 	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
 	in.out.Applied = append([]string(nil), in.resolved...)

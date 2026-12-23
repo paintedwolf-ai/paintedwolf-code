@@ -251,6 +251,17 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 		}
 	})
 
+	t.Run("later round undoes the earlier one", func(t *testing.T) {
+		initial := map[string][]byte{"f0.txt": []byte("a0\n")}
+		rounds := [][]i9Op{
+			{{kind: i9OpWrite, file: "added.txt", body: "added\n"}},
+			{{kind: i9OpDelete, file: "added.txt"}},
+		}
+		seq := executeI9Sequence(t, 101, initial, rounds, []i9BetweenAction{i9BetweenNormal}, true)
+		finalOnly := executeI9Sequence(t, 101, initial, rounds, []i9BetweenAction{i9BetweenNormal}, false)
+		assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
+	})
+
 	t.Run("directory and file trade places", func(t *testing.T) {
 		// swap is the worker's own; tracked is a project file the second round restores.
 		initial := map[string][]byte{"f0.txt": []byte("a0\n"), "tracked": []byte("t0\n")}
