@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -74,6 +75,44 @@ func TestWorkspaceTrackerKeepsUnboundAndUnverifiedFactsConservative(t *testing.T
 	})
 	if !ok || obs.Completeness != observation.CompletenessUnknown {
 		t.Fatalf("expected observation on unbound tracker to report CompletenessUnknown, got %+v (ok=%v)", obs, ok)
+	}
+}
+
+// A report that does not name the changed files puts every file the worker has
+// read in doubt, and the notice says who reported it.
+func TestAReportWithoutPathsPutsWhatTheWorkerReadInDoubt(t *testing.T) {
+	t.Parallel()
+	resync := []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}
+	for name, tc := range map[string]struct {
+		event  repochange.Event
+		reason string
+	}{
+		"no paths":            {repochange.Event{Kind: repochange.WorktreeChanged, Source: repochange.SourceGitHost}, "git_host"},
+		"no paths, no source": {repochange.Event{Kind: repochange.WorktreeChanged}, "repochange"},
+		"whole folder":        {repochange.Event{Kind: repochange.WorktreeChanged, Changes: resync, Source: repochange.SourceWatcher}, "watcher"},
+		"another commit":      {repochange.Event{Kind: repochange.HeadMoved, Source: repochange.SourceMutation}, "head_moved"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := workerworkspace.New(nil, nil, nil)
+			t.Cleanup(svc.Close)
+			trunk, branch := t.TempDir(), t.TempDir()
+			roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: trunk, IsPrimary: true}}
+			tracker := svc.EnsureTracker("job", "session", trunk, branch, roots)
+			read, ok := svc.ObserveReadWithFacts("job", "session", trunk, branch, roots, tools.WorkerFileObservationFacts{
+				RootID: "primary", RelPath: "pkg/lib.go", SHA256: "digest", Size: 6, Complete: true,
+			})
+			if !ok {
+				t.Fatal("the read was not observed")
+			}
+			tc.event.ProjectDir = trunk
+			repochange.Notify(t.Context(), tc.event)
+
+			notice, ok := tracker.ConsumeTrunkChangedNotice()
+			if !ok || !notice.UncertainOverflow || !slices.Contains(notice.OverflowReasons, tc.reason) ||
+				!slices.Contains(notice.ObservationRefs, read.ObservationID) {
+				t.Fatalf("notice = %+v, want %s in doubt because of %q", notice, read.ObservationID, tc.reason)
+			}
+		})
 	}
 }
 
