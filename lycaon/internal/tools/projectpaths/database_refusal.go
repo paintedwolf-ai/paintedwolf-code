@@ -36,7 +36,12 @@ func DatabaseRefusal(p *ProgramPaths, operand string, write bool) error {
 	if write {
 		access = DatabaseWrite
 	}
-	return &PathError{Code: policycode.CommandDatabaseOperandProtected, Operand: operand, Cause: DatabaseRejection(p, operand, access)}
+	return databaseRefusal(p, operand, access)
+}
+
+func databaseRefusal(p *ProgramPaths, operand string, access DatabaseAccess) error {
+	reject := DatabaseRejection(p, operand, access)
+	return &PathError{Code: reject.Code, Operand: operand, Cause: reject}
 }
 
 // DatabasePrivateRefusal refuses an operand whose reached identity lies in

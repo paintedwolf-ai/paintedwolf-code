@@ -268,9 +268,13 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 	if reject := toolrejection.AsToolReject(cause); reject != nil && !errors.As(cause, &argvErr) {
 		return reject
 	}
+	var pathErr *projectpaths.PathError
 	if errors.As(cause, &argvErr) {
 		code = argvErr.Code
 		data["word"], data["expected"] = argvErr.Word, argvErr.Expected
+		if code == policycode.CommandOperandInvalid {
+			data["operand_reason"] = string(projectpaths.OperandArguments)
+		}
 		data["source_start_byte"], data["source_end_byte"], data["source_line"], data["source_column"] = argvErr.Span.StartByte, argvErr.Span.EndByte, argvErr.Span.Line, argvErr.Span.Column
 	} else if owner := toolrejection.AsToolReject(cause); owner != nil {
 		// An owner's own operand rule keeps its code and facts.
@@ -278,6 +282,9 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 		for key, value := range owner.Data {
 			data[key] = value
 		}
+	} else if errors.As(cause, &pathErr) {
+		code, data = pathErr.Code, pathErr.Facts()
+		data["command"], data["expected_form"] = spec.Name, spec.Argv
 	}
 	return errors.Join(toolrejection.RejectInvalidArguments(code, data), cause)
 }

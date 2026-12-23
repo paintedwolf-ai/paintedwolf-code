@@ -2576,6 +2576,20 @@
         "non_catastrophic"
       ]
     },
+    "OperandReason": {
+      "values": [
+        "arguments",
+        "empty_or_nul",
+        "not_utf8",
+        "line_break",
+        "windows_path",
+        "windows_name",
+        "null_device",
+        "not_a_folder",
+        "folder_changed",
+        "read_only_file"
+      ]
+    },
     "OutlineKind": {
       "values": [
         "symbols",

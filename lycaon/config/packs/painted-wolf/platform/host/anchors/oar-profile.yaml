@@ -632,6 +632,9 @@ host_facts:
  - name: paintedwolf.database_raw_read
    type: bool
    diagnostic: true
+ - name: paintedwolf.operand_reason
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_reason
    type: string
    diagnostic: true

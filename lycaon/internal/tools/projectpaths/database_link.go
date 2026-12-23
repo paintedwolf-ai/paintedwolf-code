@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -54,7 +52,8 @@ func (p *ProgramPaths) CheckDeviceDatabase(ctx context.Context, argv []string) e
 	}
 	operand, device := DeviceDatabaseOperand(p, argv[1:])
 	if !device {
-		return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		word, _ := DatabaseMentioned(p, argv)
+		return databaseRefusal(p, word, DatabaseLaunch)
 	}
 	if decoded, uri := databaseURI(operand); uri {
 		operand = decoded
@@ -67,11 +66,11 @@ func (p *ProgramPaths) CheckDeviceDatabase(ctx context.Context, argv []string) e
 	}
 	bound, err := p.Bind(ctx, operand, false)
 	if err != nil {
-		return err
+		return PathOperationError(operand, err)
 	}
 	root, err := bound.openRoot()
 	if err != nil {
-		return err
+		return PathOperationError(operand, err)
 	}
 	defer func() { _ = root.Close() }()
 	return bound.checkDatabaseLink(root)
