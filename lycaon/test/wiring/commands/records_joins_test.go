@@ -248,7 +248,7 @@ func TestChurnMeetsStructureByPath(t *testing.T) {
 	recordsGit(t, beta, "init")
 	joinsLongHistory(t, beta, gitrelations.DefaultMaxCommitFilesWork+1)
 	stopped := recordsTurn(t, run, wiring.CitableStep{Command: `sqlite3 -readonly "$db/beta.db" "` + churn + `"`})[0]
-	if result, ok := probeOutcome(t, stopped); !ok || result.Refusal == nil || result.Refusal.Code != policycode.CommandDatabaseStopped || result.Stdout != "" {
+	if result, ok := probeOutcome(t, stopped); !ok || result.Refusal == nil || result.Refusal.Code != policycode.CommandDatabaseStopped.String() || result.Stdout != "" {
 		t.Errorf("history past the limit = %+v", result)
 	}
 	named := strings.Replace(joinsIn(churn, "db1"), "parent_count > 1)", "parent_count > 1) AND path = 'shop.go'", 1)
