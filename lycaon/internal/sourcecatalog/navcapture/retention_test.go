@@ -1,6 +1,7 @@
 package navcapture
 
 import (
+	"math/rand/v2"
 	"strconv"
 	"testing"
 )
