@@ -192,7 +192,9 @@ func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child st
 		}
 		until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
 		return err == nil && s.now().Before(until), err
-	default:
+	case api.WorkerStatusPending, api.WorkerStatusWaiting, api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusHeld:
 		return false, nil
+	default:
+		return false, fmt.Errorf("worker job %s has unknown status %q", row.ID, row.Status)
 	}
 }
