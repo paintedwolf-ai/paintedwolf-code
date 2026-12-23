@@ -27,11 +27,12 @@ webE2e("a worker carries on by itself until a person stops it", async ({ page, r
     const worker = manualHarnessTools(request, (await round(1))!.child_session_id!);
     for (const part of [1, 2]) {
       const file = `part-${part}.md`;
-      await worker.completed(await worker.invoke("command", { command: `printf 'Part ${part}\\n' > ${shellWord(file)}` }));
+      const line = `Written as part number ${part}`;
+      await worker.completed(await worker.invoke("command", { command: `printf '%s\\n' ${shellWord(line)} > ${shellWord(file)}` }));
       await worker.completed(await worker.invoke("command", { command: `cat ${shellWord(file)}` }));
       await worker.completed(await worker.invoke("complete_leg", {
         leg_status: "partial", brief: `Wrote ${file}; more parts remain.`,
-        findings: [{ path: file, line: 1, excerpt: `Part ${part}` }],
+        findings: [{ path: file, line: 1, excerpt: line }],
         verification: { method: "inspection", reason: `Read ${file} back.` },
       }));
       // Nothing but the worker's own report starts the next round.
