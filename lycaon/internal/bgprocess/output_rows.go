@@ -102,7 +102,7 @@ func (r *processTable) outputJobs(sessionID string, handles []string) []outputJo
 		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
-		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.hasExit}, proc: proc})
+		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.ended}, proc: proc})
 	}
 	slices.SortFunc(jobs, func(a, b outputJob) int { return cmp.Compare(a.ID, b.ID) })
 	return jobs

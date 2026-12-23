@@ -151,7 +151,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.jobs.pruneCompletedLocked(proc.SessionID)
 		r.jobs.mu.Unlock()
 		settleCtx := context.WithoutCancel(ctx)
-		r.recordSettled(settleCtx, proc)
 		observation := r.Output.publishTerminal(settleCtx, proc)
 		r.sweeper.onJobEnded()
 		if spec.OnSettlement != nil && len(observation.Refusals.Refusals) > 0 {
