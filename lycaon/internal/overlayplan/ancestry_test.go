@@ -103,7 +103,7 @@ func TestRefusedAncestryTakesNoPosition(t *testing.T) {
 }
 
 // Over random stacks and previews, everything placed follows what it builds
-// on, and anything unplaced is refused or in or behind a cycle of others.
+// on, and anything without a place names what holds it.
 func TestPlacedResultsFollowTheirAncestry(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	for range 500 {
@@ -127,7 +127,7 @@ func TestPlacedResultsFollowTheirAncestry(t *testing.T) {
 			if r.base != "" && e.Position > 0 && (got[r.base].Position == 0 || got[r.base].Position > e.Position) {
 				t.Fatalf("%s is placed before %s in %+v", r.id, r.base, got)
 			}
-			if e.Position == 0 && len(e.BlockedBy) == 0 && (r.base == "" || got[r.base].Position > 0) {
+			if e.Position == 0 && len(e.BlockedBy)+len(e.After) == 0 {
 				t.Fatalf("%s has no place and nothing holds it: %+v", r.id, got)
 			}
 		}

@@ -20,7 +20,8 @@ func (c constraints) add(before, after string) {
 
 // place orders the plannable entries and records each one's position. A result
 // whose ancestry was refused, or that is left in or behind a cycle, takes no
-// position; cycle members name each other in BlockedBy.
+// position; cycle members name each other in BlockedBy, and a result behind a
+// cycle names what holds it in After.
 func place(entries []Entry, parents map[string][]string, shared []SharedPath) []string {
 	open := map[string]*Entry{}
 	for i := range entries {
@@ -97,6 +98,15 @@ func place(entries []Entry, parents map[string][]string, shared []SharedPath) []
 		}
 		slices.Sort(others)
 		e.BlockedBy = appendMissing(e.BlockedBy, others, handle)
+		// What holds a result behind the cycle must land before it.
+		var holders []string
+		for before := range hard[handle] {
+			if !slices.Contains(others, before) {
+				holders = append(holders, before)
+			}
+		}
+		slices.Sort(holders)
+		e.After = appendMissing(e.After, holders, handle)
 	}
 	return sequence
 }

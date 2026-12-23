@@ -15,15 +15,21 @@ import (
 
 type dependency struct{ target, state, reason string }
 
-func dependencies(t *testing.T, store *db.Store, sessionID string) (map[string]dependency, map[string]bool) {
+func reading(t *testing.T, store *db.Store, sessionID string) questionrelations.ReaderContext {
 	t.Helper()
 	tx, err := store.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 	testutil.FailErr(t, "begin read", err)
-	defer func() { _ = tx.Rollback() }()
-	rc := questionrelations.ReaderContext{
+	t.Cleanup(func() { _ = tx.Rollback() })
+	return questionrelations.ReaderContext{
 		Tx: tx, Guards: idleGuards(true, false),
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: sessionID, IsWorker: sessionID != "coord"}},
 	}
+}
+
+func dependencies(t *testing.T, store *db.Store, sessionID string) map[string]dependency {
+	t.Helper()
+	rc := reading(t, store, sessionID)
+	defer func() { _ = rc.Tx.Rollback() }()
 	rows, err := questionrelations.ReadRequirements(t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "dependency"}})
 	testutil.FailErr(t, "read dependencies", err)
 	out := map[string]dependency{}
@@ -34,13 +40,20 @@ func dependencies(t *testing.T, store *db.Store, sessionID string) (map[string]d
 		}
 		out[*row.Subject+"/"+*row.Target] = d
 	}
+	return out
+}
+
+func workerTasks(t *testing.T, store *db.Store, sessionID string) map[string]bool {
+	t.Helper()
+	rc := reading(t, store, sessionID)
+	defer func() { _ = rc.Tx.Rollback() }()
 	tasks, err := questionrelations.ReadTasks(t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "worker"}})
 	testutil.FailErr(t, "read tasks", err)
 	visible := map[string]bool{}
 	for _, task := range tasks {
 		visible[task.Id] = true
 	}
-	return out, visible
+	return visible
 }
 
 func seedJob(t *testing.T, store *db.Store, id, childSession, resultJSON, merge, scope string) {
@@ -87,15 +100,15 @@ func TestDependenciesFollowTheirPrerequisitesOutcome(t *testing.T) {
 			if want.state == "met" && !changed {
 				based.state, based.reason = "blocked", questionrelations.DependencyNoResult
 			}
-			got, _ := dependencies(t, store, "coord")
+			got := dependencies(t, store, "coord")
 			if len(got) != 2 || got["after/producer"] != want || got["based/producer"] != based {
 				t.Fatalf("%s, changed=%v: %+v, want %+v and %+v", status, changed, got, want, based)
 			}
-			own, tasks := dependencies(t, store, "s-after")
+			own, tasks := dependencies(t, store, "s-after"), workerTasks(t, store, "s-after")
 			if len(own) != 1 || own["after/producer"] != want || !tasks["producer"] || !tasks["after"] || tasks["based"] {
 				t.Fatalf("a worker reads %+v and tasks %+v", own, tasks)
 			}
-			if none, tasks := dependencies(t, store, "s-producer"); len(none) != 0 || len(tasks) != 1 {
+			if none, tasks := dependencies(t, store, "s-producer"), workerTasks(t, store, "s-producer"); len(none) != 0 || len(tasks) != 1 {
 				t.Fatalf("a prerequisite reads %+v and tasks %+v", none, tasks)
 			}
 		}
@@ -109,7 +122,7 @@ func TestAnUnreadablePrerequisiteIsUnknown(t *testing.T) {
 	seedJob(t, store, "waiting", "s-waiting", "", "", `{"mode":"write","base_overlay_id":"never-recorded"}`)
 	_, err := store.ExecContext(t.Context(), `INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES ('waiting', 'odd')`)
 	testutil.FailErr(t, "declare prerequisite", err)
-	got, _ := dependencies(t, store, "coord")
+	got := dependencies(t, store, "coord")
 	for _, target := range []string{"never-recorded", "odd"} {
 		if row := got["waiting/"+target]; row.state != "unknown" || row.reason != questionrelations.DependencyEvaluationFailed {
 			t.Fatalf("%s reads %+v", target, row)
