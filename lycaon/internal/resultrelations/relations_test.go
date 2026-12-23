@@ -259,6 +259,7 @@ func TestWorkspacesNameWhatTheyWerePreparedFrom(t *testing.T) {
 	if landed.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promotion left a %s", landed.Status)
 	}
+	want("started before a landing", copier, map[string]string{})
 	d := stage("d", nil)
 	want("started after a landing", d, map[string]string{h.handle(t, a): resultrelations.IncludedPromoted})
 	want("already stacked when its base landed", c, map[string]string{h.handle(t, b): resultrelations.IncludedDirect, h.handle(t, a): resultrelations.IncludedTransitive})
