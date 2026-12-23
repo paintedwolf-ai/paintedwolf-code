@@ -1,6 +1,7 @@
 package conditions
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -10,8 +11,8 @@ import (
 // WorkerCycleIdle reports whether no pending/running jobs remain (excluding completingJobID).
 type WorkerCycleIdle func(projectID, sessionID, completingJobID string) (bool, error)
 
-// ChildRunStatusReader resolves active child run terminal status for a parent workflow run.
-type ChildRunStatusReader func(parentRunID string) (status string, ok bool)
+// ChildRunStatusReader returns the latest child run's status, empty without one.
+type ChildRunStatusReader func(ctx context.Context, parentRunID string) (string, error)
 
 // RegisterDelegateDomain registers delegate + subroutine vocabulary evaluators.
 func RegisterDelegateDomain(reg *ConditionRegistry, deps RegistryDeps) error {
@@ -97,14 +98,17 @@ func workerCycleReady(deps RegistryDeps) ConditionFunc {
 
 func childRunComplete(deps RegistryDeps) ConditionFunc {
 	return func(ec EvalContext) (bool, error) {
-		status := childRunStatusFromContext(ec, deps)
-		return status == string(api.WorkflowRunStatusComplete), nil
+		status, err := childRunStatusFromContext(ec, deps)
+		return status == api.WorkflowRunStatusComplete, err
 	}
 }
 
 func childRunFailed(deps RegistryDeps) ConditionFunc {
 	return func(ec EvalContext) (bool, error) {
-		status := api.WorkflowRunStatus(childRunStatusFromContext(ec, deps))
+		status, err := childRunStatusFromContext(ec, deps)
+		if err != nil {
+			return false, err
+		}
 		switch status {
 		case "", api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild,
 			api.WorkflowRunStatusComplete, api.WorkflowRunStatusInterrupted:
@@ -117,15 +121,13 @@ func childRunFailed(deps RegistryDeps) ConditionFunc {
 	}
 }
 
-func childRunStatusFromContext(ec EvalContext, deps RegistryDeps) string {
-	cr := nestedMap(ec.Vars, "child_run")
-	if s := strings.TrimSpace(stringVar(cr, "status")); s != "" {
-		return s
+func childRunStatusFromContext(ec EvalContext, deps RegistryDeps) (api.WorkflowRunStatus, error) {
+	if stamped := strings.TrimSpace(stringVar(nestedMap(ec.Vars, "child_run"), "status")); stamped != "" {
+		return api.WorkflowRunStatus(stamped), nil
 	}
-	if deps.ChildRunStatus != nil && ec.WorkflowRunID != "" {
-		if status, ok := deps.ChildRunStatus(ec.WorkflowRunID); ok {
-			return strings.TrimSpace(status)
-		}
+	if deps.ChildRunStatus == nil || ec.WorkflowRunID == "" {
+		return "", nil
 	}
-	return ""
+	status, err := deps.ChildRunStatus(ec.Ctx, ec.WorkflowRunID)
+	return api.WorkflowRunStatus(strings.TrimSpace(status)), err
 }
