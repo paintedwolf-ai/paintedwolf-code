@@ -144,13 +144,16 @@ func MaterializeVersionFile(
 			},
 		}
 	}
-	if allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true); !allowed || auth.Reach.NeedsApproval(recordrelations.RootKind) {
+	allowed, _ := auth.Reach.CanReadObject(string(recordrelations.SourceChanges), true)
+	needsApproval := auth.Reach.NeedsApproval(recordrelations.RootKind)
+	if !allowed || needsApproval {
 		return "", VersionMeta{}, &toolrejection.ToolReject{
 			Code: policycode.CommandRecordsNotAvailable,
 			Data: map[string]any{
-				"path":           ref.Display,
-				"records_kind":   string(recordrelations.RootKind),
-				"records_reader": auth.Reach.ReaderRole(),
+				"path":                      ref.Display,
+				"records_kind":              string(recordrelations.RootKind),
+				"records_reader":            auth.Reach.ReaderRole(),
+				"records_approval_required": allowed && needsApproval,
 			},
 		}
 	}
