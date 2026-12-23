@@ -873,13 +873,10 @@ host_facts:
    observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string
-   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+   observation: Recovery route enum (command or attach) selected from the invocation's offered capabilities.
  - name: paintedwolf.python_outside_route_command
    type: bool
    observation: True when paintedwolf.python_outside_read_route selects command with native cat.
- - name: paintedwolf.python_outside_route_read
-   type: bool
-   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
    diagnostic: true
@@ -1348,8 +1345,6 @@ host_facts:
    type: bool
  - name: paintedwolf.command_loader_call
    type: string
- - name: paintedwolf.uncompressed_reader_call
-   type: string
  - name: paintedwolf.admitted_range_read_forms
    type: list<string>
  - name: paintedwolf.range_read_forms_loadable_without_schema
@@ -1694,9 +1689,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.min_required
-   type: string
-   diagnostic: true
- - name: paintedwolf.missing_args
    type: string
    diagnostic: true
  - name: paintedwolf.mode

@@ -154,13 +154,6 @@ func invocationDomainBindings() []domainFactBinding {
 				}
 				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteCommand, true
 			}),
-		bindOptionalScalar(KeyPythonOutsideRouteRead, srcDeriv, allAnchorsApp, CaptureOccurrence, AuthorityAuthoritative,
-			func(gc *GuardContext) (bool, bool) {
-				if !gc.Invocation.PythonOutsideReadRoute.Valid() {
-					return false, false
-				}
-				return gc.Invocation.PythonOutsideReadRoute == PythonOutsideReadRouteRead, true
-			}),
 		bindScalar(KeyNativeOperation, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Invocation.NativeOperation }),
 		bindScalar(KeyOperation, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

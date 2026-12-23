@@ -99,19 +99,6 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 	}
 }
 
-func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
-		if !mustContract(t, name).BoundedInProcess {
-			t.Fatalf("%q should be bounded in process", name)
-		}
-	}
-	for _, name := range []string{"command", "verify", "terminal_open", "wait", "http_request"} {
-		if mustContract(t, name).BoundedInProcess {
-			t.Fatalf("%q must not be marked bounded in process", name)
-		}
-	}
-}
-
 func TestCapabilityRequestFieldsParse(t *testing.T) {
 	fields := toolcontract.CapabilityRequestFields()
 	if len(fields) == 0 {

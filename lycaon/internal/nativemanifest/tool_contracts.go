@@ -65,21 +65,6 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, fmt.Sprintf("%s batch_concurrency_limit=%d", tool, limit))
 		}
 	}
-	for tool, arg := range c.BatchSerialWhenArg {
-		batch, ok := c.BatchPolicy[tool]
-		if !ok {
-			faults = append(faults, tool+" batch_serial_when_arg without batch_policy")
-		} else if batch != BatchSameTool {
-			faults = append(faults, tool+" batch_serial_when_arg requires same_tool batch_policy")
-		}
-		arg = strings.TrimSpace(arg)
-		if arg == "" {
-			faults = append(faults, tool+" has empty batch_serial_when_arg")
-		}
-		if arg == strings.TrimSpace(c.BatchOptInArg[tool]) {
-			faults = append(faults, fmt.Sprintf("%s batch_serial_when_arg equals opt-in arg %q", tool, arg))
-		}
-	}
 	for tool, batch := range c.BatchPolicy {
 		if batch == BatchSameTool && c.BatchConcurrencyLimit[tool] < 2 {
 			faults = append(faults, tool+" same_tool batch_policy missing batch_concurrency_limit")
@@ -161,10 +146,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 	for _, tool := range c.SurveyNeutral {
 		neutral[strings.TrimSpace(tool)] = true
 	}
-	bounded := make(map[string]bool, len(c.BoundedInProcess))
-	for _, tool := range c.BoundedInProcess {
-		bounded[strings.TrimSpace(tool)] = true
-	}
 	names := c.classifiedNames()
 	rows := make([]ToolContractRow, 0, len(names))
 	for _, tool := range names {
@@ -176,7 +157,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Batch:                 c.BatchPolicy[tool],
 			BatchOptInArg:         strings.TrimSpace(c.BatchOptInArg[tool]),
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			BatchSerialWhenArg:    strings.TrimSpace(c.BatchSerialWhenArg[tool]),
 			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
@@ -186,11 +166,9 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			SurveyNeutral:    neutral[tool],
 			SessionScope:     strings.TrimSpace(c.SessionScope[tool]),
 			SocketArg:        strings.TrimSpace(c.SocketArg[tool]),
-			BoundedInProcess: bounded[tool],
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
-			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
 			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
 			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
 			ProgramResultVersion:   c.Properties.ProgramResultVersion[tool],
@@ -209,12 +187,10 @@ type ToolContractRow struct {
 	BatchOptInArg string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	// BatchSerialWhenArg disables sibling execution when this argument is present.
-	BatchSerialWhenArg string
-	TurnOrder          string
-	Lifecycle          string
-	AskAllowed         bool
-	Capabilities       []string
+	TurnOrder             string
+	Lifecycle             string
+	AskAllowed            bool
+	Capabilities          []string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.
@@ -223,14 +199,10 @@ type ToolContractRow struct {
 	SessionScope string
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself.
 	SocketArg string
-	// BoundedInProcess marks a tool that executes synchronously in-process.
-	BoundedInProcess bool
 	// SecretReferenceSurface names the outbound screen for resolved managed-secret references.
 	SecretReferenceSurface string
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs []string
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments []string
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg string
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.

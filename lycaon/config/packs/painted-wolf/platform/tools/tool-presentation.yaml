@@ -112,17 +112,6 @@ retired_tools:
     path_entry: file
     activity: {headline: "editing files", salience: defining, role: mutation}
     noun: path
-  held_result:
-    label: "Read held result"
-    title_keys: []
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
-    noun: path
-  held_stop:
-    label: "Held call"
-    title_keys: []
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
   jq_edit:
     label: "Edit JSON"
     kind: write

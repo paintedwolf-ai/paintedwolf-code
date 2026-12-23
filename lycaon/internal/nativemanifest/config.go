@@ -51,7 +51,6 @@ type Config struct {
 	// BatchOptInArg names the argument that enables sibling concurrency.
 	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	BatchSerialWhenArg    map[string]string   `yaml:"batch_serial_when_arg"`
 	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
@@ -82,8 +81,6 @@ type Config struct {
 	SecretReferenceSurface map[string]string `yaml:"secret_reference_surface"`
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs map[string][]string `yaml:"secret_reference_args"`
-	// BoundedInProcess names tools whose execution runs synchronously in-process.
-	BoundedInProcess []string `yaml:"bounded_in_process"`
 	// RetiredToContentContract maps a retired tool to the content contract replacing it.
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
@@ -102,8 +99,6 @@ type ToolProperties struct {
 	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
 	// ChunkablePayload names tools whose arguments can be split across calls.
 	ChunkablePayload []string `yaml:"chunkable_payload"`
-	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
-	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
 	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
@@ -612,11 +607,6 @@ func (c Config) ValidateSurveyNeutral(known func(string) bool) error {
 	return validateToolList("survey_neutral", c.SurveyNeutral, known)
 }
 
-// ValidateBoundedInProcess checks known tool names and uniqueness.
-func (c Config) ValidateBoundedInProcess(known func(string) bool) error {
-	return validateToolList("bounded_in_process", c.BoundedInProcess, known)
-}
-
 func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
 	for tool, arg := range entries {
 		if !known(strings.TrimSpace(tool)) {
@@ -656,11 +646,6 @@ func validateToolArgList(field string, entries map[string][]string, known func(s
 // ValidateSocketArg checks known tool names and non-empty argument names.
 func (c Config) ValidateSocketArg(known func(string) bool) error {
 	return validateToolArg("socket_arg", c.SocketArg, known)
-}
-
-// ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
-func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
-	return validateToolArgList("paginated_arguments", c.Properties.PaginatedArguments, known)
 }
 
 // ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.

@@ -159,7 +159,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateSpawnsProcess,
 		cfg.ValidateSurveyNeutral,
 		cfg.ValidateToolClasses,
-		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
@@ -167,7 +166,6 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 		cfg.ValidateSecretReferenceSurface,
 		cfg.ValidateSecretReferenceArgs,
 		cfg.ValidateGrantIdentityNeutralArgs,
-		cfg.ValidatePaginatedArguments,
 		cfg.ValidateKeystrokeArg,
 		cfg.ValidateDisplayOnlyArgs,
 		cfg.ValidateProgramResultVersion,
@@ -270,10 +268,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
 	}
-	if row.BatchSerialWhenArg != "" {
-		b.WriteString(", BatchSerialWhenArg: ")
-		b.WriteString(strconv.Quote(row.BatchSerialWhenArg))
-	}
 	b.WriteString(", Order: ")
 	b.WriteString(order)
 	b.WriteString(", Lifecycle: ")
@@ -301,9 +295,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", SocketArg: ")
 		b.WriteString(strconv.Quote(row.SocketArg))
 	}
-	if row.BoundedInProcess {
-		b.WriteString(", BoundedInProcess: true")
-	}
 	if row.SecretReferenceSurface != "" {
 		surface, err := secretSurfaceConstant(row.SecretReferenceSurface)
 		if err != nil {
@@ -313,7 +304,6 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(surface)
 	}
 	writeStringListField(b, "SecretReferenceArgs", row.SecretReferenceArgs)
-	writeStringListField(b, "PaginatedArguments", row.PaginatedArguments)
 	if row.KeystrokeArg != "" {
 		b.WriteString(", KeystrokeArg: ")
 		b.WriteString(strconv.Quote(row.KeystrokeArg))

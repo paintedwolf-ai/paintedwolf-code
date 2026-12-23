@@ -142,11 +142,6 @@ execution_capabilities:
     - direct_ip
     - loopback_connect
 
-families:
-  processes:
-    - process_list
-    - process_signal
-
 grant_identity_neutral_args:
   grep:
     - max_matches
@@ -158,38 +153,6 @@ grant_identity_neutral_args:
   find:
     - offset
     - max_results
-
-bounded_in_process:
-  - read
-  - write
-  - grep
-  - find
-  - jq
-  - stat
-  - wc
-  - list_dir
-  - chmod
-  - delete
-  - copy
-  - move
-  - mkdir
-  - chown
-  - diff
-  - extract_archive
-  - git_status
-  - git_diff
-  - git_log
-  - git_commit
-  - git_show
-  - git_blame
-  - git_restore
-  - git_ref
-  - git_branches
-  - git_compare
-  - git_checkout
-  - git_merge
-  - git_stash
-  - git_stash_list
 
 session_scope:
   git_checkout: addressed_session

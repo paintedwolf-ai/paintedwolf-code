@@ -216,7 +216,6 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				t.Fatalf("declared route %q reported invalid", route)
 			}
 			wantCommand := route == PythonOutsideReadRouteCommand
-			wantRead := route == PythonOutsideReadRouteRead
 			gc := NewGuardContext()
 			gc.ObserveToolCall("python", map[string]any{})
 			// Inject contradictory flags to prove single-source derivation overwrites them.
@@ -229,7 +228,6 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				"python_folders_display":       "$repo",
 				"python_outside_read_route":    string(route),
 				"python_outside_route_command": !wantCommand,
-				"python_outside_route_read":    !wantRead,
 			}
 			facts, err := ProjectActivation(gc)
 			if err != nil {
@@ -238,11 +236,8 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			if facts["paintedwolf.python_outside_read_route"] != string(route) {
 				t.Fatalf("route=%q projected read_route = %v, want %q", route, facts["paintedwolf.python_outside_read_route"], route)
 			}
-			if facts["paintedwolf.python_outside_route_command"] != wantCommand ||
-				facts["paintedwolf.python_outside_route_read"] != wantRead {
-				t.Fatalf("route=%q derived flags = (%v, %v), want (%v, %v)",
-					route, facts["paintedwolf.python_outside_route_command"], facts["paintedwolf.python_outside_route_read"],
-					wantCommand, wantRead)
+			if facts["paintedwolf.python_outside_route_command"] != wantCommand {
+				t.Fatalf("route=%q derived command flag = %v, want %v", route, facts["paintedwolf.python_outside_route_command"], wantCommand)
 			}
 			res, err := pipe.EvaluateBlock(t.Context(), AnchorToolPost, gc)
 			if err != nil {
@@ -288,7 +283,6 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 					"python_outside_withheld":      false,
 					"python_folders_display":       "$repo",
 					"python_outside_route_command": true,
-					"python_outside_route_read":    true,
 				}
 				if tc.route != nil {
 					gc.ObservationData["python_outside_read_route"] = tc.route
@@ -302,9 +296,6 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				}
 				if _, ok := facts["paintedwolf.python_outside_route_command"]; ok {
 					t.Fatalf("invalid/absent route=%v must not leave derived route_command flag", tc.route)
-				}
-				if _, ok := facts["paintedwolf.python_outside_route_read"]; ok {
-					t.Fatalf("invalid/absent route=%v must not leave derived route_read flag", tc.route)
 				}
 				res, err := pipe.EvaluateBlock(t.Context(), AnchorToolPost, gc)
 				if err != nil {

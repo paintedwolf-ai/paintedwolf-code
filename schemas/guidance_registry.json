@@ -1145,24 +1145,6 @@
       "emit": "guard:grep_stopped_files",
       "summary": "grep stopped searching {{ paintedwolf.grep_stopped_inputs }} at that line; the first stopped file printed {{ paintedwolf.grep_lines_emitted_before_stop }} lines before it stopped."
     },
-    "HELD_CALL_CAP_REACHED": {
-      "branch_instruction": "Free a held call before starting another",
-      "category": "recoverable",
-      "emit": "guard:held_call",
-      "summary": "This session already holds {{ paintedwolf.limit }} running calls ({{ paintedwolf.handles_text }})."
-    },
-    "HELD_CALL_DUPLICATE_RUNNING": {
-      "branch_instruction": "Continue with the running call",
-      "category": "recoverable",
-      "emit": "guard:held_call",
-      "summary": "This exact call is already running as held call {{ paintedwolf.handle }}."
-    },
-    "HELD_CALL_NOT_FOUND": {
-      "branch_instruction": "Repeat the original call; do not poll a handle that no longer exists",
-      "category": "recoverable",
-      "emit": "guard:tool",
-      "summary": "Handle {{ paintedwolf.handle }} is not a held call in this session."
-    },
     "HOST_APPROVAL_PLAN_INVALID": {
       "branch_instruction": "Branch on Code HOST_APPROVAL_PLAN_INVALID; this is not a Deny",
       "category": "recoverable",
@@ -3299,7 +3281,7 @@
       "summary": "Tool {{ tool }} arguments were not valid JSON — the object never parsed, so none of it reached the tool."
     },
     "TOOL_ARGS_TRUNCATED": {
-      "branch_instruction": "{% if paintedwolf.tool_payload_chunkable %}Partition only where complete valid operations preserve the intended change.{% else %}Correct and bound one complete argument object before retrying.{% endif %}",
+      "branch_instruction": "{% if paintedwolf.tool_payload_chunkable %}Split only where each call leaves the work valid.{% else %}Correct and bound one complete argument object before retrying.{% endif %}",
       "category": "recoverable",
       "emit": "guard:tool_args",
       "summary": "Tool {{ tool }} call ended at the completion token cap before its arguments closed, so none of it reached the tool."

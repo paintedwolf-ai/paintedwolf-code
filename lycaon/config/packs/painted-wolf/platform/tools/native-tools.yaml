@@ -117,7 +117,6 @@ multi_root:
     - terminal_read
     - terminal_snapshot
     - terminal_close
-  discovery:
 
 # These write tools require the worker's private branch before execution.
 # Codegen: ./task codegen:worker-branch-tools
@@ -427,17 +426,6 @@ tool_classes:
     - recall
     - source_history
 
-# Pagination arguments checked when an unpaginated survey call overflows.
-# Codegen: ./task codegen:native-tool-contracts
-paginated_arguments:
-  grep: [offset, max_matches]
-  find: [offset, max_results]
-  list_dir: [offset, max_entries]
-  read: [offset, limit, symbol, ranges]
-  jq: [offset, limit]
-  git_status: [offset, limit, paths]
-  git_diff: [offset, limit, paths]
-
 # Argument carrying interactive terminal keystrokes for line-discipline decoding
 # and transcript masking.
 # Codegen: ./task codegen:native-tool-contracts
@@ -460,11 +448,6 @@ program_result_version:
 # Codegen: ./task codegen:native-tool-contracts
 retired_tool_classes:
   delegate_dispatch: [starts_worker_round]
-
-# In-process tools execute synchronously within the caller's context deadline.
-# Codegen: ./task codegen:native-tool-contracts
-bounded_in_process:
-  - restore_version
 
 # Session shape a tool belongs to. A profile grants capability and cannot say
 # which shape is running: explore_readonly serves scout legs and editor inspect
@@ -722,9 +705,6 @@ batch_opt_in_arg:
 batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
-
-# Presence of the named argument keeps that call serial even when opted in.
-batch_serial_when_arg: {}
 
 # Execution-order exceptions for one assistant tool-call slice.
 turn_order:
