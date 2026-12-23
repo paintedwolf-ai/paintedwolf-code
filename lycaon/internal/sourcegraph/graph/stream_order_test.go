@@ -60,22 +60,28 @@ func (b *tightBudget) Reserve(_ context.Context, _ string, n int64) (func(), err
 // depends on the inventory and the budget, never on which were read together,
 // which finished first or which an earlier statement had already read.
 func TestSummaryAdmissionIgnoresFinishOrder(t *testing.T) {
-	files, index := map[string]string{}, map[string]int{}
-	for i := range 40 {
-		name := fmt.Sprintf("m%02d.py", i)
-		files[name], index[name] = strings.Repeat("x", 1+(i*7919)%(64<<10)), i
+	const count = 40
+	index := map[string]int{}
+	inventory := func(size func(i int) int) map[string]string {
+		files := map[string]string{}
+		for i := range count {
+			name := fmt.Sprintf("m%02d.py", i)
+			files[name], index[name] = strings.Repeat("x", size(i)), i
+		}
+		return files
 	}
 	type order struct {
 		start, parse func(File) time.Duration
 		warm         bool
 	}
 	now := func(File) time.Duration { return 0 }
-	inOrder := order{start: now, parse: func(f File) time.Duration { return time.Duration(index[f.Path]) * time.Second }}
+	alone := order{parse: now, start: func(f File) time.Duration { return time.Duration(index[f.Path]) * time.Second }}
 	orders := map[string]order{
-		"later first":   {start: now, parse: func(f File) time.Duration { return time.Duration(len(files)-index[f.Path]) * time.Second }},
+		"in order":      {start: now, parse: alone.start},
+		"later first":   {start: now, parse: func(f File) time.Duration { return time.Duration(count-index[f.Path]) * time.Second }},
 		"larger first":  {start: now, parse: func(f File) time.Duration { return time.Hour - time.Duration(f.Size)*time.Millisecond }},
 		"smaller first": {start: now, parse: func(f File) time.Duration { return time.Duration(f.Size) * time.Millisecond }},
-		"apart, later first": {parse: now, start: func(f File) time.Duration {
+		"alone, later first": {parse: now, start: func(f File) time.Duration {
 			group, place := index[f.Path]/MaxWorkers, index[f.Path]%MaxWorkers
 			return time.Duration((group+1)*MaxWorkers-place) * time.Second
 		}},
@@ -83,55 +89,64 @@ func TestSummaryAdmissionIgnoresFinishOrder(t *testing.T) {
 	}
 	// A statement's working account and the account of the shared cache are
 	// separate, and either can be the tight one.
-	for _, tight := range []string{"statement", "cache"} {
-		t.Run(tight, func(t *testing.T) {
-			load := func(limit int64, o order) (answer []string, peak int64) {
-				synctest.Test(t, func(t *testing.T) {
-					statement, retained := &tightBudget{limit: 1 << 40}, &tightBudget{limit: 1 << 40}
-					b := map[string]*tightBudget{"statement": statement, "cache": retained}[tight]
-					b.limit = limit
-					cache := NewCacheWithBudget(retained)
-					parser := &finishOrderParser{delay: o.parse}
-					view := &startOrderView{fixture(files), time.Now(), o.start}
-					if o.warm {
-						earlier := NewSourceWithBudget(cache, view, parser, &tightBudget{limit: 1 << 40})
-						_, err := earlier.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
-						if err != nil && !errors.Is(err, ErrLimit) {
-							t.Fatalf("limit %d: earlier statement: %v", limit, err)
-						}
-						earlier.Close()
-					}
-					src := NewSourceWithBudget(cache, view, parser, statement)
-					snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
-					if err != nil && !errors.Is(err, ErrLimit) {
-						t.Fatalf("limit %d: %v", limit, err)
-					}
-					answer = []string{fmt.Sprint(err)}
-					for _, row := range snap.Tables["diagnostics"] {
-						answer = append(answer, fmt.Sprint(row[0], " ", row[4]))
-					}
-					slices.Sort(answer)
-					src.Close()
-					cache.Close()
-					if statement.held != 0 || retained.held != 0 {
-						t.Errorf("limit %d: still holds %d and %d bytes", limit, statement.held, retained.held)
-					}
-					peak = b.peak
-				})
-				return answer, peak
+	load := func(t *testing.T, files map[string]string, tight string, limit int64, o order) (answer []string, peak int64) {
+		synctest.Test(t, func(t *testing.T) {
+			statement, retained := &tightBudget{limit: 1 << 40}, &tightBudget{limit: 1 << 40}
+			b := map[string]*tightBudget{"statement": statement, "cache": retained}[tight]
+			b.limit = limit
+			cache := NewCacheWithBudget(retained)
+			parser := &finishOrderParser{delay: o.parse}
+			view := &startOrderView{fixture(files), time.Now(), o.start}
+			if o.warm {
+				earlier := NewSourceWithBudget(cache, view, parser, &tightBudget{limit: 1 << 40})
+				_, err := earlier.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
+				if err != nil && !errors.Is(err, ErrLimit) {
+					t.Fatalf("limit %d: earlier statement: %v", limit, err)
+				}
+				earlier.Close()
 			}
-			whole, peak := load(1<<40, inOrder)
+			src := NewSourceWithBudget(cache, view, parser, statement)
+			snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
+			if err != nil && !errors.Is(err, ErrLimit) {
+				t.Fatalf("limit %d: %v", limit, err)
+			}
+			answer = []string{fmt.Sprint(err)}
+			for _, row := range snap.Tables["diagnostics"] {
+				answer = append(answer, fmt.Sprint(row[0], " ", row[4]))
+			}
+			slices.Sort(answer)
+			src.Close()
+			cache.Close()
+			if statement.held != 0 || retained.held != 0 {
+				t.Errorf("limit %d: still holds %d and %d bytes", limit, statement.held, retained.held)
+			}
+			peak = b.peak
+		})
+		return answer, peak
+	}
+	for _, tc := range []struct {
+		name, tight string
+		files       map[string]string
+		limit       func(peak, step int64) int64
+	}{
+		{"statement", "statement", inventory(func(i int) int { return 1 + (i*7919)%(64<<10) }), func(peak, step int64) int64 { return peak * (step + 1) / 48 }},
+		{"cache", "cache", inventory(func(i int) int { return 1 + (i*7919)%(64<<10) }), func(peak, step int64) int64 { return peak * (step + 1) / 48 }},
+		// Reading equal files costs the same each time, so what earlier files
+		// left charged decides which of them still fit.
+		{"equal files", "statement", inventory(func(int) int { return 100 }), func(peak, step int64) int64 { return peak - step*512 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			whole, peak := load(t, tc.files, tc.tight, 1<<40, alone)
 			partial := 0
-			const steps = 48
-			for step := range int64(steps) {
-				limit := peak * (step + 1) / steps
-				want, _ := load(limit, inOrder)
+			for step := range int64(48) {
+				limit := tc.limit(peak, step)
+				want, _ := load(t, tc.files, tc.tight, limit, alone)
 				if !slices.Equal(want, whole) {
 					partial++
 				}
 				for name, o := range orders {
-					if got, _ := load(limit, o); !slices.Equal(got, want) {
-						t.Errorf("limit %d of %d, %s: %v\nin order: %v", limit, peak, name, got, want)
+					if got, _ := load(t, tc.files, tc.tight, limit, o); !slices.Equal(got, want) {
+						t.Errorf("limit %d of %d, %s: %v\none at a time: %v", limit, peak, name, got, want)
 					}
 				}
 			}
