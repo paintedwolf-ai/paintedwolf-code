@@ -515,7 +515,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 
 	b2, err := lanes.Admit(t.Context(), workerlane.Request{
 		Actor: actor, Op: workerrecords.Op{ID: "admit-2"}, WorkerID: wRec.WorkerID,
-		Facts: workerlane.Facts{Write: true, HasLane: true, LastChange: workerrecords.ChangeLanded, LastResultID: ""},
+		Facts: workerlane.Facts{Write: true, HasLane: true, LaneLanded: true, Generation: b1.Generation},
 		Roots: roots, ActiveRootID: p.Roots[0].ID,
 	})
 	testutil.FailErr(t, "admit gen 2", err)

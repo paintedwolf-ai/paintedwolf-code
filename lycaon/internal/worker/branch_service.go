@@ -48,6 +48,9 @@ func (b *BranchService) SetWorkerLanes(lanes *WorkerLanes) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lanes = lanes
+	if lanes != nil {
+		lanes.lineage = b.Lineage
+	}
 	if b.lanes != nil && b.lanes.Lanes != nil && b.baselines != nil {
 		b.lanes.Lanes.SetSnapshotter(b.baselines.CaptureTrunkSnapshot)
 	}

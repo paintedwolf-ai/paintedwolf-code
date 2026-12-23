@@ -45,11 +45,11 @@ func (s *MergeService) pendingOverlayByID(ctx context.Context, sessionID, jobID 
 	return nil
 }
 
-func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
+func siblingVerdictForPath(ctx context.Context, svc *MergeService, chat ChatResults, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
 	if task == nil {
 		return promotePathVerdict{}, false
 	}
-	text, done, err := svc.openResultText(ctx, task, "")
+	text, done, err := svc.openResultText(ctx, chat, task, "")
 	if err != nil {
 		return promotePathVerdict{}, false
 	}
@@ -57,40 +57,28 @@ func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.Wor
 	return text.verdict(ctx, rel), true
 }
 
-// apart leaves out the jobs whose changes task already carries: the results it
-// builds on, and other rounds of its own worker.
-func (s *MergeService) apart(ctx context.Context, task *api.WorkerTask, jobIDs []string) []string {
-	carried := map[string]bool{task.ID: true}
-	for at := task; at != nil && s.Queue != nil; {
-		base := strings.TrimSpace(at.EffectiveScope().BaseOverlayID)
-		if base == "" || carried[base] {
-			break
+// apart leaves out the jobs that share changes with task by building on each
+// other: what it carries, and what carries it.
+func (c ChatResults) apart(ctx context.Context, jobID string, jobIDs []string) []string {
+	shared := []string{jobID}
+	if line, err := c.Of(jobID); err != nil {
+		slog.WarnContext(ctx, "read what a result carries to order its landing", "job_id", jobID, "error", err)
+	} else {
+		for _, r := range line.Unlanded {
+			shared = append(shared, r.JobID)
 		}
-		carried[base] = true
-		at, _ = s.Queue.Get(base)
 	}
-	worker := s.workerOf(ctx, task.ID)
-	return slices.DeleteFunc(slices.Clone(jobIDs), func(id string) bool {
-		return carried[id] || worker != "" && s.workerOf(ctx, id) == worker
-	})
-}
-
-// workerOf names the worker a job was a round of, or is empty.
-func (s *MergeService) workerOf(ctx context.Context, jobID string) string {
-	if s.Names == nil {
-		return ""
+	carriers, _ := c.CarriedBy(jobID)
+	for _, r := range carriers {
+		shared = append(shared, r.JobID)
 	}
-	names, ok, err := s.Names.NamesByJob(ctx, jobID)
-	if err != nil || !ok {
-		return ""
-	}
-	return names.Worker
+	return slices.DeleteFunc(slices.Clone(jobIDs), func(id string) bool { return slices.Contains(shared, id) })
 }
 
 func computePathPromoteOrder(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	rel string,
 	text resultText,
@@ -108,7 +96,7 @@ func computePathPromoteOrder(
 	}
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, sessionID, task, rel, text, branch, siblingIDs)
+		return simulateCleanAfter(ctx, svc, chat, task, rel, text, branch, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -117,8 +105,8 @@ func computePathPromoteOrder(
 	var blockedBy []string
 	inconclusive := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
+		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok {
 			inconclusive = true
 			continue
@@ -161,7 +149,7 @@ func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
 func simulateCleanAfter(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	rel string,
 	text baseText,
@@ -175,8 +163,8 @@ func simulateCleanAfter(
 	}
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
-		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
+		sibTask := svc.pendingOverlayByID(ctx, chat.SessionID, sibID)
+		sibVerdict, ok := siblingVerdictForPath(ctx, svc, chat, sibTask, rel)
 		if !ok || sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
@@ -199,14 +187,14 @@ func simulateCleanAfter(
 func enrichAssessmentPromoteOrders(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	chat ChatResults,
 	task *api.WorkerTask,
 	assessment *PromoteAssessment,
 ) {
 	if assessment == nil || task == nil || svc == nil {
 		return
 	}
-	text, done, err := svc.openResultText(ctx, task, assessment.checkpointID)
+	text, done, err := svc.openResultText(ctx, chat, task, assessment.checkpointID)
 	if err != nil {
 		slog.WarnContext(ctx, "read a result to order its landing", "job_id", task.ID, "error", err)
 		return
@@ -215,17 +203,17 @@ func enrichAssessmentPromoteOrders(
 	assessment.PathOrders = nil
 
 	addOrder := func(rel string, siblings []string, verdict func() promotePathVerdict) {
-		if siblings = svc.apart(ctx, task, siblings); len(siblings) > 0 {
-			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, sessionID, task, rel, text, verdict(), siblings))
+		if siblings = chat.apart(ctx, task.ID, siblings); len(siblings) > 0 {
+			assessment.PathOrders = append(assessment.PathOrders, computePathPromoteOrder(ctx, svc, chat, task, rel, text, verdict(), siblings))
 		}
 	}
 	for _, rel := range assessment.CleanPaths {
-		addOrder(rel, svc.overlapJobsForPath(ctx, sessionID, rel, task.ID), func() promotePathVerdict { return text.verdict(ctx, rel) })
+		addOrder(rel, svc.overlapJobsForPath(ctx, chat, rel, task.ID), func() promotePathVerdict { return text.verdict(ctx, rel) })
 	}
 	for _, c := range assessment.Conflicts {
 		siblings := c.OverlapJobIDs
 		if len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, c.Path, task.ID)
+			siblings = svc.overlapJobsForPath(ctx, chat, c.Path, task.ID)
 		}
 		addOrder(c.Path, siblings, func() promotePathVerdict { return promotePathVerdict{isConflict: true, conflict: c} })
 	}
@@ -306,7 +294,7 @@ type resultText interface {
 
 // openResultText opens a job's result: its checkpoint, composed with the
 // unlanded results it builds on, or its workspace against the stored baseline.
-func (s *MergeService) openResultText(ctx context.Context, task *api.WorkerTask, checkpointID string) (resultText, func(), error) {
+func (s *MergeService) openResultText(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) (resultText, func(), error) {
 	var roots []projectroot.RootRef
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
@@ -324,7 +312,7 @@ func (s *MergeService) openResultText(ctx context.Context, task *api.WorkerTask,
 		return workspaceText{Reader: baseline, promote: promote, task: task}, func() { _ = baseline.Close() }, nil
 	}
 	if len(manifest.ParentCheckpoints) > 0 {
-		plan, _, err := s.stackedPromotionPlan(ctx, task, roots, manifest, promoter)
+		plan, _, err := s.stackedPromotionPlan(ctx, chat, task, roots, manifest, promoter)
 		if err != nil {
 			return nil, nil, err
 		}

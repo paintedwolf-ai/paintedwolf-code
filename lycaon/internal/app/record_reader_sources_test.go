@@ -284,30 +284,20 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 		if _, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, workspace_root_id,
 			agent_type, status, prompt, brief, files_json, result_json, created_at
-		) VALUES (?, ?, 'sess-coord', ?, ?, 'implementer', 'complete', 'p', 'b', ?, ?, ?)`,
+		) VALUES (?, ?, 'sess-coord', ?, ?, 'implementer', 'running', 'p', 'b', ?, ?, ?)`,
 			job.id, testdbseed.DefaultProjectID, job.child, job.rootID, string(job.files), string(resultJSON), now); err != nil {
 			t.Fatalf("insert job %s: %v", job.id, err)
 		}
 	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r1"}, w1.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-1", ExecutionTarget: "local",
-	}); err != nil {
-		t.Fatalf("AdmitRound w1: %v", err)
-	}
-	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m1"}, w1.WorkerID, workerrecords.MessageSpec{
-		Body: "round one for w1",
-	}); err != nil {
-		t.Fatalf("AppendMessage w1: %v", err)
-	}
-	if _, err := recStore.AdmitRound(ctx, coord, workerrecords.Op{ID: "op-r2"}, w2.WorkerID, workerrecords.RoundSpec{
-		JobID: "job-2", ExecutionTarget: "local",
-	}); err != nil {
-		t.Fatalf("AdmitRound w2: %v", err)
-	}
-	if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "op-m2"}, w2.WorkerID, workerrecords.MessageSpec{
-		Body: "round one for w2",
-	}); err != nil {
-		t.Fatalf("AppendMessage w2: %v", err)
+	for _, round := range []struct{ workerID, jobID, message string }{
+		{w1.WorkerID, "job-1", "round one for w1"},
+		{w2.WorkerID, "job-2", "round one for w2"},
+	} {
+		admitRunningRound(t, recStore, coord, round.workerID, round.jobID)
+		if _, err := recStore.AppendMessage(ctx, coord, workerrecords.Op{ID: "message-" + round.jobID}, round.workerID, workerrecords.MessageSpec{Body: round.message}); err != nil {
+			t.Fatalf("AppendMessage for %s: %v", round.jobID, err)
+		}
+		endRunningRound(t, sqlDB, round.jobID, "", now)
 	}
 
 	findingsStore := findings.NewSQLStore(sqlDB)

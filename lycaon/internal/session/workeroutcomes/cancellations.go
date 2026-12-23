@@ -115,12 +115,13 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		changed = in.Report.Changed.Clone()
 	}
 	proof := workercompletion.WorkerCompletionProof{
-		ChangedPaths:   append([]string(nil), in.Report.ChangedPaths...),
-		Changed:        changed,
-		WorkspaceDirty: in.Report.WorkspaceDirty,
-		MutationTools:  append([]string(nil), in.Report.MutationTools...),
-		SurveyTools:    append([]string(nil), in.Report.SurveyTools...),
-		ReceiptCount:   in.Report.ReceiptCount,
+		ChangedPaths:            append([]string(nil), in.Report.ChangedPaths...),
+		Changed:                 changed,
+		WorkspaceDirty:          in.Report.WorkspaceDirty,
+		ChangesInRecoveryFolder: in.Report.ChangesInRecoveryFolder,
+		MutationTools:           append([]string(nil), in.Report.MutationTools...),
+		SurveyTools:             append([]string(nil), in.Report.SurveyTools...),
+		ReceiptCount:            in.Report.ReceiptCount,
 	}
 	// Only a report the worker delivered on its stop turn is shown; without
 	// one the round failed as stopped and the host writes none for it.

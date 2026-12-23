@@ -20,8 +20,6 @@ type promoteTransaction struct {
 	plans []promoteMutation
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
-	// bases are the checkpoints of other results that land with this one.
-	bases []string
 }
 
 func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation, effects checkpoint.TransactionConfig) (*promoteTransaction, error) {

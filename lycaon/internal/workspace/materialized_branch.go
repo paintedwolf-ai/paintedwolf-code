@@ -219,6 +219,15 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	return nil
 }
 
+// DropInMemoryViewState clears this manager's in-memory view and claim maps for
+// branchRoot without touching durable disk state, so a fresh Manager can model
+// an engine restart via RecoverWorkerViews.
+func (m *Manager) DropInMemoryViewState(branchRoot string) {
+	clean := filepath.Clean(branchRoot)
+	m.forgetBranchViews(clean)
+	releaseBranchClaimState(clean)
+}
+
 func isMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
@@ -347,27 +356,34 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
-		branchClaimsMu.Lock()
-		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-			if err != nil {
-				branchClaimsMu.Unlock()
-				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
-				continue
-			}
-			root, jobID := clean, tree.JobID
-			branchClaimStates[clean] = branchClaimRecord{
-				state: snapshotFromJobMeta(clean, meta),
-				reopen: func(c context.Context) (*branchLayeredView, error) {
-					return m.reopenMaterializedBranch(c, root, jobID)
-				},
-			}
+		if err := m.offerMaterializedBranch(clean); err != nil {
+			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+			continue
 		}
-		branchClaimsMu.Unlock()
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
 			return err
 		}
+	}
+	return nil
+}
+
+// offerMaterializedBranch lets the next capture of a materialized branch with no live view reopen it.
+func (m *Manager) offerMaterializedBranch(root string) error {
+	branchClaimsMu.Lock()
+	defer branchClaimsMu.Unlock()
+	if _, known := branchClaimStates[root]; known {
+		return nil
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err != nil {
+		return err
+	}
+	branchClaimStates[root] = branchClaimRecord{
+		state: snapshotFromJobMeta(root, meta),
+		reopen: func(c context.Context) (*branchLayeredView, error) {
+			return m.reopenMaterializedBranch(c, root, jobIDForBranch(root))
+		},
 	}
 	return nil
 }
@@ -504,7 +520,9 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
 	recordBranchClaimState(branchRoot, cv, cv.State, layered)
-	return nil
+	// Reconstruction records an identity for any adapter. A materialized view has
+	// nothing to settle, and a record left behind refuses its next eviction.
+	return services.recovery.ForgetReleasedView(jobID, view.ViewID)
 }
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left

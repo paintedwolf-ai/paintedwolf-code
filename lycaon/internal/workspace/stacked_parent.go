@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -32,15 +31,6 @@ const sealedCheckpointPrefix = "sealed-"
 
 // SealedCheckpointID names the checkpoint a sealed overlay is stated as.
 func SealedCheckpointID(overlayID string) string { return sealedCheckpointPrefix + overlayID + ".db" }
-
-// SealedOverlayID is the overlay a checkpoint states, when it states one.
-func SealedOverlayID(checkpointID string) (string, bool) {
-	name, ok := strings.CutPrefix(checkpointID, sealedCheckpointPrefix)
-	if !ok {
-		return "", false
-	}
-	return strings.CutSuffix(name, ".db")
-}
 
 // BranchLineage names the checkpoints a branch was prepared from: those it was
 // stacked on, and the ancestors their manifests name. A branch records its
@@ -252,7 +242,17 @@ func recoveredParentCheckpointIDs(services *layeredServices, branchRoot, jobID s
 	}
 	if services != nil && jobID != "" {
 		if j, err := services.recovery.LoadWorkerJournal(jobID); err == nil && len(j.ParentCheckpointIDs) > 0 {
-			return append([]string(nil), j.ParentCheckpointIDs...)
+			store := services.recovery.CheckpointStore()
+			var external []string
+			for _, id := range j.ParentCheckpointIDs {
+				if store != nil {
+					if m, mErr := store.LoadManifest(id); mErr == nil && m.WorkerID == jobID {
+						continue
+					}
+				}
+				external = append(external, id)
+			}
+			return external
 		}
 	}
 	return nil
