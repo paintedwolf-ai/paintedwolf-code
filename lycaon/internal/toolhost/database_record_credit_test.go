@@ -128,11 +128,11 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 						}
 						if err != nil {
 							if witness := out.closure(err); witness != nil {
-								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, witness
+								return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, witness
 							}
-							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 						}
-						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 					},
 				}, nil
 			},

@@ -104,7 +104,7 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, 
 		return InventoryAccountingResult{}, err
 	}
 	if !inventory.Settled {
-		return InventoryAccountingResult{}, &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
+		return InventoryAccountingResult{}, &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending}
 	}
 	// Resolve root scope BEFORE computing groups and accounting rows.
 	scopedScans := inventory.Scans

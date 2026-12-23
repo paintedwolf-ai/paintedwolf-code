@@ -272,3 +272,23 @@ func TestApplicationRecordsWithheldAndRevoked(t *testing.T) {
 		}
 	}
 }
+
+// Another agent's text saved to a file is still that agent's text when a later
+// call prints the file.
+func TestApplicationSavedRecordRowsStayUntrusted(t *testing.T) {
+	r := newRecordsRoots(t)
+	untrusted := func() bool { return r.run.h.Store.Evidence.SessionUntrustedContent(r.run.session) }
+
+	save := recordsTurn(t, r.run, wiring.CitableStep{Command: `sqlite3 -readonly "$db/records.db" "SELECT summary FROM shared_findings" > saved.txt; cp saved.txt copy.txt`})
+	completedProbeStdout(t, save[0], "command")
+	if untrusted() {
+		t.Fatal("saving the rows counted as reading them")
+	}
+	show := recordsTurn(t, r.run, wiring.CitableStep{Command: "cat copy.txt"})
+	if got := strings.TrimSpace(completedProbeStdout(t, show[0], "command")); got != recordsNote {
+		t.Fatalf("saved rows = %q", got)
+	}
+	if !untrusted() {
+		t.Error("the copy of the saved rows lost the untrusted mark")
+	}
+}

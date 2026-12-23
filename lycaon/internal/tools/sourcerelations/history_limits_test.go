@@ -36,7 +36,11 @@ func (h endlessHistory) EffectsBetweenOnBranch(_ context.Context, _ string, _ ma
 	return page, nil
 }
 
-type brokenTree struct{ err error }
+// brokenTree is a worker folder that cannot be compared.
+type brokenTree struct {
+	tools.SourceTreeReader
+	err error
+}
 
 func (t brokenTree) TreeChanges(context.Context, tools.SourceTree) ([]workspacebaseline.Change, error) {
 	return nil, t.err
@@ -70,7 +74,7 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 		return func(cfg *sourcerelations.RootConfig) {
 			branch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job")
 			testutil.FailErr(t, "worker branch", err)
-			cfg.Branch, cfg.WorkspaceKind, cfg.History.Tree = branch, api.SourceWorkspaceKindWorker, brokenTree{tree}
+			cfg.Branch, cfg.WorkspaceKind, cfg.History.Tree = branch, api.SourceWorkspaceKindWorker, brokenTree{err: tree}
 		}
 	}
 
