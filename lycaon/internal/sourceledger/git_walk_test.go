@@ -75,7 +75,7 @@ func seedWalkGit(t *testing.T, store *Store, id, session string, turn int, branc
 	testutil.FailErr(t, "allocate movement ordinal", err)
 	err = q.InsertSourceGitTransition(t.Context(), db.InsertSourceGitTransitionParams{
 		ID: id, ProjectID: "p1", RootID: "r1", BranchID: branch, Kind: "commit", ToCommit: id,
-		Ordinal: ordinal, ObservedTs: timelayout.Format(ts), SessionID: session, Turn: int64(turn), ToolName: "git_commit",
+		Ordinal: ordinal, ObservedTs: timelayout.Format(ts), SessionID: session, Turn: int64(turn), ToolName: "git_commit", Origin: string(api.SourceChangeOriginAgent),
 	})
 	testutil.FailErr(t, "insert movement", err)
 	testutil.FailErr(t, "commit movement", tx.Commit())

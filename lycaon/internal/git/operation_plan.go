@@ -22,6 +22,20 @@ type operationPlan struct {
 	stashOID string
 }
 
+// operationKinds are the repository changes Operate can make.
+var operationKinds = map[string]func(*operationPlan, context.Context, string) error{
+	"checkout":    (*operationPlan).checkout,
+	"merge":       (*operationPlan).merge,
+	"stash":       (*operationPlan).stash,
+	"add":         func(p *operationPlan, _ context.Context, _ string) error { return p.add() },
+	"stage":       func(p *operationPlan, _ context.Context, _ string) error { return p.stageEntries() },
+	"reset":       (*operationPlan).reset,
+	"clean":       func(p *operationPlan, _ context.Context, _ string) error { return p.clean() },
+	"cherry-pick": (*operationPlan).sequence,
+	"revert":      (*operationPlan).sequence,
+	"rebase":      (*operationPlan).sequence,
+}
+
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {
 	p := operationPlan{request: req, refs: map[string]string{}, opts: hermeticOpts(2 * time.Minute)}
 	identity := commitIdentity(ctx, dir)
@@ -32,35 +46,11 @@ func planOperation(ctx context.Context, dir string, req OperationRequest) (opera
 	if req.Review != nil {
 		p.opts.ExtraConfig = append(p.opts.ExtraConfig, "filter.lfs.smudge=", "filter.lfs.process=", "filter.lfs.required=false")
 	}
-	var err error
-	switch req.Kind {
-	case "checkout":
-		switch req.Action {
-		case "paths":
-			err = p.checkoutPaths(ctx, dir)
-		case "detach":
-			err = p.detach(ctx, dir)
-		default:
-			err = p.checkout(ctx, dir)
-		}
-	case "merge":
-		err = p.merge(ctx, dir)
-	case "stash":
-		err = p.stash(ctx, dir)
-	case "add":
-		err = p.add()
-	case "stage":
-		err = p.stageEntries()
-	case "reset":
-		err = p.reset(ctx, dir)
-	case "clean":
-		err = p.clean()
-	case "cherry-pick", "revert", "rebase":
-		err = p.sequence(ctx, dir)
-	default:
-		err = operationRefusal("unknown_operation")
+	plan, ok := operationKinds[req.Kind]
+	if !ok {
+		return p, operationRefusal("unknown_operation")
 	}
-	return p, err
+	return p, plan(&p, ctx, dir)
 }
 
 func (p *operationPlan) pin(ctx context.Context, dir, ref string) (string, error) {
@@ -78,6 +68,16 @@ func (p *operationPlan) pin(ctx context.Context, dir, ref string) (string, error
 }
 
 func (p *operationPlan) checkout(ctx context.Context, dir string) error {
+	switch p.request.Action {
+	case "paths":
+		return p.checkoutPaths(ctx, dir)
+	case "detach":
+		return p.detach(ctx, dir)
+	}
+	return p.checkoutBranch(ctx, dir)
+}
+
+func (p *operationPlan) checkoutBranch(ctx context.Context, dir string) error {
 	r := p.request
 	if r.Branch == "" {
 		return operationRefusal("branch_required")
