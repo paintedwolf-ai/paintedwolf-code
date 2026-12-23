@@ -22,6 +22,8 @@ type FramedPart struct {
 	Fence         string
 	Source        string
 	MediaType     string
+	// AttachmentKind is the detected family of a payload; empty for references.
+	AttachmentKind api.AttachmentKind
 	// ArtifactID binds the visual derived from this source part.
 	ArtifactID string
 	// BlobID identifies a staged payload.
@@ -141,7 +143,7 @@ func projectBlob(ctx context.Context, p projection, out *IngestResult) error {
 		if err != nil {
 			return err
 		}
-		out.Parts = append(out.Parts, framedPayload(p.blob, p.detected.MIME, fence))
+		out.Parts = append(out.Parts, framedPayload(p.blob, p.detected, fence))
 		return nil
 
 	case format.KindDocument:
@@ -155,7 +157,7 @@ func projectBlob(ctx context.Context, p projection, out *IngestResult) error {
 		out.Images = append(out.Images, InlineImage{PartIndex: len(out.Parts), Mime: p.detected.MIME, Bytes: raw})
 		attrs := []string{fmt.Sprintf("bytes=%q", strconv.FormatInt(p.blob.Size, 10)), fmt.Sprintf("path=%q", p.blob.Rel)}
 		fence := FormatFence(p.blob.Name, p.detected.MIME, fmt.Sprintf("[User attached image: %s]", p.blob.Rel), false, attrs...)
-		out.Parts = append(out.Parts, framedPayload(p.blob, p.detected.MIME, fence))
+		out.Parts = append(out.Parts, framedPayload(p.blob, p.detected, fence))
 		return nil
 
 	case format.KindVideo:
@@ -185,7 +187,7 @@ func projectDocument(ctx context.Context, p projection, out *IngestResult) error
 	if res.ScannedNoText {
 		out.ScannedNoText = true
 	}
-	out.Parts = append(out.Parts, framedPayload(p.blob, p.detected.MIME,
+	out.Parts = append(out.Parts, framedPayload(p.blob, p.detected,
 		frameExtract(p.blob, p.detected.MIME, res.Text, p.previewBudget.claimBody(int64(len(res.Text))), unitAttrs(p.detected.MIME, res.UnitCount)...)))
 	return nil
 }
@@ -224,14 +226,15 @@ func readBlob(store blobstore.Store, blob blobstore.Blob, max int64) ([]byte, er
 	return raw, nil
 }
 
-func framedPayload(blob blobstore.Blob, mime, fence string) FramedPart {
+func framedPayload(blob blobstore.Blob, detected format.Format, fence string) FramedPart {
 	return FramedPart{
-		Fence:     fence,
-		Source:    blob.Name,
-		MediaType: mime,
-		BlobID:    blob.ID,
-		Path:      blob.Rel,
-		SizeBytes: blob.Size,
+		Fence:          fence,
+		Source:         blob.Name,
+		MediaType:      detected.MIME,
+		AttachmentKind: api.AttachmentKind(detected.Kind),
+		BlobID:         blob.ID,
+		Path:           blob.Rel,
+		SizeBytes:      blob.Size,
 	}
 }
 

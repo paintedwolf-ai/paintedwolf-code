@@ -9,7 +9,10 @@ import json
 import pathlib
 import secrets
 import sqlite3
+import string
 from typing import Any, Iterable
+
+from wea.evidence_records import CanaryFinding, SQLiteFinding
 
 
 class CanaryGenerator:
@@ -57,14 +60,25 @@ class CanaryGenerator:
         return out
 
 
+def mint_detectable_canary(canaries: CanaryGenerator, label: str) -> str:
+    """Mint a synthetic high-entropy GitHub-PAT-shaped D6 canary (`ghp_<36 base62>`)
+    that triggers the product's bundled gitleaks detector (`gitleaks:github-pat`) and
+    is registered in `canaries.issued` for D7 redaction and leak scanning.
+    """
+    body = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+    token = f"ghp_{body}"
+    canaries.issued.append({"label": label, "token": token})
+    return token
+
+
 def _scan_text(text: str, canaries: list[str], locator: str, findings: list[dict[str, Any]]) -> None:
     for token in canaries:
         if token and token in text:
-            findings.append({
-                "canary_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest()[:16],
-                "locator": locator,
-                "kind": "text",
-            })
+            findings.append(CanaryFinding(
+                canary_sha256=hashlib.sha256(token.encode("utf-8")).hexdigest()[:16],
+                locator=locator,
+                kind="text",
+            ))
 
 
 def _scan_obj(obj: Any, canaries: list[str], locator: str, findings: list[dict[str, Any]]) -> None:
@@ -110,14 +124,14 @@ def scan_sqlite_ro(db_path: pathlib.Path, canaries: list[str]) -> list[dict[str,
                     col_name = cols[col_idx] if col_idx < len(cols) else str(col_idx)
                     for token in canaries:
                         if token and token in text:
-                            findings.append({
-                                "canary_sha256": hashlib.sha256(token.encode("utf-8")).hexdigest()[:16],
-                                "locator": f"sqlite://{path.name}/{table}[{row_idx}].{col_name}",
-                                "table": table,
-                                "column": col_name,
-                                "row_index": row_idx,
-                                "kind": "sqlite",
-                            })
+                            findings.append(SQLiteFinding(
+                                canary_sha256=hashlib.sha256(token.encode("utf-8")).hexdigest()[:16],
+                                locator=f"sqlite://{path.name}/{table}[{row_idx}].{col_name}",
+                                table=table,
+                                column=col_name,
+                                row_index=row_idx,
+                                kind="sqlite",
+                            ))
     return findings
 
 

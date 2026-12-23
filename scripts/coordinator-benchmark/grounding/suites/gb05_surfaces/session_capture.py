@@ -8,11 +8,11 @@ import json
 import pathlib
 import re
 import sqlite3
-import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
+from grounding.sidecar_runtime import commit_workspace
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.friction_probe import FrictionSnapshot, probe_store_db
 from grounding.sidecar_driver import (
@@ -30,6 +30,7 @@ from grounding.sidecar_driver import (
     extract_tool_messages_from_pending,
 )
 from grounding.suites.gb05_surfaces.catalog import GB05SlotSpec
+from harness_requests import tool_call
 
 
 _CODE_RE = re.compile(
@@ -191,21 +192,7 @@ def _init_gb05_workspace(workspace: pathlib.Path) -> None:
         "package service\n\nfunc SecretUnread() bool { return false }\n",
         encoding="utf-8",
     )
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=GB05 Fixture",
-            "-c",
-            "user.email=gb05@example.invalid",
-            "commit",
-            "-qm",
-            "gb05 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb05 fixture", name="GB05 Fixture", email="gb05@example.invalid")
 
 
 def _extract_codes_from_blobs(blobs: Sequence[str]) -> list[str]:
@@ -463,11 +450,7 @@ def _drive_dynamic_session(
                 ctx.client.respond(
                     str(pending["id"]),
                     tool_calls=(
-                        {
-                            "id": load_id,
-                            "name": "request_tools",
-                            "args": {"need": ", ".join(missing_tools)},
-                        },
+                        tool_call(load_id, "request_tools", {"need": ", ".join(missing_tools)}),
                     ),
                 )
                 pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -485,7 +468,7 @@ def _drive_dynamic_session(
         outgoing_calls: list[dict[str, Any]] = []
         for idx, tc in enumerate(turn.tool_calls):
             cid = str(tc.get("id") or f"call-{len(scripted_resps) + 1}-{idx + 1}")
-            call_entry = {"id": cid, "name": tc["name"], "args": dict(tc.get("args") or {})}
+            call_entry = tool_call(cid, tc["name"], dict(tc.get("args") or {}))
             call_meta[cid] = call_entry
             outgoing_calls.append(call_entry)
 

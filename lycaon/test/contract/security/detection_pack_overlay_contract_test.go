@@ -120,7 +120,7 @@ func TestDetectionOverlayNeverAllowsDenyOrSuppress(t *testing.T) {
 	// Exact-action leases cover identical argv; family host leases leave the ask intact.
 	gateGranted := gateWithDetection(t, gate.PostureBalanced, src)
 	action := containedCommand("echo hi")
-	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action)}, hitl.ApprovalGrantScopeChat)
+	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action).String()}, hitl.ApprovalGrantScopeChat)
 	_, err = gateGranted.ApplyGrant(offer.Grant)
 	testutil.FailErr(t, "ApplyGrant", err)
 	res, err := gateGranted.Evaluate(context.Background(), action)
@@ -137,7 +137,7 @@ func TestDetectionOverlayNeverAllowsDenyOrSuppress(t *testing.T) {
 		Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: hostAction.Scope.ChatSession(),
 		ProjectDir: hostAction.Scope.ProjectDir, Title: hitl.TitleAllowForThisChat,
 		Coverage: "connections to `api.example.com`", ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "api.example.com"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
 		Witness: hitl.ApprovalGrantWitness{
 			FSJailed: hostAction.Execution.Contained.FSJailed, Egress: hostAction.Execution.Contained.Egress,
 		},

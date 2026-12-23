@@ -7,6 +7,9 @@ license = "Apache-2.0"
 publish = false
 description = "Bialy: the tuned local decision engine"
 
+[package.metadata.notices]
+features = ["mlx", "vulkan"]
+
 [lib]
 name = "bialy"
 path = "src/lib.rs"

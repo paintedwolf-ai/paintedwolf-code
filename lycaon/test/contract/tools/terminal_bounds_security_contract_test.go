@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -28,7 +29,7 @@ func TestTerminalOpenRequiresProjectRoot(t *testing.T) {
 		t.Fatal("expected PROJECT_HAS_NO_ROOTS reject")
 	}
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "PROJECT_HAS_NO_ROOTS" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ProjectHasNoRoots {
 		t.Fatalf("err = %v, want PROJECT_HAS_NO_ROOTS", err)
 	}
 	if rej.ArgumentValidation {

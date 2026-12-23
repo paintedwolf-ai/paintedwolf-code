@@ -13,6 +13,18 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, c
        closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
 FROM workers WHERE id = ?;
 
+-- name: ResolveHistoryWorkerID :one
+WITH candidates(worker_id, priority) AS (
+    SELECT worker_id, 1 FROM worker_rounds WHERE job_id = sqlc.arg(identity)
+    UNION ALL
+    SELECT id, 2 FROM workers WHERE id = sqlc.arg(identity)
+    UNION ALL
+    SELECT id, 3 FROM workers WHERE child_session_id = sqlc.arg(identity)
+)
+SELECT w.id FROM candidates c JOIN workers w ON w.id = c.worker_id
+WHERE w.session_id = sqlc.arg(session_id)
+ORDER BY c.priority LIMIT 1;
+
 -- name: GetWorkerByName :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
@@ -224,7 +236,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     change_state = excluded.change_state, change_operation_id = excluded.change_operation_id,
     landed_change_id = excluded.landed_change_id, shelve_reason = excluded.shelve_reason,
     changed_at = excluded.changed_at
-WHERE worker_result_dispositions.change_state IN ('', 'shelved');
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+);
 
 -- name: GetWorkerResultOwner :one
 SELECT r.worker_id, res.worker_job_id
@@ -303,7 +319,11 @@ JOIN worker_jobs j ON j.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY prior.ordinal;
 
 -- name: ListWorkerLaterPendingJobs :many
@@ -318,7 +338,11 @@ JOIN worker_jobs j ON j.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND j.merge_status = 'pending'
-  AND COALESCE(d.change_state, '') IN ('', 'shelved')
+  AND COALESCE(d.change_state, '') IN (
+      -- codegen:ChangeState.unsettled:start
+      '', 'shelved'
+      -- codegen:ChangeState.unsettled:end
+  )
 ORDER BY later.ordinal;
 
 -- name: CountWorkerLaterUnsettledRounds :one
@@ -349,7 +373,11 @@ ON CONFLICT (result_id) DO UPDATE SET
     accounted_operation_id = CASE WHEN worker_result_dispositions.accounted_at IS NULL
         THEN excluded.accounted_operation_id ELSE worker_result_dispositions.accounted_operation_id END,
     accounted_at = COALESCE(worker_result_dispositions.accounted_at, excluded.accounted_at)
-WHERE worker_result_dispositions.change_state IN ('', 'shelved');
+WHERE worker_result_dispositions.change_state IN (
+    -- codegen:ChangeState.unsettled:start
+    '', 'shelved'
+    -- codegen:ChangeState.unsettled:end
+);
 
 -- name: AccountWorkerResultsByJob :execrows
 -- Records that the coordinator accounted for a worker round's result, from

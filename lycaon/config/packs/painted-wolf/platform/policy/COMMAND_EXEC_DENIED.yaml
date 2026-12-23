@@ -3,9 +3,8 @@ id: COMMAND_EXEC_DENIED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_EXEC_DENIED"
 effect: block

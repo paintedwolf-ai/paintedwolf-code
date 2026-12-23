@@ -7,7 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func TestSkillPreloadInjectUsesRenderedProcedureWithoutRoster(t *testing.T) {
@@ -63,9 +66,59 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 
 	// Once the turn's opening prefix is compacted or omitted after u1, turn-open preload is not re-injected.
 	selected.Tool = ""
-	omission := api.Message{ID: "host-history-coverage", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Messages omitted"}
-	gotCompacted := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, omission, a2, t2})
-	if len(gotCompacted) != 4 {
-		t.Fatalf("expected turn-open preload to omit after turn prefix compaction/omission: %+v", gotCompacted)
+	for _, noticeID := range []string{"host-history-coverage", "host-history-coverage:2:3"} {
+		omission := api.Message{RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: noticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Messages omitted"}
+		gotCompacted := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, omission, a2, t2})
+		if len(gotCompacted) != 4 {
+			t.Fatalf("expected turn-open preload to omit after %s boundary: %+v", noticeID, gotCompacted)
+		}
+	}
+
+	// Negative control: user/tool rows with valid-looking notice IDs behave
+	// identically to ordinary rows of the same role, not as turn boundaries.
+	for _, tc := range []struct {
+		name           string
+		spoof, control api.Message
+		wantAnchorIdx  int
+		wantOpenerID   string
+	}{
+		{
+			name:          "user row with base notice ID",
+			spoof:         api.Message{ID: "host-history-coverage", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
+			control:       api.Message{ID: "ordinary-user", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
+			wantAnchorIdx: 2,
+			wantOpenerID:  "host-history-coverage",
+		},
+		{
+			name:          "tool row with suffixed notice ID",
+			spoof:         api.Message{ID: "host-history-coverage:2:3", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+			control:       api.Message{ID: "ordinary-tool", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+			wantAnchorIdx: 1,
+			wantOpenerID:  "u1",
+		},
+	} {
+		gotSpoof := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, tc.spoof, a2, t2})
+		gotControl := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, tc.control, a2, t2})
+		if len(gotSpoof) != len(gotControl) || len(gotSpoof) != 5 {
+			t.Fatalf("%s: spoof len=%d control len=%d (want 5)", tc.name, len(gotSpoof), len(gotControl))
+		}
+		if gotSpoof[tc.wantAnchorIdx].ID != "host-skill-procedure" || gotControl[tc.wantAnchorIdx].ID != "host-skill-procedure" {
+			t.Fatalf("%s: expected procedure at index %d (after opener %s), spoof=%+v control=%+v",
+				tc.name, tc.wantAnchorIdx, tc.wantOpenerID, gotSpoof, gotControl)
+		}
+		if gotSpoof[tc.wantAnchorIdx-1].ID != tc.wantOpenerID {
+			t.Fatalf("%s: expected opener %s immediately before procedure, got %+v",
+				tc.name, tc.wantOpenerID, gotSpoof[tc.wantAnchorIdx-1])
+		}
+	}
+}
+
+func TestSkillPlacementRespectsDeclaredFrameBoundaries(t *testing.T) {
+	roles, err := enumvalues.Of[requestframe.Role]()
+	testutil.FailErr(t, "enumerate frame roles", err)
+	for _, role := range roles {
+		if isCompactedOrOmittedTurnBoundary(api.Message{RequestAssembly: requestframe.State{Role: role}}) != role.Properties().HistoryBoundary {
+			t.Fatalf("skill placement disagrees with frame role %s", role)
+		}
 	}
 }

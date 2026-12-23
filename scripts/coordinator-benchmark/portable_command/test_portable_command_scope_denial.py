@@ -26,8 +26,19 @@ class ScopeDenialTests(unittest.TestCase):
             'stop_code': 'WRITE_SCOPE_DENIED', 'settled_at': 'timestamp',
             'effect_certainty': 'none', 'owner_invoked': 1,
         }
+        sibling = {
+            'id': 'prep', 'program_id': 'program', 'state': 'completed',
+            'stop_code': '', 'settled_at': 'timestamp',
+            'effect_certainty': 'none', 'owner_invoked': 1,
+        }
         for name, children, expected in [
             ('exact refusal', [row], True),
+            ('preceding completed sibling', [sibling, row], True),
+            ('sibling failed state', [{**sibling, 'state': 'failed'}, row], False),
+            ('sibling interrupted state', [{**sibling, 'state': 'interrupted'}, row], False),
+            ('sibling running state', [{**sibling, 'state': 'running'}, row], False),
+            ('sibling waiting state', [{**sibling, 'state': 'waiting'}, row], False),
+            ('sibling prepared state', [{**sibling, 'state': 'prepared'}, row], False),
             ('missing row', [], False),
             ('duplicate row', [row, row], False),
             ('missing owner', [{**row, 'owner_invoked': 0}], False),
@@ -38,7 +49,8 @@ class ScopeDenialTests(unittest.TestCase):
             ('unsettled', [{**row, 'settled_at': ''}], False),
         ]:
             with self.subTest(name=name):
-                result = extract_recovery('progress-then-denial', payload, {},
+                case_payload = {**payload, 'executed_children': len(children)} if len(children) == 2 and children[0]['id'] == 'prep' else payload
+                result = extract_recovery('progress-then-denial', case_payload, {},
                                           {'invocation_program_executions': children}, [])
                 self.assertIs(result['zero_program_effects'], expected)
                 self.assertIs(result['whole_program_resubmit_allowed'], False)

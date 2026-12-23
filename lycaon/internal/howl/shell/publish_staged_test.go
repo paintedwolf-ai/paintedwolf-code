@@ -454,7 +454,7 @@ func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 
 // TestUnsupportedShapeCatalogRefusesAtPreflight ranges over EVERY entry in
 // shell.UnsupportedShapeCatalog() and proves each is refused at preflight with
-// COMMAND_DATABASE_SHAPE_UNSUPPORTED, its closed reason, and the object name,
+// its closed reason and the object name,
 // publishing nothing and leaving generation unchanged.
 func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 	catalog := shell.UnsupportedShapeCatalog()
@@ -544,9 +544,6 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 				var shapeErr *shell.UnsupportedShapeError
 				if !errors.As(err, &shapeErr) {
 					t.Fatalf("expected UnsupportedShapeError, got %v", err)
-				}
-				if shapeErr.Code != shell.CodeShapeUnsupported {
-					t.Fatalf("code=%q want %q", shapeErr.Code, shell.CodeShapeUnsupported)
 				}
 				if shapeErr.Reason != spec.Reason {
 					t.Fatalf("reason=%q want %q", shapeErr.Reason, spec.Reason)

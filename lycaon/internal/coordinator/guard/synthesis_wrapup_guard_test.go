@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 )
@@ -15,7 +16,7 @@ func TestObserveCoordinatorSynthesisWrapupTool_edit(t *testing.T) {
 	text, block := formatObservationReject(t, fmt, func(gc *oar.GuardContext) {
 		ObserveCoordinatorSynthesisWrapupTool(spawn.SurfaceImplementSynthesis, "edit", false, gc)
 	})
-	if !block || !strings.Contains(text, CoordinatorSynthesisWrapupOnlyCode) {
+	if !block || !strings.Contains(text, policycode.CoordinatorSynthesisWrapupOnly.String()) {
 		t.Fatalf("block=%v text=%q", block, text)
 	}
 }

@@ -1,15 +1,23 @@
 # Why a partial observation did not enter a folder; the snapshot walk's
-# boundary reasons.
+# boundary reasons. The `budgeted` group marks reasons where a capture budget cut
+# the walk short, so the snapshot cannot establish whole-delivery equality.
+# Both Go (`api.SourceWindowBoundaryReason.IsBudgeted`, `sourcesnapshot.Boundary.Budgeted`)
+# and Python (`scripts/coordinator-benchmark/episode_evidence.py`) derive from this file.
 name: SourceWindowBoundaryReason
 go_const_prefix: SourceWindowBoundary
+groups:
+  budgeted: The walk hit a capture budget, so the snapshot cannot establish whole-delivery equality.
 values:
   - id: scope
     comment: The source scope's exclusion floor leaves this folder out.
   - id: directory_cap
+    groups: [budgeted]
     comment: The folder lists more entries than one directory may.
   - id: subtree_cap
+    groups: [budgeted]
     comment: The folder's subtree holds more entries than one subtree may.
   - id: walk_budget
+    groups: [budgeted]
     comment: The walk reached its entry budget before this folder.
   - id: unreadable
     comment: The folder could not be read.

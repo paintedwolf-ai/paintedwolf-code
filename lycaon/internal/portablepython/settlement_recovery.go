@@ -43,10 +43,6 @@ func isDurableTerminalConflict(prior *SettlementDecision, err error) bool {
 		errors.As(err, &dc)
 }
 
-func mutationKey(m pythondocuments.StagedFileMutation) string {
-	return pythondocuments.CanonicalTargetKey(m.Target)
-}
-
 func hookStepKey(m pythondocuments.StagedFileMutation) string {
 	return fmt.Sprintf("%s/%s/%s", m.Target.Namespace, m.Target.RootID, m.Target.RelPath)
 }
@@ -80,9 +76,11 @@ func publishOverlayMutationsStepwise(
 	if dec.AppliedMutations == nil {
 		dec.AppliedMutations = map[string]string{}
 	}
+	expected := pythondocuments.ExpectRevisions(store, overlay, mutations, dec.FileRevisions)
+	dec.FileRevisions = expected.Known
 	report := &pythonruntime.SettlementReport{CleanCompletion: true}
 	for _, m := range mutations {
-		key := mutationKey(m)
+		key := pythondocuments.OperationIdentity(dec.ExecutionID, m.Operation, m.Target, m.Source)
 		stepKey := hookStepKey(m)
 		if prevRev, already := dec.AppliedMutations[key]; already {
 			report.Published = append(report.Published, pythonruntime.PublishedChange{
@@ -94,7 +92,7 @@ func publishOverlayMutationsStepwise(
 			})
 			continue
 		}
-		m.OperationID = pythondocuments.OperationIdentity(dec.ExecutionID, m.Operation, m.Target, m.Source)
+		m.OperationID = key
 		if stepHook != nil {
 			if err := stepHook(ctx, "overlay_mutation:"+stepKey); err != nil {
 				report.CleanCompletion = false
@@ -103,13 +101,8 @@ func publishOverlayMutationsStepwise(
 				return report, err
 			}
 		}
-		var singleReport *pythonruntime.SettlementReport
-		var pubErr error
-		if overlay != nil {
-			singleReport, pubErr = overlay.PublishSingleMutation(context.WithoutCancel(ctx), m)
-		} else {
-			singleReport, pubErr = pythondocuments.PublishMutations(context.WithoutCancel(ctx), store, []pythondocuments.StagedFileMutation{m})
-		}
+		next, landed := expected.Begin(ctx, m)
+		singleReport, committed, pubErr := pythondocuments.PublishStagedMutation(context.WithoutCancel(ctx), store, overlay, next)
 		if singleReport != nil {
 			report.Published = append(report.Published, singleReport.Published...)
 			report.Conflicts = append(report.Conflicts, singleReport.Conflicts...)
@@ -127,7 +120,6 @@ func publishOverlayMutationsStepwise(
 			report.PartialFailureError = err.Error()
 			return report, err
 		}
-		committedRev := singleReport.Published[len(singleReport.Published)-1].CommittedRevision
 		if stepHook != nil {
 			if err := stepHook(ctx, "overlay_mutation_before_save:"+stepKey); err != nil {
 				report.CleanCompletion = false
@@ -136,7 +128,8 @@ func publishOverlayMutationsStepwise(
 				return report, err
 			}
 		}
-		dec.AppliedMutations[key] = committedRev
+		dec.AppliedMutations[key] = committed.Identity()
+		landed(committed)
 		dec.FileReport = report
 		if receipts != nil {
 			if saveErr := receipts.Save(*dec); saveErr != nil {

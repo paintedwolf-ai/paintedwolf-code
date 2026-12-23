@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // DeletedPath identifies the deletion of the latest working-file occupant at an address.
@@ -55,12 +56,12 @@ func (s *History) DeletedPathContent(ctx context.Context, projectID string, dele
 	if version.ProjectID != projectID || version.FileID != deleted.FileID {
 		return ComparisonSide{}, ErrHistoryNotFound
 	}
-	if version.State != "absent" {
+	if api.SourceVersionState(version.State) != api.SourceVersionStateAbsent {
 		// A parent-directory deletion retains the child's own content version.
 		return s.comparisons.comparisonSide(ctx, projectID, version.ID)
 	}
 	if version.ParentVersionID == "" {
-		return ComparisonSide{State: "unresolved", Availability: ContentNotCaptured, Reason: "content_not_captured"}, nil
+		return ComparisonSide{State: api.SourceVersionStateUnresolved, Availability: api.SourceContentAvailabilityNotCaptured, Reason: "content_not_captured"}, nil
 	}
 	return s.comparisons.comparisonSide(ctx, projectID, version.ParentVersionID)
 }

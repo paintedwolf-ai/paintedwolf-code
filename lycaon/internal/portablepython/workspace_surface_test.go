@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -552,7 +553,7 @@ sqlite3.connect(PATH)
 	if wrapper.staging == nil || !wrapper.staging.hadStagedChanges.Load() {
 		t.Fatal("expected non-empty staged changeset before cancellation")
 	}
-	if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopCancelled {
+	if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
 		t.Fatalf("canceled program stop: clean=%t stop=%+v exit=%d stderr=%q", resp.CleanCompletion, resp.Stop, resp.ExitCode, resp.Stderr)
 	}
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseDiscarded || resp.Databases.Roots != 1 {

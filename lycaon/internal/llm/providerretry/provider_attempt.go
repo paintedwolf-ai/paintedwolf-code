@@ -3,8 +3,10 @@ package providerretry
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -29,23 +31,53 @@ type ProviderAttempt struct {
 
 // RunProviderAttempts returns the first success or final fault.
 func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
-	budget := requestDeliveryBudget(ctx)
+	nowFn := a.Policy.now
+	budget := RequestDeliveryBudget(ctx, nowFn)
 	var lastBody []byte
 	retries := 0
-	for attempt := 0; ; attempt++ {
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		admission, err := a.Admission(ctx)
+		admission, capExpired, err := a.AdmitWithinCapacity(ctx, budget)
 		if err != nil {
 			return nil, err
 		}
+		if capExpired {
+			lastCapFault, lastCapRetryAfter, hadCapFault := budget.CapacityFaultState()
+			if !hadCapFault {
+				return nil, ExhaustedHTTPError(a.ProviderID, a.Model, http.StatusServiceUnavailable, budget.Attempts(), ErrCapacityWindowExpired)
+			}
+			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
+		}
 		obsCtx, readObs := httpclient.Observe(ctx)
-		started := time.Now()
+		var wroteThisAttempt atomic.Bool
+		obsCtx = httpclient.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
+		started := nowFn()
 		resp, err := a.Send(obsCtx)
 		obs := readObs()
-		fault := ClassifyAttempt(ctx, resp, obs, time.Since(started), err)
-		fault.Delivery = budget.observe(obs.Delivered())
+		finished := nowFn()
+		fault := ClassifyAttempt(ctx, resp, obs, finished.Sub(started), err)
+		fault.Delivery = budget.observeOutcomeAt(obs.Delivered(), resp != nil, finished)
 		if fault.Kind == FaultNone {
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()
@@ -73,8 +105,23 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				continue
 			}
 		}
+		if fault.Kind == FaultCapacity && !a.Policy.waitsForAvailability(fault) {
+			delay, wakeAt, allowed, retryAfter := a.Policy.planCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault)
+			budget.NoteCapacityFault(fault, retryAfter)
+			if !allowed {
+				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+			}
+			expired, waitErr := a.Policy.WaitCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault, delay, wakeAt)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if expired {
+				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+			}
+			continue
+		}
 		if !ShouldRetryFault(a.Policy, retries, fault) {
-			return nil, a.exhausted(fault, lastBody, attempt+1)
+			return nil, a.exhausted(fault, lastBody, budget.Attempts())
 		}
 		delay := WaitForFault(a.Policy, retries, fault)
 		if a.Policy.waitsForAvailability(fault) && admission != nil {
@@ -82,11 +129,128 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				return nil, err
 			}
 		}
-		if waitErr := awaitFaultRetry(ctx, a.Policy, retries, fault, delay); waitErr != nil {
+		if waitErr := a.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+			if errors.Is(waitErr, ErrCapacityWindowExpired) {
+				return nil, a.exhausted(fault, lastBody, budget.Attempts())
+			}
 			return nil, waitErr
 		}
 		retries++
 	}
+}
+
+// ErrAdmissionClosed reports a single attempt withheld because the shared
+// rate gate would make it wait; nothing was sent.
+var ErrAdmissionClosed = errors.New("provider rate admission closed")
+
+// RunSingleAttempt sends a request that must not wait or repeat. It takes rate
+// admission only when the shared gate is open, reports the outcome to that
+// gate, and never retries or reserves a capacity wakeup. Faults come back
+// typed, so a capacity status is a ProviderOverloadedError.
+func RunSingleAttempt(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	admission, delay, err := a.tryAdmission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if delay > 0 {
+		return nil, ErrAdmissionClosed
+	}
+	obsCtx, readObs := httpclient.Observe(ctx)
+	started := a.Policy.now()
+	resp, err := a.Send(obsCtx)
+	fault := ClassifyAttempt(ctx, resp, readObs(), a.Policy.now().Sub(started), err)
+	if fault.Kind == FaultNone {
+		if err := admission.Succeeded(ctx); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+		return resp, nil
+	}
+	var body []byte
+	if resp != nil {
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, providerErrorBodyLimit))
+		_ = resp.Body.Close()
+		fault = a.refineFault(fault, body)
+	}
+	if fault.Kind == FaultCanceled {
+		return nil, fault.Err
+	}
+	if fault.Kind == FaultModelRefused {
+		return nil, a.refused(fault, body)
+	}
+	if fault.Kind == FaultRateLimited {
+		if err := admission.Limited(ctx, fault.Header, a.Policy); err != nil {
+			return nil, err
+		}
+	}
+	return nil, a.exhausted(fault, body, 1)
+}
+
+// AwaitFaultWithLease checks the capacity deadline, observes, sleeps, and
+// reacquires scarce dispatch resources using the single resolved delay.
+// Both HTTP and SDK-backed provider loops share this path so jitter is never
+// drawn twice and lease reacquisition is bounded consistently after a capacity fault.
+func (a ProviderAttempt) AwaitFaultWithLease(ctx context.Context, budget *DeliveryBudget, retries int, fault Fault, delay time.Duration) error {
+	nowFn := a.Policy.now
+	_, _, hasCapFault := budget.CapacityFaultState()
+	var capDeadline time.Time
+	var hasCapDeadline bool
+	if hasCapFault {
+		now := nowFn()
+		capDeadline, hasCapDeadline = budget.effectiveCapacityDeadline(ctx, a.Policy.CapacitySchedule().Window(), now)
+		if hasCapDeadline && !now.Add(delay).Before(capDeadline) {
+			return ErrCapacityWindowExpired
+		}
+	}
+	next := retries + 2
+	if fault.Delivery.Attempts != 0 {
+		next = fault.Delivery.Attempts + 1
+	}
+	ObserveRetry(ctx, RetryAttempt{
+		Delivery:    fault.Delivery,
+		Attempt:     next,
+		MaxAttempts: maxAttemptsForFault(a.Policy, fault),
+		Wait:        delay,
+		Status:      fault.Status,
+		Reason:      retryReasonForFault(fault),
+		Silence:     silenceOf(fault),
+		NextRetryAt: nowFn().Add(delay),
+	})
+	lease := DispatchLeaseFromContext(ctx)
+	if lease != nil {
+		lease.ReleaseForWait()
+	}
+	if err := a.Policy.sleepFn()(ctx, delay); err != nil {
+		return err
+	}
+	if hasCapFault && hasCapDeadline && !nowFn().Before(capDeadline) {
+		return ErrCapacityWindowExpired
+	}
+	if lease != nil {
+		reacquireCtx := ctx
+		var cancelReacquire context.CancelFunc
+		if hasCapFault && hasCapDeadline {
+			remaining := capDeadline.Sub(nowFn())
+			if remaining <= 0 {
+				return ErrCapacityWindowExpired
+			}
+			reacquireCtx, cancelReacquire = context.WithDeadlineCause(ctx, time.Now().Add(remaining), ErrCapacityWindowExpired)
+			defer cancelReacquire()
+		}
+		if err := lease.ReacquireAfterWait(reacquireCtx); err != nil {
+			if hasCapFault && hasCapDeadline && ctx.Err() == nil && errors.Is(context.Cause(reacquireCtx), ErrCapacityWindowExpired) {
+				return ErrCapacityWindowExpired
+			}
+			return err
+		}
+	}
+	if hasCapFault && hasCapDeadline && !nowFn().Before(capDeadline) {
+		return ErrCapacityWindowExpired
+	}
+	return nil
 }
 
 // refineFault reads only structured refusal fields.
@@ -121,6 +285,28 @@ func (a ProviderAttempt) refused(fault Fault, body []byte) error {
 }
 
 func (a ProviderAttempt) exhausted(fault Fault, body []byte, attempts int) error {
+	return a.exhaustedWithRetryAfter(fault, body, attempts, 0)
+}
+
+// ApplyRetryAfter populates RetryAfter on a typed exhausted HTTP error using
+// an explicit delay or the fault's response headers.
+func (p ProviderHTTPRetry) ApplyRetryAfter(err error, fault Fault, retryAfter time.Duration) {
+	wait := retryAfter
+	if wait <= 0 {
+		waitHeaders := p.WaitHeaders
+		if fault.Kind == FaultCapacity {
+			waitHeaders = p.capacityWaitHeaders()
+		}
+		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, p.now()); ok {
+			wait = parsed
+		}
+	}
+	if wait > 0 {
+		declareRetryAfter(err, wait)
+	}
+}
+
+func (a ProviderAttempt) exhaustedWithRetryAfter(fault Fault, body []byte, attempts int, retryAfter time.Duration) error {
 	if fault.Transport() {
 		return TransportFaultError(a.ProviderID, a.Model, fault, attempts)
 	}
@@ -132,8 +318,6 @@ func (a ProviderAttempt) exhausted(fault Fault, body []byte, attempts int) error
 	if rejected, ok := AsProviderRequestRejected(err); ok {
 		rejected.responseBody = append([]byte(nil), body...)
 	}
-	if wait, ok := headerWait(a.Policy.WaitHeaders, fault.Header); ok {
-		declareRetryAfter(err, wait)
-	}
+	a.Policy.ApplyRetryAfter(err, fault, retryAfter)
 	return err
 }

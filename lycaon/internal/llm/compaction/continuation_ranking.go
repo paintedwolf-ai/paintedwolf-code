@@ -5,11 +5,19 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const maxContinuationSources = 80
+const maxRetainedRecordedSources = 16
 
-func mergeContinuationSources(prior *messageview.Continuation, current []messageview.ContinuationSource) []messageview.ContinuationSource {
+func continuationSourceLess(a, b messageview.ContinuationSource) bool {
+	if a.Ord != b.Ord {
+		return a.Ord < b.Ord
+	}
+	return a.MessageID < b.MessageID
+}
+
+func mergeAllContinuationSources(prior *messageview.Continuation, current []messageview.ContinuationSource) []messageview.ContinuationSource {
 	byID := make(map[string]messageview.ContinuationSource)
 	if prior != nil {
 		for _, row := range prior.Sources {
@@ -23,43 +31,95 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	for _, row := range byID {
 		rows = append(rows, row)
 	}
-	less := func(a, b messageview.ContinuationSource) bool {
-		if a.Ord != b.Ord {
-			return a.Ord < b.Ord
-		}
-		return a.MessageID < b.MessageID
+	sort.Slice(rows, func(i, j int) bool { return continuationSourceLess(rows[i], rows[j]) })
+	return rows
+}
+
+func capContinuationSources(rows []messageview.ContinuationSource, maxSources int, through int64) []messageview.ContinuationSource {
+	if maxSources <= 0 {
+		maxSources = DefaultCompactionConfig().MaxContinuationSources
 	}
-	sort.Slice(rows, func(i, j int) bool { return less(rows[i], rows[j]) })
-	if len(rows) <= maxContinuationSources {
+	if len(rows) <= maxSources {
 		return rows
 	}
 	selected := make(map[string]bool)
 	var out []messageview.ContinuationSource
-	for _, row := range rows {
-		if row.HasRecordedDetail() {
-			selected[row.MessageID] = true
-			out = append(out, row)
-			if len(out) == maxRecordedDetails {
+	// Retain the source that establishes the summary watermark until its
+	// page is evicted. Later references alone cannot establish coverage.
+	recordedCap := min(maxRetainedRecordedSources, maxSources)
+	if through > 0 {
+		for _, row := range rows {
+			if row.Ord == through && len(row.SummaryPages) > 0 {
+				selected[row.MessageID] = true
+				out = append(out, row)
 				break
 			}
 		}
 	}
+	for _, row := range rows {
+		if len(out) >= recordedCap {
+			break
+		}
+		if row.HasRecordedDetail() && !selected[row.MessageID] {
+			selected[row.MessageID] = true
+			out = append(out, row)
+		}
+	}
 	for _, allowRecall := range []bool{false, true} {
-		for i := len(rows) - 1; i >= 0 && len(out) < maxContinuationSources/2; i-- {
+		for i := len(rows) - 1; i >= 0 && len(out) < maxSources/2; i-- {
 			row := rows[i]
-			if (len(row.Handles) > 0 || row.Tool != "") && (row.Tool == "recall") == allowRecall && !selected[row.MessageID] {
+			if (len(row.Handles) > 0 || row.Tool != "") && (row.Tool == toolcontract.ToolRecall) == allowRecall && !selected[row.MessageID] {
 				selected[row.MessageID] = true
 				out = append(out, row)
 			}
 		}
 	}
-	for i := len(rows) - 1; i >= 0 && len(out) < maxContinuationSources; i-- {
+	// Retain oldest unsummarized references ahead of already-summarized plain
+	// rows so bounded retention does not drop gaps waiting for synthesis.
+	for _, row := range rows {
+		if len(out) >= maxSources {
+			break
+		}
+		if row.IsPendingReference() && !selected[row.MessageID] {
+			selected[row.MessageID] = true
+			out = append(out, row)
+		}
+	}
+	for i := len(rows) - 1; i >= 0 && len(out) < maxSources; i-- {
 		if !selected[rows[i].MessageID] {
 			out = append(out, rows[i])
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
+	sort.Slice(out, func(i, j int) bool { return continuationSourceLess(out[i], out[j]) })
 	return out
+}
+
+// omittedUnsummarizedOrd returns the lowest canonical Ord among unsummarized
+// sources in allSources that were dropped by bounded retention, or 0 if none.
+func omittedUnsummarizedOrd(allSources, retained []messageview.ContinuationSource) int64 {
+	kept := make(map[string]bool, len(retained))
+	for _, row := range retained {
+		kept[row.MessageID] = true
+	}
+	var minOrd int64
+	for _, row := range allSources {
+		if row.IsPendingReference() && !kept[row.MessageID] && row.Ord > 0 {
+			if minOrd == 0 || row.Ord < minOrd {
+				minOrd = row.Ord
+			}
+		}
+	}
+	return minOrd
+}
+
+func minPositiveOrd(a, b int64) int64 {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 || a < b {
+		return a
+	}
+	return b
 }
 
 // ContinuationRanker orders eligible references; coverage and retention remain host-owned.

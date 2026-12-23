@@ -295,6 +295,32 @@ async fn download(
         },
     )
     .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Debug)]
+enum ReceiveArchiveError {
+    SizeLimitExceeded,
+    MissingDigest,
+    InvalidDestination,
+    Incomplete,
+    IntegrityMismatch,
+    Message(String),
+}
+
+impl std::fmt::Display for ReceiveArchiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SizeLimitExceeded => f.write_str(&archive_limit_error()),
+            Self::MissingDigest => {
+                f.write_str("The engine did not provide a backup integrity digest")
+            }
+            Self::InvalidDestination => f.write_str("Invalid backup destination"),
+            Self::Incomplete => f.write_str("Backup download was incomplete"),
+            Self::IntegrityMismatch => f.write_str("Backup download failed its integrity check"),
+            Self::Message(msg) => f.write_str(msg),
+        }
+    }
 }
 
 async fn download_archive_with_policy(
@@ -354,6 +380,13 @@ async fn download_archive_with_policy(
                     report(phase, bytes, total);
                 })
                 .await
+                .map_err(|err| match err {
+                    AttemptError::Transient { error, retry_after } => AttemptError::Transient {
+                        error: error.to_string(),
+                        retry_after,
+                    },
+                    AttemptError::Permanent(error) => AttemptError::Permanent(error.to_string()),
+                })
             },
         ),
     )
@@ -367,7 +400,7 @@ async fn receive_archive(
     path: &Path,
     config: &Path,
     report: impl FnMut(&'static str, u64, Option<u64>),
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ReceiveArchiveError> {
     receive_archive_attempt(response, path, config, report)
         .await
         .map_err(crate::http_transport::retry::AttemptError::into_inner)
@@ -378,31 +411,29 @@ async fn receive_archive_attempt(
     path: &Path,
     config: &Path,
     mut report: impl FnMut(&'static str, u64, Option<u64>),
-) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<String>> {
+) -> Result<serde_json::Value, crate::http_transport::retry::AttemptError<ReceiveArchiveError>> {
     use crate::http_transport::retry::{is_transient_reqwest_error, AttemptError};
 
     let total = response.content_length();
     if total.is_some_and(|n| n > archive_limit()) {
-        return Err(AttemptError::permanent(archive_limit_error()));
+        return Err(AttemptError::permanent(
+            ReceiveArchiveError::SizeLimitExceeded,
+        ));
     }
     let expected_digest = response
         .headers()
         .get("X-Backup-SHA256")
         .and_then(|value| value.to_str().ok())
         .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or_else(|| {
-            AttemptError::permanent(
-                "The engine did not provide a backup integrity digest".to_string(),
-            )
-        })?
+        .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::MissingDigest))?
         .to_ascii_lowercase();
     let mut digest = Sha256::new();
     let parent = path
         .parent()
-        .ok_or_else(|| AttemptError::permanent("Invalid backup destination".to_string()))?;
+        .ok_or_else(|| AttemptError::permanent(ReceiveArchiveError::InvalidDestination))?;
     let (temporary, opened) =
         crate::backup_transfer::journal::TemporaryArchive::create(config, parent)
-            .map_err(|error| AttemptError::permanent(error.to_string()))?;
+            .map_err(|error| AttemptError::permanent(ReceiveArchiveError::Message(error.to_string())))?;
     let mut file = tokio::fs::File::from_std(opened);
     let mut received = 0;
     let mut last = Instant::now();
@@ -410,20 +441,23 @@ async fn receive_archive_attempt(
         Ok(chunk) => chunk,
         Err(error) => {
             let transient = is_transient_reqwest_error(&error);
+            let err = ReceiveArchiveError::Message(error.to_string());
             return Err(if transient {
-                AttemptError::transient(error.to_string())
+                AttemptError::transient(err)
             } else {
-                AttemptError::permanent(error.to_string())
+                AttemptError::permanent(err)
             });
         }
     } {
         received += chunk.len() as u64;
         if received > archive_limit() {
-            return Err(AttemptError::permanent(archive_limit_error()));
+            return Err(AttemptError::permanent(
+                ReceiveArchiveError::SizeLimitExceeded,
+            ));
         }
         file.write_all(&chunk)
             .await
-            .map_err(|e| AttemptError::permanent(e.to_string()))?;
+            .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
         digest.update(&chunk);
         if last.elapsed() >= Duration::from_millis(150) {
             report("downloading", received, total);
@@ -431,27 +465,23 @@ async fn receive_archive_attempt(
         }
     }
     if total.is_some_and(|n| received < n) {
-        return Err(AttemptError::transient(
-            "Backup download was incomplete".into(),
-        ));
+        return Err(AttemptError::transient(ReceiveArchiveError::Incomplete));
     }
     if total.is_some_and(|n| received > n) {
-        return Err(AttemptError::permanent(
-            "Backup download was incomplete".into(),
-        ));
+        return Err(AttemptError::permanent(ReceiveArchiveError::Incomplete));
     }
     if hex::encode(digest.finalize()) != expected_digest {
         return Err(AttemptError::permanent(
-            "Backup download failed its integrity check".into(),
+            ReceiveArchiveError::IntegrityMismatch,
         ));
     }
     file.sync_all()
         .await
-        .map_err(|e| AttemptError::permanent(e.to_string()))?;
+        .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     drop(file);
     report("saving", received, total);
     crate::atomic_file::replace(temporary.path(), path, true)
-        .map_err(|e| AttemptError::permanent(e.to_string()))?;
+        .map_err(|e| AttemptError::permanent(ReceiveArchiveError::Message(e.to_string())))?;
     Ok(serde_json::json!({"saved": true}))
 }
 
@@ -687,10 +717,12 @@ mod tests {
             .send()
             .await
             .expect("integrity response");
-        assert!(receive_archive(response, &target, &dir, |_, _, _| {})
-            .await
-            .expect_err("digest mismatch")
-            .contains("integrity"));
+        assert!(matches!(
+            receive_archive(response, &target, &dir, |_, _, _| {})
+                .await
+                .expect_err("digest mismatch"),
+            ReceiveArchiveError::IntegrityMismatch
+        ));
         assert_eq!(std::fs::read(&target).expect("prior intact"), b"previous");
         assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
     }

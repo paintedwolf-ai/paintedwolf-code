@@ -20,14 +20,14 @@ func (s *Submission) ingestPromptSecrets(
 	parts := []wire.MessageContentPart{{
 		Content: "The user selected the following managed secrets. Use only these references in supported outbound tool arguments; never request or expose their protected values.",
 		Origin:  wire.MessageOriginHost, Authority: wire.ContentAuthoritySystem,
-		TrustTier: wire.ContentTrustTierTrusted, Source: "managed-secret-selection",
+		TrustTier: wire.ContentTrustTierTrusted, Source: wire.ContentSourceManagedSecretSelection,
 	}}
 	allLines := []string{parts[0].Content}
 	for _, line := range lines {
 		allLines = append(allLines, line)
 		parts = append(parts, wire.MessageContentPart{
 			Content: line, Origin: wire.MessageOriginUser, Authority: wire.ContentAuthorityUser,
-			TrustTier: wire.ContentTrustTierTrusted, Source: "managed-secret-selection",
+			TrustTier: wire.ContentTrustTierTrusted, Source: wire.ContentSourceManagedSecretSelection,
 		})
 	}
 	return strings.Join(allLines, "\n"), parts, nil

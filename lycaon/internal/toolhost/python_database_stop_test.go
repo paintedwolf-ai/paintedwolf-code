@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -39,7 +40,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 		in             *portablepython.DatabaseSettlement
 		report         *pythonruntime.SettlementReport
 		wantNil        bool
-		wantCode       string
+		wantCode       policycode.Code
 		wantFlag       string
 		wantNotFlag    string
 		wantDBCommits  int64
@@ -52,7 +53,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 		{
 			name:     "conflict",
 			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: "stale_generation", Objects: []string{"notes"}},
-			wantCode: "COMMAND_DATABASE_STOPPED",
+			wantCode: policycode.CommandDatabaseStopped,
 			wantFlag: "database_conflict",
 		},
 		{
@@ -66,7 +67,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				CommittedSteps:   []string{"root:main"},
 				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
 			}).ToDatabaseSettlement(),
-			wantCode:       "COMMAND_DATABASE_STOPPED",
+			wantCode:       policycode.CommandDatabaseStopped,
 			wantFlag:       "database_partial_settlement",
 			wantDBCommits:  1,
 			wantOverlayPen: true,
@@ -82,7 +83,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 			report: &pythonruntime.SettlementReport{
 				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "a.txt"}}},
 			},
-			wantCode:      "COMMAND_DATABASE_STOPPED",
+			wantCode:      policycode.CommandDatabaseStopped,
 			wantFlag:      "database_partial_settlement",
 			wantDBCommits: 0,
 			wantPubFiles:  1,
@@ -90,7 +91,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 		{
 			name:     "discarded",
 			in:       &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseDiscarded, DiscardedStatements: 3},
-			wantCode: "COMMAND_DATABASE_STOPPED",
+			wantCode: policycode.CommandDatabaseStopped,
 			wantFlag: "database_discarded",
 		},
 		{
@@ -99,7 +100,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				Outcome:      portablepython.DatabaseRefused,
 				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}}},
 			},
-			wantCode: DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 			wantFlag: "database_review",
 		},
 		{
@@ -108,7 +109,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				Outcome:      portablepython.DatabaseRefused,
 				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}}},
 			},
-			wantCode:    DatabaseStoppedCode,
+			wantCode:    policycode.CommandDatabaseStopped,
 			wantFlag:    "database_denied",
 			wantNotFlag: "database_review",
 		},
@@ -117,10 +118,10 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 			in: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
-					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Code: shell.CodeShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
+					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
 				},
 			},
-			wantCode: shell.CodeShapeUnsupported,
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 		{
 			name: "unsupported_shape_after_published_root_preserves_confirmed_effects",
@@ -132,10 +133,10 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				CommittedSteps:   []string{"db_commit:a.db"},
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
 					{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: shell.CodeShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
+					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey), Objects: []string{"notes"}},
 				},
 			}).ToDatabaseSettlement(),
-			wantCode:      "COMMAND_DATABASE_STOPPED",
+			wantCode:      policycode.CommandDatabaseStopped,
 			wantFlag:      "database_partial_settlement",
 			wantDBCommits: 1,
 		},
@@ -148,10 +149,10 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				CommittedSteps: []string{"db_commit:a.db"},
 				RootOutcomes: []portablepython.DatabaseRootOutcome{
 					{Root: "a.db", Outcome: portablepython.DatabasePublished, Generation: 2},
-					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: shell.CodeShapeUnsupported, Reason: string(shell.ShapeNullableKey)},
+					{Root: "b.db", Outcome: portablepython.DatabaseRefused, Code: policycode.CommandDatabaseShapeUnsupported, Reason: string(shell.ShapeNullableKey)},
 				},
 			}).ToDatabaseSettlement(),
-			wantCode:      DatabaseStateUnverifiedCode,
+			wantCode:      policycode.CommandDatabaseStateUnverified,
 			wantFlag:      "database_uncertain",
 			wantDBCommits: 1,
 		},
@@ -164,7 +165,7 @@ func TestPythonDatabaseSettlementStopClassifications(t *testing.T) {
 				CommittedSteps: []string{"root:main"},
 				RootOutcomes:   []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 3}},
 			}).ToDatabaseSettlement(),
-			wantCode:      DatabaseStateUnverifiedCode,
+			wantCode:      policycode.CommandDatabaseStateUnverified,
 			wantFlag:      "database_uncertain",
 			wantDBCommits: 1,
 		},
@@ -204,7 +205,7 @@ func TestPythonTerminalRejectionPreservesConfirmedDatabaseEffects(t *testing.T) 
 	t.Parallel()
 	resp := &portablepython.ToolResponse{
 		Stop: &pythonruntime.TerminalStop{
-			Code:   pythonruntime.StopRevisionConflict,
+			Code:   policycode.CommandRevisionConflict,
 			Reason: "file changed concurrently",
 		},
 		Settlement: &pythonruntime.SettlementReport{
@@ -219,8 +220,8 @@ func TestPythonTerminalRejectionPreservesConfirmedDatabaseEffects(t *testing.T) 
 		},
 	}
 	got := pythonTerminalRejectionForTurn(resp, tools.ToolContext{})
-	if got == nil || got.Code != string(pythonruntime.StopRevisionConflict) {
-		t.Fatalf("got %+v, want %s", got, pythonruntime.StopRevisionConflict)
+	if got == nil || got.Code != policycode.CommandRevisionConflict {
+		t.Fatalf("got %+v, want %s", got, policycode.CommandRevisionConflict)
 	}
 	if got.Data["database_commits"] != int64(1) || got.Data["database_published_files"] != int64(1) || got.Data["prior_completed_effects"] != 2 || got.Data["database_restore_available"] != true || got.Data["database_overlay_pending"] != true {
 		t.Fatalf("confirmed database/file effects not preserved: %+v", got.Data)
@@ -230,11 +231,11 @@ func TestPythonTerminalRejectionPreservesConfirmedDatabaseEffects(t *testing.T) 
 func TestDatabaseStopHandlesConflictAndUnsupportedShape(t *testing.T) {
 	t.Parallel()
 	shape := DatabaseStop(shell.Unsupported, &shell.UnsupportedShapeError{
-		Code:   shell.CodeShapeUnsupported,
+		Code:   policycode.CommandDatabaseShapeUnsupported,
 		Reason: shell.ShapeCrossTableTrigger,
 		Object: "events",
 	}, shell.Result{})
-	if shape.Code != shell.CodeShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeCrossTableTrigger) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
+	if shape.Code != policycode.CommandDatabaseShapeUnsupported || shape.Data["database_shape_reason"] != string(shell.ShapeCrossTableTrigger) || !slices.Equal(shape.Data["database_objects"].([]string), []string{"events"}) {
 		t.Fatalf("unexpected shape stop: %+v", shape)
 	}
 	conflict := DatabaseStop(shell.Stale, &shell.ConflictError{
@@ -461,7 +462,7 @@ func assertSuppressedDatabaseDelivery(t *testing.T, code string, refusal *guidan
 		t.Fatalf("unexpected matched rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 	}
 	assertRuleBranchTaken(t, obs, code, "when", 1, 0)
-	if code == DatabaseStoppedCode {
+	if code == policycode.CommandDatabaseStopped.String() {
 		assertRuleBranchTaken(t, obs, code, "steps[0].when", 0, 1)
 		assertRuleBranchTaken(t, obs, code, "steps[1].when", 0, 1)
 	}
@@ -563,7 +564,7 @@ db2.close()
 			View:        "primary",
 			Surface:     "agent",
 			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
@@ -587,15 +588,15 @@ db2.close()
 			t.Fatalf("first root committed despite second root unsupported shape: rows=%s", got)
 		}
 		stop := PythonDatabaseSettlementStop(resp.Databases, resp.Settlement)
-		if stop == nil || stop.Code != shell.CodeShapeUnsupported {
-			t.Fatalf("got %+v, want %s", stop, shell.CodeShapeUnsupported)
+		if stop == nil || stop.Code != policycode.CommandDatabaseShapeUnsupported {
+			t.Fatalf("got %+v, want %s", stop, policycode.CommandDatabaseShapeUnsupported)
 		}
 		refusal, obs := env.evaluateDelivery(t, code, stop)
 		d := refusalDetails(t, refusal)
-		if !slices.Equal(refusal.Facts.Codes, []string{shell.CodeShapeUnsupported}) || d[oar.PolicyRuleDetailKey] != shell.CodeShapeUnsupported {
+		if !slices.Equal(refusal.Facts.Codes, []string{policycode.CommandDatabaseShapeUnsupported.String()}) || d[oar.PolicyRuleDetailKey] != policycode.CommandDatabaseShapeUnsupported.String() {
 			t.Fatalf("unexpected shape rule/code: codes=%v rule=%v", refusal.Facts.Codes, d[oar.PolicyRuleDetailKey])
 		}
-		assertRuleBranchTaken(t, obs, shell.CodeShapeUnsupported, "when", 1, 0)
+		assertRuleBranchTaken(t, obs, policycode.CommandDatabaseShapeUnsupported.String(), "when", 1, 0)
 		if d["database_commits"] != int64(0) || d["database_published_files"] != int64(0) || d["program_completed_effects"] != int64(0) || d["program_uncertain_effects"] != int64(0) || d["program_effects_final"] != true || d["database_shape_reason"] != string(shell.ShapeNullableKey) {
 			t.Fatalf("unexpected delivered shape facts: %+v", d)
 		}
@@ -623,7 +624,7 @@ for name in (%q, %q):
 			View:        "primary",
 			Surface:     "agent",
 			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
@@ -696,7 +697,7 @@ with open("/workspace/doc.txt", "w") as f:
 			View:        "primary",
 			Surface:     "agent",
 			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
@@ -754,7 +755,7 @@ db.close()
 			View:        "primary",
 			Surface:     "agent",
 			Store:       env.memStore,
-			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{

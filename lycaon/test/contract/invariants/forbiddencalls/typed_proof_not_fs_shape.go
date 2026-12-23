@@ -17,24 +17,35 @@ var typedProofNotFSShape = []invariants.Invariant{{
 		invariants.Package("internal/workflow/gates"),
 	},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: "os", Name: "ReadDir"},
+			{Pkg: "path/filepath", Name: "Walk"},
+			{Pkg: "path/filepath", Name: "WalkDir"},
+			{Pkg: "io/fs", Name: "WalkDir"},
+		}
 		files := r.GoFiles(invariants.Production,
 			"internal/session/workercompletion",
 			"internal/session/closeoutassembly",
 			"internal/workflow/gates",
 		)
 		for _, f := range files {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				forbidden := (pkg == "os" && name == "ReadDir") ||
-					(pkg == "path/filepath" && (name == "Walk" || name == "WalkDir")) ||
-					(pkg == "io/fs" && name == "WalkDir") ||
-					name == "Readdir" || name == "Readdirnames"
-				if !forbidden {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if r.Exempt(f.Rel) {
+					return
+				}
+				r.ReportAt(ref.Pos, "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", ref.Object)
+			}, targets...)
+			// Match Readdir and Readdirnames by name because interfaces and other
+			// file-like types share these method names beyond *os.File.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				name := invariants.CalleeName(call)
+				if name != "Readdir" && name != "Readdirnames" {
 					return
 				}
 				if r.Exempt(f.Rel) {
 					return
 				}
-				r.ReportAt(call.Pos(), "%s.%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", pkg, name)
+				r.ReportAt(call.Pos(), "%s inspects filesystem directory shape; completion and gate proof must come from typed facts (GB10 I8)", name)
 			})
 		}
 	},

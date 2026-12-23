@@ -30,14 +30,14 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	case "apply", "drop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err == nil && !quiet && sub == "drop" && res.Status == "completed" && strings.TrimSpace(res.Diagnostics) == "" {
+		if err == nil && !quiet && sub == "drop" && res.Status == git.OperationCompleted && strings.TrimSpace(res.Diagnostics) == "" {
 			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, res.Before.Stash)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	case "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		applied, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "apply", Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err != nil || applied.Status != "completed" && applied.Status != "no_op" {
+		if err != nil || !applied.Status.Succeeded() {
 			return settleOperate(ctx, p, applied, out, stderr, quiet, err)
 		}
 		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
@@ -53,17 +53,17 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		rawPaths := append(append([]string{}, rest...), after...)
 		paths, err := expandStashPaths(ctx, p, dir, repo.Root, rawPaths, includeUntracked)
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		if len(paths) == 0 {
 			if !quiet {
 				_, _ = io.WriteString(out, "No local changes to save\n")
 			}
-			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
 		msg, _ := optionValue(p.Argv, "-m")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked, Paths: paths})
-		if err == nil && res.Status == "completed" {
+		if err == nil && res.Status == git.OperationCompleted {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 			if !quiet && strings.TrimSpace(res.Diagnostics) == "" {
 				_, _ = fmt.Fprintf(out, "Saved working directory and index state (%s)\n", shortSHA(res.After.Stash))
@@ -87,7 +87,7 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	switch {
 	case p.Argv.EndOfOptions:
 		if len(before) > 1 {
-			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF before --"), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF before --"), toolcontract.EffectNone)
 		}
 		ref = firstOrEmpty(before)
 		rawPaths = after
@@ -95,7 +95,7 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		ref = "HEAD"
 	case mode == "soft" || mode == "hard" || mode == "keep" || mode == "merge":
 		if len(before) > 1 {
-			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF with --"+mode), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF with --"+mode), toolcontract.EffectNone)
 		}
 		ref = before[0]
 	case len(before) == 1:
@@ -108,11 +108,11 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		rawPaths = before
 	}
 	if len(rawPaths) > 0 && mode != "" && mode != "mixed" {
-		return settleMutationError(operandInvalid(p.command.spec, rawPaths[0], "cannot combine --"+mode+" with paths"), toolcontract.NoEffect)
+		return settleMutationError(operandInvalid(p.command.spec, rawPaths[0], "cannot combine --"+mode+" with paths"), toolcontract.EffectNone)
 	}
 	paths, err := repoRelPaths(ctx, p, dir, repo.Root, rawPaths)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "reset", Mode: mode, Ref: ref, Paths: paths})
@@ -133,7 +133,7 @@ func runClean(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	}
 	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "clean", Mode: mode, Paths: paths})
@@ -151,11 +151,11 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		bound, err := p.paths.Bind(ctx, target, true)
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		failed := true
 		defer func() { done(failed) }()
@@ -166,7 +166,7 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		addErr := p.owners.Git.AddWorktree(ctx, repo.Root, bound.Resolved.Abs, branch, baseRef)
 		failed = addErr != nil
 		if addErr != nil {
-			return settleGitError(addErr, stderr, toolcontract.NoEffect)
+			return settleGitError(addErr, stderr, toolcontract.EffectNone)
 		}
 		tc.RecordCheckoutCreated(context.WithoutCancel(ctx), bound.Resolved.Abs, p.activityID(tc))
 	case "remove":
@@ -176,36 +176,36 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		}
 		bound, err := p.paths.Bind(ctx, target, true)
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		// Removing the directory's own entry writes its parent, as creating
 		// it did.
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, filepath.Dir(bound.Resolved.Abs))
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		failed := true
 		defer func() { done(failed) }()
 		if err := p.prepareWorktree(ctx); err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		removeErr := p.owners.Git.RemoveWorktree(ctx, repo.Root, bound.Resolved.Abs)
 		failed = removeErr != nil
 		if removeErr != nil {
-			return settleGitError(removeErr, stderr, toolcontract.NoEffect)
+			return settleGitError(removeErr, stderr, toolcontract.EffectNone)
 		}
 		tc.NotifyCheckoutChange(context.WithoutCancel(ctx), repo.Root)
 	case "prune":
 		ctx, done, err := bindTargetLaunch(ctx, p, tc)
 		if err != nil {
-			return settleMutationError(err, toolcontract.NoEffect)
+			return settleMutationError(err, toolcontract.EffectNone)
 		}
 		failed := true
 		defer func() { done(failed) }()
 		pruneErr := p.owners.Git.PruneWorktrees(ctx, repo.Root)
 		failed = pruneErr != nil
 		if pruneErr != nil {
-			return settleGitError(pruneErr, stderr, toolcontract.NoEffect)
+			return settleGitError(pruneErr, stderr, toolcontract.EffectNone)
 		}
 		tc.NotifyCheckoutChange(context.WithoutCancel(ctx), repo.Root)
 	}

@@ -433,7 +433,7 @@ func runReachScenario(t *testing.T, oracle *reachOracle, sc reachScenario) reach
 	phase := "work"
 	if sc.workflow != "" {
 		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: sc.workflow, WorkflowVersion: activeWorkflowVersion(sc.workflow),
+			WorkflowID: sc.workflow, WorkflowVersion: activeWorkflowVersion(t, h, sc.workflow),
 		})
 		testutil.FailErr(t, "start "+sc.workflow, err)
 		phase = run.CurrentPhase

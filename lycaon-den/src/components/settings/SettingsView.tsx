@@ -8,11 +8,7 @@ import type { createProjectsStore } from "../../store/projects-store.ts";
 import {
   useSettingsBackend,
 } from "../../settings/settings-backend.ts";
-import {
-  type AdvancedSettingsTab,
-  type GeneralSettingsTab,
-  type SettingsSection,
-} from "../../settings/settings-nav-model.ts";
+import { type AdvancedSettingsTab, type GeneralSettingsTab } from "../../settings/settings-nav-model.ts";
 import {
   DEVICE_TO_MIRROR_SECTION,
   PROJECT_SETTINGS_OVERLAY_COPY,
@@ -37,6 +33,7 @@ import {
   revealSettingAnchor,
   settleSettingReveal,
 } from "../../settings/settings-reveal.ts";
+import { type SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;
 

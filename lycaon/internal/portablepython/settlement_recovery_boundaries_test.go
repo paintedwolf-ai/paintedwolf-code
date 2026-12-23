@@ -157,8 +157,8 @@ db = sqlite3.connect(os.environ['db'] + '/` + name + `')
 db.execute("INSERT INTO notes VALUES(2,'from-mixed')")
 db.commit()
 db.close()
-open("/workspace/a.txt", "w").write("alpha")
-open("/workspace/b.txt", "w").write("beta")
+open("a.txt", "w").write("alpha")
+open("b.txt", "w").write("beta")
 `
 		req := portablepython.ToolRequest{
 			ExecutionID:  execID,
@@ -184,7 +184,7 @@ open("/workspace/b.txt", "w").write("beta")
 		reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
 		testutil.FailErr(t, "reopen store", err)
 		dec, ok, err := reopened.Load(execID)
-		if err != nil || !ok || dec.AppliedMutations["workspace/default/a.txt"] != "" {
+		if err != nil || !ok || len(dec.AppliedMutations) != 0 {
 			t.Fatalf("expected a.txt absent from AppliedMutations before save, ok=%t err=%v applied=%v", ok, err, dec.AppliedMutations)
 		}
 
@@ -234,8 +234,8 @@ open("/workspace/b.txt", "w").write("beta")
 				},
 			},
 			RawArgs: map[string]any{"code": `
-open("/workspace/a.txt", "w").write("alpha")
-open("/workspace/b.txt", "w").write("beta")
+open("a.txt", "w").write("alpha")
+open("b.txt", "w").write("beta")
 `},
 		}
 		resp1, err := svc1.ExecuteTool(t.Context(), req)
@@ -291,7 +291,7 @@ func TestExternalConflictPreservedEvenWithEqualBytes(t *testing.T) {
 				return nil
 			},
 		},
-		RawArgs: map[string]any{"code": `open("/workspace/a.txt", "w").write("v2")`},
+		RawArgs: map[string]any{"code": `open("a.txt", "w").write("v2")`},
 	}
 	resp1, err := svc1.ExecuteTool(t.Context(), req)
 	testutil.FailErr(t, "external conflict run", err)
@@ -351,7 +351,7 @@ db = sqlite3.connect(os.environ['db'] + '/` + name + `')
 db.execute("INSERT INTO notes VALUES(2,'conflict-save-fail')")
 db.commit()
 db.close()
-open("/workspace/a.txt", "w").write("agent-edit")
+open("a.txt", "w").write("agent-edit")
 `},
 		}
 		_, err := svc1.ExecuteTool(t.Context(), req)
@@ -409,7 +409,7 @@ db = sqlite3.connect(os.environ['db'] + '/` + name + `')
 db.execute("INSERT INTO notes VALUES(2,'outbox-del')")
 db.commit()
 db.close()
-open("/workspace/a.txt", "w").write("agent-edit")
+open("a.txt", "w").write("agent-edit")
 `},
 			}
 			_, err := svc1.ExecuteTool(t.Context(), req)
@@ -465,7 +465,7 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{}, errors.New("database authority denied")
 			},
-			RawArgs: map[string]any{"code": `open("/workspace/bypassed.txt", "w").write("nope")`},
+			RawArgs: map[string]any{"code": `open("bypassed.txt", "w").write("nope")`},
 		})
 		if err == nil {
 			t.Fatal("expected fail-closed error when req.Databases returns an error")
@@ -498,7 +498,7 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 					Roots:     map[string]string{"broken.db": "/nonexistent/broken.db"},
 				}, nil
 			},
-			RawArgs: map[string]any{"code": `open("/workspace/bypassed.txt", "w").write("nope")`},
+			RawArgs: map[string]any{"code": `open("bypassed.txt", "w").write("nope")`},
 		})
 		if err == nil {
 			t.Fatal("expected fail-closed error when workspace session initialization fails")
@@ -527,7 +527,7 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{}, nil
 			},
-			RawArgs: map[string]any{"code": `open("/workspace/ok.txt", "w").write("durable")`},
+			RawArgs: map[string]any{"code": `open("ok.txt", "w").write("durable")`},
 		})
 		testutil.FailErr(t, "empty databases file-only run", err)
 		if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {

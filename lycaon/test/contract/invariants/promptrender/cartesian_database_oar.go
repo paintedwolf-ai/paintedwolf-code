@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -76,7 +77,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							want++
 						}
 					}
-					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
+					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
 					if want == 0 && strings.Contains(obs.Body, "visible.db") {
@@ -121,7 +122,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Reason:  "stale_generation",
 				Objects: []string{"session_notes"},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "conflict-after-prior-commit",
@@ -134,7 +135,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 					{Root: "root2.db", Outcome: portablepython.DatabaseRefused, Reason: "stale_generation"},
 				},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "partial-settlement-db-and-restore",
@@ -147,7 +148,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
 				},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "partial-settlement-files-only",
@@ -158,7 +159,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			fileReport: &pythonruntime.SettlementReport{
 				Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}}},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "discarded",
@@ -166,7 +167,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Outcome:             portablepython.DatabaseDiscarded,
 				DiscardedStatements: 2,
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "review-pending",
@@ -177,7 +178,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionPending}},
 				},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "review-denied",
@@ -188,7 +189,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 					{Root: "root.db", Outcome: portablepython.DatabaseRefused, Reason: string(shell.ReviewDenied), Review: &shell.StagedReviewRecord{Decision: shell.ReviewDecisionDenied}},
 				},
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "resource-limit",
@@ -196,7 +197,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  string(shell.BudgetExceeded),
 			},
-			wantCode: toolhost.DatabaseStoppedCode,
+			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
 			name: "recovery",
@@ -204,7 +205,7 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 				Outcome: portablepython.DatabaseRefused,
 				Reason:  string(shell.Recovery),
 			},
-			wantCode: toolhost.DatabaseStateUnverifiedCode,
+			wantCode: policycode.CommandDatabaseStateUnverified,
 		},
 		{
 			name: "interrupted",
@@ -214,45 +215,45 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 					{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2},
 				},
 			},
-			wantCode: toolhost.DatabaseStateUnverifiedCode,
+			wantCode: policycode.CommandDatabaseStateUnverified,
 		},
 		{
 			name: "shape-nullable-key",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
-				Code:    shell.CodeShapeUnsupported,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
 				Reason:  string(shell.ShapeNullableKey),
 				Objects: []string{"session_notes"},
 			},
-			wantCode: shell.CodeShapeUnsupported,
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 		{
 			name: "shape-without-rowid",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
-				Code:    shell.CodeShapeUnsupported,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
 				Reason:  string(shell.ShapeWithoutRowIDSchemaChange),
 				Objects: []string{"kv"},
 			},
-			wantCode: shell.CodeShapeUnsupported,
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 		{
 			name: "shape-cross-table-trigger",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
-				Code:    shell.CodeShapeUnsupported,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
 				Reason:  string(shell.ShapeCrossTableTrigger),
 				Objects: []string{"events"},
 			},
-			wantCode: shell.CodeShapeUnsupported,
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 		{
 			name: "shape-generic",
 			settlement: &portablepython.DatabaseSettlement{
 				Outcome: portablepython.DatabaseRefused,
-				Code:    shell.CodeShapeUnsupported,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
 			},
-			wantCode: shell.CodeShapeUnsupported,
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
 		},
 	}
 	for _, cell := range cells {

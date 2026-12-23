@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -666,21 +667,21 @@ func classifyRootFailure(rootName, opID string, summary shell.StagedChangeSummar
 	}
 	var shapeErr *shell.UnsupportedShapeError
 	if errors.As(err, &shapeErr) {
-		ro.Code = shapeErr.Code
+		ro.Code = policycode.CommandDatabaseShapeUnsupported
 		ro.Reason = string(shapeErr.Reason)
 		ro.Objects = []string{shapeErr.Object}
 		return ro
 	}
 	var conflictErr *shell.ConflictError
 	if errors.As(err, &conflictErr) {
-		ro.Code = "COMMAND_DATABASE_STOPPED"
+		ro.Code = policycode.CommandDatabaseStopped
 		ro.Reason = conflictErr.Reason
 		if len(conflictErr.Objects) > 0 {
 			ro.Objects = slices.Clone(conflictErr.Objects)
 		}
 		return ro
 	}
-	ro.Code = "COMMAND_DATABASE_STOPPED"
+	ro.Code = policycode.CommandDatabaseStopped
 	return ro
 }
 

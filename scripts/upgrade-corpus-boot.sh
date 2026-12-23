@@ -134,7 +134,10 @@ boot_one() {
   config_dir="${tmp}/config"
   project_abs="${tmp}/project-root"
   mkdir -p "${config_dir}"
-  python3 "${ROOT}/scripts/upgrade-fixture-files.py" materialize "${src}" "${config_dir}"
+  python3 "${ROOT}/scripts/upgrade-fixture-files.py" materialize "${src}" "${config_dir}" || {
+    rm -rf "${tmp}"
+    return 1
+  }
   if [[ -d "${src}/extensions-cache" ]]; then
     cp -a "${src}/extensions-cache" "${config_dir}/extensions-cache"
   fi
@@ -195,7 +198,7 @@ boot_one() {
     if base="$(upgrade_owned_base "${config_dir}" "${pid}")" &&
        body="$(curl -sf --max-time 2 "${base}/health" 2>/dev/null)"; then
       status="$(jq -r '.status // empty' <<<"${body}")"
-      if [[ "${status}" == "ok" || "${status}" == "degraded" || "${status}" == "recovery" ]]; then
+      if upgrade_store_answered "${status}"; then
         break
       fi
     fi
@@ -211,6 +214,13 @@ boot_one() {
   if ! upgrade_store_health_matches "${body}" "${baseline}"; then
     echo "fixture ${name}: health disagrees with the current baseline: ${body}" >&2
     cat "${log}" >&2 || true
+    if [[ "${status}" == recovery ]] && jq -e --argjson health "${body}" '
+        .compatible == false and .schema_version == .store_schema_version and
+        .recovery_reason == "schema_mismatch" and .recovery_reason == $health.recovery_reason
+      ' <<<"${baseline}" >/dev/null; then
+      finish 67
+      return $?
+    fi
     finish 1
     return 1
   fi
@@ -225,8 +235,12 @@ boot_one() {
   http_code="$(curl -s -o /dev/null -w '%{http_code}' \
     -H "Authorization: Bearer ${token}" \
     "${base}/v1/projects/${project_id}")"
-  if [[ "${http_code}" != "200" ]]; then
+  if [[ "${http_code}" == "404" ]]; then
     echo "fixture ${name}: seeded project missing — re-seed with upgrade:corpus:seed" >&2
+    finish 66
+    return $?
+  elif [[ "${http_code}" != "200" ]]; then
+    echo "fixture ${name}: project lookup failed (HTTP ${http_code})" >&2
     finish 1
     return 1
   fi
@@ -243,13 +257,13 @@ boot_one() {
 
   local msgs tool_hit
   msgs="$(curl -sf -H "Authorization: Bearer ${token}" \
-    "${base}/v1/sessions/${session_id}/messages")"
+    "${base}/v1/sessions/${session_id}/messages")" || { finish 1; return 1; }
   tool_hit="$(jq -r --arg id "${tool_id}" \
-    '.messages[]? | select(.id==$id and .role=="tool") | .id' <<<"${msgs}" | head -n1)"
+    'first(.messages[] | select(.id==$id and .role=="tool") | .id) // empty' <<<"${msgs}")" || { finish 1; return 1; }
   if [[ -z "${tool_hit}" ]]; then
     echo "fixture ${name}: tool_result missing — seed recipe incomplete" >&2
-    finish 1
-    return 1
+    finish 65
+    return $?
   fi
 
   python3 "${ROOT}/scripts/upgrade-corpus-semantics.py" verify --base "${base}" \
@@ -262,6 +276,17 @@ boot_one() {
   return 0
 }
 
+expect_boot_failure() {
+  local fixture="$1" expected="$2" status=0
+  boot_one "${fixture}" >"${fixture}.log" 2>&1 || status=$?
+  if (( status != expected )); then
+    echo "error: ${fixture##*/} expected exit ${expected}, got ${status}" >&2
+    cat "${fixture}.log" >&2
+    return 1
+  fi
+  echo "self-test: ${fixture##*/} (exit ${status}) — ok" >&2
+}
+
 run_self_test() {
   local self_root base_fix
   self_root="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-self.XXXXXX")"
@@ -269,51 +294,20 @@ run_self_test() {
   base_fix="${self_root}/current"
   bash "${ROOT}/scripts/upgrade-corpus-seed.sh" --out "${base_fix}" --sidecar "${SIDECAR}"
 
-  local d1
-  d1="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-neg-project.XXXXXX")"
-  cp -a "${base_fix}/." "${d1}/"
-  jq '.project_id = "00000000-0000-0000-0000-000000000000"' "${d1}/MANIFEST.json" >"${d1}/MANIFEST.json.tmp"
-  mv "${d1}/MANIFEST.json.tmp" "${d1}/MANIFEST.json"
-  local err1=0
-  local out1
-  boot_one "${d1}" >"${self_root}/case-1.log" 2>&1 || err1=$?
-  out1="$(cat "${self_root}/case-1.log")"
-  rm -rf "${d1}"
-  if [[ ${err1} -eq 0 ]] || ! grep -q 'seeded project missing' <<<"${out1}"; then
-    echo "error: negative missing-project expected exit 1 with 'seeded project missing'; got ${err1}: ${out1}" >&2
-    return 1
-  fi
-  echo "self-test: missing project — ok" >&2
+  local project="${self_root}/missing-project" tool="${self_root}/missing-tool" shape="${self_root}/changed-shape"
+  local missing="00000000-0000-0000-0000-000000000000"
+  cp -a "${base_fix}" "${project}"
+  jq --arg id "${missing}" '.project_id = $id' "${base_fix}/MANIFEST.json" >"${project}/MANIFEST.json"
+  expect_boot_failure "${project}" 66
 
-  local d2
-  d2="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-neg-tool.XXXXXX")"
-  cp -a "${base_fix}/." "${d2}/"
-  jq '.tool_result_message_id = "00000000-0000-0000-0000-000000000000"' "${d2}/MANIFEST.json" >"${d2}/MANIFEST.json.tmp"
-  mv "${d2}/MANIFEST.json.tmp" "${d2}/MANIFEST.json"
-  local err2=0
-  local out2
-  boot_one "${d2}" >"${self_root}/case-2.log" 2>&1 || err2=$?
-  out2="$(cat "${self_root}/case-2.log")"
-  rm -rf "${d2}"
-  if [[ ${err2} -eq 0 ]] || ! grep -q 'tool_result missing' <<<"${out2}"; then
-    echo "error: negative missing-tool_result expected exit 1 with 'tool_result missing'; got ${err2}: ${out2}" >&2
-    return 1
-  fi
-  echo "self-test: missing tool_result — ok" >&2
+  cp -a "${base_fix}" "${tool}"
+  jq --arg id "${missing}" '.tool_result_message_id = $id' "${base_fix}/MANIFEST.json" >"${tool}/MANIFEST.json"
+  expect_boot_failure "${tool}" 65
 
-  local d3
-  d3="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-mismatch.XXXXXX")"
-  cp -a "${base_fix}/." "${d3}/"
-  sqlite3 "${d3}/store.db" 'CREATE INDEX rehearsal_extra_index ON projects(id);'
-  local out3 err3=0
-  boot_one "${d3}" >"${self_root}/case-3.log" 2>&1 || err3=$?
-  out3="$(cat "${self_root}/case-3.log")"
-  rm -rf "${d3}"
-  if [[ ${err3} -eq 0 ]]; then
-    echo "error: changed shape must fail the upgrade gate; got ${err3}: ${out3}" >&2
-    return 1
-  fi
-  echo "self-test: equal-marker shape mismatch — ok" >&2
+  cp -a "${base_fix}" "${shape}"
+  sqlite3 "${shape}/store.db" 'CREATE INDEX rehearsal_extra_index ON projects(id);'
+  jq --arg digest "$(sha256_hex "${shape}/store.db")" '.store_sha256 = $digest' "${base_fix}/MANIFEST.json" >"${shape}/MANIFEST.json"
+  expect_boot_failure "${shape}" 67
 
   local before after
   before="$(sha256 "${base_fix}/store.db" | awk '{print $1}')"

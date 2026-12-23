@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -79,24 +80,22 @@ type providerRoutingWire struct {
 }
 
 type Request struct {
-	Model                string                   `json:"model"`
-	Messages             []Message                `json:"messages"`
-	Stream               bool                     `json:"stream,omitempty"`
-	MaxTokens            int                      `json:"max_tokens,omitempty"`
-	MaxCompletionTokens  int                      `json:"max_completion_tokens,omitempty"`
-	Temperature          float32                  `json:"temperature,omitempty"`
-	ReasoningEffort      string                   `json:"reasoning_effort,omitempty"`
-	Thinking             *thinkingTypeWire        `json:"thinking,omitempty"`
-	Reasoning            *modelcall.ReasoningWire `json:"reasoning,omitempty"`
-	Provider             *providerRoutingWire     `json:"provider,omitempty"`
-	Tools                []openai.Tool            `json:"tools,omitempty"`
-	ToolChoice           string                   `json:"tool_choice,omitempty"`
-	StreamOptions        *openai.StreamOptions    `json:"stream_options,omitempty"`
-	PromptCacheKey       string                   `json:"prompt_cache_key,omitempty"`
-	PromptCacheRetention string                   `json:"prompt_cache_retention,omitempty"`
-	// CacheControl asks OpenRouter to place Anthropic's automatic breakpoint.
-	CacheControl   *cacheControlWire             `json:"cache_control,omitempty"`
-	ResponseFormat *modelcall.ResponseFormatWire `json:"response_format,omitempty"`
+	Model                string                        `json:"model"`
+	Messages             []Message                     `json:"messages"`
+	Stream               bool                          `json:"stream,omitempty"`
+	MaxTokens            int                           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens  int                           `json:"max_completion_tokens,omitempty"`
+	Temperature          float32                       `json:"temperature,omitempty"`
+	ReasoningEffort      string                        `json:"reasoning_effort,omitempty"`
+	Thinking             *thinkingTypeWire             `json:"thinking,omitempty"`
+	Reasoning            *modelcall.ReasoningWire      `json:"reasoning,omitempty"`
+	Provider             *providerRoutingWire          `json:"provider,omitempty"`
+	Tools                []openai.Tool                 `json:"tools,omitempty"`
+	ToolChoice           string                        `json:"tool_choice,omitempty"`
+	StreamOptions        *openai.StreamOptions         `json:"stream_options,omitempty"`
+	PromptCacheKey       string                        `json:"prompt_cache_key,omitempty"`
+	PromptCacheRetention string                        `json:"prompt_cache_retention,omitempty"`
+	ResponseFormat       *modelcall.ResponseFormatWire `json:"response_format,omitempty"`
 }
 
 type chatCompletionResponseWire struct {
@@ -186,40 +185,63 @@ func responseEnvelopeError(topError, choiceError json.RawMessage, finishReason o
 const toolChoiceNone = "none"
 
 func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, stream bool, opts controlOpts) ([]byte, error) {
-	model := p.ResolveModel(req)
+	return encodeChatCompletionRequestWithProvenance(&req, p, stream, opts)
+}
+
+func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest, p *Provider, stream bool, opts controlOpts) ([]byte, error) {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
+	rawOrigMsgs := req.Messages
+	var preOrigins [][]int
+	mergedMsgs := req.Messages
 	if p.profile.SystemPreambleOnly {
-		req.Messages = providerwire.SystemPreamble(req.Messages)
+		mergedMsgs, preOrigins = providerwire.SystemPreambleWithProvenance(req.Messages)
+	} else {
+		preOrigins = make([][]int, len(req.Messages))
+		for i := range req.Messages {
+			preOrigins[i] = []int{i}
+		}
 	}
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	controls := p.resolveRequestControls(req, model, opts)
+	rules := req.EffectiveCatalogRules()
+	preparedMsgs := providerwire.PrepareMessagesForVision(mergedMsgs, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	controls := p.resolveRequestControlsWith(rules, projReq, model, opts)
 	// Cache gates use the resolved wire model id and its catalog facts.
-	req.Model = model
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	projReq.Model = model
+	proj := providerwire.ProjectPromptCacheForRouteWith(rules, p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	msgProj := MessageProjection{
+		RoundTripToolCallIDs:    p.profile.RoundTripsToolCallID(),
+		ToolCallIDStyle:         p.profile.ToolCallID,
+		ReasoningWire:           p.profile.ReasoningWire,
+		GoogleThoughtSignatures: p.profile.GoogleThoughtSignatures,
+		ProviderID:              p.id,
+		Model:                   model,
+		ModelIDNamespace:        p.profile.ModelIDNamespace,
+		Rules:                   rules,
+		Vision:                  vision,
+		SessionID:               req.Debug.SessionID,
+		PromptCache:             proj,
+		ToolResultImages:        p.profile.ToolResultImages,
+	}
+	var wireMessages []Message
+	if req.Provenance != nil {
+		var wireEntries []providerwire.SequentialWireMessage
+		wireMessages, wireEntries = projectMessagesWithOrigins(preparedMsgs, preOrigins, rawOrigMsgs, msgProj)
+		attachWireProvenanceFromOrigins(req, rawOrigMsgs, wireEntries)
+	} else {
+		wireMessages = ProjectMessages(preparedMsgs, msgProj)
+	}
 	wire := Request{
-		Model: model,
-		Messages: ProjectMessages(req.Messages, MessageProjection{
-			RoundTripToolCallIDs:    p.profile.RoundTripsToolCallID(),
-			ToolCallIDStyle:         p.profile.ToolCallID,
-			ReasoningWire:           p.profile.ReasoningWire,
-			GoogleThoughtSignatures: p.profile.GoogleThoughtSignatures,
-			ProviderID:              p.id,
-			Model:                   model,
-			Vision:                  vision,
-			SessionID:               req.Debug.SessionID,
-			PromptCache:             proj,
-			ToolResultImages:        p.profile.ToolResultImages,
-		}),
+		Model:                model,
+		Messages:             wireMessages,
 		Stream:               stream,
 		ReasoningEffort:      controls.ReasoningEffort,
 		Thinking:             controls.Thinking,
 		Reasoning:            controls.Reasoning,
 		PromptCacheKey:       proj.PromptCacheKey,
 		PromptCacheRetention: proj.PromptCacheRetention,
-	}
-	if proj.RequestMarker {
-		wire.CacheControl = &cacheControlWire{Type: cacheControlEphemeral}
 	}
 	if p.profile.RequireProviderParameters {
 		wire.Provider = &providerRoutingWire{RequireParameters: true}
@@ -256,8 +278,11 @@ type MessageProjection struct {
 	ReasoningWire           providerprofile.ReasoningWireStyle
 	GoogleThoughtSignatures bool
 	// ProviderID and Model gate that echo to reasoning this exact pair produced.
-	ProviderID  string
-	Model       string
+	ProviderID       string
+	Model            string
+	ModelIDNamespace providerkind.ModelIDNamespace
+	// Rules pins one catalog-rules generation across correlated request lookups.
+	Rules       *providerprofile.CatalogRules
 	Vision      bool
 	SessionID   string
 	PromptCache providerwire.PromptCacheProjection
@@ -270,12 +295,18 @@ type MessageProjection struct {
 // emits, whatever its role; a message with nothing to mark hands it back to
 // the message before it.
 func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
+	out, _ := projectMessagesWithOrigins(msgs, nil, nil, proj)
+	return out
+}
+
+func projectMessagesWithOrigins(msgs []api.Message, preOrigins [][]int, rawOrigMsgs []api.Message, proj MessageProjection) ([]Message, []providerwire.SequentialWireMessage) {
 	scope := providerwire.ReasoningReplayHistory
 	if proj.ReasoningWire == providerprofile.ReasoningWireNone {
 		scope = providerwire.ReasoningReplayNone
 	}
-	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, scope)
+	msgs = providerwire.ProjectReasoningWith(proj.Rules, msgs, proj.ProviderID, proj.Model, proj.ModelIDNamespace, scope)
 	out := make([]Message, 0, len(msgs))
+	entries := make([]providerwire.SequentialWireMessage, 0, len(msgs))
 	pendingToolCallIDs := make(providerwire.ToolCallPairs)
 	vision := proj.Vision
 	sessionID := proj.SessionID
@@ -286,11 +317,22 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 			proj.PromptCache.Breakpoints, providerwire.OpenAIExplicitBreakpointLimit))
 	}
 
+	originFor := func(i int) []int {
+		if i < len(preOrigins) {
+			return preOrigins[i]
+		}
+		return []int{i}
+	}
+
 	// Images held for the user message that follows a run of tool results.
 	var toolImages []ContentPart
 	flushToolImages := func() {
 		if len(toolImages) > 0 {
 			out = append(out, Message{Role: string(openai.ChatMessageRoleUser), Content: toolImages})
+			entries = append(entries, providerwire.SequentialWireMessage{
+				PartCount:        len(toolImages),
+				ProviderInserted: true,
+			})
 			toolImages = nil
 		}
 	}
@@ -343,6 +385,7 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 				projectGoogleToolHistory(wMsg.ToolCalls)
 			}
 			out = append(out, wMsg)
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: originFor(i)})
 		case api.MessageRoleTool:
 			content := m.Content
 			if content == "" && m.ToolResult != nil {
@@ -366,23 +409,58 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 				Content:    toolContent,
 				ToolCallID: wireID,
 			})
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: originFor(i)})
 		case api.MessageRoleSystem:
 			out = append(out, Message{
 				Role:    string(openai.ChatMessageRoleSystem),
 				Content: m.Content,
 			})
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: originFor(i)})
+		case api.MessageRoleUser:
+			out = append(out, Message{
+				Role:    string(openai.ChatMessageRoleUser),
+				Content: userMessageWireContent(m.Content, m.ArtifactIDs, vision, sessionID),
+			})
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: originFor(i)})
 		default:
 			out = append(out, Message{
 				Role:    string(openai.ChatMessageRoleUser),
 				Content: userMessageWireContent(m.Content, m.ArtifactIDs, vision, sessionID),
 			})
+			entries = append(entries, providerwire.SequentialWireMessage{OriginIndices: originFor(i)})
 		}
 	}
 	if _, ok := marked[len(msgs)-1]; len(msgs) > 0 && ok {
 		markPromptCacheBreakpoint(out, marker)
 	}
 	flushToolImages()
-	return out
+
+	for idx, wMsg := range out {
+		if parts, ok := wMsg.Content.([]ContentPart); ok && len(parts) > 0 {
+			entries[idx].PartCount = len(parts)
+		} else if entries[idx].PartCount < 1 {
+			entries[idx].PartCount = 1
+		}
+		if entries[idx].ProviderInserted || len(entries[idx].OriginIndices) <= 1 || len(rawOrigMsgs) == 0 {
+			continue
+		}
+		expectedText := providerwire.MergedMessageText(rawOrigMsgs, entries[idx].OriginIndices)
+		if _, isParts := wMsg.Content.([]ContentPart); isParts {
+			env := map[string]any{"role": wMsg.Role}
+			if wMsg.ToolCallID != "" {
+				env["tool_call_id"] = wMsg.ToolCallID
+			}
+			entries[idx].ExpectedMergedDigest = modelcall.CanonicalPartDigest(env, map[string]any{
+				"type": "text",
+				"text": expectedText,
+			})
+		} else {
+			expectedMsg := wMsg
+			expectedMsg.Content = expectedText
+			entries[idx].ExpectedMergedDigest = modelcall.CanonicalMessageDigest(expectedMsg)
+		}
+	}
+	return out, entries
 }
 
 // markPromptCacheBreakpoint sets the marker on the last content part emitted

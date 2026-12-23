@@ -47,3 +47,89 @@ func TestClearSettlesDeferredWorkerTicket(t *testing.T) {
 		t.Fatalf("deferred wake: %+v, %v", r, err)
 	}
 }
+
+func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
+	for _, path := range []string{"queued", "deferred", "held", "retry", "batch"} {
+		t.Run(path, func(t *testing.T) {
+			engine := NewLoopEngine()
+			owner := engine.Outcomes.For("parent")
+			queue := engine.Nudges.sessionPendingQueue("parent")
+			entry := &activeBatchResume{leaseID: "lease"}
+			if path == "batch" {
+				engine.Deliveries.batchResumes.Store("parent", entry)
+			}
+			if path == "retry" {
+				queue.retry.armed = true
+			}
+			submit := func(seq uint64, attempt int) pendingLoopWake {
+				wake := pendingLoopWake{
+					seq: seq, wake: anchor.WorkerTaskFinished, completingJobID: "job", env: anchor.Envelope{WorkerAttempt: attempt},
+					ticket:   owner.Receive(t.Context(), "parent", seq, string(anchor.WorkerTaskFinished)),
+					dedupKey: wakeDedupKey{owner: "parent", jobID: "job", attempt: attempt, outcome: string(anchor.WorkerTaskFinished)},
+				}
+				switch path {
+				case "batch":
+					if !engine.Deliveries.retainBatchCompletion("parent", wake) {
+						t.Fatal("active lease refused batch completion")
+					}
+				case "retry":
+					engine.Nudges.scheduleReadRetry(t.Context(), "parent", &wake, nil, nil)
+				case "queued":
+					queue.push(wake)
+				case "deferred":
+					queue.deferWorker(wake)
+				case "held":
+					queue.holdForRelease(wake, api.WakeReasonActiveHold)
+				}
+				return wake
+			}
+			first := submit(1, 1)
+			if path == "queued" {
+				queue.push(first)
+			}
+			duplicate := submit(2, 1)
+			next := submit(3, 2)
+			record, err := duplicate.ticket.Await(t.Context())
+			if err != nil || record.State != api.WakeStateDropped || record.Reason != api.WakeReasonDuplicate {
+				t.Fatalf("duplicate outcome %+v, %v", record, err)
+			}
+			var ready []pendingLoopWake
+			switch path {
+			case "batch":
+				ready = engine.Deliveries.takeRecoveryBatchWakes("parent", entry)
+			case "retry":
+				ready, queue.retry.pending = queue.retry.pending, nil
+			case "queued":
+				for {
+					item, ok := queue.pop()
+					if !ok {
+						break
+					}
+					ready = append(ready, item)
+				}
+			case "deferred":
+				ready, _ = queue.release(&queue.deferred, nil)
+			case "held":
+				ready, _ = queue.release(&queue.held, func(item *pendingLoopWake) {
+					item.ticket = owner.Receive(t.Context(), "parent", item.seq+3, string(item.wake))
+				})
+				for _, held := range []pendingLoopWake{first, next} {
+					record, err := held.ticket.Await(t.Context())
+					if err != nil || record.State != api.WakeStateHeld {
+						t.Fatalf("release changed original held outcome %+v, %v", record, err)
+					}
+				}
+			}
+			if len(ready) != 2 || ready[0].seq != first.seq || ready[1].seq != next.seq {
+				t.Fatalf("expected both attempts in order, got %+v", ready)
+			}
+			for _, item := range ready {
+				item.ticket.Record(api.WakeStateDelivered, "", "turn", "")
+				record, err := item.ticket.Await(t.Context())
+				if err != nil || record.State != api.WakeStateDelivered {
+					t.Fatalf("released attempt %+v, %v", record, err)
+				}
+			}
+		})
+	}
+}

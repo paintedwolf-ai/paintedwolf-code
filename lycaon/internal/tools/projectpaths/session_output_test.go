@@ -7,10 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -61,5 +62,5 @@ func TestSessionOutputReadsItsOwnHostFolderAndRefusesNativeWrites(t *testing.T) 
 	}
 	tc.Host.SessionOutputDir = ""
 	_, err = projectpaths.ResolveRead(t.Context(), nil, tc, "@output/program.stdout")
-	requireReject(t, err, tools.SessionOutputUnavailableCode)
+	requireReject(t, err, policycode.SessionOutputUnavailable.String())
 }

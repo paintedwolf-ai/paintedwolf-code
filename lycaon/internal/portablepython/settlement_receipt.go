@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -105,7 +106,7 @@ type SettlementDecision struct {
 	Scope                SettlementScope                      `json:"scope,omitempty"`
 	Kind                 CommitKind                           `json:"kind"`
 	Decision             DatabaseOutcome                      `json:"decision"`
-	Code                 string                               `json:"code,omitempty"`
+	Code                 policycode.Code                      `json:"code,omitzero"`
 	Reason               string                               `json:"reason,omitempty"`
 	Objects              []string                             `json:"objects,omitempty"`
 	DiscardedStatements  int                                  `json:"discarded_statements,omitempty"`
@@ -116,10 +117,13 @@ type SettlementDecision struct {
 	OutboxID             string                               `json:"outbox_id,omitempty"`
 	OutboxCleanupPending bool                                 `json:"outbox_cleanup_pending,omitempty"`
 	OverlayMutations     []pythondocuments.StagedFileMutation `json:"overlay_mutations,omitempty"`
-	AppliedMutations     map[string]string                    `json:"applied_mutations,omitempty"`
-	RestoreAvailable     bool                                 `json:"restore_available,omitempty"`
-	FileReport           *pythonruntime.SettlementReport      `json:"file_report,omitempty"`
-	CommittedSteps       []string                             `json:"committed_steps,omitempty"`
+	// AppliedMutations holds each finished step's committed revision by
+	// operation ID. FileRevisions holds what the next step on a target expects.
+	AppliedMutations map[string]string                           `json:"applied_mutations,omitempty"`
+	FileRevisions    map[string]pythondocuments.DocumentRevision `json:"file_revisions,omitempty"`
+	RestoreAvailable bool                                        `json:"restore_available,omitempty"`
+	FileReport       *pythonruntime.SettlementReport             `json:"file_report,omitempty"`
+	CommittedSteps   []string                                    `json:"committed_steps,omitempty"`
 }
 
 // Clone returns a deep copy of d so callers and store snapshots never share
@@ -158,6 +162,14 @@ func (d SettlementDecision) Clone() SettlementDecision {
 				m.SourceBaseRevision = &rev
 			}
 			m.Data = slices.Clone(m.Data)
+			if m.AccessTime != nil {
+				at := *m.AccessTime
+				m.AccessTime = &at
+			}
+			if m.ModifyTime != nil {
+				mt := *m.ModifyTime
+				m.ModifyTime = &mt
+			}
 			if m.WriteOriginFrame != nil {
 				wf := *m.WriteOriginFrame
 				m.WriteOriginFrame = &wf
@@ -170,6 +182,7 @@ func (d SettlementDecision) Clone() SettlementDecision {
 		}
 	}
 	out.AppliedMutations = maps.Clone(d.AppliedMutations)
+	out.FileRevisions = maps.Clone(d.FileRevisions)
 	out.FileReport = cloneSettlementReport(d.FileReport)
 	out.CommittedSteps = slices.Clone(d.CommittedSteps)
 	return out
@@ -227,6 +240,8 @@ func stagedFileEffectsFromMutations(mutations []pythondocuments.StagedFileMutati
 	}
 	out := make([]shell.StagedFileEffect, 0, len(mutations))
 	for _, m := range mutations {
+		// The times themselves stay out: a repeated run may set the current time,
+		// and one approval must still cover it.
 		eff := shell.StagedFileEffect{
 			Op:               m.Operation,
 			RootID:           m.Target.RootID,

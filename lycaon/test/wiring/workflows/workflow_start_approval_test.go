@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -27,7 +28,7 @@ func TestStateStartRequiresHumanApproval(t *testing.T) {
 		"workflow_id": "plan", "workflow_version": "1.0.1",
 	}, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WORKFLOW_START_REQUIRES_HUMAN_APPROVAL" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WorkflowStartRequiresHumanApproval {
 		t.Fatalf("state_start err = %v, want WORKFLOW_START_REQUIRES_HUMAN_APPROVAL reject", err)
 	}
 	if got, _ := reject.Data["workflow_id"].(string); got != "plan" {

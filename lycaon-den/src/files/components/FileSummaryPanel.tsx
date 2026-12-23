@@ -1,3 +1,4 @@
+import { FILE_BRIEFING_SECTION_KIND } from "../../api/vocab.generated.ts";
 import { For, Show, createMemo } from "solid-js";
 import type {
   FileBriefingLocation,
@@ -25,7 +26,7 @@ const sectionLabel = {
   purpose: "Purpose",
   structure: "Structure",
   key_behavior: "Key behavior",
-} as const;
+} as const satisfies Record<FileBriefingSection["kind"], string>;
 
 export function fileSummaryFallbackMarkdown(summary: LiveFileBriefing): string {
   if (summary.sections.length > 0) return "";
@@ -184,7 +185,7 @@ export function FileSummaryPanel(props: Props) {
         }
       >
         <BriefingSummary recordId={null} data-testid="file-summary-summarizing"
-          sections={(["purpose", "structure", "key_behavior"] as const).map((id) => ({ id, label: sectionLabel[id] }))} />
+          sections={Object.values(FILE_BRIEFING_SECTION_KIND).map((id) => ({ id, label: sectionLabel[id] }))} />
       </Show>
       <Show
         when={

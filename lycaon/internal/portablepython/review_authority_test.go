@@ -242,7 +242,7 @@ with open("/workspace/secret_note.txt", "w") as f:
 			View:      "primary",
 			Surface:   "agent",
 			Store:     memStore,
-			RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Databases: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
 		})
 		testutil.FailErr(t, "execute", err)

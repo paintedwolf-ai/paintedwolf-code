@@ -72,7 +72,7 @@ func (r *socketOwnerReview) RequestCheckpoint(ctx context.Context, req hitl.Chec
 	r.cards++
 	var chosen string
 	socketChoice := false
-	hasSecret := req.SecretScreen != nil
+	hasSecret := hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecret {
@@ -298,7 +298,7 @@ func newSocketRecipientSecret(t *testing.T, ctx context.Context, database db.Han
 	t.Helper()
 	values := credentialstoretest.Open(t, credentialstore.Slot{Path: filepath.Join(root, credentialstore.VaultBasename), Namespace: credentialstore.NamespaceManagedSecrets, Context: "socket owner fixture"}, func(string) bool { return true })
 	service := secretcap.NewWithStore(database, values, nil)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "socket matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "socket fingerprinter", err)

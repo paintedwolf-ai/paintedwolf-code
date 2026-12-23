@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -165,7 +166,7 @@ func TestWorkspaceDeviceStop(t *testing.T) {
 	case <-done:
 		t.Fatal("query never entered provider")
 	}
-	s.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopCancelled})
+	s.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonCancelled})
 	<-done
 	if n, errno := f.Read(make([]byte, 256)); n != 0 || errno == 0 {
 		t.Fatal("published after stop")

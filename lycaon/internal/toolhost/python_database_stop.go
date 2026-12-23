@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -52,14 +53,14 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		ds.RestoreAvailable ||
 		ds.Outcome == portablepython.DatabasePartialSettlement ||
 		uncertain
-	if code == shell.CodeShapeUnsupported {
+	if code == policycode.CommandDatabaseShapeUnsupported {
 		data["database_shape_reason"] = reason
 		if !hasConfirmedOrUncertain {
-			return &toolrejection.ToolReject{Code: shell.CodeShapeUnsupported, Data: data, NoFallback: true}
+			return &toolrejection.ToolReject{Code: policycode.CommandDatabaseShapeUnsupported, Data: data, NoFallback: true}
 		}
 	}
 	data["database_kind"] = settlementKind(ds, reason)
-	stop := DatabaseStoppedCode
+	stop := policycode.CommandDatabaseStopped
 	switch ds.Outcome {
 	case portablepython.DatabasePartialSettlement:
 		data["database_partial_settlement"] = true
@@ -67,7 +68,7 @@ func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileRep
 		data["database_discarded"] = true
 	case portablepython.DatabaseInterrupted:
 		data["database_uncertain"] = true
-		stop = DatabaseStateUnverifiedCode
+		stop = policycode.CommandDatabaseStateUnverified
 	case portablepython.DatabaseRefused:
 		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
 	}
@@ -105,7 +106,7 @@ func attachDatabaseSettlementFacts(data map[string]any, ds *portablepython.Datab
 	return committedDB
 }
 
-func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code, reason string, objects []string) {
+func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policycode.Code, reason string, objects []string) {
 	code = ds.Code
 	reason = ds.Reason
 	if len(ds.Objects) > 0 {
@@ -115,7 +116,7 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code, reaso
 		if ro.Outcome == portablepython.DatabasePublished {
 			continue
 		}
-		if code == "" && ro.Code != "" {
+		if code.IsZero() && !ro.Code.IsZero() {
 			code = ro.Code
 		}
 		if reason == "" && ro.Reason != "" {
@@ -167,17 +168,17 @@ func settlementReviewPending(ds *portablepython.DatabaseSettlement) bool {
 
 // classifyRefusedSettlement records the refusal's typed cause and returns the
 // code for it. The codes agree with DatabaseStop for the same shell kind.
-func classifyRefusedSettlement(data map[string]any, reason string, reviewPending bool) string {
+func classifyRefusedSettlement(data map[string]any, reason string, reviewPending bool) policycode.Code {
 	switch reason {
 	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
 		data["database_conflict"] = true
-		return DatabaseStoppedCode
+		return policycode.CommandDatabaseStopped
 	case string(shell.ReviewDenied):
 		data["database_denied"] = true
 		if reviewPending {
 			data["database_review"] = true
 		}
-		return DatabaseStoppedCode
+		return policycode.CommandDatabaseStopped
 	}
 	return classifyDatabaseKind(data, shell.ErrorKind(reason))
 }

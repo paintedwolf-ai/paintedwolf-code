@@ -2,12 +2,14 @@ package profiles
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -53,7 +55,7 @@ func TestCommandProfilesUseActualPostureAndPreserveRetainedPolicy(t *testing.T) 
 	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	input := []sandbox.ToolProfile{{ID: "coordinator", CommandEffects: all, DenyTools: []string{"fixture-denial"}}}
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+	for _, posture := range api.AllSessionPostureValues() {
 		service := New(commandSessionFixture{posture: posture}, nil, nil)
 		service.SetPostureRegistry(registry)
 		output := service.ConstrainCommandProfiles(t.Context(), "session", input)
@@ -115,7 +117,7 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 		return 0
 	}
 
-	for _, parentPosture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+	for _, parentPosture := range api.AllSessionPostureValues() {
 		if got := store.ChildSessionPosture(parentPosture, "implementer"); got != api.SessionPostureBuild {
 			t.Fatalf("implementer child posture under parent %s = %s, want build", parentPosture, got)
 		}
@@ -171,12 +173,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 	input := append([]sandbox.ToolProfile(nil), shipped...)
 	input = append(input, sandbox.ToolProfile{ID: "no_command_effects", CommandEffects: 0})
 
-	for _, posture := range []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureVet,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-	} {
+	for _, posture := range api.AllSessionPostureValues() {
 		service := New(commandSessionFixture{posture: posture, mode: api.SessionModeAsk}, nil, nil)
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)
@@ -297,12 +294,24 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 			break
 		}
 	}
-	projected := toolexecution.ProjectCommandMeta(tools.ToolMeta{
+	input := tools.ToolMeta{
 		Name:               raw.Name,
 		Description:        raw.Description,
-		DescriptionEffects: raw.DescriptionEffects,
-		ArgsSchema:         raw.ArgsSchema,
-	}, coordinatorEffects, false, true)
+		DescriptionEffects: maps.Clone(raw.DescriptionEffects),
+		Tags:               []string{"native"},
+		ArgsSchema:         jsonvalue.CloneMap(raw.ArgsSchema),
+	}
+	origDesc := input.Description
+	origEffects := maps.Clone(input.DescriptionEffects)
+	origTags := slices.Clone(input.Tags)
+	origPropsCount := len(input.ArgsSchema["properties"].(map[string]any))
+	projected := toolexecution.ProjectCommandMeta(input, coordinatorEffects, false, true)
+	// ProjectCommandMeta must be pure and leave its input ToolMeta untouched.
+	projected.DescriptionEffects["mutation"] = "mutated"
+	projected.Tags[0] = "mutated"
+	if input.Description != origDesc || !maps.Equal(input.DescriptionEffects, origEffects) || !slices.Equal(input.Tags, origTags) || len(input.ArgsSchema["properties"].(map[string]any)) != origPropsCount {
+		t.Fatal("ProjectCommandMeta mutated its input ToolMeta")
+	}
 
 	if !slices.Equal(projected.DescriptionParts, []string{"base"}) {
 		t.Fatalf("Ask projected DescriptionParts = %v, want [base]", projected.DescriptionParts)

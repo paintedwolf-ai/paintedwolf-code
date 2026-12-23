@@ -14,7 +14,7 @@ func TestOpenAIDriverEmitsThinkingTypeForKimiOnAggregator(t *testing.T) {
 
 	p := New("fireworks", "https://example.invalid/v1", "key", []modelinfo.Entry{
 		{ID: "accounts/fireworks/models/kimi-k2p6"},
-	}).WithProfile(providerprofile.Fireworks())
+	}).WithProfile(profileForKind(t, "fireworks", providerprofile.Fireworks()))
 
 	req := modelcall.CompletionRequest{Model: "accounts/fireworks/models/kimi-k2p6", Tools: []tools.ToolMeta{{Name: "read"}}}
 	controls := p.resolveRequestControls(req, req.Model, controlOpts{})
@@ -27,7 +27,7 @@ func TestOpenAIDriverEmitsThinkingTypeForKimiOnAggregator(t *testing.T) {
 
 	p = New("fireworks", "https://example.invalid/v1", "key", []modelinfo.Entry{
 		{ID: "accounts/fireworks/models/kimi-k2p7-code"},
-	}).WithProfile(providerprofile.Fireworks())
+	}).WithProfile(profileForKind(t, "fireworks", providerprofile.Fireworks()))
 	req = modelcall.CompletionRequest{Model: "accounts/fireworks/models/kimi-k2p7-code", Tools: []tools.ToolMeta{{Name: "read"}}}
 	controls = p.resolveRequestControls(req, req.Model, controlOpts{})
 	if controls.ReasoningEffort != "" {

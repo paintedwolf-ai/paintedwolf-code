@@ -16,10 +16,6 @@ import (
 	"modernc.org/sqlite"
 )
 
-// CodeShapeUnsupported is the public refusal code for staged change sets
-// whose SQLite shape cannot be reproduced by the changeset publication path.
-const CodeShapeUnsupported = "COMMAND_DATABASE_SHAPE_UNSUPPORTED"
-
 // UnsupportedShapeReason is a closed reason from the staged publication shape catalog.
 type UnsupportedShapeReason string
 
@@ -48,13 +44,12 @@ func UnsupportedShapeCatalog() []ShapeSpec {
 // UnsupportedShapeError is returned at preflight when a staged change set
 // contains a shape the changeset publication path cannot reproduce exactly.
 type UnsupportedShapeError struct {
-	Code   string
 	Reason UnsupportedShapeReason
 	Object string
 }
 
 func (e *UnsupportedShapeError) Error() string {
-	return fmt.Sprintf("%s (%s: %s)", e.Code, e.Reason, e.Object)
+	return fmt.Sprintf("this database change cannot be published exactly (%s: %s)", e.Reason, e.Object)
 }
 
 func (e *UnsupportedShapeError) Unwrap() error { return fail(Unsupported, e.Error()) }
@@ -320,7 +315,6 @@ func (in *stagedInspect) checkShapes(ctx context.Context) error {
 		}
 		if matched {
 			return &UnsupportedShapeError{
-				Code:   CodeShapeUnsupported,
 				Reason: spec.Reason,
 				Object: obj,
 			}

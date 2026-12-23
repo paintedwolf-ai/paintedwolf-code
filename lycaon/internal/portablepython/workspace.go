@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -65,7 +66,7 @@ type DatabaseRootOutcome struct {
 	Objects           []string                  `json:"objects,omitempty"`
 	Destructive       bool                      `json:"destructive,omitempty"`
 	Digest            string                    `json:"digest,omitempty"`
-	Code              string                    `json:"code,omitempty"`
+	Code              policycode.Code           `json:"code,omitzero"`
 	Reason            string                    `json:"reason,omitempty"`
 	RestoreAvailable  bool                      `json:"restore_available,omitempty"`
 	RestoreGeneration int64                     `json:"restore_generation,omitempty"`
@@ -81,7 +82,7 @@ type DatabaseSettlement struct {
 	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
 	OverlayPending      bool                  `json:"overlay_pending,omitempty"`
 	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
-	Code                string                `json:"code,omitempty"`
+	Code                policycode.Code       `json:"code,omitzero"`
 	Reason              string                `json:"reason,omitempty"`
 	Objects             []string              `json:"objects,omitempty"`
 	CommittedSteps      []string              `json:"committed_steps,omitempty"`

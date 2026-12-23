@@ -17,7 +17,7 @@ func TestPostureRegistryClosure(t *testing.T) {
 	reg, err := profiles.LoadPostureRegistry()
 	contractcheck.FailErr(t, "profiles.LoadPostureRegistry failed", err)
 
-	want := sessionposture.AllSessionPostures()
+	want := api.AllSessionPostureValues()
 	got := reg.List()
 	if len(got) != len(want) {
 		t.Fatalf("registry has %d postures want %d", len(got), len(want))

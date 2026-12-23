@@ -12,8 +12,13 @@ import (
 
 func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) {
 	seq := l.Nudges.nextSequence()
+	turn := actionoutcome.CurrentTurn(ctx)
+	leaseID := actionoutcome.CurrentLeaseID(ctx)
 	return func(frame inject.CoordinatorTurnFrame) {
-		l.promptWorkflow.Store(sessionID, observedWorkflow{sequence: seq, runID: frame.RunContext.RunID, revision: frame.WorkflowRevision, turn: actionoutcome.CurrentTurn(ctx)})
+		l.promptWorkflow.Store(sessionID, observedWorkflow{sequence: seq, runID: frame.RunContext.RunID, revision: frame.WorkflowRevision, turn: turn})
+		if l.Deliveries != nil && leaseID != "" {
+			l.Deliveries.observeBatchResumeForLease(sessionID, leaseID, frame.ObservedWorkerResults, frame.BatchWakeCount)
+		}
 		slog.DebugContext(ctx, "prompt wake observation", "component", loopLogComponent, "session_id", sessionID, "sequence", seq, "run_id", frame.RunContext.RunID, "workflow_revision", frame.WorkflowRevision)
 	}
 }

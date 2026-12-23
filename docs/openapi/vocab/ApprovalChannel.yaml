@@ -1,0 +1,10 @@
+# ApprovalChannel: stored in blueprint_approvals.approved_via.
+name: ApprovalChannel
+go_package: lycaon/internal/workflow/runstate
+go_untyped: true
+go_const_prefix: ApprovalChannel
+description: Where a blueprint was approved.
+values:
+  - id: api
+    go: API
+  - id: chat

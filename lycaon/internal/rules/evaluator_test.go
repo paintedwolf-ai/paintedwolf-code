@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,7 +21,7 @@ func TestOrderedRulesDenyDelegationInSpecPosture(t *testing.T) {
 	if outcome.Allowed {
 		t.Fatal("expected plan_from_blueprint denied in plan mode")
 	}
-	if outcome.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if outcome.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", outcome.Code)
 	}
 }

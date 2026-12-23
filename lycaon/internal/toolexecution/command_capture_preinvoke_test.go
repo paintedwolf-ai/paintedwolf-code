@@ -77,7 +77,7 @@ func TestCommandCaptureValidationRejectsBeforeApprovalAndOwnerDispatch(t *testin
 				t.Fatal("expected pre-invoke rejection")
 			}
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != tc.wantCode {
+			if !ok || refusal.Code().String() != tc.wantCode {
 				t.Fatalf("refusal = %v (code=%q), want %q", err, refusal.Code(), tc.wantCode)
 			}
 			if effects.OwnerInvoked {

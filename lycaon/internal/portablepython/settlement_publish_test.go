@@ -71,7 +71,7 @@ with open("/workspace/out.txt", "w") as f:
 				View:       "primary",
 				Surface:    "agent",
 				Store:      memStore,
-				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 				Settlement: portablepython.SettlementOptions{Store: receipts},
 				Databases: func(context.Context, string) (portablepython.Databases, error) {
 					return s.databases, nil
@@ -134,7 +134,7 @@ with open("/workspace/out.txt", "w") as f:
 			View:       "primary",
 			Surface:    "agent",
 			Store:      memStore,
-			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement: portablepython.SettlementOptions{Store: receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return s.databases, nil
@@ -225,7 +225,7 @@ with open("/workspace/doc.txt", "w") as f:
 		View:       "primary",
 		Surface:    "agent",
 		Store:      memStore,
-		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
@@ -282,7 +282,7 @@ with open("/workspace/only.txt", "w") as f:
 		View:      "primary",
 		Surface:   "agent",
 		Store:     memStore,
-		RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{
 			Store: receipts,
 			StepHook: func(_ context.Context, step string) error {
@@ -311,7 +311,7 @@ with open("/workspace/only.txt", "w") as f:
 		View:       "primary",
 		Surface:    "agent",
 		Store:      memStore,
-		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "retry", err)
@@ -335,7 +335,7 @@ with open("/workspace/only.txt", "w") as f:
 		View:       "primary",
 		Surface:    "agent",
 		Store:      memStore,
-		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "second retry", err)
@@ -445,7 +445,7 @@ with open("/workspace/m.txt", "w") as f:
 				View:       "primary",
 				Surface:    "agent",
 				Store:      memStore,
-				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 				Settlement: portablepython.SettlementOptions{Store: receipts},
 				Databases: func(context.Context, string) (portablepython.Databases, error) {
 					return portablepython.Databases{
@@ -515,7 +515,7 @@ with open("/workspace/m.txt", "w") as f:
 			View:       "primary",
 			Surface:    "agent",
 			Store:      memStore,
-			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement: portablepython.SettlementOptions{Store: receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
@@ -603,7 +603,7 @@ func TestFileOnlySettlementCleanConflictAndDiscard(t *testing.T) {
 	})
 	testutil.FailErr(t, "seed file", err)
 	svc := newRealPortablePythonService(t)
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
 	// 1. Clean publish records a terminal published receipt and updates the store.
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
@@ -747,7 +747,7 @@ open("/workspace/doc.txt", "w").write("python-stale")
 		View:       "primary",
 		Surface:    "agent",
 		Store:      memStore,
-		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
 		Databases:  func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
 	})

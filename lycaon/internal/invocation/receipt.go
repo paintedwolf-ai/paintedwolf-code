@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -115,45 +115,6 @@ func NewSQLRecorder(database db.Handle) *SQLRecorder {
 		return &SQLRecorder{}
 	}
 	return &SQLRecorder{database: database, queries: db.New(database)}
-}
-
-// Begin records a call before control crosses into its subsystem owner.
-func (r *SQLRecorder) Begin(ctx context.Context, in Start) (*api.InvocationReceipt, error) {
-	if r == nil || r.queries == nil {
-		return nil, fmt.Errorf("invocation recorder is not configured")
-	}
-	if strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.SessionID) == "" ||
-		strings.TrimSpace(in.ToolCallID) == "" || strings.TrimSpace(in.ToolName) == "" {
-		return nil, fmt.Errorf("invocation identity is incomplete")
-	}
-	if strings.TrimSpace(in.Contract.Owner) == "" {
-		return nil, fmt.Errorf("invocation contract subsystem owner is required")
-	}
-	argsDigest, err := ToolArgsDigest(in.ToolName, in.Args)
-	if err != nil {
-		return nil, err
-	}
-	started := time.Now().UTC()
-	id := uuid.NewString()
-	err = r.queries.CreateInvocationReceipt(ctx, db.CreateInvocationReceiptParams{
-		ID: id, ProjectID: in.ProjectID, SessionID: in.SessionID,
-		AssistantMessageID: nullableString(in.AssistantMessageID), ToolCallID: in.ToolCallID,
-		ToolName: in.ToolName, ContractDigest: in.Contract.Digest(), ArgsDigest: argsDigest,
-		Owner: in.Contract.Owner, Lifecycle: in.Contract.Lifecycle.String(),
-		Reversibility: in.Contract.Reversibility.String(), EvidencePolicy: string(in.Contract.Evidence()),
-		RecoveryPolicy: string(in.Contract.Recovery()), StartedAt: started.Format(time.RFC3339Nano),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("begin invocation receipt: %w", err)
-	}
-	return &api.InvocationReceipt{
-		ID: id, Tool: in.ToolName, ToolCallID: in.ToolCallID,
-		ContractDigest: in.Contract.Digest(), ArgsDigest: argsDigest,
-		Owner: in.Contract.Owner, Lifecycle: in.Contract.Lifecycle.String(),
-		Reversibility: in.Contract.Reversibility.String(), EvidencePolicy: string(in.Contract.Evidence()),
-		RecoveryPolicy: string(in.Contract.Recovery()), Status: api.InvocationStatusRunning,
-		Evidence: api.InvocationEvidence{Kind: "pending"}, StartedAt: started,
-	}, nil
 }
 
 // Settle records one terminal outcome exactly once. A settlement the ledger
@@ -393,30 +354,33 @@ func ArgsDigest(args map[string]any) (string, error) {
 }
 
 // ToolArgsDigest identifies the execution-relevant arguments for one tool call,
-// omitting display-only metadata such as python's purpose.
+// omitting display-only metadata declared on the tool contract.
 func ToolArgsDigest(tool string, args map[string]any) (string, error) {
-	if strings.EqualFold(strings.TrimSpace(tool), "python") && args != nil {
-		if _, hasPurpose := args["purpose"]; hasPurpose {
-			filtered := make(map[string]any, len(args)-1)
-			for k, v := range args {
-				if k != "purpose" {
-					filtered[k] = v
+	if args != nil {
+		if contract, ok := toolcontract.Lookup(strings.TrimSpace(strings.ToLower(tool))); ok && len(contract.DisplayOnlyArgs) > 0 {
+			omit := false
+			for _, key := range contract.DisplayOnlyArgs {
+				if _, exists := args[key]; exists {
+					omit = true
+					break
 				}
 			}
-			return ArgsDigest(filtered)
+			if omit {
+				filtered := make(map[string]any, len(args))
+				for k, v := range args {
+					if !slices.Contains(contract.DisplayOnlyArgs, k) {
+						filtered[k] = v
+					}
+				}
+				return ArgsDigest(filtered)
+			}
 		}
 	}
 	return ArgsDigest(args)
 }
 
 func terminalStatus(status api.InvocationStatus) bool {
-	switch status {
-	case api.InvocationStatusCompleted, api.InvocationStatusRejected,
-		api.InvocationStatusError, api.InvocationStatusInterrupted:
-		return true
-	default:
-		return false
-	}
+	return status.IsTerminal()
 }
 
 func receiptFromRow(row db.InvocationReceipts) (*api.InvocationReceipt, error) {

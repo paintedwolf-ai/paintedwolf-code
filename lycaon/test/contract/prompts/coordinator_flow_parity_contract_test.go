@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/testutil/surfacetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,8 +30,8 @@ func TestCoordinatorFlowParity_ResolveTurnProfileMatchesExpectedSurface(t *testi
 	spec := &api.Session{Posture: api.SessionPostureSpec}
 	vet := &api.Session{Posture: api.SessionPostureVet}
 	notEligible := false
-	orchestrate := api.CoordinatorRunContext{WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate}
-	investigate := api.CoordinatorRunContext{WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyInvestigate}
+	orchestrate := api.CoordinatorRunContext{WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate}
+	investigate := api.CoordinatorRunContext{WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate}
 	ineligible := api.CoordinatorRunContext{WorkflowInvestigateEligible: &notEligible}
 	batchReady := surfacetest.WithWrapupGates(surface.ImplementSessionState{}, true, false)
 	overlay := surface.ImplementSessionState{PendingOverlayIDs: []string{"overlay-1"}}

@@ -1,3 +1,4 @@
+import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import { For, Show } from "solid-js";
 import type { SearchHit } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
@@ -48,7 +49,7 @@ export function SearchResultRow(props: Props) {
 
       <span class="den-list-cell den-search-row__title" data-column="title">
         <For each={hitTitleSegments(display().title, display().titleMatches, props.highlightTerms, {
-          caseSensitive: props.hit.hit_kind === "code" && props.codeCaseSensitive,
+          caseSensitive: props.hit.hit_kind === SEARCH_HIT_KIND.CODE && props.codeCaseSensitive,
         })}>
           {(segment) => (
             <Show when={segment.match} fallback={segment.text}>

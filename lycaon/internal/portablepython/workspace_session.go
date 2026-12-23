@@ -438,8 +438,9 @@ func workspaceImportFree(ctx context.Context, inv pythonruntime.Invocation) bool
 		}
 		dir = path.Dir(script)
 	}
-	const mount = pythonruntime.DefaultGuestWorkspaceMount
-	if dir != mount && !strings.HasPrefix(dir, mount+"/") {
+	// The view answers only for attached folders, so a directory outside them
+	// fails every lookup below with something other than ENOENT.
+	if !path.IsAbs(dir) {
 		return false
 	}
 	for _, name := range pythonruntime.WorkspaceImportCandidates() {

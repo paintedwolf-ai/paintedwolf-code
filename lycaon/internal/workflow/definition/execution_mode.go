@@ -3,11 +3,13 @@ package definition
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/executionmode"
 )
 
 const (
-	ExecutionModeInvestigate  = "investigate"
-	ExecutionModeOrchestrate  = "orchestrate"
+	ExecutionModeInvestigate  = executionmode.Investigate
+	ExecutionModeOrchestrate  = executionmode.Orchestrate
 	ExecutionModeStateDerived = "state_derived"
 
 	ScaffoldExecutionModeVar = "execution_mode"

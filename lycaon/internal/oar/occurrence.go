@@ -1,5 +1,7 @@
 package oar
 
+import "github.com/lycaon/lycaon/internal/oarcore"
+
 // publishOccurrenceAnchor sets the paintedwolf.anchor fact for this
 // occurrence: the core spelling when the local catalog id implements a core
 // anchor ([OAR-PROF-1], [OAR-CONF-3]), otherwise the local id.
@@ -13,7 +15,7 @@ func publishOccurrenceAnchor(gc *GuardContext, local string, cap *EngineDeclarat
 	if cap == nil {
 		cap = InstalledEngineDeclaration()
 	}
-	if IsCoreAnchor(local) {
+	if oarcore.IsCoreAnchor(local) {
 		gc.Anchor = local
 		return
 	}

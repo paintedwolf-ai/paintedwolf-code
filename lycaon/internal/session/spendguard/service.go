@@ -2,6 +2,7 @@ package spendguard
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/cost"
 	"log/slog"
 	"strings"
 
@@ -19,9 +20,10 @@ type Costs interface {
 	ClearSpendWarning(context.Context, string) error
 }
 type Service struct {
-	store  tree.Reader
-	limits Limits
-	cost   Costs
+	store    tree.Reader
+	limits   Limits
+	cost     Costs
+	runSpend func(context.Context, string) (cost.RunSpend, error)
 }
 
 func New(store tree.Reader, limits Limits, costs Costs) *Service {
@@ -81,43 +83,71 @@ func (st CeilingState) ReachedError() *CeilingReached {
 	}
 }
 
-// State evaluates one cost summary.
+// SetRunSpendLookup installs the independent execution ledger during host composition.
+func (m *Service) SetRunSpendLookup(lookup func(context.Context, string) (cost.RunSpend, error)) {
+	m.runSpend = lookup
+}
+
+// State enforces both ceilings. The smaller remaining allowance governs
+// the next call, regardless of which ceiling is larger in absolute dollars.
 func (m *Service) State(ctx context.Context, sessionID string, sess *api.Session) (CeilingState, error) {
-	if m == nil || m.cost == nil {
+	if m == nil {
 		return CeilingState{}, nil
 	}
 	cfg := m.limits.Effective(ctx, sess)
-	if !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
-		return CeilingState{}, nil
+	var execution CeilingState
+	if m.runSpend != nil {
+		run, err := m.runSpend(ctx, sessionID)
+		if err != nil {
+			return CeilingState{}, err
+		}
+		if run.LimitUSD > 0 {
+			if m.cost == nil {
+				return CeilingState{}, cost.ErrWatchAccounting
+			}
+			execution = ceiling(cfg, run.LimitUSD, api.CostSummary{EstimatedNanoUsd: run.NanoUSD, EstimateCoverage: api.CostEstimateComplete})
+			execution.SoftStop = false
+		}
+	}
+	if m.cost == nil || !cfg.SpendCeilingEnabled || cfg.SessionSpendCeilingUSD <= 0 {
+		return execution, nil
 	}
 	summary, err := m.cost.Summary(ctx, api.CostScopeSession, m.scopeID(ctx, sessionID, sess), "")
 	if err != nil {
 		return CeilingState{}, err
 	}
 	if !summary.Priced() {
-		return CeilingState{}, nil
+		return execution, nil
 	}
+	session := ceiling(cfg, cfg.SessionSpendCeilingUSD, summary)
+	if execution.CeilingUSD > 0 && (execution.Reached || execution.CeilingUSD-execution.SpentUSD < session.CeilingUSD-session.SpentUSD) {
+		return execution, nil
+	}
+	return session, nil
+}
+
+func ceiling(cfg settings.SessionLimits, limit float64, summary api.CostSummary) CeilingState {
 	spentUSD := float64(summary.EstimatedNanoUsd) / 1e9
 	st := CeilingState{
-		CeilingUSD:          cfg.SessionSpendCeilingUSD,
+		CeilingUSD:          limit,
 		SpentUSD:            spentUSD,
 		SoftStop:            cfg.SpendSoftStopEnabled(),
 		Coverage:            summary.EstimateCoverage,
 		UnpricedTokens:      summary.UnpricedTokens,
 		UnknownChargedCalls: summary.UnknownChargedCalls,
 	}
-	if spentUSD >= cfg.SessionSpendCeilingUSD {
+	if spentUSD >= limit {
 		st.Reached = true
-		return st, nil
+		return st
 	}
 	warningRatio := cfg.SpendWarningRatio
 	if warningRatio <= 0 {
 		warningRatio = DefaultWarningFraction
 	}
-	if spentUSD >= cfg.SessionSpendCeilingUSD*warningRatio {
+	if spentUSD >= limit*warningRatio {
 		st.Low = true
 	}
-	return st, nil
+	return st
 }
 
 // Check enforces the root-session spend rollup.

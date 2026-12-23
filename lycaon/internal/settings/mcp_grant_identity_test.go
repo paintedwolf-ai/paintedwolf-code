@@ -150,7 +150,7 @@ func TestMCPGrantIdentityTreatsPatternSyntaxLiterally(t *testing.T) {
 			predicate := GrantPredicateForAction(action)
 			grant := hitl.ApprovalGrant{
 				ProjectID: action.Scope.ProjectID,
-				Predicate: hitl.ApprovalGrantPredicate{Category: string(predicate.Category), Pattern: predicate.Pattern},
+				Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(predicate.Category), Pattern: predicate.Pattern},
 			}
 			if !grantMatchesAction(grant, action) {
 				t.Fatal("literal MCP identity did not cover itself")

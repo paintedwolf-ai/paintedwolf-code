@@ -5,20 +5,15 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// Database stop codes. A stop that leaves the saved state unverified
-// (uncertain publication, a stale binding or a database that needs recovery)
-// is raised separately so it stays visible to the person.
-const (
-	DatabaseStoppedCode         = "COMMAND_DATABASE_STOPPED"
-	DatabaseStateUnverifiedCode = "COMMAND_DATABASE_STATE_UNVERIFIED"
-)
-
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
+// A stop that leaves the saved state unverified raises its own code, so it
+// stays visible to the person.
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
 	var shape *shell.UnsupportedShapeError
 	if errors.As(err, &shape) {
@@ -26,7 +21,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if shape.Object != "" {
 			data["database_objects"] = []string{shape.Object}
 		}
-		return &toolrejection.ToolReject{Code: shell.CodeShapeUnsupported, Data: data, NoFallback: true}
+		return &toolrejection.ToolReject{Code: policycode.CommandDatabaseShapeUnsupported, Data: data, NoFallback: true}
 	}
 	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
 	var statement *shell.StatementError
@@ -54,7 +49,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		if len(conflict.Objects) > 0 {
 			data["database_objects"] = slices.Clone(conflict.Objects)
 		}
-		return &toolrejection.ToolReject{Code: DatabaseStoppedCode, Data: data, NoFallback: true}
+		return &toolrejection.ToolReject{Code: policycode.CommandDatabaseStopped, Data: data, NoFallback: true}
 	}
 	code := classifyDatabaseKind(data, reason)
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
@@ -62,8 +57,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 
 // classifyDatabaseKind records the one typed cause for a stop and selects its
 // code. Shell and Python stops share it so both describe a cause alike.
-func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) string {
-	code := DatabaseStoppedCode
+func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) policycode.Code {
+	code := policycode.CommandDatabaseStopped
 	switch reason {
 	case shell.ReadOnly:
 		data["database_readonly"] = true
@@ -73,15 +68,15 @@ func classifyDatabaseKind(data map[string]any, reason shell.ErrorKind) string {
 		data["database_unknown_name"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.AlreadyPublished:
 		data["database_replay"] = true
 	case shell.Stale, shell.Missing:
 		data["database_stale"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.Recovery:
 		data["database_recovery"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
 	case shell.ReviewDenied:

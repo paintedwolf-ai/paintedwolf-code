@@ -8,21 +8,21 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Scope names the mutation target.
 type Scope struct {
-	Kind       string // device | project
+	Kind       api.ExtensionsDesiredScope
 	ProjectID  string
 	ProjectDir string
 }
 
 func (s Scope) normalize() (Scope, error) {
-	s.Kind = strings.TrimSpace(s.Kind)
 	switch s.Kind {
-	case "device":
+	case api.ExtensionsScopeDevice:
 		return s, nil
-	case "project":
+	case api.ExtensionsScopeProject:
 		if strings.TrimSpace(s.ProjectDir) == "" {
 			return Scope{}, fmt.Errorf("project scope requires a project directory")
 		}
@@ -34,7 +34,7 @@ func (s Scope) normalize() (Scope, error) {
 
 // contextDir is the project directory visible to state reads for this scope.
 func (s Scope) contextDir() string {
-	if s.Kind == "project" {
+	if s.Kind == api.ExtensionsScopeProject {
 		return s.ProjectDir
 	}
 	return ""

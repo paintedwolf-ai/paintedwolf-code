@@ -29,3 +29,5 @@ func readSymlinkXattrAt(parentFD int, name string, stBefore unix.Stat_t) (map[st
 }
 
 func statfsBlockSize(st *unix.Statfs_t) uint64 { return uint64(st.Bsize) }
+
+func statNlink(st unix.Stat_t) uint32 { return uint32(st.Nlink) }

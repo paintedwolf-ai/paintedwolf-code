@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/google/uuid"
@@ -41,12 +42,7 @@ const BlockedLoopRejectCap = 6
 const BlockedLoopAbsoluteCap = 12
 
 func schemaRejectExemptFromBlockedLoop(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "TOOL_ARGS_INVALID", "TOOL_ARGS_MALFORMED", "TOOL_ARGS_TRUNCATED":
-		return true
-	default:
-		return false
-	}
+	return hintregistry.InFamily(code, hintregistry.FamilyInvalidArguments)
 }
 
 func TurnCloseoutReasonText(reason TurnCloseoutReason) string {
@@ -62,9 +58,9 @@ func TurnCloseoutReasonText(reason TurnCloseoutReason) string {
 	case TurnCloseoutBlockedLoop:
 		return "the same tool call was blocked too many times in a row"
 	case TurnCloseoutIterationCap:
-		fallthrough
-	default:
 		return "the per-turn tool-iteration limit was reached"
+	default:
+		return ""
 	}
 }
 
@@ -279,7 +275,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 	if err != nil {
 		if finalTurnGaveNoAnswer(ctx, err, closeoutState) && l.canCloseWithoutAnswer(sess) {
 			closeoutState.history = history
-			if _, cerr := l.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), closeoutState); cerr != nil {
+			if _, cerr := l.endWithClosing(ctx, sess, sessionID, closeoutState.turnSurfaceID, closeoutState); cerr != nil {
 				return history, "", "", cerr
 			}
 			return closeoutState.history, closeoutState.lastAssistantID, closeoutState.lastAssistantContent, nil
@@ -293,7 +289,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 	if st != nil {
 		st.proseFinishDelivered = true
 	}
-	surfaceID := l.Context.promptTurnSurface(sessionID)
+	surfaceID := closeoutState.turnSurfaceID
 	history = append(history, assistantMsg)
 
 	turnTools := []string(nil)
@@ -420,8 +416,8 @@ func (l *turnCloseout) emitEarlyCloseoutAfterFinishBlock(
 		draft = guidance.ParseCloseoutDraft(content, citationmd.Options{})
 	}
 	forcedBy := closeoutState.closeoutRetry.codes
-	if code := reject.Code(); code != "" {
-		forcedBy = append(append([]string(nil), forcedBy...), code)
+	if code := reject.Code(); !code.IsZero() {
+		forcedBy = append(append([]string(nil), forcedBy...), code.String())
 	}
 	return l.returnAssembledEarlyCloseout(
 		ctx, sess, sessionID, surfaceID, draft, forcedBy, closeoutState, history,

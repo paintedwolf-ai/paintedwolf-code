@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 
 from ..app import InstalledApp
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..desktop_ui import interactive_window
 from ..profile_observer import default_model_policy, sessions_for_project
 from ..provider import MODEL
@@ -20,7 +20,7 @@ def credential_turn(app, provider, provider_id):
         turn.submit()
         results = turn.wait()
         project = turn.observations['project_id']
-        idle, _ = _wait_session_idle(app, project, turn.session_id)
+        idle, _ = wait_session_idle(app, project, turn.session_id)
         sessions = [r for r in sessions_for_project(app, project) if r['id'] == turn.session_id]
         with provider.lock:
             requests = provider.observations[before:]

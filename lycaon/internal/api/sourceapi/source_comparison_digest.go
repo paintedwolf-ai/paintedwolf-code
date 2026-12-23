@@ -100,7 +100,7 @@ func (s *Comparisons) digestSourceComparison(ctx context.Context, scope pagedvie
 	// the comparison on screen rather than competing with it. The measurement
 	// is shared by content, so a file measured once is not measured again.
 	measured, err := s.sourceReaders.Measure(ctx, scope.Person, scope.Project, *comparison.Before, *comparison.After,
-		comparison.Attribution, "changes", backgroundwork.PriorityProactive)
+		comparison.Attribution, wire.SourceComparisonDisplayModeChanges, backgroundwork.PriorityProactive)
 	if err != nil {
 		return failed(err)
 	}

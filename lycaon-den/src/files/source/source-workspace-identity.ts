@@ -1,4 +1,5 @@
 import { LycaonApiError } from "../../api/http.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export class SourceWorkspaceMismatchError extends Error {
   constructor(
@@ -18,7 +19,7 @@ export function workspaceMismatchId(error: unknown): string {
   }
   if (
     error instanceof LycaonApiError &&
-    error.code === "source_workspace_mismatch" &&
+    error.code === API_ERROR_CODE.SOURCE_WORKSPACE_MISMATCH &&
     typeof error.details?.actual_workspace_id === "string"
   ) {
     return error.details.actual_workspace_id.trim();

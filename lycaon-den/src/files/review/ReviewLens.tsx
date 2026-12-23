@@ -8,10 +8,15 @@ import {
   onCleanup,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import {
+  isApiErrorCodeSourcePresentationHistoryStale,
+  isApiErrorCodeSourcePresentationStale,
+} from "../../api/vocab-groups.generated.ts";
 import type {
   SourceStorage,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import { SESSION_STATUS } from "../../api/vocab.generated.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { KeyedIndex } from "../../components/keyed-index.tsx";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
@@ -165,7 +170,7 @@ export function ReviewLens(props: Props) {
   /** The answer's chat is running a turn, so its list is still filling. */
   const turnRunning = createMemo(() => {
     const session = props.appStore.state.currentSession;
-    return session?.status === "busy" && session.id === record().subject?.sessionId;
+    return session?.status === SESSION_STATUS.BUSY && session.id === record().subject?.sessionId;
   });
 
   const copyOpts = () => ({
@@ -347,7 +352,7 @@ export function ReviewLens(props: Props) {
     } catch (err) {
       if (request !== reviewedRequest) return;
       reportSurfaceFailure(REVIEWED_UNAVAILABLE, err instanceof LycaonApiError &&
-        (err.code === "source_presentation_effect_changed" || err.code === "source_history_not_found")
+        isApiErrorCodeSourcePresentationHistoryStale(err.code)
         ? "This review has changed."
         : `Couldn’t load reviewed changes for ${row.basename}.`, props.projectId);
       requestScopeResolve(props.projectId);
@@ -371,7 +376,7 @@ export function ReviewLens(props: Props) {
       // A newer look replaced this one; the refreshed list shows where it stands.
       const superseded =
         err instanceof LycaonApiError &&
-        (err.code === "source_presentation_effect_changed" || err.code === "source_presentation_not_found");
+        isApiErrorCodeSourcePresentationStale(err.code);
       if (!superseded) reportSurfaceFailure(UNSEEN_FAILED, `Couldn’t mark ${row.basename} unseen.`, props.projectId);
     }
     requestScopeResolve(props.projectId);

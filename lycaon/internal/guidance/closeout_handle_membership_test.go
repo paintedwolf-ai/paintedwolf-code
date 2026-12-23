@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,7 +58,7 @@ func TestCloseoutMutationMembership(t *testing.T) {
 		{
 			name:     "path never touched stays unobserved",
 			cite:     guidance.CoordinatorCitedEvidence{Path: "js/other.js", Line: 1},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -96,12 +97,12 @@ func TestCloseoutHandleMembership(t *testing.T) {
 		{
 			name:     "handle minted in this session rejects a mismatched path",
 			cite:     guidance.CoordinatorCitedEvidence{Evidence: "read#1", Path: "src/other.go"},
-			wantCode: guidance.SynthCitationUnverifiableCode,
+			wantCode: policycode.SynthCitationUnverifiable.String(),
 		},
 		{
 			name:     "invented handle with observed path stays unobserved",
 			cite:     guidance.CoordinatorCitedEvidence{Evidence: "command#12", Path: "src/a.go"},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name: "handle minted in this session grounds with a line",
@@ -110,17 +111,17 @@ func TestCloseoutHandleMembership(t *testing.T) {
 		{
 			name:     "invented handle does not ground bare",
 			cite:     guidance.CoordinatorCitedEvidence{Evidence: "command#12"},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name:     "invented handle does not ground on a line alone",
 			cite:     guidance.CoordinatorCitedEvidence{Evidence: "command#12", Line: 1},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name:     "invented handle with an out-of-range line",
 			cite:     guidance.CoordinatorCitedEvidence{Evidence: "command#12", Line: 900},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name:      "wrong handle with a verbatim excerpt still host-binds",
@@ -130,17 +131,17 @@ func TestCloseoutHandleMembership(t *testing.T) {
 		{
 			name:     "unobserved path",
 			cite:     guidance.CoordinatorCitedEvidence{Path: "src/nope.go", Line: 1},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name:     "handle-shaped path is not an evidence alias",
 			cite:     guidance.CoordinatorCitedEvidence{Path: "read#1"},
-			wantCode: guidance.SynthHandleNotInLegsCode,
+			wantCode: policycode.SynthHandleNotInLegs.String(),
 		},
 		{
 			name:     "bare path is unverifiable, unlike a bare handle",
 			cite:     guidance.CoordinatorCitedEvidence{Path: "src/a.go"},
-			wantCode: guidance.SynthCitationUnverifiableCode,
+			wantCode: policycode.SynthCitationUnverifiable.String(),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

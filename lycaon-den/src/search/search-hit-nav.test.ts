@@ -27,7 +27,7 @@ describe("searchHitToNavTarget", () => {
   });
 
   it("keeps evidence and claim hits on the citation chicklet", () => {
-    for (const kind of ["evidence", "claim"]) {
+    for (const kind of ["evidence", "claim"] as const) {
       const target = searchHitToNavTarget(
         hit({ hit_kind: kind, session_id: "s1", source_ref: "msg-3" }),
       );
@@ -36,7 +36,7 @@ describe("searchHitToNavTarget", () => {
   });
 
   it("keeps tool-shaped hits on the tool card", () => {
-    for (const kind of ["tool", "web", "network"]) {
+    for (const kind of ["tool", "web", "network"] as const) {
       const target = searchHitToNavTarget(
         hit({ hit_kind: kind, session_id: "s1", source_ref: "call-2" }),
       );
@@ -75,7 +75,7 @@ describe("searchHitToNavTarget", () => {
   });
 
   it("file and code hits carry no transcript reveal", () => {
-    for (const kind of ["file", "code"]) {
+    for (const kind of ["file", "code"] as const) {
       const target = searchHitToNavTarget(
         hit({ hit_kind: kind, path: "a.ts", source_ref: "a.ts" }),
       );

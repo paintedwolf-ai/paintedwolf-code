@@ -13,12 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 // ErrRevisionConflict indicates that a canonical workspace target's revision
 // changed between its earliest pinned base and settlement publication.
-var ErrRevisionConflict = errors.New(string(pythonruntime.StopRevisionConflict))
+var ErrRevisionConflict = errors.New(policycode.CommandRevisionConflict.String())
 
 // RevisionConflictError wraps ErrRevisionConflict with structured conflict
 // details for host settlement and receipts.
@@ -28,7 +30,7 @@ type RevisionConflictError struct {
 
 func (e *RevisionConflictError) Error() string {
 	return fmt.Sprintf("%s: target %s/%s expected %q, actual %q",
-		pythonruntime.StopRevisionConflict,
+		policycode.CommandRevisionConflict,
 		e.Conflict.Target.RootID,
 		e.Conflict.Target.RelPath,
 		e.Conflict.ExpectedRevision,
@@ -48,6 +50,9 @@ type DocumentRevision struct {
 	DocumentID       string `json:"document_id,omitempty"`
 	DocumentRevision string `json:"document_revision,omitempty"`
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
+	BackingIdentity  string `json:"backing_identity,omitempty"`
+	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
+	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
 	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
 }
@@ -123,11 +128,14 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 
 // RootSpec describes an attached workspace root and its worker branch/view.
 type RootSpec struct {
-	ID       string
-	Label    string
-	Branch   string
-	Default  bool
-	ReadOnly bool
+	ID          string
+	Label       string
+	Branch      string
+	GuestPath   string
+	PhysicalDir string
+	Folding     layeredfs.NameFolding
+	Default     bool
+	ReadOnly    bool
 }
 
 // DocumentSnapshot is the host-captured representation of a workspace entry,
@@ -137,10 +145,12 @@ type DocumentSnapshot struct {
 	Revision   DocumentRevision
 	Bytes      []byte
 	Mode       fs.FileMode
+	AccessTime time.Time
 	ModTime    time.Time
 	IsDir      bool
 	IsSymlink  bool
 	LinkTarget string
+	Dev        uint64
 	Inode      uint64
 }
 
@@ -185,6 +195,17 @@ type PublishMkdirRequest struct {
 	Mode         fs.FileMode
 }
 
+// PublishSetTimesRequest applies surviving explicit access/modification times
+// through the reviewed metadata door against the target's pinned revision.
+type PublishSetTimesRequest struct {
+	OperationID  string
+	Target       pythonruntime.CanonicalTarget
+	BaseRevision DocumentRevision
+	Access       *time.Time
+	Modify       *time.Time
+	IsDir        bool
+}
+
 // PublishResult reports the authoritative outcome of a host publication call.
 type PublishResult struct {
 	CommittedRevision DocumentRevision
@@ -203,6 +224,7 @@ type DocumentStore interface {
 	PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
+	PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
 }
 
 // SHA256Hex returns the lowercase hex SHA-256 digest of data.
@@ -649,9 +671,9 @@ func (s *MemoryDocumentStore) invokeBeforePublish(op string, target pythonruntim
 }
 
 func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRequest) (PublishResult, error) {
-	op := "write"
+	op := pythonruntime.WorkspaceWrite
 	if req.Create {
-		op = "create"
+		op = pythonruntime.WorkspaceCreate
 	}
 	s.invokeBeforePublish(op, req.Target)
 
@@ -716,7 +738,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 }
 
 func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
-	s.invokeBeforePublish("delete", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceDelete, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -733,7 +755,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 			ActualRevision:   cur.Identity(),
 		}
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "delete",
+			Operation: pythonruntime.WorkspaceDelete,
 			Target:    req.Target,
 			Conflict:  true,
 		})
@@ -744,7 +766,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 	revToken := fmt.Sprintf("r%d", s.allocRev())
 	s.tombstoneRev[k] = revToken
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "delete",
+		Operation: pythonruntime.WorkspaceDelete,
 		Target:    req.Target,
 	})
 	res := PublishResult{
@@ -760,7 +782,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 }
 
 func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequest) (PublishResult, error) {
-	s.invokeBeforePublish("move", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceMove, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -780,7 +802,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		}
 		srcCopy := req.Source
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "move",
+			Operation: pythonruntime.WorkspaceMove,
 			Target:    req.Target,
 			Source:    &srcCopy,
 			Conflict:  true,
@@ -797,7 +819,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		}
 		srcCopy := req.Source
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "move",
+			Operation: pythonruntime.WorkspaceMove,
 			Target:    req.Target,
 			Source:    &srcCopy,
 			Conflict:  true,
@@ -834,7 +856,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 	committed := s.revisionLocked(dstKey, &moved)
 	srcCopy := req.Source
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "move",
+		Operation: pythonruntime.WorkspaceMove,
 		Target:    req.Target,
 		Source:    &srcCopy,
 		Bytes:     append([]byte(nil), moved.savedBytes...),
@@ -848,7 +870,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 }
 
 func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRequest) (PublishResult, error) {
-	s.invokeBeforePublish("mkdir", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceMkdir, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -865,7 +887,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 			ActualRevision:   cur.Identity(),
 		}
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "mkdir",
+			Operation: pythonruntime.WorkspaceMkdir,
 			Target:    req.Target,
 			Conflict:  true,
 		})
@@ -888,7 +910,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 	s.entries[k] = e
 	delete(s.tombstoneRev, k)
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "mkdir",
+		Operation: pythonruntime.WorkspaceMkdir,
 		Target:    req.Target,
 	})
 	res := PublishResult{
@@ -896,4 +918,43 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 	}
 	s.recordOpLocked(req.OperationID, res)
 	return res, nil
+}
+
+func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	s.invokeBeforePublish("set_times", req.Target)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	k := CanonicalKeyOf(req.Target)
+	cur := s.currentRevisionLocked(k)
+	if !req.BaseRevision.Matches(cur) {
+		conflict := &pythonruntime.RevisionConflict{
+			Target:           req.Target,
+			ExpectedRevision: req.BaseRevision.Identity(),
+			ActualRevision:   cur.Identity(),
+		}
+		s.publishLog = append(s.publishLog, MemoryPublishCall{
+			Operation: "set_times",
+			Target:    req.Target,
+			Conflict:  true,
+		})
+		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+	}
+	e, ok := s.entries[k]
+	if !ok {
+		return PublishResult{}, pythonruntime.ErrnoENOENT
+	}
+	if req.Modify != nil {
+		e.modTime = req.Modify.UTC()
+	}
+	e.revSeq = s.allocRev()
+	s.publishLog = append(s.publishLog, MemoryPublishCall{
+		Operation: "set_times",
+		Target:    req.Target,
+	})
+	return PublishResult{
+		CommittedRevision: s.revisionLocked(k, e),
+		BytesWritten:      0,
+	}, nil
 }

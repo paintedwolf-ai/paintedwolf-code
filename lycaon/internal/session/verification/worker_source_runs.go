@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,7 @@ func (m *Service) WorkerSourceRuns(ctx context.Context, sessionID string) ([]wor
 		owner, _ := record.Artifacts["session_id"].(string)
 		id, _ := record.Artifacts["check_id"].(string)
 		producer, _ := record.Artifacts["producer"].(string)
-		if owner != sessionID || strings.TrimSpace(id) == "" || (producer != "verify" && producer != "command") {
+		if owner != sessionID || strings.TrimSpace(id) == "" || !toolcontract.IsClass(producer, toolcontract.ClassProgramExecution) {
 			continue
 		}
 		command, _ := record.Artifacts["command"].(string)

@@ -30,11 +30,13 @@ import { ensureContributionFrame, invalidateContributionFrame } from "../../cont
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
 import { getBackendConnection } from "./backend.ts";
 import { watchDocumentVisibilityResume } from "../visibility-resume.ts";
+import { isSidecarDisconnected } from "./sidecar-status.ts";
 import type { ConnectionHost } from "./connection-host.ts";
 import type { ConnectionInvalidation } from "./connection-invalidation.ts";
 import type { createConnectionReconcile } from "./connection-reconcile.ts";
 import { connectionSourceEvents } from "./connection-source-events.ts";
 import { connectionSessionEvents } from "./connection-session-events.ts";
+import { PROJECT_EVENT_ACTION, SESSION_EVENT_ACTION } from "../../api/vocab.generated.ts";
 
 type EventPorts = {
   host: Pick<ConnectionHost, "connection" | "client" | "generation" | "assertCurrent" | "getClient">;
@@ -193,7 +195,7 @@ export function createConnectionEvents(ports: EventPorts) {
     eventSubscription = subscribeEvents(connection, projectId, {
       project: (ev) => {
         requestWalkRefresh(ev.id);
-        if (ev.action === "deleted") {
+        if (ev.action === PROJECT_EVENT_ACTION.DELETED) {
           ports.retire()?.project(ev.id);
           void ports.recents()?.removeRecentsForProject(ev.id);
         }
@@ -218,7 +220,7 @@ export function createConnectionEvents(ports: EventPorts) {
         for (const listener of sessionEventListeners) {
           listener(ev);
         }
-        if (ev.action === "deleted") {
+        if (ev.action === SESSION_EVENT_ACTION.DELETED) {
           ports.reconcile.handleSessionGone({ projectId: ev.project_id, sessionId: ev.id });
           return;
         }
@@ -294,9 +296,7 @@ export function createConnectionEvents(ports: EventPorts) {
     });
     stopVisibilityResume = watchDocumentVisibilityResume({
       // Visibility retries disconnected streams immediately.
-      isReconnecting: () =>
-        appStore.state.sidecarStatus === "reconnecting" ||
-        appStore.state.sidecarStatus === "disconnected",
+      isReconnecting: () => isSidecarDisconnected(appStore.state.sidecarStatus),
       wakeReconnect: () => eventSubscription?.wakeReconnect(),
       onVisible: () => {
         const sessionId = appStore.state.currentSession?.id;

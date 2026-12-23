@@ -28,7 +28,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		workDir := t.TempDir()
 		door := newCountingDiskDoor(workDir)
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "disk-pending-editor-later"
 
 		store1 := pythondocuments.NewHostDocumentStore(roots, nil, door)
@@ -75,7 +75,7 @@ func TestOwnerPinningRejectsDiskToEditorSwitchAndReplacementDocument(t *testing.
 		editor1 := newIdempotentEditorBridge("a.txt", "seed")
 		door := newCountingDiskDoor(workDir)
 		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+		specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 		execID := "editor-replacement-doc"
 
 		store1 := pythondocuments.NewHostDocumentStore(roots, editor1, door)
@@ -179,9 +179,9 @@ func TestCompoundMoveStepDistinctFromLiteralMoveWriteFilename(t *testing.T) {
 		Settlement:   portablepython.SettlementOptions{ProjectID: "proj-literal"},
 		RawArgs: map[string]any{"code": `
 import os
-open("/workspace/src.txt", "w").write("moved-body")
-os.rename("/workspace/src.txt", "/workspace/x")
-open("/workspace/x:move_write", "w").write("literal-body")
+open("src.txt", "w").write("moved-body")
+os.rename("src.txt", "x")
+open("x:move_write", "w").write("literal-body")
 `},
 	})
 	testutil.FailErr(t, "execute", err)
@@ -277,6 +277,32 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 	})
 }
 
+// interruptedMoveDoor stops a modified move after its destination is written
+// and before its source is removed, where the door records the removal.
+type interruptedMoveDoor struct {
+	*native.PythonMutationDoor
+	beforeRemoval func()
+}
+
+func (d interruptedMoveDoor) SetOperationLedger(ledger pythondocuments.OperationLedger) {
+	d.PythonMutationDoor.SetOperationLedger(interruptedMoveLedger{OperationLedger: ledger, beforeRemoval: d.beforeRemoval})
+}
+
+type interruptedMoveLedger struct {
+	pythondocuments.OperationLedger
+	beforeRemoval func()
+}
+
+func (l interruptedMoveLedger) SaveOperation(rec pythondocuments.OperationRecord) error {
+	if rec.Operation == pythonruntime.WorkspaceDelete && rec.Status == pythondocuments.OperationPending {
+		if l.beforeRemoval != nil {
+			l.beforeRemoval()
+		}
+		return errors.New("interrupted before source removal")
+	}
+	return l.OperationLedger.SaveOperation(rec)
+}
+
 func runPartialMoveFixture(t *testing.T, execID string, tamperDst func(workDir string)) (*portablepython.ToolResponse, *portablepython.ToolResponse, string) {
 	t.Helper()
 	receiptDir := t.TempDir()
@@ -285,30 +311,26 @@ func runPartialMoveFixture(t *testing.T, execID string, tamperDst func(workDir s
 	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 
 	door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-	door1.BeforeRemoveSource = func() {
-		if tamperDst != nil {
-			tamperDst(workDir)
-		}
-	}
-	door1.BeforeRemoveSourceErr = func() error {
-		return errors.New("interrupted before source removal")
-	}
 
 	svc1 := newDurablePortablePythonService(t, receiptDir)
 	req := portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID,
-		SessionID:    "sess-mv-dst",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "agent",
-		Roots:        roots,
-		MutationDoor: door1,
-		Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-dst"},
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-mv-dst",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Roots:       roots,
+		MutationDoor: interruptedMoveDoor{PythonMutationDoor: door1, beforeRemoval: func() {
+			if tamperDst != nil {
+				tamperDst(workDir)
+			}
+		}},
+		Settlement: portablepython.SettlementOptions{ProjectID: "proj-mv-dst"},
 		RawArgs: map[string]any{"code": `
 import os
-open("/workspace/src.txt", "w").write("agent-move")
-os.rename("/workspace/src.txt", "/workspace/dst.txt")
+open("src.txt", "w").write("agent-move")
+os.rename("src.txt", "dst.txt")
 `},
 	}
 	resp1, err := svc1.ExecuteTool(t.Context(), req)
@@ -424,8 +446,8 @@ func TestPartialMoveDestinationVerificationAndIdempotence(t *testing.T) {
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-idem"},
 			RawArgs: map[string]any{"code": `
 import os
-open("/workspace/src.txt", "w").write("agent-move")
-os.rename("/workspace/src.txt", "/workspace/dst.txt")
+open("src.txt", "w").write("agent-move")
+os.rename("src.txt", "dst.txt")
 `},
 		}
 		resp1, err := svc1.ExecuteTool(t.Context(), req)

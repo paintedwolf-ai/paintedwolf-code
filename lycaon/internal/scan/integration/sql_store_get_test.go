@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -27,7 +28,7 @@ func TestCoordinatorQueryMissingScanStructuredReject(t *testing.T) {
 	coord := newTestCoordinator(t, scan.NewSQLStore(sqlDB), nil)
 	_, err := coord.Query(context.Background(), scan.QueryRequest{ScanID: "15c17f2c"})
 	var reject *scan.DrilldownReject
-	if !errors.As(err, &reject) || reject.Code != scan.DrilldownRejectNotFound {
-		t.Fatalf("Query missing = %v want DrilldownReject %s", err, scan.DrilldownRejectNotFound)
+	if !errors.As(err, &reject) || reject.Code.String() != policycode.ScanNotFound.String() {
+		t.Fatalf("Query missing = %v want DrilldownReject %s", err, policycode.ScanNotFound)
 	}
 }

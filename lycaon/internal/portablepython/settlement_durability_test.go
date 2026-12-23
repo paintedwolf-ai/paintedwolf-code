@@ -40,7 +40,7 @@ func newDurablePortablePythonService(t *testing.T, receiptDir string) *portablep
 func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 	receiptDir := t.TempDir()
 	memStore := pythondocuments.NewMemoryDocumentStore()
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
 	// 1. Run file-only call through production ServiceConfig.SettlementReceiptDir (no injected Store).
 	svc1 := newDurablePortablePythonService(t, receiptDir)
@@ -185,7 +185,7 @@ func TestCrashAfterRootCommitBeforeSaveReconciles(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
 	beforeGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1")
 	memStore := pythondocuments.NewMemoryDocumentStore()
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 	name := s.databases.Order[0]
 	execID := "crash-after-commit-before-save"
 
@@ -273,7 +273,7 @@ func TestRetryPendingOverlayFailClosedAndTwoFileProgress(t *testing.T) {
 	receiptDir := t.TempDir()
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
 	memStore := pythondocuments.NewMemoryDocumentStore()
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 	name := s.databases.Order[0]
 	execID := "two-file-overlay-progress"
 
@@ -408,7 +408,7 @@ func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service
 // terminal receipt is durable, preserves external edits, and recovers cleanly
 // on a fresh Service once persistence succeeds.
 func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) {
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
 	for _, tc := range []struct {
 		name     string
@@ -515,7 +515,7 @@ open("/workspace/a.txt", "w").write("from-py")
 // an undurable outcome, and recovers cleanly on a fresh Service once persistence
 // succeeds.
 func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 	receiptDir := t.TempDir()
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	execID := "preserve-file-only-pending"
@@ -593,7 +593,7 @@ func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
 // at the store boundary, and recovers cleanly once persistence succeeds —
 // covering both memory and disk stores.
 func TestReceiptIsolationOnFailedTerminalTransition(t *testing.T) {
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
 	for _, mode := range []string{"memory", "disk"} {
 		t.Run(mode, func(t *testing.T) {
@@ -669,7 +669,7 @@ open("/workspace/b.txt", "w").write("file-2")
 
 			// Both returned pending decision and stored receipt must keep RestoreAvailable == false
 			// while preserving a.txt's applied file progress.
-			keyA := pythondocuments.CanonicalTargetKey(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+			keyA := pythondocuments.OperationIdentity(execID, pythonruntime.WorkspaceCreate, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}, nil)
 			loaded, ok, err := store.Load(execID)
 			testutil.FailErr(t, "reload after failed terminal save", err)
 			if !ok {

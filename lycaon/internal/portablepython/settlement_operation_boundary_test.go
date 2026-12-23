@@ -3,10 +3,13 @@ package portablepython_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -140,7 +143,7 @@ open("/workspace/a.txt", "w").write("edited")
 			}
 
 			svc1 := newDurablePortablePythonService(t, receiptDir)
-			specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+			specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 			req := portablepython.ToolRequest{
 				ExecutionID: execID,
 				CallID:      execID,
@@ -188,7 +191,7 @@ func TestUnresolvedPendingOperationPreservedWithoutReapply(t *testing.T) {
 	workDir := t.TempDir()
 	door := newCountingDiskDoor(workDir)
 	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 	execID := "unresolved-op-preserved"
 
 	store1 := pythondocuments.NewHostDocumentStore(roots, nil, door)
@@ -256,15 +259,12 @@ func TestPartialModifiedMoveRecoversAcrossFreshService(t *testing.T) {
 			execID := "partial-modified-move-" + mode
 
 			door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			door1.BeforeRemoveSourceErr = func() error {
-				return errors.New("simulated crash between destination write and source delete")
-			}
 
 			var dbs func(context.Context, string) (portablepython.Databases, error)
 			code := `
-open("/workspace/src.txt", "w").write("after-move")
+open("src.txt", "w").write("after-move")
 import os
-os.rename("/workspace/src.txt", "/workspace/dst.txt")
+os.rename("src.txt", "dst.txt")
 `
 			if mixed {
 				s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
@@ -277,8 +277,8 @@ db = sqlite3.connect(os.environ['db'] + '/` + name + `')
 db.execute("INSERT INTO notes VALUES(2,'mv')")
 db.commit()
 db.close()
-open("/workspace/src.txt", "w").write("after-move")
-os.rename("/workspace/src.txt", "/workspace/dst.txt")
+open("src.txt", "w").write("after-move")
+os.rename("src.txt", "dst.txt")
 `
 			}
 
@@ -291,7 +291,7 @@ os.rename("/workspace/src.txt", "/workspace/dst.txt")
 				View:         "primary",
 				Surface:      "agent",
 				Roots:        roots,
-				MutationDoor: door1,
+				MutationDoor: interruptedMoveDoor{PythonMutationDoor: door1},
 				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv"},
 				Databases:    dbs,
 				RawArgs:      map[string]any{"code": code},
@@ -328,5 +328,69 @@ os.rename("/workspace/src.txt", "/workspace/dst.txt")
 				t.Fatalf("dst.txt after recovery = %q, want after-move", string(gotDst2))
 			}
 		})
+	}
+}
+
+// TestSettlementAppliesFileTimes stops a settlement after each of its steps in
+// turn and finishes it on a fresh service. Every time the program set must be
+// on disk: on a file it wrote, on one it only touched, and on a folder whose
+// own time the program's new file changed.
+func TestSettlementAppliesFileTimes(t *testing.T) {
+	errStopped := errors.New("stopped between steps")
+	want := time.Unix(1_600_000_000, 0)
+	for stopAfter := 0; ; stopAfter++ {
+		stopped := false
+		ok := t.Run(fmt.Sprintf("stopped_after_step_%d", stopAfter), func(t *testing.T) {
+			receiptDir, workDir := t.TempDir(), t.TempDir()
+			testutil.FailErr(t, "seed folder", os.Mkdir(filepath.Join(workDir, "sub"), 0o755))
+			testutil.FailErr(t, "seed touched.txt", os.WriteFile(filepath.Join(workDir, "touched.txt"), []byte("kept"), 0o600))
+			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+			steps := 0
+			req := portablepython.ToolRequest{
+				ExecutionID: "file-times", CallID: "file-times", SessionID: "sess-times",
+				Actor: "coordinator", View: "primary", Surface: "agent",
+				Roots:        roots,
+				MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
+				Settlement: portablepython.SettlementOptions{ProjectID: "proj-times", StepHook: func(_ context.Context, step string) error {
+					if !strings.HasPrefix(step, "overlay_mutation_after:") {
+						return nil
+					}
+					steps++
+					if steps == stopAfter {
+						stopped = true
+						return errStopped
+					}
+					return nil
+				}},
+				RawArgs: map[string]any{"code": `
+import os
+open("written.txt", "w").write("new")
+open("sub/child.txt", "w").write("new")
+for name in ("written.txt", "touched.txt", "sub"):
+    os.utime(name, (1600000000, 1600000000))
+`},
+			}
+			resp, err := newDurablePortablePythonService(t, receiptDir).ExecuteTool(t.Context(), req)
+			testutil.FailErr(t, "first run", err)
+			if stopped {
+				req.Settlement.StepHook = nil
+				req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+				resp, err = newDurablePortablePythonService(t, receiptDir).ExecuteTool(t.Context(), req)
+				testutil.FailErr(t, "finish on a fresh service", err)
+			}
+			if !resp.CleanCompletion {
+				t.Fatalf("settlement did not finish: stop=%+v settlement=%+v stderr=%q", resp.Stop, resp.Settlement, resp.Stderr)
+			}
+			for _, name := range []string{"written.txt", "touched.txt", "sub"} {
+				info, err := os.Stat(filepath.Join(workDir, name))
+				testutil.FailErr(t, "stat "+name, err)
+				if !info.ModTime().Equal(want) {
+					t.Errorf("%s modified %s, want %s", name, info.ModTime(), want)
+				}
+			}
+		})
+		if !ok || (stopAfter > 0 && !stopped) {
+			return
+		}
 	}
 }

@@ -27,22 +27,22 @@ func LoadBedrockConfig(ctx context.Context, region string) (aws.Config, error) {
 	return cfg, nil
 }
 
-func BedrockReadiness(ctx context.Context, region, apiKey string) (configuration, authentication string) {
+func BedrockReadiness(ctx context.Context, region, apiKey string) (configuration ConfigurationState, authentication AuthenticationState) {
 	cfg, err := LoadBedrockConfig(ctx, region)
 	if err != nil || !ValidRegionIdentifier(cfg.Region) {
-		return "invalid", "missing"
+		return ConfigurationInvalid, AuthenticationMissing
 	}
 	if strings.TrimSpace(apiKey) != "" {
-		return "valid", "unverified"
+		return ConfigurationValid, AuthenticationUnverified
 	}
 	if cfg.Credentials == nil {
-		return "valid", "missing"
+		return ConfigurationValid, AuthenticationMissing
 	}
 	credentials, err := cfg.Credentials.Retrieve(ctx)
 	if err != nil || strings.TrimSpace(credentials.AccessKeyID) == "" {
-		return "valid", "missing"
+		return ConfigurationValid, AuthenticationMissing
 	}
-	return "valid", "unverified"
+	return ConfigurationValid, AuthenticationUnverified
 }
 
 // bedrockBearerSchemePreference gives explicit bearer keys precedence.
