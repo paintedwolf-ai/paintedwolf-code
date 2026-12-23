@@ -4,6 +4,8 @@ import type { InvestigationGap, InvestigationOffer, InvestigationTransfer } from
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
+import { LycaonApiError } from "../../api/http.ts";
+import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
 
 // Pending requests stay with this panel across metadata refreshes. Never
@@ -19,6 +21,13 @@ export class InvestigationReceipts {
     }
     return requests;
   }
+}
+
+function refusedCopy(error: unknown): string {
+  if (error instanceof LycaonApiError && error.details?.field === "destination") {
+    return "This table cannot be copied there. Choose another name.";
+  }
+  return databaseFailureCopy(error, "The tables changed after this review. Review worker tables again.");
 }
 
 type Props = {
@@ -76,8 +85,8 @@ export function InvestigationActions(props: Props) {
       setGaps(data.coverage.gaps);
       setNextCursor(data.next_cursor);
       if (!data.offers.length && !data.coverage.gaps.length) setStatus("No eligible worker tables.");
-    } catch {
-      if (token === sequence) setStatus("Worker tables are unavailable.");
+    } catch (error) {
+      if (token === sequence) setStatus(databaseFailureCopy(error, "Worker tables are unavailable."));
     } finally {
       if (token === sequence) setBusy(false);
     }
@@ -121,11 +130,17 @@ export function InvestigationActions(props: Props) {
       if (token !== sequence || owner !== identity() || props.client !== client) return;
       forget();
       setStatus(`Copied at generation ${receipt.generation}.${receipt.partial ? " Coverage is incomplete." : ""}`);
-    } catch {
-      if (token === sequence) {
-        setBusy(false);
-        setStatus("Copy unconfirmed. Check its receipt before starting another transfer.");
+    } catch (error) {
+      const settled = nothingSaved(error, checkOnly);
+      if (settled && pending.get(owner) === request) pending.delete(owner);
+      if (token !== sequence) return;
+      setBusy(false);
+      if (!settled) {
+        setStatus(databaseFailureCopy(error, "Copy unconfirmed. Check its receipt before starting another transfer."));
+        return;
       }
+      setRetry(undefined);
+      setStatus(checkOnly ? "The table was not copied." : refusedCopy(error));
     }
   }
 
