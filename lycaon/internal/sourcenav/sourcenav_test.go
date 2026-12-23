@@ -64,10 +64,6 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	}}
 }
 
-func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
-	return sourcenav.NewService(captures, manifests, publisher)
-}
-
 func listed(files, dirs int, guides ...string) func(context.Context) guidance.SourceNavDirectory {
 	return func(context.Context) guidance.SourceNavDirectory {
 		return guidance.SourceNavDirectory{Files: files, Dirs: dirs, Known: true, NearestGuides: guides}
@@ -98,7 +94,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		"}",
 	}, "\n") + "\n"
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -199,7 +195,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-rel",
 		TurnID:    "turn-1",
@@ -247,7 +243,7 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	lines = append(lines, "peer body")
 	mdSrc := strings.Join(lines, "\n") + "\n"
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s-md",
 		TurnID:    "t1",
@@ -327,7 +323,7 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	prep.Unsubscribe()
 
 	pub := &stubPublisher{pointer: "@output/reach/r-123.txt", ok: true}
-	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, pub)
+	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
 	// Comment-only edit produces 0 net changes -> suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -406,7 +402,7 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, nil)
+	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, nil)
 
 	// 1. Discontinuous revision gap (rev1->rev2 then rev-external->rev3) must be suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -557,7 +553,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	svc := functionalService(captures, manifests, nil)
+	svc := sourcenav.NewService(captures, manifests, nil)
 
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-par",
@@ -612,7 +608,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// 1. Prepare turn A (read + area), do not settle yet.
 	readA := sourcenav.EvaluateInput{
@@ -732,7 +728,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	firstHalf := sourcenav.EvaluateInput{
 		SessionID: "s-dist",
@@ -779,14 +775,6 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}
 }
 
-// Match the production publisher's ability to finish a cold lookup in the
-// background rather than spending the foreground budget on eight misses.
-type progressiveStub struct{ *stubPublisher }
-
-func (p progressiveStub) CanProgressReach(context.Context, sourcenav.EvaluateInput) bool {
-	return p.ok && p.pointer != ""
-}
-
 func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T) {
 	warmGoGrammar(t)
 	before := "package pkg\nfunc Compute(x int) int { return x + 1 }\n"
@@ -824,8 +812,8 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	}
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	pub := progressiveStub{&stubPublisher{ok: true, pointer: "@output/reach/test.txt"}}
-	svc := functionalService(captures, manifests, pub)
+	pub := &stubPublisher{ok: true, pointer: "@output/reach/test.txt"}
+	svc := sourcenav.NewService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
 		SessionID: "s-bg",
@@ -911,7 +899,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 }
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	svc.BeginTurn("s-agg", "t1")
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).

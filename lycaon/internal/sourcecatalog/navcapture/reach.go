@@ -307,9 +307,7 @@ func (idx *CaptureIndex) scanReachManifest(
 			continue
 		}
 
-		// Warm cache hits are folded without consuming the foreground parse budget,
-		// so warm catalogs complete even under tight MaxParseFiles caps and mixed
-		// warm/cold manifests still fold cached files before cold misses spend deadline.
+		// Files already parsed cost nothing and are counted outside the caps.
 		cacheKey := captureCacheKey{
 			scopeID:   req.Manifest.ScopeID,
 			rootPath:  cleanAbs(file.RootPath),
@@ -333,8 +331,8 @@ func (idx *CaptureIndex) scanReachManifest(
 			continue
 		}
 
-		// For capped foreground requests, defer up to MaxParseFiles cold misses
-		// until all available warm hits have been folded within the deadline.
+		// A capped request parses after all files already parsed are folded, so
+		// a call that ends early keeps them.
 		if req.MaxParseFiles > 0 {
 			if len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && queuedBytes+effectiveFileSize(file) > req.MaxForegroundBytes) {
 				if req.Manifest.Enumerated {

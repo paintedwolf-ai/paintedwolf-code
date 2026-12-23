@@ -47,7 +47,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := functionalService(nil, nil, nil)
+			svc := sourcenav.NewService(nil, nil, nil)
 			svc.BeginTurn("s-mismatch", "t1")
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				SessionID: "s-mismatch",
@@ -77,7 +77,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	t.Parallel()
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	svc.BeginTurn("s-empty-units", "t1")
 	// SourceBytes contains a function that would emit a note if reparsed, but
 	// matching ParsedUnits explicitly records a completed parse with zero units.

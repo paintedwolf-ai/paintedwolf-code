@@ -71,12 +71,12 @@ func (p PendingNote) HasNote() bool {
 
 const defaultForegroundMaxParseFiles = 8
 
-// Service evaluates CT04 source navigation policies deterministically. Which
+// Service selects source navigation notes. Which
 // note a result gets follows from what was read, written and indexed: sizes and
 // counts bound the work, never elapsed time, so one history has one set of
-// notes on every machine. Parsing, reach and publication run without locks, with
-// monotonic global generation fencing (zero closed-session retention), per-turn read
-// deduplication, and serialized per-session first-area claims.
+// notes on every machine. Parsing, reach and publication run without locks:
+// a generation taken before them tells afterwards whether the session and turn
+// are still the ones the note was made for.
 type Service struct {
 	mu            sync.Mutex
 	captures      *navcapture.CaptureIndex
@@ -94,8 +94,8 @@ type Service struct {
 	activePreps   map[*reachDelivery]struct{}
 }
 
-// NewService constructs a Service bound to optional catalog captures, manifest
-// provider, and progressive reach publisher (CT05).
+// NewService constructs a Service. Without captures, manifests or a publisher it
+// gives the notes that need none of them.
 func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
 	return &Service{
 		captures:      captures,

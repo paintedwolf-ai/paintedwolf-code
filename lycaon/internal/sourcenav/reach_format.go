@@ -117,8 +117,8 @@ func formatAreaHeader(b *strings.Builder, in ReachListInput) {
 }
 
 // sanitizeDisplay escapes control characters, bidi/invisible format characters,
-// line/paragraph separators, invalid UTF-8 bytes, and markdown backticks using
-// CT12 inline display rules while preserving valid whitespace.
+// line/paragraph separators, invalid UTF-8 bytes, and markdown backticks, and
+// keeps valid whitespace.
 func sanitizeDisplay(raw string) string {
 	if raw == "" {
 		return ""

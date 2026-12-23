@@ -75,6 +75,14 @@ Facts are bounded before projection: `python_outside_attempts` (saturating 32-bi
 
 When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.
 
+### Source notes
+
+A command's result can end with one short note about source: the declaration a partial read sits in, where the functions a write changed are called, or what surrounds the first file read in a folder. [`internal/sourcenav`](../lycaon/internal/sourcenav) selects it, and the pack's `SOURCE_*` policies turn each kind on or off.
+
+- **Recorded facts decide, not speed.** Files, bytes and entries bound the work. A note about calls says when files are still being indexed, and its `@output` list is updated as they are read.
+- **A call never waits past its own end.** Its optional parse may finish after it left.
+- **The host names only what the agent may read.** The agent's policy covers sibling names and guides. Files under a path rule that denies them, or that would ask first, are left out of counts, lists, sibling names and guides, and the list says that it is not complete. A list made under other path rules can no longer be read.
+
 ## Assistant text beside tool calls
 
 A coordinator's text accompanying tool calls is user-facing on a surface that publishes mid-turn text: the host publishes it as an agent note when it passes the [mid-turn audit](grounding.md#mid-turn-notes), and otherwise withholds it and tells the model why. On every other surface and in every worker it is private working context, and the system notice says which applies. The host never classifies the wording, so a provider with no reasoning channel gets the same rule.

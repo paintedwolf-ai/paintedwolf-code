@@ -82,16 +82,6 @@ func (p outputReachPublisher) stageBlob(ctx context.Context, req *outputviews.Pu
 	return err == nil && ctx.Err() == nil
 }
 
-// CanProgressReach preflights deferral only. Publication and each reader
-// still verify their own authority against current grants and storage.
-func (p outputReachPublisher) CanProgressReach(ctx context.Context, in sourcenav.EvaluateInput) bool {
-	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" ||
-		strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.SessionOutputDir) == "" {
-		return false
-	}
-	return toolreach.FromContext(ctx).CanReadOutputFile()
-}
-
 func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" ||
 		req.SessionID == "" || req.ProjectID == "" || req.ScopeID != req.ProjectID || req.ViewID != "primary" || req.RootID == "" || req.RootPath == "" || req.SessionOutputDir == "" || req.Body == "" {
@@ -141,7 +131,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 
 // workspaceManifestProvider builds a snapshot-bound navcapture.CaptureManifest
 // for the exact requested project, session, attached root, and pinned view
-// using only existing in-memory catalog state (no foreground stat sweep).
+// using only existing in-memory catalog state and no file system calls.
 type workspaceManifestProvider struct {
 	getSession      func(ctx context.Context, id string) (*api.Session, error)
 	getRoots        func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
@@ -163,7 +153,7 @@ func (p workspaceManifestProvider) pathRules(ctx context.Context, sess *api.Sess
 }
 
 // AllowReachSummary rechecks a pointerless count against the original grant.
-// A publication timeout has no usable binding to perform this check for us.
+// A count without a published list has no reader that would check it.
 func (p workspaceManifestProvider) AllowReachSummary(ctx context.Context, manifest navcapture.CaptureManifest) bool {
 	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 	if ctx.Err() != nil || meta.SessionID == "" || manifest.BindingSession != meta.SessionID || meta.ProjectID == "" || manifest.ScopeID != meta.ProjectID || manifest.ViewID != "primary" || manifest.RootID == "" || manifest.RootPath == "" {
@@ -292,9 +282,8 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 			files = append(files, navcapture.PinnedFile{RootID: entry.RootID, RootPath: targetRoot.Path, Path: rel, Withheld: true})
 			continue
 		}
-		// Reuse authoritative file observation captured during the background
-		// catalog walk (zero foreground stat sweep). Entries without a pin
-		// remain unpinned and are accounted as partial coverage.
+		// The catalog walk observed each file. One it could not observe has no
+		// pin and counts as partial coverage.
 		loc := fseffect.Location{Root: targetRoot.Path, Rel: filepath.FromSlash(rel)}
 		files = append(files, navcapture.PinnedFile{
 			RootID:   entry.RootID,

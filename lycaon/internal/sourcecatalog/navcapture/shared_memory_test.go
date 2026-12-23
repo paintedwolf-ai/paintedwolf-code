@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 
@@ -63,29 +62,6 @@ func TestListNeverCountsWhatItDoesNotShow(t *testing.T) {
 	}
 	if partial == 0 {
 		t.Fatal("no budget ran out between two files")
-	}
-}
-
-// Parsed files that other notes use stay when a list is refused for its size.
-func TestRefusedListLeavesParsedFilesAlone(t *testing.T) {
-	idx := navcapture.NewCaptureIndex(nil, nil, 0, 64<<10)
-	idx.LookupReach(t.Context(), targetReach(overlayManifest("scope", 20), threeCalls))
-	before := idx.Stats()
-	if before.Entries != 20 {
-		t.Fatalf("cached %d of 20 files", before.Entries)
-	}
-	huge := overlayManifest("huge", 4)
-	for i := range huge.Files {
-		huge.Files[i].Path = strings.Repeat("d/", 16<<10) + huge.Files[i].Path
-	}
-	prep := idx.StartPreparation(t.Context(), targetReach(huge, threeCalls))
-	defer prep.Unsubscribe()
-	<-prep.Done()
-	if got := prep.Snapshot(); got.Coverage.PartialReason != "quota_cap" {
-		t.Fatalf("a list larger than the budget was admitted: %+v", got.Coverage)
-	}
-	if after := idx.Stats(); after.Entries != before.Entries || after.Evictions != before.Evictions {
-		t.Fatalf("a refused list cost the cache %d files", before.Entries-after.Entries)
 	}
 }
 

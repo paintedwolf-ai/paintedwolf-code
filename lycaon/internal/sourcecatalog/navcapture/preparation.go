@@ -32,7 +32,7 @@ type completedBuildFile struct {
 	skipWhy   string
 }
 
-// snapshotBuild owns ONE shared incremental capture pass per
+// snapshotBuild owns one shared incremental capture pass per
 // (ScopeID, ViewID, Revision, LanguageFamily). Attached ReachPreparation
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
@@ -113,7 +113,7 @@ type ReachPreparation struct {
 	unsubscribed       bool
 }
 
-// StartPreparation attaches an incremental selection view to ONE shared bounded
+// StartPreparation attaches an incremental selection view to one shared bounded
 // background snapshot build keyed by (ScopeID, ViewID, Revision, LanguageFamily).
 // Late subscribers catch up asynchronously under bounded background admission
 // without delaying the subscribing foreground call.

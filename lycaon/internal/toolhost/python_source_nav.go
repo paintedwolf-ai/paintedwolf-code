@@ -20,10 +20,9 @@ import (
 )
 
 // recordPythonSourceNavAreaReads records exact guest-only workspace reads from
-// structured PY05 DocumentReadRecords the way a command's reads are recorded.
-// It never infers
-// reads from stdout/stderr and rejects unverified, hidden, outside/scratch, or
-// clipped inputs.
+// structured document read records the way a command's reads are recorded. It
+// never infers reads from stdout or stderr, and rejects unverified, hidden,
+// outside, scratch and clipped inputs.
 func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, resp *portablepython.ToolResponse) {
 	if tc.Effects.Out == nil || tc.Host.SourceNavDisabled || resp == nil {
 		return

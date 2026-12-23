@@ -21,7 +21,7 @@ const (
 	MaxCombinedOptionalPostInvokeWarnBytes = 1200
 
 	// MaxSourceNavigationNoteBytes is the lower UTF-8 byte ceiling for optional
-	// source navigation notes (CT04).
+	// source navigation notes.
 	MaxSourceNavigationNoteBytes = 240
 
 	// MaxAdvisoryDetailRetentionBytes caps each retained overflow advisory detail

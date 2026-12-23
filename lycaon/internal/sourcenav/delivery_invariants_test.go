@@ -37,7 +37,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	longName := "VeryLongFunctionNameWithEscaped" + strings.Repeat("Segment", 8)
 	goSrc := "package demo\n\nfunc " + longName + "() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	svc.BeginTurn("s-frame", "t-1")
 	budget := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
@@ -98,7 +98,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 
 	// 3. SOURCE_AREA_CONTEXT with long pointer & directory name.
 	pub := &stubPublisher{pointer: "@output/reach/very-long-reach-pointer-identifier-1234567890.txt", ok: true}
-	areaSvc := functionalService(nil, nil, pub)
+	areaSvc := sourcenav.NewService(nil, nil, pub)
 	areaSvc.BeginTurn("s-area-frame", "t-1")
 	p3, ok := areaSvc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID: "s-area-frame",
@@ -226,7 +226,7 @@ func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
 		},
 	}
 	pub := &stubPublisher{pointer: "@output/reach/w.txt", ok: true}
-	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, pub)
+	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
 	// 1. Delete then recreate with identical bytes (A -> delete -> A) yields zero net diff -> no note.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -269,7 +269,7 @@ func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
 func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// Two distinct paths whose display spellings would collide if invisible/whitespace were stripped or collapsed:
 	// path1 has U+200B zero-width space + bidi RLO U+202E; path2 has literal `\u200b` + `\u202e`.
@@ -389,7 +389,7 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 			}
 		},
 	}
-	svc := functionalService(captures, manifests, &stubPublisher{pointer: "@output/reach/t.txt", ok: true})
+	svc := sourcenav.NewService(captures, manifests, &stubPublisher{pointer: "@output/reach/t.txt", ok: true})
 
 	// Use non-monotonic opaque turn IDs ("turn-z" followed by "turn-a") to prove no lexical ordering is used.
 	svc.BeginTurn("s-turn", "turn-z")

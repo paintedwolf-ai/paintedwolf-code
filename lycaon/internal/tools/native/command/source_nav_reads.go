@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// recordSourceNavReadDelivery captures typed CT04 read and area observations
+// recordSourceNavReadDelivery captures typed read and area observations
 // from one confirmed mapped command source delivery on an attached root.
 func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolcontract.SourcePin, captured []byte, obs evidence.DeliveredSourceObservation) {
 	if run == nil || run.tc.Host.SourceNavDisabled || run.tc.Effects.Out == nil || len(captured) == 0 || len(captured) > sourcenav.MaxRevisionBytes {
