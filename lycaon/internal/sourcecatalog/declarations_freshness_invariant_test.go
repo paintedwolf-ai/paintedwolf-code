@@ -519,6 +519,7 @@ func TestF19DeclarationConsumerObservesCurrentAuthorizedGeneration(t *testing.T)
 		})
 	}
 	t.Run("cancellation", checkF19CancellationBetweenFiles)
+	t.Run("invalidations_and_restart", checkF19InvalidationsNeverDecide)
 }
 
 func (h *f19DeclHarness) addFiles(t *testing.T, count int, body string) {
@@ -623,5 +624,44 @@ func checkF19CancellationBetweenFiles(t *testing.T) {
 	}
 	if got := opens.Count(h.rootID) - before; got >= extra {
 		t.Fatalf("cancelled lookup opened %d of %d files", got, extra+1)
+	}
+}
+
+// checkF19InvalidationsNeverDecide shows that only a file's own state decides
+// whether it is read again, however many invalidations a store counted before
+// and after it was closed and opened.
+func checkF19InvalidationsNeverDecide(t *testing.T) {
+	for _, before := range []int{0, 3} {
+		for _, after := range []int{0, 1} {
+			for _, edit := range []bool{false, true} {
+				t.Run(fmt.Sprintf("before=%d/after=%d/edit=%t", before, after, edit), func(t *testing.T) {
+					h := newF19DeclHarness(t, false)
+					h.addFiles(t, 1, "DECL function Extra\n")
+					invalidate := func(times int) {
+						for range times {
+							h.mgr.Invalidate(func(string) bool { return true })
+						}
+					}
+					h.query(t, nil)
+					invalidate(before)
+					h.overwritePreservedMtime(t, "DECL function LATE\n")
+					h.query(t, nil)
+
+					h.reopenManager(t)
+					h.query(t, nil)
+					want := int64(0)
+					if edit {
+						h.renameReplacePreservedMtime(t, ".tmp_restart", "DECL function EDIT\n")
+						want = 1
+					}
+					invalidate(after)
+					parses := h.ext.calls.Load()
+					h.assertMatchesOracle(t, "after restart", h.query(t, nil), nil)
+					if got := h.ext.calls.Load() - parses; got != want {
+						t.Fatalf("parsed %d files, want %d", got, want)
+					}
+				})
+			}
+		}
 	}
 }

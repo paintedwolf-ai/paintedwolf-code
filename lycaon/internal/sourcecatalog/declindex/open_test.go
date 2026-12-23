@@ -263,7 +263,7 @@ func TestRootFileOpenerParityAndFallbackModes(t *testing.T) {
 			// End-to-end scanOneFile + recheckFileBeforePublish under each mode.
 			mgr := NewManager(Host{})
 			ext := &testVersionedExtractor{version: "v1"}
-			u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: tc.opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: regRel}, ext, 1, 1)
+			u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: tc.opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: regRel}, ext, 1)
 			if u.state != DeclarationStateComplete || len(u.rows) != 1 || u.rows[0].Name != "Parity" {
 				t.Fatalf("scanOneFile(%s) = %+v", tc.name, u)
 			}

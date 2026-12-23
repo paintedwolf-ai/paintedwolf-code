@@ -66,7 +66,7 @@ func TestRootFileOpenerAncestorAndLeafSymlinkRefused(t *testing.T) {
 
 	// scanOneFile must refuse both ancestor-symlink and leaf-symlink paths.
 	for _, rel := range []string{"link_in/a.go", "leaf_in.go", "link_out/secret.go", "leaf_out.go"} {
-		u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: rel}, ext, 1, 1)
+		u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: mgr.stampOf, floorOf: mgr.changeFloor, maxBytes: maxDeclarationFileBytes}, DiscoveredFile{Path: rel}, ext, 1)
 		if u.state != DeclarationStateError {
 			t.Fatalf("scanOneFile(%q) state = %q, want %q", rel, u.state, DeclarationStateError)
 		}

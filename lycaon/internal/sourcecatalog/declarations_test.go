@@ -695,7 +695,7 @@ func TestBackgroundRewarmOfUnchangedFilesDoesNotWaitForForeground(t *testing.T) 
 	}
 }
 
-func inspectDeclDBState(t *testing.T, dbFile string) (map[string]struct{}, bool) {
+func inspectDeclDBState(t *testing.T, dbFile string) map[string]struct{} {
 	t.Helper()
 	u := url.URL{Scheme: "file", Path: dbFile}
 	db, err := catalogdb.OpenCatalog(u.String() + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
@@ -712,10 +712,7 @@ func inspectDeclDBState(t *testing.T, dbFile string) (map[string]struct{}, bool)
 		files[p] = struct{}{}
 	}
 	testutil.FailErr(t, "rows.Err", rows.Err())
-
-	var completeInt int
-	testutil.FailErr(t, "query complete_snapshot", db.QueryRowContext(t.Context(), "SELECT complete_snapshot FROM decl_meta WHERE id=1").Scan(&completeInt))
-	return files, completeInt != 0
+	return files
 }
 
 func TestDeclarationsAlternatingHumanAgentScopesNeverTombstone(t *testing.T) {
@@ -1336,8 +1333,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	stamp := time.Now().Add(-2 * time.Hour).UnixNano()
 	settledRev := declindex.FormatRevisionKey(rootInfo, declindex.FileStamp{Modified: stamp, Changed: stamp})
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, verified_seq, write_gen)
-		 VALUES(?, ?, 'settled-digest', 1, 'scale-v1', 'complete', '', 0, 1)`)
+		`INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, write_gen)
+		 VALUES(?, ?, 'settled-digest', 1, 'scale-v1', 'complete', '', 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
@@ -1373,8 +1370,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	_ = insFile.Close()
 	_ = insRow.Close()
 	_, err = tx.ExecContext(ctx,
-		`UPDATE decl_meta SET revision=2, total_files=?, updated_at=? WHERE id=1`,
-		totalFiles, time.Now().UnixNano(),
+		`UPDATE decl_meta SET revision=2, total_files=? WHERE id=1`,
+		totalFiles,
 	)
 	testutil.FailErr(t, "update decl_meta 100k", err)
 	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
@@ -1552,8 +1549,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 
 	// 1. Cold restricted command (no catalog index yet): must never touch, extract,
-	// or persist any denied directory/file or hidden file, and must not certify a
-	// broad complete snapshot.
+	// or persist any denied directory/file or hidden file.
 	coldRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-auth",
 		Root:      root,
@@ -1574,7 +1570,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 
 	store, err := cat.Trees.declarationStoreFor("p-auth", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
-	storedFiles, completeSnapshot := inspectDeclDBState(t, store.File())
+	storedFiles := inspectDeclDBState(t, store.File())
 	if _, leaked := storedFiles["secret/cred.go"]; leaked {
 		t.Fatalf("cold restricted command persisted denied secret/cred.go")
 	}
@@ -1583,9 +1579,6 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	}
 	if _, leaked := storedFiles[".hidden/hid.go"]; leaked {
 		t.Fatalf("cold restricted command persisted .hidden/hid.go")
-	}
-	if completeSnapshot {
-		t.Fatalf("cold restricted command must not certify complete_snapshot")
 	}
 
 	// Denied subtree start and denied-path draft overlays must not leak diagnostics,
@@ -1731,7 +1724,7 @@ func verifyExcludedMutationBehavior(
 	}
 
 	// Confirm previously valid shared row for secret/cred.go was NOT tombstoned.
-	storedAfterRestricted, _ := inspectDeclDBState(t, store.File())
+	storedAfterRestricted := inspectDeclDBState(t, store.File())
 	if _, ok := storedAfterRestricted["secret/cred.go"]; !ok {
 		t.Fatalf("restricted command tombstoned previously valid shared row for secret/cred.go")
 	}
@@ -1754,31 +1747,16 @@ func verifyExcludedMutationBehavior(
 	}
 }
 
-type statefulNonConcurrentExtractor struct {
-	calls map[string]int
-	total int
-	inner *stubDeclExtractor
-}
-
-func (e *statefulNonConcurrentExtractor) ParserVersion() string { return "stateful-seq-v1" }
-
-func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
-	e.total++
-	e.calls[relPath]++
-	return e.inner.ExtractDeclarations(ctx, relPath, content)
-}
-
-type concurrentSafeStubExtractor struct {
+type concurrentStubExtractor struct {
 	inner   *stubDeclExtractor
 	inFly   atomic.Int32
 	maxFly  atomic.Int32
 	onEnter func(relPath string)
 }
 
-func (e *concurrentSafeStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
-func (e *concurrentSafeStubExtractor) ConcurrentSafe() bool  { return true }
+func (e *concurrentStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
 
-func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+func (e *concurrentStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	cur := e.inFly.Add(1)
 	for {
 		prev := e.maxFly.Load()
@@ -1804,19 +1782,16 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 		writeDeclFile(t, rootDir, fmt.Sprintf("pkg/f_%02d.go", i), fmt.Sprintf("DECL function Sym_%02d\n", i))
 	}
 
-	// 1. Custom non-concurrent extractor + stateful Admits/AdmitsDir must never
-	//    be invoked concurrently (verified by unsynchronized map writes under -race).
-	nonConc := &statefulNonConcurrentExtractor{
-		calls: make(map[string]int),
-		inner: &stubDeclExtractor{version: "stateful-seq-v1"},
-	}
+	// 1. The extractor may run across goroutines, while the caller's callbacks
+	//    stay on one goroutine: the race detector would see these map writes.
+	concExt := &concurrentStubExtractor{inner: &stubDeclExtractor{version: "concurrent-safe-v1"}}
 	admitsSeen := make(map[string]int)
 	admitsDirSeen := make(map[string]int)
-	res1, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-par-seq",
+	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-par-conc",
 		Root:      root,
 		Scope:     scope,
-		Extractor: nonConc,
+		Extractor: concExt,
 		Admits: func(relPath string) bool {
 			admitsSeen[relPath]++
 			return true
@@ -1826,40 +1801,16 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 			return true
 		},
 	})
-	testutil.FailErr(t, "stateful non-concurrent query", err)
-	if len(res1.Rows) != 32 || nonConc.total != 32 {
-		t.Fatalf("stateful non-concurrent rows=%d calls=%d, want 32/32", len(res1.Rows), nonConc.total)
-	}
-
-	// 2. ConcurrentSafe extractor may run across goroutines, while stateful
-	//    Admits/AdmitsDir MUST still be invoked sequentially on the caller goroutine.
-	concExt := &concurrentSafeStubExtractor{inner: &stubDeclExtractor{version: "concurrent-safe-v1"}}
-	admitsSeen2 := make(map[string]int)
-	admitsDirSeen2 := make(map[string]int)
-	res2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "p-par-conc",
-		Root:      root,
-		Scope:     scope,
-		Extractor: concExt,
-		Admits: func(relPath string) bool {
-			admitsSeen2[relPath]++
-			return true
-		},
-		AdmitsDir: func(relPath string) bool {
-			admitsDirSeen2[relPath]++
-			return true
-		},
-	})
 	testutil.FailErr(t, "concurrent extractor with stateful admits", err)
-	if len(res2.Rows) != 32 || res2.Incomplete {
-		t.Fatalf("concurrent extractor rows=%d incomplete=%v, want 32/false", len(res2.Rows), res2.Incomplete)
+	if len(res.Rows) != 32 || res.Incomplete {
+		t.Fatalf("concurrent extractor rows=%d incomplete=%v, want 32/false", len(res.Rows), res.Incomplete)
 	}
 
-	// 3. Cancellation + overlapping queries + oversized ceiling enforcement.
+	// 2. Cancellation + overlapping queries + oversized ceiling enforcement.
 	writeDeclFile(t, rootDir, "pkg/big.go", strings.Repeat("a", 2048))
 	cancelCtx, cancel := context.WithCancel(ctx)
 	var cancelCount atomic.Int32
-	cancelExt := &concurrentSafeStubExtractor{
+	cancelExt := &concurrentStubExtractor{
 		inner: &stubDeclExtractor{version: "concurrent-cancel-v1"},
 		onEnter: func(string) {
 			if cancelCount.Add(1) >= 4 {
@@ -1891,7 +1842,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 				ProjectID:    "p-par-cancel",
 				Root:         root,
 				Scope:        scope,
-				Extractor:    &concurrentSafeStubExtractor{inner: &stubDeclExtractor{version: "concurrent-cancel-v1"}},
+				Extractor:    &concurrentStubExtractor{inner: &stubDeclExtractor{version: "concurrent-cancel-v1"}},
 				MaxFileBytes: 1024,
 			})
 		}(i)
@@ -1954,7 +1905,7 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	if len(res.Rows) != 0 {
 		t.Fatalf("expected 0 returned rows after ok_dir revocation (no post-revocation leakage), got %+v", res.Rows)
 	}
-	storedFiles, _ := inspectDeclDBState(t, store.File())
+	storedFiles := inspectDeclDBState(t, store.File())
 	if _, ok := storedFiles["ok_dir/a.go"]; !ok || len(storedFiles) != 1 {
 		t.Fatalf("expected only ok_dir/a.go published before revocation, stored=%v", storedFiles)
 	}

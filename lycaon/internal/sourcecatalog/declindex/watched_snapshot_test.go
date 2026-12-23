@@ -202,7 +202,7 @@ func TestWatchedRowsExpireDuringCollection(t *testing.T) {
 					case "coverage":
 						proof.Valid = false
 					case "dirty":
-						mgr.Invalidate(func(string) ([]string, bool) { return []string{"a.go"}, true })
+						mgr.Invalidate(func(string) bool { return true })
 					case "detach":
 						fenced = true
 					}
@@ -292,8 +292,8 @@ func TestDeclarationScopeProofsCannotBeCombined(t *testing.T) {
 	}
 }
 
-// Owner-local catalog ids and revisions can coincide on independent processes.
-// A legacy writer updating the same SQLite database cannot confer authority.
+// Catalog ids and revisions can coincide in independent processes that share a
+// database, so each one verifies the files itself.
 func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	ctx := t.Context()
 	dir, root := t.TempDir(), t.TempDir()
@@ -317,13 +317,6 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	}
 	check(first, "NameOne", 1)
 	check(first, "NameOne", 0)
-	store, err := second.StoreFor("k", "p", "r", root)
-	testutil.FailErr(t, "second owner", err)
-	db, _, release, err := store.acquireDB(ctx, "one")
-	testutil.FailErr(t, "lease second database", err)
-	_, err = db.ExecContext(ctx, "UPDATE decl_meta SET catalog_instance=1,catalog_revision=1,verified_scope=3,complete_snapshot=1 WHERE id=1")
-	release()
-	testutil.FailErr(t, "legacy coverage", err)
 	check(second, "NameOne", 1)
 	check(second, "NameOne", 0)
 	q.Extractor = &testVersionedExtractor{version: "two", suffix: "Two"}
@@ -352,9 +345,9 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	check(first, "NameOne", 1)
 }
 
-// Hold the inode, parser and revision fixed while retiring the generation.
-// Probe-only access must neither create metadata nor discard valid rows.
-func TestDeclarationLegacyStoreRecovery(t *testing.T) {
+// The inode, parser and revision stay the same while the database becomes a
+// different one. Its rows are kept, but each file is checked again.
+func TestDeclarationsAreVerifiedAgainInARecreatedDatabase(t *testing.T) {
 	ctx := t.Context()
 	mgr := newTestManager(t)
 	t.Cleanup(func() { mgr.Clear(context.Background()) })
@@ -370,61 +363,26 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	testutil.FailErr(t, "seed", err)
 	store, err := mgr.StoreFor("k", "p", "r", root)
 	testutil.FailErr(t, "store", err)
-	for _, change := range []string{"UPDATE decl_incarnation SET token=randomblob(16)", "DROP TABLE decl_incarnation"} {
-		store.drainAndCloseDB()
-		db, err := connectDB(ctx, store.File(), false)
-		testutil.FailErr(t, "open existing database", err)
-		_, err = db.ExecContext(ctx, change)
-		testutil.FailErr(t, "simulate replaced or legacy owner", err)
-		testutil.FailErr(t, "close", db.Close())
-		if res, ok, e := mgr.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
-			if res.Close != nil {
-				res.Close()
-			}
-			t.Fatalf("probe after %s ok=%t err=%v", change, ok, e)
+	store.drainAndCloseDB()
+	db, err := connectDB(ctx, store.File(), false)
+	testutil.FailErr(t, "open existing database", err)
+	_, err = db.ExecContext(ctx, "UPDATE decl_incarnation SET token=randomblob(16)")
+	testutil.FailErr(t, "recreate database", err)
+	testutil.FailErr(t, "close", db.Close())
+	if res, ok, e := mgr.QueryWarmWithSummary(ctx, "k", q, false, false); ok || e != nil {
+		if res.Close != nil {
+			res.Close()
 		}
-		if change == "DROP TABLE decl_incarnation" {
-			probe, err := connectDB(ctx, store.File(), false)
-			testutil.FailErr(t, "inspect legacy store", err)
-			var n int
-			testutil.FailErr(t, "probe must leave store unchanged", probe.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_schema WHERE name='decl_incarnation'").Scan(&n))
-			testutil.FailErr(t, "close inspection", probe.Close())
-			if n != 0 {
-				t.Fatal("probe changed schema")
-			}
-		}
-		verified, err := mgr.Enumerate(ctx, "k", q)
-		testutil.FailErr(t, "reopen and verify", err)
-		if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {
-			t.Fatalf("after %s %+v", change, verified)
-		}
-		warm, err := mgr.Enumerate(ctx, "k", q)
-		testutil.FailErr(t, "warm", err)
-		if warm.TreeWalks != 0 || warm.FilesScanned != 0 || len(warm.Rows) != 1 {
-			t.Fatalf("unusable new binding: %+v", warm)
-		}
+		t.Fatalf("probe ok=%t err=%v", ok, e)
 	}
-}
-
-func TestDeclarationPublicationRejectsDirtySequenceAtFixedEpoch(t *testing.T) {
-	var store Store
-	snapshot := coverageSnapshot{
-		proof:       coverageProof{watch: WatchProof{BootID: "boot", Epoch: 1, WatchEpoch: 1, Valid: true}},
-		verifiedSeq: store.snapshotDirty().seq,
+	verified, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "reopen and verify", err)
+	if verified.TreeWalks != 1 || verified.FilesScanned != 0 || verified.FilesReused != 1 || len(verified.Rows) != 1 || verified.Rows[0].Name != "WatchSym" {
+		t.Fatalf("after a new database %+v", verified)
 	}
-	store.recordCoverage(snapshot)
-	if store.coverage == nil {
-		t.Fatal("clean snapshot was not published")
-	}
-	store.SetBeforeRecordWatched(func() { store.markDirty([]string{"a.go"}) })
-	store.recordCoverage(snapshot)
-	if store.coverage != nil {
-		t.Fatal("racing invalidation resurrected a stale snapshot at the same epoch")
-	}
-	store.SetBeforeRecordWatched(nil)
-	snapshot.verifiedSeq = store.snapshotDirty().seq
-	store.recordCoverage(snapshot)
-	if store.coverage == nil || store.coverage.verifiedSeq != snapshot.verifiedSeq {
-		t.Fatal("reconciled sequence did not restore coverage")
+	warm, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "warm", err)
+	if warm.TreeWalks != 0 || warm.FilesScanned != 0 || len(warm.Rows) != 1 {
+		t.Fatalf("unusable new binding: %+v", warm)
 	}
 }

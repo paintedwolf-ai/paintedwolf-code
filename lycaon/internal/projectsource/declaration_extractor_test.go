@@ -219,11 +219,6 @@ int SharedDecl(int n) {
 
 func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 	ext := DefaultDeclarationExtractor()
-	ce, ok := ext.(declindex.ConcurrentDeclarationExtractor)
-	if !ok || !ce.ConcurrentSafe() {
-		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
-	}
-
 	samples := []struct {
 		path string
 		body string
@@ -253,4 +248,28 @@ func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 		}(worker)
 	}
 	wg.Wait()
+}
+
+// A stored failure is reused while the bytes stay the same, so it may only be
+// called a syntax error when the same bytes fail again.
+func TestOnlyBytesThatCannotParseAreASyntaxError(t *testing.T) {
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for name, tc := range map[string]struct {
+		ctx                       context.Context
+		path, body                string
+		supported, failed, syntax bool
+	}{
+		"declarations":  {t.Context(), "a.go", "package p\nfunc A() {}\n", true, false, false},
+		"broken source": {t.Context(), "a.go", "package p\nfunc (\n", true, true, true},
+		"lookup ended":  {ended, "a.go", "package p\nfunc (\n", false, true, false},
+		"no source":     {t.Context(), "a.md", "# Title\n", false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := DefaultDeclarationExtractor().ExtractDeclarations(tc.ctx, tc.path, []byte(tc.body))
+			if got.Supported != tc.supported || (got.Err != nil) != tc.failed || got.SyntaxError != tc.syntax {
+				t.Fatalf("extraction = %+v, want supported %t, failed %t, syntax error %t", got, tc.supported, tc.failed, tc.syntax)
+			}
+		})
+	}
 }
