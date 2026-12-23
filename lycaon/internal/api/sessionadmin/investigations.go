@@ -255,7 +255,7 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 		if c.gap != nil {
 			// Report a gap on the page whose offers surround it, once.
 			if resume == "" {
-				options.Gaps = append(options.Gaps, *c.gap)
+				options.Coverage.Gaps = append(options.Coverage.Gaps, *c.gap)
 			}
 			return true
 		}

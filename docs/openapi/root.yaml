@@ -723,6 +723,8 @@ components:
   schemas:
     InvestigationOffer:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOffer
+    InvestigationCoverage:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationCoverage
     InvestigationGap:
       $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationGap
     InvestigationOptions:
@@ -1335,6 +1337,8 @@ components:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListFacets
     SessionDatabases:
       $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabases
+    DatabaseCoverage:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseCoverage
     DatabaseGap:
       $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseGap
     DatabaseGapReason:

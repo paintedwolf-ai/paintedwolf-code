@@ -193,12 +193,11 @@ func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) err
 		if !ok || !r.Visible {
 			return ErrUnavailable
 		}
-		moving := r.Frozen || e.root.Frozen
-		if r.Frozen = e.root.Frozen; r != e.root {
-			return ErrStale
-		}
-		if moving {
+		if r.Frozen || e.root.Frozen {
 			return ErrBusy
+		}
+		if r != e.root {
+			return ErrStale
 		}
 	}
 	return nil
