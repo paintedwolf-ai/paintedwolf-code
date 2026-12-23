@@ -44006,10 +44006,6 @@ components:
         worker_name:
           type: string
           description: Canonical worker name on the session roster.
-        job_id:
-          type: string
-          format: uuid
-          description: Job of the round that was stopped. Absent when no round was open.
         withdrawn:
           type: boolean
           description: True when a planned or waiting worker was withdrawn and closed.

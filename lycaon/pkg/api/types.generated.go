@@ -13458,8 +13458,6 @@ type WorkerStopResponse struct {
 	WorkerID string `json:"worker_id"`
 	// Canonical worker name on the session roster.
 	WorkerName string `json:"worker_name"`
-	// Job of the round that was stopped. Absent when no round was open.
-	JobID string `json:"job_id,omitempty"`
 	// True when a planned or waiting worker was withdrawn and closed.
 	Withdrawn bool `json:"withdrawn,omitempty"`
 }

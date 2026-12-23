@@ -17619,11 +17619,6 @@ export interface components {
             worker_id: string;
             /** @description Canonical worker name on the session roster. */
             worker_name: string;
-            /**
-             * Format: uuid
-             * @description Job of the round that was stopped. Absent when no round was open.
-             */
-            job_id?: string;
             /** @description True when a planned or waiting worker was withdrawn and closed. */
             withdrawn?: boolean;
         };
