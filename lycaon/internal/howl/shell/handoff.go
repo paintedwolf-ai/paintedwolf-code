@@ -133,7 +133,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				if e := dest.recordTransfer(ctx, plan, projected); e != nil {
 					return e
 				}
-			} else if e := dest.restoreImage(ctx, source.store.c, imageManifest{Table: name}, projected); e != nil {
+			} else if e := dest.restoreTable(ctx, source.store.c, name, projected); e != nil {
 				return e
 			}
 			return dest.finish(ctx, "COMMIT")

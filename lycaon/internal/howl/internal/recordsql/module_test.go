@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
 )
+
+func unlimited(context.Context, int64) (func(), error) { return func() {}, nil }
 
 type recorded struct {
 	calls map[recordrelations.Name]int
@@ -80,7 +83,7 @@ func openRecordsWithReaders(t *testing.T, readers *recordrelations.Readers) (*Mo
 	t.Helper()
 	ctx := t.Context()
 	d := sqlite.NewPrivateDriver()
-	m, err := Register(d)
+	m, err := Register(d, unlimited)
 	testutil.FailErr(t, "register", err)
 	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
@@ -298,7 +301,7 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 
 	d := sqlite.NewPrivateDriver()
-	m, err := Register(d)
+	m, err := Register(d, unlimited)
 	testutil.FailErr(t, "register", err)
 	testutil.FailErr(t, "bind", m.Bind("main", readers))
 	db, c, err := sqlconn.Open(ctx, d, ":memory:")
@@ -343,5 +346,46 @@ func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
 	}
 	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
 		t.Fatal("colliding string constraint sets produced equal readCacheKey")
+	}
+}
+
+// Whatever a statement reads stays charged for as long as it is cached, and no
+// longer. A read that does not fit fails the statement.
+func TestCachedRowsStayCharged(t *testing.T) {
+	for _, name := range []recordrelations.Name{"observation_lines", "messages"} {
+		m, c := openRecords(t, &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}})
+		var held, limit int64
+		limit = 1 << 20
+		full := errors.New("no memory left")
+		m.reserve = func(_ context.Context, bytes int64) (func(), error) {
+			if held+bytes > limit {
+				return nil, full
+			}
+			held += bytes
+			return func() { held -= bytes }, nil
+		}
+		read := func(keys int) error {
+			m.Begin(t.Context())
+			var n int
+			column := m.objects[string(name)].object.Columns[0].Name
+			return c.QueryRowContext(t.Context(), fmt.Sprintf(
+				"WITH RECURSIVE k(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM k WHERE v<%d) SELECT count(r.%s) FROM k JOIN %s r ON r.%s='x'||k.v", keys, column, name, column)).Scan(&n)
+		}
+		testutil.FailErr(t, "one read", read(1))
+		one := held
+		m.End()
+		testutil.FailErr(t, "many reads", read(20))
+		if one == 0 || held < 20*one || len(m.reads) != 20 {
+			t.Fatalf("%s: %d cached reads charge %d, one charges %d", name, len(m.reads), held, one)
+		}
+		m.End()
+		if held != 0 {
+			t.Fatalf("%s: %d bytes held after the statement", name, held)
+		}
+		limit = 10 * one
+		if err := read(20); err == nil || !errors.Is(m.Failure(), full) {
+			t.Fatalf("%s: unbounded reads: %v", name, err)
+		}
+		m.End()
 	}
 }

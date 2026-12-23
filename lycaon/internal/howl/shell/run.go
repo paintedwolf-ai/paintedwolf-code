@@ -209,6 +209,13 @@ func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
 
 // executePlan runs one compiled statement for the command and the guest reader.
 func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
+	if _, refused := s.copyState.Refused(); refused && p.Control != "ROLLBACK" {
+		// The refusal may have come from another connection. What this one
+		// has open cannot be saved either.
+		if err := s.rollbackUncommitted(ctx); err != nil {
+			return err
+		}
+	}
 	return s.settled(ctx, func() error { return s.runPlan(ctx, p) })
 }
 

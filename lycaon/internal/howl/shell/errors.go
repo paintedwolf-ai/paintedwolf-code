@@ -41,8 +41,8 @@ const (
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
-	// ReviewsFull is an edit request without room for its proposal until a
-	// person decides an earlier one.
+	// ReviewsFull is a change without room for its review until a person
+	// decides an earlier one.
 	ReviewsFull ErrorKind = "reviews_full"
 	// RecordsReadOnly is a write to a record relation or into the records
 	// database. RecordsFilterRequired is a record read without a value its

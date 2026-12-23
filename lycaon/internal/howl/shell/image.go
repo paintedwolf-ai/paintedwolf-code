@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,20 +13,9 @@ import (
 	"modernc.org/sqlite"
 )
 
-// A transfer image is a small ordinary SQLite database containing a single
-// selected user table, its indexes and a provenance manifest. Never deserialize
-// bytes from an external source before verifying the detached signature.
+// A transfer image is a small ordinary SQLite database with one user table and
+// its indexes. Never deserialize one from outside before OpenTransfer verified it.
 const ImageBytes = 8 << 20
-
-// imageLayout names what an image consists of, the way a saved database is
-// known by its layout. Changing either needs a reader for the old one.
-const imageLayout = "howl_manifest(value),table"
-
-type imageManifest struct {
-	RootID, Table, Layout string
-	Generation            int64
-	Sources               []Source
-}
 
 func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
@@ -64,34 +52,21 @@ func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(contex
 	return sqlconn.Meter(ctx, c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, c) })
 }
 
-func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte, proof, error) {
+func (s *workspaceStore) snapshotTable(ctx context.Context, name string) (image []byte, canonical string, deps proof, err error) {
 	if s.policy.Reserved(name) {
-		return nil, nil, errors.New("protected table")
+		return nil, "", nil, errors.New("protected table")
 	}
-	deps, err := s.objects(ctx, "main", name)
+	deps, err = s.objects(ctx, "main", name)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	if err := s.authorize(ctx, deps); err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	var canonical string
 	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	m := imageManifest{s.leases["main"].RootID, canonical, imageLayout, s.generations["main"], deps.ordered()}
-	manifest, err := json.Marshal(m)
-	if err != nil {
-		return nil, nil, err
-	}
-	var image []byte
 	err = s.withImage(ctx, nil, func(ctx context.Context, c *sql.Conn) error {
-		if _, err := c.ExecContext(ctx, "CREATE TABLE howl_manifest(value TEXT NOT NULL)"); err != nil {
-			return err
-		}
-		if _, err := c.ExecContext(ctx, "INSERT INTO howl_manifest VALUES(?)", string(manifest)); err != nil {
-			return err
-		}
 		if _, err := copyTable(ctx, s.c, c, canonical, s.policy); err != nil {
 			return err
 		}
@@ -107,7 +82,7 @@ func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte
 			return nil
 		})
 	})
-	return image, deps, err
+	return image, canonical, deps, err
 }
 
 // Reprepare every declaration in the destination, limiting its effects to

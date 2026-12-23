@@ -60,7 +60,6 @@ type session struct {
 	module                *graphsql.Module
 	records               *recordsql.Module
 	copyState             *CopyState
-	unregister            func()
 	deadlineAfter         sqlconn.After
 	release               func()
 }
@@ -132,10 +131,6 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		copyState: cs,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
-	s.unregister = cs.RegisterDiscard(func() {
-		// The refusal that triggers this also stops finish, which reports a failed rollback.
-		_ = s.rollbackUncommitted(ctx)
-	})
 	ok := false
 	defer func() {
 		if !ok {
@@ -161,7 +156,9 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 			return nil, err
 		}
 	}
-	s.records, err = recordsql.Register(s.store.driver)
+	s.records, err = recordsql.Register(s.store.driver, func(ctx context.Context, bytes int64) (func(), error) {
+		return in.Budget.Reserve(ctx, main.RootID, bytes)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -422,10 +419,6 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 }
 
 func (s *session) close(ctx context.Context) error {
-	if s.unregister != nil {
-		s.unregister()
-		s.unregister = nil
-	}
 	err := s.closeConnection(ctx)
 	for _, lease := range s.store.leases {
 		err = errors.Join(err, lease.Close())
