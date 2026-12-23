@@ -49,7 +49,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 	_, err = store.SetWorkerWorkspace(ctx, id, overlay, baseline)
 	testutil.FailErr(t, "bind worker", err)
 	testutil.FailErr(t, "pending worker", queueServices.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_refs_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT,'reject refs completion'); END`)
 	testutil.FailErr(t, "completion fault", err)
 	if _, err = svc.PromoteOverlay(ctx, "parent", id, api.PromoteOverlayInput{}); err == nil {
@@ -60,7 +60,7 @@ func TestEmptyCheckpointPromotionRollsBackRefsOnCommitFailure(t *testing.T) {
 			t.Fatalf("refs-only rollback retained %s: %v", ref, err)
 		}
 	}
-	if task, ok := queue.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := queue.reads.Get(id); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("refs-only rollback status=%+v", task)
 	}
 	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER reject_refs_completion`)
@@ -166,7 +166,7 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	testutil.FailErr(t, "trunk app.go", os.WriteFile(filepath.Join(primary, "app.go"), []byte("package app\n\nfunc A() int { return 10 }\n\nfunc B() int { return 2 }\n"), 0o644))
 	testutil.FailErr(t, "trunk conflict.txt", os.WriteFile(filepath.Join(primary, "conflict.txt"), []byte("trunk-v2\n"), 0o644))
 
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
 	_, err = svc.PreviewForSession(ctx, "parent-dedup", jobID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 

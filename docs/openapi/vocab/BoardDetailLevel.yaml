@@ -1,0 +1,16 @@
+# BoardDetailLevel: how much board detail a read renders.
+name: BoardDetailLevel
+go_const_prefix: BoardDetailLevel
+description: How much board detail a read renders.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/pack_board.yaml
+groups:
+  lists_workers: The read names its workers and the active workflow run.
+values:
+  - id: status
+  - id: compact
+    groups: [lists_workers]
+  - id: full
+    groups: [lists_workers]
+  - id: forensic
+    groups: [lists_workers]

@@ -103,8 +103,14 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 		CauseType    string `json:"cause_type"`
 		DatabaseCode int    `json:"database_code"`
 	}
-	testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(bytes.TrimSpace(logs.Bytes()), &entry))
-	if entry.Message != "visible managed secret bindings query failed" || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
+	// The process logger also carries work that earlier tests left finishing.
+	const diagnostic = "visible managed secret bindings query failed"
+	for line := range bytes.Lines(logs.Bytes()) {
+		if entry.Message != diagnostic {
+			testutil.FailErr(t, "read operator diagnostic", json.Unmarshal(line, &entry))
+		}
+	}
+	if entry.Message != diagnostic || entry.CauseType != "*sqlite.Error" || entry.DatabaseCode != 1 || strings.Contains(logs.String(), "fixture_unavailable") || strings.Contains(logs.String(), "guest started") {
 		t.Fatal("missing safe database failure diagnostics")
 	}
 

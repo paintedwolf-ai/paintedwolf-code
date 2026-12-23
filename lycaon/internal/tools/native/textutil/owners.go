@@ -267,6 +267,9 @@ func (o *Owners) PrepareNative(ctx context.Context, frame *projectpaths.ProgramP
 			continue
 		}
 		for _, value := range item.Option.Values {
+			if err := projectpaths.RequireDevicePath(frame, projectpaths.PhysicalTarget(value, false)); err != nil {
+				return Prepared{}, err
+			}
 			if _, err := frame.Bind(ctx, value.Value, false); err != nil {
 				// The bound -f operand is already a typed read target. Defer
 				// loading until that target has passed child admission.

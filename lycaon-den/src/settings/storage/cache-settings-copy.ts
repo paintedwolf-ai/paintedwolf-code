@@ -4,7 +4,7 @@ import { formatBytes } from "../../format/format-bytes.ts";
 /** Advanced → Cache copy; it never names the engine. */
 export const CACHE_SETTINGS_COPY = {
   intro:
-    "Clear rebuildable caches and scratch on this device. Chats, API keys, projects, and project overlays are not removed.",
+    "Clear caches and session work areas on this device. Chats, API keys, projects, and project overlays are not removed.",
   loadError: "Could not load cache status.",
   clearError: "Could not clear cache.",
   clearing: "Clearing…",
@@ -12,7 +12,7 @@ export const CACHE_SETTINGS_COPY = {
   clearAction: "Clear",
   clearAll: "Clear all",
   clearAllLabel: "Clear all rebuildable data",
-  clearAllHint: "Removes every cache and scratch bucket listed above.",
+  clearAllHint: "Removes every cache and session work area listed above.",
   clearAllConfirmTitle: "Clear all rebuildable data",
   clearBucketTitle: "Clear cache",
   cancel: "Cancel",
@@ -87,9 +87,9 @@ const KNOWN_BUCKET_COPY: Record<LocalDataBucketId, BucketCopy> = {
     clearLabel: "Clear worker branches",
   },
   session_scratch: {
-    label: "Session scratch",
-    hint: "Working files agents keep for each chat, removed when the chat is deleted. Clearing keeps running chats' files; cleared files can't be restored.",
-    clearLabel: "Clear session scratch",
+    label: "Session work areas",
+    hint: "Deletes scratch files and saved SQL investigations. Clearing in the running app also removes idle chats’ command output copies. Running chats are kept. Deleted files can’t be restored.",
+    clearLabel: "Clear session work areas",
   },
 };
 
@@ -114,7 +114,7 @@ export function cacheClearAllConfirm(labels: string[]): string {
     labels.length === 0
       ? "all rebuildable buckets"
       : labels.map((l) => `• ${l}`).join("\n");
-  return `Clear all rebuildable cache and scratch?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`;
+  return `Clear all caches and session work areas?\n\n${list}\n\n${CACHE_SETTINGS_COPY.durableKeepNote}`;
 }
 
 export function cachePresenceLabel(

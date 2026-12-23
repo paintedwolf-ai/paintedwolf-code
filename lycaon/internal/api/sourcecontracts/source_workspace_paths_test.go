@@ -40,8 +40,9 @@ func TestSourceWorkspaceNamesBranchPerRoot(t *testing.T) {
 
 func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	database := testdbfixture.Open(t, "workers.db")
-	queue := worker.NewSQLServices(database, 1).Queue
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)

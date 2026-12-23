@@ -362,8 +362,8 @@ func watchHandlesFromWorkerKeys(keys []workeroutcomes.WorkerRoundKey) []string {
 
 func resolveWorkerParentAndName(b *serveBuilder, ctx context.Context, jobID, childSessionID string) (string, string) {
 	var parentID, workerName string
-	if b.workerRuntime != nil && b.workerRuntime.Queue != nil && strings.TrimSpace(jobID) != "" {
-		if task, ok := b.workerRuntime.Queue.Lookup(ctx, jobID); ok && task != nil {
+	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil && strings.TrimSpace(jobID) != "" {
+		if task, ok := b.workerRuntime.Tasks.Lookup(ctx, jobID); ok && task != nil {
 			parentID = strings.TrimSpace(task.ParentSessionID)
 		}
 	}

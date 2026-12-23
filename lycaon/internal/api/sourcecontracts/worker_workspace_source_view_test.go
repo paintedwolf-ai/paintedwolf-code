@@ -144,9 +144,10 @@ func applyTreeCommandForTest(t *testing.T, srv *hostapi.Server, projectID, viewI
 
 func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) {
 	database := testdbfixture.Open(t, "worker_tree_http.db")
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	projects := project.NewSQLRegistry(database)
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = projects

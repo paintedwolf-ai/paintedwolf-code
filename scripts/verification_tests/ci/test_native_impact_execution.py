@@ -3,6 +3,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+import verification_plan
 from ci_policy import hosted_plan, impact
 from ci_policy.native_impact import dependencies
 
@@ -25,10 +26,27 @@ class NativeImpactTests(unittest.TestCase):
                 self.assertEqual(self.areas(path), {"always", area})
                 self.assertTrue(hosted_plan.lanes_of(hosted_plan.lanes(), {area}))
 
-    def test_native_generation_changes_schedule_the_darwin_diagnostics(self):
-        areas = self.areas("lycaon/internal/llm/providers/nativegen/crash_report_darwin.go")
-        self.assertIn("nativegen-macos", areas)
-        self.assertIn("native-macos", hosted_plan.lanes_of(hosted_plan.lanes(), areas))
+    def test_darwin_consumers_schedule_the_native_lane(self):
+        recipes = verification_plan.catalog()["go"]
+        lanes = hosted_plan.lanes()
+        module = impact.ROOT / "lycaon"
+        for owner in ("llm/providers/nativegen", "sourcecatalog"):
+            tests = list((module / "internal" / owner).rglob("*_darwin_test.go"))
+            self.assertTrue(tests, owner)
+            for package in {test.parent for test in tests}:
+                target = "./" + package.relative_to(module).as_posix()
+                # Changing any implementation or test sibling must select a
+                # native runner that actually includes this Go package.
+                for source in package.glob("*.go"):
+                    path = source.relative_to(impact.ROOT).as_posix()
+                    with self.subTest(path=path):
+                        selected = hosted_plan.lanes_of(lanes, self.areas(path))
+                        self.assertTrue(any(
+                            target in recipes.get(task, {}).get("packages", ())
+                            for name in selected
+                            if lanes[name].get("platform") == "macos"
+                            for task in lanes[name]["targets"]
+                        ), (target, selected))
 
     def test_manifests_fixtures_build_policy_and_unknown_rust_stay_broad(self):
         for path in ["lycaon-den/src-tauri/Cargo.toml", "lycaon-den/src-tauri/Cargo.lock",

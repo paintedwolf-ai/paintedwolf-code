@@ -3,7 +3,9 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -51,6 +53,13 @@ type Root struct {
 	Kind          RootKind
 }
 
+// Incarnation names this root's current life. It stays the same while other
+// roots come and go, and changes when the root is attached again or repointed.
+func (r Root) Incarnation() string {
+	sum := sha256.Sum256([]byte(r.ID + "\x00" + r.Path))
+	return hex.EncodeToString(sum[:8])
+}
+
 // RootChange is the atomic result of one root-membership transition.
 type RootChange struct {
 	Before             *Project
@@ -71,6 +80,34 @@ const (
 	PromotionCommitted PromotionPhase = "committed"
 )
 
+// PromotionRecoveryCode is the typed recovery state recorded when a promotion
+// step stops and keeps its durable phase.
+type PromotionRecoveryCode string
+
+const (
+	PromotionRecoveryNone                PromotionRecoveryCode = ""
+	PromotionRecoveryDraftChanged        PromotionRecoveryCode = "draft_changed"
+	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
+	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
+	PromotionRecoveryRemovalConflict     PromotionRecoveryCode = "removal_conflict"
+	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
+)
+
+// PromotionResidualCode classifies unowned residual state left after a
+// committed promotion completes.
+type PromotionResidualCode string
+
+const (
+	PromotionResidualUnownedDraft PromotionResidualCode = "unowned_draft_content"
+)
+
+// PromotionResidual records preserved unowned content left at the old draft
+// path when a committed promotion completed after the draft was already moved.
+type PromotionResidual struct {
+	Code PromotionResidualCode
+	Path string
+}
+
 // Promotion is a restart-safe draft-to-folder transition intent.
 type Promotion struct {
 	ProjectID       string
@@ -83,6 +120,9 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
+	DraftIdentity   string
+	DraftMoved      bool
+	RecoveryCode    PromotionRecoveryCode
 	LastError       string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -107,6 +147,7 @@ type Project struct {
 	Starred            bool
 	IsDraft            bool
 	Promotion          *Promotion
+	PromotionResidual  *PromotionResidual
 	CoverArtifactID    string
 	CoverRootSessionID string
 	CoverSource        string
@@ -155,9 +196,12 @@ type Registry interface {
 	CreatePromotion(ctx context.Context, projectID, destPath string, initGit bool) (*Promotion, error)
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
-	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256, lastError string) (*Promotion, error)
+	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode, lastError string) (*Promotion, error)
+	RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error
+	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
 	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
-	DeletePromotion(ctx context.Context, projectID string) error
+	DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error
+	ClearPromotionResidual(ctx context.Context, projectID string) (*Project, bool, error)
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
 	TouchLastOpened(ctx context.Context, id string) (movedToFront bool, err error)
 	AttachRoot(ctx context.Context, id string, params AttachRootParams) (*RootChange, error)
