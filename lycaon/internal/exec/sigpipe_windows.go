@@ -8,3 +8,5 @@ package exec
 func killedBySIGPIPE(error) bool {
 	return false
 }
+
+func terminatingSignal(error) string { return "" }

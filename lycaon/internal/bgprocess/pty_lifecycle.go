@@ -152,6 +152,7 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 		<-proc.ptyOutputDone
 	}
 	r.Output.closePTY(ctx, proc, proc.pty)
+	r.Output.finishOutput(ctx, proc)
 	exitCode := 0
 	if waitErr != nil {
 		var exitErr *exec.ExitError

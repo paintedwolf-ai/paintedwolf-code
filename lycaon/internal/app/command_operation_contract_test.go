@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -93,7 +94,7 @@ func TestCommandCompositionPreservesPublicationAfterAggregateFailure(t *testing.
 	if err != nil {
 		t.Fatalf("create status control: %v", err)
 	}
-	supervisor := heldcall.New(nil, nil)
+	supervisor := heldcall.New(nil, nil, processruns.Discard)
 	t.Cleanup(func() {
 		if err := supervisor.Close(context.Background()); err != nil {
 			t.Errorf("close supervision: %v", err)

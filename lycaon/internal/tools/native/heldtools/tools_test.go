@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -49,7 +50,7 @@ func run(t *testing.T, tool interface {
 }
 
 func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
-	registry := heldcall.New(nil, nil)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	release := make(chan struct{})
 	handle := holdCall(t, registry, func(ctx context.Context) heldcall.Settled {
 		select {
@@ -84,7 +85,7 @@ func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
 
 func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		registry := heldcall.New(nil, nil)
+		registry := heldcall.New(nil, nil, processruns.Discard)
 		handle := holdCall(t, registry, func(context.Context) heldcall.Settled {
 			time.Sleep(20 * time.Millisecond)
 			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid)
@@ -105,7 +106,7 @@ func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 }
 
 func TestUnknownHandleRejectsWithAStructuredCode(t *testing.T) {
-	registry := heldcall.New(nil, nil)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	for name, tool := range map[string]interface {
 		Run(context.Context, map[string]any, tools.ToolContext) (string, error)
 	}{"held_result": &ResultTool{Registry: registry}, "held_stop": &StopTool{Registry: registry}} {
@@ -118,7 +119,7 @@ func TestUnknownHandleRejectsWithAStructuredCode(t *testing.T) {
 }
 
 func TestCallStopCancelsARunningCallAndReportsItSettled(t *testing.T) {
-	registry := heldcall.New(nil, nil)
+	registry := heldcall.New(nil, nil, processruns.Discard)
 	handle := holdCall(t, registry, func(ctx context.Context) heldcall.Settled {
 		<-ctx.Done()
 		return heldcall.Settled{Content: "canceled", Outcome: api.ToolResultOutcomeError}

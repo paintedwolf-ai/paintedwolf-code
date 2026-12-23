@@ -9,7 +9,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,6 +44,8 @@ type Config struct {
 	ListenerObserver     ListenerObserver
 	SweepInterval        time.Duration
 	OutputCoalesceWindow time.Duration
+	// Mono is the monotonic clock that dates program writes.
+	Mono func() time.Duration
 }
 
 func DefaultConfig() Config {
@@ -59,6 +64,7 @@ type Registry struct {
 	jobs            *processTable
 	sweeper         *listenerSweeper
 	ringBufferBytes int
+	runs            processruns.Recorder
 	Terminal        *Terminal
 	Output          *Output
 	Lifecycle       *ProcessLifecycle
@@ -77,6 +83,7 @@ type processTable struct {
 	detachingRoots   map[string][]string
 	deletingProjects map[string]bool
 	deletingSessions map[string]bool
+	sequences        map[string]*outputSequence
 	closed           bool
 	maxBackground    int
 	maxAwaited       int
@@ -105,6 +112,9 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	mono            func() time.Duration
+	// epoch identifies this store. Its sequences and offsets end with it.
+	epoch string
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -130,6 +140,12 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 	if cfg.MaxRecent <= 0 {
 		cfg.MaxRecent = DefaultMaxRecent
 	}
+	if cfg.Mono == nil {
+		cfg.Mono = monotonic
+	}
+	if hooks.Runs == nil {
+		hooks.Runs = processruns.Discard
+	}
 	screenMemory := sync.OnceValues(func() (*toolcontract.ProgramMemory, error) {
 		limits, err := toolcontract.CatalogProgramMemoryLimits()
 		if err != nil {
@@ -147,6 +163,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		detachingRoots:   make(map[string][]string),
 		deletingProjects: make(map[string]bool),
 		deletingSessions: make(map[string]bool),
+		sequences:        make(map[string]*outputSequence),
 		maxBackground:    cfg.MaxBackground,
 		maxAwaited:       cfg.MaxAwaited,
 		maxRecent:        cfg.MaxRecent,
@@ -161,6 +178,8 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		publishProject:  hooks.PublishProject,
 		complete:        hooks.Complete,
 		refused:         hooks.Refused,
+		mono:            cfg.Mono,
+		epoch:           uuid.NewString(),
 	}
 	lifecycle := &ProcessLifecycle{jobs: jobs, sweeper: sweeper, output: output}
 	terminal := &Terminal{jobs: jobs, sweeper: sweeper, ringBufferBytes: cfg.RingBufferBytes, Output: output, Lifecycle: lifecycle}
@@ -168,6 +187,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		jobs:            jobs,
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
+		runs:            hooks.Runs,
 		Terminal:        terminal,
 		Output:          output,
 		Lifecycle:       lifecycle,

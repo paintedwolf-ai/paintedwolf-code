@@ -92,6 +92,12 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 			return nil, err
 		}
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
+			Name: "process-runs", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseBuild,
+			Run: mgr.Processes.Runs.RecoverLost,
+		}); err != nil {
+			return nil, err
+		}
+		if err := deps.RegisterRecovery(bootrecovery.Entry{
 			Name: "transcript-invocations", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: []string{"tool-invocations", "session-turns"},
 			Run:   mgr.Stops.Recovery.RecoverSettledToolResults,

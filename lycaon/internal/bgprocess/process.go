@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,6 +32,7 @@ type Process struct {
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
 	continued bool // The foreground program handed execution to a job.
+	run       processruns.Run
 
 	processRuntimeState
 	processIOState
@@ -40,6 +42,7 @@ type Process struct {
 type processRuntimeState struct {
 	stopped                 bool
 	exitCode                int
+	exitSignal              string
 	hasExit                 bool
 	settledProcesses        int
 	activityState           api.CommandActivityState
