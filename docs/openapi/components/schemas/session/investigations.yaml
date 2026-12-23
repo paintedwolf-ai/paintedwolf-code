@@ -23,15 +23,23 @@ components:
       properties:
         worker: {type: string}
         reason: {$ref: ../database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason}
-    InvestigationOptions:
+    InvestigationCoverage:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [offers, gaps]
+      description: The workers whose tables this page could not offer.
+      required: [gaps]
       properties:
         gaps:
           type: array
           items: {$ref: '#/components/schemas/InvestigationGap'}
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [offers, coverage]
+      properties:
+        coverage: {$ref: '#/components/schemas/InvestigationCoverage'}
         next_cursor: {type: string}
         offers:
           type: array

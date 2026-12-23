@@ -145,7 +145,7 @@ func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.
 			return wire.SessionDatabases{}, err
 		}
 		if visible {
-			out.Gaps = append(out.Gaps, wire.DatabaseGap{RootID: e.RootID(), Label: e.Label, Name: e.Name, Scope: scope, Reason: reason})
+			out.Coverage.Gaps = append(out.Coverage.Gaps, wire.DatabaseGap{RootID: e.RootID(), Label: e.Label, Name: e.Name, Scope: scope, Reason: reason})
 		}
 	}
 	return out, ctx.Err()

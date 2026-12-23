@@ -66,7 +66,7 @@ func TestInvestigationFailuresKeepTheirCause(t *testing.T) {
 	bind(failingInvestigations{})
 	var options wire.InvestigationOptions
 	testutil.FailErr(t, "decode offers", json.Unmarshal(send(t.Context(), nil).Body.Bytes(), &options))
-	if len(options.Offers) != 1 || len(options.Gaps) != 0 {
+	if len(options.Offers) != 1 || len(options.Coverage.Gaps) != 0 {
 		t.Fatalf("options %+v", options)
 	}
 	offer := options.Offers[0]
@@ -144,7 +144,7 @@ func TestInvestigationListReportsAnUnreadableWorker(t *testing.T) {
 	testutil.FailErr(t, "read task", err)
 	damage(e.childID)
 	status, out := list()
-	if status != http.StatusOK || len(out.Offers) != 0 || len(out.Gaps) != 1 || out.Gaps[0] != (wire.InvestigationGap{Worker: workerName(*task), Reason: wire.DatabaseGapRecovery}) {
+	if status != http.StatusOK || len(out.Offers) != 0 || len(out.Coverage.Gaps) != 1 || out.Coverage.Gaps[0] != (wire.InvestigationGap{Worker: workerName(*task), Reason: wire.DatabaseGapRecovery}) {
 		t.Fatalf("list with an unreadable worker = %d %+v", status, out)
 	}
 	damage(e.sessionID)

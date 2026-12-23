@@ -55,7 +55,7 @@ export function SessionDatabasesPanel(props: Props) {
       client = recipient;
       loaded = owner;
       setEntries(result.entries);
-      setGaps(result.gaps);
+      setGaps(result.coverage.gaps);
     } catch {
       if (ticket === sequence) setError(true);
     } finally {

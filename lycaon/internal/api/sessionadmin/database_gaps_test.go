@@ -2,6 +2,7 @@ package sessionadmin
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 		t.Helper()
 		out, err := listDatabases(ctx, f, budget)
 		testutil.FailErr(t, "list", err)
-		if len(out.Entries) != len(entries) || len(out.Gaps) != len(gaps) {
+		if len(out.Entries) != len(entries) || len(out.Coverage.Gaps) != len(gaps) {
 			t.Fatalf("list = %+v, want entries %v gaps %v", out, entries, gaps)
 		}
 		for i, want := range entries {
@@ -80,7 +81,7 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 				t.Fatalf("entry = %+v, want %s", row, want)
 			}
 		}
-		for _, got := range out.Gaps {
+		for _, got := range out.Coverage.Gaps {
 			want, ok := gaps[got.RootID]
 			want.RootID, want.Label, want.Name = got.RootID, got.RootID, got.RootID+".db"
 			if !ok || got != want {
@@ -95,11 +96,14 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{"damaged": database(wire.DatabaseGapRecovery), "moving": database(wire.DatabaseGapBusy)})
 
 	reg.inv.Roots[damaged].Visible = false
-	reg.inv.Roots[moving].Authority = "two"
+	reg.inv.Roots[moving].Authority, reg.inv.Roots[moving].Frozen = "two", false
 	check(f, []string{"healthy"}, nil)
-	reg.inv.Roots[damaged].Visible, reg.inv.Roots[moving].Frozen = true, false
+	reg.inv.Roots[damaged].Visible = true
 
-	damage(t, filepath.Join(dir, "bindings.sqlite"))
+	ledger, err := sql.Open("sqlite", filepath.Join(dir, "bindings.sqlite"))
+	testutil.FailErr(t, "open review ledger", err)
+	_, err = ledger.ExecContext(ctx, "DROP TABLE reviews")
+	testutil.FailErr(t, "drop reviews", errors.Join(err, ledger.Close()))
 	check(f, []string{"healthy"}, map[string]wire.DatabaseGap{
 		"healthy": {Scope: wire.DatabaseGapScopePlans, Reason: wire.DatabaseGapUnavailable},
 		"damaged": database(wire.DatabaseGapRecovery),
@@ -107,11 +111,11 @@ func TestDatabaseListAccountsForEveryVisibleDatabase(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if out, err := listDatabases(canceled, f, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Gaps) != 0 {
+	if out, err := listDatabases(canceled, f, budget); !errors.Is(err, context.Canceled) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("canceled list = %+v, %v", out, err)
 	}
 	reg.err = errors.New("registry store failed")
-	if out, err := listDatabases(ctx, f, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Gaps) != 0 {
+	if out, err := listDatabases(ctx, f, budget); !errors.Is(err, reg.err) || len(out.Entries)+len(out.Coverage.Gaps) != 0 {
 		t.Fatalf("list without a registry = %+v, %v", out, err)
 	}
 }

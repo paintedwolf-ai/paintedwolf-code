@@ -65,11 +65,11 @@ type sidecarRequest struct {
 }
 
 type sidecarResponse struct {
-	OK       bool   `json:"ok"`
-	Code     string `json:"code,omitempty"`
-	ID       int    `json:"id,omitempty"`
-	PID      int    `json:"pid,omitempty"`
-	Exited   bool   `json:"exited,omitempty"`
+	OK     bool   `json:"ok"`
+	Code   string `json:"code,omitempty"`
+	ID     int    `json:"id,omitempty"`
+	PID    int    `json:"pid,omitempty"`
+	Exited bool   `json:"exited,omitempty"`
 	// ExitCode is present whenever Exited is set, so a clean exit reads as 0.
 	ExitCode *int   `json:"exit_code,omitempty"`
 	TimedOut bool   `json:"timed_out,omitempty"`

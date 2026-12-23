@@ -73,9 +73,9 @@ export function InvestigationActions(props: Props) {
       const data = await props.client.listSessionInvestigations(props.sessionId, props.rootId, cursor);
       if (token !== sequence || owner !== identity()) return;
       setOffers(data.offers);
-      setGaps(data.gaps);
+      setGaps(data.coverage.gaps);
       setNextCursor(data.next_cursor);
-      if (!data.offers.length && !data.gaps.length) setStatus("No eligible worker tables.");
+      if (!data.offers.length && !data.coverage.gaps.length) setStatus("No eligible worker tables.");
     } catch {
       if (token === sequence) setStatus("Worker tables are unavailable.");
     } finally {

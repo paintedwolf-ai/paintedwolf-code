@@ -57,15 +57,23 @@ components:
         name: {type: string}
         scope: {$ref: ../database-gap-scope.generated.yaml#/components/schemas/DatabaseGapScope}
         reason: {$ref: ../database-gap-reason.generated.yaml#/components/schemas/DatabaseGapReason}
-    SessionDatabases:
+    DatabaseCoverage:
       type: object
       x-go-generate: true
       additionalProperties: false
-      required: [entries, gaps]
+      description: What the list left out. No gaps means every database the caller may see was read in full.
+      required: [gaps]
       properties:
         gaps:
           type: array
           items: {$ref: '#/components/schemas/DatabaseGap'}
+    SessionDatabases:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [entries, coverage]
+      properties:
+        coverage: {$ref: '#/components/schemas/DatabaseCoverage'}
         entries:
           type: array
           items: {$ref: '#/components/schemas/SessionDatabase'}
