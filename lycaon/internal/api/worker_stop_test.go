@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -91,6 +93,7 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 // A person stops a worker by its record, so no unfinished row may lack one.
 func TestAJobIsShownOnceItIsAWorkersRound(t *testing.T) {
 	env := newWorkerHistoryTestEnv(t)
+	env.queue.SetEventOutbox(eventoutbox.New(env.sqlDB, events.NewMemoryHub()))
 	h := newRoundHistory(t, env, "scout")
 	jobID := uuid.NewString()
 	_, err := env.queue.Enqueue(t.Context(), wire.WorkerTask{
