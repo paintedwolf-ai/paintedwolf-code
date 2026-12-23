@@ -81,7 +81,7 @@ idle=db.cursor()
 cur=db.cursor()
 for value in ("first","second"):
     assert cur.execute("select ?",(value,)).fetchone()==(value,)
-for method in (lambda: db.executescript("SELECT 1"), lambda: db.serialize(), lambda: cur.executemany("SELECT 1",[])):
+for method in (lambda: db.executescript("SELECT 1"), lambda: db.serialize(), lambda: db.backup(db)):
     try:
         method()
         raise AssertionError("unsupported")

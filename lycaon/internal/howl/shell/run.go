@@ -151,23 +151,8 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if s.reader != nil && deps.incomplete() {
 		return ErrPartial
 	}
-	auto, err := s.beginWrite(ctx, p, deps)
-	if err != nil {
+	if err := s.settleWrite(ctx, p, deps); err != nil {
 		return err
-	}
-	if p.Intent != "" && deps.incomplete() {
-		return errors.New("incomplete edit selection")
-	}
-	if err := s.write(ctx, p, deps); err != nil {
-		if auto {
-			return errors.Join(err, s.abandonStaged(ctx))
-		}
-		return err
-	}
-	if auto {
-		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return errors.Join(err, s.abandonStaged(ctx))
-		}
 	}
 	s.store.retainViews()
 	stmt := StatementResult{Index: s.statements}
@@ -186,6 +171,31 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
+// settleWrite runs one statement inside the transaction it needs, committing
+// an implicit one. A failed staged statement also gives up the implicit
+// transaction it opened.
+func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof) error {
+	auto, err := s.beginWrite(ctx, p, deps)
+	if err != nil {
+		return err
+	}
+	if p.Intent != "" && deps.incomplete() {
+		return errors.New("incomplete edit selection")
+	}
+	if err := s.write(ctx, p, deps); err != nil {
+		if auto {
+			return errors.Join(err, s.abandonStaged(ctx))
+		}
+		return err
+	}
+	if auto {
+		if err := s.finish(ctx, "COMMIT"); err != nil {
+			return errors.Join(err, s.abandonStaged(ctx))
+		}
+	}
+	return nil
+}
+
 // write runs one statement and its bookkeeping. A staged write also runs
 // inside its own savepoint, so a statement over quota leaves no effect.
 func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err error) {
@@ -198,8 +208,11 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 	if err := s.execute(ctx, p, deps); err != nil {
 		return err
 	}
-	if p.Persistent() && !p.DDL && p.Intent == "" {
-		s.store.tx.affected += s.changes
+	if p.Persistent() && p.Intent == "" {
+		s.store.tx.writes++
+		if !p.DDL {
+			s.store.tx.affected += s.changes
+		}
 	}
 	if p.Intent != "" {
 		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {

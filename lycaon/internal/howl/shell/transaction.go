@@ -12,6 +12,7 @@ import (
 
 type transaction struct {
 	affected int64
+	writes   int
 	dirty    bool
 	deps     proof
 	dropped  map[string]bool
@@ -20,6 +21,7 @@ type transaction struct {
 }
 type mark struct {
 	affected int64
+	writes   int
 	output   int
 	name     string
 	dirty    bool
@@ -192,10 +194,11 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, writes: tx.writes, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
+		tx.writes = m.writes
 		s.discard(m.output)
 		tx.dirty = m.dirty
 		tx.deps = proof{}
