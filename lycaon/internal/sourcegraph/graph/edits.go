@@ -67,7 +67,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 				return false
 			}
 			imp, ok := d.imports[symbol{0, d.unit.name(j)}]
-			if !ok || imp.name != b.name || len(imp.origins) != 1 || imp.origins[0].doc != b.doc {
+			if !ok || imp.name != b.name || len(imp.origins) != 1 || imp.origins[0].file != b.doc.unit.file.Path {
 				return false
 			}
 			continue
@@ -122,7 +122,7 @@ func (d *document) importsDefinition(i int, target binding) bool {
 		return false
 	}
 	imp, ok := d.imports[symbol{d.owner[i], alias}]
-	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].doc == target.doc
+	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].file == target.doc.unit.file.Path
 }
 
 func (q *selection) retarget(req relation.Retarget) bool {

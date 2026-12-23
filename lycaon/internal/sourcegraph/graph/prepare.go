@@ -11,16 +11,18 @@ import (
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
 func (s *Source) analyze(ctx context.Context, want demand, prefix string, navigation *callIndex) error {
-	if navigation == nil && s.live != nil && !s.live.answers(want, prefix) {
+	var ext *summaryView
+	if s.prefixBind != nil {
+		ext = s.prefixBind.index
+	}
+	if navigation == nil && s.live != nil && !s.live.answers(want, prefix, ext) {
 		// A differently scoped analysis spends the budget differently, so
 		// reusing it would make one statement's rows depend on earlier ones.
-		switch {
-		case s.trimmable():
+		// Once history or call navigation is pinned, extend monotonically
+		// unless the prefix or export-index scope itself changed.
+		if s.calls == nil && s.comparison == nil || s.live.prefix != prefix || s.live.extIndex != ext {
 			s.live = nil
-			s.rollback(s.liveMark)
-		case s.live.prefix != prefix:
-			// Later state holds charges past the mark; keep them until Close.
-			s.live = nil
+			rollbackSlice(&s.liveReleases, 0)
 		}
 	}
 	missing := demand{}
@@ -32,16 +34,20 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	if len(missing) == 0 {
 		return nil
 	}
-	mark := len(s.releases)
+	mark := len(s.liveReleases)
 	prior := s.live
 	defer func() {
 		if s.live == prior {
-			s.rollback(mark)
+			rollbackSlice(&s.liveReleases, mark)
 		}
 	}()
 	a := newAnalysis(make(rows), missing)
 	a.prefix = prefix
+	a.extIndex = ext
 	a.files(s.inventory, s.partial)
+	if ext != nil {
+		a.pythonPackages = ext.packages
+	}
 	for rel := range missing {
 		a.rows[rel] = nil
 	}
@@ -66,7 +72,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 		}
 		a.navigation = navigation
 	}
-	if err := a.resolve(ctx); err != nil {
+	if err := a.resolve(ctx, s); err != nil {
 		return err
 	}
 	if navigation != nil {
@@ -79,21 +85,19 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 			return err
 		}
 	}
+	s.callRowsBuilt += uint64(len(a.rows["calls"]))
 	if prior != nil {
 		a.include(prior)
 	}
 	a.finish()
-	if prior == nil {
-		s.liveMark = mark
-	}
 	s.live = a
 	return nil
 }
 
 // answers reports whether this analysis was built for exactly want's
-// relations over the same files.
-func (a *analysis) answers(want demand, prefix string) bool {
-	if a.prefix != prefix {
+// relations over the same files and export-index state.
+func (a *analysis) answers(want demand, prefix string, ext *summaryView) bool {
+	if a.prefix != prefix || a.extIndex != ext {
 		return false
 	}
 	for _, rel := range semantic {
@@ -112,8 +116,6 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 	for _, f := range s.inventory {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
 			scoped = append(scoped, f)
-		} else {
-			a.exclude(f)
 		}
 	}
 	return s.coldFiles(ctx, a, scoped)
@@ -186,7 +188,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 				cost = 4096 + int64(len(summary.items))*512
 			}
 		}
-		if err := s.charge(ctx, cost); err != nil {
+		if err := s.chargeTo(ctx, &s.liveReleases, cost); err != nil {
 			s.cache.unpin(e)
 			if errors.Is(err, ErrLimit) {
 				a.omit(f, "resource_limit")
@@ -194,7 +196,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 			}
 			return err
 		}
-		s.releases = append(s.releases, func() { s.cache.unpin(e) })
+		s.liveReleases = append(s.liveReleases, func() { s.cache.unpin(e) })
 		if summary != nil {
 			a.projectDeclarations(root, u, summary)
 			continue
@@ -216,7 +218,7 @@ func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
 	for _, d := range prior.docs {
 		// Old rows stay charged. Scratch used for the new projection is admitted
 		// before rebuilding transient bindings from the pinned syntax.
-		if err := s.charge(ctx, a.request.estimate(d.unit)); err != nil {
+		if err := s.chargeTo(ctx, &s.liveReleases, a.request.estimate(d.unit)); err != nil {
 			return err
 		}
 		if err := a.index(ctx, fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version), d.unit); err != nil {

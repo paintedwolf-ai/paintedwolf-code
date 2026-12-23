@@ -32,12 +32,12 @@ type CallResult struct {
 
 // Only explicit preparation attaches a navigation projection. Reserve space
 // before growing any site slice, including ambiguous candidate fan-out.
-func (d *document) observe(i int, b binding, candidate bool) {
+func (d *document) observe(i int, targetID string, candidate bool) {
 	x := d.analysis.navigation
 	if x == nil || x.err != nil {
 		return
 	}
-	r := x.byID[b.id()]
+	r := x.byID[targetID]
 	if r == nil {
 		return
 	}
@@ -58,7 +58,7 @@ func (d *document) observe(i int, b binding, candidate bool) {
 		x.capacity = callPage
 	}
 	x.capacity--
-	site := CallSite{d.ids[i], d.ids[d.owner[i]], b.id(), f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
+	site := CallSite{d.ids[i], d.ids[d.owner[i]], targetID, f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
 	if candidate {
 		r.Candidates = append(r.Candidates, site)
 	} else {

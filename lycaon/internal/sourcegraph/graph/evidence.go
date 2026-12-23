@@ -18,18 +18,21 @@ type tally struct {
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
 	prefix         string
+	extIndex       *summaryView
 	navigation     *callIndex
 	writes         pythonMutations
 	requirements   GoRequirements
-	goFunctions    map[goFunction][]binding
-	missingModules map[namespace]bool
+	origins        origins
+	leftOut        leftOutIndex
+	goFunctions    map[goFunction][]decl
 	incomplete     bool
-	packages       map[namespace][]binding
+	packages       map[namespace][]decl
 	omissions      []omission
 	request        demand
 	rows           rows
 	counts         map[scope]tally
 	docs           []*document
+	docByPath      map[string]*document
 	modules        map[namespace][]*document
 	pythonPackages pythonPackages
 }
@@ -37,7 +40,9 @@ type analysis struct {
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	a := &analysis{request: request, rows: r, counts: map[scope]tally{}, docByPath: map[string]*document{}, modules: map[namespace][]*document{}}
+	a.origins = a
+	return a
 }
 
 func (a *analysis) files(files []File, partial bool) {
@@ -58,21 +63,7 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 }
 
-// exclude leaves a file out of a scoped analysis. It publishes no rows, but
-// no call may resolve as if the file could not define the module it names.
-func (a *analysis) exclude(f File) {
-	if a.missingModules == nil {
-		a.missingModules = map[namespace]bool{}
-	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
-	}
-}
-
 func (a *analysis) omit(f File, reason string) {
-	if f.Path != "" {
-		a.exclude(f)
-	}
 	a.omissions = append(a.omissions, omission{f, reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)

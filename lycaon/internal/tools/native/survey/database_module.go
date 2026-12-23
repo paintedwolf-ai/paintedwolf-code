@@ -37,6 +37,12 @@ func (m *moduleRequest) capture(ctx context.Context, v *DatabaseView, draft tool
 	if err != nil {
 		return
 	}
+	if item.oversized || len(item.text) > moduleLimit {
+		if item.close != nil {
+			item.close()
+		}
+		return
+	}
 	m.item = item
 }
 

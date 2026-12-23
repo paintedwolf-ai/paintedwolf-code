@@ -13,7 +13,7 @@ func (q *selection) privateTarget(a *analysis, b binding) bool {
 	}
 	d := b.doc
 	owner := d.owner[b.index]
-	if owner <= 0 || d.unit.nodes[owner].Kind != "class_declaration" || d.unit.nodes[owner].Parent != 0 || !d.static(b) {
+	if owner <= 0 || d.unit.nodes[owner].Kind != "class_declaration" || d.unit.nodes[owner].Parent != 0 || !d.decls[b.index].static {
 		return false
 	}
 	name := d.unit.declarationName(b.index)

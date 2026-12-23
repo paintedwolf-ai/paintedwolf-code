@@ -15,12 +15,15 @@ import (
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
 type Source struct {
+	// MaxFiles overrides the default MaxFiles cap when positive.
+	MaxFiles                    int
 	attach                      func(context.Context, Identity) (context.Context, error)
 	calls                       *callIndex
 	requirements                GoRequirements
 	moduleRead                  bool
 	inventoryDigest, baseDigest string
-	compact                     *moduleView
+	compact                     *summaryView
+	prefixBind                  *prefixBinding
 	paths                       map[string]*Source
 	mu                          sync.Mutex
 	cache                       *Cache
@@ -30,14 +33,15 @@ type Source struct {
 	id                          Identity
 	version                     string
 	releases                    []func()
+	liveReleases                []func()
 	inventory                   []File
 	partial                     bool
 	loaded                      bool
 	closed                      bool
 	live                        *analysis
-	liveMark                    int
 	comparison                  rows
 	base                        View
+	callRowsBuilt               uint64
 }
 
 var _ relation.LimitedSource = (*Source)(nil)
@@ -81,7 +85,11 @@ func (s *Source) Close() error {
 	s.attach = nil
 	s.paths = nil
 	s.live = nil
+	rollbackSlice(&s.liveReleases, 0)
 	s.calls = nil
+	if s.compact != nil {
+		s.compact.release()
+	}
 	s.compact = nil
 	s.comparison = nil
 	s.base = nil
@@ -91,20 +99,37 @@ func (s *Source) Close() error {
 	return nil
 }
 
+// CallRowsBuilt returns the number of calls relation rows constructed by this
+// source across its lifetime.
+func (s *Source) CallRowsBuilt() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.callRowsBuilt
+}
+
 func (s *Source) rollback(mark int) {
-	for i := len(s.releases) - 1; i >= mark; i-- {
-		s.releases[i]()
-		s.releases[i] = nil
+	rollbackSlice(&s.releases, mark)
+}
+
+func rollbackSlice(dst *[]func(), mark int) {
+	releases := *dst
+	for i := len(releases) - 1; i >= mark; i-- {
+		releases[i]()
+		releases[i] = nil
 	}
-	s.releases = s.releases[:mark]
+	*dst = releases[:mark]
 }
 
 func (s *Source) charge(ctx context.Context, n int64) error {
+	return s.chargeTo(ctx, &s.releases, n)
+}
+
+func (s *Source) chargeTo(ctx context.Context, dst *[]func(), n int64) error {
 	free, err := s.cache.reserveTransient(ctx, s.id.RootID, n, s.transient)
 	if err != nil {
 		return err
 	}
-	s.releases = append(s.releases, free)
+	*dst = append(*dst, free)
 	return nil
 }
 
@@ -134,17 +159,22 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 
 var _ relation.PrefixSource = (*Source)(nil)
 
-// LoadPrefix analyzes only the files a path prefix can match. Relations
-// that need the whole inventory or history are answered unscoped.
-func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, r := range tables {
-		if !relation.PrefixLocal(r) {
-			prefix = ""
+func (s *Source) dropOtherSubsetsLive(keep *Source) {
+	for _, subset := range s.paths {
+		if subset != keep {
+			subset.mu.Lock()
+			subset.live = nil
+			rollbackSlice(&subset.liveReleases, 0)
+			subset.mu.Unlock()
 		}
 	}
-	return s.load(ctx, tables, prefix)
+}
+
+func (s *Source) dropUnusedCompact() {
+	if s.compact != nil && len(s.compact.liveCallees) == 0 {
+		s.compact.release()
+		s.compact = nil
+	}
 }
 
 func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
@@ -186,7 +216,14 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		s.moduleRead = true
 	}
 	if body && prefix == "" && s.canProject(tables) {
+		s.live = nil
+		rollbackSlice(&s.liveReleases, 0)
+		s.dropOtherSubsetsLive(nil)
 		return s.project(ctx, tables, "")
+	}
+	s.dropOtherSubsetsLive(nil)
+	if !body || prefix == "" || !want.bindings() {
+		s.dropUnusedCompact()
 	}
 	rows := make(rows)
 	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
@@ -200,6 +237,14 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		}
 	}
 	if body {
+		if prefix != "" && want.bindings() {
+			ext, err := s.prefixExportIndex(ctx)
+			if err != nil {
+				return relation.Snapshot{}, err
+			}
+			s.prefixBind = &prefixBinding{prefix: prefix, index: ext}
+			defer func() { s.prefixBind = nil }()
+		}
 		if err := s.analyze(ctx, want, prefix, nil); err != nil {
 			return relation.Snapshot{}, err
 		}
@@ -242,21 +287,29 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	return s.snapshot(rows, inventory || body, history), nil
 }
 
-// Trim drops the analysis retained for later statements. Only plain
-// analysis may hold charges after liveMark; other retained state keeps it.
+// Trim drops the analysis retained for later statements.
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.live == nil || !s.trimmable() {
+	if s.closed || s.calls != nil || s.comparison != nil {
 		return false
 	}
-	s.live = nil
-	s.rollback(s.liveMark)
-	return true
-}
-
-func (s *Source) trimmable() bool {
-	return s.calls == nil && s.compact == nil && s.comparison == nil && len(s.paths) == 0
+	if s.live != nil {
+		s.live = nil
+		rollbackSlice(&s.liveReleases, 0)
+		return true
+	}
+	for _, subset := range s.paths {
+		if subset.Trim() {
+			return true
+		}
+	}
+	if s.compact != nil && len(s.compact.liveCallees) == 0 {
+		s.compact.release()
+		s.compact = nil
+		return true
+	}
+	return false
 }
 
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {
@@ -291,6 +344,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		reason := "resource_limit"
 		if _, ok := providers[f.Lang]; !ok {
 			reason = "missing_grammar"
+		} else if f.Size > MaxFileBytes {
+			reason = "oversized"
 		}
 		a.omit(f, reason)
 	}
@@ -299,6 +354,13 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		return relation.Snapshot{}, err
 	}
 	return s.snapshot(rows, true, false), nil
+}
+
+func (s *Source) fileCap() int {
+	if s.MaxFiles > 0 {
+		return s.MaxFiles
+	}
+	return MaxFiles
 }
 
 func (s *Source) list(ctx context.Context) error {
@@ -310,7 +372,7 @@ func (s *Source) list(ctx context.Context) error {
 		return err
 	}
 	s.partial = err != nil
-	if len(files) > MaxFiles {
+	if len(files) > s.fileCap() {
 		return ErrLimit
 	}
 	n := int64(0)

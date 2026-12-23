@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 func TestModuleEvidence(t *testing.T) {
@@ -67,7 +68,7 @@ func TestModuleEvidence(t *testing.T) {
 			view, src, _ := scopedSource(t, root, tc)
 			before := view.Capture
 			opened := 0
-			view.Capture = func(ctx context.Context, p string) (string, func(), error) {
+			view.Capture = func(ctx context.Context, p string) (sourceview.InventoryCapture, error) {
 				if filepath.Base(p) == "go.mod" {
 					opened++
 				}

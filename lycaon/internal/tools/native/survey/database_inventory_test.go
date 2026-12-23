@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
@@ -62,7 +63,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			}
 			var disk []string
 			capture := v.Capture
-			v.Capture = func(ctx context.Context, path string) (string, func(), error) {
+			v.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
 				disk = append(disk, filepath.Base(path))
 				return capture(ctx, path)
 			}
