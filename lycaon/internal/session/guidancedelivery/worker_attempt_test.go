@@ -45,7 +45,7 @@ func (*workerGeneration) Get(string) (*api.WorkerTask, bool) { return nil, false
 func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 	const session, job = "session", "job"
 	ctx := t.Context()
-	reader := br07CoordinatorReader(t)
+	reader := coordinatorReader(t)
 	capture := &capturingKickEngine{inner: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testpath.ModuleRoot()})}
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(capture)
@@ -90,7 +90,7 @@ func TestWorkerGuidanceRetainsSuccessorAcrossAppendAndAck(t *testing.T) {
 		}
 		return nil
 	})
-	svc = New(br07StubSessions{sess: &api.Session{ID: session, ProjectID: "project"}}, br07StubTranscriptStore{}, transcript, &mutableCycleState{}, results, nil)
+	svc = New(kickStubSessions{sess: &api.Session{ID: session, ProjectID: "project"}}, kickStubTranscriptStore{}, transcript, &mutableCycleState{}, results, nil)
 	svc.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) { return reader, nil })
 	svc.Bind(kicks, anchor.NewBus(kicks))
 	testutil.FailErr(t, "install anchor registry", svc.InstallAnchorRegistry())

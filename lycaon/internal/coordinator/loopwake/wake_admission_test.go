@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type br07JobState struct {
+type admissionJobState struct {
 	worker          string
 	finished        bool
 	disposition     string // pending, landed, rejected, shelved, none
@@ -25,7 +25,7 @@ type br07JobState struct {
 	decisionPending bool
 }
 
-func (j br07JobState) owed() bool {
+func (j admissionJobState) owed() bool {
 	if j.decisionPending {
 		return true
 	}
@@ -47,7 +47,7 @@ func TestRows29To43StaleCompletionReplay(t *testing.T) {
 	var mu sync.Mutex
 	var deliveries []WaitDelivery
 	inFlight := map[string]bool{"job-books": true}
-	jobs := map[string]*br07JobState{
+	jobs := map[string]*admissionJobState{
 		"job-research": {worker: "researcher", disposition: "none", acknowledged: false},
 		"job-books":    {worker: "book-downloader", disposition: "pending", acknowledged: false},
 	}
@@ -319,17 +319,17 @@ func TestSettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	}
 }
 
-type br07PropertyCoverage struct {
+type admissionPropertyCoverage struct {
 	owedNoWait       int
 	settledAfterWake int
 	staleSuppressed  int
 }
 
-type br07PropertyHarness struct {
+type admissionPropertyHarness struct {
 	f                   *queuedWaitFixture
 	mu                  sync.Mutex
 	jobIDs              []string
-	byID                map[string]*br07JobState
+	byID                map[string]*admissionJobState
 	byWorker            map[string]string
 	kicks               *kick.KickEngine
 	bus                 *anchor.Bus
@@ -339,12 +339,12 @@ type br07PropertyHarness struct {
 	queuedKicks         map[string]bool
 	waitParked          bool
 	pendingWakesByJob   map[string]bool
-	cov                 *br07PropertyCoverage
+	cov                 *admissionPropertyCoverage
 }
 
-func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07PropertyCoverage) *br07PropertyHarness {
+func newAdmissionPropertyHarness(t *testing.T, reg *anchor.Registry, cov *admissionPropertyCoverage) *admissionPropertyHarness {
 	t.Helper()
-	jobs := []*br07JobState{
+	jobs := []*admissionJobState{
 		{worker: "worker-0", disposition: "pending"},
 		{worker: "worker-1", disposition: "none"},
 		{worker: "worker-2", disposition: "pending"},
@@ -352,10 +352,10 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 	kicks := &kick.KickEngine{}
 	bus := anchor.NewBus(kicks)
 	bus.SetRegistry(reg)
-	h := &br07PropertyHarness{
+	h := &admissionPropertyHarness{
 		f:      newQueuedWaitFixture(t),
 		jobIDs: []string{"job-0", "job-1", "job-2"},
-		byID: map[string]*br07JobState{
+		byID: map[string]*admissionJobState{
 			"job-0": jobs[0], "job-1": jobs[1], "job-2": jobs[2],
 		},
 		byWorker: map[string]string{
@@ -416,14 +416,14 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 	return h
 }
 
-func (h *br07PropertyHarness) completionOwed(_ context.Context, _ string, jobID string) (bool, error) {
+func (h *admissionPropertyHarness) completionOwed(_ context.Context, _ string, jobID string) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st, ok := h.byID[jobID]
 	return !ok || st.owed(), nil
 }
 
-func (h *br07PropertyHarness) openTurnAndVerifyStaging(t *testing.T, seed uint64, step int) {
+func (h *admissionPropertyHarness) openTurnAndVerifyStaging(t *testing.T, seed uint64, step int) {
 	t.Helper()
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
@@ -476,10 +476,10 @@ func (h *br07PropertyHarness) openTurnAndVerifyStaging(t *testing.T, seed uint64
 	}
 }
 
-func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov *br07PropertyCoverage) {
+func runAdmissionSeed(t *testing.T, reg *anchor.Registry, seed uint64, cov *admissionPropertyCoverage) {
 	t.Helper()
 	rng := rand.New(rand.NewPCG(seed, seed*31+7))
-	h := newBR07PropertyHarness(t, reg, cov)
+	h := newAdmissionPropertyHarness(t, reg, cov)
 
 	for step := range 18 {
 		op := rng.IntN(6)
@@ -565,22 +565,22 @@ func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov
 	}
 }
 
-// TestSameCompletionAndInvariantI8Property runs generated sequences of
+// TestWakesNameOnlyOwedCompletions runs generated sequences of
 // {finish, acknowledge, land, reject, park wait, open turn} and proves:
-//   - I8: next_worker_done (satisfied) wake rows never outnumber completions,
+//   - next_worker_done (satisfied) wake rows never outnumber completions,
 //     and every such row names a completion owed at wake admission.
 //   - Same completion: wake admission and kick staging evaluate
 //     the same obligation for the same job at their respective decision points,
 //     covering owed-with-no-wait, settled-between-wake-and-staging, and stale-replay.
-func TestSameCompletionAndInvariantI8Property(t *testing.T) {
+func TestWakesNameOnlyOwedCompletions(t *testing.T) {
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "LoadRegistryFromConfigRoot", err)
 	anchor.SetDefaultRegistry(reg)
 
-	var cov br07PropertyCoverage
+	var cov admissionPropertyCoverage
 	for seed := uint64(1); seed <= 60; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			runBR07InvariantI8Seed(t, reg, seed, &cov)
+			runAdmissionSeed(t, reg, seed, &cov)
 		})
 	}
 
@@ -611,7 +611,7 @@ func TestWakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *testin
 	var deliveries []WaitDelivery
 	woke := make(chan struct{}, 1)
 	readErr := context.DeadlineExceeded
-	job := &br07JobState{
+	job := &admissionJobState{
 		worker:          "builder",
 		finished:        true,
 		disposition:     "landed",
