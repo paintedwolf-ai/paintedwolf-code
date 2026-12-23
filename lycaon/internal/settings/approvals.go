@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"gopkg.in/yaml.v3"
 )
@@ -41,6 +42,8 @@ const (
 	ApprovalCategoryHostResource ApprovalCategory = "host_resource"
 	// ApprovalCategoryHost gates outbound hostnames.
 	ApprovalCategoryHost ApprovalCategory = "host"
+	// ApprovalCategoryRecords gates host record kinds (session, sandbox, root, coordination, review).
+	ApprovalCategoryRecords ApprovalCategory = "records"
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
 	ApprovalCategorySocketPath ApprovalCategory = hitl.ApprovalGrantCategorySocketPath
 	// ApprovalCategorySecret grants exact secret identities.
@@ -832,6 +835,7 @@ var allowedPolicyCategories = map[ApprovalCategory]bool{
 	ApprovalCategoryPath:         true,
 	ApprovalCategoryHost:         true,
 	ApprovalCategoryHostResource: true,
+	ApprovalCategoryRecords:      true,
 }
 
 var allowedDurableGrantCategories = map[ApprovalCategory]bool{
@@ -874,6 +878,11 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 		}
 		if r.Pattern == "" {
 			return fmt.Errorf("approval pattern is required")
+		}
+		if r.Category == ApprovalCategoryRecords {
+			if _, ok := recordrelations.ParseKind(r.Pattern); !ok {
+				return fmt.Errorf("invalid records approval kind %q", r.Pattern)
+			}
 		}
 	}
 	for _, grant := range cfg.Grants {

@@ -48,7 +48,10 @@ type Lease struct {
 	Source relation.Source
 	// RecordReaders binds the record relations this root serves. Nil binds none.
 	RecordReaders *recordrelations.Readers
-	ReadOnly      bool
+	// Reach pins per-relation reach, execution-capability and topology rules
+	// for this lease. Nil means unrestricted.
+	Reach    *recordrelations.Reach
+	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool

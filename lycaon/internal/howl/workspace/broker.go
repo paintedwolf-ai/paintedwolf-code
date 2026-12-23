@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -25,6 +26,15 @@ type broker struct {
 	acquire OpenSource
 	dir     string
 	disk    bool
+	reach   *recordrelations.Reach
+}
+
+// WithReach returns a broker view with reach pinned on every opened lease
+// while preserving the concrete broker type and any optional interfaces.
+func (b *broker) WithReach(reach *recordrelations.Reach) shell.Broker {
+	clone := *b
+	clone.reach = reach
+	return &clone
 }
 
 // StoredBroker exposes a synthetic directory to SQLite and keeps the backing
@@ -83,6 +93,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 		}
 		lease = candidate
 		lease.Source = source
+		lease.Reach = b.reach
 		lease.Close = sync.OnceValue(func() error { closed.Store(true); defer release(); return hold.Close() })
 		return nil
 	})
@@ -116,7 +127,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 		if err != nil {
 			return err
 		}
-		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true,
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach,
 			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
 			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -194,6 +195,7 @@ type InvocationIdentity struct {
 	// UserTurn attributes writes to a user-turn ordinal.
 	UserTurn         int
 	WorkerJobID      string
+	WorkerLegID      string
 	ParentSessionID  string
 	RootSessionID    string
 	HandoffSessionID string
@@ -344,6 +346,18 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// RecordsApprovalGate evaluates per-kind records approval rules (deny/ask).
+	RecordsApprovalGate hitl.ApprovalGate `json:"-"`
+	// RecordsAdmitAsk raises one interactive approval card for the requested record kinds.
+	RecordsAdmitAsk func(context.Context, []recordrelations.Kind, []recordrelations.Name) error `json:"-"`
+	// SandboxID is the authoritative sandbox isolation identity for records topology filtering.
+	// It stays empty unless bound by the actual isolation owner (never populated from runner ID).
+	SandboxID string `json:"-"`
+	// ReviewAssignments pins authoritative review assignment IDs for a reviewer worker.
+	ReviewAssignments map[string]bool `json:"-"`
+	// ChildWorkerSessions maps each authoritative descendant worker ID to its paired
+	// child session ID (empty when no child session is bound).
+	ChildWorkerSessions map[string]string `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

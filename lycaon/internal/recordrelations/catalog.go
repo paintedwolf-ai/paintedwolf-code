@@ -38,6 +38,27 @@ const (
 // Kinds lists every record kind.
 var Kinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
 
+// ValidKind reports whether k is one of the five closed record kinds.
+func ValidKind(k Kind) bool { return slices.Contains(Kinds, k) }
+
+// ParseKind parses one of the five closed record kinds.
+func ParseKind(s string) (Kind, bool) {
+	k := Kind(s)
+	return k, ValidKind(k)
+}
+
+// ExecutionCapability marks a relation whose admitted statement starts a
+// host producer (command runner or readiness prober). Empty means passive.
+type ExecutionCapability string
+
+const (
+	ExecutionNone          ExecutionCapability = ""
+	ExecutionCommand       ExecutionCapability = "command_execution"
+	ExecutionLoopbackProbe ExecutionCapability = "loopback_probe"
+)
+
+var executionCapabilities = []ExecutionCapability{ExecutionNone, ExecutionCommand, ExecutionLoopbackProbe}
+
 // Completeness names when a read of the relation is incomplete.
 type Completeness string
 
@@ -128,15 +149,16 @@ const ReaderNone Reader = "none"
 
 // Entry is one catalog entry as authored.
 type Entry struct {
-	Database     Database     `yaml:"database"`
-	Kind         Kind         `yaml:"kind"`
-	Owner        string       `yaml:"owner"`
-	Evidence     Evidence     `yaml:"evidence"`
-	Untrusted    []string     `yaml:"untrusted"`
-	Persistable  *bool        `yaml:"persistable"`
-	Completeness Completeness `yaml:"completeness"`
-	Requires     []Require    `yaml:"requires,omitempty"`
-	Fields       []Field      `yaml:"fields,omitempty"`
+	Database            Database            `yaml:"database"`
+	Kind                Kind                `yaml:"kind"`
+	Owner               string              `yaml:"owner"`
+	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
+	Evidence            Evidence            `yaml:"evidence"`
+	Untrusted           []string            `yaml:"untrusted"`
+	Persistable         *bool               `yaml:"persistable"`
+	Completeness        Completeness        `yaml:"completeness"`
+	Requires            []Require           `yaml:"requires,omitempty"`
+	Fields              []Field             `yaml:"fields,omitempty"`
 	// ResultUntypedUntil marks a relation whose reader builds its result from
 	// maps, so no field can be accounted until that card types it.
 	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
@@ -205,6 +227,9 @@ func (e Entry) validate() error {
 	}
 	if !slices.Contains(Kinds, e.Kind) {
 		return fmt.Errorf("unknown record kind %q", e.Kind)
+	}
+	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {
+		return fmt.Errorf("unknown execution_capability %q", e.ExecutionCapability)
 	}
 	if !slices.Contains(completenessRules, e.Completeness) {
 		return fmt.Errorf("unknown completeness rule %q", e.Completeness)

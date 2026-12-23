@@ -45,6 +45,7 @@ type CoverageRecord struct {
 type Module struct {
 	objects                map[string]relation
 	readers                map[string]*recordrelations.Readers
+	reach                  map[string]*recordrelations.Reach
 	origins                map[string]Origin
 	boundTables            map[string]map[string]bool
 	statement              context.Context
@@ -79,6 +80,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 	m := &Module{
 		objects:     map[string]relation{},
 		readers:     map[string]*recordrelations.Readers{},
+		reach:       map[string]*recordrelations.Reach{},
 		origins:     map[string]Origin{},
 		boundTables: map[string]map[string]bool{},
 	}
@@ -119,6 +121,34 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	return nil
 }
 
+// BindReach attaches the pinned Reach for one schema alias.
+func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
+	if r != nil {
+		m.reach[alias] = r
+	}
+}
+
+// Reach returns the pinned Reach for alias, or nil when unbound.
+func (m *Module) Reach(alias string) *recordrelations.Reach {
+	if m == nil {
+		return nil
+	}
+	return m.reach[alias]
+}
+
+// HasAnyAsk reports whether any bound schema alias has active ask approval rules.
+func (m *Module) HasAnyAsk() bool {
+	if m == nil {
+		return false
+	}
+	for _, r := range m.reach {
+		if r != nil && len(r.AskKinds) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // SetOrigin binds the host root and optional versioned snapshot identity for
 // one schema alias. When snapshot is empty, reads synthesize a statement-scoped
 // identity so distinct unversioned Git or service reads do not collide on a
@@ -153,6 +183,7 @@ func (m *Module) origin(alias string) Origin {
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
+	delete(m.reach, alias)
 	delete(m.origins, alias)
 	delete(m.boundTables, strings.ToLower(alias))
 }
@@ -379,6 +410,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 	}
+	var scopeVal string
+	if v, ok := req.Equal["scope"]; ok {
+		scopeVal, _ = v.(string)
+	}
+	if reach := t.m.reach[t.alias]; reach != nil {
+		if denyErr := reach.CheckWidening(t.rel.catalog.Name, scopeVal); denyErr != nil {
+			return denyErr
+		}
+		if askErr := reach.CheckAsk(ctx, t.rel.catalog.Kind, t.rel.catalog.Name); askErr != nil {
+			return askErr
+		}
+	}
 	if idxNum == 1 {
 		pinned := map[int]bool{}
 		for name := range req.Equal {
@@ -422,6 +465,9 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			if len(row) != visible {
 				return fmt.Errorf("invalid width in %s", t.rel.object.Name)
 			}
+		}
+		if reach := t.m.reach[t.alias]; reach != nil {
+			rows = reach.FilterRows(t.rel.catalog.Name, rows, scopeVal)
 		}
 		t.m.reads[key] = rows
 	}
