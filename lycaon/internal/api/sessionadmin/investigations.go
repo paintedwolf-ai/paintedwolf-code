@@ -1,6 +1,7 @@
 package sessionadmin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,10 +16,21 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+// unreadableInvestigation is a database its actor may still see but the host
+// could not read. It is neither a refused selection nor an absent worker.
+type unreadableInvestigation struct {
+	reason wire.DatabaseGapReason
+	cause  error
+}
+
+func (e *unreadableInvestigation) Error() string { return "read investigation: " + e.cause.Error() }
+func (e *unreadableInvestigation) Unwrap() error { return e.cause }
 
 type investigationActor struct {
 	frame *workspace.Frame
@@ -32,7 +44,11 @@ func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, 
 	if profile == "" || sess.Mode == wire.SessionModeAsk || sess.OwnerPersonID == "" {
 		return a, workspace.ErrUnavailable
 	}
-	a.frame = s.Sessions.Workspace.InvestigationFrame(ctx, sess, profile, task)
+	frame, err := s.Sessions.Workspace.InvestigationFrame(ctx, sess, profile, task)
+	if err != nil {
+		return a, err
+	}
+	a.frame = frame
 	if a.frame == nil {
 		return a, workspace.ErrUnavailable
 	}
@@ -48,12 +64,36 @@ func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, 
 		}
 		a.entry = e
 		a.meta, a.names, err = shell.Tables(ctx, in)
-		return a, err
+		if err == nil {
+			return a, nil
+		}
+		reason, visible, failed := databaseGap(ctx, a.frame, e, err)
+		if failed != nil {
+			return a, failed
+		}
+		if !visible {
+			return a, workspace.ErrUnavailable
+		}
+		return a, &unreadableInvestigation{reason: reason, cause: err}
 	}
 	return a, workspace.ErrUnavailable
 }
 
+// investigationWithdrawn reports a selection the caller may not use now: an
+// unknown or revoked root, a settled assignment or a changed generation.
+func investigationWithdrawn(err error) bool {
+	var unreadable *unreadableInvestigation
+	return !errors.As(err, &unreadable) && (errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale))
+}
+
+func workerLabel(task wire.WorkerTask) string {
+	return cmp.Or(task.WorkerName, task.Label, task.AgentType)
+}
+
+// investigationChoice is one offered table, or the gap an authorized worker's
+// unreadable database leaves.
 type investigationChoice struct {
+	gap            *wire.InvestigationGap
 	offer          wire.InvestigationOffer
 	received       *shell.Commit
 	review         workerresults.InvestigationReview
@@ -85,16 +125,29 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			return err
 		}
 		sess, err := s.SessionStore.Get(ctx, task.ChildSessionID)
-		if err != nil || sess == nil || sess.ProjectID != parent.ProjectID || sess.ParentSessionID != parent.ID || sess.OwnerPersonID != parent.OwnerPersonID {
+		if err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+			return err
+		}
+		if err != nil || sess.ProjectID != parent.ProjectID || sess.ParentSessionID != parent.ID || sess.OwnerPersonID != parent.OwnerPersonID {
 			continue
 		}
 		workerProfile, err := s.Sessions.Profiles.PromptToolProfile(ctx, sess)
 		if err != nil {
-			continue
+			return err
 		}
 		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget, &task)
-		if err != nil {
+		var unreadable *unreadableInvestigation
+		if errors.As(err, &unreadable) && ctx.Err() == nil {
+			if !visit(investigationChoice{gap: &wire.InvestigationGap{Worker: workerLabel(task), Reason: unreadable.reason}}) {
+				return nil
+			}
 			continue
+		}
+		if investigationWithdrawn(err) {
+			continue
+		}
+		if err != nil {
+			return err
 		}
 		adopt := task.Status == wire.WorkerStatusComplete
 		src, dst := base, actor
@@ -107,8 +160,11 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			return err
 		}
 		c.worker, err = actor.frame.ReviewOperand(actor.entry, budget, !adopt)
-		if err != nil {
+		if investigationWithdrawn(err) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		c.review = workerresults.InvestigationReview{ResultHandle: task.ResultHandle, JobID: task.ID, ChildSessionID: sess.ID, Attempt: task.Attempt, ParentKey: base.entry.Key, ChildKey: actor.entry.Key, ParentGeneration: base.meta.Generation, ChildGeneration: actor.meta.Generation}
 		if !adopt {
@@ -140,7 +196,10 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if errors.Is(e, shell.ErrOperationConflict) {
 				return workspace.ErrConflict
 			}
-			if e != nil || len(receipts) != 0 || retry.Adopt != adopt {
+			if e != nil {
+				return e
+			}
+			if len(receipts) != 0 || retry.Adopt != adopt {
 				return workspace.ErrStale
 			}
 		}
@@ -150,14 +209,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 			if err != nil {
 				return err
 			}
-			label := task.WorkerName
-			if label == "" {
-				label = task.Label
-			}
-			if label == "" {
-				label = task.AgentType
-			}
-			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: label, Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
+			c.offer = wire.InvestigationOffer{Owner: owner, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Worker: workerLabel(task), Table: table, Adopt: adopt, SourceGeneration: src.meta.Generation, DestinationGeneration: dst.meta.Generation, Partial: src.meta.Partial}
 			if !visit(c) {
 				return nil
 			}
@@ -194,12 +246,19 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 			return
 		}
 	}
-	options := wire.InvestigationOptions{Offers: []wire.InvestigationOffer{}}
+	var options wire.InvestigationOptions
 	// Re-authorize the live list. Bind a continuation to its exact prefix
 	// through the first unseen offer, including assignment and generations.
 	prefix := sha256.New()
 	var next string
 	err = s.investigationChoices(sandbox.WithSessionID(r.Context(), session.ID), session, profile, root, nil, func(c investigationChoice) bool {
+		if c.gap != nil {
+			// Report a gap on the page whose offers surround it, once.
+			if resume == "" {
+				options.Gaps = append(options.Gaps, *c.gap)
+			}
+			return true
+		}
 		prefix.Write([]byte(c.offer.Digest))
 		if resume != "" {
 			if fmt.Sprintf("%x", prefix.Sum(nil)) != resume {
@@ -214,8 +273,12 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 		options.Offers = append(options.Offers, c.offer)
 		return true
 	})
-	if err != nil {
+	if investigationWithdrawn(err) {
 		s.responses.InvalidField(w, "root_id", "investigations unavailable")
+		return
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	if resume != "" {
@@ -230,6 +293,22 @@ func (s *Lifecycle) HandleListSessionInvestigations(w http.ResponseWriter, r *ht
 		}
 	}
 	httpio.WriteJSON(w, http.StatusOK, options)
+}
+
+// refuseTransfer answers a transfer that returned no commit. Only an uncertain
+// commit asks for a receipt check; the others changed nothing.
+func (s *Lifecycle) refuseTransfer(w http.ResponseWriter, r *http.Request, err error) {
+	kind := shell.Kind(err)
+	switch {
+	case kind == shell.Uncertain:
+		s.responses.InvalidField(w, "operation_id", "commit unconfirmed. Retry this same operation to check its receipt")
+	case kind == shell.Stale || investigationWithdrawn(err):
+		s.responses.InvalidField(w, "digest", "review is no longer current")
+	case kind == shell.Admission || kind == shell.ReviewDenied || kind == shell.UnknownObject:
+		s.responses.InvalidField(w, "destination", "this table cannot be copied there. Choose a new table name")
+	default:
+		s.responses.InternalError(w, r, err)
+	}
 }
 
 func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +328,7 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 	}
 	var choice investigationChoice
 	err := s.investigationChoices(sandbox.WithSessionID(r.Context(), session.ID), session, profile, req.RootID, &req, func(c investigationChoice) bool {
-		if c.received == nil && c.offer.Digest != req.Digest {
+		if c.gap != nil || c.received == nil && c.offer.Digest != req.Digest {
 			return true
 		}
 		choice = c
@@ -261,6 +340,10 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 	}
 	if errors.Is(err, workspace.ErrConflict) {
 		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different investigation transfer")
+		return
+	}
+	if err != nil && !investigationWithdrawn(err) {
+		s.responses.InternalError(w, r, err)
 		return
 	}
 	if err != nil || choice.offer.Digest == "" || req.Action != "copy" {
@@ -295,7 +378,7 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 		res.Commits, _ = shell.Receipt(r.Context(), *dst)
 	}
 	if len(res.Commits) != 1 {
-		s.responses.InvalidField(w, "operation_id", "commit unconfirmed. Retry this same operation to check its receipt")
+		s.refuseTransfer(w, r, err)
 		return
 	}
 	c := res.Commits[0]

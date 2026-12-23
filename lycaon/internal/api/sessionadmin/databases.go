@@ -2,6 +2,7 @@ package sessionadmin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -59,28 +60,95 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 	if !m.UpdatedAt.IsZero() {
 		row.LastCommit = m.UpdatedAt.UTC().Format(time.RFC3339)
 	}
-	if !ro {
-		pending, err := f.PendingWrites(ctx, e, m.Generation, budget)
+	return row, nil
+}
+
+func listDatabasePlans(ctx context.Context, f *workspace.Frame, e workspace.Entry, row wire.SessionDatabase, budget projectpaths.DatabaseBudget) ([]wire.DatabasePlan, error) {
+	var plans []wire.DatabasePlan
+	if !row.ReadOnly {
+		pending, err := f.PendingWrites(ctx, e, row.Generation, budget)
 		if err != nil {
-			return row, err
+			return nil, err
 		}
 		for _, challenge := range pending {
-			row.Plans = append(row.Plans, writePlan(challenge, "approval"))
+			plans = append(plans, writePlan(challenge, "approval"))
 		}
 	}
 	reviews, err := f.Reviews(e.Key, budget, nil)
 	if err != nil {
-		return row, err
+		return nil, err
 	}
 	defer reviews.Close()
 	items, err := reviews.List(ctx)
 	if err != nil {
-		return row, err
+		return nil, err
 	}
 	for _, item := range items {
-		row.Plans = append(row.Plans, databasePlan(item))
+		plans = append(plans, databasePlan(item))
 	}
-	return row, nil
+	return plans, nil
+}
+
+// databaseGap explains a failed read to a caller who may still see the entry.
+// A caller who no longer may see it learns nothing. An error means the host
+// could not decide which of the two applies.
+func databaseGap(ctx context.Context, f *workspace.Frame, e workspace.Entry, cause error) (reason wire.DatabaseGapReason, visible bool, err error) {
+	switch access := f.Authorize(ctx, e.Key); {
+	case errors.Is(access, workspace.ErrUnavailable) || errors.Is(access, workspace.ErrStale):
+		return "", false, nil
+	case errors.Is(access, workspace.ErrBusy):
+		return wire.DatabaseGapBusy, true, nil
+	case access != nil:
+		return "", false, access
+	}
+	switch shell.Kind(cause) {
+	case shell.Recovery, shell.Uncertain:
+		return wire.DatabaseGapRecovery, true, nil
+	case shell.BudgetExceeded:
+		return wire.DatabaseGapLimit, true, nil
+	default:
+		return wire.DatabaseGapUnavailable, true, nil
+	}
+}
+
+func listDatabases(ctx context.Context, f *workspace.Frame, budget projectpaths.DatabaseBudget) (wire.SessionDatabases, error) {
+	type read struct {
+		row            wire.SessionDatabase
+		failed, noPlan error
+	}
+	entries := f.Entries()
+	reads := make([]read, len(entries))
+	for i, e := range entries {
+		if reads[i].row, reads[i].failed = listDatabase(ctx, f, e, budget); reads[i].failed == nil {
+			reads[i].row.Plans, reads[i].noPlan = listDatabasePlans(ctx, f, e, reads[i].row, budget)
+		}
+	}
+	// Authority may change during the reads, so each entry is admitted after
+	// the last one.
+	var out wire.SessionDatabases
+	for i, e := range entries {
+		scope, cause := wire.DatabaseGapScopePlans, reads[i].noPlan
+		err := reads[i].failed
+		if err == nil {
+			err = f.Guard(ctx, []string{e.Key}, func() error { return nil })
+		}
+		if err != nil {
+			scope, cause = wire.DatabaseGapScopeDatabase, err
+		} else {
+			out.Entries = append(out.Entries, reads[i].row)
+		}
+		if cause == nil {
+			continue
+		}
+		reason, visible, err := databaseGap(ctx, f, e, cause)
+		if err != nil {
+			return wire.SessionDatabases{}, err
+		}
+		if visible {
+			out.Gaps = append(out.Gaps, wire.DatabaseGap{RootID: e.RootID(), Label: e.Label, Name: e.Name, Scope: scope, Reason: reason})
+		}
+	}
+	return out, ctx.Err()
 }
 
 func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Request) {
@@ -89,11 +157,14 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		return
 	}
 	ctx := sandbox.WithSessionID(r.Context(), sess.ID)
-	out := wire.SessionDatabases{}
 	w.Header().Set("Cache-Control", "no-store")
-	f := s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	f, err := s.Sessions.Workspace.OpenDatabaseFrame(ctx, sess, profile)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
 	if f == nil {
-		httpio.WriteJSON(w, http.StatusOK, out)
+		httpio.WriteJSON(w, http.StatusOK, wire.SessionDatabases{})
 		return
 	}
 	budget, err := databaseBudget()
@@ -101,17 +172,10 @@ func (s *Lifecycle) HandleListSessionDatabases(w http.ResponseWriter, r *http.Re
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	var keys []string
-	for _, e := range f.Entries() {
-		row, err := listDatabase(ctx, f, e, budget)
-		if err != nil {
-			continue
-		}
-		out.Entries = append(out.Entries, row)
-		keys = append(keys, e.Key)
-	}
-	if len(keys) > 0 && f.Guard(ctx, keys, func() error { return nil }) != nil {
-		out.Entries = nil
+	out, err := listDatabases(ctx, f, budget)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, out)
 }

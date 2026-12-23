@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -111,7 +112,11 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 		}
 		if t.Status == api.WorkerStatusComplete {
 			var id string
-			if err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id); err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
+			err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
 				continue
 			}
 			t.ResultHandle = id

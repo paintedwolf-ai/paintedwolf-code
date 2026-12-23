@@ -51,7 +51,8 @@ func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql
 	q := e.queue
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
 	host.SetWorkerQueue(e.tasks, q, e.investigations, q.Branches)
-	folders := scratch.New(t.TempDir())
+	e.databases = t.TempDir()
+	folders := scratch.New(e.databases)
 	folders.BindNames(e.store.Sessions)
 	profiles := []sandbox.ToolProfile{}
 	for _, sid := range []string{e.sessionID, e.childID} {
@@ -314,7 +315,8 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("read settled task: found=%t err=%v", found, err)
 	}
-	review := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	review, err := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	testutil.FailErr(t, "open settled review", err)
 	if review == nil || len(review.Entries()) != 1 || review.Entries()[0].Key != keys[0] {
 		t.Fatal("settled worker lost its source for review")
 	}

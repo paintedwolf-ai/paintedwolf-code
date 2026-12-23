@@ -113,7 +113,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				return e
 			}
 			if collision {
-				return fail(Stale, "destination occupied")
+				return fail(Admission, "destination occupied")
 			}
 			operation := &admit.Plan{SQL: "HANDOFF " + quote(target) + " " + stamp, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(target)}: true}}
 			if _, e := dest.beginWrite(ctx, operation, projected); e != nil {

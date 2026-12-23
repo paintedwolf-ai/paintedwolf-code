@@ -38,7 +38,7 @@ func (f *Frame) StoredBroker(dir string, allowDisk bool, source OpenSource) (she
 
 func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
 	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir {
-		return nil, ErrUnavailable
+		return nil, shell.ErrUnmanagedOperand
 	}
 	e, err := b.frame.Lookup(filepath.Base(operand))
 	if err != nil {

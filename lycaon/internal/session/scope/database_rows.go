@@ -32,41 +32,47 @@ type databaseAssignment struct {
 	mode    api.SessionMode
 }
 
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
 	if !ok {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
 	if err != nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, err
 	}
 	mode, err := root.WithModeIntent(nil)
 	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return assignment, root.RootSessionID == sess.ID
+		if root.RootSessionID != sess.ID {
+			return databaseAssignment{}, workspace.ErrStale
+		}
+		return assignment, nil
 	}
 	if m.databaseViews.workers == nil {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrUnavailable
 	}
 	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
 	if !ok {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	if job := workercontext.Job(ctx); job != "" && job != id {
-		return databaseAssignment{}, false
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	parent, err := m.store.Get(ctx, root.RootSessionID)
-	if err != nil || parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
-		return databaseAssignment{}, false
+	if err != nil {
+		return databaseAssignment{}, err
+	}
+	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+		return databaseAssignment{}, workspace.ErrStale
 	}
 	assignment.id, assignment.attempt, assignment.status = id, attempt, status
-	return assignment, true
+	return assignment, nil
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
