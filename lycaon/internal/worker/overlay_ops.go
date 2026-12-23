@@ -258,7 +258,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
 	if out.Status != api.WorkerMergeStatusMerged {
-		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, fmt.Errorf("promote plan incomplete after apply"))
+		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, fmt.Errorf("promote plan incomplete after apply: %s", strings.Join(unlandedPromotePaths(out), ", ")))
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()

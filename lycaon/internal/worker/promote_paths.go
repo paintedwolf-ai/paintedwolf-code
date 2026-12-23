@@ -72,6 +72,15 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	return out
 }
 
+// unlandedPromotePaths names what a promotion result still leaves to land.
+func unlandedPromotePaths(out api.WorkerMergeResult) []string {
+	paths := append([]string(nil), out.CleanPaths...)
+	for _, conflict := range out.Conflicts {
+		paths = append(paths, conflict.Path)
+	}
+	return paths
+}
+
 // composedPromoteResult is the single composed view of a checkpoint-backed
 // result (folding any unlanded parent checkpoints) or legacy overlay paths,
 // shared by preview, paths, change list, and drop closure.
