@@ -4,9 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools:
-    - command
-    - terminal_open
-    - verify
+    - {class: command_surface}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FZF_HISTORY_REFUSED"
 effect: block

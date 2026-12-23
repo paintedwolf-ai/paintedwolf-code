@@ -3,7 +3,6 @@ package commandmode
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -34,7 +33,6 @@ type FzfClassification struct {
 	Known              bool
 	Options            *fzf.HostOptions
 	Reasons            []string
-	RequiredEffects    []string
 	OptionFilePath     string
 	OptionFileRevision string
 }
@@ -58,13 +56,12 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 		if err != nil {
 			return FzfClassification{}, err
 		}
-		if reasons, reqs := fzfEffectTriggers(explicitOpts, false); len(reasons) > 0 {
+		if reasons := fzfEffectTriggers(explicitOpts, false); len(reasons) > 0 {
 			return FzfClassification{
-				Mode:            FzfModeEffect,
-				Known:           true,
-				Options:         explicitOpts,
-				Reasons:         reasons,
-				RequiredEffects: reqs,
+				Mode:    FzfModeEffect,
+				Known:   true,
+				Options: explicitOpts,
+				Reasons: reasons,
 			}, nil
 		}
 		return FzfClassification{
@@ -93,7 +90,6 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 	// static text and exit immediately.
 	if opts.Help || opts.Version || opts.Man || opts.Bash || opts.Zsh || opts.Fish || opts.Nushell {
 		classification.Mode = FzfModeReadOnly
-		classification.RequiredEffects = []string{"pure"}
 		return classification, nil
 	}
 
@@ -104,23 +100,19 @@ func ClassifyFzfInvocation(argv []string, invocationEnv map[string]string, optio
 		if opts.HistoryPath != "" {
 			classification.Mode = FzfModeEffect
 			classification.Reasons = []string{"--history"}
-			classification.RequiredEffects = []string{"read", "write"}
 			return classification, nil
 		}
 		classification.Mode = FzfModeReadOnly
-		classification.RequiredEffects = []string{"pure"}
 		return classification, nil
 	}
 
-	if reasons, reqs := fzfEffectTriggers(opts, true); len(reasons) > 0 {
+	if reasons := fzfEffectTriggers(opts, true); len(reasons) > 0 {
 		classification.Mode = FzfModeEffect
 		classification.Reasons = reasons
-		classification.RequiredEffects = reqs
 		return classification, nil
 	}
 
 	classification.Mode = FzfModeInteractive
-	classification.RequiredEffects = []string{"session-owned-process-control"}
 	return classification, nil
 }
 
@@ -131,62 +123,39 @@ func stripCommandName(argv []string) []string {
 	return argv
 }
 
-func fzfEffectTriggers(opts *fzf.HostOptions, includeDefaultCommand bool) ([]string, []string) {
+func fzfEffectTriggers(opts *fzf.HostOptions, includeDefaultCommand bool) []string {
 	if opts == nil {
-		return nil, nil
+		return nil
 	}
 	var reasons []string
-	reqs := map[string]struct{}{}
-	addReq := func(r ...string) {
-		for _, item := range r {
-			reqs[item] = struct{}{}
-		}
-	}
-
 	if opts.HistoryPath != "" {
 		reasons = append(reasons, "--history")
-		addReq("read", "write")
 	}
 	if opts.Filter == nil {
 		if opts.HasPreview {
 			reasons = append(reasons, "--preview")
-			addReq("read", "external-exec")
 		}
 		if opts.HasListen {
 			if opts.ListenUnsafe {
 				reasons = append(reasons, "--listen-unsafe")
-				addReq("read", "write", "external-exec", "egress")
 			} else {
 				reasons = append(reasons, "--listen")
-				addReq("read", "egress")
 			}
 		}
 		if opts.HasTmux {
 			reasons = append(reasons, "--tmux")
-			addReq("external-exec")
 		}
 		if opts.HasWalkerFlag {
 			reasons = append(reasons, "--walker")
-			addReq("read")
 		}
 		if includeDefaultCommand && opts.DefaultCommand != "" {
 			reasons = append(reasons, "FZF_DEFAULT_COMMAND")
-			addReq("read", "external-exec")
 		}
 		for _, act := range opts.BindEffectActions {
 			reasons = append(reasons, "--bind:"+act)
-			addReq("read", "write", "external-exec")
 		}
 	}
-	if len(reasons) == 0 {
-		return nil, nil
-	}
-	outReqs := make([]string, 0, len(reqs))
-	for r := range reqs {
-		outReqs = append(outReqs, r)
-	}
-	slices.Sort(outReqs)
-	return reasons, outReqs
+	return reasons
 }
 
 // FzfModeFromBound resolves the catalog effect mode for a bound fzf invocation

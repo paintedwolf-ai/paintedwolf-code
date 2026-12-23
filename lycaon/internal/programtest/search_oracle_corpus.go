@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -233,35 +232,7 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 		_, _ = fmt.Fprintf(hasher, "%s\x00%s\n", rel, files[rel])
 	}
 
-	if runtime.GOOS != "windows" {
-		// LF-containing filename (POSIX only)
-		if err := writeCorpusFile(rootDir, "line\nbreak.txt", []byte("lf file\n")); err == nil {
-			m.HasLFName = true
-		}
-		// Symlinks: file link, dir link, broken link, loop link
-		_ = os.Symlink("demo.c", filepath.Join(rootDir, "link_to_demo.c"))
-		_ = os.Symlink("a-b", filepath.Join(rootDir, "link_to_dir"))
-		_ = os.Symlink("nonexistent_target", filepath.Join(rootDir, "broken_link"))
-		if err := os.Symlink(".", filepath.Join(rootDir, "loop_link")); err == nil {
-			m.HasSymlinkLoop = true
-		}
-		// Denied directory (skip if running as root where chmod 0000 still allows read)
-		if os.Geteuid() != 0 {
-			denied := filepath.Join(rootDir, "denied_dir")
-			testutil.FailErr(tb, "mkdir denied_dir", os.MkdirAll(denied, 0o750))
-			testutil.FailErr(tb, "write denied_dir/hidden.go", writeCorpusFile(denied, "hidden.go", []byte("package denied\n")))
-			testutil.FailErr(tb, "chmod denied_dir 0000", os.Chmod(denied, 0o000))
-			m.DeniedDir = denied
-			tb.Cleanup(func() { _ = os.Chmod(denied, 0o700) }) // #nosec G302 -- restore directory traversal for test cleanup
-		} else {
-			m.PlatformNotes = append(m.PlatformNotes, "running as euid 0; chmod 0000 directory denial skipped")
-		}
-		if runtime.GOOS == "darwin" {
-			m.PlatformNotes = append(m.PlatformNotes, "darwin APFS enforces valid UTF-8 and NFD/NFC normalization; non-UTF-8 byte-name fixture runs on Linux")
-		}
-	} else {
-		m.PlatformNotes = append(m.PlatformNotes, "windows forbids LF in filenames and POSIX chmod 0000; equivalent Unicode/ACL cases apply")
-	}
+	addPlatformCorpusEntries(tb, rootDir, &m)
 
 	m.DeterministicHash = hex.EncodeToString(hasher.Sum(nil))
 	return m
