@@ -99,11 +99,13 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	if ready {
 		t.Fatal("expected false before any settled round")
 	}
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, merge_status, prompt, brief, created_at)
-		VALUES ('job-1', ?, 'coord', 'child', 'implementer', 'complete', 'rebasing', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES ('job-1', ?, 'coord', 'child', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "insert job", err)
 	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'rebasing', completed_at = ? WHERE id = 'job-1'`, now)
+	testutil.FailErr(t, "finish job", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-1', 'job-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "insert result", err)
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: "cp-1", JobID: "job-1"})
