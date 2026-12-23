@@ -162,7 +162,7 @@ func TestActionLeaseBindsOnceAndDrainsOnClose(t *testing.T) {
 
 	egressBroker.observeEndpoint(c.LineageID, egressproxy.Endpoint{
 		Host: "registry.npmjs.org", Port: 443, Transport: egressproxy.TransportHTTPConnect,
-	}, true)
+	}, true, nil)
 	got := lease.Close(t.Context())
 	if len(got) != 1 || got[0].Host != "registry.npmjs.org" {
 		t.Fatalf("close should return the recorded hosts, got %+v", got)
@@ -183,7 +183,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 			Host:      fmt.Sprintf("host-%d.example", i),
 			Port:      443,
 			Transport: egressproxy.TransportHTTPConnect,
-		}, true)
+		}, true, nil)
 	}
 	if got := len(b.egress["tok"]); got != maxEgressEndpointsPerCommand {
 		t.Fatalf("observations=%d want %d", got, maxEgressEndpointsPerCommand)
@@ -192,7 +192,7 @@ func TestEndpointObservationsAreBoundedAndStillAggregateKnownEndpoint(t *testing
 		Host:      "host-0.example",
 		Port:      443,
 		Transport: egressproxy.TransportHTTPConnect,
-	}, true)
+	}, true, nil)
 	if b.egress["tok"][0].Attempts != 2 {
 		t.Fatalf("known endpoint did not aggregate at cap: %+v", b.egress["tok"][0])
 	}
@@ -203,9 +203,9 @@ func TestHTTPObservationsPreservePortTransportAndAttempts(t *testing.T) {
 	b.tokens["tok"] = EgressCommand{SessionID: "s1"}
 	request := egressproxy.Endpoint{Host: "api.example", Port: 8080, Transport: egressproxy.TransportHTTPRequest}
 	connect := egressproxy.Endpoint{Host: "api.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
-	b.observeEndpoint("tok", request, true)
-	b.observeEndpoint("tok", request, true)
-	b.observeEndpoint("tok", connect, false)
+	b.observeEndpoint("tok", request, true, nil)
+	b.observeEndpoint("tok", request, true, nil)
+	b.observeEndpoint("tok", connect, false, nil)
 	got := b.egress["tok"]
 	if len(got) != 2 {
 		t.Fatalf("observations=%+v", got)
@@ -229,8 +229,8 @@ func TestHTTPObservationsKeepMethodAndPathDistinct(t *testing.T) {
 		Host: "api.example", Port: 80, Transport: egressproxy.TransportHTTPRequest,
 		RequestMethod: http.MethodPost, RequestPath: "/deploy",
 	}
-	b.observeEndpoint("tok", health, true)
-	b.observeEndpoint("tok", deploy, true)
+	b.observeEndpoint("tok", health, true, nil)
+	b.observeEndpoint("tok", deploy, true, nil)
 	b.reportHTTPOutcome("tok", deploy, http.StatusAccepted, nil)
 
 	got := b.egress["tok"]
@@ -368,6 +368,9 @@ func TestDetectionHoldsConnectUnderObserve(t *testing.T) {
 	}
 	if gotDet == nil || gotDet.Level != "critical" {
 		t.Fatalf("detection=%+v", gotDet)
+	}
+	if observed := b.egress["tok"]; len(observed) != 1 || observed[0].Detection == nil || observed[0].Detection.RuleID != "r1" {
+		t.Fatalf("observation does not name the rule that held it: %+v", observed)
 	}
 }
 

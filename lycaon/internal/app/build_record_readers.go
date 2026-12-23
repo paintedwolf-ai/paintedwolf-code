@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/processrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -22,8 +24,29 @@ func (b *serveBuilder) wireRecordReaders() {
 		return
 	}
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindCoordinationReaders)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindProcessReaders)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(b.bindSourceReaders)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(b.bindGitReaders)
+}
+
+// bindProcessReaders attaches the commands and held calls this session started.
+func (b *serveBuilder) bindProcessReaders(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	processes := b.sessions.Manager.Processes
+	if processes == nil || processes.Background == nil || b.storage.Database == nil {
+		return
+	}
+	processrelations.Bind(readers, processrelations.Source{
+		SessionID: tctx.Identity.SessionID,
+		Jobs:      processes.Background,
+		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
+			tx, err := b.storage.Database.BeginReadTx(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			return read(tx)
+		},
+	})
 }
 
 // bindGitReaders attaches one visible root's Git history and status, read from

@@ -35,7 +35,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	code := 3
 	exited := processruns.Exited(false)
-	exited.ExitCode, exited.Signal = &code, "KILL"
+	exited.ExitCode, exited.Signal, exited.Reason, exited.Failure = &code, "KILL", processruns.ReasonRedirectCommit, "disk full"
 	ends := []*processruns.End{nil, new(exited), new(processruns.Stopped(processruns.ReasonTimedOut)), new(processruns.Unavailable(processruns.ReasonCapacity))}
 
 	live := map[string]processruns.Live{}
@@ -76,7 +76,7 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 						testutil.FailErr(t, "record end", err)
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
 						detail.EndedAt, detail.Refusals = new(final.At), new(2)
-						detail.ExitCode, detail.Signal, detail.Reason = final.ExitCode, final.Signal, final.Reason
+						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 				}

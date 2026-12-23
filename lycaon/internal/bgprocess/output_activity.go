@@ -66,8 +66,8 @@ func (r *Output) OnNextWrite(sessionID, handle string, seen OutputActivity, noti
 }
 
 // LiveRuns reports what the registry knows of the session's retained jobs that
-// their run records do not hold.
-func (r *Registry) LiveRuns(sessionID string) map[string]processruns.Live {
+// their run records do not hold, and the time on the clock LastWrite uses.
+func (r *Registry) LiveRuns(sessionID string) (map[string]processruns.Live, time.Duration) {
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	live := map[string]processruns.Live{}
@@ -85,5 +85,5 @@ func (r *Registry) LiveRuns(sessionID string) map[string]processruns.Live {
 		proc.buffer.mu.Unlock()
 		live[handle] = run
 	}
-	return live
+	return live, r.Output.mono()
 }
