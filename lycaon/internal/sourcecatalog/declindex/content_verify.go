@@ -106,19 +106,25 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 // between files once ctx ends.
 func (p persistedRows) checkAll(ctx context.Context, files []DiscoveredFile, recs []fileRecord, workers int) ([]verdict, error) {
 	out := make([]verdict, len(files))
+	eachIndex(ctx, len(files), workers, func(i int) { out[i] = p.check(files[i], recs[i]) })
+	return out, ctx.Err()
+}
+
+// eachIndex calls work for 0 to count-1 with bounded concurrency. It starts no
+// further call once ctx ends.
+func eachIndex(ctx context.Context, count, workers int, work func(i int)) {
 	var next atomic.Int64
 	var wg sync.WaitGroup
-	for range min(workers, len(files)) {
+	for range min(workers, count) {
 		wg.Go(func() {
 			for ctx.Err() == nil {
 				i := int(next.Add(1) - 1)
-				if i >= len(files) {
+				if i >= count {
 					return
 				}
-				out[i] = p.check(files[i], recs[i])
+				work(i)
 			}
 		})
 	}
 	wg.Wait()
-	return out, ctx.Err()
 }
