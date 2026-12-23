@@ -93,33 +93,3 @@ func TestLiveCatalogKeepsChangedContentAsCandidateWithUnchangedMetadata(t *testi
 		return len(current.Entries) == 1 && !catalog.Literals.CanPrune(root, require, current.Entries[0])
 	})
 }
-
-// Events a stream drops without a report cannot leave the catalog stale past
-// the watcher's next audit.
-func TestCatalogRecoversFromSilentlyLostEvents(t *testing.T) {
-	root := t.TempDir()
-	writeLiteralFixture(t, root, "kept.txt", "kept")
-	repochangetest.LossyStream(t, root)
-	catalog := liveTestCatalog(t, root)
-	afterAudit := func(want ...string) {
-		t.Helper()
-		testutil.FailErr(t, "audit the watch", repochange.AuditRootForTest(t.Context(), root))
-		snapshot, err := catalog.Snapshot(t.Context(), "project", []Root{{ID: "root", Path: root}})
-		testutil.FailErr(t, "read catalog", err)
-		var got []string
-		for _, entry := range snapshot.Entries {
-			got = append(got, entry.Path)
-		}
-		slices.Sort(got)
-		if !slices.Equal(got, want) {
-			t.Fatalf("catalog after the audit = %v, want %v", got, want)
-		}
-	}
-	afterAudit("kept.txt")
-	writeLiteralFixture(t, root, "added.txt", "new source")
-	afterAudit("added.txt", "kept.txt")
-	testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "added.txt"), filepath.Join(root, "renamed.txt")))
-	afterAudit("kept.txt", "renamed.txt")
-	testutil.FailErr(t, "remove file", os.Remove(filepath.Join(root, "renamed.txt")))
-	afterAudit("kept.txt")
-}

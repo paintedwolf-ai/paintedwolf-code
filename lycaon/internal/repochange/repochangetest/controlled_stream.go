@@ -104,9 +104,6 @@ func (s *controlledStream) Close() error {
 	return nil
 }
 
-// ProvesDelivery is false for a stream that drops events without a report.
-func (s *controlledStream) ProvesDelivery() bool { return !s.lossy }
-
 // No platform events can be in flight.
 func (s *controlledStream) Flush(context.Context) repochange.SettleStatus {
 	s.mu.Lock()

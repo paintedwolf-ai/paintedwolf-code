@@ -132,15 +132,15 @@ func (h walkFSHooks) install(idx *credentialIndex) {
 		}
 	}
 	if h.readFile != nil || h.afterRead != nil {
-		ops.readFile = func(rel string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
+		ops.readFile = func(rel string, parent *os.Root, name string, expect fs.FileInfo) (credentialRead, error) {
 			if h.readFile != nil {
 				h.readFile(rel)
 			}
-			raw, info, err := base.readFile(rel, parent, name, expect)
+			read, err := base.readFile(rel, parent, name, expect)
 			if h.afterRead != nil && err == nil {
 				h.afterRead(rel)
 			}
-			return raw, info, err
+			return read, err
 		}
 	}
 	if h.afterProbe != nil {
