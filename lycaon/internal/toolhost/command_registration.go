@@ -135,18 +135,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
-	var terminalReject *toolrejection.ToolReject
-	stopCode := ""
-	if resp.CopyRefused != nil {
-		terminalReject = DatabaseStop(shell.RecordsCopyRefused, resp.CopyRefused, shell.Result{Status: 1})
-		stopCode = terminalReject.Code
-	} else if resp.Stop != nil {
-		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
-		stopCode = terminalReject.Code
-		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
-			terminalReject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
-		}
-	}
+	terminalReject, stopCode := resolvePythonTerminalReject(resp, tc, boundary)
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
 	if err != nil {
@@ -156,6 +145,27 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		tc.Effects.ReportTerminalStop(terminalReject)
 	}
 	return string(encoded), nil
+}
+
+// resolvePythonTerminalReject maps only host-proven stops (latched CopyRefused
+// or runtime TerminalStop) to a causal terminal rejection. A refusal the guest
+// saw as an exception is not the cause of whatever the program did next.
+func resolvePythonTerminalReject(resp *portablepython.ToolResponse, tc tools.ToolContext, boundary *sandbox.Boundary) (*toolrejection.ToolReject, string) {
+	if resp == nil {
+		return nil, ""
+	}
+	if resp.CopyRefused != nil {
+		tr := pythonRecordsStop(tc, boundary, shell.RecordsCopyRefused, resp.CopyRefused)
+		return tr, tr.Code
+	}
+	if resp.Stop != nil {
+		tr := pythonTerminalRejectionForTurn(resp, tc)
+		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
+			tr.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		}
+		return tr, tr.Code
+	}
+	return nil, ""
 }
 
 func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, overrideStopCode string) {

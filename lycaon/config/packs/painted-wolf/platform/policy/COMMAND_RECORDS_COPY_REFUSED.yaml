@@ -3,7 +3,7 @@ id: COMMAND_RECORDS_COPY_REFUSED
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify]
+  tools: [command, verify, python]
 requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.records_read, paintedwolf.records_save_target, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_COPY_REFUSED"
 effect: block

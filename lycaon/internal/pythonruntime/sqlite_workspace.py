@@ -17,6 +17,14 @@ class PartialResultError(DatabaseError):
     """The host cannot establish complete coverage, even for an empty result."""
 
 
+class HostRefusalError(DatabaseError):
+    """Managed database refusal carrying the structured host code."""
+
+    def __init__(self, message, host_code=""):
+        super().__init__(message)
+        self.host_code = host_code
+
+
 _device = "/.pw_workspace/query"
 _reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
 
@@ -51,6 +59,9 @@ def _request(action, **fields):
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
     if result.get("error"):
+        code = result.get("code") or ""
+        if code:
+            raise HostRefusalError(result["error"], host_code=code)
         raise DatabaseError(result["error"])
     return result
 
