@@ -185,7 +185,7 @@ func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileR
 		},
 	})
 
-	// Seed ONLY an existing live output status.json for sess-interrupted while
+	// Seed only an existing live output status.json for sess-interrupted while
 	// leaving its scratch folder reclaimed (absent), and leaving both scratch
 	// and output absent for sess-reclaimed and sess-unassigned.
 	interruptedOutDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-interrupted")
@@ -448,37 +448,37 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	if err := withPolicy(b, policy).authorize(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
-	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
+	// 3. Worker whose own row says Agent and write is visible, but effective root
+	// is Ask -> must be denied via ResolveEffectiveMode.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 4. Worker under Agent root with visible write, BUT real read-only worker_jobs
-	// scope -> MUST BE DENIED!
+	// 4. Worker under Agent root with visible write, but real read-only worker_jobs
+	// scope -> must be denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-ro-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> DENIED!
+	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-missing-job", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 6. Worker with unwired policy fails closed!
+	// 6. Worker with unwired policy fails closed.
 	if err := b.scratchWrites().authorize(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 7. Worker under Agent root with real writable scope -> ALLOWED!
+	// 7. Worker under Agent root with real writable scope -> allowed.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-rw-scope", validDest); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
-	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> ALLOWED!
+	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> allowed.
 	if err := b.scratchWrites().authorize(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
-	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
-	// scratch directories under stateRoot!
+	// 9. Unavailable authority (missing session) fails closed and creates zero
+	// scratch directories under stateRoot.
 	if err := b.scratchWrites().authorize(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
 	}

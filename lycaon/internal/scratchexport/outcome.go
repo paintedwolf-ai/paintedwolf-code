@@ -22,12 +22,8 @@ type Receipt struct {
 	FileVersion       FileVersion `json:"file_version"`
 }
 
-// ExportOutcome is the durable export summary attached to an invocation outcome
-// (owned by CT06's invocation_outcomes contract without duplicating its schema).
-// ResponseBody carries the bounded operation response (saved envelope with
-// continuation/metadata/warnings, or bounded inline fallback with export_error)
-// so same-occurrence replay preserves full fidelity without re-invoking the
-// producer or turning a post-consumption export failure into a fresh rejection.
+// ExportOutcome is what an invocation's save_as did. ResponseBody is the reply
+// the call gave, so a repeated call gives the same one without running again.
 type ExportOutcome struct {
 	Destination  string   `json:"destination"`
 	Succeeded    bool     `json:"succeeded"`
@@ -44,32 +40,14 @@ func (o ExportOutcome) receipt() (Receipt, error) {
 	return Receipt{}, fmt.Errorf("%w: %s (%s)", ErrRecordedExportFailed, o.ErrorCode, o.ErrorDetail)
 }
 
-// OutcomeRecorder persists the final export outcome alongside the originating
-// invocation occurrence. Implementations are supplied by CT06's durable
-// invocation_outcomes store.
+// OutcomeRecorder keeps the first outcome recorded for an invocation.
 type OutcomeRecorder interface {
 	RecordExportOutcome(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error
 }
 
-// OutcomeLookup is an optional interface implemented alongside OutcomeRecorder
-// to answer same-occurrence replays without repeating producer execution or
-// recreating a missing working copy.
+// OutcomeLookup finds a recorded outcome, so a repeated call is answered from it.
 type OutcomeLookup interface {
 	LookupExportOutcome(ctx context.Context, sessionID, invocationID string) (ExportOutcome, bool, error)
-}
-
-// NewExportFailure constructs a typed ExportOutcome for a failed publication.
-func NewExportFailure(dest string, err error) ExportOutcome {
-	detail := ""
-	if err != nil {
-		detail = err.Error()
-	}
-	return ExportOutcome{
-		Destination: dest,
-		Succeeded:   false,
-		ErrorCode:   ErrorCode(err).String(),
-		ErrorDetail: detail,
-	}
 }
 
 // NewExportSuccess constructs a typed ExportOutcome for a published receipt.

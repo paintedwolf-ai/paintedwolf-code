@@ -3,6 +3,7 @@ package scratchexport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,51 +24,59 @@ func requireExternal(t *testing.T, when string, got CustodyAssessment) {
 	}
 }
 
-// From the moment an external result is visible, at every step after that and
-// after a restart at any of them, a reader learns where it came from. That holds
-// too when an earlier local export left its record at the same path.
+// From the moment an external result is visible, at every step after that, after
+// a restart at any of them and after an edit by hand, a reader learns where it
+// came from, and an edited file is never taken for an exact copy. That holds too
+// when an earlier local export left its record at the same path.
 func TestVisibleExternalResultAlwaysNamesItsOrigin(t *testing.T) {
 	const dest = "page.txt"
 	for _, reused := range []bool{false, true} {
 		for _, crash := range append([]string{""}, exportStages...) {
-			t.Run(crash+map[bool]string{true: " at a reused path"}[reused], func(t *testing.T) {
-				f := newExportFixture(t)
-				pub := f.publisher(4096)
-				if reused {
-					local := f.request("inv-local", dest, "external content")
-					local.Origin = OriginInput{Custody: CustodyLocal, ExactMappingValid: true}
-					_, err := pub.Publish(t.Context(), local)
-					testutil.FailErr(t, "earlier export", err)
-					testutil.FailErr(t, "delete the earlier export", os.Remove(filepath.Join(f.at.scratch, dest)))
-				}
-				checkVisible := func(when string) {
-					if _, there := f.saved(dest); there {
-						requireExternal(t, when, f.inspect(dest))
+			for _, editFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("crash=%s reused=%t edited before recovery=%t", crash, reused, editFirst), func(t *testing.T) {
+					f := newExportFixture(t)
+					pub := f.publisher(4096)
+					if reused {
+						local := f.request("inv-local", dest, "external content")
+						local.Origin = OriginInput{Custody: CustodyLocal, ExactMappingValid: true}
+						_, err := pub.Publish(t.Context(), local)
+						testutil.FailErr(t, "earlier export", err)
+						testutil.FailErr(t, "delete the earlier export", os.Remove(filepath.Join(f.at.scratch, dest)))
 					}
-				}
-				pub.reached = checkVisible
-				req := f.request("inv-external", dest, "external content")
-				if crash == "" {
-					_, err := pub.Publish(t.Context(), req)
-					testutil.FailErr(t, "export", err)
-				} else {
-					f.publishUntilCrash(pub, req, crash)
-				}
-				checkVisible("before recovery")
-				f.recoverSession(pub, allowRecovery)
-				checkVisible("after recovery")
-				if _, there := f.saved(dest); there {
-					if got := f.inspect(dest); got.Mutated || !got.ExactMappingValid {
-						t.Fatalf("untouched result = %+v", got)
+					check := func(when string, edited bool) {
+						t.Helper()
+						if _, there := f.saved(dest); !there {
+							return
+						}
+						got := f.inspect(dest)
+						requireExternal(t, when, got)
+						if got.Mutated != edited || got.ExactMappingValid == edited {
+							t.Fatalf("%s: edited=%t, assessed as %+v", when, edited, got)
+						}
 					}
+					pub.reached = func(stage string) { check(stage, false) }
+					req := f.request("inv-external", dest, "external content")
+					if crash == "" {
+						_, err := pub.Publish(t.Context(), req)
+						testutil.FailErr(t, "export", err)
+					} else {
+						f.publishUntilCrash(pub, req, crash)
+					}
+					pub.reached = nil
+					_, visible := f.saved(dest)
+					edited := editFirst && visible
+					if edited {
+						f.put(dest, "edited by hand")
+					}
+					check("before recovery", edited)
+					f.recoverSession(pub, allowRecovery)
+					check("after recovery", edited)
 					f.put(dest, "edited by hand")
-					got := f.inspect(dest)
-					requireExternal(t, "after an edit", got)
-					if !got.Mutated || got.ExactMappingValid {
-						t.Fatalf("edited result = %+v", got)
+					if visible {
+						check("after a later edit", true)
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
@@ -87,26 +96,6 @@ func TestInspectionDuringSettlementFindsTheOrigin(t *testing.T) {
 	requireExternal(t, "while it settles", got)
 	if !settled || len(f.intents()) != 0 {
 		t.Fatalf("the export did not settle during the inspection: settled=%t intents=%v", settled, f.intents())
-	}
-}
-
-// A file edited before its export settled keeps its external origin, whether
-// or not another export's record is at the path.
-func TestEditedBeforeSettlementKeepsExternalOrigin(t *testing.T) {
-	for _, crash := range []string{"after_rename", "after_published_intent"} {
-		t.Run(crash, func(t *testing.T) {
-			f := newExportFixture(t)
-			pub := f.publisher(4096)
-			f.publishUntilCrash(pub, f.request("inv-external", "page.txt", "external content"), crash)
-			f.put("page.txt", "edited by hand")
-			requireExternal(t, "before recovery", f.inspect("page.txt"))
-			f.recoverSession(pub, allowRecovery)
-			got := f.inspect("page.txt")
-			requireExternal(t, "after recovery", got)
-			if !got.Mutated || got.ExactMappingValid {
-				t.Fatalf("edited result = %+v", got)
-			}
-		})
 	}
 }
 

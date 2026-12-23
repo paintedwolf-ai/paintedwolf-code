@@ -163,30 +163,3 @@ func TestExportOutcomeIsWhatIsOnDisk(t *testing.T) {
 		}
 	}
 }
-
-// Leftover files at the staging path of a failed export are removed only when
-// they are the export's own.
-func TestFailedExportLeavesForeignStagedFile(t *testing.T) {
-	for _, stage := range []string{"after_stage", "after_ready_intent"} {
-		t.Run(stage, func(t *testing.T) {
-			f := newExportFixture(t)
-			pub := f.publisher(1024)
-			f.publishUntilCrash(pub, f.request("inv", "out.txt", "original"), stage)
-			staged := filepath.Join(stageSubdir, f.staged()[0])
-			// The same bytes in another file are still another file.
-			f.put("other", "original")
-			testutil.FailErr(t, "replace the staged file", os.Rename(filepath.Join(f.at.scratch, "other"), filepath.Join(f.at.scratch, staged)))
-
-			f.recoverSession(pub, allowRecovery)
-			if content, there := f.saved(staged); !there || content != "original" {
-				t.Fatalf("foreign staged file there=%t %q", there, content)
-			}
-			if outcome, found := f.outcome("inv"); !found || outcome.Succeeded {
-				t.Fatalf("outcome found=%t %+v, want a failure", found, outcome)
-			}
-			if _, there := f.saved("out.txt"); there {
-				t.Fatal("a file the export did not stage became visible")
-			}
-		})
-	}
-}

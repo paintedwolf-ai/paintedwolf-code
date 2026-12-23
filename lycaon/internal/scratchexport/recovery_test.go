@@ -118,24 +118,37 @@ func TestRecoverySettlesEachExportOnItsOwn(t *testing.T) {
 	}
 }
 
-// A result whose destination was taken or whose file changed before recovery is
-// not saved, and what is there stays as it is.
-func TestRecoveryNeverClaimsAnotherFile(t *testing.T) {
-	for _, stage := range []string{"after_ready_intent", "after_rename"} {
-		t.Run(stage, func(t *testing.T) {
+// An export knows its file by what it is, not by its path or its bytes. A file
+// someone else put in its place is neither published, claimed, nor deleted.
+func TestRecoveryNeverTouchesAnotherFile(t *testing.T) {
+	const dest, content = "out.txt", "content"
+	for _, tc := range []struct{ stage, replaced string }{
+		{"after_stage", "staged"},
+		{"after_ready_intent", "staged"},
+		{"after_ready_intent", dest},
+		{"after_rename", dest},
+	} {
+		t.Run(tc.stage+" "+tc.replaced, func(t *testing.T) {
 			f := newExportFixture(t)
 			pub := f.publisher(4096)
-			f.publishUntilCrash(pub, f.request("inv", "out.txt", "content"), stage)
-			f.put("replacement", "someone else's")
-			testutil.FailErr(t, "replace the destination", os.Rename(filepath.Join(f.at.scratch, "replacement"), filepath.Join(f.at.scratch, "out.txt")))
+			f.publishUntilCrash(pub, f.request("inv", dest, content), tc.stage)
+			path := tc.replaced
+			if path == "staged" {
+				path = filepath.Join(stageSubdir, f.staged()[0])
+			}
+			f.put("replacement", content)
+			testutil.FailErr(t, "replace "+path, os.Rename(filepath.Join(f.at.scratch, "replacement"), filepath.Join(f.at.scratch, path)))
 			f.recoverSession(pub, allowRecovery)
 			if outcome, found := f.outcome("inv"); !found || outcome.Succeeded {
-				t.Fatalf("outcome found=%t %+v", found, outcome)
+				t.Fatalf("outcome found=%t %+v, want a failure", found, outcome)
 			}
-			if content, _ := f.saved("out.txt"); content != "someone else's" {
-				t.Fatalf("content = %q", content)
+			if got, there := f.saved(path); !there || got != content {
+				t.Fatalf("the other file: there=%t %q", there, got)
 			}
-			if got := f.inspect("out.txt"); got.Found && !got.Mutated {
+			if _, there := f.saved(dest); there != (path == dest) {
+				t.Fatalf("file at the destination = %t", there)
+			}
+			if got := f.inspect(dest); got.Found && !got.Mutated {
 				t.Fatalf("another file is taken for the saved result: %+v", got)
 			}
 		})

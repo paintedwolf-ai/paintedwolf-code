@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 type surfaceCtxKey struct{}
@@ -37,7 +38,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		t.Helper()
 		scratchDir := t.TempDir()
 		metaDir := t.TempDir()
-		svc := NewService(NewSessionQuota(1<<20), newMemoryOutcomeStore())
+		svc := NewService(NewSessionQuota(1<<20), FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaDir, nil }})
 		coord := PendingVerifyCoordinator{
 			Service:      svc,
 			OriginLookup: stubVerifyOriginLookup{argsDigest: "digest-verify-1"},
@@ -94,7 +95,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("PersistPending: %v", err)
 		}
-		// Pass ambient coordinator surface on outer ctx; SettleByProgramID must clear it to "".
+		// The caller's own surface must not reach the worker's permission check.
 		ambientCtx := withSurface(ctx, "implement_investigate")
 		out := coord.SettleByProgramID(ambientCtx, "sess-worker", "prog-w1", "inv-w1", `{"verdict":"pass"}`)
 		var env map[string]any

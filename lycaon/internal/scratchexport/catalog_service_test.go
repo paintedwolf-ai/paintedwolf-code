@@ -88,7 +88,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	hostMetaRoot := t.TempDir()
 	svc := NewService(NewSessionQuota(4096), nil)
 
-	// Nil authorizer MUST fail closed (absent authority) BEFORE invoking Frame.
+	// Nil authorizer must fail closed (absent authority) before invoking Frame.
 	frameCalled := false
 	_, err := svc.Publish(context.Background(), ServiceRequest{
 		SessionID:      "sess-nil-auth",
@@ -109,7 +109,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 		t.Fatalf("Frame ran despite nil authorizer")
 	}
 
-	// Ask/read-only write authorizer denies BEFORE invoking Frame.
+	// Ask/read-only write authorizer denies before invoking Frame.
 	_, err = svc.Publish(context.Background(), ServiceRequest{
 		SessionID:    "sess-ask",
 		InvocationID: "inv-ask-1",
