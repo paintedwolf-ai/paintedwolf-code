@@ -11,7 +11,6 @@ import (
 	"testing"
 	"weak"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -432,30 +431,30 @@ func TestByteBudgetTakesFromScopedGenerationsFirst(t *testing.T) {
 	}
 }
 
-func TestShedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
+func TestStoppedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o644))
 	catalog := New()
 	roots := []Root{{ID: "r1", Path: root}}
 	key := rootKey("p1", roots[0])
 
-	// A cold record whose only build was shed carries no answer about the tree.
+	// A cold record whose only build was stopped carries no answer about the tree.
 	catalog.claim(t.Context(), key, "p1", roots, rebuildAlways)
-	catalog.publish(key, Snapshot{Roots: roots}, backgroundwork.ErrAcquireTimeout)
+	catalog.publish(key, Snapshot{Roots: roots}, context.Canceled)
 
 	catalog.mu.Lock()
 	rec := catalog.records[key]
 	state, stale := rec.snapshot.State, rec.stale
 	catalog.mu.Unlock()
 	if state == StateFailed {
-		t.Fatal("a shed admission was recorded as a failed generation")
+		t.Fatal("a stopped build was recorded as a failed generation")
 	}
 	if !stale {
-		t.Fatal("a shed admission left the record fresh; nothing would rebuild it")
+		t.Fatal("a stopped build left the record fresh; nothing would rebuild it")
 	}
 
 	ready, err := catalog.Snapshot(t.Context(), "p1", roots)
-	testutil.FailErr(t, "rebuild after a shed refresh", err)
+	testutil.FailErr(t, "rebuild after a stopped refresh", err)
 	if ready.State != StateReady {
 		t.Fatalf("rebuild state = %q, want ready", ready.State)
 	}
