@@ -108,7 +108,7 @@ func (v *View) runLive() {
 				continue
 			}
 			// The read under way may have passed the change already.
-			if v.loading[address] != nil {
+			if _, reading := v.loading[address]; reading {
 				continue
 			}
 			v.loadLocked(v.roots[address.Root].Root, address.Path, relist)
