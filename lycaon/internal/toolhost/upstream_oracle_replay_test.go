@@ -145,13 +145,13 @@ func classifyOracleCase(tc programtest.UpstreamOracleCase, idx oracleInventoryIn
 	// contract rather than maintaining bespoke flag lists.
 	if _, bindErr := (commandprogram.CatalogBinder{}).Bind(spec, oracleArgvFields(tc.Command, tc.Argv)); bindErr != nil {
 		var argvErr *commandprogram.ArgvError
-		if !errors.As(bindErr, &argvErr) || argvErr.Code == "" {
+		if !errors.As(bindErr, &argvErr) || argvErr.Code.IsZero() {
 			return oracleClassification{}, fmt.Errorf("oracle %q catalog bind error without code: %w", tc.ID, bindErr)
 		}
 		return oracleClassification{
 			Disposition:         dispositionCatalogRefusal,
 			OwnerLane:           owner,
-			ExpectedRefusalCode: argvErr.Code,
+			ExpectedRefusalCode: argvErr.Code.String(),
 			FixtureKind:         fixtureKind,
 		}, nil
 	}

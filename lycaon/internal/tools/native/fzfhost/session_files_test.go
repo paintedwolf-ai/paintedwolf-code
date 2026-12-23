@@ -48,12 +48,13 @@ func TestSessionFilesRequirePathOwner(t *testing.T) {
 	path := filepath.Join(dir, "input")
 	testutil.FailErr(t, "seed", os.WriteFile(path, []byte("--prompt=HELLO"), 0o600))
 	for _, tc := range []struct {
-		name, code string
-		cfg        SessionConfig
+		name string
+		code policycode.Code
+		cfg  SessionConfig
 	}{
-		{"history", "FZF_HISTORY_REFUSED", SessionConfig{Argv: []string{"fzf", "--history", "input"}, Input: strings.NewReader("a")}},
-		{"options", "FZF_OPTS_FILE_REFUSED", SessionConfig{Argv: []string{"fzf"}, Env: map[string]string{"FZF_DEFAULT_OPTS_FILE": "input"}, Input: strings.NewReader("a")}},
-		{"walker", "FZF_WALKER_REFUSED", SessionConfig{Argv: []string{"fzf"}}},
+		{"history", policycode.FzfHistoryRefused, SessionConfig{Argv: []string{"fzf", "--history", "input"}, Input: strings.NewReader("a")}},
+		{"options", policycode.FzfOptsFileRefused, SessionConfig{Argv: []string{"fzf"}, Env: map[string]string{"FZF_DEFAULT_OPTS_FILE": "input"}, Input: strings.NewReader("a")}},
+		{"walker", policycode.FzfWalkerRefused, SessionConfig{Argv: []string{"fzf"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.cfg.Cwd = dir

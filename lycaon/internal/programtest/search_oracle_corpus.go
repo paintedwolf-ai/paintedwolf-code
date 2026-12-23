@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 //go:embed testdata/compatibility-inventory/*.json testdata/compatibility-inventory/reference.tags
@@ -269,18 +270,18 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 // NormalizedProgramOutcome strips run IDs and transient timing from a ProgramOutcome
 // for deterministic parity comparisons across catalog on/off and base/candidate runs.
 type NormalizedProgramOutcome struct {
-	Outcome          string `json:"outcome,omitempty"`
-	State            string `json:"state"`
-	Status           int    `json:"status"`
-	StopCode         string `json:"stop_code,omitempty"`
-	StdoutSHA256     string `json:"stdout_sha256"`
-	StdoutBytes      int    `json:"stdout_bytes"`
-	Stderr           string `json:"stderr"`
-	Truncated        bool   `json:"truncated,omitempty"`
-	RefusalCode      string `json:"refusal_code,omitempty"`
-	ExecutedChildren int    `json:"executed_children"`
-	CompletedEffects int    `json:"completed_effects"`
-	UncertainEffects int    `json:"uncertain_effects"`
+	Outcome          string                  `json:"outcome,omitempty"`
+	State            api.CommandProgramState `json:"state"`
+	Status           int                     `json:"status"`
+	StopCode         string                  `json:"stop_code,omitempty"`
+	StdoutSHA256     string                  `json:"stdout_sha256"`
+	StdoutBytes      int                     `json:"stdout_bytes"`
+	Stderr           string                  `json:"stderr"`
+	Truncated        bool                    `json:"truncated,omitempty"`
+	RefusalCode      string                  `json:"refusal_code,omitempty"`
+	ExecutedChildren int                     `json:"executed_children"`
+	CompletedEffects int                     `json:"completed_effects"`
+	UncertainEffects int                     `json:"uncertain_effects"`
 }
 
 // NormalizeProgramOutcome extracts stable semantic fields from a ProgramOutcome.

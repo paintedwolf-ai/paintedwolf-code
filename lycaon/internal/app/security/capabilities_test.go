@@ -70,7 +70,7 @@ func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
 	testutil.FailErr(t, "create secret fingerprinter", err)
 	runtime := New(t.Context(), database, nil, nil, nil)
 	runtime.Fingerprinter = fp
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(fp)
 	runtime.InstallEvidence(t.Context(), matcher, fp)
