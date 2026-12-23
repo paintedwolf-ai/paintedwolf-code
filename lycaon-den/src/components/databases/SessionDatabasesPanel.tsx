@@ -1,10 +1,11 @@
-import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+import { type ArchiveReviews, DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
-import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
+import { InvestigationActions, type InvestigationReceipts } from "./InvestigationActions.tsx";
+import { PendingRequests } from "./pending-requests.ts";
 
 type Props = {
   client: LycaonClient;
@@ -15,7 +16,8 @@ type Props = {
 };
 
 export function SessionDatabasesPanel(props: Props) {
-  const pendingInvestigations = new InvestigationReceipts();
+  const pendingInvestigations: InvestigationReceipts = new PendingRequests();
+  const pendingArchives: ArchiveReviews = new PendingRequests();
   const [open, setOpen] = createSignal(false);
   const [entries, setEntries] = createSignal<SessionDatabase[]>([]);
   const [selection, setSelection] = createSignal<DatabaseReviewResult>();
@@ -119,7 +121,7 @@ export function SessionDatabasesPanel(props: Props) {
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>
             <Show when={row.partial}><p>Incomplete coverage</p></Show>
             <Show when={!props.review && !row.read_only}>
-              <DatabaseArchiveActions client={props.client} sessionId={props.sessionId} row={row} />
+              <DatabaseArchiveActions pending={pendingArchives} projectId={props.projectId} client={props.client} sessionId={props.sessionId} row={row} />
               <InvestigationActions pending={pendingInvestigations} projectId={props.projectId} client={props.client} sessionId={props.sessionId} rootId={row.root_id}
                 name={row.name} generation={row.generation} />
             </Show>

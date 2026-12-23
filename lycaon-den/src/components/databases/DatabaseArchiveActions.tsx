@@ -7,23 +7,37 @@ import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
+import type { PendingRequests } from "./pending-requests.ts";
 
-type Props = { client: LycaonClient; sessionId: string; row: SessionDatabase };
 type Pending = { request: DatabaseArchiveRequest; result: DatabaseArchiveResult };
+// A review stays bound to the database it showed. Once submitted, only its
+// receipt can be checked, whatever the database has become.
+type ArchiveReview = Pending & { name: string; submitted: boolean };
+export type ArchiveReviews = PendingRequests<ArchiveReview>;
+
+type Props = { pending: ArchiveReviews; projectId: string; client: LycaonClient; sessionId: string; row: SessionDatabase };
 const imageLimit = 8 * 1024 * 1024;
 
 export function DatabaseArchiveActions(props: Props) {
-  const [open, setOpen] = createSignal(false);
-  const [table, setTable] = createSignal("");
-  const [pending, setPending] = createSignal<Pending>();
-  const [busy, setBusy] = createSignal(false);
-  const [status, setStatus] = createSignal("");
-  const [uncertain, setUncertain] = createSignal(false);
   // Pin this mount's recipient. current() checks the live props at both
   // sides of every asynchronous approval, including native file selection.
-  const { client, row, sessionId: session } = untrack(() => ({
+  const { client, row, sessionId: session, reviews, key } = untrack(() => ({
     client: props.client, row: props.row, sessionId: props.sessionId,
+    reviews: props.pending.for(props.client),
+    key: JSON.stringify([props.projectId, props.sessionId, props.row.root_id]),
   }));
+  const kept = reviews.get(key);
+  const resumed = kept && (kept.submitted || kept.name === row.name && kept.request.generation === row.generation) ? kept : undefined;
+  if (!resumed) reviews.delete(key);
+  const [open, setOpen] = createSignal(!!kept);
+  const [table, setTable] = createSignal("");
+  const [pending, setPending] = createSignal<Pending | undefined>(resumed);
+  const [busy, setBusy] = createSignal(false);
+  const [status, setStatus] = createSignal(
+    !kept ? "" : !resumed ? "The database changed after this review. Review it again before continuing."
+      : resumed.submitted ? "Commit unconfirmed. Check the receipt before starting another operation." : "",
+  );
+  const [uncertain, setUncertain] = createSignal(!!resumed?.submitted);
   let closed = false;
   let importInput: HTMLInputElement | undefined;
   onCleanup(() => { closed = true; });
@@ -32,6 +46,7 @@ export function DatabaseArchiveActions(props: Props) {
       throw new Error("Review closed");
   }
   function reset() {
+    reviews.delete(key);
     setPending(undefined);
     setStatus("");
     setUncertain(false);
@@ -63,6 +78,7 @@ export function DatabaseArchiveActions(props: Props) {
       const result = await client.reviewSessionDatabaseArchive(session, request);
       current();
       if (result.generation !== row.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
+      reviews.set(key, { request, result, name: row.name, submitted: false });
       setPending({ request, result });
     } catch {
       setStatus("Review unavailable. Check the table name, file and database generation.");
@@ -100,6 +116,8 @@ export function DatabaseArchiveActions(props: Props) {
         reset();
         setStatus("SQLite file sent to the chosen destination.");
       } else {
+        current();
+        reviews.set(key, { ...item, request: { ...request, image: "" }, name: row.name, submitted: true });
         const receipt = await submit();
         reset();
         setStatus(`Committed at generation ${receipt.generation}. Refresh to see current tables.`);
@@ -113,7 +131,7 @@ export function DatabaseArchiveActions(props: Props) {
   }
 
   return <>
-    <DenButton compact variant="secondary" disabled={busy()} onClick={() => { reset(); setOpen(!open()); }}>
+    <DenButton compact variant="secondary" disabled={busy()} onClick={() => { if (!uncertain()) reset(); setOpen(!open()); }}>
       Files and recovery
     </DenButton>
     <Show when={open()}>
