@@ -324,6 +324,7 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 		}
 		return "incomplete inventory"
 	}
+	at := columns()
 	found := false
 	var g *gaps
 	for _, r := range s.Tables["coverage"] {
