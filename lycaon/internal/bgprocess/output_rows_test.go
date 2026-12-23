@@ -65,6 +65,9 @@ func (r *outputReader) read(t *testing.T) {
 	for _, task := range got.Tasks {
 		head[task.ID] = task.Head
 	}
+	if got.Through < r.through {
+		t.Fatalf("read moved back from seq %d to %d", r.through, got.Through)
+	}
 	last := uint64(0)
 	for _, row := range got.Rows {
 		if row.Seq <= last || row.Seq > got.Through {

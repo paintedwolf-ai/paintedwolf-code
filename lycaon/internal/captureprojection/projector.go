@@ -134,8 +134,8 @@ func scopeContext(ctx context.Context, scope Scope) context.Context {
 	})
 }
 
-// BegunValue returns how many trailing bytes of value begin a protected value
-// that the next bytes may complete.
+// BegunValue returns how many trailing bytes to hold back because a protected
+// value has recognizably begun and the next bytes may complete it.
 func (p *Projector) BegunValue(ctx context.Context, scope Scope, value string, memory secretmatch.StreamMemoryAdmission) (int, error) {
 	if p == nil || p.matcher == nil {
 		return 0, ErrUnavailable
