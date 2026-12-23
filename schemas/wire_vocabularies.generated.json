@@ -3683,13 +3683,6 @@
           "canceled",
           "open"
         ],
-        "reactable": [
-          "complete",
-          "partial",
-          "failed",
-          "open",
-          "needs_decision"
-        ],
         "resumable": [
           "held",
           "open",
