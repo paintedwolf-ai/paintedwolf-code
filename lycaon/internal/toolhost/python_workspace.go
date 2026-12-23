@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
 // buildPythonRoots constructs HostRootConfigs and host-spelled RootSpecs from

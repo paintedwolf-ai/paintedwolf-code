@@ -280,5 +280,5 @@ func (e *Approvals) ApproveRecordsKinds(
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return nil
 	}
-	return e.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+	return e.approvalRefusal(policycode.ApprovalDenied)
 }
