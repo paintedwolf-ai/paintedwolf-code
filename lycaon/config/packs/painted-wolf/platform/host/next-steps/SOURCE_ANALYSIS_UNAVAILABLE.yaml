@@ -1,4 +1,0 @@
-steps:
-  - program: ["sed", "-n", "A,Bp", "FILE"]
-    probe: ["sed", "-n", "1,2p", "FILE"]
-    say: "For files, inspect text with {% if load %}{{ load }}, then {% endif %}{{ call }} or a plain text search."

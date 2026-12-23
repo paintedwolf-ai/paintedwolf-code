@@ -5,13 +5,11 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/outputviews"
-	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/execution"
 )
 
-// sessionFiles finds the folders stored sessions already have and finishes
-// what an interrupted host left in them. It never creates a folder.
+// sessionFiles finds the folders that stored sessions already have. It never
+// creates one.
 type sessionFiles struct {
 	database *db.Store
 	folders  *execution.Lifetime
@@ -33,32 +31,31 @@ func (f sessionFiles) scratchExportDirectories(ctx context.Context, sessionID st
 	return f.folders.ExistingSessionScratchExportDirs(ctx, sessionID)
 }
 
-func (f sessionFiles) recoverLiveViews(ctx context.Context, views *outputviews.Manager) error {
+// eachOutputDirectory visits the output folder of every session that has one.
+func (f sessionFiles) eachOutputDirectory(ctx context.Context, visit func(sessionID, dir string) error) error {
 	return f.eachSession(ctx, func(sessionID string) error {
 		dir, exists, err := f.folders.ExistingSessionOutputDir(ctx, sessionID)
 		if err != nil {
-			return fmt.Errorf("live output views recovery for session %q: %w", sessionID, err)
+			return fmt.Errorf("find output folder of session %q: %w", sessionID, err)
 		}
 		if !exists || dir == "" {
 			return nil
 		}
-		return views.RecoverInterruptedLiveViews(ctx, sessionID, dir)
+		return visit(sessionID, dir)
 	})
 }
 
-func (f sessionFiles) recoverScratchExports(ctx context.Context, exports *scratchexport.Service) error {
+// eachScratchDirectory visits the scratch folder of every session that has one.
+func (f sessionFiles) eachScratchDirectory(ctx context.Context, visit func(sessionID, scratchDir, metaDir string) error) error {
 	return f.eachSession(ctx, func(sessionID string) error {
 		scratchDir, metaDir, exists, err := f.scratchExportDirectories(ctx, sessionID)
 		if err != nil {
-			return fmt.Errorf("scratch export recovery for session %q: %w", sessionID, err)
+			return fmt.Errorf("find scratch folder of session %q: %w", sessionID, err)
 		}
 		if !exists || scratchDir == "" || metaDir == "" {
 			return nil
 		}
-		if _, err := exports.Recover(ctx, metaDir, scratchDir, sessionID); err != nil {
-			return fmt.Errorf("scratch export recovery for session %q: %w", sessionID, err)
-		}
-		return nil
+		return visit(sessionID, scratchDir, metaDir)
 	})
 }
 
