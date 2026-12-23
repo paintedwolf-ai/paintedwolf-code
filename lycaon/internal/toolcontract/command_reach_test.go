@@ -81,7 +81,7 @@ func TestIndexedSearchGroupFollowsPolicyIdentities(t *testing.T) {
 	}
 	identities, err := policyIdentitiesByCommand()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("policy identities by command: %v", err)
 	}
 	for _, name := range programs {
 		denied := identities[name]

@@ -602,7 +602,7 @@ func TestUpstreamOracleDifferentialReplay(t *testing.T) {
 	}
 
 	if err := verifyOracleAccounting(len(suite.Oracles), replayed, parseOnly, pty); err != nil {
-		t.Fatal(err)
+		t.Fatalf("account for every record: %v", err)
 	}
 
 	t.Logf("Upstream oracle replay verified %d/%d records (replayed=%d parse_only_verified=%d pty=%d | exact=%d full_digest=%d help=%d host_diag=%d catalog_refusal=%d effect_refusal=%d)",
