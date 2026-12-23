@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -81,8 +82,6 @@ var rawFilesystemTargets = []invariants.Identity{
 }
 
 var agentDoors = []invariants.Invariant{{
-	// Agent code launches through confined launch plans, reaches the network
-	// through outboundhttp and holds credentials only through scoped services.
 	Name:  "agent-effects-through-their-doors",
 	Claim: "Agent code launches through confined launch plans, reaches the network through outboundhttp and holds credentials only through scoped services.",
 	Anchors: []invariants.Anchor{
@@ -123,8 +122,6 @@ var agentDoors = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Agent adapters read and change files through ProgramPaths, projectpaths
-	// or fseffect instead of reopening a pathname.
 	Name:    "agent-adapters-reach-files-through-the-door",
 	Claim:   "Agent adapters read and change files through ProgramPaths, projectpaths or fseffect instead of reopening a pathname.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect"), invariants.Package("internal/tools/projectpaths")},
@@ -168,8 +165,6 @@ var deviceCatalogBoundaries = []invariants.Exemption{
 }
 
 var catalogReach = []invariants.Invariant{{
-	// Below the device boundaries, code reaches the catalog through a turn
-	// View or WithCatalog.
 	Name:    "extpacks-active-only-at-device-boundaries",
 	Claim:   "Below the device boundaries, code reaches the catalog through a turn View or WithCatalog.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Active")},
@@ -183,7 +178,6 @@ var catalogReach = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A catalog or view is an explicit parameter, never a context value.
 	Name:    "no-context-carried-catalog-or-view",
 	Claim:   "A catalog or view is an explicit parameter, never a context value.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "EffectiveCatalog"), invariants.Decl("internal/catalogview", "View")},
@@ -217,21 +211,21 @@ func carriesCatalog(t types.Type) bool {
 	return path == extpacksPkg && name == "EffectiveCatalog" || path == "github.com/lycaon/lycaon/internal/catalogview" && name == "View"
 }
 
-// extensionHandlerBanTargets are the subsystem's own steps; an extension
-// handler submits one typed transaction intent and leaves them to it.
-var extensionHandlerBanTargets = []invariants.Identity{
-	{Pkg: extpacksPkg, Name: "PrepareInstall"},
-	{Pkg: extpacksPkg, Name: "PrepareInstallMeta"},
-	{Pkg: extpacksPkg, Name: "PrepareRemoval"},
-	{Pkg: extpacksPkg, Name: "PrepareUpdate"},
-	{Pkg: extpacksPkg, Name: "PrepareReload"},
-	{Pkg: extpacksPkg, Name: "PrepareLockDesired"},
-	{Pkg: extpacksPkg, Name: "ApplyMutationToState"},
-	{Pkg: extpacksPkg, Name: "PrepareMetaMemberMutation"},
-	{Pkg: extpacksPkg, Name: "EncodeDesired"},
-	{Pkg: extpacksPkg, Name: "EncodeLock"},
-	{Pkg: extpacksPkg, Name: "AcquireIntentLocks"},
-	{Pkg: extpacksPkg, Recv: "EffectiveCatalog", Name: "WithOmitted"},
+// preparesExtension reports a step that the extension subsystem takes itself;
+// a handler submits one typed intent and leaves the steps to it.
+func preparesExtension(ref invariants.Reference) bool {
+	if ref.Object.Recv == "EffectiveCatalog" && ref.Object.Name == "WithOmitted" {
+		return true
+	}
+	if ref.ObjKind != invariants.ObjFunc {
+		return false
+	}
+	for _, step := range []string{"Prepare", "Apply", "Encode", "Acquire"} {
+		if strings.HasPrefix(ref.Object.Name, step) {
+			return true
+		}
+	}
+	return false
 }
 
 // packWalkTargets enumerate pack directories.
@@ -248,14 +242,15 @@ var extensionTransactions = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
-			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			r.PackageRefs(f, f.Syntax(), extpacksPkg, func(ref invariants.Reference) {
+				if !preparesExtension(ref) {
+					return
+				}
 				r.ReportAt(ref.Pos, f.Site(ref.Pos), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
-			}, extensionHandlerBanTargets...)
+			})
 		}
 	},
 }, {
-	// After resolve, loaders compile from the catalog's captured unit bytes,
-	// so a catalog revision binds what they load.
 	Name:    "pack-content-loaders-compile-from-catalog-bytes",
 	Claim:   "After resolve, loaders compile from the catalog's captured unit bytes, so a catalog revision binds what they load.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "DiscoverStockContent"), invariants.Func("internal/extpacks", "KindDirs")},
@@ -288,7 +283,6 @@ const (
 var reachMarks = []string{"ReachCommandMutation", "ReachCommandExternalExec", "ReachCommandNetworkEgress"}
 
 var promptReader = []invariants.Invariant{{
-	// In internal/prompts only declaredToolProfiles loads tool profiles from disk.
 	Name:  "prompts-load-tool-profiles-through-declared-profiles",
 	Claim: "In internal/prompts only declaredToolProfiles loads tool profiles from disk.",
 	Anchors: []invariants.Anchor{
@@ -313,9 +307,8 @@ var promptReader = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Session and execution packages receive a reader; they never build one.
 	Name:    "session-execution-never-calls-declared-reader",
-	Claim:   "Session and execution packages receive a reader, they never build one.",
+	Claim:   "Session and execution packages receive a reader; they never build one.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "DeclaredReader")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
@@ -326,7 +319,6 @@ var promptReader = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Reach marks are produced only by Reader.Held.
 	Name:  "reach-marks-produced-by-reader-held",
 	Claim: "Reach marks are produced only by Reader.Held.",
 	Anchors: []invariants.Anchor{

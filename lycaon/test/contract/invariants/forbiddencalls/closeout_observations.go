@@ -9,9 +9,6 @@ import (
 )
 
 var closeoutObservations = []invariants.Invariant{{
-	// Closeout observations exposed on /harness/llm/pending must originate from
-	// the single closeoutassembly snapshot rendered into the synthesis-evidence
-	// inject, with no second derivation elsewhere in production code.
 	Name:  "closeout-observations-use-single-assembly-source",
 	Claim: "Closeout observations are assembled once, so the pending response and the prompt report the same facts.",
 	Anchors: []invariants.Anchor{

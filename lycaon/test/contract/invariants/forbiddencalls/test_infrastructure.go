@@ -41,7 +41,6 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Leak teardown and its ignore list are shared through one seam.
 	Name:    "goleak-through-testutil",
 	Claim:   "Leak teardown and its ignore list are shared through one seam.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
@@ -56,7 +55,6 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Process-wide test setup lives in internal/testsetup.
 	Name:    "test-main-uses-shared-setup",
 	Claim:   "Process-wide test setup lives in internal/testsetup.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal/testsetup")},
@@ -79,8 +77,6 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A test binary that runs the pinned Git enables it, or its fixtures
-	// resolve whatever Git the host has.
 	Name:    "git-fixtures-enable-the-pinned-binary",
 	Claim:   "A test binary that runs the pinned Git enables it, or its fixtures resolve whatever Git the host has.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testsetup/git", "Enable"), invariants.Package("internal/testutil/gittest")},
@@ -105,7 +101,6 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Disposable test databases come from testdbfixture.
 	Name:    "disposable-databases-use-the-fixture",
 	Claim:   "Disposable test databases come from testdbfixture.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/db", "Open"), invariants.Package("internal/testdbfixture")},
@@ -140,7 +135,6 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Module roots, checkout roots and repository setup have one helper each.
 	Name:  "repository-fixtures-stay-centralized",
 	Claim: "Module roots, checkout roots and repository setup have one helper each.",
 	Anchors: []invariants.Anchor{
@@ -185,11 +179,7 @@ var testInfrastructure = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every test or fuzz entry point reaching a hoststate authority accessor
-	// must open and release HoldAuthorityMemos with a verified cleanup pattern
-	// (t.Cleanup/defer in tests or helpers, or explicit release after m.Run in
-	// TestMain) covering the accessor statement, so an ambient hold from
-	// another parallel test cannot mask a missing hold at the call site.
+	// A hold in another parallel test must not hide a missing one here.
 	Name:  "hoststate-authority-tests-hold-memos",
 	Claim: "Every test entry point accessing host state must release its authority memos during cleanup.",
 	Anchors: []invariants.Anchor{
@@ -249,27 +239,42 @@ func initializesRepository(r *invariants.Run, f *invariants.GoFile, call *ast.Ca
 
 const hoststateImportPath = "github.com/lycaon/lycaon/test/contract/internal/hoststate"
 
-var hoststateAuthorityAccessors = map[string]bool{
-	"BuildWorkerState":                 true,
-	"ExecutorForOverlay":               true,
-	"FreezeTurnAuthority":              true,
-	"FreezeTurnAuthorityWithResources": true,
-	"FreezeWorkerAuthority":            true,
-	"RegistryAndExecutorForOverlay":    true,
-	"ResolveWorkerSeed":                true,
-	"WorkerReaderForSession":           true,
-	"WorkerStates":                     true,
+// hoststateAccessors are the hoststate functions that reach heldAuthorityMemos,
+// which fails unless the test holds the memos.
+func hoststateAccessors(r *invariants.Run) []invariants.Identity {
+	calls := map[string][]string{}
+	for _, f := range r.GoFiles(func(f *invariants.GoFile) bool { return !f.IsTest }, "test/contract/internal/hoststate") {
+		f.Funcs(func(fn *ast.FuncDecl) {
+			if fn.Recv != nil || fn.Body == nil {
+				return
+			}
+			invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+					calls[fn.Name.Name] = append(calls[fn.Name.Name], id.Name)
+				}
+			})
+		})
+	}
+	reaches := map[string]bool{"heldAuthorityMemos": true}
+	var out []invariants.Identity
+	for changed := true; changed; {
+		changed = false
+		for name, callees := range calls {
+			if reaches[name] || !slices.ContainsFunc(callees, func(callee string) bool { return reaches[callee] }) {
+				continue
+			}
+			reaches[name], changed = true, true
+			if ast.IsExported(name) {
+				out = append(out, invariants.Identity{Pkg: hoststateImportPath, Name: name})
+			}
+		}
+	}
+	r.Expect(len(out), "hoststate functions that need held memos")
+	return out
 }
 
-var hoststateAccessorTargets = func() []invariants.Identity {
-	out := make([]invariants.Identity, 0, len(hoststateAuthorityAccessors))
-	for name := range hoststateAuthorityAccessors {
-		out = append(out, invariants.Identity{Pkg: hoststateImportPath, Name: name})
-	}
-	return out
-}()
-
 func checkHostStateAuthorityHolds(r *invariants.Run) {
+	accessors := hoststateAccessors(r)
 	byPkg := map[string][]*invariants.GoFile{}
 	for _, f := range r.GoFiles(invariants.Tests, "test/contract") {
 		key := f.Dir + "\x00" + f.PkgName
@@ -286,11 +291,11 @@ func checkHostStateAuthorityHolds(r *invariants.Run) {
 		if !importsHostState {
 			continue
 		}
-		checkHostStateAuthorityHoldPkg(r, files)
+		checkHostStateAuthorityHoldPkg(r, files, accessors)
 	}
 }
 
-func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFile) {
+func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFile, accessors []invariants.Identity) {
 	funcPos := map[string]token.Pos{}
 	funcRel := map[string]string{}
 	unheldDirectAuth := map[string]bool{}
@@ -315,7 +320,7 @@ func checkHostStateAuthorityHoldPkg(r *invariants.Run, files []*invariants.GoFil
 			inspectStmt := func(stmt ast.Stmt) {
 				r.RefsTo(f, stmt, func(invariants.Reference) {
 					unheldDirectAuth[name] = true
-				}, hoststateAccessorTargets...)
+				}, accessors...)
 				ast.Inspect(stmt, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
@@ -612,8 +617,6 @@ var surveyTools = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Survey surfaces walk project trees only through sandbox.SurveyWalk,
-	// the one place the prune policy applies.
 	Name:    "survey-walks-use-the-shared-primitive",
 	Claim:   "Survey surfaces walk project trees only through sandbox.SurveyWalk, the one place the prune policy applies.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "SurveyWalk")},
@@ -651,18 +654,14 @@ func goPaths(rels []string) []invariants.Anchor {
 }
 
 var toolIngest = []invariants.Invariant{{
-	// A whole-file read needs a size check on that file before the read.
 	Name:    "tool-file-ingest-is-size-bounded",
-	Claim:   "Whole-file reads in tools follow a size guard on the same file.",
+	Claim:   "Tools never read a whole file with os.ReadFile, which puts no limit on its size.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/tools")},
 	Check: func(r *invariants.Run) {
-		readFile := invariants.Identity{Pkg: "os", Name: "ReadFile"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
-			r.CallsTo(f, f.Syntax(), invariants.ReportUse("os.ReadFile used as a value cannot prove a size bound"), func(call *ast.CallExpr, _ invariants.Identity) {
-				if !boundedRead(r, f, call) {
-					r.ReportAt(call.Pos(), f.Site(call.Pos()), "reads a whole file without bounding its size")
-				}
-			}, readFile)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "reads a whole file without a size limit")
+			}, invariants.Identity{Pkg: "os", Name: "ReadFile"})
 		}
 	},
 }}

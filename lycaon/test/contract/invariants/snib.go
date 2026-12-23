@@ -46,6 +46,7 @@ const StringConstant = snib.StringConstant
 
 // ObjectKind values re-exported from snib.
 const (
+	ObjFunc = snib.ObjFunc
 	ObjType = snib.ObjType
 )
 

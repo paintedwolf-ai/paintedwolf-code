@@ -3,7 +3,6 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,8 +22,6 @@ var gateProseScope = []string{
 var matcherPackages = map[string]string{"strings": "strings", "bytes": "bytes", "regexp": "regexp"}
 
 var sessions = []invariants.Invariant{{
-	// Compaction views are published by the history service's three
-	// publication paths only.
 	Name:    "compaction-has-one-writer",
 	Claim:   "Compaction views are published by the history service's three publication paths only.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/session/history", "Service.writeCompactionView")},
@@ -52,8 +49,7 @@ var sessions = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Gates branch on machine state, never on prose. Every matcher call is
-	// classified, so a prose branch cannot get in through an unknown one.
+	// Every matcher call is classified, so an unknown one fails.
 	Name:    "gate-layer-branches-on-machine-state-not-prose",
 	Claim:   "Gates branch on machine state, never on prose.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gate")},
@@ -70,8 +66,6 @@ var sessions = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Loop wake keys on typed facts such as HumanApprovalAwaiting, never a
-	// phase name.
 	Name:    "loop-wake-does-not-key-on-phase-names",
 	Claim:   "Loop wake keys on typed facts such as HumanApprovalAwaiting, never a phase name.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/loopwake")},
@@ -99,11 +93,9 @@ var sessions = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Visual promotion, dedup and report sections decide on machine state:
-	// evidence handles, ids and data presence.
 	Name:    "visual-durable-path-has-no-heuristics",
 	Claim:   "Visual promotion, dedup and report sections decide on machine state: evidence handles, ids and data presence.",
-	Anchors: []invariants.Anchor{invariants.Package("internal/visual"), invariants.Package("internal/report")},
+	Anchors: []invariants.Anchor{invariants.Package("internal/visual"), invariants.Package("internal/report"), invariants.GoPath(closeoutPresenter)},
 	Check: func(r *invariants.Run) {
 		matcherTargets := []invariants.Identity{
 			{Pkg: "strings", Name: "Contains"},
@@ -114,12 +106,8 @@ var sessions = []invariants.Invariant{{
 			{Pkg: "strings", Name: "Index"},
 			{Pkg: "strings", Name: "IndexAny"},
 		}
-		for _, f := range r.GoFiles(invariants.Production, "internal/visual", "internal/report", "internal/guidance", "internal/api") {
-			base := path.Base(f.Rel)
-			gated := invariants.Under(f, "internal/visual") || contains([]string{"sections.go", "report.go", "input.go", "closeout_present.go", "workflow_report_handler.go"}, base)
-			if !gated || strings.Contains(base, "fixture") {
-				continue
-			}
+		files := append(r.GoFiles(invariants.Production, "internal/visual", "internal/report"), r.GoFile(closeoutPresenter))
+		for _, f := range files {
 			r.CallsTo(f, f.Syntax(), invariants.AcceptUse("a matcher value has no prose needle"), func(call *ast.CallExpr, id invariants.Identity) {
 				for _, arg := range call.Args {
 					if needle, status := r.StringValue(f, arg, invariants.AcceptUse("runtime text does not embed a heuristic")); status == invariants.StringConstant && looksLikeProseNeedle(needle) {
@@ -127,7 +115,7 @@ var sessions = []invariants.Invariant{{
 					}
 				}
 			}, matcherTargets...)
-			if base == "sections.go" || base == "report.go" || base == "closeout_present.go" {
+			if !invariants.Under(f, "internal/visual") {
 				for _, banned := range []string{"WorkflowID ==", "workflowID ==", "workflow_id =="} {
 					if strings.Contains(string(f.Bytes()), banned) {
 						r.Report("%s branches report sections on a workflow id (%q)", f.Rel, banned)
@@ -137,6 +125,9 @@ var sessions = []invariants.Invariant{{
 		}
 	},
 }}
+
+// closeoutPresenter shows the images that a closeout cites.
+const closeoutPresenter = "internal/guidance/closeout_present.go"
 
 func isCurrentPhase(expr ast.Expr) bool {
 	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)

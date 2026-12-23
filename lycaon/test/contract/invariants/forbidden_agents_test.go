@@ -72,8 +72,7 @@ func TestPromptBoundaries(t *testing.T) {
 		{"worker-planning-does-not-spawn-through-sessions", "internal/workerplan/run.go", "package workerplan\nfunc probe(s interface{ Prompt(); Send() }){ s.$() }\n", "Prompt", "Send", 2, map[string]string{
 			"lycaon/internal/workertopology/spec.go": "package workertopology\n",
 		}},
-		{"synthesis-evidence-is-not-summarized", "internal/survey/synthesis_snapshot.go", "package survey\nfunc probe(s interface{ Compact(); Read() }){ s.$() }\n", "Compact", "Read", 2, map[string]string{
-			"lycaon/internal/survey/synthesis_curate.go": "package survey\n", "lycaon/internal/survey/synthesis_evidence.go": "package survey\n",
+		{"synthesis-evidence-is-not-summarized", "internal/survey/added.go", "package survey\nfunc probe(s interface{ Compact(); Read() }){ s.$() }\n", "Compact", "Read", 2, map[string]string{
 			"lycaon/internal/workflow/review/fanout_evidence.go": "package review\n", "lycaon/internal/session/closeoutassembly/synthesis_evidence.go": "package closeoutassembly\n",
 		}},
 		{"workflow-version-is-not-branched-on", "internal/app/use.go", "package app\nfunc probe(m struct{Version string}){ _ = m.Version == \"$\" }\n", "1.0", "", 2, map[string]string{
@@ -84,7 +83,9 @@ func TestPromptBoundaries(t *testing.T) {
 			"lycaon/internal/project/project.go": "package project\n",
 		}},
 	})
-	surface := argumentCase{"coordinator-flow-surface-literal-containment", "internal/coordinator/surface/extra.go", "package surface\nfunc probe(){ _ = \"$\" }\n", "implement_dispatch", "dispatch", 2, nil}
+	surface := argumentCase{"coordinator-flow-surface-literal-containment", "internal/coordinator/surface/extra.go", "package surface\nfunc probe(){ _ = \"$\" }\n", "added_surface", "dispatch", 2, map[string]string{
+		hostConfig + "coordinator-surfaces.yaml": "added_surface: {mode_ref: added-mode}\n",
+	}}
 	surface.checkKey(t, forbiddencalls.Family, surface.file)
 }
 
@@ -100,8 +101,8 @@ func TestCoordinatorBoundaries(t *testing.T) {
 		"package loopwake\ntype state struct{armed bool; until, start int}\nfunc probe(s *state){ s.$ = 0 }\n", "until", "start", 3, nil}
 	sleep.check(t)
 	lock := argumentCase{"runtime-methods-release-deps-mu-before-engine-calls", "internal/coordinator/runtime.go",
-		"package coordinator\nimport \"sync\"\ntype engine struct{}\nfunc (engine) Call(){}\ntype Runtime struct{ depsMu sync.Mutex; assembler, kicks, board, loop engine }\nfunc (r *Runtime) probe(){ r.depsMu.Lock(); $ }\n",
-		"r.loop.Call(); r.depsMu.Unlock()", "r.depsMu.Unlock(); r.loop.Call()", 6, nil}
+		"package coordinator\nimport \"sync\"\ntype engine struct{}\nfunc (engine) Call(){}\ntype Runtime struct{ depsMu sync.Mutex; added engine }\nfunc (r *Runtime) probe(){ r.depsMu.Lock(); $ }\n",
+		"r.added.Call(); r.depsMu.Unlock()", "r.depsMu.Unlock(); r.added.Call()", 6, nil}
 	lock.check(t)
 }
 

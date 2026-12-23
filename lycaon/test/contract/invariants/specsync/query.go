@@ -10,7 +10,7 @@ import (
 
 var queryRules = []invariants.Invariant{
 	{Name: "query-parameters-follow-conventions", Claim: "Route parameters respect project and session scoping.", Anchors: []invariants.Anchor{openAPI}, Check: queryParametersFollowConventions},
-	{Name: "search-endpoints-take-q", Claim: "Search operations accept the q parameter.", Anchors: []invariants.Anchor{openAPI}, Check: searchEndpointsTakeQ},
+	{Name: "search-endpoints-take-q", Claim: "Every GET operation that searches takes its search text as q, and no operation uses another name for it.", Anchors: []invariants.Anchor{openAPI}, Check: searchEndpointsTakeQ},
 }
 
 const (
@@ -21,15 +21,6 @@ const (
 
 // projectScopedPaths list a project through a required project_id query.
 var projectScopedPaths = map[string]bool{"/v1/workers": true, "/v1/events": true}
-
-// searchOperations take their search text as q.
-var searchOperations = []string{
-	"getProjectCostReport",
-	"searchChatContent",
-	"searchCommandReceiptDocument",
-	"searchProjectSource",
-	"searchSourceView",
-}
 
 func routeQueries(r *invariants.Run) []wirespec.RouteQuery {
 	routes, err := spec(r).RouteQueries()
@@ -64,24 +55,23 @@ func queryParametersFollowConventions(r *invariants.Run) {
 }
 
 func searchEndpointsTakeQ(r *invariants.Run) {
-	found := map[string]bool{}
+	searches := 0
 	for _, route := range routeQueries(r) {
-		if !slices.Contains(searchOperations, route.OperationID) {
+		if route.Method != "GET" {
 			continue
 		}
-		found[route.OperationID] = true
-		if !slices.Contains(route.QueryParams, "q") {
-			r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s must take its search text as q, got %v", route.OperationID, route.QueryParams)
+		site := routeSite(r, route.Path, strings.ToLower(route.Method))
+		if strings.HasPrefix(route.OperationID, "search") {
+			searches++
+			if !slices.Contains(route.QueryParams, "q") {
+				r.ReportInput(site, "%s must take its search text as q, got %v", route.OperationID, route.QueryParams)
+			}
 		}
 		for _, alias := range []string{"query", "search", "term"} {
 			if slices.Contains(route.QueryParams, alias) {
-				r.ReportInput(routeSite(r, route.Path, strings.ToLower(route.Method)), "%s takes query parameter %q; the search text is q", route.OperationID, alias)
+				r.ReportInput(site, "%s takes query parameter %q; the search text is q", route.OperationID, alias)
 			}
 		}
 	}
-	for _, id := range searchOperations {
-		if !found[id] {
-			r.ReportInput(wireSite(r, id, "paths"), "search operation %s is not documented", id)
-		}
-	}
+	r.Expect(searches, "operations that search")
 }

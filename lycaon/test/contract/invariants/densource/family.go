@@ -10,23 +10,36 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
 )
 
-const settingsNavModel = "lycaon-den/src/settings/settings-nav-model.ts"
+const surfaceCatalog = "lycaon/config/" + string(config.CoordinatorSurface)
+
+const (
+	settingsNavModel = "lycaon-den/src/settings/settings-nav-model.ts"
+	approvalsCopy    = "lycaon-den/src/settings/security/approvals-settings-copy.ts"
+)
 
 // Family is the den-source rule table.
 var Family = invariants.Family{Name: "den-source", Invariants: []invariants.Invariant{
-	{Name: "den-names-no-closeout-surface", Claim: "Production Den source does not branch on either host closeout identifier.", Anchors: []invariants.Anchor{invariants.Dir("lycaon-den/src")}, Check: denNamesNoCloseoutSurface},
-	{Name: "settings-pointers-name-real-sections", Claim: "User-facing settings references name sections and tabs declared in the navigation model.", Anchors: []invariants.Anchor{invariants.File(settingsNavModel)}, Check: settingsPointersNameRealSections},
+	{Name: "den-names-no-closeout-surface", Claim: "Den names no surface that the catalog declares as delivering a report; the host marks such text as provisional.", Anchors: []invariants.Anchor{invariants.Dir("lycaon-den/src"), invariants.File(surfaceCatalog)}, Check: denNamesNoCloseoutSurface},
+	{Name: "settings-pointers-name-real-sections", Claim: "User-facing settings references name sections and tabs declared in the navigation model.", Anchors: []invariants.Anchor{invariants.File(settingsNavModel), invariants.File(approvalsCopy)}, Check: settingsPointersNameRealSections},
 }}
 
-// The host supplies provisional_hidden. Den need not know which surface ran.
 func denNamesNoCloseoutSurface(r *invariants.Run) {
-	closeout := []string{toolcontract.SurfaceImplementInvestigate, spawn.SurfaceImplementSynthesis}
+	var rows map[string]surfacecatalog.Surface
+	r.Must(yaml.Unmarshal(r.Bytes(surfaceCatalog), &rows))
+	var closeout []string
+	for id, row := range rows {
+		if row.Exit == surfacecatalog.ExitReport {
+			closeout = append(closeout, id)
+		}
+	}
+	r.Expect(len(closeout), "surfaces that deliver a report")
 	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
 	checked := 0
 	for _, f := range files {
@@ -51,11 +64,28 @@ var (
 	navLabelConst = regexp.MustCompile(`(?m)^export const [A-Z_]+_LABEL\s*=\s*"([^"]+)"`)
 )
 
-// settingsTabs are second-level navigation labels by parent section.
-var settingsTabs = map[string][]string{
-	"General":   {"Display", "Notifications", "Editor", "Keyboard", "Power", "Updates", "About"},
-	"Advanced":  {"Budgets", "Approvals", "Host resources", "Cache", "Data", "Diagnostics", "What projects may supply"},
-	"Approvals": {"When we ask", "Saved approvals", "Detections"},
+var (
+	tabList     = regexp.MustCompile(`(?s)export const ([A-Z])([A-Z]+)_SETTINGS_TABS\b.*?\n\];`)
+	approvalTab = regexp.MustCompile(`(?m)^\s+tab(?:[A-Z]\w*)?:\s*"([^"]+)"`)
+)
+
+// settingsTabs returns the tab labels of each section that has tabs.
+func settingsTabs(r *invariants.Run) map[string][]string {
+	labels := func(re *regexp.Regexp, text string) []string {
+		var out []string
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	out := map[string][]string{}
+	for _, m := range tabList.FindAllStringSubmatch(r.Text(settingsNavModel), -1) {
+		out[m[1]+strings.ToLower(m[2])] = labels(navLabel, m[0])
+	}
+	r.Expect(len(out), "settings sections with tabs")
+	out["Approvals"] = labels(approvalTab, r.Text(approvalsCopy))
+	r.Expect(len(out["Approvals"]), "approval tabs")
+	return out
 }
 
 const (
@@ -79,11 +109,12 @@ func settingsPointersNameRealSections(r *invariants.Run) {
 		r.Fatalf("parsed only %d labels from %s", len(sections), settingsNavModel)
 	}
 	slices.Sort(sections)
+	tabsOf := settingsTabs(r)
 	for _, dir := range []string{"lycaon/config/packs", "docs"} {
 		for _, f := range r.Tree(dir, ".yaml", ".yml", ".md") {
-			for _, p := range pointers(f.Text(), sections) {
+			for _, p := range pointers(f.Text(), sections, tabsOf) {
 				where := dir + "/" + f.Rel
-				switch tabs, checked := settingsTabs[p.section]; {
+				switch tabs, checked := tabsOf[p.section]; {
 				case !slices.Contains(sections, p.section):
 					r.ReportInput(snib.InputSite{File: where, Line: p.line, Key: pointerLead + p.section}, "%s: \"Settings → %s\" names no section; sections: %s", where, p.section, strings.Join(sections, ", "))
 				case checked && p.tab != "" && !slices.Contains(tabs, p.tab):
@@ -101,7 +132,7 @@ type pointer struct {
 
 // pointers finds the Settings pointers in copy. Emphasis and quoting are how
 // a doc writes a name, not part of it.
-func pointers(text string, sections []string) []pointer {
+func pointers(text string, sections []string, tabsOf map[string][]string) []pointer {
 	text = strings.NewReplacer("**", "", "*", "", "`", "", "\"", "", "“", "", "”", "").Replace(text)
 	var out []pointer
 	for idx := 0; ; {
@@ -123,7 +154,7 @@ func pointers(text string, sections []string) []pointer {
 			continue
 		}
 		p := pointer{line: line, section: section}
-		if tabs, checked := settingsTabs[section]; checked {
+		if tabs, checked := tabsOf[section]; checked {
 			if tail, ok := strings.CutPrefix(rest[len(section):], pointerSep); ok {
 				if tab, found := longestPrefix(tail, tabs); found {
 					p.tab = tab

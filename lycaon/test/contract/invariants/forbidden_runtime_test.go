@@ -115,14 +115,7 @@ func attach() visual.VisualArtifact {
 }
 `,
 		}
-		for rel, pkg := range map[string]string{
-			"tools/native/page/measure.go":              "page",
-			"tools/native/page/session.go":              "page",
-			"tools/native/page/render_view.go":          "page",
-			"tools/native/terminal/session_snapshot.go": "terminal",
-			"visual/test_producer.go":                   "visual",
-		} {
-			files["lycaon/internal/"+rel] = "package " + pkg + `
+		files["lycaon/internal/visual/test_producer.go"] = `package visual
 func init() {
  type VisualCapture struct{}
  var Out struct{ Visual VisualCapture }
@@ -130,7 +123,6 @@ func init() {
  _ = Out
 }
 `
-		}
 		tc := argumentCase{
 			"tool-visuals-attach-only-in-promptloop", "internal/visual/store.go",
 			`package visual

@@ -69,8 +69,6 @@ func subjectForwarders(r *invariants.Run, files []*invariants.GoFile) map[invari
 }
 
 var hostSubprocess = []invariants.Invariant{{
-	// Host subprocesses come from a closed, reasoned inventory, and none
-	// shells out for an operation implemented natively.
 	Name:    "host-subprocess-inventory",
 	Claim:   "Host subprocesses come from a closed, reasoned inventory, and none shells out for an operation implemented natively.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "HostLaunch")},
@@ -205,7 +203,6 @@ var (
 )
 
 var platform = []invariants.Invariant{{
-	// The command environment's platform code lives in the declared adapters.
 	Name:    "command-environment-platform-code-lives-in-adapters",
 	Claim:   "The command environment's platform code lives in the declared adapters.",
 	Anchors: platformDirAnchors(platformConsumers),
@@ -215,8 +212,6 @@ var platform = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every declared adapter exists outside the consumers and carries
-	// platform code, so declaring a consumer cannot satisfy the rule.
 	Name:    "platform-adapter-declaration-is-current",
 	Claim:   "Every declared adapter exists outside the consumers and carries platform code, so declaring a consumer cannot satisfy the rule.",
 	Anchors: platformDirAnchors(platformAdapters),
@@ -234,8 +229,6 @@ var platform = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Default-deny runtime.GOOS/GOARCH across all of internal/ outside explicit
-	// declared boundaries, and reject stale boundary entries.
 	Name:    "runtime-platform-checks-live-in-declared-boundaries",
 	Claim:   "Platform checks in internal code stay in the declared platform packages.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/internal")},

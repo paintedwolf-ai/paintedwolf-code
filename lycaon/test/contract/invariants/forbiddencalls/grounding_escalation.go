@@ -7,9 +7,6 @@ import (
 )
 
 var groundingEscalation = []invariants.Invariant{{
-	// Reads of blocking escalation state (IsEscalated) are permitted only on
-	// mode-aware paths, and AmbientGroundingCoordinator.IsEscalated itself
-	// must guard on EscalateMode so advisory modes (warn/flag) never refuse.
 	Name:  "blocking-escalation-reads-are-mode-aware",
 	Claim: "Blocking escalation reads respect mode so advisory modes do not block.",
 	Anchors: []invariants.Anchor{
@@ -47,7 +44,7 @@ var groundingEscalation = []invariants.Invariant{{
 					return
 				}
 				calls++
-				r.ReportAt(call.Pos(), f.Rel, "IsEscalated called outside registered mode-aware paths; register a mode-aware guard in GB10 I5")
+				r.ReportAt(call.Pos(), f.Rel, "IsEscalated called without a declared mode check; only a blocking mode may refuse")
 			})
 		}
 		r.Expect(calls, "calls to IsEscalated")

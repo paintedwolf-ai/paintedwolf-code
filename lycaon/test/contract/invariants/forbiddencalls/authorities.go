@@ -11,8 +11,7 @@ import (
 )
 
 var authorities = []invariants.Invariant{{
-	// Loopback decided from a host string has one authority, internal/egress.
-	// Deciding it from a resolved netip.Addr is the floor and needs none.
+	// A resolved netip.Addr needs no authority.
 	Name:    "loopback-from-a-name-has-one-authority",
 	Claim:   "Loopback decided from a host string has one authority, internal/egress.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/egress", "SyntacticLoopback"), invariants.Func("internal/egress", "LoopbackLiteral")},
@@ -31,9 +30,8 @@ var authorities = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A file that consults a classification authority resolves paths through
-	// fspath.CanonicalPath: EvalSymlinks cannot see the /System/Volumes/Data
-	// firmlink or a case-insensitive volume, so one location keeps two names.
+	// EvalSymlinks sees neither the /System/Volumes/Data firmlink nor a
+	// case-insensitive volume.
 	Name:    "path-identity-has-one-authority",
 	Claim:   "Classification uses fspath.CanonicalPath so path aliases cannot split identity.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/fspath", "CanonicalPath")},
@@ -206,8 +204,6 @@ var confinementProducers = []invariants.Exemption{
 }
 
 var confinement = []invariants.Invariant{{
-	// Execution boundaries consult one refusal predicate, and durable roots
-	// never come from a string literal.
 	Name:    "write-root-producers-share-one-predicate",
 	Claim:   "Execution boundaries consult one refusal predicate, and durable roots never come from a string literal.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "AttachedWriteRootRefused"), invariants.Decl("internal/confine", "Confinement.Roots")},
@@ -235,10 +231,8 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every file that builds a confinement is reviewed with its roots'
-	// provenance; new producers route roots through tools.ConfineRootsForAction.
 	Name:    "confinement-producers-are-inventoried",
-	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance, new producers route roots through tools.ConfineRootsForAction.",
+	Claim:   "Every file that builds a confinement is reviewed with its roots' provenance; new producers route roots through tools.ConfineRootsForAction.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "DefaultConfinement"), invariants.Func("internal/tools", "ConfineRootsForAction")},
 	Exempt:  confinementProducers,
 	Check: func(r *invariants.Run) {
@@ -268,8 +262,6 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }, {
-	// The toolchain catalog is the one definition of toolchain cache, opt-out
-	// and home variables and of residual state paths; code reads them from it.
 	Name:    "toolchain-facts-come-from-the-catalog",
 	Claim:   "The toolchain catalog alone names toolchain cache, opt-out and home variables and residual state paths, so a second copy cannot drift from it.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolchain", "All")},

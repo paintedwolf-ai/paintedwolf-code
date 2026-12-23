@@ -14,8 +14,6 @@ import (
 var contractMemoryDirs = []string{"test/contract", "pkg/testcorpus"}
 
 var memoryContracts = []invariants.Invariant{{
-	// Ordinary contract suites and their shared analysis helpers must not
-	// force garbage collection or heap scavenging to improve reported headroom.
 	Name:  "contract-suites-avoid-forced-gc",
 	Claim: "Ordinary contract suites and their shared analysis helpers must not force garbage collection or heap scavenging to improve reported headroom.",
 	Anchors: []invariants.Anchor{
@@ -37,9 +35,6 @@ var memoryContracts = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Pure once-initialized analysis memos (structs guarded only by sync.Once,
-	// without a mutex) must never have their stored result fields overwritten
-	// outside the same instance's owning once.Do initialization.
 	Name:  "shared-once-memo-results-stay-immutable",
 	Claim: "Only the initializing sync.Once closure writes immutable shared analysis results.",
 	Anchors: []invariants.Anchor{

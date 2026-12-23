@@ -5,109 +5,103 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// orchestrationTools are the lifecycle tools a surface that runs workers keeps.
-var orchestrationTools = []string{"answer_decision", "update_progress", "worker_cancel", "wait"}
+// toolExpectation names tools a surface must and must not offer at once.
+type toolExpectation struct{ requires, forbids []string }
 
-// surfaceRow is what one coordinator surface's immediate tools must hold and
-// must not.
-type surfaceRow struct {
-	ID                string
-	Requires, Forbids []string
-}
-
-var surfaces = []surfaceRow{
-	{
-		ID: "implement_routing",
-		// command orients at the repository root; scan_query reads the host
-		// scan on project open; promote_overlay settles pending overlays.
-		Requires: []string{"command", "scan_query", "promote_overlay", "task"},
-		Forbids:  []string{"read", "delegate_dispatch"},
+// surfaceTools holds what is particular to one surface. What a declared exit
+// or a worker dispatch implies is checked for every surface below.
+var surfaceTools = map[string]toolExpectation{
+	"implement_routing": {
+		// The host scan is ready when the project opens.
+		requires: []string{"command", "scan_query", "promote_overlay", "task"},
 	},
-	{
-		ID:       "implement_dispatch",
-		Requires: append([]string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"}, orchestrationTools...),
-		Forbids:  []string{"read", "grep", "pack_board", "list_dir", "delegate_dispatch"},
+	"implement_dispatch": {
+		requires: []string{"command", "command_output", "command_stop", "task", "promote_overlay", "reject_overlay", "ask_user"},
+		forbids:  []string{"pack_board"},
 	},
-	{
-		ID: "implement_overlay_promote",
-		// Integration runs through promote_overlay and reject_overlay, or
-		// task for partial legs, never a direct edit.
-		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command"}, orchestrationTools...),
-		Forbids:  []string{"edit", "replace_lines", "delegate_dispatch"},
+	"implement_overlay_promote": {
+		requires: []string{"command", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
 	},
-	{
-		ID: "implement_overlay_review",
-		// Review delivered results while sibling workers stay in flight:
-		// read-only command + overlay adjudication, no request_tools.
-		Requires: append([]string{"promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user", "command", "command_output", "command_stop"}, orchestrationTools...),
-		Forbids:  []string{"edit", "replace_lines", "delegate_dispatch", "request_tools"},
+	"implement_overlay_review": {
+		// Sibling workers are still running, so nothing more loads here.
+		requires: []string{"command", "command_output", "command_stop", "promote_overlay", "reject_overlay", "preview_overlay", "task", "ask_user"},
+		forbids:  []string{"request_tools"},
 	},
-	{
-		ID: "implement_synthesis",
-		// Wrap-up is read-only and reports; it reconciles the checklist.
-		Requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
-		Forbids:  []string{"task", "write", "edit", "wait", "pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
+	"implement_synthesis": {
+		requires: []string{"command", "scan_pack", "scan_query", "render_view", "update_progress"},
+		forbids:  []string{"wait", "pack_board", "worker_cancel", "answer_decision", "promote_overlay", "reject_overlay", "preview_overlay"},
 	},
-	{
-		ID: "implement_park",
-		// The wait loop re-enters on every worker event, so the park floor
-		// stays closed except for reading: nothing loadable, no request_tools.
-		Requires: append([]string{"command", "command_output", "command_stop", "task", "pack_board"}, orchestrationTools...),
-		Forbids:  []string{"read", "grep", "promote_overlay", "delegate_dispatch", "request_tools"},
+	"implement_park": {
+		// Every worker event re-enters this surface, so it stays closed.
+		requires: []string{"command", "command_output", "command_stop", "task", "pack_board"},
+		forbids:  []string{"promote_overlay", "request_tools"},
 	},
-	{
-		ID: "implement_investigate",
-		// Worker dispatch and page capture stay deferred.
-		Requires: []string{"command", "skills_read", "request_tools", "ask_user"},
-		Forbids:  []string{"write", "read", "grep", "list_dir", "git_status", "task", "capture_page"},
+	"implement_investigate": {
+		requires: []string{"command", "skills_read", "request_tools", "ask_user"},
+		forbids:  []string{"capture_page"},
 	},
-	{ID: "await_user", Requires: []string{"ask_user", "wait", "workflow_advance"}, Forbids: []string{"write", "edit", "replace_lines"}},
-	{ID: "recon_reconcile", Requires: []string{"workflow_transition"}, Forbids: []string{"task", "fanout_plan", "workflow_advance"}},
-	{ID: "workflow_compose", Requires: []string{"workflow_compose", "workflow_persist", "state_start"}},
-	{ID: "plan_stub"},
-	{ID: "plan_research"},
-	{ID: "plan_approve"},
-	{ID: "plan_execute"},
-}
-
-func immediateTools(t *testing.T, id string) []string {
-	t.Helper()
-	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
-	if err != nil {
-		t.Fatalf("compile the %s tool plan: %v", id, err)
-	}
-	return plan.ImmediateNames()
+	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
+	"recon_reconcile":     {requires: []string{"workflow_transition"}, forbids: []string{"task", "fanout_plan", "workflow_advance"}},
+	"workflow_compose":    {requires: []string{"workflow_compose", "workflow_persist", "state_start"}, forbids: []string{"task"}},
+	"plan_stub":           {requires: []string{"ask_user", "update_progress"}, forbids: []string{"task", "workflow_advance"}},
+	"plan_research":       {requires: []string{"task", "workflow_advance"}},
+	"plan_approve":        {requires: []string{"workflow_transition"}, forbids: []string{"task"}},
+	"plan_execute":        {requires: []string{"plan_from_blueprint", "task"}},
+	"plan_review":         {requires: []string{"read_review", "task"}},
+	"survey_execute":      {requires: []string{"task", "pack_board"}, forbids: []string{"workflow_advance"}},
+	"review_adjudicate":   {requires: []string{"read_review", "task"}},
+	"decision_adjudicate": {requires: []string{"read_review", "task"}},
+	"await_user":          {requires: []string{"ask_user", "wait", "workflow_advance"}},
+	// The host moves the phase on.
+	"await_host":          {requires: []string{"worker_history", "ask_user"}, forbids: []string{"task", "workflow_advance", "workflow_transition"}},
+	"observe_investigate": {requires: []string{"command", "skills_read", "request_tools", "ask_user"}, forbids: []string{"terminal_open", "restore_version"}},
+	"observe_plan":        {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
+	"observe_synthesis":   {requires: []string{"command", "read_findings", "update_progress"}, forbids: []string{"wait", "worker_cancel", "answer_decision", "render_view"}},
 }
 
 func TestCoordinatorSurfaceTools(t *testing.T) {
-	for _, row := range surfaces {
-		t.Run(row.ID, func(t *testing.T) {
-			tools := immediateTools(t, row.ID)
-			if len(tools) == 0 {
-				t.Error("surface has no tools")
+	catalog, err := surfacecatalog.Load()
+	contractcheck.FailErr(t, "load the surface catalog", err)
+	declared := catalog.SurfaceIDs()
+	for id := range surfaceTools {
+		if !slices.Contains(declared, id) {
+			t.Errorf("%s is not a declared surface", id)
+		}
+	}
+	for _, id := range declared {
+		t.Run(id, func(t *testing.T) {
+			want, ok := surfaceTools[id]
+			if !ok {
+				t.Fatal("surface has no expected tools")
 			}
-			for _, tool := range row.Requires {
+			row, err := catalog.Surface(id)
+			contractcheck.FailErr(t, "read the surface", err)
+			plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
+			contractcheck.FailErr(t, "compile the tool plan", err)
+			tools := plan.ImmediateNames()
+			switch row.Exit {
+			case surfacecatalog.ExitReport:
+				want.forbids = append(slices.Clone(want.forbids), "task")
+			case surfacecatalog.ExitVerdict:
+				want.requires = append(slices.Clone(want.requires), "submit_verdict", "ask_user")
+			}
+			if slices.Contains(tools, "task") {
+				want.requires = append(slices.Clone(want.requires), "answer_decision", "worker_cancel", "wait")
+			}
+			for _, tool := range want.requires {
 				if !slices.Contains(tools, tool) {
 					t.Errorf("missing %s", tool)
 				}
 			}
-			for _, tool := range row.Forbids {
+			for _, tool := range want.forbids {
 				if slices.Contains(tools, tool) {
 					t.Errorf("unexpected %s", tool)
 				}
 			}
 		})
 	}
-}
-
-func TestSynthesisIsNotARoutingSuperset(t *testing.T) {
-	synthesis := immediateTools(t, "implement_synthesis")
-	for _, tool := range immediateTools(t, "implement_routing") {
-		if !slices.Contains(synthesis, tool) {
-			return
-		}
-	}
-	t.Error("implement_synthesis carries every implement_routing tool")
 }

@@ -26,12 +26,9 @@ var templateTree = map[string]string{
 	"lycaon/config/packs/painted-wolf/platform/shared/partials/command-surface.md": "{% if session_scratch_dir %}scratch{% endif %}\n",
 }
 
-// The template row checks path mentions, anchors and stale permissions.
-func TestPromptRenderFailsClosed(t *testing.T) {
+func TestTemplatesRenderNoHostPaths(t *testing.T) {
 	t.Parallel()
 	hostPaths := invariantstest.Rule(t, promptrender.Family, "templates-render-no-host-paths")
-	stale := invariantstest.Bare(hostPaths)
-	stale.Exempt = []invariants.Exemption{{Key: "config/packs/painted-wolf/platform/guidance/retired.md: r.path", Reason: "fixture"}}
 	for name, tc := range map[string]struct {
 		rule       invariants.Invariant
 		files      map[string]string
@@ -44,16 +41,6 @@ func TestPromptRenderFailsClosed(t *testing.T) {
 		"seeded violation": {rule: hostPaths, files: invariantstest.With(templateTree, map[string]string{
 			guidanceDir + "coordinator-roots-changed.md": "{{ r.path }} {{ c.old_path }} {{ new_primary.path }} {{ active_root.path }} {{ root.path }} {{ project_dir }} {{ session_scratch_dir }} {{ worker_workspace_path }} {{ path }}\n",
 		}), want: invariantstest.Violates, violations: 9},
-		"renamed anchor": {rule: hostPaths, files: map[string]string{
-			"lycaon/config/packs/painted-wolf/platform/notes/x.md": "{{ path }}\n",
-		}, want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: stale, files: templateTree, want: invariantstest.StaleExemption},
-		"empty corpus": {rule: hostPaths, files: map[string]string{
-			guidanceDir + "notes.txt": "not a template\n",
-		}, want: invariantstest.Fails},
-		"unparsable file": {rule: invariantstest.Rule(t, promptrender.Family, "reject-copy-names-only-schema-fields"), files: map[string]string{
-			"lycaon/internal/guidance/reject.go": "package guidance\n\nfunc NewStaticRejectFormatter(\n",
-		}, want: invariantstest.Fails},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

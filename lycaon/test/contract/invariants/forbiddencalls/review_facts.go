@@ -16,11 +16,6 @@ const (
 )
 
 var reviewFacts = []invariants.Invariant{{
-	// ReviewDetails carries authoritative review refusal observations into OAR.
-	// Compile-time internal/ visibility confines reviewmint.Permit to internal/workflow/review;
-	// this invariant restricts all direct and indirect references to IssuePermit, Mint, and
-	// projectReviewDetails to the generated projection function and its sole verdict-rejection
-	// caller, and requires positive production use of every link in the chain.
 	Name:  "review-details-minted-only-in-review-domain",
 	Claim: "Review refusal details are issued only by the review code that observed them.",
 	Anchors: []invariants.Anchor{

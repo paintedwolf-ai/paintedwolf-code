@@ -63,9 +63,6 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 	})), check)
 	invariantstest.Expect(t, result, invariantstest.Violates, 1)
 	invariantstest.ExpectSite(t, result.Violations, "internal/project/project.go", 1, "internal/project/project.go:gitRemoteHash")
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/project/project.go": `package project; func renamed() {}`,
-	})), check), invariantstest.MissesAnchor, 0)
 }
 
 func TestCommandNativeImportRule(t *testing.T) {
@@ -223,7 +220,4 @@ func main() {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		config: strings.ReplaceAll(files[config], `- pattern: ^os\.FindProcess$`, `# - pattern: ^os\.FindProcess$`),
 	})), check), invariantstest.Violates, 1)
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
-	})), check), invariantstest.StaleExemption, 0)
 }

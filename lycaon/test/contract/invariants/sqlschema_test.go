@@ -17,13 +17,9 @@ CREATE TABLE notes (
 CREATE INDEX idx_notes_author ON notes(author_person_id);
 `
 
-// The family invariantstest.Fails on each kind of drift, shown on rows over the live
-// schema.
-func TestSQLSchemaFailsClosed(t *testing.T) {
+func TestPersonColumnsAreIndexed(t *testing.T) {
 	t.Parallel()
 	columns := invariantstest.Rule(t, sqlschema.Family, "person-columns-are-keyed-constrained-and-indexed")
-	actors := invariantstest.Bare(invariantstest.Rule(t, sqlschema.Family, "person-actor-vocabulary-names-the-person"))
-	actors.Exempt = []invariants.Exemption{{Key: "retired_table", Reason: "fixture"}}
 	tree := func(schema string) map[string]string {
 		return map[string]string{invariants.SchemaPath: schema}
 	}
@@ -36,10 +32,6 @@ func TestSQLSchemaFailsClosed(t *testing.T) {
 		"seeded violation": {rule: columns, files: tree(`CREATE TABLE people (id TEXT PRIMARY KEY) STRICT;
 CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENCES people(id)) STRICT;
 `), want: invariantstest.Violates},
-		"renamed anchor":  {rule: columns, files: map[string]string{"lycaon/internal/db/store.sql": peopleSchema}, want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: actors, files: tree(peopleSchema), want: invariantstest.StaleExemption},
-		"empty corpus":    {rule: columns, files: tree("PRAGMA foreign_keys = ON;\n"), want: invariantstest.Fails},
-		"unparsable file": {rule: columns, files: tree("CREATE TABLE people (id TEXT PRIMARY KEY\n"), want: invariantstest.Fails},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

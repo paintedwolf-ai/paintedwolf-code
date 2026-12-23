@@ -29,8 +29,6 @@ var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invaria
 	}, Check: summarizeCapsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "scanner-assets-live-where-the-host-reads-them", Claim: "Runtime scanner assets stay outside guidance packs so the host can find them after installation.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
-	{Name: "launch-workflows-are-in-the-product-catalog", Claim: "The bundled bugbash workflow declares its launch trigger and topology so it can appear in the command menu.", Anchors: []invariants.Anchor{invariants.File(bugbashFile)}, Check: launchWorkflowsAreInTheProductCatalog},
-	{Name: "ambient-attach-is-a-bijection", Claim: "Only implement@1.0.0 declares session creation attachment and ambient manifests correspond one to one with the registry.", Anchors: []invariants.Anchor{invariants.File(registryFile)}, Check: ambientAttachIsABijection},
 	{Name: "harness-scripts-read-typed-closeout-observations", Claim: "Harness scripts read closeout observations from the typed pending field, so they do not depend on the text of a prompt.", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
 }}
 

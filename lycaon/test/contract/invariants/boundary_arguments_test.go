@@ -17,15 +17,8 @@ func TestBoundaryArguments(t *testing.T) {
 			"tool-file-ingest-is-size-bounded", "internal/tools/read.go",
 			`package tools
 import "os"
-type other struct{}
-func (other) Size() int { return 1 }
-func probe(path string) {
- info, err := os.Stat(path)
- if err != nil || $.Size() > 64 { return }
- _ = info
- os.ReadFile(path)
-}
-`, "(other{})", "info", 9, nil,
+func probe(path string) { os.$(path) }
+`, "ReadFile", "Open", 3, nil,
 		},
 		"delivery": {
 			"no-user-text-probe-to-behavior-sink", "internal/session/message.go",

@@ -25,8 +25,6 @@ var policyHandle = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.:-])([a-z][a-z0-9_]*)#
 var pongoInclude = regexp.MustCompile(`\{%\s*include\s+"([^"]+)"`)
 
 var toolCatalog = []invariants.Invariant{{
-	// Every native tool has a schema, and every schema a native tool,
-	// operation or serve-boot registration.
 	Name:    "tool-schemas-match-the-native-manifest",
 	Claim:   "Native manifest entries and catalog schemas must agree on available tools.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/nativemanifest", "Load")},
@@ -47,7 +45,6 @@ var toolCatalog = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Tools a profile names have a static schema, or one built at serve boot.
 	Name:    "profile-tools-have-schemas",
 	Claim:   "Each tool exposed by a profile requires a schema.",
 	Anchors: []invariants.Anchor{invariants.Dir(schemasDir), invariants.Func("internal/sandbox", "LoadToolProfiles")},
@@ -74,8 +71,7 @@ var toolCatalog = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Policy copy renders per occurrence from facts that do not carry the
-	// reader's tools, so a handle it cites is a declared evidence kind.
+	// Copy is rendered from facts that do not carry the reader's tools.
 	Name:    "policy-copy-names-declared-evidence-handles",
 	Claim:   "Policy copy must use the declared evidence kind for each handle.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "LoadBinding")},
@@ -98,7 +94,6 @@ var toolCatalog = []invariants.Invariant{{
 		r.Expect(cited, "evidence handles in policy copy")
 	},
 }, {
-	// A partial with no include site renders nowhere.
 	Name:    "prompt-partials-are-reachable",
 	Claim:   "Every shipped prompt partial needs an include site.",
 	Anchors: []invariants.Anchor{invariants.Dir(packRoot)},

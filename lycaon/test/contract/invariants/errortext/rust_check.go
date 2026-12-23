@@ -2,20 +2,13 @@ package errortext
 
 import (
 	"maps"
+	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/paintedwolf-ai/snib"
 )
-
-var rustSourceDirs = []string{
-	"lycaon/internal/generation/native/src",
-	"lycaon/internal/decide/native/src",
-	"lycaon/internal/documentcore/native/src",
-	"lycaon-den/src-tauri/src",
-	"lycaon-den/src-tauri/crates",
-}
 
 var rustForbiddenMethods = map[string]bool{
 	"contains":     true,
@@ -40,9 +33,13 @@ var rustErrClosureMethods = map[string]bool{
 func checkRustErrorText(r *invariants.Run) {
 	checkedFiles := 0
 	checkedFuncs := 0
-	for _, dir := range rustSourceDirs {
+	dirs := []string{"lycaon-den/src-tauri"}
+	for _, manifest := range r.Glob("lycaon/internal/*/native/Cargo.toml") {
+		dirs = append(dirs, path.Dir(manifest))
+	}
+	for _, dir := range dirs {
 		for _, f := range r.Tree(dir, ".rs") {
-			if isRustTestFile(f.Rel) {
+			if isRustTestFile(f.Rel) || strings.HasPrefix(f.Rel, "vendor/") || strings.HasPrefix(f.Rel, "target/") {
 				continue
 			}
 			checkedFiles++

@@ -149,9 +149,8 @@ import "strings"
 const marker = "$"
 func probe(s string) { strings.Contains(s, marker) }
 `, "page failed", "image/png", 4, map[string]string{
-				"lycaon/internal/report/r.go":   "package report\n",
-				"lycaon/internal/guidance/g.go": "package guidance\n",
-				"lycaon/internal/api/a.go":      "package api\n",
+				"lycaon/internal/report/r.go":                  "package report\n",
+				"lycaon/internal/guidance/closeout_present.go": "package guidance\n",
 			},
 		},
 		"dot": {
@@ -165,16 +164,13 @@ func probe(s string, m any) { strings.Split(s, sep); _ = m.(map[string]any) }
 			},
 		},
 		"overlay": {
-			"settings-overlay-basenames-are-registered", "internal/settings/use.go",
-			`package settings
+			"settings-overlay-basenames-are-registered", "internal/added/use.go",
+			`package added
 import "path/filepath"
 const dir, base = ".paintedwolf", "$"
 func probe(root string) { filepath.Join(root, dir, base) }
 `, "unknown.yaml", "limits.yaml", 4, map[string]string{
-				"lycaon/internal/settingsoverlay/a.go":  "package settingsoverlay\nfunc SettingsOverlayBasenames() {}\n",
-				"lycaon/internal/mcp/a.go":              "package mcp\n",
-				"lycaon/internal/llm/a.go":              "package llm\n",
-				"lycaon/internal/standingpatterns/a.go": "package standingpatterns\n",
+				"lycaon/internal/settingsoverlay/a.go": "package settingsoverlay\nfunc SettingsOverlayBasenames() {}\n",
 			},
 		},
 		"browser": {
@@ -191,36 +187,13 @@ func probe() { _ = exec.$ }
 	}
 }
 
+// Any function of the package may add a route.
 func TestToolResultRouting(t *testing.T) {
 	t.Parallel()
-	const probe = `if strings.Contains(content, marker) { return "truncate" }`
-	const dispatch = `
- if chunk.Kind == ChunkKindToolResult { return "spill" }
- return c.nonToolStrategy(content)
-}
-func (c ChunkCompactor) nonToolStrategy(content string) string {
-`
 	tc := argumentCase{
-		"no-content-substring-tool-routing", "internal/llm/compaction/chunk_compactor.go",
-		`package compaction
-import "strings"
-type ChunkCompactor struct{}
-type chunk struct{ Kind string }
-const ChunkKindToolResult = "tool"
-const marker = "[compacted "
-func (c ChunkCompactor) strategyFor(chunk chunk, content string) string {
- $
- return "summarize"
-}
-func (ChunkCompactor) CompactChunk() {}
-func (ChunkCompactor) compactSpillPointer() {}
-func (ChunkCompactor) compactSpillIndex() {}
-func (ChunkCompactor) compactStructuredTool() {}
-func toolOutputIndex() {}
-`, probe + dispatch, dispatch + probe, 8, map[string]string{
-			"lycaon/internal/llm/compaction/overlay_promote_chunk.go": "package compaction\n",
-			"lycaon/internal/llm/compaction/tool_wire_compact.go":     "package compaction\n",
-		},
+		"no-content-substring-tool-routing", "internal/llm/compaction/reroute.go",
+		"package compaction\nimport \"strings\"\nconst marker = \"[compacted \"\nfunc probe(content, sought string) string {\n if strings.HasPrefix(content, $) { return \"truncate\" }\n return \"summarize\"\n}\n",
+		"marker", "sought", 5, nil,
 	}
-	tc.checkKey(t, forbiddencalls.Family, tc.file+":strategyFor")
+	tc.checkKey(t, forbiddencalls.Family, tc.file+":probe:HasPrefix")
 }

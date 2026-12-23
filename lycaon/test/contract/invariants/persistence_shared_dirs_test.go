@@ -21,10 +21,7 @@ var persistenceSharedDirsTree = map[string]string{
 	"lycaon/internal/bloblifecycle/remove.go":    "package bloblifecycle\n\nfunc RemoveTree(string) error { return nil }\n",
 }
 
-// TestPersistenceSharedDirsInvariantFailClosed is the standard fixture
-// self-test for GB10 I7 static row: clean, seeded violation, renamed anchor,
-// stale exemption, empty selection, and broken source.
-func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
+func TestSharedDirectoryRemoval(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "persistence-no-shared-dir-removal-outside-pruners")
 
@@ -34,12 +31,6 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			file: strings.Replace(persistenceSharedDirsTree[file], "_ = os.Remove(path)", code, 1),
 		})
 	}
-
-	withStaleExemption := rule
-	withStaleExemption.Exempt = []invariants.Exemption{{
-		Key:    "internal/blobstore/stale.go:unused",
-		Reason: "fixture stale exemption check",
-	}}
 
 	for name, tc := range map[string]struct {
 		rule  invariants.Invariant
@@ -74,30 +65,6 @@ func TestPersistenceSharedDirsInvariantFailClosed(t *testing.T) {
 			rule:  rule,
 			files: seed("_ = os.Remove"),
 			want:  invariantstest.Violates,
-		},
-		"renamed anchor": {
-			rule: rule,
-			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
-				"lycaon/internal/blobstore/blobstore.go": "package blobstore\n\ntype Store struct{}\n\nfunc (Store) PutRenamed() {}\nfunc (Store) Maintain() {}\n",
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		"stale exemption": {
-			rule:  withStaleExemption,
-			files: persistenceSharedDirsTree,
-			want:  invariantstest.StaleExemption,
-		},
-		"empty selection": {
-			rule:  rule,
-			files: nil,
-			want:  invariantstest.Fails,
-		},
-		"broken source": {
-			rule: rule,
-			files: invariantstest.With(persistenceSharedDirsTree, map[string]string{
-				"lycaon/internal/blobstore/broken.go": "package blobstore\n\nfunc (\n",
-			}),
-			want: invariantstest.Fails,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

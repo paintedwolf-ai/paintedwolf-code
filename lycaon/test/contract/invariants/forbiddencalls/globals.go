@@ -13,10 +13,8 @@ import (
 var goroutineShutdownPackages = []string{"internal/app", "internal/session", "internal/app/security", "internal/session/turnadmission"}
 
 var globals = []invariants.Invariant{{
-	// Shipped code exports no slice or map global every importer could
-	// mutate; composites are exposed through copy or lookup functions.
 	Name:    "no-exported-mutable-slice-or-map-globals",
-	Claim:   "Shipped code exports no slice or map global every importer could mutate, composites are exposed through copy or lookup functions.",
+	Claim:   "Shipped code exports no slice or map global every importer could mutate; composites are exposed through copy or lookup functions.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
@@ -44,8 +42,6 @@ var globals = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A background goroutine in the serving packages is registered with the
-	// wait group shutdown joins.
 	Name:    "background-goroutines-pair-with-shutdown",
 	Claim:   "A background goroutine in the serving packages is registered with the wait group shutdown joins.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/app"), invariants.Package("internal/session/turnadmission")},
@@ -106,8 +102,6 @@ func addsOneToWaitGroup(body *ast.BlockStmt) bool {
 var retentionIdentityKeys = []string{"session", "Session", "job", "Job", "message", "Message", "chat", "Chat"}
 
 var retention = []invariants.Invariant{{
-	// Every store keyed by runtime identity is bounded by type, released on
-	// disposal, or justified as process lifetime.
 	Name:    "retention-closed-set-is-declared",
 	Claim:   "Every store keyed by runtime identity is bounded by type, released on disposal, or justified as process lifetime.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/scopedstore")},

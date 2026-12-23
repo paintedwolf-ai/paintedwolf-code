@@ -158,10 +158,13 @@ func TestTextBoundaryRules(t *testing.T) {
 		catalogPair("rust-error-text-not-discriminator", crash, 2, crash+":busy",
 			"fn busy(err: DeviceError) -> bool {\n    err.to_string().contains(\"busy\")\n}\n",
 			"fn busy(err: DeviceError) -> bool {\n    err.code() == Code::Busy\n}\n", map[string]string{
-				"lycaon/internal/decide/native/src/lib.rs":       "",
-				"lycaon/internal/documentcore/native/src/lib.rs": "",
-				"lycaon-den/src-tauri/src/lib.rs":                "",
-				"lycaon-den/src-tauri/crates/sample/src/lib.rs":  "",
+				"lycaon/internal/generation/native/Cargo.toml": "",
+				"lycaon-den/src-tauri/src/lib.rs":              "",
+			}),
+		catalogPair("rust-error-text-not-discriminator", "lycaon/internal/added/native/src/lib.rs", 2, "lycaon/internal/added/native/src/lib.rs:busy",
+			"fn busy(err: DeviceError) -> bool {\n    err.to_string().contains(\"busy\")\n}\n",
+			"fn busy(err: DeviceError) -> bool {\n    err.code() == Code::Busy\n}\n", map[string]string{
+				crash: "", "lycaon/internal/added/native/Cargo.toml": "", "lycaon-den/src-tauri/src/lib.rs": "",
 			}),
 	})
 	const rule = "lycaon/config/packs/example/rules/reply.yaml"

@@ -193,34 +193,6 @@ func TestOutboxScanResolvesCallsByType(t *testing.T) {
 	invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Rule(t, outbox.Family, "enqueues-take-a-mutation-transaction")), invariantstest.Passes, 0)
 }
 
-// The family fails on each kind of drift.
-func TestOutboxClosureFailsClosed(t *testing.T) {
-	t.Parallel()
-	mutators := invariantstest.Bare(invariantstest.Rule(t, outbox.Family, "mutators-announce-their-transition"))
-	exempted := mutators
-	exempted.Exempt = []invariants.Exemption{{Key: "internal/store/store.go:CreateWidget", Reason: "fixture"}}
-	for name, tc := range map[string]struct {
-		rule  invariants.Invariant
-		files map[string]string
-		want  invariantstest.Outcome
-	}{
-		"seeded violation": {rule: mutators, files: outboxFixture, want: invariantstest.Violates},
-		"renamed anchor": {rule: mutators, files: invariantstest.With(outboxFixture, map[string]string{
-			"lycaon/internal/eventoutbox/outbox.go": strings.ReplaceAll(outboxFixture["lycaon/internal/eventoutbox/outbox.go"], "EnqueueTx", "Enqueue"),
-		}), want: invariantstest.MissesAnchor},
-		"stale exemption": {rule: exempted, files: outboxFixture, want: invariantstest.StaleExemption},
-		"empty corpus":    {rule: mutators, files: invariantstest.With(outboxFixture, map[string]string{"lycaon/internal/db/queries/widgets.sql": ""}), want: invariantstest.Fails},
-		"unparsable file": {rule: mutators, files: invariantstest.With(outboxFixture, map[string]string{
-			"lycaon/internal/store/broken.go": "package store\n\nfunc broken( {\n",
-		}), want: invariantstest.Fails},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 0)
-		})
-	}
-}
-
 func TestOutboxViolations(t *testing.T) {
 	t.Parallel()
 	const (

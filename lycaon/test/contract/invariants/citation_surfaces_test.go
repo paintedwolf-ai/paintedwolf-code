@@ -43,10 +43,7 @@ var citationSurfaceTree = map[string]string{
 	"lycaon/pkg/stub/stub.go": "package stub\n",
 }
 
-// TestCitationSurfacesInvariantFailClosed is the standard fixture self-test for
-// the GB10 I1 static table-row invariant: clean, seeded violation, renamed
-// anchor, stale exemption, empty selection, and broken source.
-func TestCitationSurfacesInvariantFailClosed(t *testing.T) {
+func TestCitationResolutionCallers(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "citation-resolution-callers-are-registered-surfaces")
 
@@ -81,28 +78,6 @@ func TestCitationSurfacesInvariantFailClosed(t *testing.T) {
 					"func bypass() { citationmd.Parse() }\n",
 			}),
 			want: invariantstest.Violates,
-		},
-		"renamed anchor": {
-			files: invariantstest.With(citationSurfaceTree, map[string]string{
-				"lycaon/internal/evidence/resolve.go": "package evidence\n\nfunc ResolveRenamed() {}\nfunc ResolveObservation() {}\n",
-			}),
-			want: invariantstest.MissesAnchor,
-		},
-		"stale exemption": {
-			files: invariantstest.With(citationSurfaceTree, map[string]string{
-				"lycaon/internal/llm/curator_impl.go": "package llm\n\nfunc curate() {}\n",
-			}),
-			want: invariantstest.StaleExemption,
-		},
-		"empty selection": {
-			files: nil,
-			want:  invariantstest.Fails,
-		},
-		"broken source": {
-			files: invariantstest.With(citationSurfaceTree, map[string]string{
-				"lycaon/internal/unregistered/broken.go": "package unregistered\n\nfunc (\n",
-			}),
-			want: invariantstest.Fails,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -1,7 +1,6 @@
 package catalogload
 
 import (
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -17,33 +16,22 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-const scanSchemaDir = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
-
-// catalogOwnedScanTools take their description and argument schema from
-// the catalog.
-var catalogOwnedScanTools = []string{"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare"}
-
-func scanSchemaEntry(r *invariants.Run, tool string) toolschema.Entry {
-	var entry toolschema.Entry
-	r.Must(yaml.Unmarshal(r.Bytes(scanSchemaDir+"/"+tool+".yaml"), &entry))
-	return entry
-}
+const toolSchemaDir = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
 
 var scanning = []invariants.Invariant{{
-	// The catalog defines each scan tool's description and schema.
-	Name:    "scan-tools-are-catalog-owned",
-	Claim:   "Every scan tool requires a catalog description and schema.",
-	Anchors: goFileAnchors(scanSchemaDir, catalogOwnedScanTools),
+	Name:    "tool-schemas-describe-their-tool",
+	Claim:   "Every tool schema file has a description and a schema.",
+	Anchors: []invariants.Anchor{invariants.Dir(toolSchemaDir)},
 	Check: func(r *invariants.Run) {
-		for _, name := range catalogOwnedScanTools {
-			entry := scanSchemaEntry(r, name)
+		for _, f := range r.Tree(toolSchemaDir, ".yaml") {
+			var entry toolschema.Entry
+			r.Must(yaml.Unmarshal(f.Bytes(), &entry))
 			if strings.TrimSpace(entry.Description) == "" || entry.Schema == nil {
-				r.ReportInput(snib.InputSite{File: scanSchemaDir + "/" + name + ".yaml", Line: 1, Key: name}, "%s.yaml needs a description and a schema", name)
+				r.ReportInput(snib.InputSite{File: toolSchemaDir + "/" + f.Rel, Line: 1, Key: strings.TrimSuffix(f.Rel, ".yaml")}, "%s needs a description and a schema", f.Rel)
 			}
 		}
 	},
 }, {
-	// Scan tool enums equal the wire vocabularies.
 	Name:    "scan-tool-catalog-enums-match-the-wire",
 	Claim:   "Scanning schema categories and levels must match the wire enums.",
 	Anchors: []invariants.Anchor{invariants.Func("pkg/api", "AllScanCategoryValues"), invariants.Func("pkg/api", "AllFindingLevelValues")},
@@ -54,7 +42,7 @@ var scanning = []invariants.Invariant{{
 		}
 		r.Agree(
 			snib.Side{Name: "AllScanCategoryValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllScanCategoryValues").Pos(), categories)},
-			snib.Side{Name: "scan_pack categories", Items: invariants.YAML(r, scanSchemaDir+"/scan_pack.yaml").Child(r, "schema", "properties", "categories", "items", "enum").Items(r)},
+			snib.Side{Name: "scan_pack categories", Items: invariants.YAML(r, toolSchemaDir+"/scan_pack.yaml").Child(r, "schema", "properties", "categories", "items", "enum").Items(r)},
 		)
 		var levels []string
 		for _, l := range api.AllFindingLevelValues() {
@@ -62,12 +50,10 @@ var scanning = []invariants.Invariant{{
 		}
 		r.Agree(
 			snib.Side{Name: "AllFindingLevelValues", Items: invariants.ValuesAt(r.FuncDecl("pkg/api", "AllFindingLevelValues").Pos(), levels)},
-			snib.Side{Name: "scan_query level", Items: invariants.YAML(r, scanSchemaDir+"/scan_query.yaml").Child(r, "schema", "properties", "level", "enum").Items(r)},
+			snib.Side{Name: "scan_query level", Items: invariants.YAML(r, toolSchemaDir+"/scan_query.yaml").Child(r, "schema", "properties", "level", "enum").Items(r)},
 		)
 	},
 }, {
-	// Bundled workflows complete on implemented conditions, never a
-	// deferred scan stub.
 	Name:    "bundled-workflows-avoid-deferred-scan-stubs",
 	Claim:   "Workflow completion expressions must exclude deferred scanner predicates.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/vocabulary", "IsCatalogOnly")},
@@ -86,8 +72,6 @@ var scanning = []invariants.Invariant{{
 		})
 	},
 }, {
-	// Every scanner names its categories and driver, and an internal driver
-	// its implementation.
 	Name:    "scanner-config-loads",
 	Claim:   "Scanner declarations must contain the required registry fields.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/scan/catalog", "LoadScannerConfig")},
@@ -104,8 +88,6 @@ var scanning = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Every bundled binary is attributed once with a license and exactly one
-	// source; a release-derived artifact carries nothing but its name.
 	Name:    "bundled-binaries-are-attributed",
 	Claim:   "Each bundled binary requires a unique attribution and a valid source.",
 	Anchors: []invariants.Anchor{invariants.File("licensing/bundled-binaries.yaml")},
@@ -155,11 +137,3 @@ var scanning = []invariants.Invariant{{
 		}
 	},
 }}
-
-func goFileAnchors(dir string, names []string) []invariants.Anchor {
-	out := make([]invariants.Anchor, 0, len(names))
-	for _, name := range names {
-		out = append(out, invariants.File(path.Join(dir, name+".yaml")))
-	}
-	return out
-}

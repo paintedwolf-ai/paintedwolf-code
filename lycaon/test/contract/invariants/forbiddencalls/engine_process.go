@@ -15,10 +15,8 @@ const (
 )
 
 var engineProcess = []invariants.Invariant{{
-	// The shell closes the engine's stdout after startup; a later write can
-	// terminate the engine.
 	Name:    "engine-serving-path-never-writes-stdout",
-	Claim:   "The shell closes the engine's stdout after startup, a later write can terminate the engine.",
+	Claim:   "The shell closes the engine's stdout after startup; a later write can terminate the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/startupprotocol"), invariants.Func("internal/exec", "runBrokerRelay")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/logscli/config.go:editConfig:write", Reason: "connects the configuration editor to the command terminal"},
@@ -57,7 +55,6 @@ var engineProcess = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Environment flags are read through configdir.EnvTruthy, one grammar.
 	Name:    "env-truthy-has-one-spelling",
 	Claim:   "Environment flags are read through configdir.EnvTruthy, one grammar.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/configdir", "EnvTruthy")},
@@ -150,7 +147,6 @@ var timeoutClaims = []struct{ dir, name string }{
 }
 
 var hostBounds = []invariants.Invariant{{
-	// Tree-sitter parses go through internal/tsparse, which applies the budget.
 	Name:    "parses-go-through-the-bounded-seam",
 	Claim:   "Tree-sitter parses go through internal/tsparse, which applies the budget.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tsparse", "Parse")},
@@ -170,7 +166,6 @@ var hostBounds = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A function its callers trust to bound itself constructs its deadline.
 	Name:    "bounded-timeout-claims-construct-a-deadline",
 	Claim:   "A function its callers trust to bound itself constructs its deadline.",
 	Anchors: timeoutClaimAnchors(),
@@ -194,8 +189,6 @@ var hostBounds = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Chrome stays in its launcher's process group, so a hard-killed parent's
-	// group sweep reaches it.
 	Name:    "browser-keeps-its-launcher-process-group",
 	Claim:   "Chrome stays in its launcher's process group, so a hard-killed parent's group sweep reaches it.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
@@ -210,10 +203,8 @@ var hostBounds = []invariants.Invariant{{
 		}
 	},
 }, {
-	// The browser resolves from the environment, the bundle or the managed
-	// cache and refuses otherwise; it never searches PATH.
 	Name:    "browser-never-resolves-from-path",
-	Claim:   "The browser resolves from the environment, the bundle or the managed cache and refuses otherwise, it never searches PATH.",
+	Claim:   "The browser resolves from the environment, the bundle or the managed cache and refuses otherwise; it never searches PATH.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/browser"), invariants.Package("internal/browserengine")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "os/exec", Name: "LookPath"}
@@ -242,8 +233,6 @@ func timeoutClaimAnchors() []invariants.Anchor {
 }
 
 var confineHelper = []invariants.Invariant{{
-	// The confinement helper dispatches from init in every build but the
-	// helper's own coverage main, is not exported, and refuses nesting.
 	Name:  "helper-dispatch-is-confine-init",
 	Claim: "The confinement helper dispatches from init in every build but the helper's own coverage main, is not exported, and refuses nesting.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "runHelperIfInvoked"), invariants.Func("internal/confine/confinetest", "Command"),
@@ -276,9 +265,8 @@ var confineHelper = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Automatic confinement is a production opt-in; tests confine explicitly.
 	Name:    "enable-auto-confine-is-production-opt-in",
-	Claim:   "Automatic confinement is a production opt-in, tests confine explicitly.",
+	Claim:   "Automatic confinement is a production opt-in; tests confine explicitly.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/confine", "EnableAutoConfine")},
 	Check: func(r *invariants.Run) {
 		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "EnableAutoConfine"}

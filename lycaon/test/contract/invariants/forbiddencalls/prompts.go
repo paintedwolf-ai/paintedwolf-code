@@ -6,18 +6,30 @@ import (
 	"go/token"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 const datamarkPkg = "github.com/lycaon/lycaon/internal/datamark"
 
-// coordinatorSurfaceLiterals are surface ids and mode refs declared by the
-// flow catalog.
-var coordinatorSurfaceLiterals = []string{
-	"implement_routing", "implement_dispatch", "implement_synthesis", "implement_investigate", "implement_overlay_promote",
-	"implement_park", "workflow_compose", "plan_stub", "plan_research", "plan_approve", "await_user", "plan_execute",
-	"implement-investigate", "implement-overlay-promote", "implement-synthesis", "implement-dispatch", "implement-routing",
-	"implement-park", "compose",
+const surfaceCatalog = "lycaon/config/" + string(config.CoordinatorSurface)
+
+// surfaceLiterals are the surface ids and mode refs that the catalog declares.
+func surfaceLiterals(r *invariants.Run) map[string]bool {
+	var rows map[string]surfacecatalog.Surface
+	r.Must(yaml.Unmarshal(r.Bytes(surfaceCatalog), &rows))
+	r.Expect(len(rows), "coordinator surfaces")
+	out := map[string]bool{}
+	for id, row := range rows {
+		out[id] = true
+		if row.ModeRef != "" {
+			out[row.ModeRef] = true
+		}
+	}
+	return out
 }
 
 // stablePrefixFuncs build the cached prompt prefix; whole files are named by
@@ -34,10 +46,8 @@ var stablePrefixFiles = []string{
 }
 
 var prompts = []invariants.Invariant{{
-	// The retrieval delimiter has one implementation; a second would be a
-	// second boundary for the model to learn.
 	Name:    "retrieval-marker-has-one-implementation",
-	Claim:   "The retrieval delimiter has one implementation, a second would be a second boundary for the model to learn.",
+	Claim:   "The retrieval delimiter has one implementation; a second would be a second boundary for the model to learn.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/datamark/datamark.go:Frame", Reason: "constructs the shared retrieval frame"},
@@ -51,10 +61,8 @@ var prompts = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Marking happens where content becomes a message; a handler that marks
-	// its own output caches a nonce and is wrapped twice.
 	Name:    "tool-handlers-do-not-mark-their-own-output",
-	Claim:   "Marking happens where content becomes a message, a handler that marks its own output caches a nonce and is wrapped twice.",
+	Claim:   "Marking happens where content becomes a message; a handler that marks its own output caches a nonce and is wrapped twice.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
 		frame := invariants.Identity{Pkg: datamarkPkg, Name: "Frame"}
@@ -65,24 +73,25 @@ var prompts = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Surface ids and mode refs come from the flow catalog; coordinator code
-	// names them only where the catalog is loaded and evaluated.
 	Name:    "coordinator-flow-surface-literal-containment",
-	Claim:   "Surface ids and mode refs come from the flow catalog, coordinator code names them only where the catalog is loaded and evaluated.",
-	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/surface")},
-	Exempt:  surfaceLiteralFiles(),
+	Claim:   "Surface ids and mode refs come from the flow catalog; coordinator code names them only where the catalog is loaded and evaluated.",
+	Anchors: []invariants.Anchor{invariants.Package("internal/coordinator/surface"), invariants.File(surfaceCatalog)},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/coordinator/surface/envelope.go", Reason: "names the surfaces whose tool results the host wraps"},
+		{Key: "internal/coordinator/surfacecatalog/catalog.go", Reason: "names the reserved row that no turn selects"},
+		{Key: "internal/coordinator/assembly/prompt_dump.go", Reason: "loads, evaluates or dispatches on the flow catalog's surfaces"},
+	},
 	Check: func(r *invariants.Run) {
+		declared := surfaceLiterals(r)
 		for _, f := range r.GoFiles(invariants.Production, "internal/coordinator") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				if contains(coordinatorSurfaceLiterals, value) {
+				if declared[value] {
 					r.ReportAt(lit.Pos(), f.Rel, "surface or mode literal %q outside the flow catalog code", value)
 				}
 			})
 		}
 	},
 }, {
-	// The stable prompt prefix is cache-keyed: no clock, randomness or fresh
-	// ids, and no map iteration order.
 	Name:    "stable-prefix-has-no-silent-invalidators",
 	Claim:   "The stable prompt prefix is cache-keyed: no clock, randomness or fresh ids, and no map iteration order.",
 	Anchors: stablePrefixAnchors(),
@@ -123,18 +132,6 @@ var prompts = []invariants.Invariant{{
 	},
 }}
 
-func surfaceLiteralFiles() []invariants.Exemption {
-	files := []string{
-		"internal/coordinator/surface/envelope.go",
-		"internal/coordinator/assembly/prompt_dump.go",
-	}
-	out := make([]invariants.Exemption, 0, len(files))
-	for _, file := range files {
-		out = append(out, invariants.Exemption{Key: file, Reason: "loads, evaluates or dispatches on the flow catalog's surfaces"})
-	}
-	return out
-}
-
 func stablePrefixAnchors() []invariants.Anchor {
 	out := goPaths(stablePrefixFiles)
 	for _, target := range stablePrefixFuncs {
@@ -143,20 +140,12 @@ func stablePrefixAnchors() []invariants.Anchor {
 	return out
 }
 
-// synthesisEvidenceFiles assemble the worker union a synthesis reads.
-var synthesisEvidenceFiles = []string{
-	"internal/survey/synthesis_snapshot.go",
-	"internal/survey/synthesis_curate.go",
-	"internal/survey/synthesis_evidence.go",
-	"internal/workflow/review/fanout_evidence.go",
-	"internal/session/closeoutassembly/synthesis_evidence.go",
-}
+// synthesisPackages assemble the worker union that a synthesis reads.
+var synthesisPackages = []string{"internal/survey", "internal/workflow/review", "internal/session/closeoutassembly"}
 
 var promptInputs = []invariants.Invariant{{
-	// The prompt cache keys on rendered content; a render that reads the
-	// clock misses every time. A timestamp is an explicit parameter.
 	Name:    "prompt-rendering-has-no-wall-clock-calls",
-	Claim:   "The prompt cache keys on rendered content, a render that reads the clock misses every time.",
+	Claim:   "The prompt cache keys on rendered content; a render that reads the clock misses every time.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/prompts")},
 	Check: func(r *invariants.Run) {
 		wallClockTargets := []invariants.Identity{
@@ -171,8 +160,6 @@ var promptInputs = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Worker planning spawns and prompts children through its ports, not
-	// the session service directly.
 	Name:    "worker-planning-does-not-spawn-through-sessions",
 	Claim:   "Worker planning spawns and prompts children through its ports, not the session service directly.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/workerplan"), invariants.Package("internal/workertopology")},
@@ -188,15 +175,18 @@ var promptInputs = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Synthesis reads the whole worker union; summarizing or compacting it
-	// first drops evidence the verdict cites.
 	Name:    "synthesis-evidence-is-not-summarized",
-	Claim:   "Synthesis reads the whole worker union, summarizing or compacting it first drops evidence the verdict cites.",
-	Anchors: goPaths(synthesisEvidenceFiles),
+	Claim:   "Synthesis reads the whole worker union; summarizing or compacting it first drops evidence the verdict cites.",
+	Anchors: []invariants.Anchor{invariants.Package("internal/survey"), invariants.Package("internal/workflow/review"), invariants.Package("internal/session/closeoutassembly")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/workflow/review/run_coverage.go:scanCoverageFacts", Reason: "groups scan warnings for the coverage note, which holds no worker result"},
+	},
 	Check: func(r *invariants.Run) {
-		for _, rel := range synthesisEvidenceFiles {
-			f := r.GoFile(rel)
+		for _, f := range r.GoFiles(invariants.Production, synthesisPackages...) {
 			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				if id, ok := r.Qualified(f, call.Fun); ok && id.Pkg == "slices" {
+					return
+				}
 				if name := invariants.CalleeName(call); name == "Summarize" || name == "Compact" {
 					r.ReportAt(call.Pos(), f.Site(call.Pos()), "%s on the worker union", name)
 				}

@@ -16,16 +16,7 @@ import (
 // both wazero and native-aot backends.
 var portablePython = []invariants.Invariant{
 	{
-		// Guest-triggered HTTP must cross the product's mediated HTTP bridge.
-		// Production entry points:
-		//   - internal/portablepython.(*Service).ExecuteTool
-		//   - internal/portablepython.(*GuestHTTPBridgeFS).OpenFile
-		//   - internal/portablepython.(*httpBridgeFile).Read / Seek
-		//   - internal/pythonhttp.(*GuestHTTPAdapter).HandleJSON / ReadStreamChunk
-		// Approved door (traversal stops here):
-		//   - internal/httpaction.Perform
-		// Staging artifact fetch (pythonruntime.FetchEngineArtifact, image_stage)
-		// is unreachable from guest dispatch and therefore passes cleanly.
+		// No guest call reaches the download that stages the engine artifact.
 		Name:  "portable-python-guest-http-uses-mediated-bridge",
 		Claim: "Guest HTTP enters the mediated bridge so host network policy applies.",
 		Anchors: []invariants.Anchor{
@@ -37,15 +28,8 @@ var portablePython = []invariants.Invariant{
 		Check: checkPortablePythonGuestHTTP,
 	},
 	{
-		// Guest workspace mounts must select the mediated editor/worker
-		// filesystem across both wazero and native-aot registration paths.
-		// Raw host-directory mount constructors:
-		//   - wazero.FSConfig.WithDirMount / WithReadOnlyDirMount
-		//   - internal/pythonruntime.newHostDirSysFS / hostDirSysFS{}
-		// Only explicit trusted image/private scratch mount roles are allowed:
-		//   - "/usr/local/lib" (read-only stdlib)
-		//   - DefaultGuestPackagesMount ("/packages", read-only bundled packages)
-		//   - DefaultGuestScratchMount ("/tmp", private per-invocation scratch)
+		// The read-only library mounts and the private scratch mount hold nothing of
+		// the workspace.
 		Name:  "portable-python-workspace-mounts-use-mediated-fs",
 		Claim: "Guest workspace mounts use the mediated filesystem on both runtime paths.",
 		Anchors: []invariants.Anchor{

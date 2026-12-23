@@ -11,8 +11,6 @@ import (
 )
 
 var projectRoots = []invariants.Invariant{{
-	// Tools address files through the resolver hub, which joins every
-	// project root with a validated relative path.
 	Name:    "tools-join-no-single-root",
 	Claim:   "Tools address files through the resolver hub, which joins every project root with a validated relative path.",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/tools/projectpaths/projectpaths.go"), invariants.Func("internal/tools", "ToolContext.ActiveRootPath")},
@@ -69,8 +67,6 @@ func singleReturn(f *invariants.GoFile, call *ast.CallExpr) bool {
 }
 
 var evidenceSubstrate = []invariants.Invariant{{
-	// Runtime evidence has one record type: rows carrying observed handles
-	// or typed gate outcomes.
 	Name:    "one-runtime-evidence-record",
 	Claim:   "Runtime evidence has one record type: rows carrying observed handles or typed gate outcomes.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/evidence", "Record"), invariants.Func("internal/evidence", "Resolve")},
@@ -117,8 +113,6 @@ var ecosystemDirectoryNames = map[string]bool{
 }
 
 var projectWalk = []invariants.Invariant{{
-	// Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes
-	// VCS and engine metadata by path segment and budgets bound the rest.
 	Name:    "project-walk-names-no-ecosystem-directories",
 	Claim:   "Walk eligibility is decided by path facts: sandbox.ShouldSkipDir prunes VCS and engine metadata by path segment and budgets bound the rest.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/sandbox", "ShouldSkipDir")},
@@ -142,7 +136,6 @@ var projectWalk = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Session code reaches workflow capabilities through their typed port.
 	Name:  "session-has-no-workflow-type-assertions",
 	Claim: "Session code reaches workflow capabilities through their typed port.",
 	Anchors: []invariants.Anchor{invariants.AnchorFunc("a workflows field in internal/session", func(c *invariants.Corpus) error {

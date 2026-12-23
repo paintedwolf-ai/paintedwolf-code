@@ -17,11 +17,8 @@ func TestRouteInputs(t *testing.T) {
 	const server = "package api\ntype Server struct{}\nfunc (s *Server) setupRoutes() { s.GET(\"/v1/tasks\") }\n"
 	const security = "security: [{bearerAuth: []}]\ncomponents:\n  securitySchemes:\n    bearerAuth: {type: http, scheme: "
 	const searches = "paths:\n" +
-		"  /cost: {get: {operationId: getProjectCostReport, parameters: &q [{in: query, name: q}]}}\n" +
-		"  /chat: {get: {operationId: searchChatContent, parameters: *q}}\n" +
-		"  /receipt: {get: {operationId: searchCommandReceiptDocument, parameters: *q}}\n" +
-		"  /project: {get: {operationId: searchProjectSource, parameters: *q}}\n" +
-		"  /source: {get: {operationId: searchSourceView, parameters: "
+		"  /chat: {get: {operationId: searchChatContent, parameters: &q [{in: query, name: q}]}}\n" +
+		"  /added: {get: {operationId: searchAdded, parameters: "
 	checkInputs(t, specsync.Family, []inputPair{
 		{
 			name: "routes-match-the-server-both-ways",
@@ -64,7 +61,7 @@ func TestRouteInputs(t *testing.T) {
 		{
 			name: "search-endpoints-take-q", input: spec,
 			valid: searches + "*q}}\n", invalid: searches + "[]}}\n",
-			sites: []invariants.Finding{{File: spec, Line: 6, Key: "GET /source"}},
+			sites: []invariants.Finding{{File: spec, Line: 3, Key: "GET /added"}},
 		},
 	})
 }

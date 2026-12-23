@@ -15,9 +15,6 @@ const (
 )
 
 var watchCoverage = []invariants.Invariant{{
-	// A truncated watch stops the epoch moving without reporting it, so epoch
-	// equality is trusted only after consulting repochange.Coverage or
-	// DirWatched at the grain of the claim.
 	Name:  "epoch-fast-paths-consult-watch-coverage",
 	Claim: "A truncated watch can miss changes, so code that compares worktree generations or inventory tokens must reach a watch coverage check.",
 	Anchors: []invariants.Anchor{
@@ -25,6 +22,7 @@ var watchCoverage = []invariants.Invariant{{
 		invariants.Func("internal/repochange", "EpochCurrent"),
 		invariants.Func("internal/repochange", "Coverage"),
 		invariants.Func("internal/repochange", "DirWatched"),
+		invariants.Func("internal/sourcesnapshot", "ChangeToken"),
 	},
 	Exempt: epochTrustExemptions,
 	Check: func(r *invariants.Run) {
@@ -35,8 +33,7 @@ var watchCoverage = []invariants.Invariant{{
 		}
 	},
 }, {
-	// The credential stream has its own watcher, so worktree coverage says
-	// nothing about it. Reading a sampled CredentialWatchCoverage counts.
+	// Reading a sampled CredentialWatchCoverage counts.
 	Name:  "credential-epochs-consult-credential-coverage",
 	Claim: "The credential stream has its own watcher, so code that trusts a credential epoch must reach a credential coverage check; worktree coverage does not count.",
 	Anchors: []invariants.Anchor{
@@ -84,18 +81,16 @@ type epochFunc struct {
 // this host does not build are read from syntax.
 func epochFuncs(r *invariants.Run) []*epochFunc {
 	return invariants.RunPart(r, "epoch trusting functions", func(r *invariants.Run) ([]*epochFunc, error) {
-		epoch := r.TypedPackage("internal/repochange").Types.Scope().Lookup("Epoch")
-		if epoch == nil {
-			r.Fatalf("repochange.Epoch is unavailable on this platform")
-		}
+		pkgs := r.TypedPackages(invariants.Source...)
+		flow := newEpochFlow(r, pkgs)
 		var funcs []*epochFunc
 		reachable := map[*types.Package]bool{}
-		for _, pkg := range r.TypedPackages(invariants.Source...) {
-			relevant := hasWorktreeDependency(pkg.Types, reachable)
+		for _, pkg := range pkgs {
+			relevant := flow.reaches(pkg.Types, reachable)
 			for _, f := range pkg.Files {
 				if relevant {
 					f.Funcs(func(fn *ast.FuncDecl) {
-						funcs = append(funcs, inspectEpochFunc(r, pkg.Info, f, fn, epoch.Type()))
+						funcs = append(funcs, inspectEpochFunc(r, pkg.Info, f, fn, flow))
 					})
 				}
 			}
@@ -110,26 +105,6 @@ func epochFuncs(r *invariants.Run) []*epochFunc {
 		propagateWatchCoverage(funcs, func(fn *epochFunc) *bool { return &fn.credential.covered })
 		return funcs, nil
 	})
-}
-
-// An epoch can arrive through another package's result type, even without
-// a direct import. Packages with no import path to either the epoch or its
-// stored inventory token cannot compare them or reach the watch methods.
-func hasWorktreeDependency(pkg *types.Package, memo map[*types.Package]bool) bool {
-	if result, seen := memo[pkg]; seen {
-		return result
-	}
-	if pkg.Path() == internalPath+"repochange" || pkg.Path() == internalPath+"db" || pkg.Path() == internalPath+"sourceledger" {
-		return true
-	}
-	memo[pkg] = false
-	for _, dep := range pkg.Imports() {
-		if hasWorktreeDependency(dep, memo) {
-			memo[pkg] = true
-			break
-		}
-	}
-	return memo[pkg]
 }
 
 // visitCall records what a call says about either watch stream.
@@ -153,11 +128,9 @@ func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
 	fn.calls = append(fn.calls, callee)
 }
 
-func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, generation types.Type) *epochFunc {
+func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, flow *epochFlow) *epochFunc {
 	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
 	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
-	reader := generationReader{info: info, generation: generation}
-	reader.trackLocals(fn.Body)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.Ident:
@@ -165,7 +138,7 @@ func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFi
 				out.credential.covered = true
 			}
 		case *ast.BinaryExpr:
-			if (node.Op == token.EQL || node.Op == token.NEQ) && reader.compares(r, file, node) {
+			if (node.Op == token.EQL || node.Op == token.NEQ) && flow.compares(r, info, file, node) {
 				out.worktree.trusts = node.Pos()
 			}
 		case *ast.CallExpr:
@@ -249,84 +222,6 @@ func namesEpoch(expr ast.Expr) bool {
 	return found
 }
 
-// generationReader recognizes expressions that carry a worktree generation,
-// including locals assigned from one.
-type generationReader struct {
-	info       *types.Info
-	generation types.Type
-	locals     map[types.Object]bool
-}
-
-func (g *generationReader) trackLocals(body *ast.BlockStmt) {
-	g.locals = map[types.Object]bool{}
-	mark := func(name, value ast.Expr) bool {
-		id, ok := ast.Unparen(name).(*ast.Ident)
-		if !ok || id.Name == "_" || !g.carries(value) {
-			return false
-		}
-		obj := g.info.ObjectOf(id)
-		if obj == nil || g.locals[obj] {
-			return false
-		}
-		g.locals[obj] = true
-		return true
-	}
-	for changed := true; changed; {
-		changed = false
-		ast.Inspect(body, func(n ast.Node) bool {
-			switch stmt := n.(type) {
-			case *ast.AssignStmt:
-				if len(stmt.Lhs) == len(stmt.Rhs) {
-					for i, lhs := range stmt.Lhs {
-						changed = mark(lhs, stmt.Rhs[i]) || changed
-					}
-				}
-			case *ast.ValueSpec:
-				if len(stmt.Names) == len(stmt.Values) {
-					for i, name := range stmt.Names {
-						changed = mark(name, stmt.Values[i]) || changed
-					}
-				}
-			}
-			return true
-		})
-	}
-}
-
-// compares reports an equality between generations or their fields. A
-// different epoch type or a presence check cannot establish freshness.
-func (g *generationReader) compares(r *invariants.Run, file *invariants.GoFile, expr *ast.BinaryExpr) bool {
-	carries := false
-	for _, operand := range []ast.Expr{expr.X, expr.Y} {
-		typ := g.info.TypeOf(operand)
-		if typ == nil || typ == types.Typ[types.Invalid] {
-			if file.Imports("C") {
-				continue // a C value is never a worktree generation
-			}
-			r.Fatalf("%s: comparison operand has no resolved type", file.Site(operand.Pos()))
-		}
-		if g.info.Types[operand].Value != nil || typ == types.Typ[types.UntypedNil] {
-			return false
-		}
-		carries = carries || g.carries(operand)
-	}
-	return carries
-}
-
-func (g *generationReader) carries(expr ast.Expr) bool {
-	expr = ast.Unparen(expr)
-	if typ := g.info.TypeOf(expr); typ != nil && types.Identical(pointee(typ), g.generation) {
-		return true
-	}
-	switch e := expr.(type) {
-	case *ast.Ident:
-		return g.locals[g.info.Uses[e]]
-	case *ast.SelectorExpr:
-		return worktreeField(g.info, e, g.generation)
-	}
-	return false
-}
-
 func pointee(t types.Type) types.Type {
 	t = types.Unalias(t)
 	if ptr, ok := t.(*types.Pointer); ok {
@@ -338,34 +233,6 @@ func pointee(t types.Type) types.Type {
 func namedType(t types.Type, pkg, name string) bool {
 	named, ok := pointee(t).(*types.Named)
 	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkg && named.Obj().Name() == name
-}
-
-// Source inventory persists the ChangeToken of worktree generations as a
-// string. Compare the declaring type as well as the field name.
-func worktreeField(info *types.Info, sel *ast.SelectorExpr, generation types.Type) bool {
-	if info.Selections[sel] == nil {
-		return false
-	}
-	t := pointee(info.TypeOf(sel.X))
-	if types.Identical(t, generation) {
-		return true
-	}
-	named, ok := t.(*types.Named)
-	if !ok || named.Obj().Pkg() == nil {
-		return false
-	}
-	field := sel.Sel.Name
-	switch named.Obj().Pkg().Path() + "." + named.Obj().Name() {
-	case internalPath + "repochange.Event":
-		return field == "EpochBootID" || field == "WorktreeEpoch" || field == "FirstWorktreeEpoch"
-	case internalPath + "sourceledger.InventoryState":
-		return field == "EpochToken"
-	case internalPath + "sourceledger.InventoryRequest":
-		return field == "requestedEpoch"
-	case internalPath + "db.GetSourceInventoryStateRow", internalPath + "db.SourceInventoryState":
-		return field == "CompletedEpoch" || field == "RequestedEpoch"
-	}
-	return false
 }
 
 // Follow declared call edges backwards. Receiver identity matters even when

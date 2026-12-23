@@ -23,7 +23,6 @@ const sessionYAML = "lycaon/config/packs/painted-wolf/platform/host/session.yaml
 var derivedSessionLimits = []string{"max_tool_result_bytes", "max_coordinator_loop_cycles"}
 
 var sessionCatalog = []invariants.Invariant{{
-	// Catalog scenario spill paths use the host-data-relative wire form.
 	Name:    "catalog-spill-path-fixtures-are-relative",
 	Claim:   "Scenario spill paths must be relative to the host data directory.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/tooloutput", "IsAgentWireSpillRel")},
@@ -45,8 +44,6 @@ var sessionCatalog = []invariants.Invariant{{
 		}
 	},
 }, {
-	// A gate's satisfy arm is live: some bundled phase lists the gate under
-	// the matching advance policy.
 	Name:    "gate-feedback-satisfy-arms-are-selectable",
 	Claim:   "Each gate feedback satisfy arm must match a phase advance policy.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "EffectiveAdvancePolicy")},
@@ -76,7 +73,6 @@ var sessionCatalog = []invariants.Invariant{{
 		}
 	},
 }, {
-	// session.yaml sets exactly the session limits that are not derived.
 	Name:    "session-yaml-keys-match-session-limits",
 	Claim:   "Session defaults must declare exactly the non-derived limits.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/settings", "SessionLimits"), invariants.File(sessionYAML)},

@@ -10,11 +10,8 @@ import (
 )
 
 var processLifetime = []invariants.Invariant{{
-	// A collector may abandon a stream on its error path, so every hand-off
-	// send in the streaming path selects on ctx.Done(); a bare send strands
-	// the producer and holds the response body with it.
 	Name:    "stream-producer-sends-stay-cancelable",
-	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(), a bare send strands the producer and holds the response body with it.",
+	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(); a bare send strands the producer and holds the response body with it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/llm/modelcall", "StreamChunk")},
 	Check: func(r *invariants.Run) {
 		channels := 0
@@ -27,8 +24,6 @@ var processLifetime = []invariants.Invariant{{
 		r.Expect(channels, "stream-chunk channels in internal/llm")
 	},
 }, {
-	// Program lookups use the engine's resolved PATH: a GUI-launched engine
-	// inherits a minimal process PATH that misses tools every child can run.
 	Name:    "program-lookups-use-the-resolved-path",
 	Claim:   "Program lookups use the engine's resolved PATH: a GUI-launched engine inherits a minimal process PATH that misses tools every child can run.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "LookPath"), invariants.Func("internal/exec", "EffectivePathValue")},
@@ -172,9 +167,8 @@ func streamChunkChannels(f *ast.File) map[string]bool {
 }
 
 var workerViews = []invariants.Invariant{{
-	// A worker view is served inside the engine, so a child entering one
-	// before exec can hang the engine under GC. Processes start through
-	// internal/exec, whose helper enters the directory after exec.
+	// The engine serves the view itself, so a child that enters it before exec can
+	// hang the engine.
 	Name:    "worker-view-processes-enter-through-the-launch-helper",
 	Claim:   "Worker view processes use the launch helper to avoid entering an in-process mount before exec.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/exec", "ExecOpts.Dir")},
@@ -194,9 +188,6 @@ var workerViews = []invariants.Invariant{{
 		}
 	},
 }, {
-	// View path consumers flush through internal/fssync and map nothing: the
-	// server runs in this process, so a blocking flush or page fault there
-	// can stop the engine.
 	Name:    "view-path-consumers-flush-through-fssync",
 	Claim:   "View path consumers flush through internal/fssync and map nothing: the server runs in this process, so a blocking flush or page fault there can stop the engine.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/fssync")},
@@ -214,15 +205,12 @@ var workerViews = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Worker summary cards are append-only: only workerCompletionMessage
-	// constructs new api.Message values carrying WorkerSummary (outside
-	// declared SQL hydration and compaction round-trip projection), and
-	// internal/session/workerresults never invokes typed transcript-update
-	// methods on persisted rows.
 	Name:  "worker-summary-cards-append-through-cards-project",
-	Claim: "Worker summary cards are appended once and never rewritten.",
+	Claim: "Worker summary cards are appended once and never rewritten, so only workerCompletionMessage builds one and worker results reach no query that updates messages.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/session/workerresults", "Cards.ProjectOccurrence"),
+		invariants.Decl("internal/session/workerresults", "TranscriptWriter"),
+		invariants.Package("internal/session/store"),
 		invariants.Decl("pkg/api", "Message.WorkerSummary"),
 	},
 	Exempt: []invariants.Exemption{
@@ -230,35 +218,24 @@ var workerViews = []invariants.Invariant{{
 		{Key: "github.com/lycaon/lycaon/internal/messageview.TranscriptMessagesWithContext", Reason: "read-only transcript view projection attaches latest persisted summary onto in-memory api.Message before wire conversion"},
 	},
 	Check: func(r *invariants.Run) {
-		const (
-			workerResultsPkg = "github.com/lycaon/lycaon/internal/session/workerresults"
-			ownerSymbol      = workerResultsPkg + ".workerCompletionMessage"
-		)
+		const ownerSymbol = workerResultsPath + ".workerCompletionMessage"
+		pkgs := r.TypedPackages(invariants.Source...)
+		updates := loadTranscriptUpdates(r, pkgs)
 		writes := 0
-		workerResultsPkgs := 0
-		for _, pkg := range r.TypedPackages(invariants.Source...) {
-			pkgPath := pkg.Path
-			if pkgPath == workerResultsPkg {
-				workerResultsPkgs++
+		for _, pkg := range pkgs {
+			if pkg.Path == workerResultsPath {
+				reportCardUpdates(r, pkg, updates)
 			}
-			syntax := pkg.Syntax()
-			for i, f := range pkg.Files {
-				if pkgPath == workerResultsPkg {
-					r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
-						r.ReportAt(ref.Pos, f.Site(ref.Pos), "workerresults names transcript update %s; append worker summaries through Cards.ProjectOccurrence", ref.Object)
-					}, transcriptUpdates...)
-				}
-				inspectWorkerSummaryWrites(pkg.Info, syntax[i], func(pos token.Pos, owner string) {
+			for _, file := range pkg.Syntax() {
+				inspectWorkerSummaryWrites(pkg.Info, file, func(pos token.Pos, owner string) {
 					writes++
-					if owner == ownerSymbol {
-						return
+					if owner != ownerSymbol {
+						r.ReportAt(pos, owner, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", owner)
 					}
-					r.ReportAt(pos, owner, "%s writes api.Message.WorkerSummary outside workerCompletionMessage", owner)
 				})
 			}
 		}
 		r.Expect(writes, "typed writes to api.Message.WorkerSummary")
-		r.Expect(workerResultsPkgs, "typed package internal/session/workerresults")
 	},
 }}
 
@@ -339,14 +316,6 @@ func isAPIMessageWorkerSummarySelection(sel *types.Selection) bool {
 		return false
 	}
 	return isAPIMessageType(sel.Recv()) && isAPIMessageWorkerSummaryField(sel.Obj())
-}
-
-// transcriptUpdates are the methods that rewrite a persisted message.
-var transcriptUpdates = []invariants.Identity{
-	{Pkg: "github.com/lycaon/lycaon/internal/db", Recv: "Queries", Name: "UpdateMessage"},
-	{Pkg: "github.com/lycaon/lycaon/internal/db", Recv: "Queries", Name: "UpdateMessageToolResult"},
-	{Pkg: "github.com/lycaon/lycaon/internal/session/store", Recv: "TranscriptRepository", Name: "UpdateMessage"},
-	{Pkg: "github.com/lycaon/lycaon/internal/session/transcript", Recv: "Transcript", Name: "UpdateMessage"},
 }
 
 // setsCommandDir recognizes `<cmd>.Dir = ...`, including tuple assignments, and `exec.Cmd{Dir: ...}`.

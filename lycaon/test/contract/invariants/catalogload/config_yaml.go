@@ -122,7 +122,6 @@ var strictConfigRows = []strictCheck{
 }
 
 var configYAML = []invariants.Invariant{{
-	// Every bundled YAML document parses.
 	Name:    "config-yaml-is-syntactically-valid",
 	Claim:   "Every configuration YAML document must parse.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config")},
@@ -143,7 +142,6 @@ var configYAML = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Bundled files carry only fields their production type declares.
 	Name:    "config-yaml-parses-strictly-against-its-type",
 	Claim:   "Each typed configuration file must conform to its declared decoder.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config")},
