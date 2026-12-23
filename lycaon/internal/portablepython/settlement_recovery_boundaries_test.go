@@ -442,9 +442,8 @@ open("a.txt", "w").write("agent-edit")
 	}
 }
 
-// A program does not run when its database authority cannot be loaded, or while
-// another service holds the same call.
-func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T) {
+// A program does not run when its database authority cannot be loaded.
+func TestAttachWorkspaceSettlementFailClosed(t *testing.T) {
 	t.Run("database_authority_error_fails_closed", func(t *testing.T) {
 		receiptDir := t.TempDir()
 		workDir := t.TempDir()
@@ -537,55 +536,5 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 		if err != nil || !ok || dec.Kind != portablepython.CommitKindFileOnly || dec.Decision != portablepython.DatabasePublished {
 			t.Fatalf("expected persisted file_only receipt, ok=%t err=%v dec=%+v", ok, err, dec)
 		}
-	})
-
-	t.Run("cross_service_acquire_serializes_duplicates", func(t *testing.T) {
-		receiptDir := t.TempDir()
-		store1, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "store1", err)
-		store2, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "store2", err)
-
-		release1, err := store1.Acquire(t.Context(), "shared-exec-id")
-		testutil.FailErr(t, "store1 acquire", err)
-
-		contended := make(chan struct{}, 1)
-		store2.OnLockContention = func(string) {
-			select {
-			case contended <- struct{}{}:
-			default:
-			}
-		}
-
-		cancelCtx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		acquireErr := make(chan error, 1)
-		go func() {
-			rel, err := store2.Acquire(cancelCtx, "shared-exec-id")
-			if err == nil {
-				rel()
-			}
-			acquireErr <- err
-		}()
-
-		select {
-		case <-contended:
-			// Observed real OS-level lock contention on store2; now cancel explicitly.
-			cancel()
-		case err := <-acquireErr:
-			release1()
-			t.Fatalf("second independent store returned before contention was observed: err=%v", err)
-		}
-
-		if err := <-acquireErr; !errors.Is(err, context.Canceled) {
-			release1()
-			t.Fatalf("expected context.Canceled after explicit cancel under contention, got %v", err)
-		}
-
-		release1()
-		store2.OnLockContention = nil
-		release2, err := store2.Acquire(t.Context(), "shared-exec-id")
-		testutil.FailErr(t, "store2 acquire after release", err)
-		release2()
 	})
 }

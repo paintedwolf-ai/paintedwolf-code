@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/filelock"
 )
 
 // unfinished reports whether d left work that a later program must complete.
@@ -84,27 +82,17 @@ func (s *SettlementReceiptStore) scanUnsettled() []error {
 	return errs
 }
 
-// claim takes a receipt no running program holds, here or in another process.
-func (s *SettlementReceiptStore) claim(executionID string) (func(), bool, error) {
+// claim takes a receipt that no running program holds.
+func (s *SettlementReceiptStore) claim(executionID string) (func(), bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.inflight[executionID] != nil {
-		s.mu.Unlock()
-		return nil, false, nil
+		return nil, false
 	}
 	slot := &inflightSlot{ch: make(chan struct{}, 1), refs: 1}
 	slot.ch <- struct{}{}
 	s.inflight[executionID] = slot
-	s.mu.Unlock()
-	release := func() { s.releaseSlot(executionID, slot) }
-	if s.dir == "" {
-		return release, true, nil
-	}
-	unlock, locked, err := s.tryFileLock(executionID)
-	if err != nil || !locked {
-		release()
-		return nil, false, err
-	}
-	return func() { unlock(); release() }, true, nil
+	return func() { s.releaseSlot(executionID, slot) }, true
 }
 
 func (s *SettlementReceiptStore) releaseSlot(executionID string, slot *inflightSlot) {
@@ -115,16 +103,4 @@ func (s *SettlementReceiptStore) releaseSlot(executionID string, slot *inflightS
 	if slot.refs == 0 {
 		delete(s.inflight, executionID)
 	}
-}
-
-func (s *SettlementReceiptStore) tryFileLock(executionID string) (func(), bool, error) {
-	f, err := filelock.Open(filepath.Join(s.dir, ".locks", hashKey(executionID)+".lock"))
-	if err != nil {
-		return nil, false, fmt.Errorf("open settlement lock file: %w", err)
-	}
-	locked, err := filelock.TryExclusive(f)
-	if err != nil || !locked {
-		return nil, false, errors.Join(err, f.Close())
-	}
-	return func() { _ = filelock.Unlock(f); _ = f.Close() }, true, nil
 }

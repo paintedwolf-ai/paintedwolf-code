@@ -642,11 +642,12 @@ func (s *Service) recoverAbandoned(
 		if id == execID || ctx.Err() != nil {
 			continue
 		}
-		release, claimed, err := receipts.claim(id)
-		if err == nil && claimed {
-			_, err = replayOrReconcileSettlement(ctx, req, id, receipts, store, nil, rootSpecs)
-			release()
+		release, claimed := receipts.claim(id)
+		if !claimed {
+			continue
 		}
+		_, err := replayOrReconcileSettlement(ctx, req, id, receipts, store, nil, rootSpecs)
+		release()
 		if err != nil {
 			slog.WarnContext(ctx, "recover unfinished Python settlement", "execution_id", id, "error", err)
 		}

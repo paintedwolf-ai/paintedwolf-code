@@ -180,13 +180,14 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
 	s.databases.SettlementStore = nil
 	files := pythondocuments.NewMemoryDocumentStore()
+	var receipts *portablepython.SettlementReceiptStore
 	run := func(id, session, code string) *portablepython.ToolResponse {
 		t.Helper()
 		resp, err := newDurablePortablePythonService(t, receiptDir).ExecuteTool(t.Context(), portablepython.ToolRequest{
 			ExecutionID: id, CallID: id, SessionID: session, Actor: "coordinator", View: "primary", Surface: "agent",
 			Store:      files,
 			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
-			Settlement: portablepython.SettlementOptions{ProjectID: "project"},
+			Settlement: portablepython.SettlementOptions{ProjectID: "project", Store: receipts},
 			Databases:  portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 			RawArgs:    map[string]any{"code": code},
 		})
@@ -209,9 +210,10 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 	if got := run("other", "another session", look); got.Stdout != "False\n" {
 		t.Fatalf("another session finished the change: %q", got.Stdout)
 	}
-	holder, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "holder", err)
-	release, err := holder.Acquire(t.Context(), "first")
+	var err error
+	receipts, err = portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "receipts", err)
+	release, err := receipts.Acquire(t.Context(), "first")
 	testutil.FailErr(t, "hold receipt", err)
 	if got := run("during", "session", look); got.Stdout != "False\n" {
 		t.Fatalf("claimed a held settlement: %q", got.Stdout)
@@ -220,7 +222,7 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 	if got := run("later", "session", look); got.Stdout != "True\n" {
 		t.Fatalf("left the settlement unfinished: %q", got.Stdout)
 	}
-	dec, ok, err := holder.Load("first")
+	dec, ok, err := receipts.Load("first")
 	if err != nil || !ok || dec.Decision != portablepython.DatabasePublished || dec.OutboxCleanupPending {
 		t.Fatalf("receipt %+v %v %v", dec, ok, err)
 	}

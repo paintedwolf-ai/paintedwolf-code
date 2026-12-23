@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -286,9 +285,8 @@ type SettlementReceiptStore struct {
 	inflight map[string]*inflightSlot
 	// unsettled is every receipt with work left, read once from dir and then
 	// kept by Save.
-	unsettled        map[string]SettlementScope
-	OnLockContention func(executionID string)
-	BeforeSave       func(decision SettlementDecision) error
+	unsettled  map[string]SettlementScope
+	BeforeSave func(decision SettlementDecision) error
 }
 
 // NewSettlementReceiptStore opens or creates a disk-backed receipt store at
@@ -313,28 +311,8 @@ func hashKey(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *SettlementReceiptStore) acquireFileLock(ctx context.Context, executionID string) (func(), error) {
-	if s.dir == "" {
-		return func() {}, nil
-	}
-	for {
-		release, locked, err := s.tryFileLock(executionID)
-		if err != nil || locked {
-			return release, err
-		}
-		if s.OnLockContention != nil {
-			s.OnLockContention(executionID)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
-}
-
-// Acquire serializes concurrent invocations with the same executionID across
-// both goroutines and independent Service instances sharing s.dir.
+// Acquire waits until no other call with this executionID runs. The engine's
+// claim on its store keeps a second process away from the same receipts.
 func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string) (func(), error) {
 	if s == nil || executionID == "" {
 		return func() {}, nil
@@ -348,19 +326,9 @@ func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string
 	slot.refs++
 	s.mu.Unlock()
 
-	releaseSlot := func() { s.releaseSlot(executionID, slot) }
-
 	select {
 	case slot.ch <- struct{}{}:
-		releaseFile, err := s.acquireFileLock(ctx, executionID)
-		if err != nil {
-			releaseSlot()
-			return nil, err
-		}
-		return func() {
-			releaseFile()
-			releaseSlot()
-		}, nil
+		return func() { s.releaseSlot(executionID, slot) }, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		slot.refs--
