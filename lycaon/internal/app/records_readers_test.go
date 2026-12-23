@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -20,18 +21,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type stubScaffoldVars struct {
-	vars map[string]any
-}
-
-func (s *stubScaffoldVars) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
-	return s.vars, nil
-}
-
-func questionReaders(store *db.Store, vars recordsScaffoldVarsSource, reach recordrelations.Reach) *recordrelations.Readers {
+func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	newQuestionReadersBinder(store, vars)(reach, readers)
+	newQuestionReadersBinder(store)(reach, readers)
 	return readers
+}
+
+func setPendingFeedback(t *testing.T, store *db.Store, sessionID string, pending bool) {
+	t.Helper()
+	_, err := store.ExecContext(t.Context(), `
+		UPDATE workflow_runs SET vars_json = json_object('user_feedback', json_object('phase-1', json_object('pending', json(?))))
+		WHERE session_id = ?`, strconv.FormatBool(pending), sessionID)
+	testutil.FailErr(t, "set pending feedback", err)
 }
 
 func openHostRecordsTestDB(t *testing.T) *db.Store {
@@ -45,13 +46,13 @@ func openHostRecordsTestDB(t *testing.T) *db.Store {
 func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	ctx := t.Context()
 	store := openHostRecordsTestDB(t)
-	wf := &stubScaffoldVars{vars: map[string]any{}}
+	testdbseed.InsertSessionWorkflowRun(t, store, "run-1", "coord-1", "running")
 
 	reach := recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},
 	}
-	readers := questionReaders(store, wf, reach)
+	readers := questionReaders(store, reach)
 
 	// 1. Fresh session: workers_idle=met, scans_settled=met, user_input=met.
 	reqs, err := readers.Requirements(ctx, recordrelations.Request{})
@@ -64,8 +65,8 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 		t.Fatalf("initial requirements = %v, want all met", got)
 	}
 
-	// 2. Pending user input flips user_input to open via real scaffoldvars.HasPendingUserInput.
-	wf.vars = map[string]any{"user_feedback": map[string]any{"phase-1": map[string]any{"pending": true}}}
+	// 2. Pending user input flips user_input to open.
+	setPendingFeedback(t, store, "coord-1", true)
 	reqs, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}})
 	testutil.FailErr(t, "read user_input open", err)
 	if len(reqs) != 1 || reqs[0].State != "open" {
@@ -155,7 +156,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	w.PrerequisiteBlocked(ctx, "coord-1", "job-cancel-cp", "job-fail-cp", "failed")
 
 	// Read events through the real host records assembly to verify every producer!
-	readers := questionReaders(store, &stubScaffoldVars{}, recordrelations.Reach{
+	readers := questionReaders(store, recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},
 	})

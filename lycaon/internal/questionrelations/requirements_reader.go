@@ -151,7 +151,7 @@ func readUserInputRequirement(ctx context.Context, rc ReaderContext, sessionID, 
 	if rc.Guards.HasPendingUserInput == nil {
 		return recordrelations.RequirementsRow{}, fmt.Errorf("%w: HasPendingUserInput", ErrGuardUnavailable)
 	}
-	pending, err := rc.Guards.HasPendingUserInput(ctx, sessionID)
+	pending, err := rc.Guards.HasPendingUserInput(ctx, rc.Tx, sessionID)
 	if err != nil {
 		return recordrelations.RequirementsRow{}, err
 	}

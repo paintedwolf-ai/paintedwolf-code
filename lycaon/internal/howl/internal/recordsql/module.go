@@ -24,6 +24,7 @@ type Module struct {
 	readers   map[string]*recordrelations.Readers
 	reach     map[string]*recordrelations.Reach
 	statement context.Context
+	release   func()
 	reads     map[string][]recordrelations.ReadRow
 	readCols  map[string]map[string]bool
 	untrusted bool
@@ -98,8 +99,10 @@ func (m *Module) Unbind(alias string) {
 }
 
 // Begin starts a statement: each reader runs at most once per distinct
-// argument set within it.
+// argument set within it, and the readers share one statement context.
 func (m *Module) Begin(ctx context.Context) {
+	m.End()
+	ctx, m.release = recordrelations.WithStatement(ctx)
 	m.statement, m.reads, m.readCols, m.untrusted, m.Calls, m.failure = ctx, map[string][]recordrelations.ReadRow{}, nil, false, 0, nil
 }
 
@@ -118,8 +121,13 @@ func (m *Module) Untrusted() bool { return m.untrusted }
 // SQLite carries only a message across the cursor boundary.
 func (m *Module) Failure() error { return m.failure }
 
-// End releases the statement's rows.
-func (m *Module) End() { m.statement, m.reads, m.readCols = nil, nil, nil }
+// End releases the statement's rows and what its readers shared.
+func (m *Module) End() {
+	if m.release != nil {
+		m.release()
+	}
+	m.release, m.statement, m.reads, m.readCols = nil, nil, nil, nil
+}
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {

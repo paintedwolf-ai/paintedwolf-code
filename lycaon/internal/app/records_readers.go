@@ -9,47 +9,65 @@ import (
 	"github.com/lycaon/lycaon/internal/questionrelations"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workflow/persistence"
+	workflowruntime "github.com/lycaon/lycaon/internal/workflow/runtime"
 )
 
 type recordsReadTxDB interface {
-	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+	BeginReadTx(ctx context.Context) (*sql.Tx, error)
 }
 
-type recordsScaffoldVarsSource interface {
-	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
+// recordSnapshot is what every question relation in one statement reads: one
+// state of the database at one time.
+type recordSnapshot struct {
+	tx  *sql.Tx
+	now time.Time
 }
 
-// newQuestionReadersBinder returns the binder that adds the computed question,
-// detail, and time relations to an invocation's readers, using the pinned
-// reach, a read-only SQLite snapshot transaction, and real host guard facts
-// (WorkerCycleIsIdle and scaffoldvars.HasPendingUserInput).
-func newQuestionReadersBinder(database recordsReadTxDB, workflows recordsScaffoldVarsSource) func(recordrelations.Reach, *recordrelations.Readers) {
+func openRecordSnapshot(ctx context.Context, database recordsReadTxDB) (recordSnapshot, func(), error) {
+	return recordrelations.Shared(ctx, database, func(ctx context.Context) (recordSnapshot, func(), error) {
+		tx, err := database.BeginReadTx(ctx)
+		if err != nil {
+			return recordSnapshot{}, nil, fmt.Errorf("begin records read tx: %w", err)
+		}
+		return recordSnapshot{tx: tx, now: time.Now()}, func() { _ = tx.Rollback() }, nil
+	})
+}
+
+// newQuestionReadersBinder returns the binder that adds the question, detail and
+// time relations to an invocation's readers, as its reach allows.
+func newQuestionReadersBinder(database recordsReadTxDB) func(recordrelations.Reach, *recordrelations.Readers) {
+	guards := questionrelations.GuardFacts{
+		WorkerCycleIsIdle:   workeroutcomes.TxWorkerCycleIsIdle,
+		HasPendingUserInput: pendingUserInput,
+	}
 	return func(reach recordrelations.Reach, readers *recordrelations.Readers) {
-		guards := questionrelations.GuardFacts{
-			WorkerCycleIsIdle: workeroutcomes.TxWorkerCycleIsIdle,
-		}
-		if workflows != nil {
-			guards.HasPendingUserInput = func(ctx context.Context, sessionID string) (bool, error) {
-				vars, err := workflows.ScaffoldVarsForSession(ctx, sessionID)
-				if err != nil {
-					return false, err
-				}
-				return scaffoldvars.HasPendingUserInput(vars), nil
-			}
-		}
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			snapshot, release, err := openRecordSnapshot(ctx, database)
 			if err != nil {
-				return questionrelations.ReaderContext{}, fmt.Errorf("begin records read tx: %w", err)
+				return questionrelations.ReaderContext{}, err
 			}
 			return questionrelations.ReaderContext{
-				Tx:      tx,
+				Tx:      snapshot.tx,
 				Reach:   reach,
 				Guards:  guards,
-				Now:     time.Now,
-				Release: func() { _ = tx.Rollback() },
+				Now:     func() time.Time { return snapshot.now },
+				Release: release,
 			}, nil
 		})
 	}
+}
+
+// pendingUserInput reports whether the session's governing run awaits the user.
+func pendingUserInput(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error) {
+	run, vars, err := persistence.ActiveStateInTx(ctx, tx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	run, err = workflowruntime.RunUnderMode(ctx, sessionID, run, func(ctx context.Context, id string) (store.RootAuthority, error) {
+		return store.EffectiveModeInTx(ctx, tx, id)
+	})
+	return run != nil && scaffoldvars.HasPendingUserInput(vars), err
 }

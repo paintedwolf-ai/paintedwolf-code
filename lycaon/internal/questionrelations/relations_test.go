@@ -47,7 +47,7 @@ func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 		WorkerCycleIsIdle: func(context.Context, *sql.Tx, string) (bool, error) {
 			return idle, nil
 		},
-		HasPendingUserInput: func(context.Context, string) (bool, error) {
+		HasPendingUserInput: func(context.Context, *sql.Tx, string) (bool, error) {
 			return pendingInput, nil
 		},
 	}

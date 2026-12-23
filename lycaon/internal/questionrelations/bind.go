@@ -23,8 +23,9 @@ type GuardFacts struct {
 	// workers_idle; nil returns ErrGuardUnavailable.
 	WorkerCycleIsIdle func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
 	// HasPendingUserInput reports whether user input is waiting to be handled
-	// in sessionID. Required for user_input; nil returns ErrGuardUnavailable.
-	HasPendingUserInput func(ctx context.Context, sessionID string) (bool, error)
+	// in sessionID, as tx sees it. Required for user_input; nil returns
+	// ErrGuardUnavailable.
+	HasPendingUserInput func(ctx context.Context, tx *sql.Tx, sessionID string) (bool, error)
 }
 
 // ReaderContext holds the pinned authority, clock, and read transaction for
@@ -41,8 +42,8 @@ type ReaderContext struct {
 	// DefaultZone is the resolved IANA zone name for calendar reads without a
 	// zone constraint. Empty or "Local" falls back to "UTC".
 	DefaultZone string
-	// Release, when non-nil, is invoked by BindReaders after the relation read
-	// finishes (for example to roll back a per-read read-only transaction).
+	// Release, when non-nil, is invoked by BindReaders after the relation read.
+	// It does nothing while Tx belongs to the statement.
 	Release func()
 }
 

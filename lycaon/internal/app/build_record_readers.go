@@ -21,11 +21,7 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRecordTopologyBinder(b.bindCoordinationTopology)
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindCoordinationReaders)
 	if b.storage.Database != nil {
-		var workflowVars recordsScaffoldVarsSource
-		if b.workflows != nil && b.workflows.Manager != nil {
-			workflowVars = b.workflows.Manager.Policy
-		}
-		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database, workflowVars))
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
 	}
 }
 
