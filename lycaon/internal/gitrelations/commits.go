@@ -18,6 +18,7 @@ const commitLogFormat = "%H%x00%aI%x00%cI%x00%P%x00%s"
 
 // Commits reads git_commits for the actor's branch view.
 func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+	ctx = scoped(ctx)
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
@@ -53,6 +54,9 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 		sha, ok := shaVal.(string)
 		if !ok || len(sha) != len(view.tipSHA) || !isCanonicalHex(sha) {
 			return nil, gaps, nil
+		}
+		if err := r.chargeCommit(ctx); err != nil {
+			return nil, nil, err
 		}
 		reachable, unreadable, err := r.isReachableFrom(ctx, repo.Root, sha, view.tipSHA)
 		if err != nil {

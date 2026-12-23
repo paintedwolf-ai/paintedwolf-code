@@ -50,12 +50,15 @@ type dbTableKey struct {
 	table string
 }
 
-func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[string]bool) rowCreditPlan {
-	if p == nil || len(recordsSchemas) == 0 {
+// planRowCredit decides which delivered columns identify and carry one record.
+// servedBy names the schemas whose table of that name is a bound relation, so a
+// table the statement's author made under a relation's name never earns credit.
+func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string) rowCreditPlan {
+	if p == nil {
 		return rowCreditPlan{}
 	}
 	shape := admit.ClassifySelect(p)
-	readEvidence := evidenceRelationsRead(p, shape, recordsSchemas)
+	readEvidence := evidenceRelationsRead(p, shape, servedBy)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
@@ -68,14 +71,14 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 		return uncreditedPlan(readEvidence, reason)
 	}
 
-	// Map unmodified source columns by (bound records schema, folded table) -> folded origin column -> index.
-	// Columns from non-record schemas (e.g. temp or root namesakes) are ignored.
+	// Map unmodified source columns by (serving schema, folded table) -> folded origin column -> index.
+	// Namesakes in schemas that do not serve the relation are ignored.
 	unmodified := map[dbTableKey]map[string]int{}
 	for i, col := range cols {
 		db := admit.Fold(col.DatabaseName)
 		table := admit.Fold(col.TableName)
 		origin := admit.Fold(col.OriginName)
-		if !recordsSchemas[db] || table == "" || origin == "" {
+		if table == "" || origin == "" || !slices.Contains(servedBy(table), db) {
 			continue
 		}
 		key := dbTableKey{db: db, table: table}
@@ -95,7 +98,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 	var candidates []candidate
 	for _, rel := range readEvidence {
 		tableKey := admit.Fold(string(rel.Name))
-		for db := range recordsSchemas {
+		for _, db := range servedBy(tableKey) {
 			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
 			if len(byCol) == 0 {
 				continue
@@ -132,7 +135,10 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 	tableKey := admit.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
 	count, nullable := ref.CountForSchema(cand.db, true)
-	if !ok || count != 1 || nullable {
+	// A view hides how often it reads the relation, so its identity and content
+	// columns can come from different rows.
+	throughView := p.ThroughView[admit.Object{DB: cand.db, Name: tableKey}]
+	if !ok || count != 1 || nullable || throughView {
 		return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
 	}
 
@@ -156,7 +162,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[s
 	}
 }
 
-func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, recordsSchemas map[string]bool) []recordrelations.Relation {
+func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []recordrelations.Relation {
 	seen := map[recordrelations.Name]bool{}
 	var out []recordrelations.Relation
 	add := func(name string) {
@@ -169,7 +175,7 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, recordsSchema
 	}
 	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
-		if recordsSchemas[admit.Fold(obj.DB)] {
+		if slices.Contains(servedBy(obj.Name), admit.Fold(obj.DB)) {
 			add(obj.Name)
 		} else if obj.DB != "" {
 			nonRecordRead[admit.Fold(obj.Name)] = true
@@ -177,12 +183,12 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, recordsSchema
 	}
 	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
 	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
-	// references bound to a records schema when not shadowed by a non-record read.
+	// references a schema serves when not shadowed by a non-record read.
 	for name, ref := range shape.Tables {
 		if nonRecordRead[name] {
 			continue
 		}
-		for db := range recordsSchemas {
+		for _, db := range servedBy(name) {
 			if count, _ := ref.CountForSchema(db, true); count > 0 {
 				add(name)
 				break

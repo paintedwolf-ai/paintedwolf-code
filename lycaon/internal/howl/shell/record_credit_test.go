@@ -298,6 +298,30 @@ func TestRecordCreditSchemaOriginNamesakeAndSingleRefJoin(t *testing.T) {
 	}
 }
 
+// A view never lends one row's identity to another row's content.
+func TestRecordCreditStopsAtViews(t *testing.T) {
+	h := creditRecordsHost{testHost: graphHost(t), readers: seededRecordReaders()}
+	const direct = "SELECT message_id, body FROM messages"
+	const paired = "CREATE TEMP VIEW v AS SELECT a.message_id, b.body FROM messages a JOIN messages b ON a.message_id <> b.message_id; "
+	for _, tc := range []struct {
+		name, sql string
+		credited  int
+	}{
+		{"direct", direct, 2},
+		{"view over a self join", paired + "SELECT message_id, body FROM v", 0},
+		{"the same view beside one direct reference", paired + "SELECT v.message_id, v.body FROM v JOIN messages m ON m.message_id = v.message_id", 0},
+	} {
+		var out mappedBuffer
+		res, err := Run(t.Context(), Invocation{Args: []string{"-readonly", recordsPath, tc.sql}, Broker: h, Budget: h, OperationID: "views", Stdout: &out, Stderr: io.Discard})
+		if err != nil || res.Status != 0 {
+			t.Fatalf("%s: res=%+v err=%v", tc.name, res, err)
+		}
+		if len(out.mappings) != tc.credited || (tc.credited == 0) != (len(res.UncreditedRecordReads) == 1) {
+			t.Errorf("%s: mappings=%+v uncredited=%+v, want %d credited", tc.name, out.mappings, res.UncreditedRecordReads, tc.credited)
+		}
+	}
+}
+
 func TestRecordCreditMultilineModesAndLossyJSONRefusal(t *testing.T) {
 	readers := &recordrelations.Readers{
 		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {

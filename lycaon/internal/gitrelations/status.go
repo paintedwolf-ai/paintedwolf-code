@@ -42,6 +42,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 			return nil, gaps, nil
 		}
 		if _, ok := r.toRepoPath(s, subPrefix); !ok {
+			if unnameable(s, "") {
+				gaps = r.unlisted(gaps, 1)
+			}
 			return nil, gaps, nil
 		}
 		pathFilter = s
@@ -92,9 +95,13 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	}
 
 	byPath := make(map[string]recordrelations.GitStatusRow)
+	var skipped int64
 	for _, entry := range entries {
 		mapped, ok := r.mapRepoPath(entry.path, subPrefix)
 		if !ok {
+			if !hasPathFilter && unnameable(entry.path, subPrefix) {
+				skipped++
+			}
 			continue
 		}
 		if hasPathFilter && mapped != pathFilter {
@@ -149,7 +156,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	for _, p := range paths {
 		rows = append(rows, byPath[p])
 	}
-	return rows, gaps, nil
+	return rows, r.unlisted(gaps, skipped), nil
 }
 
 type porcelainStatusEntry struct {

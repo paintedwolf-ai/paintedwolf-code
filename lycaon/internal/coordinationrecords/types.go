@@ -173,15 +173,18 @@ type SecretListSource interface {
 // Deps holds the host services that back coordination, catalog, cost, and
 // secret relations for one invocation.
 type Deps struct {
-	SessionID         string
-	RootSessionID     string
-	ProjectID         string
-	ChatSessionID     string
-	ActiveRootPath    string
-	IsWorker          bool
-	WorkerID          string
-	WorkerJobID       string
-	ActiveRunID       string
+	SessionID      string
+	RootSessionID  string
+	ProjectID      string
+	ChatSessionID  string
+	ActiveRootPath string
+	IsWorker       bool
+	WorkerID       string
+	WorkerJobID    string
+	ActiveRunID    string
+	// ActiveRunErr says the active run is unknown. Reads that depend on it fail
+	// rather than answer as if no run were active.
+	ActiveRunErr      error
 	Roots             []projectroot.RootRef
 	VisibleRoots      map[string]bool
 	ReviewAssignments map[string]bool

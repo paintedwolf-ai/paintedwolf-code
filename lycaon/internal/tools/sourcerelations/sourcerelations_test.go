@@ -528,16 +528,29 @@ func TestSourceChangesPropagatesGitTransitionErrors(t *testing.T) {
 
 	// Seed a git transition row and record an effect referencing it.
 	const trID = "gt-1"
+	fromCommit, toCommit := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	_, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO source_git_transitions (id, project_id, root_id, kind, from_commit, to_commit, from_ref, to_ref, ordinal, observed_ts)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, trID, "p1", "r1", "checkout", "aaaaaaaaaaaa", "bbbbbbbbbbbb", "main", "feat", 1, now.Format(time.RFC3339))
+	`, trID, "p1", "r1", "checkout", fromCommit, toCommit, "main", "feat", 1, now.Format(time.RFC3339))
 	testutil.FailErr(t, "seed git transition", err)
 	testutil.FailErr(t, "record effect with git transition", store.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "src/git.go", EntryKind: sourceledger.EntryKindFile},
 		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginExternal,
 		GitTransitionID: trID, After: []byte("package g\n"), TS: now,
 	}))
+
+	// The ids join git_commits, so they are whole.
+	whole := &recordrelations.Readers{}
+	sourcerelations.BindRoot(whole, sourcerelations.RootConfig{
+		ProjectID: "p1", SessionID: "s1", Root: tctx.Source.Roots[0], AllRoots: tctx.Source.Roots,
+		Branch: sourcebranch.Trunk, History: tctx.Source.History, Readable: everyPath,
+	})
+	rows, _, err := whole.SourceChanges(ctx, recordrelations.Request{Equal: map[string]any{"path": "src/git.go"}})
+	testutil.FailErr(t, "read git transition", err)
+	if len(rows) != 1 || rows[0].GitFromCommit == nil || *rows[0].GitFromCommit != fromCommit || rows[0].GitToCommit == nil || *rows[0].GitToCommit != toCommit {
+		t.Fatalf("git transition = %+v, want %s to %s", rows, fromCommit, toCommit)
+	}
 
 	sentinel := errors.New("git transition store offline")
 	failingHistory := tctx.Source.History

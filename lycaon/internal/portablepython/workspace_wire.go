@@ -40,8 +40,10 @@ type workspaceReply struct {
 	Columns    []string      `json:"columns,omitempty"`
 	Rows       [][]wireValue `json:"rows,omitempty"`
 	Done       bool          `json:"done,omitempty"`
-	Names      []string      `json:"names,omitempty"`
-	Kind       string        `json:"kind,omitempty"`
+	// Incomplete marks rows that a record source could not fully cover.
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Names      []string `json:"names,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
 }
 
 // Read exact keys once. The default struct decoder folds case and silently

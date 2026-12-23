@@ -94,8 +94,8 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 				gitKind = optString(tr.Kind)
 				gitFromRef = optString(tr.FromRef)
 				gitToRef = optString(tr.ToRef)
-				gitFromCommit = optString(shortSHA(tr.FromCommit))
-				gitToCommit = optString(shortSHA(tr.ToCommit))
+				gitFromCommit = optString(tr.FromCommit)
+				gitToCommit = optString(tr.ToCommit)
 				gitDetail = optString(tr.Detail)
 			}
 		}

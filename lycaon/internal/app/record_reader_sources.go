@@ -93,11 +93,17 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	if err != nil {
 		return nil, nil, err
 	}
-	msgs, err := s.records.History(ctx, actor, workerID, 0, 200)
-	if err != nil {
-		return rounds, nil, err
+	var msgs []workerrecords.Message
+	for before := int64(0); ; before = msgs[len(msgs)-1].Seq {
+		page, err := s.records.History(ctx, actor, workerID, before, workerrecords.MaxPageMessages)
+		if err != nil {
+			return nil, nil, err
+		}
+		msgs = append(msgs, page...)
+		if len(page) < workerrecords.MaxPageMessages {
+			return rounds, msgs, nil
+		}
 	}
-	return rounds, msgs, nil
 }
 
 func (s appWorkerRosterSource) Reservations(_ context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
@@ -380,11 +386,13 @@ func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coor
 	}
 	taskRootByID := map[string]string{}
 	if s.assignments.WorkerTasks != nil {
-		if tasks, tErr := s.assignments.WorkerTasks(ctx, run.ID); tErr == nil {
-			for _, task := range tasks {
-				if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
-					taskRootByID[task.ID] = rid
-				}
+		tasks, err := s.assignments.WorkerTasks(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range tasks {
+			if rid := strings.TrimSpace(task.WorkspaceRootID); rid != "" {
+				taskRootByID[task.ID] = rid
 			}
 		}
 	}

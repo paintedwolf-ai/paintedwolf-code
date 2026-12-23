@@ -22,12 +22,14 @@ type Action struct {
 	X, Y, Database, Origin string
 }
 type Plan struct {
-	Tokens             []string
-	SQL                string
-	Params             []string
-	Explain            int
-	Reads              map[Object]map[string]bool
-	Writes             map[Object]bool
+	Tokens  []string
+	SQL     string
+	Params  []string
+	Explain int
+	Reads   map[Object]map[string]bool
+	Writes  map[Object]bool
+	// ThroughView holds the objects a view read on the statement's behalf.
+	ThroughView        map[Object]bool
 	Control, Savepoint string
 	DDL                bool
 	Intent             string
@@ -155,7 +157,7 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 		return nil, errors.New("invalid statement length")
 	}
 	verb := strings.ToUpper(tokens[0])
-	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, actions: map[Action]bool{}}
+	p := &Plan{SQL: text, Tokens: tokens, Reads: map[Object]map[string]bool{}, Writes: map[Object]bool{}, ThroughView: map[Object]bool{}, actions: map[Action]bool{}}
 	switch verb {
 	case "CREATE", "ALTER", "DROP":
 		p.DDL = true
@@ -277,6 +279,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 					continue
 				}
 				p.read(Object{alias, x}, y)
+				if v.Origin != "" {
+					p.ThroughView[Object{alias, x}] = true
+				}
 			}
 		}
 		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
@@ -299,6 +304,9 @@ func (a Policy) record(p *Plan, v Action) bool {
 			return false
 		}
 		p.read(o, y)
+		if v.Origin != "" {
+			p.ThroughView[o] = true
+		}
 		return true
 	case sqlite.AuthAlterTable:
 		o = Object{x, y}

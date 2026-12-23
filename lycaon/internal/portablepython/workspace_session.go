@@ -29,6 +29,7 @@ type workspaceSession struct {
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
+	partialCursor          *shell.Cursor
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
@@ -113,6 +114,9 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		} else if err == nil {
 			reply, guard, err = s.handle(req)
 			if err == nil {
+				s.noteIncomplete(&reply, guard)
+			}
+			if err == nil {
 				if validateErr := s.access.Validate(s.ctx); validateErr != nil {
 					s.failed = true
 					revoked = true
@@ -163,6 +167,19 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	}
 	s.usage.Bytes += len(data)
 	return data, guard, isError
+}
+
+// noteIncomplete tells the program that its cursor read an incomplete record
+// source, and counts each such cursor once whether or not the program looks.
+func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor) {
+	if c == nil || !c.Incomplete() {
+		return
+	}
+	reply.Incomplete = true
+	if s.partialCursor != c {
+		s.partialCursor = c
+		s.usage.Partial++
+	}
 }
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {

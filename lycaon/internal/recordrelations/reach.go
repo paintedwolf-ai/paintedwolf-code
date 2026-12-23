@@ -56,7 +56,10 @@ type Topology struct {
 type Reach struct {
 	// Kinds lists the allowed record kinds after profile narrowing and deny rules.
 	// Nil means all five kinds are allowed.
-	Kinds            map[Kind]bool
+	Kinds map[Kind]bool
+	// DeniedKinds lists the kinds a rule withdrew, as distinct from kinds the
+	// profile never granted.
+	DeniedKinds      map[Kind]bool
 	AskKinds         map[Kind]bool
 	AdmitAsk         func(ctx context.Context, kinds []Kind, rels []Name) error
 	CommandScope     CommandScope
@@ -215,6 +218,16 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 			}
 		}
 		return true, nil
+	}
+	// An explicit denial holds for every relation of the kind, including one a
+	// profile admits by capability without granting the kind.
+	if r.DeniedKinds[rel.Kind] {
+		return false, &NotAvailableError{
+			Relation: rel.Name,
+			Kind:     rel.Kind,
+			Reader:   r.ReaderRole(),
+			Reason:   "withheld_kind",
+		}
 	}
 	// Effectful producer-starting relations require their declared capability.
 	switch rel.ExecutionCapability {
