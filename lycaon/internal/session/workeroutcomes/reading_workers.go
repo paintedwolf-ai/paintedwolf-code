@@ -35,7 +35,8 @@ func buildRecordWorkerReading(
 	if summary.HasReviewerRound {
 		f.Role = workerstate.RoleReviewer
 	}
-	for _, jobID := range summary.UnaccountedJobs {
+	unaccounted := reportHoldingJobs(req, summary)
+	for _, jobID := range unaccounted {
 		if req.Ledger != nil {
 			if job, ok := req.Ledger.Get(jobID); ok && job != nil && api.WorkerTaskLegStatus(*job) == workercompletion.LegStatusComplete {
 				f.UnaccountedComplete = true
@@ -119,11 +120,7 @@ func buildRecordWorkerReading(
 		}
 	}
 
-	for _, jobID := range summary.UnaccountedJobs {
-		if id := strings.TrimSpace(jobID); id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
-			wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
-		}
-	}
+	wr.UnaccountedJobs = unaccounted
 	if summary.LatestResult != nil {
 		if wr.ResultID == "" {
 			wr.ResultID = summary.LatestResult.ResultID
@@ -131,11 +128,6 @@ func buildRecordWorkerReading(
 		wr.LatestResultJobID = strings.TrimSpace(summary.LatestResult.JobID)
 		wr.LatestResultOrdinal = summary.LatestResult.Ordinal
 		latestAccounted := summary.LatestResultDisp.AccountedAt != ""
-		if !latestAccounted && summary.LatestResult.SettledAt != "" {
-			if id := wr.LatestResultJobID; id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
-				wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
-			}
-		}
 		wr.Accounted = latestAccounted && len(wr.UnaccountedJobs) == 0
 		if wr.OutcomeStatus == "" && req.Ledger != nil && summary.LatestResult.JobID != "" {
 			if j, found := req.Ledger.Get(summary.LatestResult.JobID); found && j != nil {
@@ -166,6 +158,35 @@ func buildRecordWorkerReading(
 	sort.Strings(wr.PendingDeliveryJobs)
 	sort.Strings(wr.PendingOverlayJobs)
 	return wr, nil
+}
+
+// reportHoldingJobs lists a worker's unaccounted results that a final report
+// must wait for. A part is left out once its worker carried on, because the
+// next round answers for it; if that round ended without a result of its own,
+// the part still holds.
+func reportHoldingJobs(req ReadParentRequest, summary workerrecords.StateSummary) []string {
+	ids := summary.UnaccountedJobs
+	latestID := ""
+	if r := summary.LatestResult; r != nil && r.SettledAt != "" && summary.LatestResultDisp.AccountedAt == "" {
+		latestID = strings.TrimSpace(r.JobID)
+		ids = append(slices.Clone(ids), latestID)
+	}
+	unanswered := summary.LatestRound != nil && summary.LatestResult != nil &&
+		summary.LatestRound.SettledAt != "" && summary.LatestRound.Ordinal > summary.LatestResult.Ordinal
+	var out []string
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(out, id) {
+			continue
+		}
+		if req.Ledger != nil && !(unanswered && id == latestID) {
+			if task, ok := req.Ledger.Get(id); ok && !TaskResultHoldsReport(task) {
+				continue
+			}
+		}
+		out = append(out, id)
+	}
+	return out
 }
 
 func deriveRoundFacts(

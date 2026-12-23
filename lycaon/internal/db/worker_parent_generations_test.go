@@ -126,7 +126,23 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	testutil.FailErr(t, "close worker", err)
 	gen = assertGenBumped(t, "workers closed_at", gen, readParentGen(t, ctx, store, "parent-1"))
 
-	// 13. Transaction rollback must not leak a generation bump.
+	// 13. Every column a coordinator reading takes from settlement, stopping and
+	// result accounting makes a held reading stale when it changes.
+	for _, change := range []struct{ label, query string }{
+		{"workers results_ahead", `UPDATE workers SET results_ahead = results_ahead + 1 WHERE id = 'w1'`},
+		{"workers stop_requested_at", `UPDATE workers SET stop_requested_at = '2026-01-02T03:04:05Z' WHERE id = 'w1'`},
+		{"workers stop_requested_seq", `UPDATE workers SET stop_requested_seq = 7 WHERE id = 'w1'`},
+		{"worker_rounds next_refused", `UPDATE worker_rounds SET next_refused = 'results_waiting' WHERE job_id = 'j1'`},
+		{"worker_rounds next_round", `UPDATE worker_rounds SET next_refused = '', next_round = 2 WHERE job_id = 'j1'`},
+		{"worker_rounds checkpoint_id", `UPDATE worker_rounds SET checkpoint_id = 'chk2' WHERE job_id = 'j1'`},
+		{"worker_result_dispositions accounted_at", `UPDATE worker_result_dispositions SET accounted_at = '2026-01-02T03:04:05Z' WHERE result_id = 'res1'`},
+	} {
+		_, err = store.ExecContext(ctx, change.query)
+		testutil.FailErr(t, change.label, err)
+		gen = assertGenBumped(t, change.label, gen, readParentGen(t, ctx, store, "parent-1"))
+	}
+
+	// 14. Transaction rollback must not leak a generation bump.
 	tx, err := store.BeginTx(ctx, nil)
 	testutil.FailErr(t, "BeginTx", err)
 	_, err = tx.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'rejected' WHERE id = 'j1'`)
@@ -136,7 +152,7 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 		t.Fatalf("rollback leaked generation: got %d want %d", got, gen)
 	}
 
-	// 14. Deleting the parent session cascades cleanly with no FK trigger error.
+	// 15. Deleting the parent session cascades cleanly with no FK trigger error.
 	_, err = store.ExecContext(ctx, `DELETE FROM sessions WHERE id = 'parent-1'`)
 	testutil.FailErr(t, "cascade delete parent session", err)
 	if got := readParentGen(t, ctx, store, "parent-1"); got != 0 {

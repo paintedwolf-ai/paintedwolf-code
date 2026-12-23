@@ -56,6 +56,12 @@ type WorkerCoordinatorNeed struct {
 	StoppedWithWorkLeft bool
 }
 
+// resultCarriedOn reports whether settlement started the worker's next round
+// after a result, so that round answers for the work instead of this one.
+func resultCarriedOn(nextRound int, nextRefused api.WorkerRoundNextRefused) bool {
+	return nextRound > 0 && strings.TrimSpace(string(nextRefused)) == ""
+}
+
 // AssignmentComplete is the single predicate for whether a settled round
 // completes the worker's assignment: latest round settled complete (not failed,
 // canceled, or host-ended) with verdict complete and no next round following it.
@@ -67,7 +73,7 @@ func AssignmentComplete(
 	nextRound int,
 	nextRefused api.WorkerRoundNextRefused,
 ) bool {
-	if nextRound > 0 && strings.TrimSpace(string(nextRefused)) == "" {
+	if resultCarriedOn(nextRound, nextRefused) {
 		return false
 	}
 	if jobStatus != "" && jobStatus != api.WorkerStatusComplete {
@@ -110,22 +116,15 @@ func WorkerNeedsCoordinator(
 	nextRefused api.WorkerRoundNextRefused,
 ) bool {
 	leg := strings.ToLower(strings.TrimSpace(legStatus))
-	refused := strings.TrimSpace(string(nextRefused))
 	switch status {
 	case api.WorkerSummaryStatusCanceled:
 		return false
 	case api.WorkerSummaryStatusFailed:
 		return true
 	case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusOpen:
-		if leg == "blocked" || leg == "partial" {
-			return nextRound <= 0 || refused != ""
-		}
-		return false
+		return (leg == "blocked" || leg == "partial") && !resultCarriedOn(nextRound, nextRefused)
 	case api.WorkerSummaryStatusPartial:
-		if refused != "" {
-			return true
-		}
-		return nextRound <= 0
+		return !resultCarriedOn(nextRound, nextRefused)
 	default:
 		return false
 	}
@@ -229,7 +228,7 @@ func DeriveWorkerOutcomes(rounds []WorkerRoundFact) []WorkerCoordinatorNeed {
 		r := g.latest
 		status, legStatus, nextRound, nextRefused, _ := roundOutcomeFacts(r)
 		hostEnded := isHostEndedResult(r.Result)
-		hasUnsettled := g.hasUnsettled || (nextRound > 0 && strings.TrimSpace(string(nextRefused)) == "")
+		hasUnsettled := g.hasUnsettled || resultCarriedOn(nextRound, nextRefused)
 		dealtWith := r.Accounted || strings.TrimSpace(r.ChangeState) != ""
 
 		assignmentComplete := false
@@ -370,6 +369,18 @@ func TaskResultWakesCoordinator(task *api.WorkerTask) bool {
 	return resultWakesCoordinator(task.Status, status, legStatus, hostEnded, nextRound, nextRefused)
 }
 
+// TaskResultHoldsReport reports whether a settled result keeps the final report
+// waiting until the coordinator accounts for it: every result that wakes the
+// coordinator, and one a stop ended, which wakes nobody but leaves the work
+// unanswered. A part whose worker carried on holds nothing.
+func TaskResultHoldsReport(task *api.WorkerTask) bool {
+	if TaskResultWakesCoordinator(task) {
+		return true
+	}
+	return task.Status == api.WorkerStatusCanceled &&
+		(task.Result == nil || !resultCarriedOn(task.Result.NextRound, task.Result.NextRefused))
+}
+
 // SummaryInputWakesCoordinator applies the same wake decision to a projected
 // worker outcome.
 func SummaryInputWakesCoordinator(in SummaryInput, projectedStatus string) bool {
@@ -399,7 +410,7 @@ func SummaryInputAssignmentComplete(in SummaryInput, projectedStatus string) boo
 // next_worker_done watch: true whenever no next round follows it (including
 // complete, blocked, refused, failed, and canceled/stopped).
 func SummaryInputWatchTerminal(in SummaryInput, projectedStatus string) bool {
-	if in.NextRound > 0 && strings.TrimSpace(string(in.NextRefused)) == "" {
+	if resultCarriedOn(in.NextRound, in.NextRefused) {
 		return false
 	}
 	status := api.WorkerSummaryStatus(strings.TrimSpace(projectedStatus))
@@ -473,7 +484,7 @@ func LatestSettledWorkerRounds(rounds []WorkerRoundFact) []SettledWorkerRound {
 			continue
 		}
 		status, _, nextRound, nextRefused, summary := roundOutcomeFacts(r)
-		if nextRound > 0 && strings.TrimSpace(string(nextRefused)) == "" {
+		if resultCarriedOn(nextRound, nextRefused) {
 			continue
 		}
 		out = append(out, SettledWorkerRound{
@@ -555,7 +566,7 @@ func resultWakesCoordinator(
 	if status == api.WorkerSummaryStatusCanceled || jobStatus == api.WorkerStatusCanceled {
 		return false
 	}
-	if nextRound > 0 && strings.TrimSpace(string(nextRefused)) == "" {
+	if resultCarriedOn(nextRound, nextRefused) {
 		return false
 	}
 	if AssignmentComplete(jobStatus, status, legStatus, hostEnded, nextRound, nextRefused) {
