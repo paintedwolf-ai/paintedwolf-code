@@ -231,9 +231,10 @@ func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
 	} {
 		q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
 		decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
-		testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+		_, putErr := decisions.Put(context.Background(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
-		}))
+		})
+		testutil.FailErr(t, "store decision", putErr)
 		svc, _ := answerDecisionService(t, q, decisions)
 		svc.Resolver = failingResolver{err: err}
 		_, got := svc.AnswerJob(t.Context(), "parent-1", "fixer", "job-1", "yes", "")
