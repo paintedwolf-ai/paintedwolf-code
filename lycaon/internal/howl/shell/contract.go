@@ -84,6 +84,8 @@ type Result struct {
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult
+	// Coverage holds typed incompleteness entries reported by record readers.
+	Coverage []recordrelations.CoverageEntry
 }
 
 // StatementResult holds one completed statement's typed identity, status,
