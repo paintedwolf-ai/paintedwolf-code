@@ -137,6 +137,11 @@ func (f *fakeCycleLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask
 	return append([]api.WorkerTask(nil), f.pending...), nil
 }
 
+func (f *fakeCycleLedger) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, found := f.Get(id)
+	return task, found, nil
+}
+
 func (f *fakeCycleLedger) Get(id string) (*api.WorkerTask, bool) {
 	t, ok := f.tasks[id]
 	return t, ok
