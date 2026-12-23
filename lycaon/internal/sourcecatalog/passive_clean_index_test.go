@@ -257,7 +257,7 @@ func checkPassiveDirtyEdit(t *testing.T) {
 	// Drain the real edit before signaling the explicit invalidation. A
 	// delayed observer would correctly revoke the rebuilt warm result.
 	settleWatchedChanges(t, root.Path)
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	cat.InvalidateRoot(root.Path, "a.go")
 
 	if snap.Revalidate(ctx) {
@@ -998,8 +998,8 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		charges := 0
 		q.RowBudget = func(int64) error {
 			charges++
-			// Advance is visible before any observer delivers invalidation.
-			repochange.Advance(path)
+			// A change without paths moves the epoch and leaves this catalog uninvalidated.
+			repochangetest.Touch(t, path)
 			return nil
 		}
 		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
