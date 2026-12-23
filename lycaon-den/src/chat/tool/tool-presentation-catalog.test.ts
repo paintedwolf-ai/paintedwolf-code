@@ -109,29 +109,15 @@ describe("presentation catalog enumeration", () => {
     }
   });
 
-  it("resolves every retired tool absent from the live catalog and preserves live tools", () => {
+  it("presents every retired tool through its successor or its own retired entry", () => {
     const retiredEntries = Object.entries(RETIREMENTS.vocabularies.tools);
     expect(retiredEntries.length).toBeGreaterThan(0);
 
-    let liveOverlapCount = 0;
     let successorBackedCount = 0;
     let ownEntryCount = 0;
 
     for (const [name, retirement] of retiredEntries) {
-      if (LIVE_TOOLS.includes(name)) {
-        liveOverlapCount += 1;
-        expect(TOOL_RETIREMENT_SUCCESSORS[name], `live tool ${name} must not redirect`).toBeUndefined();
-        expect(presentedToolName(name), `live tool ${name} keeps its own name`).toBe(name);
-        expect(classifyToolKind(name), `live tool ${name} keeps its own kind`).toBe(TOOL_CARD_KINDS[name] ?? "generic");
-        expect(pendingAction(samplePart(name)).label, `live tool ${name} keeps its own label`).toBe(TOOL_ACTION_LABELS[name]);
-        expect(sampleActivity(name), `live tool ${name} keeps its own activity`).toEqual({
-          headline: TOOL_ACTIVITY_PRESENTATION[name]!.headline,
-          weight: TOOL_ACTIVITY_PRESENTATION[name]!.weight,
-          role: TOOL_ACTIVITY_PRESENTATION[name]!.role,
-        });
-        continue;
-      }
-
+      expect(LIVE_TOOLS, `${name} is retired`).not.toContain(name);
       if (Array.isArray(retirement) && retirement.length > 0 && TOOL_PROGRAM_ACTIVITY[retirement[0]!] !== "form") {
         successorBackedCount += 1;
         const firstSuccessor = retirement[0]!;
@@ -158,7 +144,6 @@ describe("presentation catalog enumeration", () => {
       });
     }
 
-    expect(liveOverlapCount).toBeGreaterThan(0);
     expect(successorBackedCount).toBeGreaterThan(0);
     expect(ownEntryCount).toBeGreaterThan(0);
   });
