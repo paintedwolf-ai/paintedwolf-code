@@ -47,6 +47,8 @@ webE2e("a worker carries on by itself until a person stops it", async ({ page, r
     await row.locator("button.den-workers-tab-select").click();
     const drawer = page.getByTestId("worker-transcript");
     await expect(drawer.getByTestId("worker-results-ahead")).toBeVisible();
+    await page.getByTestId("workers-drawer-close").click();
+    await expect(drawer).toHaveCount(0);
     const stop = page.getByTestId(`workers-tab-stop-${open.id}`);
     await expect(stop).toBeVisible();
     await stop.click();
@@ -57,6 +59,7 @@ webE2e("a worker carries on by itself until a person stops it", async ({ page, r
     expect(again.worker_name).toBe(WORKER);
     expect(await rounds(request)).toHaveLength(3);
 
+    await row.locator("button.den-workers-tab-select").click();
     await expect(drawer.getByTestId("worker-history-round")).toHaveCount(3, { timeout: 30_000 });
     await expect(drawer.getByTestId("worker-round-started-by")).toHaveCount(2);
     await expect(drawer.getByTestId("worker-round-next")).toHaveCount(2);
