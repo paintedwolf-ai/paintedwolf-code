@@ -5,8 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${ROOT}/scripts/sha256.sh"
 DB_DIR="$ROOT/lycaon/internal/db"
-# shellcheck source=artifact-paths.sh
-source "$(dirname "$0")/artifact-paths.sh"
 # shellcheck source=snapshot-publish.sh
 source "$(dirname "$0")/snapshot-publish.sh"
 

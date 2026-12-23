@@ -11,8 +11,6 @@ fi
 if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
   exec bash "$ROOT/scripts/repo-snapshot-lock.sh" read -- "$0" "$@"
 fi
-# shellcheck source=artifact-paths.sh
-source "$(dirname "$0")/artifact-paths.sh"
 DEADCODE="$(python3 "${ROOT}/scripts/analysis_tools.py" path deadcode)"
 GO_DIR="${ROOT}/lycaon"
 EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"

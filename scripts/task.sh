@@ -2,8 +2,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck source=artifact-paths.sh
-source "${ROOT}/scripts/artifact-paths.sh"
 
 GO_DIR="${ROOT}/lycaon"
 export GOTOOLCHAIN="go$(grep '^go ' "${GO_DIR}/go.mod" | awk '{print $2}')"

@@ -69,7 +69,6 @@ class DecisionReleaseTests(unittest.TestCase):
         (self.root / "rust-toolchain.toml").write_text('channel = "1.99.0"\n')
         self.heads = self.root / "bin/decide-heads"
         self.calls = self.root / "requests"
-        (scripts / "artifact-paths.sh").write_text('export PW_BIN_DIR="$PWD/bin"\n')
         (scripts / "lint-go.sh").write_text("exit 0\n")
         (scripts / "workflow_lint").mkdir()
         (scripts / "workflow_lint" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
@@ -96,7 +95,8 @@ class DecisionReleaseTests(unittest.TestCase):
             tool.parent.mkdir(exist_ok=True)
             tool.write_text("#!/bin/bash\nset -eu\n" + code + "\n")
             tool.chmod(0o755)
-        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PW_BIN_DIR": str(self.root / "bin"),
+                    "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
 
     def cached(self):
         with patch.dict(os.environ, {"PW_BIN_DIR": str(self.root / "bin")}):

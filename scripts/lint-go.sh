@@ -8,8 +8,6 @@ fi
 if ! bash "$ROOT/scripts/repo-snapshot-lock.sh" holding; then
   exec bash "$ROOT/scripts/repo-snapshot-lock.sh" read -- "$0" "$@"
 fi
-# shellcheck source=artifact-paths.sh
-source "$(dirname "$0")/artifact-paths.sh"
 GOLANGCI_VERSION="v2.13.2"
 GOLANGCI="$(python3 "${ROOT}/scripts/analysis_tools.py" path golangci-lint)"
 GO_DIR="${ROOT}/lycaon"

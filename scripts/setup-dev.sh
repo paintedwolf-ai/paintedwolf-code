@@ -95,9 +95,6 @@ validate_toolchains() {
 	}
 }
 
-# shellcheck source=artifact-paths.sh
-source "$(dirname "$0")/artifact-paths.sh"
-
 bootstrap_golangci_lint() {
   PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}" python3 -m workflow_lint --provision
   bash "${ROOT}/scripts/lint-go.sh" fast
