@@ -167,6 +167,9 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
 			inputs[ord].reason = "parse_error"
 			continue
+		case errors.Is(err, ErrSourceChanged):
+			inputs[ord].reason = "source_changed"
+			continue
 		case errors.Is(err, ErrLimit):
 			inputs[ord].reason = "resource_limit"
 			continue
