@@ -16,23 +16,37 @@ import (
 )
 
 type reaperOps struct {
-	markedProcesses  func(string) []osprocess.Incarnation
-	sessionMembers   func(int) []int
-	incarnationOf    func(int) (osprocess.Incarnation, bool)
-	incarnationAlive func(osprocess.Incarnation) bool
-	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
-	signalGroup      func(osprocess.Incarnation, syscall.Signal) error
+	markedProcesses      func(string) []osprocess.Incarnation
+	sessionMembers       func(int) []int
+	incarnationOf        func(int) (osprocess.Incarnation, bool)
+	incarnationAlive     func(osprocess.Incarnation) bool
+	incarnationInSession func(osprocess.Incarnation, int) bool
+	inspectSessionMember func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
+	signalProcess        func(osprocess.Incarnation, syscall.Signal) error
+	signalSessionMember  func(osprocess.Incarnation, int, syscall.Signal) error
+	signalGroup          func(osprocess.Incarnation, syscall.Signal) error
 }
 
 func defaultReaperOps() reaperOps {
 	return reaperOps{
-		markedProcesses:  sandboxmark.Processes,
-		sessionMembers:   osprocess.SessionMembers,
-		incarnationOf:    osprocess.IncarnationOf,
-		incarnationAlive: osprocess.Incarnation.Alive,
-		signalProcess:    osprocess.Signal,
-		signalGroup:      osprocess.SignalGroup,
+		markedProcesses:      sandboxmark.Processes,
+		sessionMembers:       osprocess.SessionMembers,
+		incarnationOf:        osprocess.IncarnationOf,
+		incarnationAlive:     osprocess.Incarnation.Alive,
+		incarnationInSession: osprocess.InSession,
+		inspectSessionMember: osprocess.InspectSessionMember,
+		signalProcess:        osprocess.Signal,
+		signalSessionMember:  osprocess.SignalSessionMember,
+		signalGroup:          osprocess.SignalGroup,
 	}
+}
+
+func (ops reaperOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+	return inspectSessionCandidate(pid, sid, ops.inspectSessionMember, ops.incarnationOf, ops.incarnationInSession)
+}
+
+func (ops reaperOps) signalMember(inc osprocess.Incarnation, sid int, sig syscall.Signal) error {
+	return signalSessionCandidate(inc, sid, sig, ops.signalSessionMember, ops.signalProcess, ops.inspectSessionMember, ops.incarnationInSession)
 }
 
 type reaperEntry struct {
@@ -196,7 +210,7 @@ func scanReaperSession(sid int, witness osprocess.Incarnation, ops reaperOps) []
 		if pid <= 0 || pid == sid {
 			continue
 		}
-		if inc, ok := ops.incarnationOf(pid); ok {
+		if inc, inspection := ops.inspectCandidate(pid, sid); inspection == osprocess.SessionMemberVerified {
 			members = appendIncarnation(members, inc)
 		}
 	}

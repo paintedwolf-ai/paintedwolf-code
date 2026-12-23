@@ -579,7 +579,7 @@ type InvocationEffects struct {
 	// DatabaseLimits collects files that this program's completed database
 	// statements left out at the resource limit and whether any omission was
 	// unscoped.
-	DatabaseLimits *DatabaseLimits
+	DatabaseLimits *workspace.StatementLimits
 	// Presence receives what this call does to project files as the handler
 	// resolves it: targets, resolved mutations, approval holds, and landings.
 	Presence PresenceReporter
