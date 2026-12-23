@@ -71,7 +71,6 @@ type Composition struct {
 	Composer       *workflowcomposition.Composer
 	EventPublisher *events.Publisher
 	Persister      *workflowcomposition.Persister
-	SessionView    *sessionview.Projector
 	Sessions       *session.Host
 	SessionStore   requestscope.Sessions
 	responses      *httpio.Responder
@@ -127,7 +126,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	)
 	h := Handler{}
 	h.BlueprintRoutes = &BlueprintRoutes{Runs: deps.Runs, Blueprints: deps.Blueprints, Catalog: deps.Catalog, Projects: deps.Projects, SessionAdmin: deps.SessionAdmin.Lifecycle, Workflows: deps.Workflows, responses: responses}
-	h.Composition = &Composition{Composer: deps.Composer, EventPublisher: deps.EventPublisher, Persister: deps.Persister, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, responses: responses}
+	h.Composition = &Composition{Composer: deps.Composer, EventPublisher: deps.EventPublisher, Persister: deps.Persister, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, responses: responses}
 	h.Reports = &Reports{Runs: deps.Runs, Projects: deps.Projects, Scans: deps.Scans, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, VisualStore: deps.VisualStore, Workers: deps.Workers, Workflows: deps.Workflows, responses: responses}
 	h.RunControl = &RunControl{eventPublisher: deps.EventPublisher, Runs: deps.Runs, Catalog: deps.Catalog, ManagedSecrets: deps.ManagedSecrets, Projects: deps.Projects, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Workflows: deps.Workflows, responses: responses}
 	h.Topology = &Topology{Requests: deps.Workflows.Requests, Runs: deps.Runs, Orchestrator: deps.Orchestrator, SessionStore: deps.Store.Sessions, background: background}

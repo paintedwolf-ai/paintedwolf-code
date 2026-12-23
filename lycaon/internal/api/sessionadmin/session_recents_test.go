@@ -41,7 +41,7 @@ func TestSessionAccessPublishesProjectRecencyChanges(t *testing.T) {
 			t.Cleanup(background.Stop)
 			lifecycle := &Lifecycle{
 				SessionStore: sessions, Projects: projects, Events: hub,
-				SessionView: &sessionview.Projector{Projects: projects}, background: &background,
+				SessionView: &sessionview.Projector{}, background: &background,
 			}
 			transcript := &Transcript{
 				SessionStore: sessions, Projects: projects, Events: hub, responses: &httpio.Responder{},

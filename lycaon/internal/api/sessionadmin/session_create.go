@@ -137,7 +137,6 @@ func (s *Lifecycle) resumePreparingSession(ctx context.Context, id string) error
 			return err
 		}
 	}
-	s.SessionView.HydrateSessionWorkspace(ctx, sess)
 	s.scheduleCreatedSession(ctx, wire.CreateSessionRequest{
 		ProjectID: sess.ProjectID, WorkspaceRootID: sess.WorkspaceRootID, Posture: sess.Posture,
 		ProviderID: sess.ProviderID, Model: sess.Model,
@@ -169,12 +168,7 @@ func (s *Lifecycle) createPreparingSession(ctx context.Context, req wire.CreateS
 	if reservation == nil {
 		reservation = &SessionReservation{ID: uuid.NewString()}
 	}
-	sess, err := s.createSession(ctx, req, projectID, wire.SessionStatusPreparing, *reservation)
-	if err != nil {
-		return nil, err
-	}
-	s.SessionView.HydrateSessionWorkspace(ctx, sess)
-	return sess, nil
+	return s.createSession(ctx, req, projectID, wire.SessionStatusPreparing, *reservation)
 }
 
 // createSession stores a chat together with the boundary task review compares
@@ -260,12 +254,12 @@ func (s *Lifecycle) settlePreparation(ctx context.Context, sessionID string, fai
 	return true
 }
 
-// materializeSession prepares a session synchronously for blueprint launch,
+// MaterializeSession prepares a session synchronously for blueprint launch,
 // which attaches the blueprint's own workflow rather than the ambient one.
 func (s *Lifecycle) MaterializeSession(
 	ctx context.Context,
 	req wire.CreateSessionRequest,
-) (_ *wire.Session, retErr error) {
+) (*wire.Session, error) {
 	projectID := strings.TrimSpace(req.ProjectID)
 	p, err := s.Projects.Get(ctx, projectID)
 	if err != nil {
@@ -294,25 +288,7 @@ func (s *Lifecycle) MaterializeSession(
 		projectview.PublishTouch(s.Projects, s.Events, ctx, projectID)
 	}
 
-	sess, err := s.createSession(ctx, req, projectID, wire.SessionStatusIdle, SessionReservation{ID: uuid.NewString()})
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if retErr != nil {
-			s.DiscardMaterializedSession(ctx, sess.ID)
-		}
-	}()
-	s.SessionView.HydrateSessionWorkspace(ctx, sess)
-	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
-		if err := s.SessionStore.UpdateSession(ctx, sess.ID, func(st *wire.Session) {
-			st.WorkspacePath = path
-			st.WorkspaceRootID = strings.TrimSpace(sess.WorkspaceRootID)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return sess, nil
+	return s.createSession(ctx, req, projectID, wire.SessionStatusIdle, SessionReservation{ID: uuid.NewString()})
 }
 
 func (s *Lifecycle) DiscardMaterializedSession(ctx context.Context, sessionID string) {

@@ -74,6 +74,14 @@ The host journals the plan, applies it through the same effect boundary and vers
 
 Delete is one lifecycle transition, not a cascade: held processes are disposed before their parent disappears, and grants that rely on the session end in the same operation.
 
+### Creation and preparation
+
+A chat and its task start, the boundary its changes are reviewed against, commit in one transaction. If the first turn recorded no boundary of its own, the chat's changes are measured from the task start, never from a later turn, which would hide work. Preparation interrupted by an engine stop resumes for each chat separately and ends as ready or failed.
+
+### Reading and exporting
+
+A chat opens whole or returns an error: a part that could not be read must not look absent. A workflow run that cannot continue is known state, so its chat still opens. An export reads the transcript from one snapshot and carries tool results in full, because the file has no later read to fetch them.
+
 ### Order: activity, record changes, and pins
 
 `activity_at` advances only when the chat gains a visible message; `updated_at` records any change, so nothing orders by it, and reading or pinning never moves a chat. `pin_rank` is written only by pin commands, so a concurrent title write cannot reinstate a stale position (`PATCH /v1/sessions/{id}`).
