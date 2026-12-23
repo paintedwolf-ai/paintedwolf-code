@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
 
