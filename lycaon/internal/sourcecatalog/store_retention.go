@@ -461,7 +461,7 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	for _, rec := range c.records {
 		if rec.building {
 			rec.cancel()
-			pending = append(pending, rec.done)
+			pending = append(pending, rec.attempt.done)
 		}
 	}
 
@@ -544,8 +544,6 @@ type TreeStores struct {
 	broker *backgroundwork.Broker
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string)
-	attachmentsMu   sync.Mutex
-	attachments     []*attachmentRegistration
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
