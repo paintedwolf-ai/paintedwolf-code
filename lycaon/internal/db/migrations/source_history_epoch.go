@@ -46,7 +46,8 @@ func migrateSourceHistoryEpoch(ctx context.Context, tx *sql.Tx) error {
 	}
 	_ = rows.Close()
 	for _, id := range projectIDs {
-		epoch := uuid.NewString()
+		// Derived from the project, so every way of rebuilding a store agrees.
+		epoch := uuid.NewSHA1(uuid.NameSpaceOID, []byte(id)).String()
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET source_history_epoch = ? WHERE id = ?`, epoch, id); err != nil {
 			return err
 		}

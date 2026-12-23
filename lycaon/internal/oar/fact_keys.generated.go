@@ -234,7 +234,6 @@ var (
 	KeyDatabaseStale                            = NewFactKey[bool]("paintedwolf.database_stale", oarcore.TypeBool)
 	KeyDatabaseStatement                        = NewFactKey[int64]("paintedwolf.database_statement", oarcore.TypeInt)
 	KeyDatabaseUncertain                        = NewFactKey[bool]("paintedwolf.database_uncertain", oarcore.TypeBool)
-	KeyDatabaseUnknownName                      = NewFactKey[bool]("paintedwolf.database_unknown_name", oarcore.TypeBool)
 	KeyDatabaseUnresolvedCalls                  = NewFactKey[int64]("paintedwolf.database_unresolved_calls", oarcore.TypeInt)
 	KeyDatabaseVisible                          = NewFactKey[[]string]("paintedwolf.database_visible", oarcore.TypeListString)
 	KeyDatabaseVisibleMore                      = NewFactKey[int64]("paintedwolf.database_visible_more", oarcore.TypeInt)

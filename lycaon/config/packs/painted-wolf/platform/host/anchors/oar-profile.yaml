@@ -692,9 +692,6 @@ host_facts:
  - name: paintedwolf.database_uncertain
    type: bool
    diagnostic: true
- - name: paintedwolf.database_unknown_name
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_unresolved_calls
    type: int
    diagnostic: true
