@@ -54,7 +54,11 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if committed || variant.partial {
 						index = 3
 					}
-					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
+					stop := &shell.StatementError{Index: index, At: shell.Position{Text: "SELECT 1", Line: index, Repeat: index}, Err: errors.New("secret-error")}
+					if committed {
+						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, InsertedRow: true}}
+					}
+					rejection := toolhost.DatabaseStop(variant.kind, stop, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
 					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
@@ -113,6 +117,7 @@ type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
 	revoked, partial  bool
+	saved             bool
 }
 
 func databaseStops() []databaseStopCase {
@@ -121,8 +126,9 @@ func databaseStops() []databaseStopCase {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
+		{kind: shell.Execution, saved: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.Busy, shell.Unreadable} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	return cases
