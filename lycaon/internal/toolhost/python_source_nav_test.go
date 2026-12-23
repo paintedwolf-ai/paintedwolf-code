@@ -126,7 +126,7 @@ func TestPythonAndCommandRoutesShareContentAwareAreaCaptureOwner(t *testing.T) {
 
 	// Verify exact parity with the shared command route on the same admitted sources.
 	cmdNav := &guidance.SourceNavObservation{InvocationID: "inv-cmd"}
-	allowRead := func(ctx context.Context, abs string) bool { return tc.CheckPathPolicy(ctx, abs, false) == nil }
+	allowRead := tc.NameAuthority(t.Context())
 	for _, sample := range []struct {
 		rel     string
 		content []byte

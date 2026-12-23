@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -21,6 +20,8 @@ const (
 	ReachRoleDefinition ReachRole = "definition"
 )
 
+const reasonPathRule = "path_rule"
+
 // PinnedFile binds one authorized file in a snapshot manifest to its pinned
 // content identity and reader.
 type PinnedFile struct {
@@ -34,6 +35,9 @@ type PinnedFile struct {
 	// OverlayBytes, when non-nil, supplies pinned in-memory overlay content
 	// instead of reading from disk.
 	OverlayBytes []byte
+	// Withheld marks a file a person's path rule keeps from the reader. It is
+	// counted as skipped; its content and its cached captures are never used.
+	Withheld bool
 	// ReadBytes reads the pinned revision through the caller's read authority.
 	ReadBytes func(ctx context.Context) ([]byte, error)
 }
@@ -51,6 +55,8 @@ type CaptureManifest struct {
 	Enumerated       bool
 	IncompleteReason string
 	Files            []PinnedFile
+	// PathRules names the path rules that withheld files were marked by.
+	PathRules string
 }
 
 // ReachRequest specifies a snapshot-bound reach query over a CaptureManifest.
@@ -67,13 +73,11 @@ type ReachRequest struct {
 	ExcludedDeclarations map[string]int
 	MaxFileBytes         int64
 	MaxParseFiles        int
-	// MaxForegroundBytes defers large uncached callers without excluding warm rows.
+	// MaxForegroundBytes bounds the uncached source one capped lookup parses in
+	// all. Files beyond it stay pending; warm rows are unaffected.
 	MaxForegroundBytes int64
-	// ColdParseReserve allows progressive readers to defer cold work when
-	// the batch exceeds the parse cap or a parse could starve publication.
-	ColdParseReserve time.Duration
-	AllowPrefilter   bool
-	Analyzer         CaptureAnalyzer
+	AllowPrefilter     bool
+	Analyzer           CaptureAnalyzer
 }
 
 // ReachRow is one confirmed syntactic match in a pinned snapshot.
@@ -175,7 +179,8 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	}
 	prefilterReq := buildPrefilterRequirement(req.Language, req.TargetNames)
 
-	acc := newReachAccumulator(role, normTargets)
+	selection := newReachSelection(role, normTargets)
+	acc := &selection
 	req.addExcludedDeclarations(acc.visibleDecls, normTargets)
 	var partialReason string
 
@@ -235,13 +240,14 @@ func (idx *CaptureIndex) scanReachManifest(
 	maxFileBytes int64,
 	prefilterReq litprefilter.Requirement,
 	res *ReachResult,
-	acc *reachAccumulator,
+	acc *reachSelection,
 	partialReason string,
 ) ([]queuedReachMiss, string, bool) {
 	excludePath := filepath.ToSlash(strings.TrimSpace(req.ExcludePath))
 	excludeSubtree := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/")
 
 	var queuedMisses []queuedReachMiss
+	var queuedBytes int64
 	if req.MaxParseFiles > 0 {
 		capHint := req.MaxParseFiles
 		if len(req.Manifest.Files) < capHint {
@@ -271,6 +277,12 @@ func (idx *CaptureIndex) scanReachManifest(
 		}
 		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
 			return nil, partialReason, true
+		}
+
+		if file.Withheld {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, reasonPathRule)
+			continue
 		}
 
 		if effectiveFileSize(file) > maxFileBytes {
@@ -316,7 +328,7 @@ func (idx *CaptureIndex) scanReachManifest(
 			}
 			res.Coverage.AnalyzedFiles++
 			if lang != "" || cached.Language == "" || filekind.LanguageMatchesFamily(cached.Language, family) {
-				acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(cached.Language, lang), cached)
+				acc.fold(file.RootID, rel, contentID, firstNonEmpty(cached.Language, lang), cached)
 			}
 			continue
 		}
@@ -324,13 +336,14 @@ func (idx *CaptureIndex) scanReachManifest(
 		// For capped foreground requests, defer up to MaxParseFiles cold misses
 		// until all available warm hits have been folded within the deadline.
 		if req.MaxParseFiles > 0 {
-			if len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && effectiveFileSize(file) > req.MaxForegroundBytes) {
+			if len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && queuedBytes+effectiveFileSize(file) > req.MaxForegroundBytes) {
 				if req.Manifest.Enumerated {
 					res.Coverage.PendingFiles++
 				}
 				partialReason = firstNonEmpty(partialReason, "indexing")
 				continue
 			}
+			queuedBytes += effectiveFileSize(file)
 			queuedMisses = append(queuedMisses, queuedReachMiss{
 				file:      file,
 				rel:       rel,
@@ -363,7 +376,7 @@ func (idx *CaptureIndex) scanReachManifest(
 
 		res.Coverage.AnalyzedFiles++
 		if lang != "" || captured.Language == "" || filekind.LanguageMatchesFamily(captured.Language, family) {
-			acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
+			acc.fold(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 		}
 	}
 
@@ -377,10 +390,9 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 	maxFileBytes int64,
 	queued []queuedReachMiss,
 	res *ReachResult,
-	acc *reachAccumulator,
+	acc *reachSelection,
 	partialReason string,
 ) (string, bool) {
-	deadline, limited := ctx.Deadline()
 	for j, miss := range queued {
 		if ctx.Err() != nil {
 			if req.Manifest.Enumerated {
@@ -392,12 +404,6 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 			return partialReason, true
 		}
 
-		if req.ColdParseReserve > 0 && (res.Coverage.PendingFiles > 0 || (limited && time.Until(deadline) <= req.ColdParseReserve)) {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += len(queued) - j
-			}
-			return firstNonEmpty(partialReason, "indexing"), false
-		}
 		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
@@ -421,7 +427,7 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 
 		res.Coverage.AnalyzedFiles++
 		if miss.lang != "" || captured.Language == "" || filekind.LanguageMatchesFamily(captured.Language, res.Coverage.LanguageFamily) {
-			acc.foldCapture(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
+			acc.fold(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
 		}
 	}
 	return partialReason, false
@@ -639,75 +645,6 @@ func (req ReachRequest) addExcludedDeclarations(counts map[string]int, targets m
 			counts[name] = count
 		}
 	}
-}
-
-type reachAccumulator struct {
-	role         ReachRole
-	normTargets  map[string]string
-	seenRows     map[rowDedupKey]struct{}
-	seenFiles    map[string]struct{}
-	visibleDecls map[string]int
-	rows         []ReachRow
-}
-
-func newReachAccumulator(role ReachRole, normTargets map[string]string) *reachAccumulator {
-	return &reachAccumulator{
-		role:         role,
-		normTargets:  normTargets,
-		seenRows:     make(map[rowDedupKey]struct{}),
-		seenFiles:    make(map[string]struct{}),
-		visibleDecls: make(map[string]int, len(normTargets)),
-	}
-}
-
-func (a *reachAccumulator) foldCapture(rootID, rel, contentID, lang string, captured FileCapture) {
-	for _, def := range captured.Definitions {
-		normDef := filekind.NormalizeIdentifier(lang, def.Name)
-		if _, wanted := a.normTargets[normDef]; wanted {
-			a.visibleDecls[normDef]++
-		}
-	}
-	switch a.role {
-	case ReachRoleCall:
-		for _, call := range captured.Calls {
-			normCall := filekind.NormalizeIdentifier(lang, call.Name)
-			matched, wanted := a.normTargets[normCall]
-			if !wanted {
-				continue
-			}
-			a.addRow(rootID, rel, contentID, lang, matched, call.Name, call.Line, call.StartByte, call.EndByte)
-		}
-	case ReachRoleDefinition:
-		for _, def := range captured.Definitions {
-			normDef := filekind.NormalizeIdentifier(lang, def.Name)
-			matched, wanted := a.normTargets[normDef]
-			if !wanted {
-				continue
-			}
-			line := def.NameLine
-			if line <= 0 {
-				line = def.FirstLine
-			}
-			a.addRow(rootID, rel, contentID, lang, matched, def.Name, line, def.StartByte, def.EndByte)
-		}
-	}
-}
-
-func (a *reachAccumulator) addRow(rootID, rel, contentID, lang, matched, name string, line, startByte, endByte int) {
-	dk := rowDedupKey{
-		rootID: rootID, path: rel, contentID: contentID,
-		startByte: startByte, endByte: endByte, name: name,
-	}
-	if _, dup := a.seenRows[dk]; dup {
-		return
-	}
-	a.seenRows[dk] = struct{}{}
-	a.seenFiles[rootID+"\x00"+rel] = struct{}{}
-	a.rows = append(a.rows, ReachRow{
-		RootID: rootID, Path: rel, Line: line,
-		StartByte: startByte, EndByte: endByte,
-		Name: name, Language: lang, MatchedName: matched,
-	})
 }
 
 func countRemainingEligible(ctx context.Context, files []PinnedFile, family, excludeRootID, excludePath, excludeSubtree string) int {

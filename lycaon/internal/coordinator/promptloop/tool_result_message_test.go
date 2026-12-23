@@ -306,9 +306,8 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 			WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "exec-1"}),
 	}
 	out.Facts.SourceNav = guidance.SourceNavObservation{
-		CaptureWorkElapsed: 9 * time.Millisecond,
-		Reads:              []guidance.SourceNavReadWindow{{RootID: "r1", ViewID: "primary", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
-		AreaReads:          []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
+		Reads:     []guidance.SourceNavReadWindow{{RootID: "r1", ViewID: "primary", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
+		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
 	}
 
 	res := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session", ProjectID: "proj"}, completedToolRun{
@@ -328,9 +327,9 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 		len(seenFacts.PythonUnresolvedPlaces) != 1 || seenFacts.PythonUnresolvedPlaces[0].ExecutionID != "exec-1" {
 		t.Fatalf("non-navigation facts not merged cleanly once: %+v", seenFacts)
 	}
-	if len(res.facts.SourceNav.Reads) != 1 || len(res.facts.SourceNav.AreaReads) != 1 || res.facts.SourceNav.CaptureWorkElapsed != 9*time.Millisecond {
-		t.Fatalf("finalizeToolRun doubled SourceNav facts: reads=%d areas=%d elapsed=%v",
-			len(res.facts.SourceNav.Reads), len(res.facts.SourceNav.AreaReads), res.facts.SourceNav.CaptureWorkElapsed)
+	if len(res.facts.SourceNav.Reads) != 1 || len(res.facts.SourceNav.AreaReads) != 1 {
+		t.Fatalf("finalizeToolRun doubled SourceNav facts: reads=%d areas=%d",
+			len(res.facts.SourceNav.Reads), len(res.facts.SourceNav.AreaReads))
 	}
 }
 

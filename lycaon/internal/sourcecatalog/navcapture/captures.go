@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/optionalwork"
 	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
@@ -107,6 +107,7 @@ type captureCacheEntry struct {
 
 // captureFlight is one shared read and parse. CaptureIndex.mu guards invalidated.
 type captureFlight struct {
+	background      bool
 	invalidationGen uint64
 	invalidated     bool
 	parse           *sharedcall.Call[FileCapture]
@@ -194,45 +195,6 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 	}
 }
 
-// reserveActiveBytes charges active snapshot-build/subscriber retention against
-// the shared byte budget, evicting LRU cache entries as needed. Returns false
-// when the shared budget cannot accommodate delta.
-func (idx *CaptureIndex) reserveActiveBytes(delta int64) bool {
-	if idx == nil || delta <= 0 {
-		return true
-	}
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-	for idx.bytes+idx.activeBytes+delta > idx.maxBytes {
-		oldest := idx.order.Back()
-		if oldest == nil {
-			return false
-		}
-		old := oldest.Value.(*captureCacheEntry)
-		delete(idx.entries, old.key)
-		idx.order.Remove(oldest)
-		idx.bytes -= old.bytes
-		idx.evictions++
-	}
-	idx.activeBytes += delta
-	if total := idx.bytes + idx.activeBytes; total > idx.peakBytes {
-		idx.peakBytes = total
-	}
-	return true
-}
-
-func (idx *CaptureIndex) releaseActiveBytes(delta int64) {
-	if idx == nil || delta <= 0 {
-		return
-	}
-	idx.mu.Lock()
-	idx.activeBytes -= delta
-	if idx.activeBytes < 0 {
-		idx.activeBytes = 0
-	}
-	idx.mu.Unlock()
-}
-
 // InvalidateRoot drops cached captures for rootPath (or specific relative paths
 // under rootPath when paths is non-empty). Pinned snapshots that already read
 // their bytes are unaffected.
@@ -265,10 +227,7 @@ func (idx *CaptureIndex) InvalidateRoot(rootPath string, paths ...string) {
 				continue
 			}
 		}
-		ent := elem.Value.(*captureCacheEntry)
-		delete(idx.entries, k)
-		idx.order.Remove(elem)
-		idx.bytes -= ent.bytes
+		idx.dropEntryLocked(elem)
 	}
 }
 
@@ -288,10 +247,7 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 		if k.scopeID != scopeID {
 			continue
 		}
-		ent := elem.Value.(*captureCacheEntry)
-		delete(idx.entries, k)
-		idx.order.Remove(elem)
-		idx.bytes -= ent.bytes
+		idx.dropEntryLocked(elem)
 	}
 	for k, fl := range idx.flights {
 		if k.scopeID == scopeID {
@@ -375,12 +331,13 @@ func (idx *CaptureIndex) lookupOrParse(
 		return capCopy, nil
 	}
 	flight := idx.flights[key]
-	if flight != nil && flight.invalidationGen == expectedGen && !flight.invalidated && flight.parse.Join() {
+	if flight != nil && (permit != nil || !flight.background) && flight.invalidationGen == expectedGen && !flight.invalidated && flight.parse.Join() {
 		idx.joins++
 		idx.mu.Unlock()
 		permit.drop()
 	} else {
-		flight = &captureFlight{invalidationGen: expectedGen}
+		// A tool's call never waits for the admission of background work.
+		flight = &captureFlight{invalidationGen: expectedGen, background: permit != nil}
 		idx.flights[key] = flight
 		idx.misses++
 		granted := permit.handOff()
@@ -390,7 +347,15 @@ func (idx *CaptureIndex) lookupOrParse(
 		idx.mu.Unlock()
 	}
 
-	captured, parseErr := flight.parse.Wait(ctx)
+	var captured FileCapture
+	var parseErr error
+	if permit == nil {
+		captured, parseErr = waitForeground(ctx, flight.parse)
+	} else {
+		// A build owns the bytes and the snapshot its parses use, so it ends
+		// only after they do.
+		captured, parseErr = flight.parse.Wait(ctx)
+	}
 	if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
 		return FileCapture{}, err
 	}
@@ -398,6 +363,24 @@ func (idx *CaptureIndex) lookupOrParse(
 		return FileCapture{}, ErrScopeInvalidated
 	}
 	return cloneFileCapture(captured), parseErr
+}
+
+// waitForeground lets a tool's call leave when its own time is over. Nothing
+// the call owns is used by the parse, which is canceled when no caller is left
+// and may still be ending after this returns.
+func waitForeground(ctx context.Context, parse *sharedcall.Call[FileCapture]) (FileCapture, error) {
+	type outcome struct {
+		capture FileCapture
+		err     error
+	}
+	got, ok := optionalwork.Do(ctx, "source_nav.capture", func() outcome {
+		capture, err := parse.Wait(ctx)
+		return outcome{capture, err}
+	})
+	if !ok {
+		return FileCapture{}, ctx.Err()
+	}
+	return got.capture, got.err
 }
 
 // runFlight reads and parses one file for every caller of the flight.
@@ -439,35 +422,6 @@ func (idx *CaptureIndex) readAndParse(ctx context.Context, key captureCacheKey, 
 		err = fmt.Errorf("%w: %w", ErrParseFailed, err)
 	}
 	return captured, err
-}
-
-func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weight int64) {
-	if existing := idx.entries[key]; existing != nil {
-		old := existing.Value.(*captureCacheEntry)
-		idx.bytes -= old.bytes
-		old.capture = cap
-		old.bytes = weight
-		idx.bytes += weight
-		idx.order.MoveToFront(existing)
-	} else {
-		ent := &captureCacheEntry{key: key, capture: cap, bytes: weight}
-		idx.entries[key] = idx.order.PushFront(ent)
-		idx.bytes += weight
-	}
-	for idx.order.Len() > idx.maxEntries || idx.bytes+idx.activeBytes > idx.maxBytes {
-		oldest := idx.order.Back()
-		if oldest == nil {
-			return
-		}
-		old := oldest.Value.(*captureCacheEntry)
-		delete(idx.entries, old.key)
-		idx.order.Remove(oldest)
-		idx.bytes -= old.bytes
-		idx.evictions++
-	}
-	if total := idx.bytes + idx.activeBytes; total > idx.peakBytes {
-		idx.peakBytes = total
-	}
 }
 
 func pinnedContentIdentity(f PinnedFile) (string, string) {
@@ -521,10 +475,8 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (pinn
 	obs := file.Version
 	rootPath := cleanAbs(file.RootPath)
 	return func(ctx context.Context, permit *preparationPermit) ([]byte, error) {
-		src, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
-		if permit != nil && err == nil {
-			defer permit.build.index.releaseActiveBytes(int64(cap(src)))
-		}
+		src, release, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
+		defer release()
 		if err != nil {
 			return nil, err
 		}

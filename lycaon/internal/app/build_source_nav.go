@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -33,8 +34,10 @@ type outputReachPublisher struct {
 	screenText  func(ctx context.Context, sessionID, text string) (string, error)
 }
 
-func reachAuthority(rootID, rootPath string) string {
-	return fmt.Sprintf("reach:%x:", sha256.Sum256([]byte(rootID+"\x00"+rootPath)))
+// reachAuthority names what a list was made under: an attached root, and the
+// path rules that decided which of its files the list may name.
+func reachAuthority(rootID, rootPath, pathRules string) string {
+	return fmt.Sprintf("reach:%x:", sha256.Sum256([]byte(rootID+"\x00"+rootPath+"\x00"+pathRules)))
 }
 
 // authorizeReach rechecks current grants, never catalog freshness. Ordinary
@@ -55,8 +58,9 @@ func (p workspaceManifestProvider) authorizeReach(ctx context.Context, v outputv
 		return false, err
 	}
 
+	rules := p.pathRules(ctx, sess, roots).Identity()
 	for _, root := range roots {
-		if root.ID != "" && root.Path != "" && strings.HasPrefix(v.OccurrenceKey, reachAuthority(root.ID, root.Path)) {
+		if root.ID != "" && root.Path != "" && strings.HasPrefix(v.OccurrenceKey, reachAuthority(root.ID, root.Path, rules)) {
 			return true, nil
 		}
 	}
@@ -100,7 +104,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		return sourcenav.PublishedReach{}
 	}
 	binding := outputviews.PublishRequest{
-		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath) + uuid.NewString(),
+		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath, req.PathRules) + uuid.NewString(),
 		ToolName: req.Policy, Representation: outputviews.RepresentationText, Complete: true, Origin: "reach", OutputDir: req.SessionOutputDir,
 	}
 	if !p.stageBlob(ctx, &binding, req.Body) {
@@ -142,6 +146,20 @@ type workspaceManifestProvider struct {
 	getSession      func(ctx context.Context, id string) (*api.Session, error)
 	getRoots        func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
 	currentSnapshot func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot
+	readPathRules   func(ctx context.Context, projectID, projectDir string) settings.ReadPathRules
+}
+
+// pathRules returns the rules a session's readers are under. They come from the
+// folder the session works in, as they do for its tool calls.
+func (p workspaceManifestProvider) pathRules(ctx context.Context, sess *api.Session, roots []projectroot.RootRef) settings.ReadPathRules {
+	if p.readPathRules == nil {
+		return settings.ReadPathRules{}
+	}
+	active, err := projectroot.ActiveRoot(roots, sess.WorkspaceRootID)
+	if err != nil {
+		active = projectroot.RootRef{}
+	}
+	return p.readPathRules(ctx, sess.ProjectID, active.Path)
 }
 
 // AllowReachSummary rechecks a pointerless count against the original grant.
@@ -151,7 +169,7 @@ func (p workspaceManifestProvider) AllowReachSummary(ctx context.Context, manife
 	if ctx.Err() != nil || meta.SessionID == "" || manifest.BindingSession != meta.SessionID || meta.ProjectID == "" || manifest.ScopeID != meta.ProjectID || manifest.ViewID != "primary" || manifest.RootID == "" || manifest.RootPath == "" {
 		return false
 	}
-	ok, err := p.authorizeReach(ctx, outputviews.View{SessionID: meta.SessionID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(manifest.RootID, manifest.RootPath)})
+	ok, err := p.authorizeReach(ctx, outputviews.View{SessionID: meta.SessionID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(manifest.RootID, manifest.RootPath, manifest.PathRules)})
 	return err == nil && ok && ctx.Err() == nil
 }
 
@@ -199,6 +217,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 		return navcapture.CaptureManifest{}, false
 	}
 
+	rules := p.pathRules(ctx, sess, roots)
 	currentFn := p.currentSnapshot
 	if currentFn == nil {
 		currentFn = sourcecatalog.Process().Current
@@ -214,7 +233,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	// awaited generation. A waiter can have a different delivery context.
 	sessionID, projectID := meta.SessionID, meta.ProjectID
 	bind := func(ctx context.Context, snapshot sourcecatalog.Snapshot) navcapture.CaptureManifest {
-		m := reachManifest(ctx, projectID, targetRoot, snapshot)
+		m := reachManifest(ctx, projectID, targetRoot, rules, snapshot)
 		m.BindingSession = sessionID
 		return m
 	}
@@ -237,7 +256,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	}
 	return manifest, ctx.Err() == nil
 }
-func reachManifest(ctx context.Context, projectID string, targetRoot projectroot.RootRef, snap sourcecatalog.Snapshot) navcapture.CaptureManifest {
+func reachManifest(ctx context.Context, projectID string, targetRoot projectroot.RootRef, rules settings.ReadPathRules, snap sourcecatalog.Snapshot) navcapture.CaptureManifest {
 	enumerated := snap.State == sourcecatalog.StateReady && !snap.RootBoundary && !snap.Moving
 	incompleteReason := ""
 	if !enumerated {
@@ -269,6 +288,10 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 			continue
 		}
 		rel := entry.Path
+		if rules.Withholds(targetRoot, rel, false) {
+			files = append(files, navcapture.PinnedFile{RootID: entry.RootID, RootPath: targetRoot.Path, Path: rel, Withheld: true})
+			continue
+		}
 		// Reuse authoritative file observation captured during the background
 		// catalog walk (zero foreground stat sweep). Entries without a pin
 		// remain unpinned and are accounted as partial coverage.
@@ -301,5 +324,6 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 		Enumerated:       enumerated,
 		IncompleteReason: incompleteReason,
 		Files:            files,
+		PathRules:        rules.Identity(),
 	}
 }

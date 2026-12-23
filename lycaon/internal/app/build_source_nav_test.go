@@ -210,25 +210,6 @@ func checkReachSummaryGrant(t *testing.T, ctx context.Context, provider workspac
 	roots[0] = original
 }
 
-// Keep real SQL, disk, renderer and delivery, controlling only foreground
-// expiration. The deadline ceiling is exercised under virtual time.
-func functionalNavigation(t *testing.T, captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
-	t.Helper()
-	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
-		if deadline.IsZero() {
-			t.Errorf("invalid requested navigation deadline %v", deadline)
-		}
-		child, cancel := context.WithCancel(ctx)
-		cancelled := false
-		t.Cleanup(func() {
-			if !cancelled || child.Err() == nil {
-				t.Error("foreground navigation context still active")
-			}
-		})
-		return child, func() { cancel(); cancelled = true }
-	})
-}
-
 func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
 	t.Helper()
 	// Warm the Go grammar independently of catalog captures.
@@ -375,7 +356,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
-	svc := functionalNavigation(t, cat.Captures, provider, publisher)
+	svc := sourcenav.NewService(cat.Captures, provider, publisher)
 
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID,
@@ -438,7 +419,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gated.release) })
 	defer release()
-	readySvc := functionalNavigation(t, captures, gated, publisher)
+	readySvc := sourcenav.NewService(captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
 	ptr, final := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
@@ -630,7 +611,6 @@ func warmNavigationGuidance(t *testing.T) {
 
 type endToEndSourceNavOptions struct {
 	disableOutputViews bool
-	useRealDeadline    bool
 	screenText         func(ctx context.Context, sessionID, text string) (string, error)
 }
 
@@ -712,12 +692,7 @@ func setupEndToEndSourceNavFixtureWithOpts(t *testing.T, opts endToEndSourceNavO
 		outputViews: outputViews,
 		screenText:  screenFn,
 	}
-	var navSvc *sourcenav.Service
-	if opts.useRealDeadline {
-		navSvc = sourcenav.NewService(cat.Captures, provider, publisher)
-	} else {
-		navSvc = functionalNavigation(t, cat.Captures, provider, publisher)
-	}
+	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
 
 	moduleRoot := configlayout.FindModuleRoot()
@@ -920,7 +895,7 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 			release := sync.OnceFunc(func() { close(gated.release) })
 			defer release()
-			service := functionalNavigation(t, captures, gated, publisher)
+			service := sourcenav.NewService(captures, gated, publisher)
 			defer service.ClearSession(input.SessionID)
 			service.BeginTurn(input.SessionID, input.TurnID)
 			pending, ok := service.Prepare(ctx, input)
@@ -951,7 +926,7 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 
 func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput) {
 	t.Helper()
-	for _, kind := range []string{"no_reader", "no_storage", "spent", "expired", "suppressed"} {
+	for _, kind := range []string{"no_reader", "no_storage", "spent", "suppressed"} {
 		t.Run(kind, func(t *testing.T) {
 			request := input
 			callCtx := ctx
@@ -965,19 +940,17 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 				meta.Budget = guidance.NewOptionalAdvisoryBudget(10)
 				meta.Budget.Record("0123456789", false)
 				callCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
-			case "expired":
-				request.Observation.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
 			}
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-			service := functionalNavigation(t, captures, provider, publisher)
+			service := sourcenav.NewService(captures, provider, publisher)
 			defer service.ClearSession(request.SessionID)
 			service.BeginTurn(request.SessionID, request.TurnID)
 			candidate, ok := service.Prepare(callCtx, request)
 			stats := captures.Stats()
 			switch kind {
-			case "spent", "expired":
+			case "spent":
 				if candidate.HasNote() || stats.Parses != 0 {
-					t.Fatalf("expired optional work continued: %+v %+v", candidate.Note, stats)
+					t.Fatalf("work continued without room for a note: %+v %+v", candidate.Note, stats)
 				}
 			case "no_reader", "no_storage":
 				if candidate.Note.Pointer != "" || stats.Parses == 0 || stats.Parses > 8 {
@@ -1100,7 +1073,7 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 		t.Fatalf("derived reach-publishing guard:source_nav policies = %v, want %d", derivedPolicies, len(reachModes))
 	}
 
-	cases := []string{"screen_error", "output_views_unavailable", "eval_expired_during_screen", "parent_canceled"}
+	cases := []string{"screen_error", "output_views_unavailable", "parent_canceled"}
 	for _, policyID := range derivedPolicies {
 		mode := reachModes[policyID]
 		for _, tc := range cases {
@@ -1109,7 +1082,6 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 				var screened atomic.Bool
 				opts := endToEndSourceNavOptions{
 					disableOutputViews: tc == "output_views_unavailable",
-					useRealDeadline:    true,
 					screenText: func(ctx context.Context, sessionID, text string) (string, error) {
 						screened.Store(true)
 						if screenHook != nil {
@@ -1143,14 +1115,6 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 						screenHook = func(context.Context, string, string) (string, error) {
 							return "", errors.New("screening failed")
 						}
-					case "eval_expired_during_screen":
-						screenHook = func(ctx context.Context, _, text string) (string, error) {
-							time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
-							if ctx.Err() == nil {
-								t.Errorf("expected real foreground budget expiry during screenText, got nil err")
-							}
-							return text, nil
-						}
 					case "parent_canceled":
 						screenHook = func(_ context.Context, _, text string) (string, error) {
 							cancelParent()
@@ -1169,9 +1133,6 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 					advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 					pfSvc.BeginSourceNavTurn(sess.ID, "turn-e2e-"+tc)
 					delivered, afterFacts = pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
-					if tc == "eval_expired_during_screen" {
-						time.Sleep(sourcenav.DefaultForegroundBudget + 2*time.Millisecond)
-					}
 					synctest.Wait()
 				})
 

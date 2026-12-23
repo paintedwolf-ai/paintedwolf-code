@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/optionalwork"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
@@ -31,13 +32,12 @@ type collapsedWrite struct {
 }
 
 func evaluateWriteCalls(
-	parentCtx context.Context,
-	evalCtx context.Context,
+	ctx context.Context,
 	in EvaluateInput,
 	available int,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publish stageReach,
+	publish publishReach,
 ) (Note, bool) {
 	collapsed := collapseCommittedWrites(in.Observation.Writes)
 	if len(collapsed) == 0 {
@@ -47,19 +47,27 @@ func evaluateWriteCalls(
 	var best writeCandidate
 	hasBest := false
 
+	analyzed := 0
 	for _, entry := range collapsed {
-		if evalCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return Note{}, false
 		}
-		if entry.discontinuous {
+		size := len(entry.write.BeforeBytes) + len(entry.write.AfterBytes)
+		if entry.discontinuous || analyzed+size > MaxInvocationParseBytes {
 			continue
 		}
-		cand, ok := analyzeCommittedWrite(evalCtx, entry.write)
-		if !ok {
+		analyzed += size
+		found, ran := optionalwork.Do(ctx, "source_nav.write_parse", func() *writeCandidate {
+			if cand, ok := analyzeCommittedWrite(ctx, entry.write); ok {
+				return &cand
+			}
+			return nil
+		})
+		if !ran || found == nil {
 			continue
 		}
-		if !hasBest || writeCandidateLess(cand, best) {
-			best = cand
+		if !hasBest || writeCandidateLess(*found, best) {
+			best = *found
 			hasBest = true
 		}
 	}
@@ -67,7 +75,7 @@ func evaluateWriteCalls(
 		return Note{}, false
 	}
 
-	return buildWriteCallsNote(parentCtx, evalCtx, in, available, best, len(collapsed) > 1, captures, manifests, publish)
+	return buildWriteCallsNote(ctx, in, available, best, len(collapsed) > 1, captures, manifests, publish)
 }
 
 func collapseCommittedWrites(writes []guidance.SourceNavCommittedWrite) []collapsedWrite {
@@ -135,7 +143,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var beforeCallables []repomap.CallableFact
 	if !w.BeforeAbsent && len(w.BeforeBytes) > 0 {
 		beforeOut := repomap.TagsFromBytes(ctx, w.Path, w.BeforeBytes)
-		if beforeOut.Failure != nil {
+		if beforeOut.Failure != nil || beforeOut.EmbeddedFailure != nil {
 			return writeCandidate{}, false
 		}
 		beforeCallables = beforeOut.Callables
@@ -145,7 +153,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var afterDefinitions []repomap.DefinitionSpan
 	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
 		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
-		if afterOut.Failure != nil {
+		if afterOut.Failure != nil || afterOut.EmbeddedFailure != nil {
 			return writeCandidate{}, false
 		}
 		afterCallables = afterOut.Callables
@@ -239,24 +247,23 @@ func writeCandidateLess(a, b writeCandidate) bool {
 }
 
 func buildWriteCallsNote(
-	parentCtx context.Context,
-	evalCtx context.Context,
+	ctx context.Context,
 	in EvaluateInput,
 	available int,
 	cand writeCandidate,
 	multiFile bool,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publish stageReach,
+	publish publishReach,
 ) (Note, bool) {
-	if evalCtx.Err() != nil || parentCtx.Err() != nil {
+	if ctx.Err() != nil {
 		return Note{}, false
 	}
 	if captures == nil || manifests == nil {
 		return Note{}, false
 	}
-	manifest, ok := manifests.SnapshotManifest(evalCtx, cand.rootID, cand.viewID)
-	if !ok || evalCtx.Err() != nil {
+	manifest, ok := manifests.SnapshotManifest(ctx, cand.rootID, cand.viewID)
+	if !ok || ctx.Err() != nil {
 		return Note{}, false
 	}
 	req := navcapture.ReachRequest{
@@ -269,12 +276,11 @@ func buildWriteCallsNote(
 		ExcludedDeclarations: cand.remainingDeclarations,
 		MaxParseFiles:        defaultForegroundMaxParseFiles,
 		MaxForegroundBytes:   MaxRevisionBytes,
-		ColdParseReserve:     in.coldParseReserve,
 		AllowPrefilter:       true,
 		Analyzer:             repomapCaptureAnalyzer,
 	}
-	res := captures.LookupReach(evalCtx, req)
-	if parentCtx.Err() != nil {
+	res := captures.LookupReach(ctx, req)
+	if ctx.Err() != nil {
 		return Note{}, false
 	}
 	if res.Coverage.Complete && res.DistinctSites == 0 {
@@ -282,7 +288,7 @@ func buildWriteCallsNote(
 	}
 
 	var view PublishedReach
-	if publish != nil && evalCtx.Err() == nil {
+	if publish != nil {
 		view = publish(req, ReachListInput{
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
@@ -290,15 +296,15 @@ func buildWriteCallsNote(
 			Result:      res,
 		})
 	}
-	if parentCtx.Err() != nil || (view.Path == "" && evalCtx.Err() != nil) {
+	if ctx.Err() != nil {
 		return Note{}, false
 	}
 
 	if res.DistinctSites == 0 && !view.canProgress(manifest, res) {
 		return Note{}, false
 	}
-	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view, available)
-	if summary == "" || (view.Path == "" && !currentSummary(evalCtx, manifests, captures, manifest, res)) {
+	summary := formatWriteCallsSummary(ctx, cand, multiFile, res, view, available)
+	if summary == "" || (view.Path == "" && !currentSummary(ctx, manifests, captures, manifest, res)) {
 		return Note{}, false
 	}
 	return Note{
@@ -352,13 +358,18 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	if ctx.Err() != nil {
 		return navcapture.FileCapture{}, ctx.Err()
 	}
-	if out.Failure != nil {
+	failure := out.Failure
+	if failure == nil {
+		// Calls in a block that was not analyzed would be missing from a count.
+		failure = out.EmbeddedFailure
+	}
+	if failure != nil {
 		//nolint:nilerr // The capture records the parse failure.
 		return navcapture.FileCapture{
 			Language:        out.Language,
 			ParseFailed:     true,
-			ParseIncomplete: out.Failure.Incomplete(),
-			FailureReason:   out.Failure.Reason,
+			ParseIncomplete: failure.Incomplete(),
+			FailureReason:   failure.Reason,
 		}, nil
 	}
 	fc := navcapture.FileCapture{

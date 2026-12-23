@@ -13,6 +13,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -29,11 +30,19 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				getSession: b.storage.Sessions.Sessions.Get,
 				getRoots:   b.sessions.Manager.Workspace.Roots,
 			}
+			if b.execution.Host != nil && b.execution.Host.Authority != nil {
+				manifests.readPathRules = b.execution.Host.Authority.ReadPathRules
+			}
 		}
 		outputViews.SetReachAuthorizer(manifests.authorizeReach)
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
+				if rules := manifests.readPathRules; rules != nil {
+					b.sessions.Manager.ToolContext.SetWithheldPaths(func(ctx context.Context, projectID, projectDir string) tools.PathWithheld {
+						return rules(ctx, projectID, projectDir).Withholds
+					})
+				}
 			}
 			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews

@@ -1,11 +1,11 @@
 package guidance
 
 import (
+	"context"
 	"crypto/sha256"
 	"math"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -170,69 +170,9 @@ func TestPythonReferenceObservationsDeduplicateExecution(t *testing.T) {
 	}
 }
 
-func TestSourceNavObservationMergePreservesEarlierDeadline(t *testing.T) {
-	t1 := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	t2 := t1.Add(25 * time.Millisecond)
-
-	// Deadline-only observation merged with a later observation must keep t1 (not drop or extend).
-	deadlineOnly := SourceNavObservation{CaptureDeadline: t1}
-	later := SourceNavObservation{
-		InvocationID:    "inv-1",
-		CaptureDeadline: t2,
-		Reads:           []SourceNavReadWindow{{Path: "a.go", FirstLine: 1, LastLine: 5}},
-	}
-	merged := deadlineOnly.Merge(later)
-	if !merged.CaptureDeadline.Equal(t1) || len(merged.Reads) != 1 {
-		t.Fatalf("deadline-only merge = %+v, want deadline=%v and 1 read", merged, t1)
-	}
-
-	// Reverse order and equal InvocationID must also preserve earlier deadline without extending.
-	rev := later.Merge(deadlineOnly)
-	if !rev.CaptureDeadline.Equal(t1) {
-		t.Fatalf("reverse deadline merge = %v, want %v", rev.CaptureDeadline, t1)
-	}
-	dup := SourceNavObservation{InvocationID: "inv-1", CaptureDeadline: t2, Reads: later.Reads}.
-		Merge(SourceNavObservation{InvocationID: "inv-1", CaptureDeadline: t1, Reads: later.Reads})
-	if !dup.CaptureDeadline.Equal(t1) {
-		t.Fatalf("equal-invocation merge = %v, want %v", dup.CaptureDeadline, t1)
-	}
-}
-
-func TestSourceNavObservationMergePreservesCaptureWorkElapsed(t *testing.T) {
-	empty := SourceNavObservation{CaptureWorkElapsed: 7 * time.Millisecond}
-	one := SourceNavObservation{
-		InvocationID:       "inv-1",
-		CaptureWorkElapsed: 11 * time.Millisecond,
-		Reads:              []SourceNavReadWindow{{Path: "a.go", FirstLine: 1, LastLine: 5}},
-	}
-	two := SourceNavObservation{
-		InvocationID:       "inv-2",
-		CaptureWorkElapsed: 9 * time.Millisecond,
-		Reads:              []SourceNavReadWindow{{Path: "b.go", FirstLine: 1, LastLine: 5}},
-	}
-	if got := empty.Merge(one).CaptureWorkElapsed; got != 11*time.Millisecond {
-		t.Fatalf("empty.Merge(one) elapsed = %v, want 11ms", got)
-	}
-	if got := one.Merge(empty).CaptureWorkElapsed; got != 11*time.Millisecond {
-		t.Fatalf("one.Merge(empty) elapsed = %v, want 11ms", got)
-	}
-	dup := one.Merge(SourceNavObservation{
-		InvocationID:       "inv-1",
-		CaptureWorkElapsed: 15 * time.Millisecond,
-		Reads:              one.Reads,
-	})
-	if dup.CaptureWorkElapsed != 15*time.Millisecond {
-		t.Fatalf("duplicate-invocation merge elapsed = %v, want 15ms", dup.CaptureWorkElapsed)
-	}
-	if got := one.Merge(two).CaptureWorkElapsed; got != 20*time.Millisecond {
-		t.Fatalf("distinct-invocation merge elapsed = %v, want 20ms", got)
-	}
-}
-
 func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 	base := SourceNavObservation{
-		InvocationID:       "inv-area",
-		CaptureWorkElapsed: 6 * time.Millisecond,
+		InvocationID: "inv-area",
 		AreaReads: []SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
 			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
@@ -241,23 +181,20 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 
 	// 1. Distinct spans of the same file are both preserved.
 	otherSpan := SourceNavObservation{
-		InvocationID:       "inv-area",
-		CaptureWorkElapsed: 8 * time.Millisecond,
+		InvocationID: "inv-area",
 		AreaReads: []SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
 			Revision: "sha-same", FirstLine: 20, LastLine: 30, ObservedLines: 11,
 		}},
 	}
 	withOtherSpan := base.Merge(otherSpan)
-	if len(withOtherSpan.AreaReads) != 2 || withOtherSpan.CaptureWorkElapsed != 8*time.Millisecond {
-		t.Fatalf("distinct spans of same file: areas=%d elapsed=%v, want 2 / 8ms",
-			len(withOtherSpan.AreaReads), withOtherSpan.CaptureWorkElapsed)
+	if len(withOtherSpan.AreaReads) != 2 {
+		t.Fatalf("distinct spans of same file: areas=%d, want 2", len(withOtherSpan.AreaReads))
 	}
 
 	// 2. Identical-content sibling files in the same directory are both preserved.
 	sibling := SourceNavObservation{
-		InvocationID:       "inv-area",
-		CaptureWorkElapsed: 7 * time.Millisecond,
+		InvocationID: "inv-area",
 		AreaReads: []SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/b.go",
 			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
@@ -270,14 +207,11 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 
 	// 3. Genuine duplicate span is suppressed while preserving richer eligible metadata.
 	richerDup := SourceNavObservation{
-		InvocationID:       "inv-area",
-		CaptureWorkElapsed: 9 * time.Millisecond,
+		InvocationID: "inv-area",
 		AreaReads: []SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
 			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
-			CountsKnown: true, DirectFiles: 4, DirectDirs: 1,
-			SampleNames:       []string{"a.go", "b.go"},
-			NearestGuides:     []string{"pkg/AGENTS.md"},
+			Directory:         func(context.Context) SourceNavDirectory { return SourceNavDirectory{Files: 4, Known: true} },
 			Language:          "go",
 			DeclaredCallables: []string{"Run"},
 		}},
@@ -287,7 +221,7 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 		t.Fatalf("genuine duplicate span: areas=%d, want 1", len(deduped.AreaReads))
 	}
 	got := deduped.AreaReads[0]
-	if !got.CountsKnown || got.DirectFiles != 4 || got.Language != "go" || len(got.SampleNames) != 2 || len(got.DeclaredCallables) != 1 {
+	if got.Directory == nil || got.Directory(t.Context()).Files != 4 || got.Language != "go" || len(got.DeclaredCallables) != 1 {
 		t.Fatalf("expected richer eligible metadata preserved on duplicate span, got %+v", got)
 	}
 }
@@ -354,5 +288,28 @@ func TestPythonOutsidePathsAggregationAndSaturation(t *testing.T) {
 	}
 	if !reflect.DeepEqual(merged.PythonOutsidePaths.FolderVars, []string{"active", "sibling"}) {
 		t.Fatalf("FolderVars = %v, want [active sibling]", merged.PythonOutsidePaths.FolderVars)
+	}
+}
+
+// The parses behind an observation travel with it, so a merged result counts
+// the same declarations and the same work as its parts.
+func TestSourceNavObservationMergeKeepsParses(t *testing.T) {
+	observe := func(invocation, path string) SourceNavObservation {
+		o := SourceNavObservation{InvocationID: invocation, AreaReads: []SourceNavAreaRead{{Path: path}}}
+		o.StoreReadCache("r", "v", path, "rev", 10, nil, &SourceNavParsedUnits{Path: path})
+		return o
+	}
+	for _, second := range []string{"one", "two"} {
+		a, b := observe("one", "a.go"), observe(second, "b.go")
+		for _, merged := range []SourceNavObservation{a.Merge(b), b.Merge(a), a.Merge(b).Merge(b), a.Merge(SourceNavObservation{}).Merge(b)} {
+			for _, path := range []string{"a.go", "b.go"} {
+				if _, parsed, ok := merged.LookupReadCache("r", "v", path, "rev"); !ok || parsed == nil || parsed.Path != path {
+					t.Fatalf("merge lost the parse of %s", path)
+				}
+			}
+			if merged.ParsedBytes() != 20 {
+				t.Fatalf("merged work = %d bytes, want 20", merged.ParsedBytes())
+			}
+		}
 	}
 }

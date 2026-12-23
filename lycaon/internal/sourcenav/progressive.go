@@ -2,47 +2,39 @@ package sourcenav
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
-// Bound pending disk publications separately from admitted subscriptions.
-// A stalled filesystem must not keep optional delivery on the tool's path.
-var publicationSlots = make(chan struct{}, 16)
-
 const (
 	maxSubscriptions        = 32
 	maxSessionSubscriptions = 8
-	preparationLifetime     = 2 * time.Minute
 	publicationInterval     = 100 * time.Millisecond
 )
-
-// A reach view can require two durable file publications. Leave part of
-// the original foreground budget for rendering and a fresh grant check when
-// the snapshot already contains verified matches that can stand alone.
-const inlineReachReserve = 6 * time.Millisecond
 
 type summaryAuthority interface {
 	AllowReachSummary(context.Context, navcapture.CaptureManifest) bool
 }
 
 func currentSummary(ctx context.Context, provider ManifestProvider, index *navcapture.CaptureIndex, manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
-	if result.Coverage.PartialReason == "scope_invalidated" || !foregroundActive(ctx) {
+	if result.Coverage.PartialReason == "scope_invalidated" || ctx.Err() != nil {
 		return false
 	}
 	if checker, ok := provider.(summaryAuthority); ok && !checker.AllowReachSummary(ctx, manifest) {
 		return false
 	}
-	return foregroundActive(ctx) && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
+	return ctx.Err() == nil && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
 }
 
 func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
 	return v.Path != "" && v.Advance != nil && !result.Coverage.Complete && !result.Coverage.NonCallableGrammar && ((result.Coverage.PendingFiles > 0 && len(manifest.Files) > 0) || manifest.AwaitFirst != nil)
 }
 
-type stageReach func(navcapture.ReachRequest, ReachListInput) PublishedReach
+// publishReach stages a list and returns its view, empty when none can be shown.
+type publishReach func(navcapture.ReachRequest, ReachListInput) PublishedReach
 
 type reachDelivery struct {
 	sessionID string
@@ -53,88 +45,40 @@ type reachDelivery struct {
 	cancel    context.CancelFunc
 	settled   bool
 	once      sync.Once
-	release   func()
 }
 
 func (d *reachDelivery) withdraw() {
 	d.once.Do(func() {
-		defer d.release()
 		if d.view.Withdraw != nil {
 			d.view.Withdraw()
 		}
 	})
 }
 
-func foregroundActive(ctx context.Context) bool {
-	deadline, limited := ctx.Deadline()
-	return ctx.Err() == nil && (!limited || time.Now().Before(deadline))
-}
-
-func (s *Service) stageReach(parentCtx, evalCtx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
-	if s.publisher == nil || !foregroundActive(evalCtx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
+// stageReach publishes the first generation of a list and reserves its place
+// among the followed lists. It returns nil when the list cannot be shown.
+func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
+	if s.publisher == nil || ctx.Err() != nil || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
 	}
-	pubCtx := evalCtx
-	if deadline, limited := evalCtx.Deadline(); limited && list.Result.DistinctSites > 0 {
-		if _, canCheck := s.manifests.(summaryAuthority); canCheck {
-			var cancel context.CancelFunc
-			pubCtx, cancel = context.WithDeadline(evalCtx, deadline.Add(-inlineReachReserve))
-			defer cancel()
-			if !foregroundActive(pubCtx) {
-				return nil
-			}
-		}
-	}
-	publication := ReachPublishRequest{
+	view := s.publisher.PublishReach(ctx, ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
-		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath,
+		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath, PathRules: req.Manifest.PathRules,
 		Generation: list.Result.Generation, Body: FormatReachList(list),
-	}
-	select {
-	case publicationSlots <- struct{}{}:
-	default:
-		return nil
-	}
-	ready := make(chan PublishedReach)
-	go func() {
-		view := s.publisher.PublishReach(pubCtx, publication)
-		select {
-		case ready <- view:
-		case <-pubCtx.Done():
-			defer func() { <-publicationSlots }()
-			if view.Withdraw != nil {
-				view.Withdraw()
-			}
-		}
-	}()
-	var view PublishedReach
-	select {
-	case <-pubCtx.Done():
-		return nil
-	case view = <-ready:
-	}
-	// A completed handoff may survive expiration of the evaluation budget while
-	// parentCtx remains live; still enforce parent cancellation, session
-	// generation, scope invalidation, and subscription capacity.
-	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
+	})
+	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view}
 	s.mu.Lock()
-	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(parentCtx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || ctx.Err() != nil || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil
 	}
-	s.registerPreparationLocked(d)
+	// A list outlives the call that staged it. It ends when its files are read,
+	// when its note is not delivered, or with its session.
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	s.activePreps[d] = struct{}{}
 	s.mu.Unlock()
 	return d
-}
-
-// registerPreparationLocked starts the subscriber's independent lifetime.
-// The caller still holds the generation fence. The foreground context ends
-// when Prepare returns and must not cancel a delivered subscriber.
-func (s *Service) registerPreparationLocked(d *reachDelivery) {
-	d.ctx, d.cancel = context.WithTimeout(context.Background(), preparationLifetime)
-	s.activePreps[d] = struct{}{}
-	context.AfterFunc(d.ctx, func() { s.settleReach(d, false) })
 }
 
 func (d *reachDelivery) current(index *navcapture.CaptureIndex) bool {
@@ -169,8 +113,8 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		s.mu.Unlock()
 		return
 	}
-	delivered = delivered && d.ctx.Err() == nil
 	cov := d.list.Result.Coverage
+	delivered = delivered && d.current(s.captures)
 	needsProgress := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
 	follow := needsProgress && (d.indexing() || s.subscriptionAvailableLocked(d.sessionID))
 	d.settled = true
@@ -179,26 +123,16 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		d.cancel()
 	}
 	s.mu.Unlock()
-	if !delivered || !d.current(s.captures) {
+	switch {
+	case !delivered:
 		go d.withdraw()
-		if needsProgress {
-			s.finishReach(d)
-		}
-		return
-	}
-	if needsProgress && !follow {
-		go func() {
-			defer d.release()
-			defer s.finishReach(d)
-			if d.ctx.Err() == nil {
-				d.closePartial(d.ctx, "admission_limit")
-			}
-		}()
-		return
-	}
-	d.release()
-	if follow {
+	case follow:
 		go s.followReach(d)
+	case needsProgress:
+		go func() {
+			defer s.finishReach(d)
+			d.closePartial("admission_limit")
+		}()
 	}
 }
 
@@ -211,24 +145,13 @@ func (s *Service) finishReach(d *reachDelivery) {
 
 func (s *Service) followReach(d *reachDelivery) {
 	defer s.finishReach(d)
-	defer func() {
-		if d.ctx.Err() == context.DeadlineExceeded && !d.list.Result.Coverage.Complete {
-			d.closePartial(d.ctx, "budget_exhausted")
-		}
-	}()
-	if d.ctx.Err() != nil {
-		return
-	}
 	if await := d.request.Manifest.AwaitFirst; await != nil {
 		ready, ok := await(d.ctx)
 		if !ok {
-			if !d.current(s.captures) {
+			if d.current(s.captures) {
+				d.closePartial("manifest_changed")
+			} else {
 				d.withdraw()
-				return
-			}
-			if d.ctx.Err() == nil {
-				d.list.Result.Coverage.PartialReason = "manifest_changed"
-				d.view.Advance(d.ctx, FormatReachList(d.list))
 			}
 			return
 		}
@@ -239,7 +162,7 @@ func (s *Service) followReach(d *reachDelivery) {
 		return
 	}
 	d.request.MaxParseFiles = 0
-	d.request.ColdParseReserve = 0
+	d.request.MaxForegroundBytes = 0
 	prep := s.captures.StartPreparation(d.ctx, d.request)
 	defer prep.Unsubscribe()
 	var generation uint64
@@ -262,11 +185,10 @@ func (s *Service) followReach(d *reachDelivery) {
 			return
 		}
 		// A late subscriber may still be catching up to its foreground evidence.
-		prior := d.list.Result
-		extends := extendsSelection(prior, result)
+		extends := extendsSelection(d.list.Result, result)
 		if extends {
 			d.list.Result = result
-			if !d.view.Advance(d.ctx, FormatReachList(d.list)) {
+			if !d.advance() {
 				return
 			}
 		}
@@ -276,7 +198,7 @@ func (s *Service) followReach(d *reachDelivery) {
 				if reason == "" || reason == "indexing" {
 					reason = "capture_gap"
 				}
-				d.closePartial(d.ctx, reason)
+				d.closePartial(reason)
 			}
 			return
 		}
@@ -302,9 +224,21 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 	return i == len(previous.Rows)
 }
 
-func (d *reachDelivery) closePartial(ctx context.Context, reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-	defer cancel()
+// closePartial writes the last generation of a list that will not be completed.
+func (d *reachDelivery) closePartial(reason string) {
 	d.list.Result.Coverage.PartialReason = reason
-	d.view.Advance(ctx, FormatReachList(d.list))
+	d.advance()
+}
+
+// advance replaces the list's content. A list that can no longer be written
+// would claim to be indexing for ever, so it is withdrawn.
+func (d *reachDelivery) advance() bool {
+	if d.view.Advance(d.ctx, FormatReachList(d.list)) {
+		return true
+	}
+	if d.ctx.Err() == nil {
+		slog.WarnContext(d.ctx, "withdraw source navigation list that cannot be updated", "session_id", d.sessionID, "path", d.view.Path)
+	}
+	d.withdraw()
+	return false
 }

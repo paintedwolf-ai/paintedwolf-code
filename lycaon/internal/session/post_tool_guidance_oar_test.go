@@ -643,9 +643,9 @@ func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 				ViewID:        "view-1",
 				Dir:           "internal/demo",
 				ObservedLines: 12,
-				DirectFiles:   4,
-				DirectDirs:    1,
-				NearestGuides: []string{"AGENTS.md"},
+				Directory: func(context.Context) guidance.SourceNavDirectory {
+					return guidance.SourceNavDirectory{Files: 4, Dirs: 1, Known: true, NearestGuides: []string{"AGENTS.md"}}
+				},
 			}},
 		},
 	}

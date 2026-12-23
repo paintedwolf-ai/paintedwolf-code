@@ -41,110 +41,20 @@ func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 		p.analyzedFiles++
 		return
 	}
-	for _, def := range o.capture.Definitions {
-		normDef := filekind.NormalizeIdentifier(effectiveLang, def.Name)
-		if _, wanted := p.normTargets[normDef]; wanted {
-			p.visibleDecls[normDef]++
+	// A file is counted with all of its rows or, when they do not fit, with
+	// none of them.
+	found := p.match(o.file.RootID, o.rel, o.contentID, effectiveLang, o.capture)
+	if !p.retained.grow(found.bytes()) {
+		p.quotaExceeded = true
+		p.skippedFiles++
+		if p.skipReason == "" {
+			p.skipReason = "quota_cap"
 		}
+		return
 	}
-
-	var addedRows []ReachRow
-	switch p.req.Role {
-	case ReachRoleCall:
-		for _, call := range o.capture.Calls {
-			normCall := filekind.NormalizeIdentifier(effectiveLang, call.Name)
-			matched, wanted := p.normTargets[normCall]
-			if !wanted {
-				continue
-			}
-			dk := rowDedupKey{
-				rootID:    o.file.RootID,
-				path:      o.rel,
-				contentID: o.contentID,
-				startByte: call.StartByte,
-				endByte:   call.EndByte,
-				name:      call.Name,
-			}
-			if _, dup := p.seenRows[dk]; dup {
-				continue
-			}
-			row := ReachRow{
-				RootID:      o.file.RootID,
-				Path:        o.rel,
-				Line:        call.Line,
-				StartByte:   call.StartByte,
-				EndByte:     call.EndByte,
-				Name:        call.Name,
-				Language:    effectiveLang,
-				MatchedName: matched,
-			}
-			rowBytes := reachRowBytes(row)
-			if p.build != nil && p.build.index != nil && !p.build.index.reserveActiveBytes(rowBytes) {
-				p.quotaExceeded = true
-				p.skippedFiles++
-				if p.skipReason == "" {
-					p.skipReason = "quota_cap"
-				}
-				return
-			}
-			p.retainedBytes += rowBytes
-			p.seenRows[dk] = struct{}{}
-			p.seenFiles[o.file.RootID+"\x00"+o.rel] = struct{}{}
-			addedRows = append(addedRows, row)
-		}
-	case ReachRoleDefinition:
-		for _, def := range o.capture.Definitions {
-			normDef := filekind.NormalizeIdentifier(effectiveLang, def.Name)
-			matched, wanted := p.normTargets[normDef]
-			if !wanted {
-				continue
-			}
-			dk := rowDedupKey{
-				rootID:    o.file.RootID,
-				path:      o.rel,
-				contentID: o.contentID,
-				startByte: def.StartByte,
-				endByte:   def.EndByte,
-				name:      def.Name,
-			}
-			if _, dup := p.seenRows[dk]; dup {
-				continue
-			}
-			line := def.NameLine
-			if line <= 0 {
-				line = def.FirstLine
-			}
-			row := ReachRow{
-				RootID:      o.file.RootID,
-				Path:        o.rel,
-				Line:        line,
-				StartByte:   def.StartByte,
-				EndByte:     def.EndByte,
-				Name:        def.Name,
-				Language:    effectiveLang,
-				MatchedName: matched,
-			}
-			rowBytes := reachRowBytes(row)
-			if p.build != nil && p.build.index != nil && !p.build.index.reserveActiveBytes(rowBytes) {
-				p.quotaExceeded = true
-				p.skippedFiles++
-				if p.skipReason == "" {
-					p.skipReason = "quota_cap"
-				}
-				return
-			}
-			p.retainedBytes += rowBytes
-			p.seenRows[dk] = struct{}{}
-			p.seenFiles[o.file.RootID+"\x00"+o.rel] = struct{}{}
-			addedRows = append(addedRows, row)
-		}
-	}
-
+	p.accept(found)
 	p.analyzedFiles++
-	if len(addedRows) > 0 {
-		p.rows = append(p.rows, addedRows...)
-		p.rowsDirty = true
-	}
+	p.rowsDirty = p.rowsDirty || len(found.rows) > 0
 }
 
 // Snapshot returns the current atomic generation projected for this subscriber
@@ -292,49 +202,30 @@ func (p *ReachPreparation) Unsubscribe() {
 	p.unsubscribed = true
 	p.catchingUp = false
 	cancelCatchup := p.catchupCancel
-	releaseSub := p.retainedBytes
-	p.retainedBytes = 0
-	p.rows = nil
-	p.seenRows = nil
-	p.seenFiles = nil
-	p.visibleDecls = nil
+	p.dropRowsLocked()
 	b := p.build
 	p.mu.Unlock()
 
 	if cancelCatchup != nil {
 		cancelCatchup()
 	}
-	if b != nil && b.index != nil && releaseSub > 0 {
-		b.index.releaseActiveBytes(releaseSub)
-	}
-	if b == nil {
-		return
-	}
-
 	b.mu.Lock()
 	delete(b.subscribers, p)
 	shouldCancel := len(b.subscribers) == 0 && !b.closed
-	var releaseBuild int64
 	if shouldCancel {
 		b.closed = true
 		b.completed = nil
-		releaseBuild = b.retainedBytes
-		b.retainedBytes = 0
 	}
 	b.mu.Unlock()
 
 	if shouldCancel {
-		if b.index != nil && releaseBuild > 0 {
-			b.index.releaseActiveBytes(releaseBuild)
-		}
+		b.retained.release()
 		b.cancel()
-		if b.index != nil {
-			b.index.mu.Lock()
-			if b.index.builds[b.key] == b {
-				delete(b.index.builds, b.key)
-			}
-			b.index.mu.Unlock()
+		b.index.mu.Lock()
+		if b.index.builds[b.key] == b {
+			delete(b.index.builds, b.key)
 		}
+		b.index.mu.Unlock()
 	}
 }
 
@@ -369,6 +260,7 @@ func snapshotBuildKey(manifest CaptureManifest, family string) string {
 		manifest.RootID,
 		manifest.ViewID,
 		strconv.FormatUint(manifest.Revision, 10),
+		manifest.PathRules,
 		family,
 	}, "\x00")
 }

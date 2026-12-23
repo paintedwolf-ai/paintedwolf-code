@@ -10,15 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 )
 
-type rowDedupKey struct {
-	rootID    string
-	path      string
-	contentID string
-	startByte int
-	endByte   int
-	name      string
-}
-
 type snapshotFileOutcome struct {
 	file      PinnedFile
 	rel       string
@@ -60,7 +51,7 @@ type snapshotBuild struct {
 	subscribers     map[*ReachPreparation]struct{}
 	generation      uint64
 	completed       []completedBuildFile
-	retainedBytes   int64
+	retained        *retention
 	excludedFam     int
 	eligibleTot     int
 	finished        bool
@@ -84,8 +75,6 @@ func (b *snapshotBuild) invalidate() {
 	b.closed = true
 	b.partialWhy = "scope_invalidated"
 	b.completed = nil
-	releaseBuild := b.retainedBytes
-	b.retainedBytes = 0
 	subs := make([]*ReachPreparation, 0, len(b.subscribers))
 	for sub := range b.subscribers {
 		subs = append(subs, sub)
@@ -93,9 +82,7 @@ func (b *snapshotBuild) invalidate() {
 	b.notifyLocked()
 	b.mu.Unlock()
 
-	if b.index != nil && releaseBuild > 0 {
-		b.index.releaseActiveBytes(releaseBuild)
-	}
+	b.retained.release()
 	for _, sub := range subs {
 		sub.invalidateCatchup()
 	}
@@ -105,24 +92,20 @@ func (b *snapshotBuild) invalidate() {
 // ReachPreparation is one incremental selection view (target names, role,
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
+	reachSelection
 	eligible           func() int
 	mu                 sync.Mutex
 	build              *snapshotBuild
 	req                ReachRequest
-	normTargets        map[string]string
 	excludePath        string
 	excludeSubtree     string
-	rows               []ReachRow
 	rowsDirty          bool
-	seenRows           map[rowDedupKey]struct{}
-	seenFiles          map[string]struct{}
-	visibleDecls       map[string]int
 	analyzedFiles      int
 	skippedFiles       int
 	processedEligible  int
 	skipReason         string
 	quotaExceeded      bool
-	retainedBytes      int64
+	retained           *retention
 	catchingUp         bool
 	catchupInvalidated bool
 	catchupCancel      context.CancelFunc
@@ -148,13 +131,11 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	}
 
 	sub := &ReachPreparation{
+		reachSelection: newReachSelection(role, normalizeTargetNames(req.Language, req.TargetNames)),
 		req:            req,
-		normTargets:    normalizeTargetNames(req.Language, req.TargetNames),
 		excludePath:    filepath.ToSlash(strings.TrimSpace(req.ExcludePath)),
 		excludeSubtree: strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/"),
-		seenRows:       make(map[rowDedupKey]struct{}),
-		seenFiles:      make(map[string]struct{}),
-		visibleDecls:   make(map[string]int),
+		retained:       idx.newRetention(),
 		done:           make(chan struct{}),
 	}
 
@@ -205,6 +186,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		invalidationGen: invalidationGen,
 		manifest:        manifestCopy,
 		index:           idx,
+		retained:        idx.newRetention(),
 		analyzer:        req.Analyzer,
 		maxFileBytes:    maxFileBytes,
 		subscribers:     map[*ReachPreparation]struct{}{sub: {}},
@@ -213,6 +195,17 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		cancel:          cancel,
 	}
 	sub.build = build
+	// Charge the manifest before anyone can find the build, so whoever ends it
+	// returns the whole amount.
+	if !build.retained.growLocked(manifestBytes) {
+		idx.mu.Unlock()
+		build.partialWhy = "quota_cap"
+		build.finished = true
+		close(build.done)
+		close(sub.done)
+		cancel()
+		return sub
+	}
 	idx.builds[key] = build
 	idx.backgroundBuilds.Add(1)
 	idx.mu.Unlock()
@@ -221,21 +214,6 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		<-build.done
 		close(sub.done)
 	}()
-
-	if !idx.reserveActiveBytes(manifestBytes) {
-		build.mu.Lock()
-		build.partialWhy = "quota_cap"
-		build.finished = true
-		build.notifyLocked()
-		build.mu.Unlock()
-		close(build.done)
-		cancel()
-		return sub
-	}
-	build.mu.Lock()
-	build.retainedBytes += manifestBytes
-	build.mu.Unlock()
-
 	go idx.runSnapshotBuild(buildCtx, build)
 	return sub
 }
@@ -308,29 +286,26 @@ func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuil
 func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
 	p.mu.Lock()
 	p.catchingUp = false
-	var release int64
 	if fenced {
 		p.catchupInvalidated = true
 		p.skipReason = "scope_invalidated"
-		release = p.retainedBytes
-		p.retainedBytes = 0
-		p.rows = nil
-		p.seenRows = nil
-		p.seenFiles = nil
-		p.visibleDecls = nil
+		p.dropRowsLocked()
 	} else if canceled && p.skipReason == "" {
 		p.skipReason = "canceled"
 	}
-	b := p.build
 	p.mu.Unlock()
-	if b != nil && b.index != nil && release > 0 {
-		b.index.releaseActiveBytes(release)
-	}
-	if b != nil {
-		b.mu.Lock()
-		b.notifyLocked()
-		b.mu.Unlock()
-	}
+	p.build.mu.Lock()
+	p.build.notifyLocked()
+	p.build.mu.Unlock()
+}
+
+// dropRowsLocked gives up everything this selection view retains.
+func (p *ReachPreparation) dropRowsLocked() {
+	p.rows = nil
+	p.seenRows = nil
+	p.seenFiles = nil
+	p.visibleDecls = nil
+	p.retained.release()
 }
 
 func (p *ReachPreparation) invalidateCatchup() {
@@ -339,19 +314,10 @@ func (p *ReachPreparation) invalidateCatchup() {
 	p.catchingUp = false
 	p.skipReason = "scope_invalidated"
 	cancel := p.catchupCancel
-	release := p.retainedBytes
-	p.retainedBytes = 0
-	p.rows = nil
-	p.seenRows = nil
-	p.seenFiles = nil
-	p.visibleDecls = nil
-	b := p.build
+	p.dropRowsLocked()
 	p.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-	if b != nil && b.index != nil && release > 0 {
-		b.index.releaseActiveBytes(release)
 	}
 }
 
@@ -414,9 +380,11 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 			skipWhy:   outcome.skipWhy,
 		}
 		metaBytes := int64(96 + len(meta.rel) + len(meta.lang) + len(meta.contentID) + len(meta.skipWhy))
-		if !idx.reserveActiveBytes(metaBytes) {
+		if !build.retained.grow(metaBytes) {
 			build.mu.Lock()
-			build.partialWhy = "quota_cap"
+			if !build.closed {
+				build.partialWhy = "quota_cap"
+			}
 			build.finished = true
 			build.notifyLocked()
 			build.mu.Unlock()
@@ -425,20 +393,18 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 
 		// Do not acquire the index mutex under build.mu. A new subscriber
 		// takes those locks in the opposite order.
-		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
+		if idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
+			finishBuildCanceled(build, true)
+			return
+		}
 		build.mu.Lock()
-		if build.closed || build.invalidated || fenced {
-			build.invalidated = true
-			build.completed = nil
-			build.partialWhy = "scope_invalidated"
+		if build.closed {
 			build.finished = true
 			build.notifyLocked()
 			build.mu.Unlock()
-			idx.releaseActiveBytes(metaBytes)
 			return
 		}
 		build.completed = append(build.completed, meta)
-		build.retainedBytes += metaBytes
 		subs := make([]*ReachPreparation, 0, len(build.subscribers))
 		for sub := range build.subscribers {
 			subs = append(subs, sub)
@@ -462,12 +428,9 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 
 func finishBuildCanceled(build *snapshotBuild, fenced bool) {
 	build.mu.Lock()
-	var releaseBuild int64
 	if fenced {
 		build.invalidated = true
 		build.completed = nil
-		releaseBuild = build.retainedBytes
-		build.retainedBytes = 0
 		build.partialWhy = "scope_invalidated"
 	} else if build.partialWhy == "" {
 		build.partialWhy = "canceled"
@@ -475,8 +438,8 @@ func finishBuildCanceled(build *snapshotBuild, fenced bool) {
 	build.finished = true
 	build.notifyLocked()
 	build.mu.Unlock()
-	if build.index != nil && releaseBuild > 0 {
-		build.index.releaseActiveBytes(releaseBuild)
+	if fenced {
+		build.retained.release()
 	}
 }
 
@@ -493,6 +456,11 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		file: file,
 		rel:  rel,
 		lang: lang,
+	}
+	if file.Withheld {
+		outcome.skipped = true
+		outcome.skipWhy = reasonPathRule
+		return outcome, false, false
 	}
 	size := file.Size
 	if file.OverlayBytes != nil {

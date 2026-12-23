@@ -71,30 +71,32 @@ func (p *preparationPermit) acquire(ctx context.Context, r backgroundwork.Resour
 	return nil
 }
 
-// Keep the bounded buffer charged through both handoffs. Digest checks
-// and parsing require CPU, the observation check also needs a disk grant.
-func (p *preparationPermit) read(ctx context.Context, read func(context.Context) ([]byte, error), limit int64) ([]byte, error) {
+// Keep the bounded buffer charged through both handoffs, until the caller
+// releases it. Digest checks and parsing require CPU, the observation check
+// also needs a disk grant.
+func (p *preparationPermit) read(ctx context.Context, read func(context.Context) ([]byte, error), limit int64) (data []byte, release func(), err error) {
 	if p == nil {
-		return read(ctx)
+		data, err = read(ctx)
+		return data, func() {}, err
 	}
+	buffer := p.build.index.newRetention()
 	if err := p.acquire(ctx, backgroundwork.ResourceIO); err != nil {
-		return nil, err
+		return nil, buffer.release, err
 	}
-	data, err := read(ctx)
+	data, err = read(ctx)
 	p.drop()
 	switch {
 	case err != nil:
 		data = nil
 	case int64(len(data)) > limit:
 		data, err = nil, ErrSizeCapExceeded
-	case !p.build.index.reserveActiveBytes(int64(cap(data))):
+	case !buffer.grow(int64(cap(data))):
 		data, err = nil, errReadQuota
 	}
 	if acquireErr := p.acquire(ctx, backgroundwork.ResourceCPU); acquireErr != nil {
-		p.build.index.releaseActiveBytes(int64(cap(data)))
-		return nil, acquireErr
+		return nil, buffer.release, acquireErr
 	}
-	return data, err
+	return data, buffer.release, err
 }
 
 func (p *preparationPermit) stat(ctx context.Context, path string) (os.FileInfo, error) {

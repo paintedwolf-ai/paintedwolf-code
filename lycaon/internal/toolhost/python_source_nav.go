@@ -20,9 +20,8 @@ import (
 )
 
 // recordPythonSourceNavAreaReads records exact guest-only workspace reads from
-// structured PY05 DocumentReadRecords through the shared command area-read
-// capture owner (shared parse pool, content-aware language detection, read
-// cache, foreground budget, and directory metadata policy). It never infers
+// structured PY05 DocumentReadRecords the way a command's reads are recorded.
+// It never infers
 // reads from stdout/stderr and rejects unverified, hidden, outside/scratch, or
 // clipped inputs.
 func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, resp *portablepython.ToolResponse) {
@@ -58,7 +57,7 @@ func recordPythonSourceNavAreaReads(ctx context.Context, tc tools.ToolContext, r
 	}
 
 	for _, rec := range reads {
-		if ctx.Err() != nil || nav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
+		if ctx.Err() != nil || nav.ParsedBytes() >= sourcenav.MaxInvocationParseBytes {
 			break
 		}
 		recordPythonAreaRead(ctx, tc, rootByID, nav, rec)
@@ -119,14 +118,9 @@ func recordPythonAreaRead(
 
 	viewRoot := filepath.Clean(rootDir)
 	allowDiskMetadata := viewRoot != "" && (viewID == "primary" || viewRoot != filepath.Clean(root.Path))
-	allowRead := func(checkCtx context.Context, targetAbs string) bool {
-		return tc.CheckPathPolicy(checkCtx, targetAbs, false) == nil
-	}
+	allowRead := tc.NameAuthority(ctx)
 
 	for _, rng := range rec.DeliveredRanges {
-		if nav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
-			break
-		}
 		if rng.Start < 0 || rng.End <= rng.Start || rng.End > int64(len(content)) {
 			continue
 		}

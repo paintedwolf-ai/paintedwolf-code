@@ -1,9 +1,7 @@
 package policyfacts
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -74,9 +72,7 @@ func TestNoteLinkDeliveredRejectsStubsClippedPointersAndOutputMatches(t *testing
 
 func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing.T) {
 	guidancetestsetup.Install()
-	nav := sourcenav.NewServiceWithForegroundDeadline(nil, nil, nil, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
-		return context.WithCancel(ctx)
-	})
+	nav := sourcenav.NewService(nil, nil, nil)
 	nav.BeginTurn("s-retain", "t-1")
 	svc := &Service{sourceNav: nav}
 

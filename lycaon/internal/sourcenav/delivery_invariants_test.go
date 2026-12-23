@@ -115,10 +115,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 				FirstLine:     1,
 				LastLine:      20,
 				ObservedLines: 20,
-				DirectFiles:   12,
-				DirectDirs:    3,
-				CountsKnown:   true,
-				NearestGuides: []string{"AGENTS.md", "README.md"},
+				Directory:     listed(12, 3, "AGENTS.md", "README.md"),
 			}},
 		},
 	})
@@ -141,6 +138,8 @@ func TestCompleteDeliveredLineIntervalBoundaries(t *testing.T) {
 	}{
 		{name: "full lines with newline", data: src, start: 0, end: 12, wantFirst: 1, wantLast: 2},
 		{name: "line up to newline without newline", data: src, start: 0, end: 11, wantFirst: 1, wantLast: 2},
+		{name: "line up to a carriage return and newline", data: []byte("a\r\nb\r\nc"), start: 0, end: 4, wantFirst: 1, wantLast: 2},
+		{name: "line up to a lone carriage return", data: []byte("a\rb\nc"), start: 0, end: 1, wantClip: true},
 		{name: "truncated trailing line excluded", data: src, start: 0, end: 14, wantFirst: 1, wantLast: 2},
 		{name: "mid-line start excluded", data: src, start: 2, end: 18, wantFirst: 2, wantLast: 3},
 		{name: "eof without trailing newline is complete", data: src, start: 18, end: len(src), wantFirst: 4, wantLast: 4},

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -85,6 +86,31 @@ func (tc ToolContext) branchPolicyTarget(target agentpolicy.Target) agentpolicy.
 	}
 	target.RootID, target.Path = root.ID, filepath.Join(root.Path, filepath.FromSlash(rel))
 	return target
+}
+
+// PathWithheld reports whether a path rule keeps a file, or a directory with
+// all it holds, from the agent.
+type PathWithheld func(root projectroot.RootRef, rel string, dir bool) bool
+
+// NameAuthority returns the check for a path the host names on its own account:
+// the agent's policy and the person's path rules both have to allow it.
+func (tc ToolContext) NameAuthority(ctx context.Context) func(ctx context.Context, path string, dir bool) bool {
+	withheld := sync.OnceValue(func() PathWithheld {
+		if tc.Host.WithheldPaths == nil {
+			return nil
+		}
+		return tc.Host.WithheldPaths(context.WithoutCancel(ctx))
+	})
+	return func(ctx context.Context, path string, dir bool) bool {
+		if tc.CheckPathPolicy(ctx, path, false) != nil {
+			return false
+		}
+		if withheld() == nil {
+			return true
+		}
+		root, rel, ok := tc.SourceLocation(path)
+		return ok && !withheld()(root, rel, dir)
+	}
 }
 
 func policyPathWithinRoot(root, path string) bool {

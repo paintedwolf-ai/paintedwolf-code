@@ -55,6 +55,7 @@ type Service struct {
 	scratchExport     *scratchexport.Service
 	repoProvider      repoinfo.Provider
 	sourceNavDisabled func(ctx context.Context, sessionID string) bool
+	withheldPaths     func(ctx context.Context, projectID, projectDir string) tools.PathWithheld
 	dataDir           string
 }
 
@@ -117,6 +118,11 @@ func (m *Service) ScratchExport() *scratchexport.Service {
 	return m.scratchExport
 }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
+func (m *Service) SetWithheldPaths(fn func(ctx context.Context, projectID, projectDir string) tools.PathWithheld) {
+	if m != nil {
+		m.withheldPaths = fn
+	}
+}
 func (m *Service) SetSourceNavDisabled(fn func(ctx context.Context, sessionID string) bool) {
 	if m != nil {
 		m.sourceNavDisabled = fn

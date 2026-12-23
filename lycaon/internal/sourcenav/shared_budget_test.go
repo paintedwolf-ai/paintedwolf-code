@@ -13,134 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestPrepareReusesAuthorizedParseAcrossInterveningSettlementDelay(t *testing.T) {
-	t.Parallel()
-
-	svc := functionalService(nil, nil, nil)
-	src := []byte("package sample\n\nfunc Target() int {\n\treturn 42\n}\n")
-	parsed := &guidance.SourceNavParsedUnits{
-		RootID:   "r1",
-		ViewID:   "primary",
-		Path:     "sample.go",
-		Revision: "rev-1",
-		Units: []guidance.SourceNavStructuralUnit{
-			{Kind: "function", Name: "Target", NameLine: 3, FirstLine: 3, LastLine: 5, Named: true},
-		},
-	}
-
-	// Capture completed within 10ms of optional work, then intervening ordinary
-	// tool/settlement time elapsed past CaptureDeadline. Because CaptureWorkElapsed
-	// is still under the 25ms foreground budget and the authorized parse succeeded,
-	// Prepare must reuse ParsedUnits and still deliver SOURCE_READ_CONTEXT.
-	svc.BeginTurn("s-reuse", "t1")
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-reuse",
-		TurnID:    "t1",
-		CallerID:  "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID:       "inv-1",
-			TurnID:             "t1",
-			CallerID:           "coordinator",
-			CaptureDeadline:    time.Now().Add(-50 * time.Millisecond),
-			CaptureWorkElapsed: 10 * time.Millisecond,
-			Reads: []guidance.SourceNavReadWindow{{
-				RootID:      "r1",
-				ViewID:      "primary",
-				Path:        "sample.go",
-				Revision:    "rev-1",
-				FirstLine:   3,
-				LastLine:    4,
-				SourceBytes: src,
-				ParsedUnits: parsed,
-			}},
-		},
-	})
-	if !ok || !cand.HasNote() {
-		t.Fatalf("expected reused parse note, got ok=%v cand=%+v", ok, cand)
-	}
-	if cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("policy = %q, want %q", cand.Note.Policy, sourcenav.PolicyReadContext)
-	}
-	if !strings.Contains(cand.Note.Summary, "Target") {
-		t.Fatalf("summary %q missing Target", cand.Note.Summary)
-	}
-	svc.Settle(cand, true, true)
-}
-
-func TestPrepareExhaustedBudgetAndExpiredDeadlineDoNotRetryAndPreserveSettlement(t *testing.T) {
-	t.Parallel()
-
-	src := []byte("package sample\n\nfunc Alpha() int {\n\tx := 1\n\treturn x\n}\n")
-
-	cases := []struct {
-		name string
-		obs  guidance.SourceNavObservation
-	}{
-		{
-			name: "exhausted optional work",
-			obs: guidance.SourceNavObservation{
-				InvocationID:       "inv-exhausted",
-				CaptureWorkElapsed: sourcenav.DefaultForegroundBudget,
-				Reads: []guidance.SourceNavReadWindow{{
-					RootID: "r1", ViewID: "primary", Path: "sample.go", Revision: "rev-1",
-					FirstLine: 3, LastLine: 4, SourceBytes: src,
-				}},
-			},
-		},
-		{
-			name: "expired capture deadline",
-			obs: guidance.SourceNavObservation{
-				InvocationID:    "inv-expired",
-				CaptureDeadline: time.Now().Add(-5 * time.Millisecond),
-				Reads: []guidance.SourceNavReadWindow{{
-					RootID: "r1", ViewID: "primary", Path: "sample.go", Revision: "rev-1",
-					FirstLine: 3, LastLine: 4, SourceBytes: src,
-				}},
-			},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			svc := functionalService(nil, nil, nil)
-			svc.BeginTurn("s-exp", "t1")
-			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-				SessionID:   "s-exp",
-				TurnID:      "t1",
-				CallerID:    "coordinator",
-				Observation: tc.obs,
-			})
-			if !ok {
-				t.Fatalf("expected ok=true to preserve delivered line settlement")
-			}
-			if cand.HasNote() {
-				t.Fatalf("expected no note when budget exhausted/expired, got %+v", cand.Note)
-			}
-			svc.Settle(cand, true, false)
-
-			// Reading the remaining line of Alpha in the same turn must see lines 3-4
-			// as already delivered, so the union now covers 3-6 and suppresses the note.
-			followUp, ok2 := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-				SessionID: "s-exp",
-				TurnID:    "t1",
-				CallerID:  "coordinator",
-				Observation: guidance.SourceNavObservation{
-					InvocationID: "inv-follow",
-					Reads: []guidance.SourceNavReadWindow{{
-						RootID: "r1", ViewID: "primary", Path: "sample.go", Revision: "rev-1",
-						FirstLine: 5, LastLine: 6, SourceBytes: src,
-					}},
-				},
-			})
-			if ok2 && followUp.HasNote() {
-				t.Fatalf("expected follow-up note suppressed by settled prior lines, got %+v", followUp.Note)
-			}
-		})
-	}
-}
-
 func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 	t.Parallel()
 
@@ -244,79 +116,27 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	}
 }
 
-func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
-	t.Parallel()
-
-	svc := functionalService(nil, nil, nil)
-	svc.BeginTurn("s-no-post-deadline", "t1")
-	src := []byte("package sample\n\nfunc Target() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
-	parsed := &guidance.SourceNavParsedUnits{
-		RootID:   "r1",
-		ViewID:   "primary",
-		Path:     "sample.go",
-		Revision: "rev-1",
-		Units: []guidance.SourceNavStructuralUnit{
-			{Kind: "function", Name: "Target", NameLine: 3, FirstLine: 3, LastLine: 7, Named: true},
-		},
-	}
-
-	// Once optional budget is exhausted, Prepare must never perform post-deadline
-	// evaluation even when valid cached ParsedUnits exist; it preserves only
-	// delivered-line settlement.
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-no-post-deadline",
-		TurnID:    "t1",
-		CallerID:  "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID:       "inv-exhausted-parsed",
-			CaptureWorkElapsed: sourcenav.DefaultForegroundBudget,
-			Reads: []guidance.SourceNavReadWindow{{
-				RootID:      "r1",
-				ViewID:      "primary",
-				Path:        "sample.go",
-				Revision:    "rev-1",
-				FirstLine:   3,
-				LastLine:    4,
-				SourceBytes: src,
-				ParsedUnits: parsed,
-			}},
-		},
-	})
-	if !ok {
-		t.Fatalf("expected ok=true to preserve delivered-line settlement")
-	}
-	if cand.HasNote() {
-		t.Fatalf("expected no post-deadline note when budget exhausted, got %+v", cand.Note)
-	}
-	svc.Settle(cand, true, false)
-}
-
 type reachPublisherFunc func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach
 
 func (f reachPublisherFunc) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 	return f(ctx, req)
 }
 
-func TestReachSettlementLifetimeAndDeadline(t *testing.T) {
-	for _, mode := range []string{"deadline", "suppressed", "cleared_before_settlement", "cleared_while_waiting", "invalidated_before_settlement"} {
+// What ends a staged list is a recorded event: its note is not delivered, its
+// session closes or its project is invalidated. Each of them ends it once.
+func TestStagedListEndsWithItsNoteSessionOrScope(t *testing.T) {
+	for _, mode := range []string{"suppressed", "cleared_before_settlement", "cleared_while_waiting", "invalidated_before_settlement"} {
 		t.Run(mode, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkSettlementLifetime(t, mode) })
+			synctest.Test(t, func(t *testing.T) { checkStagedListEnd(t, mode) })
 		})
 	}
 }
 
-func checkSettlementLifetime(t *testing.T, mode string) {
-	entered := make(chan struct{})
+func checkStagedListEnd(t *testing.T, mode string) {
 	started := make(chan struct{})
 	canceled := make(chan struct{})
 	withdrawn := make(chan struct{})
-	release := make(chan struct{})
-	publisher := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-		close(entered)
-		if mode == "deadline" {
-			<-ctx.Done()
-			<-release
-		}
+	publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 		return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
 			Advance:  func(context.Context, string) bool { t.Error("unsettled or revoked generation advanced"); return false },
 			Withdraw: func() { close(withdrawn) }}
@@ -332,35 +152,23 @@ func checkSettlementLifetime(t *testing.T, mode string) {
 	svc := sourcenav.NewService(captures, provider, publisher)
 	svc.BeginTurn("session", "turn")
 	defer svc.ClearSession("session")
-	input := sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", ForegroundBudget: time.Second, Observation: guidance.SourceNavObservation{
+	pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
 		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
-	}}
-	ready := make(chan struct{})
-	var pending sourcenav.PendingNote
-	go func() { pending, _ = svc.Prepare(t.Context(), input); close(ready) }()
-	testutil.AwaitClosed(t, "publisher", entered)
-	testutil.AwaitClosed(t, "bounded foreground return", ready)
-	close(release)
-	if mode == "deadline" {
-		if pending.HasNote() {
-			t.Fatalf("expired publisher delivered: %+v", pending.Note)
-		}
-	} else {
-		if !pending.HasNote() || pending.Note.Pointer == "" {
-			t.Fatalf("no authorized staged pointer: %+v", pending.Note)
-		}
-		if mode == "cleared_before_settlement" {
-			svc.ClearSession("session")
-		}
-		if mode == "invalidated_before_settlement" {
-			captures.InvalidateScope("scope")
-		}
-		svc.Settle(pending, true, mode != "suppressed")
-		if mode == "cleared_while_waiting" {
-			testutil.AwaitClosed(t, "admitted wait", started)
-			svc.ClearSession("session")
-			testutil.AwaitClosed(t, "wait cancellation", canceled)
-		}
+	}})
+	if !pending.HasNote() || pending.Note.Pointer == "" {
+		t.Fatalf("no authorized staged pointer: %+v", pending.Note)
+	}
+	switch mode {
+	case "cleared_before_settlement":
+		svc.ClearSession("session")
+	case "invalidated_before_settlement":
+		captures.InvalidateScope("scope")
+	}
+	svc.Settle(pending, true, mode != "suppressed")
+	if mode == "cleared_while_waiting" {
+		testutil.AwaitClosed(t, "admitted wait", started)
+		svc.ClearSession("session")
+		testutil.AwaitClosed(t, "wait cancellation", canceled)
 	}
 	testutil.AwaitClosed(t, "withdrawal", withdrawn)
 	if mode != "cleared_while_waiting" {
@@ -369,5 +177,40 @@ func checkSettlementLifetime(t *testing.T, mode string) {
 			t.Fatal("unadmitted background work")
 		default:
 		}
+	}
+}
+
+// A list whose next generation cannot be written would claim to be indexing for
+// ever. It is withdrawn, whichever generation fails.
+func TestListThatCannotAdvanceIsWithdrawn(t *testing.T) {
+	for _, build := range []string{"progress", "manifest_changed"} {
+		t.Run(build, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ready := navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", Enumerated: true, Files: []navcapture.PinnedFile{
+					{RootID: "r", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Target()}\n")},
+				}}
+				indexing := ready
+				indexing.Enumerated, indexing.Files, indexing.IncompleteReason = false, nil, "indexing"
+				indexing.AwaitFirst = func(context.Context) (navcapture.CaptureManifest, bool) { return ready, build == "progress" }
+				withdrawn := 0
+				publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+					return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
+						Advance:  func(context.Context, string) bool { return false },
+						Withdraw: func() { withdrawn++ }}
+				})
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{ok: true, manifest: indexing}, publisher)
+				svc.BeginTurn("session", "turn")
+				defer svc.ClearSession("session")
+				pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
+					AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
+				}})
+				svc.Settle(pending, true, pending.HasNote())
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if withdrawn != 1 {
+					t.Fatalf("a list that cannot be written was withdrawn %d times", withdrawn)
+				}
+			})
+		})
 	}
 }

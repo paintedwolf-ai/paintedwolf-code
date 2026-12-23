@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
@@ -72,12 +71,13 @@ func (p PendingNote) HasNote() bool {
 
 const defaultForegroundMaxParseFiles = 8
 
-// Service evaluates CT04 source navigation policies deterministically with
-// bounded foreground work, lock-free parsing/reach/publication, monotonic
-// global generation fencing (zero closed-session retention), per-turn read
+// Service evaluates CT04 source navigation policies deterministically. Which
+// note a result gets follows from what was read, written and indexed: sizes and
+// counts bound the work, never elapsed time, so one history has one set of
+// notes on every machine. Parsing, reach and publication run without locks, with
+// monotonic global generation fencing (zero closed-session retention), per-turn read
 // deduplication, and serialized per-session first-area claims.
 type Service struct {
-	withDeadline  func(context.Context, time.Time) (context.Context, context.CancelFunc)
 	mu            sync.Mutex
 	captures      *navcapture.CaptureIndex
 	manifests     ManifestProvider
@@ -97,18 +97,7 @@ type Service struct {
 // NewService constructs a Service bound to optional catalog captures, manifest
 // provider, and progressive reach publisher (CT05).
 func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
-	return NewServiceWithForegroundDeadline(captures, manifests, publisher, context.WithDeadline)
-}
-
-// NewServiceWithForegroundDeadline supplies a per-service foreground timer.
-// A controlled timer isolates functional integration tests from instrumentation
-// overhead. NewService always uses the real deadline.
-func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) *Service {
-	if withDeadline == nil {
-		withDeadline = context.WithDeadline
-	}
 	return &Service{
-		withDeadline:  withDeadline,
 		captures:      captures,
 		manifests:     manifests,
 		publisher:     publisher,
@@ -187,39 +176,9 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return PendingNote{}, false
 	}
 	deliveredReads := collectDeliveredReads(in)
-	budget := in.ForegroundBudget
-	if budget <= 0 || budget > DefaultForegroundBudget {
-		budget = DefaultForegroundBudget
-	}
-	// Account for optional capture work separately from intervening ordinary
-	// tool or settlement time. Exhausted CaptureWorkElapsed or an already-expired
-	// initial CaptureDeadline (with zero recorded work) stops immediately with
-	// no post-deadline evaluation while preserving delivered-line settlement.
-	remaining := budget - in.Observation.CaptureWorkElapsed
-	if remaining <= 0 {
+	available := guidance.AdvisoryDeliveryMetaFromContext(ctx).Budget.RemainingFor(MaxNoteBytes, true)
+	if ctx.Err() != nil || available <= 0 {
 		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	now := time.Now()
-	deadline := now.Add(remaining)
-	if in.Observation.CaptureWorkElapsed == 0 && !in.Observation.CaptureDeadline.IsZero() && in.Observation.CaptureDeadline.Before(deadline) {
-		deadline = in.Observation.CaptureDeadline
-	}
-	if !now.Before(deadline) {
-		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	evalCtx, cancel := s.withDeadline(ctx, deadline)
-	defer cancel()
-	available := guidance.AdvisoryDeliveryMetaFromContext(evalCtx).Budget.RemainingFor(MaxNoteBytes, true)
-	if !foregroundActive(evalCtx) || available <= 0 {
-		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	if progress, ok := s.publisher.(progressivePublisher); ok && available == MaxNoteBytes-1 {
-		if progress.CanProgressReach(evalCtx, in) {
-			// Reserve 15 of 25 ms before each cold parse. On the slowest
-			// fixtures allow ~8 ms for parsing, plus the ~7 ms envelope
-			// measured for a warm note including output publication.
-			in.coldParseReserve = DefaultForegroundBudget * 3 / 5
-		}
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
@@ -238,7 +197,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	publish := func(req navcapture.ReachRequest, list ReachListInput) PublishedReach {
-		pending.reach = s.stageReach(ctx, evalCtx, in, sessGen, req, list)
+		pending.reach = s.stageReach(ctx, in, sessGen, req, list)
 		if pending.reach == nil {
 			return PublishedReach{}
 		}
@@ -251,18 +210,26 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		}
 	}
 
+	// Nothing else ends a staged list's reservation, so a panic must.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			discard()
+			panic(recovered)
+		}
+	}()
+
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyWriteCalls) && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, available, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
+	if ctx.Err() == nil && in.policyEnabled(PolicyWriteCalls) && len(in.Observation.Writes) > 0 {
+		if note, ok := evaluateWriteCalls(ctx, in, available, s.captures, s.manifests, publish); ok && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
-			return s.finalize(ctx, evalCtx, pending)
+			return s.finalize(ctx, pending)
 		}
 	}
 
 	discard()
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyReadContext) && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, available, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
+	if ctx.Err() == nil && in.policyEnabled(PolicyReadContext) && len(in.Observation.Reads) > 0 {
+		if cand, ok := evaluateReadContext(ctx, in, available, priorDelivered, claimedReads); ok && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
@@ -276,20 +243,20 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
-				return s.finalize(ctx, evalCtx, pending)
+				return s.finalize(ctx, pending)
 			}
 		}
 	}
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
-	if evalCtx.Err() == nil && in.policyEnabled(PolicyAreaContext) && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, available, claimedAreas, s.captures, s.manifests, publish); ok && (foregroundActive(evalCtx) || (pending.reach != nil && foregroundActive(ctx))) && strings.TrimSpace(note.Summary) != "" {
+	if ctx.Err() == nil && in.policyEnabled(PolicyAreaContext) && len(in.Observation.AreaReads) > 0 {
+		if note, areaKey, ok := evaluateAreaContext(ctx, in, available, claimedAreas, s.captures, s.manifests, publish); ok && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
 				pending.areaKey = &areaCopy
 				pending.areaToken = tok
-				return s.finalize(ctx, evalCtx, pending)
+				return s.finalize(ctx, pending)
 			}
 		}
 	}
@@ -533,16 +500,15 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 	return out
 }
 
-// finalize fences deadline, session, and turn changes that raced publication
-// or a claim. Failed optional work still records any delivered source lines
+// finalize fences cancellation, session, and turn changes that raced
+// publication or a claim. Failed optional work still records any delivered source lines
 // for the still-active turn.
-func (s *Service) finalize(parentCtx, evalCtx context.Context, p PendingNote) (PendingNote, bool) {
+func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, bool) {
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	turnLive := p.turnID == "" || s.turnGen[p.sessionID] == p.turnGen
 	s.mu.Unlock()
-	live := foregroundActive(evalCtx) || (p.reach != nil && foregroundActive(parentCtx))
-	if active && turnLive && live && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
+	if active && turnLive && ctx.Err() == nil && (p.reach == nil || (p.reach.current(s.captures) && strings.Contains(p.Note.Summary, p.reach.view.Path))) {
 		return p, true
 	}
 	s.Settle(p, false, false)

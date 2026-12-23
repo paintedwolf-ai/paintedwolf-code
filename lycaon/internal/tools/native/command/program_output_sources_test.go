@@ -230,7 +230,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	testutil.FailErr(t, "symlink neighbor", os.Symlink(outsideTarget, filepath.Join(sub, "link.go")))
 	testutil.FailErr(t, "symlink guide", os.Symlink(outsideTarget, filepath.Join(sub, "README.md")))
 
-	allowRead := func(abs string) bool {
+	allowRead := func(_ context.Context, abs string, _ bool) bool {
 		return filepath.Clean(abs) != filepath.Clean(deniedPath)
 	}
 
@@ -250,17 +250,17 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	})
 
 	// Positive controls must be present.
-	if area.DirectFiles != 2 || !slices.Contains(area.SampleNames, "helper.go") || !slices.Contains(area.SampleNames, "target.go") {
-		t.Fatalf("positive controls missing: DirectFiles=%d SampleNames=%v", area.DirectFiles, area.SampleNames)
+	if area.directory.Files != 2 || !slices.Contains(area.directory.SampleNames, "helper.go") || !slices.Contains(area.directory.SampleNames, "target.go") {
+		t.Fatalf("positive controls missing: DirectFiles=%d SampleNames=%v", area.directory.Files, area.directory.SampleNames)
 	}
-	if len(area.NearestGuides) != 1 || area.NearestGuides[0] != "README.md" {
-		t.Fatalf("NearestGuides = %v, want [README.md] (symlinked pkg/README.md must be excluded)", area.NearestGuides)
+	if len(area.directory.NearestGuides) != 1 || area.directory.NearestGuides[0] != "README.md" {
+		t.Fatalf("NearestGuides = %v, want [README.md] (symlinked pkg/README.md must be excluded)", area.directory.NearestGuides)
 	}
 
 	// Negative controls must be excluded.
 	for _, forbidden := range []string{"secret.go", ".env", "link.go", "README.md"} {
-		if slices.Contains(area.SampleNames, forbidden) {
-			t.Fatalf("forbidden entry %q leaked into SampleNames: %v", forbidden, area.SampleNames)
+		if slices.Contains(area.directory.SampleNames, forbidden) {
+			t.Fatalf("forbidden entry %q leaked into SampleNames: %v", forbidden, area.directory.SampleNames)
 		}
 	}
 
@@ -284,7 +284,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		allowDiskMetadata: false,
 		allowRead:         allowRead,
 	})
-	if overlayArea.CountsKnown || overlayArea.DirectFiles != 0 || overlayArea.DirectDirs != 0 || len(overlayArea.SampleNames) != 0 || len(overlayArea.NearestGuides) != 0 {
+	if overlayArea.directory.Known || overlayArea.directory.Files != 0 || overlayArea.directory.Dirs != 0 || len(overlayArea.directory.SampleNames) != 0 || len(overlayArea.directory.NearestGuides) != 0 {
 		t.Fatalf("overlay mixed live disk metadata: %+v", overlayArea)
 	}
 
@@ -299,19 +299,8 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "esc/sub", fileRel: "esc/sub/leaked.go",
 		revision: "rev-esc", firstLine: 1, lastLine: 1, captured: []byte("package sub\n"), allowDiskMetadata: true, allowRead: allowRead,
 	})
-	if escArea.CountsKnown || escArea.DirectFiles != 0 || len(escArea.SampleNames) != 0 || len(escArea.NearestGuides) != 0 {
+	if escArea.directory.Known || escArea.directory.Files != 0 || len(escArea.directory.SampleNames) != 0 || len(escArea.directory.NearestGuides) != 0 {
 		t.Fatalf("ancestor symlink leaked outside metadata: %+v", escArea)
-	}
-
-	// Expired aggregate deadline must return immediately without work.
-	expiredCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
-	defer cancel()
-	expired, _ := collectBoundedAreaRead(expiredCtx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/target.go",
-		revision: "rev1", firstLine: 1, lastLine: 5, captured: goSrc, allowDiskMetadata: true, allowRead: allowRead,
-	})
-	if expired.ObservedLines != 0 {
-		t.Fatalf("expected empty result on expired aggregate budget, got %+v", expired)
 	}
 }
 
@@ -339,11 +328,11 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 		captured:          goSrc,
 		allowDiskMetadata: true,
 	})
-	if !area.CountsTruncated {
+	if !area.directory.Truncated {
 		t.Fatalf("expected CountsTruncated=true for >256 siblings, got %+v", area)
 	}
-	if area.DirectFiles > maxAreaDirEntries {
-		t.Fatalf("DirectFiles exceeded bound %d: %d", maxAreaDirEntries, area.DirectFiles)
+	if area.directory.Files > maxAreaDirEntries {
+		t.Fatalf("DirectFiles exceeded bound %d: %d", maxAreaDirEntries, area.directory.Files)
 	}
 }
 
@@ -445,7 +434,7 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 	svc := sourcenav.NewService(captures, testAreaManifestProvider{manifest: manifest}, pub)
 	return producerReachFixture{
 		root: root, outDir: outDir, aSrc: aSrc,
-		ar1: ar1, ar2: ar2, ar3: ar3, docAR: docAR, pub: pub, svc: svc,
+		ar1: ar1.SourceNavAreaRead, ar2: ar2.SourceNavAreaRead, ar3: ar3.SourceNavAreaRead, docAR: docAR.SourceNavAreaRead, pub: pub, svc: svc,
 	}
 }
 
@@ -461,7 +450,7 @@ func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, 
 		rootID: "r1", viewRoot: fx.root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
 		revision: "rev-a", firstLine: 1, lastLine: 5, captured: fx.aSrc, allowDiskMetadata: false,
 	})
-	if overlayAR.CountsKnown {
+	if overlayAR.directory.Known {
 		t.Fatalf("expected CountsKnown=false when allowDiskMetadata=false")
 	}
 	ovCand, okOv := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
@@ -474,7 +463,7 @@ func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, 
 			InvocationID: "inv-ov",
 			TurnID:       "turn-ov",
 			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{overlayAR},
+			AreaReads:    []guidance.SourceNavAreaRead{overlayAR.SourceNavAreaRead},
 		},
 	})
 	if !okOv || !ovCand.HasNote() {
@@ -662,154 +651,102 @@ func checkRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	}
 
 	recordSourceNavReadDelivery(policyCtx, run, pin, src, obs)
-	if !policyChecked {
-		t.Fatalf("expected recordSourceNavReadDelivery to pass policy context to CheckPathPolicy")
-	}
 	if len(out.Facts.SourceNav.AreaReads) != 1 {
 		t.Fatalf("expected 1 AreaRead, got %d", len(out.Facts.SourceNav.AreaReads))
 	}
 	ar := out.Facts.SourceNav.AreaReads[0]
-	if !ar.CountsKnown || ar.DirectFiles != 2 {
-		t.Fatalf("expected CountsKnown=true DirectFiles=2 (excluding secret.go), got %+v", ar)
+	if policyChecked {
+		t.Fatal("the directory was listed before a note was about it")
 	}
-	if slices.Contains(ar.SampleNames, "secret.go") || !slices.Contains(ar.SampleNames, "helper.go") {
-		t.Fatalf("policy filtering mismatch in SampleNames: %v", ar.SampleNames)
+	// The note is decided under another context. The read's own rules still apply.
+	directory := ar.Directory(ctx)
+	if !policyChecked || !directory.Known || directory.Files != 2 {
+		t.Fatalf("expected 2 files (excluding secret.go) under the read's policy, got %+v", directory)
 	}
-	if !slices.Equal(ar.NearestGuides, []string{"README.md"}) {
-		t.Fatalf("NearestGuides = %v, want [README.md]", ar.NearestGuides)
+	if slices.Contains(directory.SampleNames, "secret.go") || !slices.Contains(directory.SampleNames, "helper.go") {
+		t.Fatalf("policy filtering mismatch in SampleNames: %v", directory.SampleNames)
+	}
+	if !slices.Equal(directory.NearestGuides, []string{"README.md"}) {
+		t.Fatalf("NearestGuides = %v, want [README.md]", directory.NearestGuides)
 	}
 	if !slices.Equal(ar.DeclaredCallables, []string{"Alpha"}) {
 		t.Fatalf("DeclaredCallables = %v, want [Alpha] (Beta is outside delivered range)", ar.DeclaredCallables)
 	}
-
-	// Verify automatic nonzero per-invocation CaptureDeadline initialization,
-	// deterministic reuse without extension on a second delivery, and an
-	// independent nonzero budget on a separate invocation (without sleeping).
-	if out.Facts.SourceNav.CaptureDeadline.IsZero() {
-		t.Fatalf("expected non-zero per-invocation CaptureDeadline")
-	}
-	pinnedDeadline := time.Now().Add(5 * time.Millisecond)
-	out.Facts.SourceNav.CaptureDeadline = pinnedDeadline
-	recordSourceNavReadDelivery(policyCtx, run, pin, src, obs)
-	if !out.Facts.SourceNav.CaptureDeadline.Equal(pinnedDeadline) {
-		t.Fatalf("second delivery extended CaptureDeadline: got %v, want %v", out.Facts.SourceNav.CaptureDeadline, pinnedDeadline)
-	}
-	otherOut := &tools.ToolInvocationOut{}
-	otherRun := &programRun{tc: run.tc}
-	otherRun.tc.Effects.Out = otherOut
-	recordSourceNavReadDelivery(policyCtx, otherRun, pin, src, obs)
-	if otherOut.Facts.SourceNav.CaptureDeadline.IsZero() || !otherOut.Facts.SourceNav.CaptureDeadline.After(pinnedDeadline) {
-		t.Fatalf("separate invocation did not receive its own deadline: pinned=%v other=%v", pinnedDeadline, otherOut.Facts.SourceNav.CaptureDeadline)
-	}
 }
 
-func TestReadParseAdmissionRetainsOnlyDeliveredSpanUntilComplete(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		release := make(chan struct{})
-		entered := make(chan struct{})
-		units := &guidance.SourceNavParsedUnits{RootID: "r", ViewID: "v", Path: "a.go", Revision: "one"}
-		pool := readParsePool{slots: make(chan struct{}, 1)}
-		var calls int
-		pool.parse = func(ctx context.Context, in areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
-			calls++
-			if calls == 1 {
-				close(entered)
-				<-release // Non-interruptible cold initialization.
-				if ctx.Err() == nil || string(in.captured) != "alpha" || in.allowRead != nil {
-					t.Error("worker lost cancellation or retained borrowed command state")
+// A parse may outlast the call that wanted it. The call leaves at once, keeps
+// the span it delivered, and nothing the parse does later reaches it.
+func TestDeliveredParseNeverOutlastsItsCall(t *testing.T) {
+	for _, end := range []string{"canceled", "panicked", "returned"} {
+		t.Run(end, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				capture := []byte("alpha")
+				in := areaReadInput{rootID: "r", viewID: "v", fileRel: "a.go", revision: "one", firstLine: 2, lastLine: 3, captured: capture}
+				units := &guidance.SourceNavParsedUnits{RootID: "r", ViewID: "v", Path: "a.go", Revision: "one"}
+				var nav guidance.SourceNavObservation
+				source, parsed := deliveredParse(ctx, &nav, in, func(_ context.Context, own areaReadInput) *guidance.SourceNavParsedUnits {
+					switch end {
+					case "canceled":
+						cancel()
+						<-release
+						if string(own.captured) != "alpha" {
+							t.Error("the parse read bytes its call had released")
+						}
+					case "panicked":
+						panic("optional analysis failure")
+					}
+					return units
+				})
+				if (parsed == units) != (end == "returned") || (source != nil) != (end == "returned") {
+					t.Fatalf("%s parse gave %v, %q", end, parsed, source)
 				}
-			}
-			return "go", []string{"Alpha"}, units
-		}
-		in := areaReadInput{rootID: "r", viewID: "v", fileRel: "a.go", revision: "one", firstLine: 2, lastLine: 3,
-			captured: []byte("alpha"), allowRead: func(string) bool { return true }}
-		var slow, saturated, fast guidance.SourceNavObservation
-		started := time.Now()
-		if _, ok := pool.record(ctx, &slow, in); ok || time.Since(started) != sourcenav.DefaultForegroundBudget {
-			t.Fatalf("foreground did not stop on its deadline after %v", time.Since(started))
-		}
-		<-entered
-		in.captured[0] = 'X'
-		if _, ok := pool.record(ctx, &saturated, in); ok || len(pool.slots) != 1 || time.Since(started) != sourcenav.DefaultForegroundBudget {
-			t.Fatal("a second miss queued behind or displaced the blocked parse")
-		}
-		close(release)
-		synctest.Wait()
-		if calls != 1 || len(pool.slots) != 0 || slow.CaptureWorkElapsed != sourcenav.DefaultForegroundBudget {
-			t.Fatalf("calls=%d occupied=%d elapsed=%v", calls, len(pool.slots), slow.CaptureWorkElapsed)
-		}
-		for _, nav := range []*guidance.SourceNavObservation{&slow, &saturated} {
-			if len(nav.Reads) != 1 || len(nav.AreaReads) != 0 {
-				t.Fatalf("lost settlement or published optional facts: %+v", nav)
-			}
-			w := nav.Reads[0]
-			_, _, cached := nav.LookupReadCache("r", "v", "a.go", "one")
-			if w.FirstLine != 2 || w.LastLine != 3 || w.SourceBytes != nil || w.ParsedUnits != nil || cached {
-				t.Fatalf("late or unadmitted work reached the observation: %+v", w)
-			}
-		}
-		in.captured[0] = 'a'
-		first, ok := pool.record(ctx, &fast, in)
-		if !ok || first.units != units || first.lang != "go" || len(first.callables) != 1 {
-			t.Fatalf("fast parse missing after release: %+v", first)
-		}
-		synctest.Wait()
-		in.captured[0] = 'X'
-		pool.slots <- struct{}{}
-		again, ok := pool.record(ctx, &fast, in)
-		<-pool.slots
-		if !ok || calls != 2 || again.units != units || string(again.source) != "alpha" || &again.source[0] != &first.source[0] {
-			t.Fatalf("same-revision cache hit was copied or required a new slot: %+v", again)
-		}
-	})
+				capture[0] = 'X'
+				close(release)
+				synctest.Wait()
+				if _, cached, _ := nav.LookupReadCache("r", "v", "a.go", "one"); (cached != nil) != (end == "returned") {
+					t.Fatalf("%s parse left %v in the invocation", end, cached)
+				}
+			})
+		})
+	}
 }
 
-func TestReadParseParentCancellationAndWorkerExit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		pool := readParsePool{slots: make(chan struct{}, 1)}
-		in := areaReadInput{fileRel: "read.go", firstLine: 1, lastLine: 2, captured: []byte("package demo")}
-		release := make(chan struct{})
-		pool.parse = func(context.Context, areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
-			cancel()
-			<-release
-			return "go", nil, &guidance.SourceNavParsedUnits{}
+// An invocation parses each revision once and a bounded amount in all. Beyond
+// it a read is still recorded, so the lines count as delivered.
+func TestInvocationParsesABoundedAmount(t *testing.T) {
+	source := []byte("package demo\n\nfunc Alpha() {}\n//" + strings.Repeat("x", sourcenav.MaxRevisionBytes/2))
+	var nav guidance.SourceNavObservation
+	const files = 12
+	for range 2 {
+		for i := range files {
+			recordObservedRead(t.Context(), &nav, areaReadInput{
+				rootID: "r", viewID: "v", fileRel: fmt.Sprintf("f%02d.go", i), dirRel: ".", revision: "one", firstLine: 1, lastLine: 3, captured: source,
+			}, true)
 		}
-		var nav guidance.SourceNavObservation
-		before := time.Now()
-		if _, ok := pool.record(ctx, &nav, in); ok || !time.Now().Equal(before) || len(pool.slots) != 1 {
-			t.Fatal("parent cancellation did not release the foreground immediately")
+	}
+	want := sourcenav.MaxInvocationParseBytes / len(source)
+	parsed := make(map[string]bool)
+	for i, read := range nav.Reads {
+		if read.FirstLine != 1 || read.LastLine != 3 || (read.ParsedUnits != nil) != (read.SourceBytes != nil) {
+			t.Fatalf("read %d lost its span or half of its parse: %+v", i, read)
 		}
-		close(release)
-		synctest.Wait()
-		if len(pool.slots) != 0 || nav.Reads[0].ParsedUnits != nil {
-			t.Fatal("canceled work left a slot or published units")
+		if read.ParsedUnits != nil {
+			parsed[read.Path] = true
 		}
-		if _, ok := pool.capture(ctx, in); ok || len(pool.slots) != 0 {
-			t.Fatal("pre-canceled parse admitted")
-		}
-		pool.parse = func(context.Context, areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
-			panic("optional analysis failure")
-		}
-		if _, ok := pool.record(t.Context(), &guidance.SourceNavObservation{}, in); ok || len(pool.slots) != 0 {
-			t.Fatal("analysis failure escaped or leaked admission")
-		}
-	})
+	}
+	if want >= files || len(nav.Reads) != 2*files || len(parsed) != want || nav.ParsedBytes() != want*len(source) {
+		t.Fatalf("parsed %d of %d files (%d bytes), want %d", len(parsed), files, nav.ParsedBytes(), want)
+	}
 }
 
 func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T) {
-	// Initialize shared grammar tables outside the clock and before parallel
-	// tests can compete for parse slots. Real wall time is measured separately.
+	// Shared grammar tables are initialized outside the virtual clock.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc W() {}\n"))
 	synctest.Test(t, func(t *testing.T) {
-		// Charge real capture work through the directory policy hook. The virtual
-		// clock advances only during this work and the ordinary settlement delay.
-		ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error {
-			time.Sleep(time.Millisecond)
-			return nil
-		})
+		ctx := t.Context()
 		root := t.TempDir()
 		var b strings.Builder
 		b.WriteString("package demo\n\nfunc Alpha() {\n")
@@ -856,9 +793,6 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 		if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
 			t.Fatalf("expected captured read with ParsedUnits, got %+v", out.Facts.SourceNav.Reads)
 		}
-		if out.Facts.SourceNav.CaptureWorkElapsed <= 0 {
-			t.Fatalf("expected positive CaptureWorkElapsed, got %v", out.Facts.SourceNav.CaptureWorkElapsed)
-		}
 		firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
 		if got := firstParsed.DeclarationCounts["Alpha"]; got != 2 {
 			t.Fatalf("whole-revision declaration count = %d, want both functions despite the narrow delivered window", got)
@@ -874,12 +808,7 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 			t.Fatalf("expected repeated window to share SourceBytes backing slice")
 		}
 
-		// Simulate intervening ordinary settlement time past CaptureDeadline:
-		// sourcenav.Service.Prepare still delivers SOURCE_READ_CONTEXT from the reused parse.
-		time.Sleep(2 * sourcenav.DefaultForegroundBudget)
-		if !time.Now().After(out.Facts.SourceNav.CaptureDeadline) || out.Facts.SourceNav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
-			t.Fatalf("expected expired capture deadline with work remaining, elapsed=%v", out.Facts.SourceNav.CaptureWorkElapsed)
-		}
+		time.Sleep(time.Hour)
 		svc := sourcenav.NewService(nil, nil, nil)
 		cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 			SessionID:   "s-e2e",
@@ -906,25 +835,23 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 		if policyChecked {
 			t.Fatalf("expected SourceNavDisabled to skip optional directory policy checks")
 		}
-		if !disabledOut.Facts.SourceNav.Empty() || disabledOut.Facts.SourceNav.CaptureWorkElapsed != 0 {
+		if !disabledOut.Facts.SourceNav.Empty() {
 			t.Fatalf("expected no optional navigation work when disabled, got %+v", disabledOut.Facts.SourceNav)
 		}
 	})
 }
 
-func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
+func TestRecordSourceNavReadDeliveryCachesNoUnits(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits)
+	synctest.Test(t, checkRecordSourceNavReadDeliveryCachesNoUnits)
 }
 
-func checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
+func checkRecordSourceNavReadDeliveryCachesNoUnits(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
 	emptySrc := []byte("package empty\n\n// comment only\n")
-	otherSrc := []byte("package other\n\nfunc Other() {}\n")
 	testutil.FailErr(t, "write empty.go", os.WriteFile(filepath.Join(root, "empty.go"), emptySrc, 0o600))
-	testutil.FailErr(t, "write other.go", os.WriteFile(filepath.Join(root, "other.go"), otherSrc, 0o600))
 
 	makeDelivery := func(rel string, raw []byte) (toolcontract.SourcePin, evidence.DeliveredSourceObservation) {
 		sum := sha256.Sum256(raw)
@@ -945,7 +872,6 @@ func checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 	}
 
 	emptyPin, emptyObs := makeDelivery("empty.go", emptySrc)
-	otherPin, otherObs := makeDelivery("other.go", otherSrc)
 
 	out := &tools.ToolInvocationOut{}
 	run := &programRun{
@@ -973,52 +899,24 @@ func checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 	if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstEmptyParsed {
 		t.Fatalf("expected repeat no-unit delivery to reuse cached ParsedUnits")
 	}
-
-	// Exhaust optional budget: both repeated and distinct windows must skip
-	// optional directory/parsing work and avoid copying SourceBytes while still
-	// recording delivered line spans for settlement.
-	out.Facts.SourceNav.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
-	areaCountBefore := len(out.Facts.SourceNav.AreaReads)
-	policyChecked := false
-	policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, _ []agentpolicy.Target) error {
-		policyChecked = true
-		return nil
-	})
-	recordSourceNavReadDelivery(policyCtx, run, emptyPin, emptySrc, emptyObs)
-	recordSourceNavReadDelivery(policyCtx, run, otherPin, otherSrc, otherObs)
-
-	if policyChecked {
-		t.Fatalf("expected exhausted budget to skip optional directory policy checks")
-	}
-	if len(out.Facts.SourceNav.AreaReads) != areaCountBefore {
-		t.Fatalf("expected no new AreaReads after budget exhaustion: before=%d after=%d", areaCountBefore, len(out.Facts.SourceNav.AreaReads))
-	}
-	if len(out.Facts.SourceNav.Reads) != 4 {
-		t.Fatalf("expected 4 delivered read spans (2 before + 2 after exhaustion), got %d", len(out.Facts.SourceNav.Reads))
-	}
-	for _, idx := range []int{2, 3} {
-		w := out.Facts.SourceNav.Reads[idx]
-		if w.SourceBytes != nil || w.ParsedUnits != nil {
-			t.Fatalf("read[%d] after exhaustion should not retain SourceBytes or ParsedUnits: bytes=%d parsed=%v", idx, len(w.SourceBytes), w.ParsedUnits != nil)
-		}
-		if w.FirstLine < 1 || w.LastLine < w.FirstLine {
-			t.Fatalf("read[%d] lost delivered line span after exhaustion: %+v", idx, w)
-		}
-	}
 }
 
-func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.SourceNavAreaRead, *guidance.SourceNavParsedUnits) {
-	if ctx.Err() != nil || in.firstLine < 1 || in.lastLine < in.firstLine {
-		return guidance.SourceNavAreaRead{}, nil
-	}
-	lang, declaredCallables, parsed := parseSourceNavUnits(ctx, in)
-	if ctx.Err() != nil {
-		return guidance.SourceNavAreaRead{}, parsed
-	}
-	return collectAreaDiskMetadata(ctx, in, lang, declaredCallables), parsed
+type listedAreaRead struct {
+	guidance.SourceNavAreaRead
+	directory guidance.SourceNavDirectory
 }
 
-// Wherever the budget ends in a listing, its counts are the folder's or unknown.
+func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (listedAreaRead, *guidance.SourceNavParsedUnits) {
+	var nav guidance.SourceNavObservation
+	recordObservedRead(ctx, &nav, in, true)
+	area := listedAreaRead{SourceNavAreaRead: nav.AreaReads[0]}
+	if area.Directory != nil {
+		area.directory = area.Directory(ctx)
+	}
+	return area, nav.Reads[0].ParsedUnits
+}
+
+// Wherever a call ends in a listing, its counts are the folder's or unknown.
 func TestAreaCountsAreExactOrUnknown(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -1027,124 +925,25 @@ func TestAreaCountsAreExactOrUnknown(t *testing.T) {
 		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, fmt.Sprintf("file_%d.txt", i)), []byte("text\n"), 0o600))
 	}
 	for stopAt := 1; stopAt <= files+1; stopAt++ {
-		t.Run(fmt.Sprintf("budget ends in check %d", stopAt), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				nav := &guidance.SourceNavObservation{}
-				checks := 0
-				collectOptionalAreaReadWithAllow(t.Context(), nav, areaReadInput{
-					rootID: "r1", viewRoot: root, viewID: "primary", dirRel: ".", fileRel: "file_0.txt", revision: "rev",
-					firstLine: 1, lastLine: 1, captured: []byte("text\n"), allowDiskMetadata: true,
-				}, "", []string{"Declared"}, func(ctx context.Context, _ string) bool {
-					if checks++; checks == stopAt {
-						<-ctx.Done()
-					}
-					return ctx.Err() == nil
-				})
-				if len(nav.AreaReads) != 1 {
-					t.Fatalf("area reads = %+v, want one", nav.AreaReads)
+		t.Run(fmt.Sprintf("call ends in check %d", stopAt), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			checks := 0
+			list := directoryListing(t.Context(), areaReadInput{viewRoot: root, dirRel: ".", allowDiskMetadata: true, allowRead: func(ctx context.Context, _ string, _ bool) bool {
+				if checks++; checks == stopAt {
+					cancel()
+					<-ctx.Done()
 				}
-				area := nav.AreaReads[0]
-				if listed := stopAt > files; area.CountsKnown != listed {
-					t.Fatalf("counts known = %t with the listing complete = %t", area.CountsKnown, listed)
-				}
-				if area.CountsKnown && area.DirectFiles != files || !area.CountsKnown && (area.DirectFiles != 0 || len(area.SampleNames) != 0) {
-					t.Fatalf("a folder of %d files is reported as %+v", files, area)
-				}
-			})
+				return ctx.Err() == nil
+			}})
+			directory := list(ctx)
+			if complete := stopAt > files; directory.Known != complete {
+				t.Fatalf("counts known = %t with the listing complete = %t", directory.Known, complete)
+			}
+			if directory.Known && directory.Files != files || !directory.Known && (directory.Files != 0 || len(directory.SampleNames) != 0) {
+				t.Fatalf("a folder of %d files is reported as %+v", files, directory)
+			}
 		})
-	}
-}
-
-func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan)
-}
-
-func checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
-
-	ctx := t.Context()
-	root := t.TempDir()
-	var md strings.Builder
-	md.WriteString("# Architecture\n\n## Overview\n")
-	for i := 0; i < 30; i++ {
-		md.WriteString("Details line.\n")
-	}
-	mdSrc := []byte(md.String())
-	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(root, "guide.md"), mdSrc, 0o600))
-	for i := 0; i < 20; i++ {
-		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(root, fmt.Sprintf("sib_%02d.md", i)), []byte("# sib\n"), 0o600))
-	}
-
-	sum := sha256.Sum256(mdSrc)
-	pin := toolcontract.SourcePin{
-		SourceID:       "disk:r1/guide.md",
-		Revision:       "rev-md",
-		Representation: toolcontract.UTF8SourceBytes,
-		SHA256:         hex.EncodeToString(sum[:]),
-		EndByte:        int64(len(mdSrc)),
-	}
-	offset := bytes.Index(mdSrc, []byte("## Overview"))
-	delivered := []byte("## Overview\nDetails line.\nDetails line.\n")
-	mapping := toolcontract.StreamSourceMapping{
-		Source: pin, SourceStartByte: int64(offset), SourceEndByte: int64(offset + len(delivered)),
-		OutputStartByte: 0, OutputEndByte: int64(len(delivered)),
-	}
-	obs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, delivered, mapping, "resp-1", "del-md")
-	testutil.FailErr(t, "confirm delivered guide.md", err)
-
-	// Block directory policy checks until the lower-priority area sub-context
-	// expires (bounded <= maxAreaCaptureBudget with a 2s fallback timer) so
-	// SOURCE_READ_CONTEXT still succeeds well before the 25ms cap.
-	policyCalls := 0
-	var deadlineErr error
-	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
-		policyCalls++
-		dl, hasDL := pCtx.Deadline()
-		if !hasDL || !dl.Equal(time.Now().Add(maxAreaCaptureBudget)) {
-			deadlineErr = fmt.Errorf("area policy context missing bounded sub-budget: hasDL=%v deadline=%v", hasDL, dl)
-			return deadlineErr
-		}
-		<-pCtx.Done()
-		if pCtx.Err() != context.DeadlineExceeded {
-			deadlineErr = fmt.Errorf("unexpected area cancellation: %w", pCtx.Err())
-		}
-		return pCtx.Err()
-	})
-
-	out := &tools.ToolInvocationOut{}
-	run := &programRun{
-		tc: tools.ToolContext{
-			Source: tools.InvocationSource{
-				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
-				ActiveRootID: "r1",
-			},
-			Effects: tools.InvocationEffects{Out: out},
-		},
-	}
-
-	recordSourceNavReadDelivery(slowPolicyCtx, run, pin, mdSrc, obs)
-	if deadlineErr != nil {
-		t.Fatal(deadlineErr)
-	}
-	if policyCalls == 0 {
-		t.Fatalf("expected bounded area policy callback to be reached at least once")
-	}
-	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
-		t.Fatalf("expected structural ParsedUnits captured before slow directory scan, got %+v", out.Facts.SourceNav.Reads)
-	}
-	if len(out.Facts.SourceNav.AreaReads) != 0 {
-		t.Fatalf("expected slow directory scan on non-callable markdown to time out cleanly, got %+v", out.Facts.SourceNav.AreaReads)
-	}
-
-	svc := sourcenav.NewService(nil, nil, nil)
-	cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
-		SessionID:   "s-prio",
-		TurnID:      "t1",
-		CallerID:    "coordinator",
-		Observation: out.Facts.SourceNav,
-	})
-	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("expected SOURCE_READ_CONTEXT within budget after bounded area timeout, got ok=%v cand=%+v", ok, cand)
 	}
 }
 
@@ -1294,22 +1093,16 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 	if len(first.Reads) != 1 {
 		t.Fatalf("expected 1 read, got reads=%d", len(first.Reads))
 	}
-	// Seed deterministic AreaReads and elapsed so assertions do not depend on
-	// real-time directory scans beating 25 ms under -race load.
 	first.AreaReads = []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Revision: "rev-inv-id"}}
-	if first.CaptureWorkElapsed == 0 {
-		first.CaptureWorkElapsed = 7 * time.Millisecond
-	}
 
 	// Merging the same invocation's observation with itself must be idempotent
-	// and never double Reads, AreaReads, or CaptureWorkElapsed.
+	// and never double Reads or AreaReads.
 	mergedSame := first.Merge(first)
 	if len(mergedSame.Reads) != len(first.Reads) ||
-		len(mergedSame.AreaReads) != len(first.AreaReads) ||
-		mergedSame.CaptureWorkElapsed != first.CaptureWorkElapsed {
-		t.Fatalf("same-invocation merge doubled facts: before=(reads=%d areas=%d elapsed=%v) after=(reads=%d areas=%d elapsed=%v)",
-			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed,
-			len(mergedSame.Reads), len(mergedSame.AreaReads), mergedSame.CaptureWorkElapsed)
+		len(mergedSame.AreaReads) != len(first.AreaReads) {
+		t.Fatalf("same-invocation merge doubled facts: before=(reads=%d areas=%d) after=(reads=%d areas=%d)",
+			len(first.Reads), len(first.AreaReads),
+			len(mergedSame.Reads), len(mergedSame.AreaReads))
 	}
 
 	// Same-invocation incremental merge (e.g., compound sub-commands or
@@ -1328,68 +1121,26 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 			first.AreaReads[0],
 			{RootID: "r1", ViewID: "primary", Dir: "other", Revision: "rev-inv-id"},
 		},
-		CaptureWorkElapsed: first.CaptureWorkElapsed + 2*time.Millisecond,
 	}
 	mergedIncremental := first.Merge(laterSameInv)
-	if len(mergedIncremental.Reads) != 2 || len(mergedIncremental.Writes) != 1 || len(mergedIncremental.AreaReads) != 2 ||
-		mergedIncremental.CaptureWorkElapsed != laterSameInv.CaptureWorkElapsed {
-		t.Fatalf("same-invocation incremental merge lost distinct facts: reads=%d writes=%d areas=%d elapsed=%v",
-			len(mergedIncremental.Reads), len(mergedIncremental.Writes), len(mergedIncremental.AreaReads), mergedIncremental.CaptureWorkElapsed)
+	if len(mergedIncremental.Reads) != 2 || len(mergedIncremental.Writes) != 1 || len(mergedIncremental.AreaReads) != 2 {
+		t.Fatalf("same-invocation incremental merge lost distinct facts: reads=%d writes=%d areas=%d",
+			len(mergedIncremental.Reads), len(mergedIncremental.Writes), len(mergedIncremental.AreaReads))
 	}
 
 	// Fallback to Identity.ToolCallID when Invocation.ID is empty, and distinct
-	// InvocationIDs still accumulate Reads, AreaReads, and CaptureWorkElapsed.
+	// InvocationIDs still accumulate Reads, and AreaReads.
 	second := captureWithID("", "call-2")
 	if second.InvocationID != "call-2" {
 		t.Fatalf("expected fallback InvocationID %q, got %q", "call-2", second.InvocationID)
 	}
 	second.AreaReads = []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Revision: "rev-inv-id"}}
-	if second.CaptureWorkElapsed == 0 {
-		second.CaptureWorkElapsed = 5 * time.Millisecond
-	}
 	mergedDistinct := first.Merge(second)
 	if len(mergedDistinct.Reads) != len(first.Reads)+len(second.Reads) ||
-		len(mergedDistinct.AreaReads) != len(first.AreaReads)+len(second.AreaReads) ||
-		mergedDistinct.CaptureWorkElapsed != first.CaptureWorkElapsed+second.CaptureWorkElapsed {
-		t.Fatalf("distinct-invocation merge did not sum: first=(%d,%d,%v) second=(%d,%d,%v) merged=(%d,%d,%v)",
-			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed,
-			len(second.Reads), len(second.AreaReads), second.CaptureWorkElapsed,
-			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads), mergedDistinct.CaptureWorkElapsed)
+		len(mergedDistinct.AreaReads) != len(first.AreaReads)+len(second.AreaReads) {
+		t.Fatalf("distinct-invocation merge did not sum: first=(%d,%d) second=(%d,%d) merged=(%d,%d)",
+			len(first.Reads), len(first.AreaReads),
+			len(second.Reads), len(second.AreaReads),
+			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads))
 	}
-}
-
-// Model a parent whose deadline has arrived before its timer callback runs.
-type expiredAreaParent struct {
-	context.Context
-	at time.Time
-}
-
-func (p expiredAreaParent) Deadline() (time.Time, bool) { return p.at, true }
-
-func TestAreaMetadataRespectsParentDeadlineBeforeCancellation(t *testing.T) {
-	root := t.TempDir()
-	testutil.FailErr(t, "seed area", os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\n"), 0600))
-	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{
-		Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}},
-	}}}
-	in := areaReadInput{rootID: "r1", viewRoot: root, viewID: "primary", dirRel: ".", fileRel: "main.go",
-		firstLine: 1, lastLine: 1, allowDiskMetadata: true}
-	synctest.Test(t, func(t *testing.T) {
-		checks := 0
-		ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error {
-			checks++
-			return nil
-		})
-		var active, expired guidance.SourceNavObservation
-		collectOptionalAreaRead(ctx, run, &active, in, "go", nil)
-		if checks == 0 || len(active.AreaReads) != 1 || active.AreaReads[0].DirectFiles != 1 {
-			t.Fatalf("active parent lost authorized metadata: checks=%d reads=%+v", checks, active.AreaReads)
-		}
-		checks = 0
-		parent := expiredAreaParent{Context: ctx, at: time.Now()}
-		collectOptionalAreaRead(parent, run, &expired, in, "go", nil)
-		if parent.Err() != nil || checks != 0 || len(expired.AreaReads) != 0 || !expired.CaptureDeadline.IsZero() {
-			t.Fatalf("expired parent admitted area work: err=%v checks=%d reads=%+v deadline=%v", parent.Err(), checks, expired.AreaReads, expired.CaptureDeadline)
-		}
-	})
 }

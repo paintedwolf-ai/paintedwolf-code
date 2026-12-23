@@ -2,7 +2,6 @@ package sourcenav
 
 import (
 	"context"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
@@ -25,10 +24,12 @@ const (
 
 // Hard work and rendering bounds from the CT04 runtime contract.
 const (
-	MaxNoteBytes            = 240
-	MaxReadWindowLines      = 40
-	MaxRevisionBytes        = 128 * 1024
-	DefaultForegroundBudget = 25 * time.Millisecond
+	MaxNoteBytes       = 240
+	MaxReadWindowLines = 40
+	MaxRevisionBytes   = 128 * 1024
+	// MaxInvocationParseBytes bounds the source one tool call's notes parse, for
+	// the files it read and, apart from those, for the files it wrote.
+	MaxInvocationParseBytes = 4 * MaxRevisionBytes
 )
 
 // Note is the single winning source navigation note selected for one tool result.
@@ -51,6 +52,7 @@ type Note struct {
 // the session output namespace publisher (bound to CT05 when available).
 type ReachPublishRequest struct {
 	RootID, RootPath string
+	PathRules        string
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string
@@ -75,12 +77,6 @@ type ReachPublisher interface {
 	PublishReach(ctx context.Context, req ReachPublishRequest) PublishedReach
 }
 
-// A publisher may authorize deferral when it can actually issue a usable
-// progressive pointer. Other publishers keep ordinary bounded parsing.
-type progressivePublisher interface {
-	CanProgressReach(context.Context, EvaluateInput) bool
-}
-
 // ManifestProvider supplies the pinned snapshot manifest for an authorized
 // scope and view without launching a synchronous repository walk.
 type ManifestProvider interface {
@@ -90,7 +86,6 @@ type ManifestProvider interface {
 // EvaluateInput binds one post-invoke tool result to its caller, session, turn,
 // typed source observations, and policy enablement state.
 type EvaluateInput struct {
-	coldParseReserve time.Duration
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string
@@ -102,7 +97,6 @@ type EvaluateInput struct {
 	// policy absent from EnabledPolicies fails closed.
 	EnabledPolicies  map[string]bool
 	DisabledPolicies map[string]bool
-	ForegroundBudget time.Duration
 }
 
 func (in EvaluateInput) policyEnabled(id string) bool {

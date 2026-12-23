@@ -2,6 +2,9 @@ package sourcenav_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,115 +24,112 @@ func (c checkedManifests) AllowReachSummary(ctx context.Context, m navcapture.Ca
 	return c.allow(ctx, m)
 }
 
-func TestReachInlineAfterSlowPublication(t *testing.T) {
+// The same reads, writes and index give the same note however long the steps
+// take, so a slow machine and a resumed turn see what a fast one saw.
+func TestNoteFollowsFromFactsNotFromSpeed(t *testing.T) {
 	warmGoGrammar(t)
 	for _, policy := range []string{sourcenav.PolicyWriteCalls, sourcenav.PolicyAreaContext} {
-		for _, mode := range []string{"timely", "late", "revoked", "invalidated", "parent-expired", "no-match"} {
-			t.Run(policy+"/"+mode, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-					manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-						{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
-					}}
-					if mode == "no-match" {
-						manifest.Files = nil
-						manifest.Enumerated = false
-						manifest.IncompleteReason = "indexing"
-					}
-					advanced := make(chan bool, 1)
-					if mode == "timely" {
-						manifest.Enumerated = false
-						manifest.IncompleteReason = "indexing"
-						manifest.AwaitFirst = func(ctx context.Context) (navcapture.CaptureManifest, bool) {
-							return navcapture.CaptureManifest{}, false
+		for _, published := range []bool{true, false} {
+			for _, slow := range []string{"directory", "manifest", "source", "publication", "grant"} {
+				t.Run(fmt.Sprintf("%s/published=%v/%s", policy, published, slow), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						fast := preparedNote(t, policy, published, "")
+						if !fast.HasNote() || (fast.Note.Pointer != "") != published || fast.Note.DistinctSites != 1 || fast.Note.DistinctFiles != 1 {
+							t.Fatalf("fast note: %+v", fast.Note)
 						}
-					}
-					checks := 0
-					provider := checkedManifests{stubManifests{manifest: manifest, ok: true}, func(ctx context.Context, m navcapture.CaptureManifest) bool {
-						checks++
-						if ctx.Err() != nil || m.RootID != manifest.RootID || m.Revision != manifest.Revision {
-							t.Fatal("lost original snapshot")
+						if len(fast.Note.Summary) > sourcenav.MaxNoteBytes || strings.Contains(fast.Note.Summary, "caller/use.go") {
+							t.Fatalf("unsafe summary: %q", fast.Note.Summary)
 						}
-						if mode == "invalidated" {
-							captures.InvalidateScope(m.ScopeID)
+						if got := preparedNote(t, policy, published, slow); got.Note != fast.Note {
+							t.Fatalf("slow %s changed the note:\n%+v\n%+v", slow, got.Note, fast.Note)
 						}
-						return mode != "revoked"
-					}}
-					const path = "@output/reach/only-if-ready.txt"
-					withdrawn := make(chan struct{})
-					release := make(chan struct{})
-					started := time.Now()
-					called := make(chan time.Duration, 1)
-					pub := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-						deadline, _ := ctx.Deadline()
-						called <- deadline.Sub(started)
-						if mode != "timely" {
-							<-ctx.Done()
-							<-release
-						}
-						return sourcenav.PublishedReach{Path: path, Withdraw: func() { close(withdrawn) }, Advance: func(ctx context.Context, _ string) bool {
-							advanced <- ctx.Err() == nil
-							return true
-						}}
 					})
-					svc := sourcenav.NewService(captures, provider, pub)
-					svc.BeginTurn("s", "turn")
-					defer svc.ClearSession("s")
-					input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
-					if policy == sourcenav.PolicyWriteCalls {
-						input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
-					} else {
-						input.Observation.AreaReads = []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", Dir: "pkg", FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}}
-					}
-					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
-					if mode == "parent-expired" {
-						time.AfterFunc(time.Millisecond, cancel)
-					}
-					p, _ := svc.Prepare(ctx, input)
-					elapsed := time.Since(started)
-					close(release)
-					synctest.Wait()
-					select {
-					case budget := <-called:
-						if budget <= 0 || budget > sourcenav.DefaultForegroundBudget || (mode == "no-match") != (budget == sourcenav.DefaultForegroundBudget) {
-							t.Fatalf("invalid publication allowance %s", budget)
-						}
-					default:
-						t.Fatal("did not exercise publication")
-					}
-					if elapsed > sourcenav.DefaultForegroundBudget {
-						t.Fatalf("foreground elapsed %s", elapsed)
-					}
-					svc.Settle(p, true, p.HasNote())
-					if mode == "timely" {
-						synctest.Wait()
-						select {
-						case active := <-advanced:
-							if !active {
-								t.Fatal("short publication deadline canceled accepted subscription")
-							}
-						default:
-							t.Fatal("accepted subscriber never ran")
-						}
-						if p.Note.Pointer != path || !strings.Contains(p.Note.Summary, path) {
-							t.Fatalf("lost timely selector: %+v", p.Note)
-						}
-						return
-					}
-					select {
-					case <-withdrawn:
-					default:
-						t.Fatal("late generation retained")
-					}
-					if mode == "late" {
-						if checks != 1 || !p.HasNote() || p.Note.Policy != policy || p.Note.DistinctSites != 1 || p.Note.DistinctFiles != 1 || p.Note.Pointer != "" || strings.Contains(p.Note.Summary, path) || strings.Contains(p.Note.Summary, "caller/use.go") || len(p.Note.Summary) > sourcenav.MaxNoteBytes {
-							t.Fatalf("unsafe fallback: %+v checks=%d", p.Note, checks)
-						}
-					} else if p.HasNote() {
-						t.Fatalf("unexpected note after %s: %+v", mode, p.Note)
-					}
 				})
+			}
+		}
+	}
+}
+
+func preparedNote(t *testing.T, policy string, published bool, slow string) sourcenav.PendingNote {
+	t.Helper()
+	step := func(name string) {
+		if name == slow {
+			time.Sleep(time.Hour)
+		}
+	}
+	caller := []byte("package user\nfunc Use(){Run()}\n")
+	digest := sha256.Sum256(caller)
+	manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{{
+		RootID: "a", Path: "caller/use.go", Size: int64(len(caller)), ContentDigest: hex.EncodeToString(digest[:]),
+		ReadBytes: func(context.Context) ([]byte, error) { step("source"); return caller, nil },
+	}}}
+	provider := checkedManifests{
+		stubManifests{manifest: manifest, ok: true, onCall: func(context.Context) { step("manifest") }},
+		func(context.Context, navcapture.CaptureManifest) bool { step("grant"); return true },
+	}
+	publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+		step("publication")
+		if !published {
+			return sourcenav.PublishedReach{}
+		}
+		return sourcenav.PublishedReach{Path: "@output/reach/list.txt", Withdraw: func() {}}
+	})
+	svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, publisher)
+	svc.BeginTurn("s", "turn")
+	defer svc.ClearSession("s")
+	input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
+	if policy == sourcenav.PolicyWriteCalls {
+		input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
+	} else {
+		input.Observation.AreaReads = []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", Dir: "pkg", FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"},
+			Directory: func(context.Context) guidance.SourceNavDirectory {
+				step("directory")
+				return guidance.SourceNavDirectory{Files: 3, Dirs: 1, Known: true}
+			}}}
+	}
+	note, _ := svc.Prepare(t.Context(), input)
+	svc.Settle(note, true, note.HasNote())
+	synctest.Wait()
+	return note
+}
+
+// A count that no list backs is shown only while its grant and its snapshot
+// still hold, and never once the turn has ended.
+func TestInlineCountNeedsItsOriginalGrant(t *testing.T) {
+	warmGoGrammar(t)
+	for _, policy := range []string{sourcenav.PolicyWriteCalls, sourcenav.PolicyAreaContext} {
+		for _, mode := range []string{"revoked", "invalidated", "canceled"} {
+			t.Run(policy+"/"+mode, func(t *testing.T) {
+				captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+					{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+				}}
+				provider := checkedManifests{stubManifests{manifest: manifest, ok: true}, func(_ context.Context, m navcapture.CaptureManifest) bool {
+					if m.RootID != manifest.RootID || m.Revision != manifest.Revision {
+						t.Fatal("lost original snapshot")
+					}
+					switch mode {
+					case "invalidated":
+						captures.InvalidateScope(m.ScopeID)
+					case "canceled":
+						cancel()
+					}
+					return mode != "revoked"
+				}}
+				svc := sourcenav.NewService(captures, provider, &stubPublisher{})
+				svc.BeginTurn("s", "turn")
+				defer svc.ClearSession("s")
+				input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
+				if policy == sourcenav.PolicyWriteCalls {
+					input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
+				} else {
+					input.Observation.AreaReads = []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", Dir: "pkg", FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}}
+				}
+				if p, _ := svc.Prepare(ctx, input); p.HasNote() {
+					t.Fatalf("unexpected note after %s: %+v", mode, p.Note)
+				}
 			})
 		}
 	}
@@ -196,10 +196,10 @@ func TestIndexingReservationsDoNotStartBeforeDelivery(t *testing.T) {
 				t.Fatal("reopened session inherited old reservations")
 			}
 		}
-		time.Sleep(3 * time.Minute)
+		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		if !prepare("after-expiry").HasNote() || len(started) != limit {
-			t.Fatal("unsettled claims did not expire cleanly")
+		if prepare("overflow").HasNote() || len(started) != limit {
+			t.Fatal("a claim ended without its note, session or scope ending")
 		}
 		svc.ClearSession("s")
 	})

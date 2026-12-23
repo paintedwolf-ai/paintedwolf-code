@@ -24,11 +24,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -627,7 +625,6 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	// controlled stream proves order on every platform.
 	repochangetest.ControlStream(t, project)
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
-	disableSourceNavigation(t, project)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
@@ -656,17 +653,6 @@ func disableScanCadence(t *testing.T, dir string) {
 	configDir := filepath.Join(dir, "config")
 	testutil.FailErr(t, "create device configuration", os.MkdirAll(configDir, 0o700))
 	testutil.FailErr(t, "turn security scanners off", os.WriteFile(filepath.Join(configDir, "security-scanners.yaml"), []byte("enabled: false\n"), 0o600))
-}
-
-// disableSourceNavigation turns off the notes that a read adds only when they
-// are ready within a time budget: the children's speed would decide which of
-// them carries the note.
-func disableSourceNavigation(t *testing.T, project string) {
-	t.Helper()
-	path := filepath.Join(project, filepath.FromSlash(oar.ProjectOperatorConfigRel()))
-	testutil.FailErr(t, "create project configuration", os.MkdirAll(filepath.Dir(path), 0o700))
-	config := fmt.Sprintf("oar_config: \"1.0\"\ndisable: [%s, %s, %s]\n", sourcenav.PolicyReadContext, sourcenav.PolicyWriteCalls, sourcenav.PolicyAreaContext)
-	testutil.FailErr(t, "turn source navigation off", os.WriteFile(path, []byte(config), 0o600))
 }
 
 // settleProjectWatch starts the project's watch with ensureWatch and returns

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1162,25 +1163,23 @@ func TestLookupReachWarmFirstPhase2InvalidationDiscardsResult(t *testing.T) {
 	}
 }
 
-func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
-	scope := "scope-progressive-reserve"
-	idx, root, _, warm := seedMixedWarmColdFixture(t, scope)
-	req := navcapture.ReachRequest{
-		Manifest: buildMixedManifest(t, root, scope, true, "", append([]string{"a01.go", "a02.go"}, warm...)),
-		Language: "go", TargetNames: []string{"TargetFn"}, MaxParseFiles: 4,
-		ColdParseReserve: time.Hour, Analyzer: outlineCaptureAnalyzer,
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	before := idx.Stats().Parses
-	partial := idx.LookupReach(ctx, req)
-	if partial.DistinctFiles != 5 || partial.Coverage.AnalyzedFiles != 5 || partial.Coverage.PendingFiles != 2 || partial.Coverage.SkippedFiles != 0 || partial.Coverage.PartialReason != "indexing" || idx.Stats().Parses != before {
-		t.Fatalf("expected only warm rows and both cold files pending: %+v", partial)
-	}
-	req.ColdParseReserve = 0
-	full := idx.LookupReach(ctx, req)
-	if !full.Coverage.Complete || full.DistinctFiles != 7 || idx.Stats().Parses-before != 2 {
-		t.Fatalf("without progressive deferral both cold files should complete: %+v", full)
+// A capped lookup parses a bounded amount of source in all. What is already
+// parsed costs nothing, and what does not fit stays pending.
+func TestLookupReachParsesABoundedAmountInAll(t *testing.T) {
+	scope := "scope-bounded-bytes"
+	const cold = 4
+	for fits := range cold + 1 {
+		idx, root, coldNames, warm := seedMixedWarmColdFixture(t, scope)
+		manifest := buildMixedManifest(t, root, scope, true, "", append(slices.Clone(coldNames), warm...))
+		req := navcapture.ReachRequest{
+			Manifest: manifest, Language: "go", TargetNames: []string{"TargetFn"}, MaxParseFiles: cold,
+			MaxForegroundBytes: int64(fits)*manifest.Files[0].Size + 1, Analyzer: outlineCaptureAnalyzer,
+		}
+		before := idx.Stats().Parses
+		got := idx.LookupReach(t.Context(), req)
+		if parsed := idx.Stats().Parses - before; parsed != int64(fits) || got.DistinctFiles != len(warm)+fits || got.Coverage.PendingFiles != cold-fits || got.Coverage.Complete != (fits == cold) {
+			t.Fatalf("room for %d files: parsed %d, %d files shown, %+v", fits, parsed, got.DistinctFiles, got.Coverage)
+		}
 	}
 }
 

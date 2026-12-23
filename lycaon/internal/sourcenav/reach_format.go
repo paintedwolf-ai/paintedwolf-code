@@ -15,17 +15,12 @@ import (
 // ReachListInput holds the verified facts formatted into one atomic generation
 // of a progressive reach list (@output/reach/<host-id>.txt).
 type ReachListInput struct {
-	Policy          string
-	TargetPath      string
-	TargetNames     []string
-	Result          navcapture.ReachResult
-	AreaDir         string
-	DirectFiles     int
-	DirectDirs      int
-	CountsKnown     bool
-	CountsTruncated bool
-	SampleNames     []string
-	NearestGuides   []string
+	Policy      string
+	TargetPath  string
+	TargetNames []string
+	Result      navcapture.ReachResult
+	AreaDir     string
+	Directory   guidance.SourceNavDirectory
 }
 
 // FormatReachList formats one immutable generation of a progressive reach list
@@ -68,20 +63,20 @@ func FormatReachList(in ReachListInput) string {
 }
 
 func formatAreaHeader(b *strings.Builder, in ReachListInput) {
-	if in.CountsKnown || in.DirectFiles > 0 || in.DirectDirs > 0 || in.CountsTruncated {
-		if in.CountsTruncated {
+	if in.Directory.Known {
+		if in.Directory.Truncated {
 			fmt.Fprintf(b, "area: %s direct_files=%d+ direct_dirs=%d+\n",
-				sanitizeDisplay(in.AreaDir), in.DirectFiles, in.DirectDirs)
+				sanitizeDisplay(in.AreaDir), in.Directory.Files, in.Directory.Dirs)
 		} else {
 			fmt.Fprintf(b, "area: %s direct_files=%d direct_dirs=%d\n",
-				sanitizeDisplay(in.AreaDir), in.DirectFiles, in.DirectDirs)
+				sanitizeDisplay(in.AreaDir), in.Directory.Files, in.Directory.Dirs)
 		}
 	} else {
 		fmt.Fprintf(b, "area: %s\n", sanitizeDisplay(in.AreaDir))
 	}
-	if len(in.SampleNames) > 0 {
-		clean := make([]string, 0, len(in.SampleNames))
-		for _, n := range in.SampleNames {
+	if len(in.Directory.SampleNames) > 0 {
+		clean := make([]string, 0, len(in.Directory.SampleNames))
+		for _, n := range in.Directory.SampleNames {
 			if s := sanitizeDisplay(n); s != "" {
 				clean = append(clean, s)
 			}
@@ -90,9 +85,9 @@ func formatAreaHeader(b *strings.Builder, in ReachListInput) {
 			fmt.Fprintf(b, "entries: %s\n", strings.Join(clean, ", "))
 		}
 	}
-	if len(in.NearestGuides) > 0 {
-		clean := make([]string, 0, len(in.NearestGuides))
-		for _, g := range in.NearestGuides {
+	if len(in.Directory.NearestGuides) > 0 {
+		clean := make([]string, 0, len(in.Directory.NearestGuides))
+		for _, g := range in.Directory.NearestGuides {
 			if s := sanitizeDisplay(g); s != "" {
 				clean = append(clean, s)
 			}
@@ -137,14 +132,14 @@ func sanitizeDisplay(raw string) string {
 // within available bytes (at most MaxNoteBytes). Never truncate a fact or
 // settle a missing primary selector.
 func fitSummary(ctx context.Context, policyCode, ref string, data map[string]any, available int, primary string) string {
-	if !foregroundActive(ctx) || available <= 0 {
+	if ctx.Err() != nil || available <= 0 {
 		return ""
 	}
 	if available > MaxNoteBytes {
 		available = MaxNoteBytes
 	}
 	block, err := guidance.RenderGuidance(ctx, ref, data)
-	if err != nil || !foregroundActive(ctx) {
+	if err != nil || ctx.Err() != nil {
 		return ""
 	}
 	for line := range strings.Lines(block) {
@@ -153,7 +148,7 @@ func fitSummary(ctx context.Context, policyCode, ref string, data map[string]any
 			continue
 		}
 		framed, err := guidance.RenderPolicyCopy(ctx, policyCode, "warn", map[string]string{"what": candidate}, nil)
-		if err != nil || !foregroundActive(ctx) {
+		if err != nil || ctx.Err() != nil {
 			return ""
 		}
 		if len(framed) <= available && utf8.ValidString(framed) {

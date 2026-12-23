@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/optionalwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
@@ -21,14 +23,8 @@ type areaCandidate struct {
 	observedLines     int
 	unrangedLines     int
 	fileSpans         map[areaFileKey]lineSet
-	directFiles       int
-	directDirs        int
-	countsKnown       bool
-	countsTruncated   bool
-	sampleNames       []string
-	seenSamples       map[string]struct{}
-	nearestGuides     []string
-	seenGuides        map[string]struct{}
+	list              func(context.Context) guidance.SourceNavDirectory
+	directory         guidance.SourceNavDirectory
 	language          string
 	declaredCallables []string
 	seenCallables     map[string]struct{}
@@ -44,39 +40,8 @@ func (c *areaCandidate) addObservation(ar guidance.SourceNavAreaRead) {
 	} else {
 		c.unrangedLines += ar.ObservedLines
 	}
-	if ar.DirectFiles > c.directFiles {
-		c.directFiles = ar.DirectFiles
-	}
-	if ar.DirectDirs > c.directDirs {
-		c.directDirs = ar.DirectDirs
-	}
-	if ar.CountsKnown || ar.DirectFiles > 0 || ar.DirectDirs > 0 || ar.CountsTruncated {
-		c.countsKnown = true
-	}
-	c.countsTruncated = c.countsTruncated || ar.CountsTruncated
-	for _, s := range ar.SampleNames {
-		if s == "" || len(c.sampleNames) >= 6 {
-			continue
-		}
-		if c.seenSamples == nil {
-			c.seenSamples = make(map[string]struct{})
-		}
-		if _, dup := c.seenSamples[s]; !dup {
-			c.seenSamples[s] = struct{}{}
-			c.sampleNames = append(c.sampleNames, s)
-		}
-	}
-	for _, g := range ar.NearestGuides {
-		if g == "" || len(c.nearestGuides) >= 2 {
-			continue
-		}
-		if c.seenGuides == nil {
-			c.seenGuides = make(map[string]struct{})
-		}
-		if _, dup := c.seenGuides[g]; !dup {
-			c.seenGuides[g] = struct{}{}
-			c.nearestGuides = append(c.nearestGuides, g)
-		}
+	if c.list == nil {
+		c.list = ar.Directory
 	}
 	lang := strings.ToLower(strings.TrimSpace(ar.Language))
 	if lang != "" && (c.language == "" || (!filekind.IsCallableLanguage(c.language) && filekind.IsCallableLanguage(lang))) {
@@ -139,14 +104,13 @@ func (c *areaCandidate) finalizeObservedLines() {
 }
 
 func evaluateAreaContext(
-	parentCtx context.Context,
-	evalCtx context.Context,
+	ctx context.Context,
 	in EvaluateInput,
 	available int,
 	claimedAreas map[sessionAreaKey]struct{},
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publish stageReach,
+	publish publishReach,
 ) (Note, sessionAreaKey, bool) {
 	if len(in.Observation.AreaReads) == 0 {
 		return Note{}, sessionAreaKey{}, false
@@ -178,17 +142,25 @@ func evaluateAreaContext(
 		entry.addObservation(ar)
 	}
 
-	var best *areaCandidate
+	ranked := make([]*areaCandidate, 0, len(agg))
 	for _, cand := range agg {
 		cand.finalizeObservedLines()
-		if cand.observedLines <= 0 {
-			continue
+		if cand.observedLines > 0 {
+			ranked = append(ranked, cand)
 		}
-		if !cand.countsKnown && len(cand.nearestGuides) == 0 && len(cand.declaredCallables) == 0 {
-			continue // suppress empty guidance
+	}
+	sort.Slice(ranked, func(i, j int) bool { return areaCandidateBetter(ranked[i], ranked[j]) })
+	var best *areaCandidate
+	for _, cand := range ranked {
+		if cand.list != nil {
+			cand.directory, _ = optionalwork.Do(ctx, "source_nav.directory", func() guidance.SourceNavDirectory { return cand.list(ctx) })
 		}
-		if best == nil || areaCandidateBetter(cand, best) {
+		if ctx.Err() != nil {
+			return Note{}, sessionAreaKey{}, false
+		}
+		if cand.directory.Known || len(cand.directory.NearestGuides) > 0 || len(cand.declaredCallables) > 0 {
 			best = cand
+			break
 		}
 	}
 	if best == nil {
@@ -198,11 +170,11 @@ func evaluateAreaContext(
 	var req navcapture.ReachRequest
 	var reachRes navcapture.ReachResult
 	var hasReach bool
-	if evalCtx.Err() != nil || parentCtx.Err() != nil {
+	if ctx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
-		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
+		if manifest, ok := manifests.SnapshotManifest(ctx, best.key.rootID, best.key.viewID); ok {
 			req = navcapture.ReachRequest{
 				Manifest:             manifest,
 				Language:             best.language,
@@ -213,42 +185,36 @@ func evaluateAreaContext(
 				ExcludedDeclarations: best.declarationCounts(&in.Observation),
 				MaxParseFiles:        defaultForegroundMaxParseFiles,
 				MaxForegroundBytes:   MaxRevisionBytes,
-				ColdParseReserve:     in.coldParseReserve,
 				AllowPrefilter:       true,
 				Analyzer:             repomapCaptureAnalyzer,
 			}
-			reachRes = captures.LookupReach(evalCtx, req)
+			reachRes = captures.LookupReach(ctx, req)
 			hasReach = true
-		} else if evalCtx.Err() != nil {
+		} else if ctx.Err() != nil {
 			return Note{}, sessionAreaKey{}, false
 		}
 	}
-	if parentCtx.Err() != nil {
+	if ctx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 
 	var view PublishedReach
-	if publish != nil && hasReach && evalCtx.Err() == nil {
+	if publish != nil && hasReach {
 		view = publish(req, ReachListInput{
-			Policy:          PolicyAreaContext,
-			AreaDir:         best.key.dir,
-			TargetNames:     best.declaredCallables,
-			Result:          reachRes,
-			DirectFiles:     best.directFiles,
-			DirectDirs:      best.directDirs,
-			CountsKnown:     best.countsKnown,
-			CountsTruncated: best.countsTruncated,
-			SampleNames:     best.sampleNames,
-			NearestGuides:   best.nearestGuides,
+			Policy:      PolicyAreaContext,
+			AreaDir:     best.key.dir,
+			TargetNames: best.declaredCallables,
+			Result:      reachRes,
+			Directory:   best.directory,
 		})
 	}
-	if parentCtx.Err() != nil || (view.Path == "" && evalCtx.Err() != nil) {
+	if ctx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 
 	showCalls := hasReach && (reachRes.DistinctSites > 0 || view.canProgress(req.Manifest, reachRes))
-	summary := formatAreaContextSummary(evalCtx, best, reachRes, showCalls, view, available)
-	if summary == "" || (view.Path == "" && hasReach && !currentSummary(evalCtx, manifests, captures, req.Manifest, reachRes)) {
+	summary := formatAreaContextSummary(ctx, best, reachRes, showCalls, view, available)
+	if summary == "" || (view.Path == "" && hasReach && !currentSummary(ctx, manifests, captures, req.Manifest, reachRes)) {
 		return Note{}, sessionAreaKey{}, false
 	}
 	return Note{
@@ -281,29 +247,29 @@ func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, reach na
 		return ""
 	}
 	var guides []string
-	for _, g := range cand.nearestGuides {
+	for _, g := range cand.directory.NearestGuides {
 		if clean := sanitizeDisplay(g); clean != "" {
 			guides = append(guides, clean)
 		}
 	}
 	showReach := hasReach && (!reach.Coverage.Complete || reach.DistinctSites > 0)
-	if !cand.countsKnown && len(guides) == 0 && !showReach && view.Path == "" {
+	if !cand.directory.Known && len(guides) == 0 && !showReach && view.Path == "" {
 		return ""
 	}
 	var layouts []map[string]any
 	if len(guides) > 0 {
-		layouts = append(layouts, map[string]any{"counts": cand.countsKnown, "guides": strings.Join(guides, ", "), "separator": true})
+		layouts = append(layouts, map[string]any{"counts": cand.directory.Known, "guides": strings.Join(guides, ", "), "separator": true})
 	}
-	if cand.countsKnown || showReach || view.Path != "" {
-		layouts = append(layouts, map[string]any{"counts": cand.countsKnown, "separator": cand.countsKnown})
+	if cand.directory.Known || showReach || view.Path != "" {
+		layouts = append(layouts, map[string]any{"counts": cand.directory.Known, "separator": cand.directory.Known})
 	}
-	if cand.countsKnown && showReach {
+	if cand.directory.Known && showReach {
 		layouts = append(layouts, map[string]any{})
 	}
 	return view.fit(ctx, PolicyAreaContext, "source-nav/area", map[string]any{
 		"dir":       dir,
-		"truncated": cand.countsTruncated,
-		"files":     cand.directFiles, "dirs": cand.directDirs,
+		"truncated": cand.directory.Truncated,
+		"files":     cand.directory.Files, "dirs": cand.directory.Dirs,
 		"reach": showReach, "indexing": reach.DistinctSites == 0,
 		"external": reach.DistinctFiles, "complete": reach.Coverage.Complete,
 		"ambiguous": reach.Ambiguity.Ambiguous,

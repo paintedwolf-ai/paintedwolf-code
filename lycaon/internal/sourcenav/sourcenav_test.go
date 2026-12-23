@@ -2,7 +2,6 @@ package sourcenav_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -66,12 +64,14 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	}}
 }
 
-// Foreground admission is held open for functional and interleaving tests.
-// Exercise the actual expiry policy separately under controlled time.
 func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
-	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
-		return context.WithCancel(ctx)
-	})
+	return sourcenav.NewService(captures, manifests, publisher)
+}
+
+func listed(files, dirs int, guides ...string) func(context.Context) guidance.SourceNavDirectory {
+	return func(context.Context) guidance.SourceNavDirectory {
+		return guidance.SourceNavDirectory{Files: files, Dirs: dirs, Known: true, NearestGuides: guides}
+	}
 }
 
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
@@ -493,146 +493,49 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 	}
 }
 
-func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
+// A canceled call gives no note, claims nothing and starts no publication,
+// whichever step it is canceled in.
+func TestCanceledCallLeavesNoClaim(t *testing.T) {
 	warmGoGrammar(t)
-	synctest.Test(t, checkForegroundExpiry)
-}
-
-func checkForegroundExpiry(t *testing.T) {
-	v1 := "package pkg\nfunc Work(x int) int { return x + 1 }\n"
-	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
-	caller := "package use\nfunc Run() { Work(1) }\n"
-
-	// 1. Slow manifest provider with caller requesting 5 s MUST receive a clamped
-	// <=25 ms ctx.Deadline(), observe cancellation, and leave no note, reservation,
-	// or publication.
-	var providerCalls atomic.Int32
-	var deadlineViolations atomic.Int32
-	var missingDeadlines atomic.Int32
-	var observedCancels atomic.Int32
-	slowManifests := stubManifests{
-		manifest: navcapture.CaptureManifest{
-			ScopeID: "scope-slow", ViewID: "v1", Revision: 1, Enumerated: true,
-			Files: []navcapture.PinnedFile{
-				{RootID: "r1", Path: "pkg/work.go", OverlayBytes: []byte(v2)},
-				{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte(caller)},
-			},
-		},
-		ok: true,
-		onCall: func(ctx context.Context) {
-			providerCalls.Add(1)
-			dl, hasDL := ctx.Deadline()
-			if !hasDL {
-				missingDeadlines.Add(1)
-				return
-			}
-			if !dl.Equal(time.Now().Add(sourcenav.DefaultForegroundBudget)) {
-				deadlineViolations.Add(1)
-			}
-			<-ctx.Done()
-			if ctx.Err() == context.DeadlineExceeded {
-				observedCancels.Add(1)
-			}
-		},
+	v1 := []byte("package pkg\nfunc Work(x int) int { return x + 1 }\n")
+	v2 := []byte("package pkg\nfunc Work(x int) int {\n\ty := x\n\treturn y + 2\n}\n")
+	observations := map[string]guidance.SourceNavObservation{
+		sourcenav.PolicyWriteCalls: {Writes: []guidance.SourceNavCommittedWrite{{
+			RootID: "r1", ViewID: "v1", Path: "pkg/work.go", BeforeRevision: "r1", AfterRevision: "r2", BeforeBytes: v1, AfterBytes: v2,
+		}}},
+		sourcenav.PolicyReadContext: {Reads: []guidance.SourceNavReadWindow{{
+			RootID: "r1", ViewID: "v1", Path: "pkg/work.go", Revision: "r2", FirstLine: 3, LastLine: 3, SourceBytes: v2,
+		}}},
+		sourcenav.PolicyAreaContext: {AreaReads: []guidance.SourceNavAreaRead{{
+			RootID: "r1", ViewID: "v1", Dir: "pkg", ObservedLines: 10, Directory: listed(2, 0), Language: "go", DeclaredCallables: []string{"Work"},
+		}}},
 	}
-	pub := &stubPublisher{pointer: "@output/reach/slow.txt", ok: true}
-	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	svc := sourcenav.NewService(captures, slowManifests, pub)
-	svc.BeginTurn("s-cap", "t1")
-
-	pWrite, okWrite := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID:        "s-cap",
-		TurnID:           "t1",
-		CallerID:         "c1",
-		ForegroundBudget: 5 * time.Second, // caller tries to exceed 25 ms ceiling
-		Observation: guidance.SourceNavObservation{
-			Writes: []guidance.SourceNavCommittedWrite{{
-				RootID: "r1", ViewID: "v1", Path: "pkg/work.go",
-				BeforeRevision: "r1", AfterRevision: "r2",
-				BeforeBytes: []byte(v1), AfterBytes: []byte(v2),
-			}},
-		},
-	})
-	if okWrite && pWrite.HasNote() {
-		t.Fatalf("expired write provider must not emit note: %+v", pWrite.Note)
-	}
-	if providerCalls.Load() != 1 || observedCancels.Load() != 1 {
-		t.Fatalf("write provider calls=%d cancels=%d, want 1/1", providerCalls.Load(), observedCancels.Load())
-	}
-	if missingDeadlines.Load() != 0 || deadlineViolations.Load() != 0 {
-		t.Fatalf("deadline violations: missing=%d over_budget=%d", missingDeadlines.Load(), deadlineViolations.Load())
-	}
-	if len(pub.bodies) != 0 {
-		t.Fatalf("expired foreground write must not publish reach list, got %d", len(pub.bodies))
-	}
-
-	// Slow area provider also receives clamped <=25 ms deadline, observes cancellation,
-	// and expires without claiming the first-area slot or publishing.
-	areaIn := sourcenav.EvaluateInput{
-		SessionID:        "s-cap",
-		TurnID:           "t1",
-		CallerID:         "c1",
-		ForegroundBudget: 5 * time.Second,
-		Observation: guidance.SourceNavObservation{
-			AreaReads: []guidance.SourceNavAreaRead{{
-				RootID: "r1", ViewID: "v1", Dir: "pkg",
-				ObservedLines: 10, DirectFiles: 2, Language: "go", DeclaredCallables: []string{"Work"},
-			}},
-		},
-	}
-	if pArea, okArea := svc.Prepare(t.Context(), areaIn); okArea && pArea.HasNote() {
-		t.Fatalf("expired area provider must not emit note: %+v", pArea.Note)
-	}
-	if providerCalls.Load() != 2 || observedCancels.Load() != 2 {
-		t.Fatalf("area provider calls=%d cancels=%d, want 2/2", providerCalls.Load(), observedCancels.Load())
-	}
-	if missingDeadlines.Load() != 0 || deadlineViolations.Load() != 0 {
-		t.Fatalf("area deadline violations: missing=%d over_budget=%d", missingDeadlines.Load(), deadlineViolations.Load())
-	}
-	if len(pub.bodies) != 0 {
-		t.Fatalf("expired foreground area must not publish reach list, got %d", len(pub.bodies))
-	}
-
-	// Verify expired area left no stale claim by issuing a fast area call for the same dir.
-	fastSvc := sourcenav.NewService(nil, nil, nil)
-	fastSvc.BeginTurn(areaIn.SessionID, areaIn.TurnID)
-	if pFast, okFast := fastSvc.Prepare(t.Context(), areaIn); !okFast || !pFast.HasNote() {
-		t.Fatalf("expected fast area note, got ok=%v note=%+v", okFast, pFast.Note)
-	}
-	// On the same svc, an area read without external reach (or with fast manifest) must still claim "pkg".
-	noReachArea := areaIn
-	noReachArea.Observation.AreaReads = []guidance.SourceNavAreaRead{{
-		RootID: "r1", ViewID: "v1", Dir: "pkg",
-		ObservedLines: 10, DirectFiles: 2,
-	}}
-	if pAfterExp, okAfterExp := svc.Prepare(t.Context(), noReachArea); !okAfterExp || !pAfterExp.HasNote() {
-		t.Fatalf("expired area call left stale claim on svc: ok=%v note=%+v", okAfterExp, pAfterExp.Note)
-	} else {
-		svc.Settle(pAfterExp, true, true)
-	}
-
-	// 2. Pre-canceled context across all three policies emits no note and makes no claim,
-	// while still allowing delivered source lines to settle cleanly.
-	canceledCtx, cancel := context.WithCancel(t.Context())
-	cancel()
-	readIn := sourcenav.EvaluateInput{
-		SessionID: "s-cancel",
-		TurnID:    "t1",
-		CallerID:  "c1",
-		Observation: guidance.SourceNavObservation{
-			Reads: []guidance.SourceNavReadWindow{{
-				RootID: "r1", ViewID: "v1", Path: "pkg/work.go", Revision: "r1",
-				FirstLine: 2, LastLine: 2, SourceBytes: []byte("package pkg\nfunc Work() {\n\t_ = 1\n}\n"),
-			}},
-		},
-	}
-	pCancel, okCancel := svc.Prepare(canceledCtx, readIn)
-	if okCancel && pCancel.HasNote() {
-		t.Fatalf("canceled context must not emit read note: %+v", pCancel.Note)
-	}
-	// Next active call for the same unit still emits because canceled call made no claim.
-	if fresh, ok := evalAndCommit(t, svc, readIn); !ok || fresh.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("canceled read must leave next eligible read available, got ok=%v note=%+v", ok, fresh)
+	for policy, observation := range observations {
+		for _, during := range []string{"before", "manifest"} {
+			t.Run(policy+"/"+during, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				manifests := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "s", ViewID: "v1", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+					{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte("package use\nfunc Run() { Work(1) }\n")},
+				}}}
+				if during == "before" || policy == sourcenav.PolicyReadContext {
+					cancel()
+				} else {
+					manifests.onCall = func(context.Context) { cancel() }
+				}
+				pub := &stubPublisher{pointer: "@output/reach/list.txt", ok: true}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), manifests, pub)
+				svc.BeginTurn("s-cancel", "t1")
+				defer svc.ClearSession("s-cancel")
+				in := sourcenav.EvaluateInput{SessionID: "s-cancel", TurnID: "t1", CallerID: "c1", Observation: observation}
+				if p, _ := svc.Prepare(ctx, in); p.HasNote() || len(pub.bodies) != 0 {
+					t.Fatalf("canceled call gave %+v and published %d lists", p.Note, len(pub.bodies))
+				}
+				if p, _ := svc.Prepare(t.Context(), in); p.Note.Policy != policy {
+					t.Fatalf("the canceled call left a claim: %+v", p.Note)
+				}
+			})
+		}
 	}
 }
 
@@ -666,7 +569,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 				ViewID:            "v1",
 				Dir:               "internal/pkg",
 				ObservedLines:     10,
-				DirectFiles:       4,
+				Directory:         listed(4, 0),
 				Language:          "go",
 				DeclaredCallables: []string{"Work"},
 			}},
@@ -738,7 +641,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 			InvocationID: "inv-A-area",
 			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID: "r1", ViewID: "v1", Dir: "internal/keep",
-				ObservedLines: 10, DirectFiles: 3,
+				ObservedLines: 10, Directory: listed(3, 0),
 			}},
 		},
 	}
@@ -1012,7 +915,7 @@ func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(
 	svc.BeginTurn("s-agg", "t1")
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
-	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.
+	// pkgB has one read (1..30 => 30 distinct lines) with a truncated listing.
 	// True distinct-line aggregation MUST pick pkgB and format truncated counts with "+".
 	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 		SessionID: "s-agg",
@@ -1025,16 +928,18 @@ func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(
 			AreaReads: []guidance.SourceNavAreaRead{
 				{
 					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
-					FirstLine: 1, LastLine: 20, ObservedLines: 20, DirectFiles: 3, DirectDirs: 1,
+					FirstLine: 1, LastLine: 20, ObservedLines: 20, Directory: listed(3, 1),
 				},
 				{
 					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
-					FirstLine: 10, LastLine: 25, ObservedLines: 16, DirectFiles: 3, DirectDirs: 1,
+					FirstLine: 10, LastLine: 25, ObservedLines: 16, Directory: listed(3, 1),
 				},
 				{
 					RootID: "r1", ViewID: "primary", Dir: "pkgB", Path: "pkgB/b.go", Revision: "rev2",
-					FirstLine: 1, LastLine: 30, ObservedLines: 30, DirectFiles: 256, DirectDirs: 2,
-					CountsTruncated: true,
+					FirstLine: 1, LastLine: 30, ObservedLines: 30,
+					Directory: func(context.Context) guidance.SourceNavDirectory {
+						return guidance.SourceNavDirectory{Files: 256, Dirs: 2, Known: true, Truncated: true}
+					},
 				},
 			},
 		},
@@ -1087,7 +992,7 @@ type reachPolicy struct {
 	obs  guidance.SourceNavObservation
 }
 
-func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished(t *testing.T) {
+func TestReachPublicationKeepsOnlyCommittedPointers(t *testing.T) {
 	t.Parallel()
 	warmGoGrammar(t)
 
@@ -1114,7 +1019,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 	areaObs := guidance.SourceNavObservation{
 		AreaReads: []guidance.SourceNavAreaRead{{
 			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/target.go", Revision: "rev1",
-			FirstLine: 1, LastLine: 2, ObservedLines: 2, DirectFiles: 1, CountsKnown: true,
+			FirstLine: 1, LastLine: 2, ObservedLines: 2, Directory: listed(1, 0),
 			Language: "go", DeclaredCallables: []string{"Alpha"},
 		}},
 	}
@@ -1136,56 +1041,15 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 		t.Run(pol.name, func(t *testing.T) {
 			t.Parallel()
 
-			checkLateReachWithdrawn(t, manifest, pol)
 			checkCommittedReachPointer(t, manifest, pol)
 			checkDeclinedReachHasNoPointer(t, manifest, pol)
-			checkExpiredBudgetSkipsReach(t, manifest, pol)
 			checkCanceledTurnWithdrawsReach(t, manifest, pol)
 			checkInvalidatedScopeWithdrawsReach(t, manifest, pol)
 		})
 	}
 }
 
-// checkLateReachWithdrawn: Late worker past evalCtx deadline: stageReach does NOT wait past the
-// evaluation budget, emits no false @output/reach/ link, and withdraws the
-// unclaimed view exactly once when the late worker finishes.
-func checkLateReachWithdrawn(t *testing.T, manifest navcapture.CaptureManifest, pol reachPolicy) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		manifests := stubManifests{manifest: manifest, ok: true}
-		var withdraws atomic.Int32
-		pub := hookReachPublisher{fn: func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-			time.Sleep(sourcenav.DefaultForegroundBudget + 5*time.Millisecond)
-			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				t.Errorf("expected real foreground deadline expiry, got %v", ctx.Err())
-			}
-			return sourcenav.PublishedReach{
-				Path:     "@output/reach/late-unclaimed.txt",
-				Withdraw: func() { withdraws.Add(1) },
-			}
-		}}
-		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
-		svc.BeginTurn("s-late", "t1")
-		start := time.Now()
-		p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s-late", ProjectID: "proj-exp", SessionOutputDir: "/out",
-			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
-		})
-		if elapsed := time.Since(start); elapsed > sourcenav.DefaultForegroundBudget+time.Millisecond {
-			t.Fatalf("Prepare waited past eval budget for late publisher: elapsed=%v", elapsed)
-		}
-		if ok && p.HasNote() && (p.Note.Pointer != "" || strings.Contains(p.Note.Summary, "@output/reach/")) {
-			t.Fatalf("late publisher leaked false pointer: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
-		}
-		time.Sleep(10 * time.Millisecond)
-		synctest.Wait()
-		if got := withdraws.Load(); got != 1 {
-			t.Fatalf("unclaimed late publication withdrew %d times, want exactly 1", got)
-		}
-	})
-}
-
-// checkCommittedReachPointer: Completed handoff within budget preserves pointer; unclaimed settlement
+// checkCommittedReachPointer: A completed handoff preserves its pointer; unclaimed settlement
 // withdraws exactly once, while claimed delivery preserves the view.
 func checkCommittedReachPointer(t *testing.T, manifest navcapture.CaptureManifest, pol reachPolicy) {
 	t.Helper()
@@ -1247,46 +1111,6 @@ func checkDeclinedReachHasNoPointer(t *testing.T, manifest navcapture.CaptureMan
 		}
 		if pDec.Note.Pointer != "" || strings.Contains(pDec.Note.Summary, "@output/reach/") {
 			t.Fatalf("declined publish leaked false pointer: pointer=%q summary=%q", pDec.Note.Pointer, pDec.Note.Summary)
-		}
-	})
-}
-
-// checkExpiredBudgetSkipsReach: Real 25 ms evalCtx expires BEFORE PublishReach is called:
-// PublishReach is not called and no false @output/reach/ link is emitted.
-func checkExpiredBudgetSkipsReach(t *testing.T, manifest navcapture.CaptureManifest, pol reachPolicy) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		var publishCalls atomic.Int32
-		slowManifest := manifest
-		slowManifest.Files = []navcapture.PinnedFile{{
-			RootID: "r1", Path: "caller/use.go", Size: manifest.Files[0].Size, ContentDigest: "d-caller-slow",
-			ReadBytes: func(ctx context.Context) ([]byte, error) {
-				time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
-				if ctx.Err() == nil {
-					t.Error("the shared read outlived the budget of its only caller")
-				}
-				return manifest.Files[0].OverlayBytes, nil
-			},
-		}}
-		pub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-			publishCalls.Add(1)
-			return sourcenav.PublishedReach{Path: "@output/reach/should-not-publish.txt"}
-		}}
-		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), stubManifests{manifest: slowManifest, ok: true}, pub)
-		svc.BeginTurn("s-preexp", "t1")
-		defer func() {
-			svc.ClearSession("s-preexp")
-			synctest.Wait()
-		}()
-		pExp, okExp := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s-preexp", ProjectID: "proj-exp", SessionOutputDir: "/out",
-			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
-		})
-		if publishCalls.Load() != 0 {
-			t.Fatalf("PublishReach called %d times after evalCtx expiry, want 0", publishCalls.Load())
-		}
-		if okExp && pExp.HasNote() && (pExp.Note.Pointer != "" || strings.Contains(pExp.Note.Summary, "@output/reach/")) {
-			t.Fatalf("expired pre-publish emitted false pointer: pointer=%q summary=%q", pExp.Note.Pointer, pExp.Note.Summary)
 		}
 	})
 }
