@@ -1273,10 +1273,10 @@ func TestMessageDuringStopDoesNotCancelStop(t *testing.T) {
 			t.Fatalf("stop_requested_seq after second stop = %d, want %d", w.StopRequestedSeq, post.Seq)
 		}
 
-		comp, err := f.q.store.CompleteJob(t.Context(), claimed.ID, partialDeliveredResult("closing part"), claimed.ClaimToken, "", false, "", "", "")
-		testutil.FailErr(t, "complete closing round", err)
-		if comp.NextJobID != "" || comp.NextRound != 0 {
-			t.Fatalf("closing stopped round must not admit a continuation after AppendMessage, got %+v", comp)
+		won, next, err := f.q.store.cancelJob(t.Context(), claimed.ID, nil, "")
+		testutil.FailErr(t, "settle stopped round", err)
+		if !won || next.nextJobID != "" {
+			t.Fatalf("a second stop covers the message: won=%v next=%+v", won, next)
 		}
 		markJobDelivered(t, f, claimed.ID)
 
