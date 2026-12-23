@@ -31,7 +31,7 @@ Source inventories, built executables, runtime, catalogs, fixtures and grading i
 
 [`coordinator-benchmark.json`](../lycaon/test/fixtures/eval/coordinator-benchmark.json) is the operation bank. Its project requirements and independent acceptance checks jointly define each task, and the manifest assigns each one a tier, family, scenario and role.
 
-- The **gate tier** covers single coordination obligations: verifying the exact delivered revision, composing conflicting worker overlays, reconciling progress, resuming a partial worker return, grounding a closeout in citations, continuing through a real service boundary and continuing after an approval or denial.
+- The **gate tier** covers single coordination obligations: verifying the exact delivered revision, composing conflicting worker overlays, reconciling progress, instructing a worker that needs its coordinator, grounding a closeout in citations, continuing through a real service boundary and continuing after an approval or denial.
 - The **orchestration tier** measures the loop the gate never enters: dispatch, park, integrate, decide, escalate and close. Every worker the coordinator reaches is fixture-scripted, which isolates coordinator choices from worker-model variability. Worker prerequisites form a declared acyclic graph, and each edge is graded against job identity and promotion order, so a later promotion cannot repair an early branch.
 - The **workflow tier** runs ordinary project SDK workflows through the same start API Den uses. Phase tools, verdict schemas, transitions and grounding audits are the application's own behavior; the deliverables are committed verdict records, checked exactly and once each.
 

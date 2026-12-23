@@ -60,7 +60,7 @@ stateDiagram-v2
     closed --> pre_dispatch: next visible human request
 ```
 
-Host wakes and worker completions belong to the existing batch. A partial worker or merge problem routes back to investigation. Failed verification calls for repair unless the coordinator can report the blocker at synthesis. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
+Host wakes and worker completions belong to the existing batch. A worker that needs its coordinator, or a merge problem, routes back to investigation. Failed verification calls for repair unless the coordinator can report the blocker at synthesis. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
 
 ---
 
@@ -68,9 +68,28 @@ Host wakes and worker completions belong to the existing batch. A partial worker
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
-Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
+Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. Background processes end with their round; the worker's subscriptions last into the next one. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
-**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+**Carrying on.** `complete_leg` states where the worker stands. `partial` delivers a part that is useful to review on its own, and the host starts a continuation round for the rest of the brief. `complete` and `blocked` end the work, unless an instruction the worker has not seen is waiting; that instruction starts the next round. The host commits the result and what follows it together, so a result always records its `next_round`, a `next_refused` reason, or neither.
+
+The host refuses a next round that is due for one of these reasons ([`WorkerRoundNextRefused.yaml`](openapi/vocab/WorkerRoundNextRefused.yaml)):
+
+| `next_refused` | Meaning |
+|---|---|
+| `spend_limit` | The session reached its spend limit. |
+| `workflow_stopped` | The worker's workflow is no longer running. |
+| `approval_withdrawn` | Blueprint approval was withdrawn. |
+| `results_waiting` | More of the worker's results wait for the coordinator than its `results_ahead` allows. |
+| `result_unsealed` | The round's changes could not be sealed as a result. |
+| `write_overlap` | Another worker holds overlapping write paths. |
+
+`results_ahead`, eight by default, counts results the coordinator has neither accounted for nor landed, rejected or shelved. An instruction starts a round regardless of it.
+
+**What needs the coordinator.** A part whose worker carries on needs nothing: it starts no coordinator turn, and the coordinator can review or land it at any time. A worker needs the coordinator when it is blocked, its round failed, its next round was refused, or it is asking for a decision. An instruction starts a stopped worker again.
+
+**Stopping.** Stopping a worker ends its round and prevents any further round until the coordinator instructs it. An instruction sent after the stop starts a round once the stopped one settles.
+
+**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker with its next model request, starts a round for an idle one, or, when it arrives too late for the running round, starts the round after it. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
@@ -95,7 +114,7 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. A completion can wake the coordinator directly or join an all-workers-idle resume.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker has finished: its latest round delivered `complete` with no further round, and its changes have landed. A part never releases it, nor does an upstream that is blocked, failed, held or rejected. A worker that finishes or needs the coordinator can wake it directly or join an all-workers-idle resume.
 
 The host checks live worker state at delivery. A completion counts as presented once a model response commits with its result notice or a completed worker summary on the admitted batch resume. An omitted sibling remains eligible for its own wake. Presentation leaves acknowledgements, open decisions and pending changes independent.
 
