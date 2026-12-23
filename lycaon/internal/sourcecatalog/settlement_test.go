@@ -279,3 +279,65 @@ func TestObserveWithinServesTheCompleteGenerationWhileItIsStale(t *testing.T) {
 		t.Fatalf("after rebuild = {state:%s fresh:%t}", current.State, fresh)
 	}
 }
+
+func TestObserveWithinWaitsForMovingGenerationInsteadOfReportingFresh(t *testing.T) {
+	t.Parallel()
+	rootPath := t.TempDir()
+	catalog := New()
+	var builds atomic.Int32
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	catalog.build = func(ctx context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
+		n := builds.Add(1)
+		if n == 1 {
+			// Advance the root epoch during the first build so publish marks
+			// the generation Moving (servable=true, settled=false).
+			repochange.Notify(ctx, repochange.Event{
+				ProjectDir: rootPath,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceMutation,
+			})
+			return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...)}, nil
+		}
+		if n == 2 {
+			select {
+			case <-secondStarted:
+			default:
+				close(secondStarted)
+			}
+			select {
+			case <-releaseSecond:
+			case <-ctx.Done():
+				return Snapshot{}, ctx.Err()
+			}
+		}
+		return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...)}, nil
+	}
+	roots := []Root{{ID: "root", Path: rootPath}}
+	first, err := catalog.Snapshot(t.Context(), "project", roots)
+	testutil.FailErr(t, "build moving generation", err)
+	if first.State != StateReady || !first.Moving {
+		t.Fatalf("first generation = {state:%s moving:%t}, want ready+moving", first.State, first.Moving)
+	}
+
+	// ObserveWithin must not discard settled=false and claim fresh=true on a
+	// moving generation; it must join the replacing build and report stale if
+	// the grace expires before replacement completes.
+	served, fresh, err := catalog.ObserveWithin(t.Context(), "project", roots, 50*time.Millisecond)
+	testutil.FailErr(t, "observe moving generation", err)
+	if served.State != StateReady || fresh {
+		t.Fatalf("moving observe = {state:%s moving:%t fresh:%t}, want ready and fresh=false", served.State, served.Moving, fresh)
+	}
+	select {
+	case <-secondStarted:
+	case <-t.Context().Done():
+		t.Fatal("replacing build did not start for moving generation")
+	}
+
+	close(releaseSecond)
+	settled, fresh, err := catalog.ObserveWithin(t.Context(), "project", roots, 5*time.Second)
+	testutil.FailErr(t, "observe after moving generation settled", err)
+	if settled.State != StateReady || settled.Moving || !fresh {
+		t.Fatalf("settled observe = {state:%s moving:%t fresh:%t}, want ready, !moving, fresh=true", settled.State, settled.Moving, fresh)
+	}
+}
