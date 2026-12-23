@@ -2,6 +2,7 @@ package resultrelations_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,7 +103,15 @@ func newHost(t *testing.T) *host {
 		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(context.Background(), task) },
 	})
 	h.source = resultrelations.Sources{
-		Database: h.db, Tasks: h.services.Tasks, Roots: roots, Plan: promotion.Plan, Preview: h.merge.PreviewFindings,
+		Snapshot: func(ctx context.Context) (*sql.Tx, func(), error) {
+			tx, err := h.db.BeginReadTx(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			return tx, func() { _ = tx.Rollback() }, nil
+		},
+		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return h.services.Tasks.In(tx) },
+		Roots: roots, Promotion: promotion, Preview: h.merge.PreviewFindings,
 	}
 	return h
 }
@@ -360,7 +369,7 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 
 	tasks, err := h.services.Tasks.ListBySession(t.Context(), "", coordinator)
 	testutil.FailErr(t, "list tasks", err)
-	plan, err := h.source.Plan(t.Context(), coordinator, tasks)
+	plan, err := h.source.Promotion.Plan(t.Context(), coordinator, tasks, h.source.Promotion.PlanSources())
 	testutil.FailErr(t, "plan", err)
 	order := rows(t, h.readers(coordinator).PromotionOrder)
 	if len(order) != 3 || len(plan.Entries) != 3 {
@@ -417,7 +426,7 @@ func TestReportedPathsAreIncomplete(t *testing.T) {
 	reported := *w.task
 	reported.WorkspaceRoot, reported.WorkspaceOverlayPath = "", ""
 	reported.Result = &api.WorkerResult{Status: "complete", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"@root-b/main.go"}}}
-	h.source.Tasks = oneTask{h.source.Tasks, &reported}
+	h.source.Tasks = func(*sql.Tx) resultrelations.Tasks { return oneTask{h.services.Tasks, &reported} }
 	got := rows(t, h.readers(coordinator).OverlayPaths)
 	if len(got) != 1 || got[0].RootId != "root-b" || got[0].Path != "main.go" || got[0].ChangeKind != string(session.ChangeUnknown) || got[0].Complete != 0 {
 		t.Fatalf("reported paths = %+v", got)
@@ -430,3 +439,30 @@ type oneTask struct {
 }
 
 func (o oneTask) Get(string) (*api.WorkerTask, bool) { return o.task, true }
+
+// A relation answers from its statement's snapshot, not from what committed
+// after it was taken.
+func TestRelationsReadOneSnapshot(t *testing.T) {
+	h := newHost(t)
+	w := h.hire(t, "one")
+	h.start(t, w, nil)
+	write(t, h.edit(t, w, "root-a", "main.go"), "package main // one\n")
+	tx, err := h.db.BeginReadTx(t.Context())
+	testutil.FailErr(t, "take snapshot", err)
+	defer func() { _ = tx.Rollback() }()
+	var before int
+	testutil.FailErr(t, "begin snapshot", tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_results`).Scan(&before))
+	h.finish(t, w)
+	fresh := h.readers(coordinator)
+	h.source.Snapshot = func(context.Context) (*sql.Tx, func(), error) { return tx, func() {}, nil }
+	held := h.readers(coordinator)
+	counts := func(readers recordrelations.Readers) [3]int {
+		return [3]int{len(rows(t, readers.OverlayPaths)), len(rows(t, readers.PromotionOrder)), len(rows(t, readers.OverlayConflicts))}
+	}
+	if got := counts(held); got != [3]int{} {
+		t.Fatalf("a snapshot taken before the result reads %v", got)
+	}
+	if got := counts(fresh); got != [3]int{1, 1, 1} {
+		t.Fatalf("a later snapshot reads %v", got)
+	}
+}

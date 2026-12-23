@@ -141,22 +141,24 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 // LatestResults maps the job of each open worker's latest result to the
 // worker's name and that result's handle.
 func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+	return LatestResults(ctx, s.Reader.Records, sessionID)
+}
+
+// LatestResults reads each open worker's latest result from records.
+func LatestResults(ctx context.Context, records *workerrecords.Store, sessionID string) (map[string]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	workers, err := s.Reader.Records.Workers(ctx, actor)
+	workers, err := records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]overlayplan.LatestResult{}
 	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
+		summary, err := records.ReadStateSummary(ctx, actor, w.ID)
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
-			continue
-		}
-		if round, ok := snap.LatestResult(); ok {
-			out[round.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: round.ResultID}
+		if latest := summary.LatestResult; latest != nil && !workerops.Ended(w, summary) {
+			out[latest.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: latest.ResultID}
 		}
 	}
 	return out, nil

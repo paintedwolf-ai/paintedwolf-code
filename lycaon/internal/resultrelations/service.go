@@ -8,10 +8,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -23,16 +25,22 @@ type Tasks interface {
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 }
 
+// Promotion plans landings.
+type Promotion interface {
+	PlanSources() promotionstate.PlanSources
+	Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from promotionstate.PlanSources) (overlayplan.Plan, error)
+}
+
 // Sources are the host services the relations read.
 type Sources struct {
-	Database interface {
-		BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
-	}
-	Tasks Tasks
+	// Snapshot is the statement's view of the database, and what ends the
+	// reader's use of it.
+	Snapshot func(ctx context.Context) (tx *sql.Tx, release func(), err error)
+	// Tasks reads jobs through a snapshot.
+	Tasks func(tx *sql.Tx) Tasks
 	// Roots are the roots a job's paths are spelled against.
-	Roots func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
-	// Plan is the host's landing plan over a session's tasks.
-	Plan func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error)
+	Roots     func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
+	Promotion Promotion
 	// Preview is the latest preview of a job's result; it never runs one.
 	Preview func(ctx context.Context, task *api.WorkerTask) (worker.PreviewFindings, bool)
 }
@@ -54,40 +62,33 @@ func bound[Row any](r reader, read func(reader, context.Context) ([]Row, error))
 		if r.denied || r.session == "" {
 			return nil, nil
 		}
-		return read(r, ctx)
+		tx, release, err := r.src.Snapshot(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read results: %w", err)
+		}
+		defer release()
+		at := r
+		at.tx, at.tasks = tx, r.src.Tasks(tx)
+		return read(at, ctx)
 	}
 }
 
-// reader is one actor's view: a coordinator's workers, or a worker's own work.
+// reader is one actor's view: a coordinator's workers, or a worker's own
+// work. Every stored fact it reads comes from tx.
 type reader struct {
 	src      Sources
 	session  string
 	isWorker bool
 	denied   bool
-}
 
-func (r reader) inTx(ctx context.Context, read func(tx *sql.Tx) error) error {
-	tx, err := r.src.Database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return fmt.Errorf("begin result relations read: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	return read(tx)
+	tx    *sql.Tx
+	tasks Tasks
 }
 
 // results reads the actor's jobs whose rounds left changes under a result.
 func (r reader) results(ctx context.Context) ([]workerrecords.WorkerResultRow, error) {
-	var out []workerrecords.WorkerResultRow
-	err := r.inTx(ctx, func(tx *sql.Tx) error {
-		rows, err := workerrecords.ReadWorkerResultsTx(ctx, tx, r.session, r.isWorker, "")
-		for _, row := range rows {
-			if row.ResultRef != "" {
-				out = append(out, row)
-			}
-		}
-		return err
-	})
-	return out, err
+	rows, err := workerrecords.ReadWorkerResultsTx(ctx, r.tx, r.session, r.isWorker, "")
+	return slices.DeleteFunc(rows, func(row workerrecords.WorkerResultRow) bool { return row.ResultRef == "" }), err
 }
 
 func stringPtr(s string) *string {

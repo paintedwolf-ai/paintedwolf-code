@@ -24,12 +24,15 @@ type PlanSources struct {
 // SetPlanSources names the facts merge plans read.
 func (m *Service) SetPlanSources(s PlanSources) { m.planSources = s }
 
+// PlanSources returns the facts merge plans read.
+func (m *Service) PlanSources() PlanSources { return m.planSources }
+
 // Plan plans the landing of each worker's latest pending result among tasks.
-func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error) {
-	if m.planSources.Latest == nil {
+func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.WorkerTask, from PlanSources) (overlayplan.Plan, error) {
+	if from.Latest == nil {
 		return overlayplan.Plan{}, nil
 	}
-	latest, err := m.planSources.Latest(ctx, sessionID)
+	latest, err := from.Latest(ctx, sessionID)
 	if err != nil {
 		return overlayplan.Plan{}, err
 	}
@@ -42,10 +45,10 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			}, ok
 		},
 	}
-	if roots := m.planSources.Roots; roots != nil {
+	if roots := from.Roots; roots != nil {
 		src.Roots = func(task api.WorkerTask) []projectroot.RootRef { return roots(ctx, &task) }
 	}
-	if lookup := m.planSources.Lookup; lookup != nil {
+	if lookup := from.Lookup; lookup != nil {
 		src.Lookup = func(jobID string) (api.WorkerTask, bool) {
 			task, ok := lookup(jobID)
 			if !ok || task == nil {
@@ -54,7 +57,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 			return *task, true
 		}
 	}
-	if accepts := m.planSources.Accepts; accepts != nil {
+	if accepts := from.Accepts; accepts != nil {
 		src.Accepts = func(task api.WorkerTask) bool { return accepts(&task) }
 	}
 	return overlayplan.Build(sessionID, tasks, src), nil
@@ -63,7 +66,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 // MergePlan plans the landing of each worker's latest pending result.
 func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
 	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
-		plan, err := m.Plan(ctx, sessionID, tasks)
+		plan, err := m.Plan(ctx, sessionID, tasks, m.planSources)
 		if err != nil {
 			slog.WarnContext(ctx, "name results for the merge plan", "session_id", sessionID, "error", err)
 			return nil

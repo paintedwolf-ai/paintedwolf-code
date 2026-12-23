@@ -2,7 +2,6 @@ package resultrelations
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -57,20 +56,15 @@ func (s space) originID() string {
 }
 
 func (r reader) spaces(ctx context.Context) ([]space, error) {
-	var lanes []workerrecords.Lane
-	var results []workerrecords.LineageResult
-	err := r.inTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		if lanes, err = workerrecords.ReadLanesTx(ctx, tx, r.session, r.isWorker); err != nil || len(lanes) == 0 {
-			return err
-		}
-		coordinator, err := workerrecords.CoordinatorSessionTx(ctx, tx, r.session, r.isWorker)
-		if err != nil {
-			return err
-		}
-		results, err = workerrecords.ReadLineageResultsTx(ctx, tx, coordinator)
-		return err
-	})
+	lanes, err := workerrecords.ReadLanesTx(ctx, r.tx, r.session, r.isWorker)
+	if err != nil || len(lanes) == 0 {
+		return nil, err
+	}
+	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, r.tx, r.session, r.isWorker)
+	if err != nil {
+		return nil, err
+	}
+	results, err := workerrecords.ReadLineageResultsTx(ctx, r.tx, coordinator)
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +162,7 @@ func (r reader) workspaces(ctx context.Context) ([]recordrelations.WorkspacesRow
 
 func (r reader) projectWorkspace(ctx context.Context) (recordrelations.WorkspacesRow, error) {
 	var projectID, createdAt string
-	err := r.inTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT project_id, created_at FROM sessions WHERE id = ?`, r.session).Scan(&projectID, &createdAt)
-	})
+	err := r.tx.QueryRowContext(ctx, `SELECT project_id, created_at FROM sessions WHERE id = ?`, r.session).Scan(&projectID, &createdAt)
 	if err != nil {
 		return recordrelations.WorkspacesRow{}, fmt.Errorf("read the session's project: %w", err)
 	}
@@ -188,8 +180,8 @@ func (r reader) projectWorkspace(ctx context.Context) (recordrelations.Workspace
 }
 
 func (r reader) laneState(l workerrecords.Lane) (state string, restorable bool) {
-	latest, _ := r.src.Tasks.Get(l.LatestJobID)
-	binding, ok := r.src.Tasks.Get(l.JobID)
+	latest, _ := r.tasks.Get(l.LatestJobID)
+	binding, ok := r.tasks.Get(l.JobID)
 	if ok && binding != nil {
 		at := *binding
 		at.WorkspaceRoot = l.Root

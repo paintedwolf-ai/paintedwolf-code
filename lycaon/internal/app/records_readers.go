@@ -17,7 +17,7 @@ import (
 )
 
 type recordsReadTxDB interface {
-	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+	BeginReadTx(ctx context.Context) (*sql.Tx, error)
 }
 
 type recordsScaffoldVarsSource interface {
@@ -32,6 +32,15 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 	if database == nil {
 		return nil
 	}
+	// Every relation reads through this one door to the reader connections.
+	snapshot := func(ctx context.Context) (*sql.Tx, func(), error) {
+		tx, err := database.BeginReadTx(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("begin records read tx: %w", err)
+		}
+		return tx, func() { _ = tx.Rollback() }, nil
+	}
+	results.Snapshot = snapshot
 	return func(reach recordrelations.Reach) *recordrelations.Readers {
 		readers := &recordrelations.Readers{}
 		guards := questionrelations.GuardFacts{
@@ -47,16 +56,16 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 			}
 		}
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			tx, release, err := snapshot(ctx)
 			if err != nil {
-				return questionrelations.ReaderContext{}, fmt.Errorf("begin records read tx: %w", err)
+				return questionrelations.ReaderContext{}, err
 			}
 			return questionrelations.ReaderContext{
 				Tx:      tx,
 				Reach:   reach,
 				Guards:  guards,
 				Now:     time.Now,
-				Release: func() { _ = tx.Rollback() },
+				Release: release,
 			}, nil
 		})
 		if results.Tasks != nil {
@@ -69,12 +78,11 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 // resultSources names the services that answer for workers' results.
 func (b *serveBuilder) resultSources() resultrelations.Sources {
 	return resultrelations.Sources{
-		Database: b.storage.Database,
-		Tasks:    b.workerRuntime.Tasks,
+		Tasks: func(tx *sql.Tx) resultrelations.Tasks { return b.workerRuntime.Tasks.In(tx) },
 		Roots: func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {
 			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
 		},
-		Plan:    b.sessions.Manager.Promotion.Plan,
-		Preview: b.worker.merge.PreviewFindings,
+		Promotion: b.sessions.Manager.Promotion,
+		Preview:   b.worker.merge.PreviewFindings,
 	}
 }

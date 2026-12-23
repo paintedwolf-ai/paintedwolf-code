@@ -2,14 +2,15 @@ package resultrelations
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,7 +32,7 @@ func (r reader) overlayPaths(ctx context.Context) ([]recordrelations.OverlayPath
 	}
 	var out []recordrelations.OverlayPathsRow
 	for _, res := range results {
-		task, ok := r.src.Tasks.Get(res.JobID)
+		task, ok := r.tasks.Get(res.JobID)
 		if !ok || task == nil {
 			continue
 		}
@@ -71,28 +72,30 @@ func (r reader) changes(ctx context.Context, task *api.WorkerTask) (changes []se
 // plan is the coordinator's landing plan. own reports the entries the actor
 // may see: every one for the coordinator, its own for a worker.
 func (r reader) plan(ctx context.Context) (plan overlayplan.Plan, own func(handle string) bool, err error) {
-	coordinator := r.session
+	coordinator, err := workerrecords.CoordinatorSessionTx(ctx, r.tx, r.session, r.isWorker)
+	if err != nil || coordinator == "" {
+		return overlayplan.Plan{}, nil, err
+	}
 	mine := map[string]bool{}
 	if r.isWorker {
-		err := r.inTx(ctx, func(tx *sql.Tx) error {
-			if coordinator, err = workerrecords.CoordinatorSessionTx(ctx, tx, r.session, true); err != nil {
-				return err
-			}
-			rows, err := workerrecords.ReadWorkerResultsTx(ctx, tx, r.session, true, "")
-			for _, row := range rows {
-				mine[row.ResultRef] = row.ResultRef != ""
-			}
-			return err
-		})
-		if err != nil || coordinator == "" {
+		results, err := r.results(ctx)
+		if err != nil {
 			return overlayplan.Plan{}, nil, err
 		}
+		for _, res := range results {
+			mine[res.ResultRef] = true
+		}
 	}
-	tasks, err := r.src.Tasks.ListBySession(ctx, "", coordinator)
+	tasks, err := r.tasks.ListBySession(ctx, "", coordinator)
 	if err != nil {
 		return overlayplan.Plan{}, nil, err
 	}
-	plan, err = r.src.Plan(ctx, coordinator, tasks)
+	from := r.src.Promotion.PlanSources()
+	from.Lookup = r.tasks.Get
+	from.Latest = func(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+		return workerroster.LatestResults(ctx, workerrecords.New(db.InSnapshot(r.tx)), sessionID)
+	}
+	plan, err = r.src.Promotion.Plan(ctx, coordinator, tasks, from)
 	return plan, func(handle string) bool { return !r.isWorker || mine[handle] }, err
 }
 
@@ -153,7 +156,7 @@ func (r reader) overlayConflicts(ctx context.Context) ([]recordrelations.Overlay
 	}
 	var out []recordrelations.OverlayConflictsRow
 	for _, e := range plan.Entries {
-		task, ok := r.src.Tasks.Get(e.JobID)
+		task, ok := r.tasks.Get(e.JobID)
 		if !own(e.Handle) || !ok || task == nil {
 			continue
 		}

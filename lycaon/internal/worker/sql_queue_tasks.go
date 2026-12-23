@@ -113,6 +113,14 @@ func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask
 	return r.store.readTask(ctx, jobID)
 }
 
+// In returns the same reads taken from tx.
+func (r *TaskReads) In(tx *sql.Tx) *TaskReads {
+	store := *r.store
+	store.db = db.InSnapshot(tx)
+	store.queries = db.New(store.db)
+	return &TaskReads{store: &store, branches: r.branches}
+}
+
 // Lookup returns a task under the caller's context.
 func (r *TaskReads) Lookup(ctx context.Context, jobID string) (*api.WorkerTask, bool) {
 	task, ok := r.store.getTask(ctx, jobID)
