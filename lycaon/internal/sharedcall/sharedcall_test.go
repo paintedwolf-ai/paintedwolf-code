@@ -31,7 +31,7 @@ func TestWorkEndsWithItsLastCallerAndNoEarlier(t *testing.T) {
 				var shared *Call[int]
 				for i := range order {
 					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
+					t.Cleanup(cancel)
 					cancels[i], results[i] = cancel, make(chan outcome, 1)
 					if i == 0 {
 						shared = Start(ctx, work)
