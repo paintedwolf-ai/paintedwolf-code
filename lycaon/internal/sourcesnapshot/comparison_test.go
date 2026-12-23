@@ -21,7 +21,9 @@ func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 			before := store.Metrics()
 			snap, err := store.Ensure(t.Context(), direct)
 			testutil.FailErr(t, "compare source", err)
-			if !snap.ComparisonOnly || snap.Quality != CaptureExact || snap.AdmissionMode != AdmissionScope ||
+			// Only lagging delivery bars the read from a verification receipt.
+			lagging := status != repochange.SettleUnproven
+			if snap.ComparisonOnly != lagging || snap.Quality != CaptureExact || snap.AdmissionMode != AdmissionScope ||
 				snap.MerkleSHA256 == "" || snap.RootsKey == "" || store.Metrics().ConfirmRuns <= before.ConfirmRuns {
 				t.Fatalf("status %v did not yield a confirmed comparison: %+v", status, snap)
 			}
