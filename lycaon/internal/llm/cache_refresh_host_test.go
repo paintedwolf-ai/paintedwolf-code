@@ -357,9 +357,8 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	t.Cleanup(server.Close)
 
 	// Each kind keeps its shipped cache policy; without one nothing is parked.
-	// The model runs without thinking, which a cache refresh cannot carry.
 	catalog := mustTestProviderCatalog(t, CatalogEntry{
-		ID: "parked", Kind: "anthropic", BaseURL: server.URL, Models: []modelinfo.Entry{{ID: parkedIdentityModel, ReasoningEffort: "none"}},
+		ID: "parked", Kind: "anthropic", BaseURL: server.URL, Models: []modelinfo.Entry{{ID: parkedIdentityModel}},
 	})
 	credentials := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "store key", credentials.Set("parked", "fixture-key"))
@@ -403,8 +402,12 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 
 	provider, err := registry.Get("parked")
 	testutil.FailErr(t, "resolve provider", err)
-	_, err = provider.Complete(t.Context(), makeDualTTLRefreshRequest("session", "coordinator", parkedIdentityModel,
-		strings.Repeat("standing policy section. ", 600), strings.Repeat("history turn context. ", 600)))
+	turn := makeDualTTLRefreshRequest("session", "coordinator", parkedIdentityModel,
+		strings.Repeat("standing policy section. ", 600), strings.Repeat("history turn context. ", 600))
+	// A cache refresh cannot carry thinking, and the registry's provider takes
+	// thinking overrides from policy only.
+	turn.Think = modelcall.ThinkOff
+	_, err = provider.Complete(t.Context(), turn)
 	testutil.FailErr(t, "foreground turn", err)
 	if !fixture.service.CacheRefresh.TransferToPark(cacherefresh.Lease{
 		SessionID: "session", AgentID: "coordinator", LeaseID: "lease",
