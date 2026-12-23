@@ -352,8 +352,12 @@ func verifyAuthorityMatrixCell(
 			if cmdErr == nil {
 				t.Fatalf("command write unexpectedly succeeded for read-only target %s", target.name)
 			}
-			if kind := shell.Kind(cmdErr); kind != shell.ReadOnly {
-				t.Fatalf("command write %s error = %v (kind=%q), want ReadOnly", target.name, cmdErr, kind)
+			want := shell.ReadOnly
+			if target.name == workspace.RecordsName {
+				want = shell.RecordsReadOnly
+			}
+			if kind := shell.Kind(cmdErr); kind != want {
+				t.Fatalf("command write %s error = %v (kind=%q), want %q", target.name, cmdErr, kind, want)
 			}
 			if after != before {
 				t.Fatalf("refused command write mutated committed schema or rows for %s: before=%+v after=%+v", target.name, before, after)

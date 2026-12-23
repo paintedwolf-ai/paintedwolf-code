@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -63,7 +64,13 @@ func verifyPythonFileRefusalError(err error) error {
 	}
 }
 
+// verifyPythonMissingOrAdmissionError also accepts a record relation without a
+// reader. Some share their name with an internal table, and these fixtures bind
+// no readers.
 func verifyPythonMissingOrAdmissionError(err error) error {
+	if errors.Is(err, recordrelations.ErrNoReader) {
+		return nil
+	}
 	switch kind := shell.Kind(err); kind {
 	case shell.UnknownObject, shell.Missing, shell.Admission:
 		return nil

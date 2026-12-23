@@ -102,17 +102,19 @@ SQL
 		code    string
 		scripts []string
 	}{
-		{"COMMAND_DATABASE_STOPPED", []string{
+		{"COMMAND_DATABASE_NAME_UNKNOWN", []string{
 			`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/../root.db" 'select 5'`,
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
+			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
+			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
+		}},
+		{"COMMAND_DATABASE_STOPPED", []string{
 			`sqlite3 -readonly "$db/root.db" "ATTACH './root.db' AS r"`,
 			`sqlite3 -readonly "$db/root.db" "ATTACH 'file:$db/records.db' AS r"`,
 			`sqlite3 -readonly "$db/root.db" "ATTACH './@db/records.db' AS r"`,
-			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
-			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
 		}},
 		{"COMMAND_OPTION_UNSUPPORTED", []string{
 			`sqlite3 --unknown "$db/root.db"`,
