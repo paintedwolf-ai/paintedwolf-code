@@ -71,6 +71,13 @@ func (m *Manager) stampOf(info os.FileInfo) FileStamp {
 	return defaultFileStamp(info)
 }
 
+func (m *Manager) now() time.Time {
+	if m != nil && m.host.Now != nil {
+		return m.host.Now()
+	}
+	return time.Now()
+}
+
 func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 	if m != nil && m.host.PathAllowed != nil {
 		return m.host.PathAllowed(rel, scope)

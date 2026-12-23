@@ -157,6 +157,8 @@ type Host struct {
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
 	MaxOpenStores   int
+	// Now supplies the read time compared with a file's ctime; nil uses the system clock.
+	Now func() time.Time
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -199,6 +201,7 @@ type fileRecord struct {
 	path          string
 	revisionKey   string
 	contentSHA256 string
+	settled       bool
 	parserVersion string
 	state         DeclarationState
 	errorMsg      string
@@ -211,11 +214,14 @@ type fileUpdate struct {
 	path          string
 	revisionKey   string
 	contentSHA256 string
+	settled       bool
 	state         DeclarationState
 	errorMsg      string
 	verifiedSeq   uint64
 	writeGen      uint64
 	rows          []DeclarationRow
+	// stamp belongs to the bytes contentSHA256 covers.
+	stamp FileStamp
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,17 +22,6 @@ const (
 	// defaultDeclForegroundBatchSize bounds per-transaction batching on foreground scans.
 	defaultDeclForegroundBatchSize = 512
 )
-
-// declRevisionMatches compares a stored full revision_key
-// (size:mtime:ctime:mode:dev:ino) against a non-catalog-only discovered file.
-// Catalog-only entries carry only a (size:mtime:) prefix and must be verified
-// against live Lstat metadata before reuse.
-func declRevisionMatches(stored string, f DiscoveredFile) bool {
-	if f.CatalogMetaOnly {
-		return false
-	}
-	return stored == f.RevisionKey
-}
 
 // scanBatches scans stale files in bounded batches using root-relative held
 // reads, enforcing the read-time byte ceiling, pre-publish identity/revision/authority
@@ -65,13 +53,11 @@ func scanBatches(
 	var pubReasons []string
 
 	scanWorkers := 1
-	recheckWorkers := 1
-	if !backgroundWarm {
-		recheckWorkers = min(max(runtime.GOMAXPROCS(0), 1), 16)
-		if ce, ok := extractor.(ConcurrentDeclarationExtractor); ok && ce.ConcurrentSafe() {
-			scanWorkers = recheckWorkers
-		}
+	recheckWorkers := boundedWorkers(backgroundWarm)
+	if ce, ok := extractor.(ConcurrentDeclarationExtractor); ok && ce.ConcurrentSafe() {
+		scanWorkers = recheckWorkers
 	}
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, now: m.now, maxBytes: maxBytes}
 
 	publishChunk := func(updates []fileUpdate) error {
 		if len(updates) == 0 {
@@ -179,7 +165,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+			ctx, stored, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, extractor, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -215,27 +201,27 @@ func waitBackgroundYield(ctx context.Context) error {
 
 func scanChunk(
 	ctx context.Context,
-	osRoot *os.Root,
-	opener *rootFileOpener,
+	stored persistedRows,
 	chunk []DiscoveredFile,
 	currentFiles map[string]fileRecord,
 	parserVersion string,
 	verifiedSeq uint64,
 	scanGen uint64,
-	maxBytes int64,
 	extractor DeclarationExtractor,
-	stampOf func(os.FileInfo) FileStamp,
 	workers int,
 ) ([]fileUpdate, int, error) {
+	// Another scan may have published this file since it was found stale. A
+	// catalog-only entry is scanned rather than checked a second time.
 	canSkipCurrent := func(f DiscoveredFile) bool {
-		rec, ok := currentFiles[f.Path]
-		if !ok || rec.parserVersion != parserVersion || rec.verifiedSeq < verifiedSeq || !declRevisionMatches(rec.revisionKey, f) {
-			return false
-		}
-		if f.ContentSHA256 != "" {
-			return rec.contentSHA256 != "" && rec.contentSHA256 == f.ContentSHA256
-		}
-		return fileMatchesPersistedDigest(osRoot, opener, f.Path, rec.revisionKey, rec.contentSHA256, stampOf, maxBytes)
+		rec := currentFiles[f.Path]
+		return !f.CatalogMetaOnly && rec.parserVersion == parserVersion && rec.verifiedSeq >= verifiedSeq &&
+			stored.check(f, rec).reuse
+	}
+	scan := func(f DiscoveredFile) fileUpdate {
+		readAt := stored.now()
+		u := scanOneFile(ctx, stored.osRoot, stored.opener, f, extractor, stored.stampOf, verifiedSeq, scanGen, stored.maxBytes)
+		u.settled = u.contentSHA256 != "" && settledAt(u.stamp, readAt)
+		return u
 	}
 	if workers <= 1 || len(chunk) <= 1 {
 		updates := make([]fileUpdate, 0, len(chunk))
@@ -247,7 +233,7 @@ func scanChunk(
 			if canSkipCurrent(f) {
 				continue
 			}
-			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+			u := scan(f)
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
@@ -278,7 +264,7 @@ func scanChunk(
 				if canSkipCurrent(f) {
 					continue
 				}
-				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+				u := scan(f)
 				if ctx.Err() != nil {
 					return
 				}
@@ -552,6 +538,9 @@ func scanOneFile(
 			errorMsg:    fmt.Sprintf("file exceeds declaration byte ceiling (%d bytes)", maxBytes),
 			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
+			// Covers the bytes read, so an unchanged oversized file can settle.
+			contentSHA256: contentSHA256Hex(data),
+			stamp:         openedStamp,
 		}
 	}
 
@@ -573,6 +562,9 @@ func scanOneFile(
 			errorMsg:    msg,
 			verifiedSeq: verifiedSeq,
 			writeGen:    writeGen,
+			// Unchanged bytes fail the same way, so do not parse them again.
+			contentSHA256: contentDigest,
+			stamp:         openedStamp,
 		}
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {
@@ -584,6 +576,7 @@ func scanOneFile(
 			verifiedSeq:   verifiedSeq,
 			writeGen:      writeGen,
 			openedInfo:    openedInfo,
+			stamp:         openedStamp,
 			readBytes:     int64(len(data)),
 		}
 	}
@@ -597,6 +590,7 @@ func scanOneFile(
 			verifiedSeq:   verifiedSeq,
 			writeGen:      writeGen,
 			openedInfo:    openedInfo,
+			stamp:         openedStamp,
 			readBytes:     int64(len(data)),
 		}
 	}
@@ -609,6 +603,7 @@ func scanOneFile(
 		writeGen:      writeGen,
 		rows:          rows,
 		openedInfo:    openedInfo,
+		stamp:         openedStamp,
 		readBytes:     int64(len(data)),
 	}
 }

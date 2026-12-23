@@ -18,6 +18,7 @@ var (
 	declTreeWalks    = workcount.For("catalog_declaration_tree_walks")
 	declFilesScanned = workcount.For("catalog_declaration_files_scanned")
 	declFilesReused  = workcount.For("catalog_declaration_files_reused")
+	declFileOpens    = workcount.For("catalog_declaration_file_opens")
 )
 
 // Warm starts or coalesces a lazy background declaration scan for the given
@@ -209,6 +210,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer func() { _ = osRoot.Close() }()
 	opener := newRootFileOpener(osRoot)
+	opener.rootID = store.rootID
 	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
@@ -347,10 +349,19 @@ func (m *Manager) reconcileStore(
 	if maxBytes <= 0 {
 		maxBytes = maxDeclarationFileBytes
 	}
-	stale, reused := partitionStaleFiles(
-		osRoot, opener, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion,
-		m.stampOf, maxBytes,
-	)
+	stored := persistedRows{osRoot: osRoot, opener: opener, stampOf: m.stampOf, now: m.now, maxBytes: maxBytes}
+	stale, reused, settled, err := partitionStaleFiles(ctx, stored, broadFiles, admittedSet, draftPaths, existing, dirty, parserVersion, boundedWorkers(req.BackgroundWarm))
+	if err != nil {
+		return revision, 0, reused, nil, true, incompleteReasons, err
+	}
+	if len(settled) > 0 && !store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
+		store.writeMu.Lock()
+		err := settleFiles(ctx, db, settled)
+		store.writeMu.Unlock()
+		if err != nil {
+			return revision, 0, reused, nil, true, incompleteReasons, err
+		}
+	}
 
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
@@ -391,20 +402,22 @@ func (m *Manager) reconcileStore(
 	return revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
 }
 
+// partitionStaleFiles splits the admitted files into those to scan again and a
+// count of those whose stored rows still hold. It also returns the provisional
+// rows that can now settle.
 func partitionStaleFiles(
-	osRoot *os.Root,
-	opener *rootFileOpener,
+	ctx context.Context,
+	stored persistedRows,
 	broadFiles []DiscoveredFile,
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
 	existing map[string]fileRecord,
 	dirty dirtySnapshot,
 	parserVersion string,
-	stampOf func(os.FileInfo) FileStamp,
-	maxBytes int64,
-) ([]DiscoveredFile, int) {
-	var stale []DiscoveredFile
-	reused := 0
+	workers int,
+) ([]DiscoveredFile, int, []fileRecord, error) {
+	files := make([]DiscoveredFile, 0, len(broadFiles))
+	recs := make([]fileRecord, 0, len(broadFiles))
 	for _, f := range broadFiles {
 		if _, inCallerScope := admittedSet[f.Path]; !inCallerScope {
 			continue
@@ -412,45 +425,31 @@ func partitionStaleFiles(
 		if _, shadowed := draftPaths[f.Path]; shadowed {
 			continue
 		}
-		rec, ok := existing[f.Path]
-		reqSeq := dirty.requiredSeq(f.Path)
-		if ok &&
-			f.RevisionKey != "" &&
-			rec.parserVersion == parserVersion &&
-			rec.verifiedSeq >= reqSeq &&
-			canReuseFileRecord(osRoot, opener, f, rec, stampOf, maxBytes) {
-			reused++
+		rec := existing[f.Path]
+		if f.RevisionKey == "" || rec.parserVersion != parserVersion || rec.verifiedSeq < dirty.requiredSeq(f.Path) {
+			rec = fileRecord{}
+		}
+		files = append(files, f)
+		recs = append(recs, rec)
+	}
+	verdicts, err := stored.checkAll(ctx, files, recs, workers)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	var stale []DiscoveredFile
+	var settled []fileRecord
+	reused := 0
+	for i, v := range verdicts {
+		if !v.reuse {
+			stale = append(stale, files[i])
 			continue
 		}
-		stale = append(stale, f)
-	}
-	return stale, reused
-}
-
-func canReuseFileRecord(
-	osRoot *os.Root,
-	opener *rootFileOpener,
-	f DiscoveredFile,
-	rec fileRecord,
-	stampOf func(os.FileInfo) FileStamp,
-	maxBytes int64,
-) bool {
-	if rec.contentSHA256 == "" {
-		return false
-	}
-	if f.CatalogMetaOnly {
-		if !strings.HasPrefix(rec.revisionKey, f.RevisionKey) {
-			return false
-		}
-	} else {
-		if rec.revisionKey != f.RevisionKey {
-			return false
-		}
-		if f.ContentSHA256 != "" {
-			return rec.contentSHA256 == f.ContentSHA256
+		reused++
+		if v.settles {
+			settled = append(settled, recs[i])
 		}
 	}
-	return fileMatchesPersistedDigest(osRoot, opener, f.Path, rec.revisionKey, rec.contentSHA256, stampOf, maxBytes)
+	return stale, reused, settled, nil
 }
 
 func computeTombstones(
