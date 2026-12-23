@@ -1,0 +1,8 @@
+# LocalModelSelectionState — the persisted local model decision.
+name: LocalModelSelectionState
+description: Persisted local model decision when the host can read its store.
+go_const_prefix: LocalModelSelectionState
+values:
+  - id: unconfigured
+  - id: selected
+  - id: opted_out

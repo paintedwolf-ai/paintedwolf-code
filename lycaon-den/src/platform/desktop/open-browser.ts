@@ -2,6 +2,7 @@
  * Open a browser after confirmation.
  */
 
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import type { BrowserPreset } from "../../../shared/app-state-types.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 
@@ -78,7 +79,7 @@ export function browserDestinationUnavailable(
   if (prefs.browser === "custom" && !prefs.customBrowserCommand?.trim()) {
     return "Set a custom browser command in settings.";
   }
-  if (prefs.browser === "safari" && isTauriRuntime() && tauriPlatform() !== "macos") {
+  if (prefs.browser === "safari" && isTauriRuntime() && tauriPlatform() !== TAURI_PLATFORM.MACOS) {
     return "Safari is only available on macOS.";
   }
   return undefined;

@@ -3,7 +3,6 @@ package upgradefixture
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -73,7 +72,7 @@ func SeedSourceHistory(ctx context.Context, database db.Handle, dataDir, project
 		CheckpointAnchorID: uuid.NewString(), CheckpointRootKey: enginepaths.ProjectKey(projectDir),
 		SourceFileID: fileID, SourceVersionID: versionID, BodySHA256: sourceblob.ContentSHA(body),
 	}
-	checkpoints := sessioncheckpoint.New(dataDir, projectDir, checkpointRepository(database).Rewind)
+	checkpoints := sessioncheckpoint.New(dataDir, projectDir, checkpointrefs.New(database))
 	if _, err := checkpoints.Open(ctx, sessionID, evidence.CheckpointAnchorID); err != nil {
 		return SourceEvidence{}, fmt.Errorf("open fixture checkpoint: %w", err)
 	}
@@ -124,7 +123,7 @@ func VerifySourceHistory(ctx context.Context, database db.Handle, dataDir, proje
 	if current.FileID != version.FileID || string(current.Content) != currentSourceBody {
 		return fmt.Errorf("source fixture lost its historical boundary")
 	}
-	raw, err := checkpointRepository(database).Rewind.ReadCheckpoint(ctx, evidence.CheckpointRootKey, sessionID, evidence.CheckpointAnchorID)
+	raw, err := checkpointrefs.New(database).ReadCheckpoint(ctx, evidence.CheckpointRootKey, sessionID, evidence.CheckpointAnchorID)
 	if err != nil {
 		return fmt.Errorf("read retained checkpoint: %w", err)
 	}
@@ -144,19 +143,6 @@ func VerifySourceHistory(ctx context.Context, database db.Handle, dataDir, proje
 		return fmt.Errorf("checkpoint preimage changed bytes")
 	}
 	return verifyReconstructedPreimage(body, entry.Mode)
-}
-
-type fixtureReadHandle struct{ db.Handle }
-
-func (h fixtureReadHandle) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
-	return h.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-}
-
-func checkpointRepository(database db.Handle) *store.Repositories {
-	if reader, ok := database.(db.ReadHandle); ok {
-		return store.NewSQL(reader)
-	}
-	return store.NewSQL(fixtureReadHandle{Handle: database})
 }
 
 func verifyReconstructedPreimage(body []byte, mode uint32) error {

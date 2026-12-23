@@ -3,7 +3,7 @@ id: GIT_COMMIT_NO_SESSION_AUTHORSHIP
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_changed_path_count, paintedwolf.operation, paintedwolf.path_required, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.git_changed_path_count, paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "git_commit" && paintedwolf.rejection_code == "GIT_COMMIT_NO_SESSION_AUTHORSHIP"
 effect: block
 x-paintedwolf-category: recoverable

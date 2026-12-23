@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -195,4 +196,14 @@ func TestQueryBudgetsRefuse(t *testing.T) {
 	h.exec("", "jq", "-n", "\"long string\"").refused(t, "stream bound", "COMMAND_LIMIT_EXCEEDED")
 	h.owners.limitOverride = map[string]int64{"query_work_steps": 3}
 	h.exec("", "jq", "-n", "range(5)").refused(t, "work steps", "COMMAND_LIMIT_EXCEEDED")
+}
+
+// A repository metadata operand is refused before its bytes are read, whether
+// it is a streamed input or a captured --rawfile operand.
+func TestQueryRefusesRepositoryMetadataOperands(t *testing.T) {
+	h := newHarness(t, map[string]string{".git/config": "{}"})
+	denied := policycode.JqPathDenied.String()
+	h.exec("", "jq", ".", ".git/config").refused(t, "streamed input", denied)
+	h.exec("", "jq", "-R", ".", ".git/config").refused(t, "raw streamed input", denied)
+	h.exec("", "jq", "-n", "--rawfile", "t", ".git/config", "$t").refused(t, "captured operand", denied)
 }

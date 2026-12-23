@@ -3,6 +3,7 @@ paths:
     post:
       tags: [projects]
       operationId: completeProjectSourcePresentation
+      x-rate-limit: source
       x-person-action: none
       summary: Record that the reader looked at a file
       description: |
@@ -84,6 +85,7 @@ paths:
     delete:
       tags: [projects]
       operationId: withdrawProjectSourcePresentation
+      x-rate-limit: exempt
       x-person-action: none
       summary: Mark a file unseen
       description: |

@@ -166,7 +166,9 @@ export function WorkspaceOverlays(props: Props) {
           let request = req;
           const resolved = resolveSourceRequest({
             projectId: req.projectId ?? "",
+            rootId: req.rootId,
             path: req.path,
+            fileId: req.fileId,
             intent: "transient",
           });
           if (resolved.status === "resolved") {
@@ -174,6 +176,7 @@ export function WorkspaceOverlays(props: Props) {
               ...req,
               absolutePath: resolved.request.absolutePath,
               rootId: resolved.request.rootId,
+              ...(resolved.request.fileId ? { fileId: resolved.request.fileId } : {}),
             };
           }
           return (

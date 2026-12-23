@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/history"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
@@ -22,22 +24,41 @@ type Model struct {
 	LLM         modelcall.LLMClient
 	LLMService  *llm.Service
 	Limits      *sessionlimits.Service
+	scratch     *scratch.Folders
 }
+
+// SetScratch supplies read-only session-area lookup for model source context filtering.
+func (m *Model) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 
 func (m *Model) Build() promptloop.ModelDeps {
 	deps := promptloop.ModelDeps{
 		LLM:        m.LLM,
 		LLMService: m.LLMService,
 		Cost:       m.Cost,
+		SessionAreasFor: func(ctx context.Context, sessionID string) projectroot.SessionAreas {
+			if m == nil || m.scratch == nil || sessionID == "" {
+				return projectroot.SessionAreas{}
+			}
+			areas, err := m.scratch.SessionAreasFor(ctx, sessionID)
+			if err != nil {
+				return projectroot.SessionAreas{}
+			}
+			return areas
+		},
 	}
 	deps.CompactionConfig = m.Limits.Compaction
 	if m.History != nil {
-		deps.FitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-			var budgets history.RequestBudgets
+		budgetsFor := func() history.RequestBudgets {
 			if m.LLMService != nil && m.LLMService.Registry != nil {
-				budgets = m.LLMService
+				return m.LLMService
 			}
-			return m.History.FitRequest(ctx, sess, rows, req, budgets, m.PolicyIndex)
+			return nil
+		}
+		deps.FitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+			return m.History.FitRequest(ctx, sess, rows, req, budgetsFor(), m.PolicyIndex)
+		}
+		deps.PreviewFitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) error {
+			return m.History.PreviewFitRequest(ctx, sess, rows, req, budgetsFor())
 		}
 	}
 	deps.RecordCompactionTokenObservation = func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int) {

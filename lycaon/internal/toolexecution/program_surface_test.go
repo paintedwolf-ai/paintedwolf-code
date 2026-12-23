@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -95,7 +96,7 @@ func TestReadOnlyProgramSurfaceNarrowsTheDeclaredProfile(t *testing.T) {
 		testutil.FailErr(t, "validate full profile", surface.ValidateOperation(operation))
 		err = readOnly.ValidateOperation(operation)
 		if binding.wantDenied {
-			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+			if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandEffectNotAllowed {
 				t.Fatalf("write-capable operation admitted by read-only surface: %v", err)
 			}
 		} else {

@@ -37,6 +37,7 @@ var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invaria
 	{Name: "scanner-assets-live-where-the-host-reads-them", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/runtime/scanners")}, Check: scannerAssetsLiveWhereTheHostReadsThem},
 	{Name: "launch-workflows-are-in-the-product-catalog", Anchors: []invariants.Anchor{invariants.Decl("internal/workflow/catalog", "Resolver.ListResolved")}, Check: launchWorkflowsAreInTheProductCatalog},
 	{Name: "ambient-attach-is-a-bijection", Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "ValidateAmbientAttachBijection")}, Check: ambientAttachIsABijection},
+	{Name: "harness-scripts-read-typed-closeout-observations", Anchors: []invariants.Anchor{invariants.Decl("internal/api", "harnessPendingDTO"), invariants.Dir("scripts")}, Check: harnessScriptsReadTypedCloseoutObservations},
 }}
 
 var scriptWord = regexp.MustCompile(`[A-Za-z0-9._/-]+`)
@@ -274,10 +275,10 @@ func productCatalog(r *invariants.Run) []api.WorkflowSummary {
 // The launch workflows are catalog-visible with their triggers; implement,
 // which only session creation attaches, is not offered.
 func launchWorkflowsAreInTheProductCatalog(r *invariants.Run) {
-	if m, ok := manifests(r)["bugbash@1.1.0"]; !ok {
-		r.Report("bugbash@1.1.0 is not bundled")
+	if m, ok := manifests(r)["bugbash@1.1.1"]; !ok {
+		r.Report("bugbash@1.1.1 is not bundled")
 	} else if s := m.Summary(); m.Topology != "bugbash" || !m.IsCatalogVisible() || s.Topology != "bugbash" || s.Trigger != "/bugbash" {
-		r.Report("bugbash@1.1.0: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
+		r.Report("bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
 	}
 	want := map[string]string{"bugbash": "/bugbash", "options": "/options", "plan": ""}
 	for _, row := range productCatalog(r) {

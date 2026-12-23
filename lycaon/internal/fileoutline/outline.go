@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/odvcencio/gotreesitter"
 )
 
@@ -28,6 +29,8 @@ type Symbol struct {
 
 // Result is one file's structural outline and parse health.
 type Result struct {
+	// Kind is the outline form; readers branch on it alone.
+	Kind         api.OutlineKind      `json:"kind"`
 	Path         string               `json:"path"`
 	TotalLines   int                  `json:"total_lines"`
 	SizeBytes    int64                `json:"size_bytes"`
@@ -47,14 +50,6 @@ type Result struct {
 	Calls       []repomap.CallReference  `json:"-"`
 	Units       []repomap.StructuralUnit `json:"-"`
 	Callables   []repomap.CallableFact   `json:"-"`
-}
-
-// embeddedScriptLanguages require a regex pass for inline definitions.
-var embeddedScriptLanguages = map[string]bool{
-	"html":   true,
-	"vue":    true,
-	"svelte": true,
-	"astro":  true,
 }
 
 var markupStructureKinds = map[string]bool{
@@ -134,6 +129,7 @@ func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	text := string(src)
 	res := Result{
+		Kind:       api.OutlineKindSymbols,
 		TotalLines: toolkit.CountLines(text),
 		SizeBytes:  int64(len(src)),
 		Symbols:    []Symbol{},
@@ -154,6 +150,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	}
 	if detectRes.Log != logoutline.FormatNone {
 		if digest, err := logoutline.BuildDigest(detectRes.Log, src); err == nil {
+			res.Kind = api.OutlineKindLogDigest
 			res.Source = "log"
 			res.LogDigest = digest
 			return res
@@ -226,7 +223,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 				Line: tag.Line,
 			})
 		}
-		if embeddedScriptLanguages[outcome.Language] && markupOnly(res.Symbols) {
+		if filekind.EmbedsScripts(outcome.Language) && markupOnly(res.Symbols) {
 			res.Symbols = mergeSymbols(res.Symbols, regexSymbols(text))
 			res.Source = "tree_sitter+regex"
 		}

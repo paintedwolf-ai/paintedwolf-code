@@ -1,0 +1,11 @@
+# BriefingTargetAttemptStatus: stored in briefing_targets.attempt_status.
+name: BriefingTargetAttemptStatus
+go_package: lycaon/internal/db
+go_const_prefix: BriefingTargetAttemptStatus
+description: The stored state of a briefing target's latest attempt.
+values:
+  - id: idle
+  - id: pending
+  - id: complete
+  - id: failed
+  - id: cancelled

@@ -2,6 +2,7 @@ import { latestMessageSnapshot } from "../chat/transcript/projection/messages-eq
 import type { EventEnvelope } from "./types.ts";
 
 import { createEventDeliveryScheduler, type EventDeliveryScheduler } from "./event-delivery-scheduler.ts";
+import { EVENT_TOPIC } from "./vocab.generated.ts";
 
 export type EventDeliveryQueue = {
   /** Buffer a delivery; applied retries participate only in checkpoint ordering. */
@@ -36,7 +37,7 @@ type Delivery = { receipt: EventReceipt; entry: DeliveryEntry };
 
 /** Row identity for same-batch message collapse. */
 function messageRowKey(envelope: EventEnvelope): string | undefined {
-  if (envelope.topic !== "message") return undefined;
+  if (envelope.topic !== EVENT_TOPIC.MESSAGE) return undefined;
   return `${envelope.data.session_id}:${envelope.data.message.id}`;
 }
 
@@ -45,14 +46,14 @@ function messageRowKey(envelope: EventEnvelope): string | undefined {
 function sortMessagesInPlace(entries: DeliveryEntry[]): void {
   const slots: number[] = [];
   for (let i = 0; i < entries.length; i += 1) {
-    if (entries[i]?.envelope.topic === "message") slots.push(i);
+    if (entries[i]?.envelope.topic === EVENT_TOPIC.MESSAGE) slots.push(i);
   }
   if (slots.length < 2) return;
   const ordered = slots
     .map((slot) => entries[slot]!)
     .sort((a, b) => {
-      const seqA = a.envelope.topic === "message" ? (a.envelope.data.message.seq ?? 0) : 0;
-      const seqB = b.envelope.topic === "message" ? (b.envelope.data.message.seq ?? 0) : 0;
+      const seqA = a.envelope.topic === EVENT_TOPIC.MESSAGE ? (a.envelope.data.message.seq ?? 0) : 0;
+      const seqB = b.envelope.topic === EVENT_TOPIC.MESSAGE ? (b.envelope.data.message.seq ?? 0) : 0;
       return seqA - seqB;
     });
   slots.forEach((slot, i) => {
@@ -124,7 +125,7 @@ export function createEventDeliveryQueue(
       const rowKey = alreadyApplied ? undefined : messageRowKey(envelope);
       let entry = duplicate ?? (rowKey === undefined ? undefined : rowEntries.get(rowKey));
       if (entry) {
-        if (!duplicate && envelope.topic === "message" && entry.envelope.topic === "message") {
+        if (!duplicate && envelope.topic === EVENT_TOPIC.MESSAGE && entry.envelope.topic === EVENT_TOPIC.MESSAGE) {
           entry.envelope = {
             ...envelope,
             data: {

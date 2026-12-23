@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -48,7 +49,7 @@ func TestResolveRenderCanvasExplicitScale(t *testing.T) {
 func TestResolveRenderCanvasUnknownPreset(t *testing.T) {
 	_, err := ResolveRenderCanvas(0, 0, "watch", "", 0)
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "RENDER_KIT_UNKNOWN" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderKitUnknown {
 		t.Fatalf("got %#v want RENDER_KIT_UNKNOWN", err)
 	}
 	if rej.Data["render_kit_kind"] != "viewport_preset" {
@@ -59,7 +60,7 @@ func TestResolveRenderCanvasUnknownPreset(t *testing.T) {
 func TestResolveRenderCanvasUnknownFit(t *testing.T) {
 	_, err := ResolveRenderCanvas(0, 0, "", "fullpage", 0)
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "RENDER_KIT_UNKNOWN" {
+	if !errors.As(err, &rej) || rej.Code != policycode.RenderKitUnknown {
 		t.Fatalf("got %#v want RENDER_KIT_UNKNOWN", err)
 	}
 	if rej.Data["render_kit_kind"] != "viewport_fit" {
@@ -83,7 +84,7 @@ func TestResolveRenderCanvasBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ResolveRenderCanvas(tc.w, tc.h, "", "", 0)
 			rej := &browserengine.RejectError{}
-			if !errors.As(err, &rej) || rej.Code != "RENDER_MARKUP_OVERSIZED" {
+			if !errors.As(err, &rej) || rej.Code != policycode.RenderMarkupOversized {
 				t.Fatalf("got %#v want RENDER_MARKUP_OVERSIZED", err)
 			}
 		})

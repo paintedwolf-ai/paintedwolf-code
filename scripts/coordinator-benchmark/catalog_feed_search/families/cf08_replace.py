@@ -32,6 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
+from harness_requests import editor_open_request, project_removal_request, source_restore_request, source_write_request
 
 
 class CF08SidecarRunner:
@@ -61,12 +62,7 @@ class CF08SidecarRunner:
             if token:
                 self._transport.request(
                     f"/v1/projects/{project_id}/removals",
-                    {
-                        "operation_id": str(uuid.uuid4()),
-                        "assessment_token": token,
-                        "remove_extensions": [],
-                        "force": True,
-                    },
+                    project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
                     method="POST",
                 )
         except Exception:
@@ -88,14 +84,10 @@ class CF08SidecarRunner:
             return False
         self._transport.request(
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "path": rel_path,
-                "root_id": root_id,
-                "content": new_text,
-                "encoding": enc,
-                "base_sha256": base_sha,
-            },
+            source_write_request(
+                operation_id=str(uuid.uuid4()), path=rel_path, root_id=root_id, content=new_text, encoding=enc,
+                base_sha256=base_sha,
+            ),
             method="PUT",
         )
         return True
@@ -389,32 +381,9 @@ class CF08SidecarRunner:
                     drifted_keys.add((rid, action.rel_path))
                     drifted_hashes[(rid, action.rel_path)] = file_sha256(target)
 
-            # Remove deleted paths from drifted_keys for check_replace (we check deleted explicitly below)
-            # because deleted files return reason="source_not_found" with empty observed_sha256.
-            apply_files: list[dict[str, object]] = []
-            for pf in preview.get("files") or []:
-                if isinstance(pf, dict):
-                    apply_files.append(
-                        {
-                            "root_id": str(pf["root_id"]),
-                            "path": str(pf["path"]),
-                            "sha256": str(pf["sha256"]),
-                            "hunks": list(range(len(pf.get("hunks") or []))),
-                        }
-                    )
-            apply_resp = self._transport.request(
-                "/v1/search/replace/apply",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "query": spec.pattern,
-                    "replacement": spec.replacement,
-                    "origin_project_id": pid,
-                    "regex": spec.regex,
-                    "case_sensitive": spec.case_sensitive,
-                    "whole_word": spec.whole_word,
-                    "files": apply_files,
-                },
-                method="POST",
+            apply_resp = self._driver.apply_preview_files(
+                preview, query=spec.pattern, replacement=spec.replacement, origin_project_id=pid,
+                regex=spec.regex, case_sensitive=spec.case_sensitive, whole_word=spec.whole_word,
             )
 
             for item in apply_resp.get("files") or []:
@@ -701,7 +670,7 @@ class CF08SidecarRunner:
             for rel_path in open_drafts:
                 doc_after = self._transport.request(
                     f"/v1/projects/{pid}/editor-documents",
-                    {"path": rel_path, "root_id": rid, "client_id": "cfs-driver"},
+                    editor_open_request(root_id=rid, path=rel_path, client_id="cfs-driver"),
                     method="POST",
                 )
                 if not doc_after.get("id") or not doc_after.get("file_id"):
@@ -738,13 +707,10 @@ class CF08SidecarRunner:
 
                 restore_resp = self._transport.request(
                     f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore",
-                    {
-                        "operation_id": str(uuid.uuid4()),
-                        "file_id": file_id,
-                        "root_id": rid,
-                        "path": rel,
-                        "base": {"state": "content", "sha256": ref.after_sha256},
-                    },
+                    source_restore_request(
+                        operation_id=str(uuid.uuid4()), file_id=file_id,
+                        root_id=rid, path=rel, base={"state": "content", "sha256": ref.after_sha256},
+                    ),
                     method="POST",
                 )
                 if str(restore_resp.get("sha256") or "") != before_hashes[rel]:

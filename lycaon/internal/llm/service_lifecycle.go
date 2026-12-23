@@ -21,7 +21,7 @@ import (
 )
 
 // NewService loads catalog, credentials, policy, registry, and router.
-func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability) (*Service, error) {
+func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability, modelFeed *modelfeed.Feed, utilityPolicy UtilityCallsPolicy) (*Service, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -46,9 +46,13 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		return nil, err
 	}
 	registry.thinkingPolicy.Store(policy)
-	feed, feedErr := modelfeed.New(modelfeed.Options{})
-	if feedErr != nil {
-		return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.Close(context.WithoutCancel(ctx)))
+	feed := modelFeed
+	if feed == nil {
+		var feedErr error
+		feed, feedErr = modelfeed.New(modelfeed.Options{})
+		if feedErr != nil {
+			return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.Close(context.WithoutCancel(ctx)))
+		}
 	}
 	registry.SetModelFeed(ctx, feed)
 	if err := ctx.Err(); err != nil {
@@ -56,12 +60,14 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 	}
 	var refreshCancel context.CancelFunc
 	var refreshDone <-chan struct{}
-	if ProviderUtilityCallsEnabled() {
+	if utilityPolicy.Enabled() {
 		refreshCancel, refreshDone = startModelFeedRefresh(ctx, feed)
 	}
 	router := NewStaticModelRouter(policy).WithLocalDefault(registry.IncludedModel)
 	utility := NewUtilityPlane()
 	registry.SetUtilityPlane(utility)
+	capacity := NewCapacityGate(catalog.CapacityPolicy())
+	registry.SetCapacityGate(capacity)
 
 	svc := &Service{
 		modelFeedRefreshCancel: refreshCancel,
@@ -73,8 +79,9 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		Router:                 router,
 		Mock:                   WrapLLMClientIfDebug(mock, "mock"),
 		Utility:                utility,
-		Capacity:               NewCapacityGate(catalog.CapacityPolicy()),
+		Capacity:               capacity,
 		Refusals:               providerretry.NewModelRefusalGate(),
+		utilityCallsPolicy:     utilityPolicy,
 	}
 	if local != nil && local.Store != nil {
 		if err := local.Store.BindSelectedRoles(svc.initializeLocalRoles); err != nil {
@@ -105,6 +112,15 @@ func startModelFeedRefresh(parent context.Context, feed *modelfeed.Feed) (contex
 func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
+	}
+	if s.CacheRefresh != nil {
+		s.CacheRefresh.Stop()
+		if s.cacheRefreshDone != nil {
+			select {
+			case <-s.cacheRefreshDone:
+			case <-ctx.Done():
+			}
+		}
 	}
 	if s.modelFeedRefreshCancel != nil {
 		s.modelFeedRefreshCancel()

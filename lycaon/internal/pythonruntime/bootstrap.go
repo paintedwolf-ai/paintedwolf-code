@@ -7,17 +7,12 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/limits"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
-	// DefaultGuestWorkspaceMount is the default WASI mount point for the
-	// mediated workspace adapter.
-	DefaultGuestWorkspaceMount = "/workspace"
 	// DefaultGuestPackagesMount is the immutable bundled packages mount point.
 	DefaultGuestPackagesMount = "/packages"
-	// DefaultGuestScratchMount is the program-private writable temporary mount.
-	DefaultGuestScratchMount = "/tmp"
 )
 
 var scratchNames = [...]string{"TMPDIR", "TEMP", "TMP"}
@@ -36,18 +31,19 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
+	Mode           ExecutionMode
+	Code           string
+	Script         string
+	Module         string
+	CLI            string
+	ConsoleEntry   string
+	CWD            string
+	Args           []string
+	PackagesMount  string
+	ScratchMount   string
+	ActivatePath   string
+	HTTPBridgePath string
 	DatabaseNamespace string
-	Mode              ExecutionMode
-	Code              string
-	Script            string
-	Module            string
-	CLI               string
-	ConsoleEntry      string
-	CWD               string
-	Args              []string
-	PackagesMount     string
-	ScratchMount      string
-	HTTPBridgePath    string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -81,46 +77,46 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	cwd := inv.CWD
-	if strings.TrimSpace(cwd) == "" {
-		cwd = DefaultGuestWorkspaceMount
-	}
 	pkgMount := cfg.PackagesMount
 	if strings.TrimSpace(pkgMount) == "" {
 		pkgMount = DefaultGuestPackagesMount
 	}
 	scratch := cfg.ScratchMount
-	if strings.TrimSpace(scratch) == "" {
-		scratch = DefaultGuestScratchMount
+	activatePath := cfg.ActivatePath
+	if strings.TrimSpace(activatePath) == "" {
+		activatePath = GuestActivatePath
 	}
 
 	payload := struct {
-		MaxBodyBytes      int      `json:"max_body_bytes"`
-		Mode              string   `json:"mode"`
-		Code              string   `json:"code"`
-		Script            string   `json:"script"`
-		Module            string   `json:"module"`
-		CLI               string   `json:"cli"`
-		ConsoleEntry      string   `json:"console_entry,omitempty"`
-		CWD               string   `json:"cwd"`
-		Args              []string `json:"args"`
-		PackagesMount     string   `json:"packages_mount"`
-		ScratchMount      string   `json:"scratch_mount"`
-		DatabaseNamespace string   `json:"database_namespace,omitempty"`
-		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes   int      `json:"max_body_bytes"`
+		Mode           string   `json:"mode"`
+		Code           string   `json:"code"`
+		Script         string   `json:"script"`
+		Module         string   `json:"module"`
+		CLI            string   `json:"cli"`
+		ConsoleEntry   string   `json:"console_entry,omitempty"`
+		CWD            string   `json:"cwd"`
+		Args           []string `json:"args"`
+		PackagesMount  string   `json:"packages_mount"`
+		ScratchMount   string   `json:"scratch_mount"`
+		DatabaseNamespace string `json:"database_namespace,omitempty"`
+		ActivatePath   string   `json:"activate_path,omitempty"`
+		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
-		Mode:              string(cfg.Mode),
-		Code:              cfg.Code,
-		Script:            cfg.Script,
-		Module:            cfg.Module,
-		CLI:               cfg.CLI,
-		ConsoleEntry:      cfg.ConsoleEntry,
-		CWD:               cwd,
-		Args:              cfg.Args,
-		PackagesMount:     pkgMount,
-		ScratchMount:      scratch,
+		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
+		Mode:           string(cfg.Mode),
+		Code:           cfg.Code,
+		Script:         cfg.Script,
+		Module:         cfg.Module,
+		CLI:            cfg.CLI,
+		ConsoleEntry:   cfg.ConsoleEntry,
+		CWD:            cwd,
+		Args:           cfg.Args,
+		PackagesMount:  pkgMount,
+		ScratchMount:   scratch,
 		DatabaseNamespace: inv.DatabaseNamespace,
-		HTTPBridgePath:    inv.HTTPBridgePath,
+		ActivatePath:   activatePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
@@ -130,8 +126,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	bootstrap := fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName)
-	return bootstrap, nil
+	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), toolcontract.SecretReferenceTokenPattern.String(), strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
@@ -403,36 +398,17 @@ def _pw_bootstrap():
     sys.dont_write_bytecode = True
 
     cwd = cfg["cwd"]
-    os.chdir(cwd)
-
     mode = cfg["mode"]
     args = list(cfg["args"])
     pkg_mount = cfg["packages_mount"]
 
-    base_path = [p for p in sys.path if p and p != ""]
+    base_path = [
+        p for p in sys.path
+        if p and (p == pkg_mount or p == "/usr/local/lib" or p.startswith("/usr/local/lib/"))
+    ]
     if pkg_mount and pkg_mount not in base_path:
         base_path.append(pkg_mount)
-
-    if mode == "script":
-        script_path = cfg["script"]
-        script_dir = os.path.dirname(os.path.abspath(script_path))
-        sys.path[:] = [script_dir] + base_path
-        sys.argv = [script_path] + args
-    elif mode in ("module", "cli"):
-        if mode == "cli":
-            sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
-        else:
-            sys.path[:] = [cwd] + base_path
-        mod_name = cfg["module"] if mode == "module" else cfg["cli"]
-        if mod_name == "pytest":
-            args = _pw_pytest_args(args)
-        sys.argv = [mod_name] + args
-    elif mode == "stdin":
-        sys.path[:] = [cwd] + base_path
-        sys.argv = ["-"] + args
-    else:
-        sys.path[:] = [cwd] + base_path
-        sys.argv = ["-c"] + args
+    sys.path[:] = list(base_path)
 
     if cfg.get("http_bridge_path"):
         _pw_install_http_bridge(cfg["http_bridge_path"], cfg["max_body_bytes"])
@@ -440,6 +416,51 @@ def _pw_bootstrap():
     _pw_install_interruptible_sleep()
 
     import types as _pw_types
+    _cli_entry = None
+    if mode == "cli":
+        import importlib, inspect
+        sys.path[:] = [pkg_mount] + [p for p in base_path if p != pkg_mount]
+        mod_name, attr = cfg["console_entry"].split(":")
+        module = importlib.import_module(mod_name)
+        origin = os.path.realpath(module.__file__)
+        if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
+            raise ImportError("console script module is outside bundled packages")
+        entry = module
+        for part in attr.split("."):
+            entry = getattr(entry, part)
+        owner = inspect.getmodule(entry)
+        owner_file = getattr(owner, "__file__", None)
+        if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
+            raise ImportError("console script callable is outside bundled packages")
+        _cli_entry = entry
+
+    activate_path = cfg.get("activate_path")
+    if activate_path:
+        with open(activate_path, "rb") as _act:
+            _act.read()
+
+    if cwd:
+        os.chdir(cwd)
+
+    cwd_entry = [cwd] if cwd else []
+    if mode == "script":
+        script_path = cfg["script"]
+        script_dir = os.path.dirname(os.path.abspath(script_path))
+        sys.path[:] = [script_dir] + base_path
+        sys.argv = [script_path] + args
+    elif mode in ("module", "cli"):
+        sys.path[:] = cwd_entry + base_path
+        mod_name = cfg["module"] if mode == "module" else cfg["cli"]
+        if mod_name == "pytest":
+            args = _pw_pytest_args(args)
+        sys.argv = [mod_name] + args
+    elif mode == "stdin":
+        sys.path[:] = cwd_entry + base_path
+        sys.argv = ["-"] + args
+    else:
+        sys.path[:] = cwd_entry + base_path
+        sys.argv = ["-c"] + args
+
     try:
         if mode == "code":
             _main = _pw_types.ModuleType("__main__")
@@ -469,22 +490,7 @@ def _pw_bootstrap():
         elif mode == "module":
             runpy.run_module(cfg["module"], run_name="__main__", alter_sys=True)
         elif mode == "cli":
-            import importlib, inspect
-            mod_name, attr = cfg["console_entry"].split(":")
-            module = importlib.import_module(mod_name)
-            origin = os.path.realpath(module.__file__)
-            if os.path.commonpath((pkg_mount, origin)) != pkg_mount:
-                raise ImportError("console script module is outside bundled packages")
-            entry = module
-            for part in attr.split("."):
-                entry = getattr(entry, part)
-            owner = inspect.getmodule(entry)
-            owner_file = getattr(owner, "__file__", None)
-            if not owner_file or os.path.commonpath((pkg_mount, os.path.realpath(owner_file))) != pkg_mount:
-                raise ImportError("console script callable is outside bundled packages")
-            # Resolve and verify the bundled entry before making project imports available.
-            sys.path[:] = [cwd] + base_path
-            raise SystemExit(entry())
+            raise SystemExit(_cli_entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:
             raise

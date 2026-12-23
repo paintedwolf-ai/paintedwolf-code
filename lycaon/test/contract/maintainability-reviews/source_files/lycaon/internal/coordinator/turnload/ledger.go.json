@@ -4,12 +4,14 @@
   "kind": "runtime_service",
   "workstream": "optional-tool-selection",
   "disposition": "retain",
-  "reason": "The ledger owns the session standing surface, fallback provenance, catalog family completion, restore and cold-boundary activation under one lock. Keep these transitions together within the existing 419-line ceiling; focused visibility, lifetime and family contracts bound the responsibility.",
-  "reviewed_commit": "9427c689de14f0930ec792f7e0b2c02a622faedf",
-  "ceiling": 419,
+  "reason": "The ledger owns the session standing surface, fallback provenance, catalog family completion, restore, cold-boundary activation and the session's tool offer order under one lock. Offer order's sequence rules and the sort that lists standing tools by it live in offer_order.go; the ledger keeps the order field, records it under the lock that orders the standing set and seeds it on restore, so a restarted session offers its tools in the order the provider cached. Keep these transitions together within the measured 425-line ceiling; focused visibility, lifetime, family, continuity and offer-prefix contracts bound the responsibility.",
+  "reviewed_commit": "d2acf3e454b45de060a1377917122c2d3b03c1a8",
+  "ceiling": 425,
   "boundaries": {
-    "lycaon/internal/coordinator/turnload/visibility_test.go": "88ecd32189008d66197f0ef22d4d6ce950b1b9072b55131bee1b1a537f192d7d",
-    "lycaon/internal/coordinator/turnload/ledger_test.go": "c72faa320b91a4fc73c9315bfdaafcff8b84ed60a6f461bd0ab4c64fc7c44db4",
-    "lycaon/internal/coordinator/turnload/families_test.go": "1a6625af96d6d943bc7ec9190e9e8ca3b8cd0e98a5c144ee29f887102019311f"
+    "lycaon/internal/coordinator/turnload/continuity_test.go": "165eb59a14421e8a917db19c2caf10fb606b1667c471bdd6cdefe0501858f6ab",
+    "lycaon/internal/coordinator/turnload/families_test.go": "edd62d39e8faaaf1b16c4a059eae2c4b82dc6b75d9a6cb80616333e5a5403bea",
+    "lycaon/internal/coordinator/turnload/ledger_test.go": "df7b2645a23e8f7f8cbf49b8222480681ea9cd3432b69079eeb4bbfaa82d616e",
+    "lycaon/internal/coordinator/turnload/visibility_test.go": "fc049d82bf144732bfeeeb651e9dd8dcac0311a63f3c9fe05d76cd56b4bf42ed",
+    "lycaon/internal/coordinator/promptloop/worker_tool_plan_test.go": "220cfa1d1db7704be3454caa63327024a3ea11730ea2c72ed4ed4c437f66c92d"
   }
 }

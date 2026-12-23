@@ -100,8 +100,8 @@ describe("app connection host", () => {
     bindFixtureServices(mod, { projects: createProjectsStore(mod.getLycaonClient, { onProjectEvent: () => () => {} }) });
     const settings = createSettingsStore();
     bindFixtureServices(mod, { settings: settings });
-    let answer!: (providers: never[]) => void;
-    const listProviders = vi.fn(() => new Promise<never[]>((resolve) => { answer = resolve; }));
+    let answer!: (providers: { providers: never[] }) => void;
+    const listProviders = vi.fn(() => new Promise<{ providers: never[] }>((resolve) => { answer = resolve; }));
     createLycaonClient.mockReturnValueOnce(stubClient({
       listProjects: async () => [], listProviders,
       listProviderKinds: async () => [], getModelPolicySettings: async () => ({}), getPricingSettings: async () => ({}),
@@ -112,7 +112,7 @@ describe("app connection host", () => {
     createLycaonClient.mockReturnValueOnce(replacement);
     mod.attachKnownBackend(appStore, { baseUrl: "http://127.0.0.1:8788", apiToken: "replacement" });
     const setProviders = vi.spyOn(settings.actions, "setProviders");
-    answer([]);
+    answer({ providers: [] });
     await expect(connecting).rejects.toMatchObject({ name: "AbortError" });
     expect(setProviders).not.toHaveBeenCalled();
     expect(mod.getLycaonClient()).toBe(replacement);

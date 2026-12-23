@@ -22,13 +22,7 @@ components:
         - "mode"
       properties:
         mode:
-          type: "string"
-          enum:
-            - "changes"
-            - "split"
-            - "full"
-            - "before"
-            - "after"
+          $ref: "../source-comparison-display-mode.generated.yaml#/components/schemas/SourceComparisonDisplayMode"
         expanded:
           type: "array"
           items:
@@ -178,11 +172,7 @@ components:
           type: "string"
           format: "uuid"
         stage:
-          type: "string"
-          enum:
-            - "working"
-            - "staged"
-            - "unstaged"
+          $ref: "../commit-comparison-stage.generated.yaml#/components/schemas/CommitComparisonStage"
     BlobComparisonSource:
       x-go-generate: true
       type: "object"
@@ -330,10 +320,7 @@ components:
           type: "string"
           format: "uuid"
         comparison:
-          type: "string"
-          enum:
-            - "before"
-            - "current"
+          $ref: "../source-retained-comparison.generated.yaml#/components/schemas/SourceRetainedComparison"
         file_id:
           type: "string"
           format: "uuid"
@@ -610,11 +597,7 @@ components:
           minLength: 1
           maxLength: 128
         state:
-          type: "string"
-          enum:
-            - "preparing"
-            - "ready"
-            - "failed"
+          $ref: "../source-view-state.generated.yaml#/components/schemas/SourceViewState"
         extent:
           $ref: "views.yaml#/components/schemas/SourceViewExtent"
         expires_at:

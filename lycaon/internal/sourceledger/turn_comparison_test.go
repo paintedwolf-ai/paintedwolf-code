@@ -105,7 +105,7 @@ func TestCompareTurnNamesTheEffectForASingleWrite(t *testing.T) {
 	if out.EffectID == "" {
 		t.Fatal("a single-write range did not name its effect")
 	}
-	if out.Before.State != "absent" || out.After.Content != "once\n" {
+	if out.Before.State != api.SourceVersionStateAbsent || out.After.Content != "once\n" {
 		t.Fatalf("created file compared %+v → %q, want an absent pre-image", out.Before.State, out.After.Content)
 	}
 }

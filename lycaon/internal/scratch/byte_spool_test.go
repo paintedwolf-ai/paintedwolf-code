@@ -2,6 +2,7 @@ package scratch
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -87,5 +88,26 @@ func TestByteSpoolSerializesConcurrentAppends(t *testing.T) {
 	got, err := io.ReadAll(reader)
 	if err != nil || !bytes.Equal(got, bytes.Repeat([]byte("record\n"), 800)) {
 		t.Fatalf("appends: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestByteSpoolWriteContextHonorsCancellation(t *testing.T) {
+	spool, err := NewByteSpool()
+	testutil.FailErr(t, "NewByteSpool failed", err)
+	t.Cleanup(func() { _ = spool.Close() })
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if n, err := spool.WriteContext(canceledCtx, []byte("blocked")); !errors.Is(err, context.Canceled) || n != 0 {
+		t.Fatalf("WriteContext(canceled) = (%d, %v), want (0, context.Canceled)", n, err)
+	}
+	if spool.Size() != 0 {
+		t.Fatalf("spool.Size() = %d after canceled write, want 0", spool.Size())
+	}
+	if n, err := spool.WriteContext(context.WithoutCancel(canceledCtx), []byte("ok")); err != nil || n != 2 {
+		t.Fatalf("WriteContext(WithoutCancel) = (%d, %v), want (2, nil)", n, err)
+	}
+	if spool.Size() != 2 {
+		t.Fatalf("spool.Size() = %d after WithoutCancel write, want 2", spool.Size())
 	}
 }

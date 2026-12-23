@@ -42,12 +42,7 @@ func IsNavigationSupported(lang string) bool {
 	if _, ok := supportedDialects[norm]; ok {
 		return true
 	}
-	for _, supported := range supportedLanguages {
-		if supported == norm {
-			return true
-		}
-	}
-	return false
+	return supportFor(norm).StructuralNavigation
 }
 
 // LanguageFamily returns the interoperating language family for reach matching.

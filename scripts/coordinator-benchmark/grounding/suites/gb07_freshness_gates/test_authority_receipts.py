@@ -83,7 +83,9 @@ class AuthorityReceipts(unittest.TestCase):
         ):
             receipt = self.execute(authority._run_gate_slot, client, review)
         self.assertTrue(receipt["passed"])
-        results.assert_called_once_with(self.sidecar.store_db_path, "root", "submit_verdict")
+        issued = next(call["id"] for item in client.respond.call_args_list
+                      for call in item.kwargs.get("tool_calls", ()) if call["name"] == "submit_verdict")
+        results.assert_called_once_with(self.sidecar.store_db_path, "root", "submit_verdict", issued)
         self.assertEqual(client.request.call_args_list[0].args[1]["workflow_id"], "options")
         mode = [tool["name"] for item in client.respond.call_args_list for tool in item.kwargs.get("tool_calls", ())]
         self.assertEqual(mode, ["command", "complete_leg", "submit_verdict"])

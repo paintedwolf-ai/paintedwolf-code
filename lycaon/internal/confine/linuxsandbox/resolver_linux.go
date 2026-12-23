@@ -129,3 +129,12 @@ func relayResolverDatagrams(stub net.PacketConn, upstream netip.AddrPort) {
 		}()
 	}
 }
+
+// HostResolvers lists the resolvers resolv.conf names, for a direct-IP plan.
+func HostResolvers(conf string) []string {
+	var out []string
+	for _, ap := range hostNameservers(conf) {
+		out = append(out, ap.String())
+	}
+	return out
+}

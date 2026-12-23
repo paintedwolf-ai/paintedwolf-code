@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { INDEX_WARMING_TIER_GROUPS } from "../../../api/vocab-groups.generated.ts";
 import type { Message } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
-import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
+import { indexWarmingTierDetail, shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 
 function msg(overrides: Partial<Message>): Message {
   return {
@@ -133,5 +134,25 @@ describe("index_warming transcript visibility", () => {
     const quiet = createTranscriptDisplayProjector()(messages, undefined, { verboseMode: false })[0]!;
     expect(quiet).toHaveLength(1);
     expect(quiet[0]?.kind).toBe("activity_group");
+  });
+});
+
+describe("index warming tier detail", () => {
+  it("distinguishes seeded work, crawl-only work, unrecognized tiers and absence", () => {
+    const detailFor = (tier: string) => indexWarmingTierDetail(tier as keyof typeof INDEX_WARMING_TIER_GROUPS);
+    const unknown = detailFor("future+seed");
+    const details = new Map<boolean, string | null>();
+    for (const [tier, groups] of Object.entries(INDEX_WARMING_TIER_GROUPS)) {
+      const seeded = groups.some((group) => group === "seeded");
+      const detail = detailFor(tier);
+      expect(detail).toBeTruthy();
+      expect(detail).not.toBe(unknown);
+      if (details.has(seeded)) expect(detail).toBe(details.get(seeded));
+      details.set(seeded, detail);
+    }
+    expect(details.size).toBe(2);
+    expect(details.get(true)).not.toBe(details.get(false));
+    expect(unknown).toBeTruthy();
+    expect(indexWarmingTierDetail(undefined)).toBeNull();
   });
 });

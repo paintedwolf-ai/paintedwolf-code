@@ -11,14 +11,14 @@ import (
 )
 
 func (s *SourceMutationService) Rename(ctx context.Context, operationID string, p ProjectSource, req SourceRenameRequest) (*SourceLifecycleResult, error) {
-	return s.lifecycle(ctx, operationID, p, "rename", req.RootID, req.From, req.To, false, req.SessionID, req.Turn, req.Prepare)
+	return s.lifecycle(ctx, operationID, p, sourcePlanRename, req.RootID, req.From, req.To, false, req.SessionID, req.Turn, req.Prepare)
 }
 
 func (s *SourceMutationService) Copy(ctx context.Context, operationID string, p ProjectSource, req SourceCopyRequest) (*SourceLifecycleResult, error) {
-	return s.lifecycle(ctx, operationID, p, "copy", req.RootID, req.From, req.To, false, req.SessionID, req.Turn, nil)
+	return s.lifecycle(ctx, operationID, p, sourcePlanCopy, req.RootID, req.From, req.To, false, req.SessionID, req.Turn, nil)
 }
 
-func (s *SourceMutationService) lifecycle(ctx context.Context, operationID string, p ProjectSource, kind, rootID, from, to string, recursive bool, sessionID string, turn int, prepareRename func(context.Context, SourceRenamePlan) error) (*SourceLifecycleResult, error) {
+func (s *SourceMutationService) lifecycle(ctx context.Context, operationID string, p ProjectSource, kind sourcePlanKind, rootID, from, to string, recursive bool, sessionID string, turn int, prepareRename func(context.Context, SourceRenamePlan) error) (*SourceLifecycleResult, error) {
 	memory, err := newSourceOperationMemory()
 	if err != nil {
 		return nil, err
@@ -37,7 +37,7 @@ func (s *SourceMutationService) lifecycle(ctx context.Context, operationID strin
 		ProjectID, Kind, RootID, From, To, SessionID string
 		Recursive                                    bool
 		Turn                                         int
-	}{p.SourceID(), kind, rootID, from, to, sessionID, recursive, turn})
+	}{p.SourceID(), string(kind), rootID, from, to, sessionID, recursive, turn})
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +80,11 @@ func (s *SourceMutationService) lifecycle(ctx context.Context, operationID strin
 		}
 		plan.EntryKind = sourceEntryKind(info)
 		plan.AfterSize = info.Size()
-		if kind == "rename" {
+		if kind == sourcePlanRename {
 			plan.BeforeSize = info.Size()
 			plan.BeforeMode = info.Mode()
 		}
-		if kind == "copy" {
+		if kind == sourcePlanCopy {
 			plan.NativeTrash = &sourceTrashRecovery{}
 			plan.StageAbs = filepath.Join(filepath.Dir(toAbs), ".paintedwolf-copy-"+operationID)
 			if _, statErr := os.Lstat(plan.StageAbs); statErr == nil {

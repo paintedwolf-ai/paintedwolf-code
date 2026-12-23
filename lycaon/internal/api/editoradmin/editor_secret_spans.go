@@ -139,7 +139,7 @@ func (s *Handler) editorSecretTarget(
 	}
 	d, err := s.EditorDocuments.Snapshot(r.Context(), p.ID, strings.TrimSpace(chi.URLParam(r, "document_id")), rng.Revision)
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return nil, nil, false
 	}
 	return p, d, true

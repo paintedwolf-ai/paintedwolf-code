@@ -7,6 +7,7 @@ package workerops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -115,7 +116,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		}
 		job, _ := r.job(round.JobID)
 		d := snap.Dispositions[round.ResultID]
-		if api.WorkerTaskLegStatus(job) == "complete" && d.AccountedAt == "" {
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" {
 			f.UnaccountedComplete = true
 		}
 		if round.CheckpointID != "" {
@@ -196,7 +197,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 	}
 	for _, jobID := range summary.UnaccountedJobs {
 		job, _ := r.job(jobID)
-		if api.WorkerTaskLegStatus(job) == "complete" {
+		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) {
 			f.UnaccountedComplete = true
 			break
 		}
@@ -304,10 +305,7 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 	job, found := r.job(latest.JobID)
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
-		switch api.WorkerTaskLegStatus(job) {
-		case "complete", "partial", "blocked":
-			out.Reported = true
-		}
+		out.Reported = slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(job)))
 		return out, nil
 	}
 	child := w.ChildSessionID
@@ -333,7 +331,9 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 			out.Held, out.Queued = waiting, !waiting
 		case api.WorkerStatusWaiting:
 			out.Parked = true
+		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		default:
+			return nil, fmt.Errorf("workerops: unknown worker status %q", job.Status)
 		}
 	}
 	if child != "" && r.ApprovalWait != nil {

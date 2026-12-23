@@ -250,11 +250,20 @@ func objectExistsInObjectsDir(objDir, oid string) bool {
 	if strings.TrimSpace(objDir) == "" || len(oid) != 40 || !isHexString(oid) {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(objDir, oid[:2], oid[2:])); err == nil {
+	objRoot, err := os.OpenRoot(objDir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = objRoot.Close() }()
+	if _, err := objRoot.Stat(filepath.Join(oid[:2], oid[2:])); err == nil {
 		return true
 	}
-	packDir := filepath.Join(objDir, "pack")
-	entries, err := os.ReadDir(packDir)
+	packDirFile, err := objRoot.Open("pack")
+	if err != nil {
+		return false
+	}
+	entries, err := packDirFile.ReadDir(-1)
+	_ = packDirFile.Close()
 	if err != nil {
 		return false
 	}
@@ -263,10 +272,10 @@ func objectExistsInObjectsDir(objDir, oid string) bool {
 			continue
 		}
 		base := strings.TrimSuffix(de.Name(), ".idx")
-		if _, err := os.Stat(filepath.Join(packDir, base+".pack")); err != nil {
+		if _, err := objRoot.Lstat(filepath.Join("pack", base+".pack")); err != nil {
 			continue
 		}
-		members, comp, err := parsePackIndexOIDs(context.Background(), objDir, filepath.Join(packDir, de.Name()))
+		members, comp, err := parsePackIndexOIDsFromRoot(context.Background(), objDir, objRoot, filepath.Join("pack", de.Name()))
 		if err != nil {
 			continue
 		}

@@ -121,7 +121,7 @@ func TestNonHTTPContractCapabilityGrantsCannotSuppressDetection(t *testing.T) {
 		ChatSessionID: action.Scope.ChatSession(), ProjectDir: action.Scope.ProjectDir,
 		Title: hitl.TitleAllowForThisChat, Coverage: "connections to `api.example.com`",
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		Predicate:   hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "api.example.com"},
+		Predicate:   hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
 		Witness: hitl.ApprovalGrantWitness{
 			FSJailed: action.Execution.Contained.FSJailed, Egress: action.Execution.Contained.Egress,
 		},
@@ -249,7 +249,7 @@ func TestNonHTTPContractCorrelationIDNeverAuthorizationIdentity(t *testing.T) {
 	other := match
 	other.CorrelationID = "corr-2"
 	a, b := action(match), action(other)
-	if hitl.GrantKey(a) != hitl.GrantKey(b) {
+	if hitl.GrantKey(a).String() != hitl.GrantKey(b).String() {
 		t.Fatal("correlation id changed GrantKey")
 	}
 	if !hitl.CurrentActionReviewCovers(a, decision, &other, nil) {

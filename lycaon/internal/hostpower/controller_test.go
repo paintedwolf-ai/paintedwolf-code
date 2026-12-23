@@ -2,6 +2,7 @@ package hostpower
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -142,6 +143,41 @@ func TestControllerConsumesDurableWorkerAndScanEdges(t *testing.T) {
 	}
 }
 
+func TestScanDeliveriesHoldPowerOnlyUntilSettlement(t *testing.T) {
+	t.Parallel()
+	controller := NewWithInhibitor(true, &fakeInhibitor{})
+	defer func() { _ = controller.Close() }()
+	deliver := func(status api.CodeScanStatus, count int) {
+		t.Helper()
+		payload, err := json.Marshal(api.CodeScanEvent{ScanID: "scan", Status: status})
+		if err != nil {
+			t.Fatalf("marshal scan %q: %v", status, err)
+		}
+		if err := controller.ObserveDelivered(api.EventTopicScan, payload); err != nil {
+			t.Fatalf("deliver scan %q: %v", status, err)
+		}
+		if got := controller.Snapshot(); got.ActiveWorkCount != count || got.Inhibiting != (count > 0) {
+			t.Fatalf("scan %q wants %d holds, got %+v", status, count, got)
+		}
+	}
+	active, terminal := api.CodeScanStatusActiveValues(), api.CodeScanStatusTerminalValues()
+	if len(active) == 0 || len(terminal) == 0 {
+		t.Fatal("scan lifecycle has no in-flight or settled states")
+	}
+	for _, status := range api.AllCodeScanStatusValues() {
+		if status.IsActive() == status.IsTerminal() || (status.IsActive() && !status.IsAnswersRequest()) {
+			t.Errorf("inconsistent scan request lifecycle for %q", status)
+		}
+	}
+	for _, end := range append(terminal, "", "future") {
+		for _, status := range active {
+			deliver(status, 1)
+		}
+		deliver(end, 0)
+		deliver(end, 0)
+	}
+}
+
 func TestControllerIgnoresEdgesWithoutIdentity(t *testing.T) {
 	controller := NewWithInhibitor(true, &fakeInhibitor{})
 	defer func() { _ = controller.Close() }()
@@ -248,5 +284,24 @@ func TestControllerWithoutPlatformReportsUnavailable(t *testing.T) {
 	defer func() { _ = controller.Close() }()
 	if got := controller.Snapshot(); got.Supported || got.Unavailable != "sleep inhibition is unavailable on this platform" {
 		t.Fatalf("status without a platform inhibitor = %+v", got)
+	}
+}
+
+func TestObserveDeliveredIgnoresUnrelatedTopicsAndRejectsMalformedPayloads(t *testing.T) {
+	controller := NewWithInhibitor(true, &fakeInhibitor{})
+	defer func() { _ = controller.Close() }()
+
+	if err := controller.ObserveDelivered(api.EventTopicMessage, []byte(`{not-json`)); err != nil {
+		t.Fatalf("unrelated topic returned error: %v", err)
+	}
+	if got := controller.Snapshot(); got.ActiveWorkCount != 0 || got.Inhibiting {
+		t.Fatalf("unrelated topic mutated status: %+v", got)
+	}
+
+	if err := controller.ObserveDelivered(api.EventTopicWorker, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed worker payload = nil error, want decode error")
+	}
+	if err := controller.ObserveDelivered(api.EventTopicScan, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed scan payload = nil error, want decode error")
 	}
 }

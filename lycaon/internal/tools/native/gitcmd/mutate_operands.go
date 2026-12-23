@@ -5,7 +5,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 var mutateForms = map[string]operandRule{
@@ -239,58 +241,18 @@ func cloneOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 	return nil
 }
 
-func effectMode(spec toolcontract.CommandSpecification, c *command, bound commandprogram.BoundArgv) string {
-	if mode, ok := commandmode.SelectMultiMode(spec, bound); ok {
-		return mode
+// selectModes returns the catalog effect mode and the declared operation mode
+// the bound form selects. A form whose catalog declares several effect modes
+// and selects none is refused rather than classed as one of them.
+func selectModes(spec toolcontract.CommandSpecification, c *command, bound commandprogram.BoundArgv) (string, toolcontract.OperationMode, error) {
+	mode, ok := commandmode.SelectMode(spec, bound)
+	if !ok {
+		return "", toolcontract.OperationMode{}, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": spec.Name, "expected_form": spec.Argv}}
 	}
-	switch spec.Name {
-	case "git restore":
-		if has(bound, "-S") && !has(bound, "-W") {
-			return "staged-only"
-		}
-		return "worktree"
-	case "git checkout":
-		if !has(bound, "-b") && !has(bound, "--detach") && (len(c.afterDash) > 0 || (len(c.beforeDash) == 1 && c.beforeDash[0] == ".")) {
-			return "paths"
-		}
-		return "switch-or-create"
-	case "git stash":
-		if len(c.beforeDash) > 0 {
-			switch c.beforeDash[0] {
-			case "show":
-				return "show"
-			case "drop":
-				return "drop"
-			case "apply", "pop":
-				return "apply-pop"
-			}
-		}
-		return "push-save"
-	case "git reset":
-		if has(bound, "--hard") {
-			return "hard"
-		}
-		return "soft-or-mixed"
-	case "git clean":
-		if has(bound, "-n") {
-			return "dry-run"
-		}
-		return "force"
-	case "git worktree":
-		if ops := bound.Operands().Values(); len(ops) > 0 && ops[0] == "add" {
-			return "add"
-		}
-		return "remove-or-prune"
-	case "git push":
-		if has(bound, "--delete") || has(bound, "--force-with-lease") {
-			return "delete-or-lease"
-		}
-		return "push"
-	}
-	if len(spec.Effects) > 0 {
-		return spec.Effects[0].Mode
-	}
-	return ""
+	facts := commandmode.Facts(bound)
+	facts.Pathspec = len(c.afterDash) > 0
+	operation, _ := spec.SelectOperationMode(facts)
+	return mode, operation, nil
 }
 
 func splitDashOperands(spec toolcontract.CommandSpecification, args []string, bound commandprogram.BoundArgv) ([]string, []string) {

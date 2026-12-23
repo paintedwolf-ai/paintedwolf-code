@@ -6,6 +6,7 @@ import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { DenNumberInput } from "../primitives/DenNumberInput.tsx";
 import { DenSelect } from "../primitives/DenSelect.tsx";
 import { SettingsListRow } from "../settings/SettingsListRow.tsx";
+import { THINKING_CAPABILITY_STATE, THINKING_MODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   model: ModelRef;
@@ -23,7 +24,7 @@ export function ThinkingOverrideRow(props: Props) {
   const [editing, setEditing] = createSignal(false);
   const [budget, setBudget] = createSignal<number>();
   const [budgetMode, setBudgetMode] = createSignal(false);
-  const options = () => thinkingOptions(props.capabilities, Boolean(props.project || props.override?.mode === "application"));
+  const options = () => thinkingOptions(props.capabilities, Boolean(props.project || props.override?.mode === THINKING_MODE.APPLICATION));
   const effective = () => props.override ?? props.inherited;
   const valid = () => thinkingOverrideValid(effective(), props.capabilities);
   const enabled = () => Boolean(props.override || editing());
@@ -82,7 +83,7 @@ export function ThinkingOverrideRow(props: Props) {
           >Override this model</DenCheckbox>
         }
       />
-      <Show when={enabled() || props.inherited || options().length === 0 || props.capabilities.state !== "supported"}>
+      <Show when={enabled() || props.inherited || options().length === 0 || props.capabilities.state !== THINKING_CAPABILITY_STATE.SUPPORTED}>
       <div class="den-settings-section">
         <Show when={enabled()}>
           <label class="den-settings-default-model-label" for={`${id}-level`}>Thinking setting</label>
@@ -118,16 +119,16 @@ export function ThinkingOverrideRow(props: Props) {
         <Show when={!valid()}>
           <p class="den-settings-warn" role="alert">This override is unavailable for the current model configuration. Choose a supported setting or remove the override before using this model.</p>
         </Show>
-        <Show when={props.capabilities.state === "unknown"}>
+        <Show when={props.capabilities.state === THINKING_CAPABILITY_STATE.UNKNOWN}>
           <p class="den-settings-hint">Supported thinking settings are unknown. Refresh models or declare the controls in provider configuration.</p>
         </Show>
-        <Show when={props.capabilities.state === "unsupported"}>
+        <Show when={props.capabilities.state === THINKING_CAPABILITY_STATE.UNSUPPORTED}>
           <p class="den-settings-hint">This model connection does not offer thinking controls.</p>
         </Show>
-        <Show when={props.capabilities.state === "supported" && thinkingOptions(props.capabilities, false).length === 0}>
+        <Show when={props.capabilities.state === THINKING_CAPABILITY_STATE.SUPPORTED && thinkingOptions(props.capabilities, false).length === 0}>
           <p class="den-settings-hint">No adjustable thinking settings are available for this model configuration.</p>
         </Show>
-        <Show when={props.capabilities.state === "supported" && options().length > 0}>
+        <Show when={props.capabilities.state === THINKING_CAPABILITY_STATE.SUPPORTED && options().length > 0}>
           <details class="den-settings-hint">
             <summary><span class="den-disclosure-caret" aria-hidden="true" />Supported settings</summary>
             <p>{sourceLabel()}: {thinkingOptions(props.capabilities, false).map((option) => option.label).join(", ") || "No adjustable controls"}.</p>

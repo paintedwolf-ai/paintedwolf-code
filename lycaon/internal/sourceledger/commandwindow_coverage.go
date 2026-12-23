@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -63,7 +65,7 @@ func gapReason(err error, expired, otherwise api.SourceWindowGapReason) api.Sour
 func observedCoverage(rootID, path, folder string, boundaries []sourcesnapshot.Boundary) FolderCoverage {
 	out := FolderCoverage{RootID: rootID, Path: path, Folder: folder, State: api.SourceWindowCoverageComplete}
 	for _, boundary := range boundaries {
-		if boundary.Reason == "scope" && boundary.Detail == sourcescope.ReasonOmitted {
+		if boundary.Reason == sandbox.BoundaryScope && boundary.Detail == sourcescope.ReasonOmitted {
 			continue
 		}
 		out.State = api.SourceWindowCoveragePartial
@@ -154,9 +156,11 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	}
 	var signal *sourcefeed.StagedDelivery
 	if len(coverage) > 0 {
-		signal, err = sourcefeed.EmitProjectSignalTx(ctx, tx, w.projectID, rootRefsOf(w.roots))
-		if err != nil {
-			return err
+		if signalRoots := projectSignalRoots(ctx, q, w); len(signalRoots) > 0 {
+			signal, err = sourcefeed.EmitProjectSignalTx(ctx, tx, w.projectID, signalRoots)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -164,6 +168,32 @@ func (s *Commands) finishWindow(ctx context.Context, w *openCommandWindow, admis
 	}
 	w.receiptPruned = pruned != 0
 	committedSignal = signal
+	return nil
+}
+
+// projectSignalRoots returns the workspace roots to target for live projection
+// invalidation. Outside-only windows have no attached w.roots, so they resolve
+// the project's non-outside roots from the ledger DB (falling back to the
+// outside root) so project views refresh without attaching overlay roots.
+func projectSignalRoots(ctx context.Context, q *db.Queries, w *openCommandWindow) []projectroot.RootRef {
+	if len(w.roots) > 0 {
+		return rootRefsOf(w.roots)
+	}
+	if rows, err := q.ListProjectRoots(ctx, w.projectID); err == nil {
+		refs := make([]projectroot.RootRef, 0, len(rows))
+		for _, row := range rows {
+			if row.Kind == "outside" || row.ID == "" {
+				continue
+			}
+			refs = append(refs, projectroot.RootRef{ID: row.ID, Path: row.Path})
+		}
+		if len(refs) > 0 {
+			return refs
+		}
+	}
+	if w.outside != nil && w.outside.rootID != "" {
+		return []projectroot.RootRef{projectroot.OutsideRef(w.outside.rootID)}
+	}
 	return nil
 }
 

@@ -22,7 +22,9 @@ function installationStatus(state: NativeUpdateState): string {
     case "committed": return "The update is committed and is waiting for running copies of this installation to quit. Reopen this copy if the update remains pending.";
     case "awaiting_startup": return "The update is installed. The previous application is retained until the engine finishes starting successfully.";
     case "recovery_required": return "The update handoff was committed but could not be recorded.";
-    default: return "";
+    case "none":
+    case "failed": return "";
+    default: return "Update state unknown.";
   }
 }
 

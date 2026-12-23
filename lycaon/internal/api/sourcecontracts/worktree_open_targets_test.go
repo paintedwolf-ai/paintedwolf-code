@@ -11,6 +11,7 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -23,7 +24,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func readComparisonSideText(t *testing.T, srv *hostapi.Server, projectID string, selector wire.SourceComparisonSelector, mode string) (wire.SourceComparisonView, string) {
+func readComparisonSideText(t *testing.T, srv *hostapi.Server, projectID string, selector wire.SourceComparisonSelector, mode wire.SourceComparisonDisplayMode) (wire.SourceComparisonView, string) {
 	t.Helper()
 	view := contractfixture.ComparisonViewForTest(t, srv, projectID, selector, mode)
 	if view.State != "ready" {
@@ -76,7 +77,7 @@ func TestWorktreeOpenTargetsHistoricalDiffsRenamesAndSiblingProvenance(t *testin
 	docStore := editordoctest.NewStore(database)
 	var docs *editordoc.Service
 	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)
+		docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects, documentcore.New)
 		d.Source.EditorDocuments = docs
 	})
 	t.Cleanup(func() { _ = docs.Close(context.Background()) })

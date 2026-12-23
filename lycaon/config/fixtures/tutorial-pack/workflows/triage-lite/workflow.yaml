@@ -19,6 +19,7 @@ injects:
     tier: workflow
 phases:
   - id: investigate
+    role: draft
     activity_label: Investigating the problem
     blueprint_write: true
     coordinator_surface: plan_research

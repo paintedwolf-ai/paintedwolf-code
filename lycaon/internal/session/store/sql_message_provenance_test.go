@@ -187,7 +187,7 @@ func TestObservedRowWithOriginCrossBatchAndError(t *testing.T) {
 	}
 	origins, err := st.Transcript.MessageOrigins(ctx, sess.ID, []string{hostAsst.ID})
 	testutil.FailErr(t, "batch origins", err)
-	projected := messageview.TranscriptMessagesWithOrigins(page.Messages, origins)
+	projected := messageview.TranscriptMessagesWithContext(page.Messages, origins, nil)
 	pageAction := projected[0].ToolResult.Action
 	if pageAction == nil || pageAction.Label != eventAction.Label || pageAction.RowTarget != eventAction.RowTarget {
 		t.Fatalf("page action = %+v, want parity with emitted event action = %+v", pageAction, eventAction)

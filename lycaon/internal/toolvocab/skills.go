@@ -1,7 +1,6 @@
 package toolvocab
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"maps"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -111,7 +111,7 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		add(name)
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+		for _, name := range commandmode.MutatingMixedModeInvocationsIn(corpus) {
 			add(name)
 		}
 	}
@@ -465,21 +465,10 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		return false
 	}
 	fp := reader.Fingerprint()
+	in := SkillAdmissionOf(sk)
 	var memoKey string
 	if fp != "" {
-		h := sha256.New()
-		h.Write([]byte(fp))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Name))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Description))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["host_resources"]))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["any_of_tools"]))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Body))
-		memoKey = string(h.Sum(nil))
+		memoKey = fp + "\x00" + in.Key()
 		if cached, ok := skillOfferedForReaderCache.Load(memoKey); ok {
 			return cached
 		}
@@ -509,7 +498,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	}
 	// A host_resources skill needs a tool accepting the field; decide that
 	// before rendering, so an unoffered skill never renders for this reader.
-	if strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
+	if in.HostResources {
 		if hostResTools, _ := vars["runner_host_resources_tools"].([]string); len(hostResTools) == 0 {
 			if memoKey != "" {
 				skillOfferedForReaderCache.Store(memoKey, false)
@@ -518,12 +507,11 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		}
 	}
 	offered := reader.Held()
-	anyOf := sk.AnyOfTools()
-	rendered, renderErr := renderSkillTextProjected(localCache, sk.Body, vars)
+	rendered, renderErr := renderSkillTextProjected(localCache, in.Body, vars)
 	if renderErr != nil {
-		rendered = sk.Body
+		rendered = in.Body
 	}
-	res := evalSkillRenderedReach(c, sk, offered, reader.Requestable(), anyOf, rendered)
+	res := evalSkillRenderedReach(c, in, offered, reader.Requestable(), rendered)
 	if memoKey != "" {
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
@@ -532,14 +520,14 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 
 func evalSkillRenderedReach(
 	c *Catalog,
-	sk skills.Skill,
+	in SkillAdmission,
 	offered map[string]bool,
 	requestable []string,
-	anyOf []string,
 	rendered string,
 ) bool {
+	anyOf := in.AnyOfTools
 	checkText := rendered
-	if desc := strings.TrimSpace(sk.Description); desc != "" {
+	if desc := strings.TrimSpace(in.Description); desc != "" {
 		checkText = desc + "\n" + rendered
 	}
 	analysis := analyzeSkillText(c, checkText)
@@ -556,7 +544,7 @@ func evalSkillRenderedReach(
 		}
 		if !offered[toolreach.ProgramTool] && slices.Contains(requestable, toolreach.ProgramTool) &&
 			!slices.Contains(anyOf, toolreach.ProgramTool) &&
-			strings.TrimSpace(sk.Metadata["authoring_reference"]) != "true" {
+			!in.AuthoringReference {
 			if analysis.hasUnloadedCmdSpans {
 				return false
 			}

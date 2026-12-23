@@ -211,6 +211,22 @@ func renderRunStateVariants(
 	return nil
 }
 
+func mergeCoordinatorWorkspaceRoots(occ map[string]any, st hoststate.CoordinatorState) {
+	if len(st.Roots) == 0 {
+		prompts.MergeWorkspaceRootsVars(occ, nil, "")
+		return
+	}
+	refs := make([]projectroot.RootRef, len(st.Roots))
+	activeID := st.ActiveRootID
+	for i, r := range st.Roots {
+		refs[i] = r.Ref
+		if activeID == "" && r.Ref.IsPrimary {
+			activeID = r.Ref.ID
+		}
+	}
+	prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
+}
+
 func buildCoordinatorStandingVars(
 	st hoststate.CoordinatorState,
 	reader prompts.Reader,
@@ -219,19 +235,7 @@ func buildCoordinatorStandingVars(
 	withGlobsAndVerify bool,
 ) (map[string]any, error) {
 	occ := cloneBaseSpawnVars()
-	if len(st.Roots) > 0 {
-		refs := make([]projectroot.RootRef, len(st.Roots))
-		activeID := ""
-		for i, r := range st.Roots {
-			refs[i] = r.Ref
-			if r.Ref.IsPrimary {
-				activeID = r.Ref.ID
-			}
-		}
-		prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
-	} else {
-		prompts.MergeWorkspaceRootsVars(occ, nil, "")
-	}
+	mergeCoordinatorWorkspaceRoots(occ, st)
 	verifyCmd := ""
 	if withGlobsAndVerify && st.RootCount > 0 {
 		verifyCmd = "./task test:digest"
@@ -584,12 +588,45 @@ func runCoordinatorStandingBoundaryVariants(
 	return nil
 }
 
+// A schema override can independently withhold each local-service grant.
+// Render through a real worker projection, including the no-grants variant.
+func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	meta, ok := s.Schemas.ToolMeta("command")
+	if !ok {
+		return fmt.Errorf("missing command schema for worker capability projections")
+	}
+	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true}
+	for _, removed := range [][]string{
+		nil,
+		{"capability_request.local_listen"},
+		{"capability_request.loopback_connect"},
+		{"capability_request.local_listen", "capability_request.loopback_connect"},
+	} {
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{
+			ProfileID: "implement", Declared: true, Offered: []string{"command"},
+			ProjectedSchemas: map[string]map[string]any{"command": withoutFields(meta.ArgsSchema, removed...)},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := prompts.RenderPersona(ctx, s.Engine(), "implementer", reader, workerPersonaOccurrence(reader, nil)); err != nil {
+			return err
+		}
+		sum.markCase(fmt.Sprintf("implementer command projection without %v", removed))
+		sum.WorkerArtifactCount++
+	}
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
 	cache *hoststate.RenderCache,
 	sum *CartesianSummary,
 ) error {
+	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
 	engine := s.Engine()
 	injRenderer := prompts.NewInjectRenderer(engine)
 	checkedDesc := map[string]bool{}
@@ -707,17 +744,7 @@ func RenderCoordinatorStandingForTest(
 	}
 	if verifyCmd != "" {
 		occ := cloneBaseSpawnVars()
-		if len(st.Roots) > 0 {
-			refs := make([]projectroot.RootRef, len(st.Roots))
-			activeID := ""
-			for i, r := range st.Roots {
-				refs[i] = r.Ref
-				if r.Ref.IsPrimary {
-					activeID = r.Ref.ID
-				}
-			}
-			prompts.MergeWorkspaceRootsVars(occ, refs, activeID)
-		}
+		mergeCoordinatorWorkspaceRoots(occ, st)
 		if mErr := prompts.MergeCoordinatorPromptVars(st.TurnProfile.SurfaceID, prompts.ExecutionModePromptTransition{}, verifyCmd, occ); mErr != nil {
 			return "", mErr
 		}

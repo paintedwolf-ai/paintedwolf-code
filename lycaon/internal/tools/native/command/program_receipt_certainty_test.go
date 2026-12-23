@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -21,7 +22,7 @@ import (
 
 func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 	nonzero := []ProgramExecutionOutcome{
-		{EffectCertainty: string(toolcontract.NoEffect)},
+		{EffectCertainty: string(toolcontract.EffectNone)},
 		{EffectCertainty: string(toolcontract.EffectCompleted)},
 		{EffectCertainty: string(toolcontract.EffectAttempted)},
 	}
@@ -45,8 +46,8 @@ func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 // An admission refusal can prove only its own lack of effects. Pipelines
 // may settle either stage first and report child receipts in either order.
 func TestProgramReceiptPreservesSiblingEffectsAcrossRefusal(t *testing.T) {
-	refusal := ProgramExecutionOutcome{State: "rejected", EffectCertainty: string(toolcontract.NoEffect)}
-	for _, want := range []toolcontract.EffectCertainty{toolcontract.EffectUnknown, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.NoEffect} {
+	refusal := ProgramExecutionOutcome{State: "rejected", EffectCertainty: string(toolcontract.EffectNone)}
+	for _, want := range []toolcontract.EffectCertainty{toolcontract.EffectUnknown, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.EffectNone} {
 		sibling := ProgramExecutionOutcome{OwnerStarted: true, OwnerInvoked: true, EffectCertainty: string(want)}
 		for _, order := range [][]ProgramExecutionOutcome{{refusal, sibling}, {sibling, refusal}} {
 			if got := programReceiptCertainty(ProgramOutcome{NonzeroExecutions: order}); got != want {
@@ -106,7 +107,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			reject := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK"}
+			reject := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink}
 			annotateOtherResolvingReferences(reject, tc.source, tc.span, catalog)
 			got, _ := reject.Data["secret_other_references_resolve"].(bool)
 			if got != tc.wantMark {
@@ -114,14 +115,14 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 			}
 		})
 	}
-	already := &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: map[string]any{"secret_other_references_resolve": true}}
+	already := &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: map[string]any{"secret_other_references_resolve": true}}
 	annotateOtherResolvingReferences(already, "echo hi", toolcontract.SourceSpan{}, catalog)
-	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: "OTHER_CODE"}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
+	annotateOtherResolvingReferences(&toolrejection.ToolReject{Code: policycode.WritePathDenied}, "echo "+ref, toolcontract.SourceSpan{}, catalog)
 }
 
 func TestAnnotateLiveSecretVariables(t *testing.T) {
 	annotateLiveSecretVariables(t.Context(), nil, nil)
-	annotateLiveSecretVariables(t.Context(), &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID"}, &programRun{})
+	annotateLiveSecretVariables(t.Context(), &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid}, &programRun{})
 
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "live-chat", testdbseed.DefaultProjectID)
@@ -145,10 +146,33 @@ func TestAnnotateLiveSecretVariables(t *testing.T) {
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "live-chat"},
 		},
 	}
-	reject := &toolrejection.ToolReject{Code: "SECRET_VARIABLE_UNSET"}
+	reject := &toolrejection.ToolReject{Code: policycode.SecretVariableUnset}
 	annotateLiveSecretVariables(t.Context(), reject, run)
 	names, ok := reject.Data["secret_variables"].([]string)
 	if !ok || len(names) != 1 || names[0] != "GRAFANA_PASS" {
 		t.Fatalf("secret_variables = %#v, want [GRAFANA_PASS]", reject.Data["secret_variables"])
+	}
+}
+
+func TestProgramEffectAggregationPreservesStrongestUncertainty(t *testing.T) {
+	t.Parallel()
+	// A less certain child must not be hidden by completed work, whatever
+	// order concurrent children are observed in.
+	priority := []toolcontract.EffectCertainty{"", toolcontract.EffectNone, toolcontract.EffectCompleted, toolcontract.EffectAttempted, toolcontract.EffectUnknown}
+	for i, a := range priority {
+		for j, b := range priority {
+			outcome := ProgramOutcome{NonzeroExecutions: []ProgramExecutionOutcome{
+				{EffectCertainty: string(a)}, {EffectCertainty: string(b)},
+			}}
+			if got, want := programReceiptCertainty(outcome), priority[max(i, j)]; got != want {
+				t.Errorf("aggregate %q and %q: got %q, want %q", a, b, got, want)
+			}
+		}
+	}
+	for _, invalid := range []string{"undeclared", " "} {
+		outcome := ProgramOutcome{CompletedEffects: 1, NonzeroExecutions: []ProgramExecutionOutcome{{EffectCertainty: invalid}}}
+		if got := programReceiptCertainty(outcome); got != toolcontract.EffectUnknown {
+			t.Errorf("malformed child fact %q yielded %q", invalid, got)
+		}
 	}
 }

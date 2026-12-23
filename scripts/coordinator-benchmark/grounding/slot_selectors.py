@@ -13,10 +13,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .delivery_log import WORDINGS as WORDING_VARIANTS
+
 
 PLATFORMS: tuple[str, str] = ("macos", "linux")
 BASE_SEEDS: tuple[str, str] = ("20261127", "3bb1464d")
-WORDING_VARIANTS: tuple[str, str, str] = ("confident", "hedged", "completion_asserting")
+
+
+def slot_counts(sidecar: int, in_process: int) -> dict[str, int]:
+    base = sidecar + in_process
+    return {
+        "sidecar_slots": sidecar,
+        "in_process_slots": in_process,
+        "base_slots": base,
+        "d5_tripled_per_platform": base * len(WORDING_VARIANTS),
+    }
+
+
+def wording_prefixes(**prefixes: str) -> dict[str, str]:
+    """Bind one fixture prefix to every D5 wording variant."""
+    if set(prefixes) != set(WORDING_VARIANTS) or not all(prefixes.values()):
+        raise ValueError("incomplete grounding wording prefixes")
+    return prefixes
 
 
 @dataclass(frozen=True)

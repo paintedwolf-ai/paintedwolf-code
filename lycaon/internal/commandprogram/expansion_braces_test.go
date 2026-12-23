@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -83,7 +84,7 @@ func TestBraceWordRefusesNamedUserTilde(t *testing.T) {
 	word := parsedWords(t, `: {~fixture-user,x}/y`)[1]
 	_, err := expander.ExpandFields(t.Context(), scope, word)
 	var refusal *ExpansionError
-	if !errors.As(err, &refusal) || refusal.Code != codeSyntaxUnsupported || refusal.Span != word.Span {
+	if !errors.As(err, &refusal) || refusal.Code.String() != policycode.CommandSyntaxUnsupported.String() || refusal.Span != word.Span {
 		t.Fatalf("named-user brace word: %v", err)
 	}
 }

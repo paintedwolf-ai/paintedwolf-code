@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,7 +20,7 @@ var revisedDraft = tools.Definition{
 	}},
 	Contract: toolcontract.Contract{Owner: "fixture", Lifecycle: toolcontract.LifecycleEffectAttempt},
 	Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return "", &toolrejection.ToolReject{Code: "COMMAND_REVISION_CONFLICT", Data: map[string]any{"tool": "publish_draft"}}
+		return "", &toolrejection.ToolReject{Code: policycode.CommandRevisionConflict, Data: map[string]any{"tool": "publish_draft"}}
 	},
 }
 
@@ -103,7 +104,7 @@ func TestAvailabilityComparedAtItsAdmissionStage(t *testing.T) {
 			t.Fatalf("receipts = %+v, want one", res.receipts)
 		}
 		r := res.receipts[0]
-		if r.Invoked || r.Failure == nil || r.Failure.Code != fixture.RefusalCode || r.Failure.Class != api.FailureClassPolicyRejection {
+		if r.Invoked || r.Failure == nil || r.Failure.Code != fixture.RefusalCode.String() || r.Failure.Class != api.FailureClassPolicyRejection {
 			t.Errorf("owner denial receipt = %+v, want a policy refusal before effect", r)
 		}
 		if !AdmissionDenial(receiptWitness(restricted, r)) {

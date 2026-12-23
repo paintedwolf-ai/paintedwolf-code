@@ -10,7 +10,7 @@ vi.mock("../../platform/runtime.ts", async (original) => ({
   ...await original<typeof import("../../platform/runtime.ts")>(),
   isTauriRuntime: () => true, tauriPlatform: () => "macos",
 }));
-vi.mock("../../platform/files/reveal-in-file-manager.ts", async (original) => ({ ...await original<typeof import("../../platform/files/reveal-in-file-manager.ts")>(), revealInFileManager: reveal }));
+vi.mock("../../platform/files/reveal-in-file-manager.ts", async (original) => ({ ...await original<typeof import("../../platform/files/reveal-in-file-manager.ts")>(), revealInFileManager: reveal, revealTypedPathInFileManager: reveal }));
 
 const connection = {
   baseUrl: "http://127.0.0.1:8787",
@@ -66,9 +66,7 @@ describe("ReportBugDialog", () => {
     fireEvent.click(screen.getByTestId("open-in-file-manager"));
     flush();
     await waitFor(() => {
-      expect(reveal).toHaveBeenCalledWith("/tmp/report-bundle.zip", [
-        "/tmp/report-bundle.zip",
-      ]);
+      expect(reveal).toHaveBeenCalledWith("/tmp/report-bundle.zip");
     });
 
     fireEvent.click(screen.getByTestId("report-bug-open-issues"));

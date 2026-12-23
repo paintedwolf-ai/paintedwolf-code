@@ -95,12 +95,15 @@ func TestToolCallSyntaxErrorGrammar(t *testing.T) {
 
 func TestShippedParserDiagnostics(t *testing.T) {
 	policy := shippedToolCallRejections(t)
-	for _, tc := range []struct{ raw, diagnostic string }{
-		{"{\"content\":\"line\nbreak\"}", "unescaped_newline"},
-		{`{"content":"a\qb"}`, "invalid_escape"},
-		{`{"content":`, "unexpected_end"},
-		{`{"content":"\u12G4"}`, ""},
-		{`{"content":"say "hi""}`, ""},
+	for _, tc := range []struct {
+		raw        string
+		diagnostic failure.ToolCallJSONDiagnostic
+	}{
+		{"{\"content\":\"line\nbreak\"}", failure.ToolCallJSONDiagnosticUnescapedNewline},
+		{`{"content":"a\qb"}`, failure.ToolCallJSONDiagnosticInvalidEscape},
+		{`{"content":`, failure.ToolCallJSONDiagnosticUnexpectedEnd},
+		{`{"content":"\u12G4"}`, failure.ToolCallJSONDiagnosticNone},
+		{`{"content":"say "hi""}`, failure.ToolCallJSONDiagnosticNone},
 	} {
 		var args map[string]any
 		err := json.Unmarshal([]byte(tc.raw), &args)
@@ -116,15 +119,18 @@ func TestShippedParserDiagnostics(t *testing.T) {
 
 func TestShippedParserDiagnosticsAcrossGoVersions(t *testing.T) {
 	policy := shippedToolCallRejections(t)
-	for _, tc := range []struct{ message, diagnostic string }{
-		{`invalid character '\n' in string literal`, "unescaped_newline"},
-		{`invalid character 'q' in string escape code`, "invalid_escape"},
-		{`invalid character 'G' in \u hexadecimal character escape`, ""},
-		{`invalid character '\n' in string`, "unescaped_newline"},
-		{"invalid escape sequence `\\q` in string", "invalid_escape"},
-		{"invalid escape sequence `\\u12G4` in string", ""},
-		{`invalid escape sequence "\\ " in string`, "invalid_escape"},
-		{`invalid escape sequence "\\u12 4" in string`, ""},
+	for _, tc := range []struct {
+		message    string
+		diagnostic failure.ToolCallJSONDiagnostic
+	}{
+		{`invalid character '\n' in string literal`, failure.ToolCallJSONDiagnosticUnescapedNewline},
+		{`invalid character 'q' in string escape code`, failure.ToolCallJSONDiagnosticInvalidEscape},
+		{`invalid character 'G' in \u hexadecimal character escape`, failure.ToolCallJSONDiagnosticNone},
+		{`invalid character '\n' in string`, failure.ToolCallJSONDiagnosticUnescapedNewline},
+		{"invalid escape sequence `\\q` in string", failure.ToolCallJSONDiagnosticInvalidEscape},
+		{"invalid escape sequence `\\u12G4` in string", failure.ToolCallJSONDiagnosticNone},
+		{`invalid escape sequence "\\ " in string`, failure.ToolCallJSONDiagnosticInvalidEscape},
+		{`invalid escape sequence "\\u12 4" in string`, failure.ToolCallJSONDiagnosticNone},
 	} {
 		rejection, ok := policy.Match(tc.message)
 		if !ok || rejection.Kind != providerprofile.ToolCallArgumentsUnparsed || rejection.Diagnostic != tc.diagnostic {

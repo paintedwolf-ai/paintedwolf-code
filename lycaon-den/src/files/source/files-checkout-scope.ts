@@ -12,6 +12,20 @@ export function workspaceRootCheckout(projectId: string, rootId: string): Worksp
   return projectFilesStateIfPresent(projectId.trim())?.rootCheckouts[rootId.trim()];
 }
 
+/** A displayed root can lag behind the workspace during a checkout switch. */
+export function rootOpenScope(
+  projectId: string,
+  roots: readonly { path: string }[],
+  root: { id: string; path: string },
+) {
+  const checkout = workspaceRootCheckout(projectId, root.id);
+  return {
+    projectId,
+    projectRoots: roots.map((r) => r.path),
+    worktreeId: checkout?.path === root.path ? checkout.worktreeId : undefined,
+  };
+}
+
 /** Use the root's worktree ID when it shows the project folder. Otherwise use the repository's. */
 function projectFolderWorktreeId(projectId: string, rootId: string): string | undefined {
   const root = workspaceRootCheckout(projectId, rootId);

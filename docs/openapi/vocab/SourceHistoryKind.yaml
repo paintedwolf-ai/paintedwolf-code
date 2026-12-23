@@ -1,0 +1,12 @@
+# SourceHistoryKind: stored in source_history_entries.kind.
+name: SourceHistoryKind
+go_package: lycaon/internal/db
+go_const_prefix: SourceHistoryKind
+description: The file operation a source history entry records.
+values:
+  - id: create
+  - id: rename
+  - id: move
+  - id: copy
+  - id: trash
+  - id: delete

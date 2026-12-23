@@ -16,7 +16,7 @@ import (
 func TestNestedIgnoreFileChangeRereadsOnlyItsDirectory(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	for _, name := range []string{"pkg/keep.go", "pkg/gen/out.go", "other/a.go", "other/b.go", "other/c.go"} {
 		writeSource(t, root, name, "package x // "+name+"\n")
 	}
@@ -64,7 +64,7 @@ func TestWideBurstFoldsIntoItsDirectories(t *testing.T) {
 	store := openSnapshotStore(t)
 	store.deltas.pathLimit = 8
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "keep.go", "package keep\n")
 	changed := make([]string, 0, 20)
 	for i := range 20 {
@@ -103,7 +103,7 @@ func TestBurstFoldingToTheRootSurveys(t *testing.T) {
 	store := openSnapshotStore(t)
 	store.deltas.pathLimit = 2
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	names := []string{"a.go", "b.go", "c.go", "d.go"}
 	for _, name := range names {
 		writeSource(t, root, name, "package x\n")

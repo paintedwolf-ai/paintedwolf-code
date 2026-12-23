@@ -1,8 +1,19 @@
+import * as ts from "typescript";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
+  calleeName,
+  findCallExpressions,
+  findFunction,
+  findJsxElements,
+  getJsxAttribute,
+  isBinaryComparison,
+} from "../test/ast-helpers.ts";
+import {
   denSrc,
+  denTypeScriptFile,
+  shellCorpus,
   shellSource,
   type InvariantEntry,
 } from "./common.ts";
@@ -35,15 +46,32 @@ function assertSplit03(): void {
 function assertSplit04(): void {
   const collapse = readSourceText(join(denSrc, "shell/responsive-collapse.ts"));
   expect(collapse).toContain("export function stageOpenWindowDeficitPx");
-  const dock = readSourceText(join(denSrc, "components/shell/LayoutDock.tsx"));
-  const tile = dock.slice(dock.indexOf("function PlacementTile"));
-  expect(tile.length).toBeGreaterThan(0);
-  expect(tile).not.toMatch(/disabled/);
+  const dockAst = denTypeScriptFile("components/shell/LayoutDock.tsx").ast;
+  const placementTile = findFunction(dockAst, "PlacementTile");
+  expect(placementTile).toBeDefined();
+  for (const el of findJsxElements(placementTile!)) {
+    expect(getJsxAttribute(el, "disabled")).toBeUndefined();
+  }
+  const files = shellCorpus();
   const shell = shellSource();
   expect(shell).toContain("const claimStageChrome");
   expect(shell).toMatch(/widenWindowBy\(stageChromeDeficitPx\(/);
-  expect(shell).toMatch(/claimStageChrome\(placement === "split"/);
-  expect(shell).toMatch(/claimStageChrome\(stagePlacementMode\(\) === "split"/);
+
+  const claimCalls = files.flatMap((file) => findCallExpressions(file.ast, "claimStageChrome"));
+  const hasPlacementSplitClaim = claimCalls.some((call) => {
+    const lhs = isBinaryComparison(call.arguments[0], ts.SyntaxKind.EqualsEqualsEqualsToken, "split");
+    return lhs !== null && ts.isIdentifier(lhs) && lhs.text === "placement";
+  });
+  const hasModeSplitClaim = claimCalls.some((call) => {
+    const lhs = isBinaryComparison(call.arguments[0], ts.SyntaxKind.EqualsEqualsEqualsToken, "split");
+    return (
+      lhs !== null &&
+      ts.isCallExpression(lhs) &&
+      calleeName(lhs.expression) === "stagePlacementMode"
+    );
+  });
+  expect(hasPlacementSplitClaim).toBe(true);
+  expect(hasModeSplitClaim).toBe(true);
 }
 
 function assertSplit05(): void {

@@ -21,7 +21,7 @@ func TestSearchFindsAbbreviatedDeclarationOutsideDependencies(t *testing.T) {
 		t.Fatalf("hits = %+v, want one declaration", resp.Hits)
 	}
 	got := resp.Hits[0]
-	if got.HitKind != search.HitKindSymbol || got.Source != search.SourceCode || got.ProjectID != p.ID || got.RootID != p.Roots[0].ID {
+	if got.HitKind != wire.SearchHitKindSymbol || got.Source != search.SourceCode || got.ProjectID != p.ID || got.RootID != p.Roots[0].ID {
 		t.Fatalf("hit identity = %+v", got)
 	}
 	if got.Title != "ParseConfig" || got.Context != "internal/config/parse.go:3" || got.Path != "internal/config/parse.go" || got.Line != 3 {
@@ -50,7 +50,7 @@ func TestSearchAnswersOneTermWithDeclarationsAndContent(t *testing.T) {
 	if len(contractfixture.HitsOfKind(resp, search.HitKindCode)) == 0 {
 		t.Fatalf("hits = %+v, want the content lines too", resp.Hits)
 	}
-	if resp.Hits[0].HitKind != search.HitKindSymbol {
+	if resp.Hits[0].HitKind != wire.SearchHitKindSymbol {
 		t.Fatalf("first hit = %+v, want the exact declaration to rank first", resp.Hits[0])
 	}
 	facetKinds := map[string]int{}

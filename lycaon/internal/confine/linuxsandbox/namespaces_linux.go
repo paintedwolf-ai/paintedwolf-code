@@ -10,6 +10,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// NamespaceKinds lists every namespace the helper creates.
+func NamespaceKinds() []string {
+	return []string{NamespaceUser, NamespaceMount, NamespacePID, NamespaceNet, NamespaceIPC}
+}
+
 // Inside identifies the PID 1 relay in the workspace's private user namespace.
 func Inside(plan Plan) bool {
 	host := plan.Attest.HostNamespaces[NamespaceUser]

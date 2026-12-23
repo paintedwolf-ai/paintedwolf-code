@@ -214,7 +214,10 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 	testutil.WaitFor(t, "remounted mountpoint coverage complete", func() bool {
 		cov := reg.Coverage(root)
-		return cov.Watching && !cov.Faulted && cov.Complete
+		if cov.Faulted {
+			t.Fatalf("remounted mountpoint watcher faulted unexpectedly: %+v", cov)
+		}
+		return cov.Watching && cov.Complete
 	})
 
 	mu.Lock()
