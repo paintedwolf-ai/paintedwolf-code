@@ -11,7 +11,7 @@ import (
 
 func (b *serveBuilder) wireWorkers() error {
 	return b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
-		Git:       b.git.mgr,
+		Git:       b.storage.Git,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
 		Storage:   b.storage,

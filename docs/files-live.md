@@ -53,10 +53,11 @@ Payloads live in a device-wide, content-addressed store, published before the da
 
 ## File and folder lifecycle
 
-Create, rename, move, duplicate and move to Trash form a bounded lifecycle history with Undo and Redo, separate from text undo. Locations are directory identities, so moving a folder changes one relationship without touching its descendants.
+Create, rename, move, duplicate, move to Trash and making a read-only file editable form a bounded lifecycle history with Undo and Redo, separate from text undo. Locations are directory identities, so moving a folder changes one relationship without touching its descendants.
 
 - Moves are native renames; Undo moves the same entry back and refuses an occupied destination. A cross-filesystem move holds the original until a verified copy is published.
 - Deletion uses the system Trash (Foundation on macOS, the freedesktop.org layout on Linux), never permanent removal as a fallback.
+- A permission change keeps both modes; Undo restores the earlier one and leaves the text alone. A file with other hard links is refused, for a person as for the agent, because the change would reach names nobody sees.
 - An agent's removal inside an attached root moves the entry aside into `.paintedwolf/recovery/` as one undoable action, under a bounded quota.
 - Requests are journaled by operation id. Disconnecting does not cancel one, and startup never replays a deletion that had not started.
 

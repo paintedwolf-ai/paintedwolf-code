@@ -309,7 +309,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		deps.Source.FileOperations.HoldBeforeWorkForTest(hold)
 	}
 	b.sessions.Manager.ToolContext.SetSourceMutations(sourceMutations)
-	worktreeInventory := worktrees.New(b.storage.Database, worktrees.Options{Git: b.git.mgr})
+	worktreeInventory := worktrees.New(b.storage.Database, worktrees.Options{Git: b.storage.Git})
 	deps.Source.Worktrees = worktreeInventory
 	b.sessions.Manager.ToolContext.SetCheckoutUsage(worktrees.NewToolUsageRecorder(worktreeInventory))
 	editorStore := editordoc.NewStoreAt(b.storage.Database, b.storage.Directory)

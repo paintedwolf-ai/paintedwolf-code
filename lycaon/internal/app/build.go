@@ -34,7 +34,6 @@ import (
 )
 
 type gitRuntime struct {
-	mgr      *git.Manager
 	status   *git.StatusCache
 	repoSets *git.RepoSetCache
 }

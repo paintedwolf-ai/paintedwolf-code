@@ -49,8 +49,7 @@ func (b *serveBuilder) wireWorkflows() error {
 }
 
 func (b *serveBuilder) wireWorkflowScanServices() error {
-	b.git.mgr = git.NewManager()
-	b.git.status = git.NewStatusCache(b.git.mgr)
+	b.git.status = git.NewStatusCache(b.storage.Git)
 	releaseGitStatus := b.git.status.RegisterRepochangeObserver()
 	b.startup.resources.Track("git-status-observer", 22, func(context.Context) error { releaseGitStatus(); return nil })
 	b.git.repoSets = git.NewRepoSetCache(git.DefaultStatusCacheTTL)
@@ -67,7 +66,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 		ModuleRoot:            b.catalog.ModuleRoot,
 		Events:                b.events.Outbox,
 		Publisher:             b.events.Publisher,
-		GitMgr:                b.git.mgr,
+		GitMgr:                b.storage.Git,
 		Snapshots:             snapshotStore,
 		Settings:              b.settings.Service,
 		Projects:              b.storage.Projects,

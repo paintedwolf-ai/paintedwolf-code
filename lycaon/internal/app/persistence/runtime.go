@@ -39,6 +39,7 @@ type Runtime struct {
 	Sessions     *store.Repositories
 	Projects     *project.SQLRegistry
 	SourceLedger *sourceledger.Store
+	Git          *git.Manager
 	WebIndex     *webindex.Store
 	UpgradeReady func() error
 	// CommitObserver sees each write transaction on the store as it commits.
@@ -116,10 +117,11 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 	b.Projects = project.NewSQLRegistry(b.Database)
 	releasePolicyRoots := wireAgentPolicyRoots(ctx, b.Projects)
 	b.resources.Track("agent-policy-roots", 160, func(context.Context) error { releasePolicyRoots(); return nil })
+	b.Git = git.NewManager()
 	b.SourceLedger = sourceledger.New(b.Database, filepath.Join(b.Directory, enginepaths.SourceContentDirName), sourceledger.Timing{After: time.After})
 	b.SourceLedger.Content.SetGuard(b)
 	b.SourceLedger.SetContentWithheld(floorCatalogContent(db.New(b.Database)))
-	b.SourceLedger.Git.SetGitReader(gitStateReader{mgr: git.NewManager()})
+	b.SourceLedger.Git.SetGitReader(gitStateReader{mgr: b.Git})
 	b.trackSourceStorage()
 	return nil
 }

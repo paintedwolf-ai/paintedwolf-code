@@ -54,6 +54,9 @@ type RuntimeConfig struct {
 	SkillLookup tools.SkillLookup
 	// Rerank blends the decision engine into task-ranked tool results.
 	Rerank decide.Reranker
+	// Git serves every reader and changer of repositories in this process; an
+	// isolated runtime keeps its own.
+	Git *git.Manager
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
 	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
@@ -86,7 +89,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	}
 	commandRunner := hostcmd.NewRunner()
 
-	gitMgr := git.NewManager()
+	gitMgr := cfg.Git
+	if gitMgr == nil {
+		gitMgr = git.NewManager()
+	}
 	surveyCat, err := survey.LoadCatalog(survey.CatalogDir())
 	if err != nil {
 		return nil, fmt.Errorf("survey catalog: %w", err)
