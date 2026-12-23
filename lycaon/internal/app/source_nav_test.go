@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
-	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,7 +60,6 @@ func TestCommandReadGivesOneNoteAboutItsFolder(t *testing.T) {
 	notes.SetPipeline(pipeline)
 	notes.SetSources(nil, nil, nil, feedback, nil)
 	notes.SetSurface(noopTurnSurface{})
-	notes.SetSourceNav(sourcenav.NewService())
 
 	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
 	const cmd = "cat pkg/target.go"

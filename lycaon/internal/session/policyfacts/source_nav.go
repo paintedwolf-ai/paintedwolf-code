@@ -11,23 +11,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetSourceNav binds the source navigation evaluator for post-invoke notes.
-func (m *Service) SetSourceNav(svc *sourcenav.Service) {
-	if m != nil {
-		m.sourceNav = svc
-	}
-}
-
 // BeginSourceNavTurn establishes authoritative turn ownership for sessionID.
 func (m *Service) BeginSourceNavTurn(sessionID, turnID string) {
-	if m != nil && m.sourceNav != nil {
+	if m != nil {
 		m.sourceNav.BeginTurn(sessionID, turnID)
 	}
 }
 
 // EndSourceNavTurn releases authoritative turn ownership when turnID is still active.
 func (m *Service) EndSourceNavTurn(sessionID, turnID string) {
-	if m != nil && m.sourceNav != nil {
+	if m != nil {
 		m.sourceNav.EndTurn(sessionID, turnID)
 	}
 }
@@ -48,10 +41,6 @@ func (m *Service) observeSourceNavigation(
 	if tool != "command" && tool != "python" {
 		return sourcenav.PendingNote{}, false
 	}
-	svc := m.sourceNav
-	if svc == nil {
-		return sourcenav.PendingNote{}, false
-	}
 	enabled := m.effectiveSourceNavPolicies(ctx, sess.ID)
 	if len(enabled) == 0 {
 		return sourcenav.PendingNote{}, false
@@ -67,7 +56,7 @@ func (m *Service) observeSourceNavigation(
 	if strings.TrimSpace(obs.InvocationID) == "" {
 		obs.InvocationID = firstNonEmptyTrimmed(meta.OccurrenceKey, meta.ToolCallID)
 	}
-	pending, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	pending, ok := m.sourceNav.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:       sess.ID,
 		TurnID:          turnID,
 		CallerID:        callerID,
@@ -94,7 +83,7 @@ func firstNonEmptyTrimmed(values ...string) string {
 }
 
 func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) {
-	if m == nil || m.sourceNav == nil {
+	if m == nil {
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
