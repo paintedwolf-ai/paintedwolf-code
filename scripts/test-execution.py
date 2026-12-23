@@ -323,22 +323,45 @@ class Queue:
         return None
 
     def inherited_admission(self, entry):
+        resource_fd = os.environ.get("PW_TEST_RESOURCE_FD", "")
+        if resource_fd:
+            try:
+                raw = os.pread(int(resource_fd), 1 << 20, 0)
+                op = json.loads(raw.decode("utf-8").strip())
+            except (OSError, ValueError, json.JSONDecodeError) as error:
+                raise ValueError(f"cannot read parent resource custody: {error}") from error
+            if (not isinstance(op, dict) or op.get("state") != "running"
+                    or op.get("batch") != entry["ticket"]
+                    or not isinstance(op.get("locks"), list)
+                    or type(op.get("workers")) is not int or op["workers"] < 1):
+                raise ValueError("invalid or mismatched parent resource custody")
+            return {
+                "locks": op["locks"],
+                "shared_locks": op.get("shared_locks", []),
+                "workers": op["workers"],
+            }
         from verification_resources import entries as reservations
         with self.locked():
             ops = [op for op in reservations(self, lock_file)
                    if op.get("batch") == entry["ticket"] and op.get("state") == "running"]
-        if ops:
-            locks = sorted({lock for op in ops for lock in op.get("locks", ())})
-            shared = [lock for lock in locks
-                      if all(lock in op.get("shared_locks", ()) for op in ops if lock in op.get("locks", ()))]
-            workers = max(op.get("workers", 1) for op in ops)
-            return {"locks": locks, "shared_locks": shared, "workers": workers}
-        admission = entry.get("admission") or {}
-        return {
-            "locks": admission.get("locks", ["*"]),
-            "shared_locks": admission.get("shared_locks", []),
-            "workers": admission.get("workers", entry.get("workers", 1)),
-        }
+        if len(ops) == 1:
+            op = ops[0]
+            return {
+                "locks": op.get("locks", []),
+                "shared_locks": op.get("shared_locks", []),
+                "workers": op.get("workers", 1),
+            }
+        if len(ops) > 1:
+            raise ValueError("ambiguous parent custody: multiple running reservations without PW_TEST_RESOURCE_FD")
+        admission = entry.get("admission")
+        if (isinstance(admission, dict) and isinstance(admission.get("locks"), list)
+                and type(admission.get("workers")) is int and admission["workers"] >= 1):
+            return {
+                "locks": admission["locks"],
+                "shared_locks": admission.get("shared_locks", []),
+                "workers": admission["workers"],
+            }
+        raise ValueError("missing parent custody admission metadata")
 
 
 class Lease:
@@ -471,14 +494,15 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
     parent = queue.inherited_entry()
     if parent is not None:
         if thinmint_plan is not None:
+            from verification_resources import demand
             parent_admission = queue.inherited_admission(parent)
             _assert_within_parent(name, spec, parent_admission)
             ceiling = min(int(parent_admission["workers"]), worker_budget(os.environ))
-            grant = admission_ceiling(thinmint_plan, ceiling)
+            grant = demand(spec, admission_ceiling(thinmint_plan, ceiling))
             child_env, prepared_command = prepare_execution(thinmint_plan, command, os.environ, grant)
             env = foreground_git_environment(child_env)
             os.execvpe(prepared_command[0], prepared_command, env)
-        if spec is EXCLUSIVE or "*" in spec.get("locks", ()):
+        if name.startswith("thinmint-"):
             parent_admission = queue.inherited_admission(parent)
             _assert_within_parent(name, spec, parent_admission)
         os.execvpe(command[0], command, os.environ)

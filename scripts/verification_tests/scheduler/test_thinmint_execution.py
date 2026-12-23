@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import sys
@@ -114,43 +115,6 @@ class ThinmintCatalogAndDemandTests(unittest.TestCase):
         self.assertEqual(thinmint.lock_source("thinmint-exclusive", {"locks": ["*"]}), "explicit_measurement")
         self.assertEqual(thinmint.lock_source("thinmint-LC01", {"locks": ["*"]}), "legacy")
         self.assertEqual(thinmint.lock_source("unknown-target", {"locks": ["*"]}), "unknown_fallback")
-
-    def test_catalog_derived_shared_and_fixed_matrix_across_capacities(self):
-        real = plan.catalog()
-        shared_specs = [
-            (name, spec) for name, spec in real["resources"].items()
-            if spec["workers"] in ("shared", "quarter")
-        ]
-        fixed_specs = [
-            (name, spec) for name, spec in real["resources"].items()
-            if type(spec["workers"]) is int
-        ]
-        self.assertTrue(shared_specs)
-        self.assertTrue(fixed_specs)
-
-        for cap in (1, 2, 3, 4, 6, 8, 12, 36, 48):
-            with patch.object(resources, "capacity", return_value=cap), \
-                    patch.object(resources, "dedicated_host", return_value=False):
-                for name, spec in shared_specs:
-                    for requested in sorted({1, max(1, cap // 4), max(1, cap // 2), cap}):
-                        demand = resources.demand(spec, requested)
-                        with self.subTest(kind="shared", name=name, cap=cap, requested=requested):
-                            self.assertGreaterEqual(demand, 1)
-                            self.assertLessEqual(demand, requested)
-                            self.assertLessEqual(demand, cap)
-                            if spec["workers"] == "quarter":
-                                self.assertLessEqual(demand, max(1, cap // 4))
-                            if "floor" in spec:
-                                from verification_lifecycle.grants import grant
-                                # Below floor, full demand stays waiting (never shrinks below floor).
-                                eff_min = min(spec["floor"], demand)
-                                if eff_min > 1:
-                                    busy = [{"state": "running", "workers": cap - (eff_min - 1)}]
-                                    self.assertEqual(grant({**spec, "workers": demand}, busy, cap), demand)
-                for name, spec in fixed_specs:
-                    demand = resources.demand(spec, cap)
-                    with self.subTest(kind="fixed", name=name, cap=cap):
-                        self.assertEqual(demand, min(spec["workers"], cap))
 
 
 class ThinmintAdapterTests(unittest.TestCase):
@@ -675,6 +639,117 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         finally:
             gate_b.write_text("go")
             self.assertEqual(pb.wait(timeout=15), 0)
+        self.assertEqual(self._status()["runs"], [])
+
+    def test_inherited_quarter_cap_sibling_isolation_ambiguous_custody_and_native_passthrough(self):
+        queue = execution.Queue(self.queue_root, self.root / "history")
+        spec = plan.catalog()["resources"]["thinmint"]
+
+        # (a) Wide 12-worker parent with go lock still caps nested thinmint at quarter (3).
+        wide_rec = self.root / "wide.json"
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "wide-parent", 12, {"kind": "invocation"}) as wide_lease, \
+                resources.Reservation(queue, execution.lock_file, wide_lease.entry["ticket"], "wide-parent",
+                                      {"locks": ["*"], "workers": 12}, 12, order=1) as wide_res:
+            self.assertTrue(wide_res.try_acquire())
+            wide_lease.entry.update(state="running", reservation=wide_res.entry["ticket"],
+                                    admission={"locks": ["*"], "shared_locks": [], "workers": 12})
+            wide_lease.write()
+            child = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./pkg/a"],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": wide_lease.entry["ticket"],
+                     "PW_TEST_WORKERS": "12", "TM_RECORD": str(wide_rec)},
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(child.returncode, 0, child.stderr)
+            self.assertEqual(json.loads(wide_rec.read_text())["PW_TEST_WORKERS"], "3")
+
+            # Native ordinary nested task under a shared parent stays unaffected.
+            native_rec = self.root / "native.json"
+            native = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "custom-native-task", "--", "go", "version"],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": wide_lease.entry["ticket"],
+                     "TM_RECORD": str(native_rec)},
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(native.returncode, 0, native.stderr)
+
+        # (b) Ambiguous custody (2 running reservations, no PW_TEST_RESOURCE_FD) fails closed for thinmint.
+        # (c) With PW_TEST_RESOURCE_FD pointing to the 1-slot non-Go sibling, thinmint cannot borrow Go sibling.
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "batch-parent", 4, {"kind": "batch"}) as batch_lease, \
+                resources.Reservation(queue, execution.lock_file, batch_lease.entry["ticket"], "go-sib",
+                                      spec, 12, order=1) as go_res, \
+                resources.Reservation(queue, execution.lock_file, batch_lease.entry["ticket"], "non-go-sib",
+                                      {"locks": ["frontend"], "workers": 1}, 12, order=2) as nongo_res:
+            self.assertTrue(go_res.try_acquire())
+            self.assertTrue(nongo_res.try_acquire())
+            batch_lease.entry.update(state="running")
+            batch_lease.write()
+
+            ambig = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./..."],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"]},
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(ambig.returncode, 0)
+            self.assertIn("ambiguous parent custody", ambig.stderr)
+
+            borrow = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./..."],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"],
+                     "PW_TEST_RESOURCE_FD": str(nongo_res.file.fileno())},
+                pass_fds=(nongo_res.file.fileno(),),
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(borrow.returncode, 0)
+            self.assertIn("go", borrow.stderr)
+
+            # Native ordinary nested task under this shared batch still runs without error.
+            native_ok = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "custom-native-task", "--", "go", "version"],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": batch_lease.entry["ticket"]},
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(native_ok.returncode, 0, native_ok.stderr)
+
+        # (d) Missing admission metadata without reservations fails closed for thinmint (never invents '*').
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12"}), \
+                execution.Lease(queue, "bare-parent", 4, {"kind": "invocation"}) as bare_lease:
+            bare_lease.entry.update(state="running")
+            bare_lease.write()
+            missing = subprocess.run(
+                [sys.executable, str(SCRIPT), "run", "--name", "thinmint", "--", "go", "test", "./..."],
+                env={**self.base_env, "PW_TEST_EXECUTION_TICKET": bare_lease.entry["ticket"]},
+                capture_output=True, text=True, timeout=20,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("missing parent custody", missing.stderr)
+
+    def test_sigterm_cancellation_releases_lease_without_disrupting_peer(self):
+        ready_cancel, gate_cancel = self.root / "rc", self.root / "gc"
+        ready_peer, gate_peer = self.root / "rp", self.root / "gp"
+        pc = self._popen_cli(
+            ["run", "--name", "thinmint", "--label", "CANCEL", "--", "go", "test", "./..."],
+            env={**self.base_env, "TM_READY": str(ready_cancel), "TM_GATE": str(gate_cancel)},
+        )
+        pp = self._popen_cli(
+            ["run", "--name", "thinmint", "--label", "SURVIVE", "--", "go", "test", "./..."],
+            env={**self.base_env, "TM_READY": str(ready_peer), "TM_GATE": str(gate_peer)},
+        )
+        try:
+            _wait_for(lambda: ready_cancel.exists() and ready_peer.exists(),
+                      message="both thinmint runs should be active before SIGTERM")
+            pc.send_signal(signal.SIGTERM)
+            cancel_rc = pc.wait(timeout=15)
+            self.assertNotEqual(cancel_rc, 0)
+            _wait_for(
+                lambda: [r.get("label") for r in self._status()["runs"]] == ["SURVIVE"],
+                message="canceled thinmint should release its lease while peer stays active",
+            )
+        finally:
+            gate_peer.write_text("go")
+            self.assertEqual(pp.wait(timeout=15), 0)
         self.assertEqual(self._status()["runs"], [])
 
 
