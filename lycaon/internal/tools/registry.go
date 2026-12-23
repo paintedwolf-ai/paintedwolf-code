@@ -3,7 +3,6 @@ package tools
 
 import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 
 	"sync"
 	"sync/atomic"
