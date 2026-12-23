@@ -50,7 +50,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	if err != nil {
 		t.Fatalf("BuildMatcher: %v", err)
 	}
