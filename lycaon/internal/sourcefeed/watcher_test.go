@@ -18,6 +18,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// watcherReport is a delivered event whose changes all came from the watcher.
+func watcherReport(root string, paths ...string) repochange.Event {
+	event := repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged}
+	for _, path := range paths {
+		event.Changes = append(event.Changes, repochange.WorktreeChange{Path: path, Source: repochange.SourceWatcher})
+	}
+	return event
+}
+
 func TestProjectWatchOverflowPublishesOneInvalidation(t *testing.T) {
 	cap := &capturePub{}
 	t.Cleanup(Bind(cap))
@@ -223,10 +232,7 @@ func TestProjectWatchPublishesWatcherResyncWithoutPaths(t *testing.T) {
 	}
 	w.changes = newChangeConverger(10*time.Millisecond, 50*time.Millisecond, w.flushExternalChanges)
 	t.Cleanup(func() { w.changes.close(t.Context()) })
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged,
-		Paths: []string{"."}, Source: repochange.SourceWatcher,
-	})
+	w.observe(t.Context(), watcherReport(root, "."))
 	testutil.WaitFor(t, "one batch is published", func() bool { return len(cap.batches()) == 1 })
 	batches := cap.batches()
 	if !batches[0].Resync || len(batches[0].Changes) != 0 {
@@ -259,10 +265,7 @@ func TestProjectWatchFiltersGitMetadataSegments(t *testing.T) {
 	w := &projectWatch{callbacks: &workscope.Group{}, projectID: "metadata-filter", roots: []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}}
 	w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
 	t.Cleanup(func() { w.changes.close(t.Context()) })
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Paths: []string{".git", ".git/HEAD", "nested/.git/config", ".gitignore", ".github/workflows/build.yml", "nested/.gitkeep"},
-	})
+	w.observe(t.Context(), watcherReport(root, ".git", ".git/HEAD", "nested/.git/config", ".gitignore", ".github/workflows/build.yml", "nested/.gitkeep"))
 	w.changes.close(t.Context())
 	var paths []string
 	for _, event := range cap.events() {
@@ -289,10 +292,7 @@ func TestProjectWatchSuppressesPublishedWriteEcho(t *testing.T) {
 		WorkspaceKind: api.SourceWorkspaceKindProject, Path: "host.txt", AbsPath: filepath.Join(root.Path, "host.txt"),
 		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginUser,
 	})
-	w.observe(t.Context(), repochange.Event{
-		ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Paths: []string{"host.txt", "external.txt"},
-	})
+	w.observe(t.Context(), watcherReport(root.Path, "host.txt", "external.txt"))
 	w.changes.close(t.Context())
 	events := cap.events()
 	if len(events) != 2 || events[0].Path != "host.txt" || events[0].Origin != api.SourceChangeOriginUser ||

@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestWatchStartResyncPrecedesCompleteCoverage(t *testing.T) {
 	release := sync.OnceFunc(func() { close(finish) })
 	t.Cleanup(release)
 	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == root && event.Source == SourceWatcher {
+		if event.ProjectDir == root && slices.Contains(event.Sources(), SourceWatcher) {
 			entered <- event
 			<-finish
 		}

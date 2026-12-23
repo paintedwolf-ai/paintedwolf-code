@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,7 +78,7 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
 	// Retire each observed stream to exercise settlement without coverage.
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-		if event.ProjectDir == f.Dir && event.Source == repochange.SourceWatcher && !fixture.continuousCoverage.Load() {
+		if event.ProjectDir == f.Dir && slices.Contains(event.Sources(), repochange.SourceWatcher) && !fixture.continuousCoverage.Load() {
 			repochange.CloseRoot(f.Dir)
 		}
 	}))

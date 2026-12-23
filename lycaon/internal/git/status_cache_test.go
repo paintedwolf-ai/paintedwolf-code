@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -119,7 +120,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 		Paths:      []string{"a.txt"},
 		Source:     repochange.SourceMutation,
 	})
-	if cache.LastChangeSignal(dir) != repochange.SourceMutation {
+	if !slices.Equal(cache.LastChangeSignal(dir), []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("LastChangeSignal=%q", cache.LastChangeSignal(dir))
 	}
 	miss, err := cache.GetOrLoad(context.Background(), dir, false)
@@ -130,7 +131,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	if miss.CacheHit {
 		t.Fatal("expected miss after WorktreeChanged")
 	}
-	if miss.ChangeSignal != repochange.SourceMutation {
+	if !slices.Equal(miss.ChangeSignal, []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("ChangeSignal=%q", miss.ChangeSignal)
 	}
 }
