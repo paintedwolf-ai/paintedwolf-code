@@ -30,7 +30,6 @@ func (b *serveBuilder) wireResultReaders() error {
 			return worker.TaskRootRefs(ctx, task, b.storage.Projects)
 		},
 		Promotion: b.sessions.Manager.Promotion,
-		Preview:   b.worker.merge.PreviewFindings,
 	})
 	if err != nil {
 		return err

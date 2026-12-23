@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,26 +33,6 @@ func (s *MergeService) registerReconcilePaths(sessionID string, assessment Promo
 	}
 	if len(paths) > 0 {
 		s.Reconcile.SetMergeReconcilePaths(sessionID, paths)
-	}
-}
-
-func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.WorkerMergeResult) {
-	if s == nil || out == nil {
-		return
-	}
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
-		s.reviews.replace(jobID, nil)
-		s.previews.drop(jobID)
-	}
-	if s.Reconcile == nil {
-		return
-	}
-	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
-		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
-	}
-	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
-		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
 }
 
@@ -245,8 +224,7 @@ func (s *MergeService) finalizeLandedBase(ctx context.Context, jobID string) {
 	if !ok || base == nil {
 		return
 	}
-	s.reviews.replace(jobID, nil)
-	s.previews.drop(jobID)
+	s.forgetPreview(base.ParentSessionID, jobID)
 	s.finalizeMergedOverlay(ctx, base, jobID, obligation.Plan{})
 	if _, err := s.Lanes.Refresh(ctx, base, s.taskRootRefs(ctx, base)); err != nil {
 		slog.WarnContext(ctx, "lane refresh after a stacked promotion deferred", "job_id", jobID, "err", err)

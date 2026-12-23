@@ -14,12 +14,24 @@ import (
 
 // PreviewSnapshot is overlay-level fields from the latest preview_overlay / promote_overlay.
 type PreviewSnapshot struct {
+	ID string
+	// Current reports that every project file the preview read is unchanged.
+	Current       bool
 	PromoteOrder  api.WorkerPromoteOrderKind
 	PromoteAfter  []string
 	BlockedBy     []string
 	CleanPaths    []string
 	ConflictPaths []string
 }
+
+// PreviewState is whether a result's latest preview still holds.
+type PreviewState string
+
+const (
+	PreviewCurrent       PreviewState = "current"
+	PreviewStale         PreviewState = "stale"
+	PreviewNeverComputed PreviewState = "never_computed"
+)
 
 // Result is what a worker's records say about one job's result.
 type Result struct {
@@ -73,9 +85,12 @@ type SharedPath struct {
 type Entry struct {
 	JobID, Handle, Worker, AgentType string
 	Paths                            []Path
-	PreviewKnown                     bool
-	Order                            api.WorkerPromoteOrderKind
-	CleanPaths, ConflictPaths        []string
+	// Preview says whether the result's latest preview still holds, and
+	// PreviewID names it. Only a current one orders results and sorts paths.
+	Preview                   PreviewState
+	PreviewID                 string
+	Order                     api.WorkerPromoteOrderKind
+	CleanPaths, ConflictPaths []string
 	// After must land before this result: the results it builds on, and those
 	// its preview puts first. Before are those its preview puts after it.
 	After, Before []string
@@ -149,18 +164,14 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		line := expand(task, src.Lookup, src.Accepts)
 		bases[named.Handle] = carriers(line.unlanded, named.Handle)
 		entry.After = slices.Clone(bases[named.Handle])
-		if src.Preview != nil {
-			if snap, ok := src.Preview(task.ID); ok {
-				entry.PreviewKnown = true
-				entry.Order = snap.PromoteOrder
-				entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named.Handle), named.Handle)
-				// A result never lands before what it builds on, whatever a preview of one round found.
-				entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named.Handle), func(id string) bool {
-					return slices.Contains(bases[named.Handle], id)
-				})
-				entry.ConflictPaths = slices.Clone(snap.ConflictPaths)
-				entry.CleanPaths = slices.Clone(snap.CleanPaths)
-			}
+		if snap := src.preview(&entry); snap.Current {
+			entry.Order = snap.PromoteOrder
+			entry.After = appendMissing(entry.After, carriers(snap.PromoteAfter, named.Handle), named.Handle)
+			// A result never lands before what it builds on, whatever a preview of one round found.
+			entry.Before = slices.DeleteFunc(carriers(snap.BlockedBy, named.Handle), func(id string) bool {
+				return slices.Contains(bases[named.Handle], id)
+			})
+			entry.ConflictPaths, entry.CleanPaths = slices.Clone(snap.ConflictPaths), slices.Clone(snap.CleanPaths)
 		}
 		entry.Reason = Refuse(task.MergeStatus, named.Refused, line.refusal)
 		entry.Promotable = entry.Reason == ""
@@ -205,7 +216,7 @@ func (p Plan) Wire() api.OverlayMergePlan {
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
 			OverlayID: e.Handle, Worker: e.Worker, AgentType: e.AgentType, ChangedPaths: changed,
 			CleanPaths: e.CleanPaths, ConflictPaths: e.ConflictPaths, PromoteOrder: e.Order,
-			PromoteAfter: e.After, BlockedBy: e.Before, PreviewStale: !e.PreviewKnown,
+			PromoteAfter: e.After, BlockedBy: e.Before, PreviewStale: e.Preview != PreviewCurrent,
 		})
 	}
 	return out
@@ -245,6 +256,25 @@ func promotableOverlayLeg(task api.WorkerTask) bool {
 	}
 	status, declared := task.Result.DeclaredStatus()
 	return declared && status.IsSucceeded()
+}
+
+// preview reads the entry's latest preview and records its state.
+func (src Sources) preview(e *Entry) PreviewSnapshot {
+	e.Preview = PreviewNeverComputed
+	if src.Preview == nil {
+		return PreviewSnapshot{}
+	}
+	snap, ok := src.Preview(e.JobID)
+	switch {
+	case !ok:
+		return PreviewSnapshot{}
+	case snap.Current:
+		e.Preview = PreviewCurrent
+	default:
+		e.Preview = PreviewStale
+	}
+	e.PreviewID = snap.ID
+	return snap
 }
 
 func (src Sources) paths(task api.WorkerTask) []Path {

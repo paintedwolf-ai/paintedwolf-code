@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -123,9 +124,8 @@ type MergeService struct {
 	Accounted func(sessionID string, jobIDs []string)
 	// Lanes keeps a worker's lane through landing and rejection; its next
 	// round refreshes or resets it.
-	Lanes    *WorkerLanes
-	reviews  checkpointReviews
-	previews previewRecords
+	Lanes   *WorkerLanes
+	reviews checkpointReviews
 }
 
 // PreviewForSession assesses one overlay without changing state.
@@ -210,8 +210,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.previews.record(jobID, assessment)
-	s.recordPromoteOutput(sessionID, jobID, &out)
+	s.recordPreview(sessionID, task, &out, assessment, s.taskRootRefs(ctx, task))
 	return out, nil
 }
 
@@ -374,7 +373,7 @@ type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
 	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
-	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)
+	RecordPreview(sessionID, jobID string, found overlayplan.PreviewSnapshot, unchanged func() bool)
 	ClearPromotePathStatus(sessionID, jobID string)
 }
 type PromoteCapture interface {

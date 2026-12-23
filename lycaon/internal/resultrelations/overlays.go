@@ -18,15 +18,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Values of overlay_conflicts.status and overlay_conflicts.preview.
+// Values of overlay_conflicts.status.
 const (
 	StatusConflict = "conflict"
 	StatusClean    = "clean"
 	StatusUnknown  = "unknown"
-
-	PreviewCurrent       = "current"
-	PreviewStale         = "stale"
-	PreviewNeverComputed = "never_computed"
 )
 
 func (r reader) overlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, error) {
@@ -157,7 +153,7 @@ func (r reader) promotionOrder(ctx context.Context, req recordrelations.Request)
 		}
 		row := recordrelations.PromotionOrderRow{
 			OverlayId: e.Handle, TaskId: stringPtr(e.JobID), OrderKind: stringPtr(string(e.Order)),
-			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Reason)),
+			Promotable: flag(e.Promotable), Reason: stringPtr(string(e.Reason)), Preview: string(e.Preview),
 		}
 		if e.Position > 0 {
 			position := int64(e.Position)
@@ -212,20 +208,12 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) ([]recordrel
 	for _, c := range changes {
 		status[path{c.RootID, c.Rel}] = StatusUnknown
 	}
-	found, previewed := r.src.Preview(ctx, task)
-	state := PreviewNeverComputed
-	if previewed {
-		state = PreviewStale
+	roots := r.src.Roots(ctx, task)
+	for _, p := range overlayplan.ResolvePaths(roots, e.CleanPaths) {
+		status[path{p.RootID, p.Rel}] = StatusClean
 	}
-	if found.Current {
-		state = PreviewCurrent
-		roots := r.src.Roots(ctx, task)
-		for _, p := range overlayplan.ResolvePaths(roots, found.Clean) {
-			status[path{p.RootID, p.Rel}] = StatusClean
-		}
-		for _, p := range overlayplan.ResolvePaths(roots, found.Conflict) {
-			status[path{p.RootID, p.Rel}] = StatusConflict
-		}
+	for _, p := range overlayplan.ResolvePaths(roots, e.ConflictPaths) {
+		status[path{p.RootID, p.Rel}] = StatusConflict
 	}
 	at := slices.SortedFunc(maps.Keys(status), func(a, b path) int {
 		return cmp.Or(cmp.Compare(a.root, b.root), cmp.Compare(a.rel, b.rel))
@@ -234,7 +222,7 @@ func (r reader) conflicts(ctx context.Context, e overlayplan.Entry) ([]recordrel
 	for _, p := range at {
 		out = append(out, recordrelations.OverlayConflictsRow{
 			OverlayId: e.Handle, RootId: p.root, Path: p.rel, Status: status[p],
-			Preview: state, PreviewId: stringPtr(found.ID), RowUntrusted: true,
+			Preview: string(e.Preview), PreviewId: stringPtr(e.PreviewID), RowUntrusted: true,
 		})
 	}
 	return out, nil

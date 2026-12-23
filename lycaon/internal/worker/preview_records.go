@@ -1,16 +1,17 @@
 package worker
 
 import (
-	"context"
 	"crypto/sha256"
 	"io/fs"
-	"sync"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// previewTarget is what a preview observed at one path of the project.
+// previewTarget is what a preview observed at one project file.
 type previewTarget struct {
 	exists bool
 	mode   fs.FileMode
@@ -24,83 +25,52 @@ func observedTarget(content []byte, exists bool, mode fs.FileMode) previewTarget
 	return previewTarget{exists: true, mode: mode.Perm(), sum: sha256.Sum256(content)}
 }
 
-// previewRecord is the latest preview of one result: what it found and the
-// project files it found it against.
-type previewRecord struct {
-	id       string
-	clean    []string
-	conflict []string
-	targets  map[string]previewTarget
-}
-
-type previewRecords struct {
-	mu    sync.Mutex
-	byJob map[string]previewRecord
-}
-
-func (r *previewRecords) record(jobID string, assessment PromoteAssessment) {
-	rec := previewRecord{
-		id: "preview-" + uuid.NewString(), clean: append([]string(nil), assessment.CleanPaths...),
-		targets: make(map[string]previewTarget, len(assessment.primary)),
+// recordPreview keeps what a preview of a result found, with the project files
+// it found it against.
+func (s *MergeService) recordPreview(sessionID string, task *api.WorkerTask, out *api.WorkerMergeResult, assessment PromoteAssessment, roots []projectroot.RootRef) {
+	if s.Reconcile == nil {
+		return
+	}
+	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
+		s.Reconcile.RecordPromotePathStatus(sessionID, task.ID, rows)
+	}
+	found := overlayplan.PreviewSnapshot{
+		ID: "preview-" + uuid.NewString(), PromoteOrder: out.PromoteOrder, PromoteAfter: out.PromoteAfter, BlockedBy: out.BlockedBy,
+		CleanPaths: assessment.CleanPaths,
 	}
 	for _, c := range assessment.Conflicts {
-		rec.conflict = append(rec.conflict, c.Path)
+		found.ConflictPaths = append(found.ConflictPaths, c.Path)
 	}
+	s.Reconcile.RecordPreview(sessionID, task.ID, found, projectUnchanged(task, assessment, roots))
+}
+
+// projectUnchanged reports, whenever it is asked, whether every project file
+// the assessment read is as it was then.
+func projectUnchanged(task *api.WorkerTask, assessment PromoteAssessment, roots []projectroot.RootRef) func() bool {
+	promote := PromoteRootsForTask(task, roots)
+	targets := make(map[string]previewTarget, len(assessment.primary))
 	for path, at := range assessment.primary {
-		rec.targets[path] = observedTarget(at.content, at.exists, at.mode)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.byJob == nil {
-		r.byJob = map[string]previewRecord{}
-	}
-	r.byJob[jobID] = rec
-}
-
-func (r *previewRecords) get(jobID string) (previewRecord, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rec, ok := r.byJob[jobID]
-	return rec, ok
-}
-
-func (r *previewRecords) drop(jobID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.byJob, jobID)
-}
-
-// PreviewFindings is what a result's latest preview found, by display path.
-type PreviewFindings struct {
-	ID              string
-	Clean, Conflict []string
-	// Current reports that every project file the preview read is unchanged.
-	Current bool
-}
-
-// PreviewFindings returns the latest preview of a job's result. It reads the
-// previewed files to judge currency and never runs a preview.
-func (s *MergeService) PreviewFindings(ctx context.Context, task *api.WorkerTask) (PreviewFindings, bool) {
-	if s == nil || task == nil {
-		return PreviewFindings{}, false
-	}
-	rec, ok := s.previews.get(task.ID)
-	if !ok {
-		return PreviewFindings{}, false
-	}
-	out := PreviewFindings{ID: rec.id, Clean: rec.clean, Conflict: rec.conflict, Current: true}
-	promote := PromoteRootsForTask(task, s.taskRootRefs(ctx, task))
-	for path, then := range rec.targets {
 		identity, err := promote.locateIdentity(task, path)
 		if err != nil {
-			out.Current = false
-			break
+			return func() bool { return false }
 		}
-		content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
-		if err != nil || observedTarget(content, exists, mode) != then {
-			out.Current = false
-			break
-		}
+		targets[identity.Primary] = observedTarget(at.content, at.exists, at.mode)
 	}
-	return out, true
+	return func() bool {
+		for file, then := range targets {
+			content, exists, mode, err := readOptionalPromoteFile(file)
+			if err != nil || observedTarget(content, exists, mode) != then {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// forgetPreview drops the preview of a result that takes no landing.
+func (s *MergeService) forgetPreview(sessionID, jobID string) {
+	s.reviews.replace(jobID, nil)
+	if s.Reconcile != nil {
+		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
+	}
 }

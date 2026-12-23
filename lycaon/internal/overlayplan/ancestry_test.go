@@ -138,7 +138,7 @@ func TestEveryResultHasAPlaceOrAReason(t *testing.T) {
 			latest[worker] = id
 			tasks = append(tasks, task)
 			src.Results[id] = overlayplan.Result{WorkerID: worker, Handle: id, Round: int64(i), Shelved: rng.IntN(5) == 0}
-			previews[id] = overlayplan.PreviewSnapshot{PromoteAfter: pick(), BlockedBy: pick()}
+			previews[id] = overlayplan.PreviewSnapshot{Current: true, PromoteAfter: pick(), BlockedBy: pick()}
 		}
 		src.Preview = func(id string) (overlayplan.PreviewSnapshot, bool) { return previews[id], true }
 		built := overlayplan.Build(planned, tasks, src)

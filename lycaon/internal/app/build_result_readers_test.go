@@ -29,9 +29,6 @@ func TestResultReadersNeedEverySource(t *testing.T) {
 		},
 		Roots:     func(context.Context, *api.WorkerTask) []projectroot.RootRef { return nil },
 		Promotion: promotionstate.New(),
-		Preview: func(context.Context, *api.WorkerTask) (worker.PreviewFindings, bool) {
-			return worker.PreviewFindings{}, false
-		},
 	}
 	if _, err := resultReaderBinder(store, whole); err != nil {
 		t.Fatalf("a host with every source does not start: %v", err)

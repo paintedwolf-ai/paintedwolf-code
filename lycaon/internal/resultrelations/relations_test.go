@@ -122,7 +122,7 @@ func newHost(t *testing.T) *host {
 		Workers: func(tx *sql.Tx) workerops.Reader {
 			return workerops.NewReader(workerrecords.New(db.InSnapshot(tx)), h.services.Tasks.In(tx), nil, nil)
 		},
-		Roots: roots, Promotion: promotion, Preview: h.merge.PreviewFindings,
+		Roots: roots, Promotion: promotion,
 	}
 	return h
 }
@@ -399,31 +399,36 @@ func TestOverlayRelationsKeepRootsApartAndNeverPreview(t *testing.T) {
 		t.Fatalf("a worker reads %+v", mine)
 	}
 
-	conflicts := func(status, preview string) *string {
+	conflicts := func(status string, preview overlayplan.PreviewState) *string {
 		t.Helper()
 		found := rows(t, h.readers(two.session).OverlayConflicts)
-		if len(found) != 1 || found[0].Status != status || found[0].Preview != preview {
+		if len(found) != 1 || found[0].Status != status || found[0].Preview != string(preview) {
 			t.Fatalf("conflicts = %+v, want %s from a %s preview", found, status, preview)
+		}
+		// Only a preview that still holds orders results.
+		placed := rows(t, h.readers(two.session).PromotionOrder)
+		if len(placed) != 1 || placed[0].Preview != string(preview) || (placed[0].OrderKind != nil) != (preview == overlayplan.PreviewCurrent) {
+			t.Fatalf("promotion order = %+v from a %s preview", placed, preview)
 		}
 		return found[0].PreviewId
 	}
-	if id := conflicts(resultrelations.StatusUnknown, resultrelations.PreviewNeverComputed); id != nil {
+	if id := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed); id != nil {
 		t.Fatalf("no preview has id %s", *id)
 	}
-	conflicts(resultrelations.StatusUnknown, resultrelations.PreviewNeverComputed)
+	conflicts(resultrelations.StatusUnknown, overlayplan.PreviewNeverComputed)
 	preview := func() {
 		t.Helper()
 		_, err := h.merge.PreviewForSession(t.Context(), coordinator, two.task.ID, "", nil)
 		testutil.FailErr(t, "preview", err)
 	}
 	preview()
-	first := conflicts(resultrelations.StatusClean, resultrelations.PreviewCurrent)
+	first := conflicts(resultrelations.StatusClean, overlayplan.PreviewCurrent)
 	write(t, filepath.Join(h.roots["root-a"], "main.go"), "package main // someone else\n")
-	if again := conflicts(resultrelations.StatusUnknown, resultrelations.PreviewStale); first == nil || again == nil || *first != *again {
+	if again := conflicts(resultrelations.StatusUnknown, overlayplan.PreviewStale); first == nil || again == nil || *first != *again {
 		t.Fatalf("reading a stale preview ran another: %v then %v", first, again)
 	}
 	preview()
-	if second := conflicts(resultrelations.StatusConflict, resultrelations.PreviewCurrent); second == nil || *second == *first {
+	if second := conflicts(resultrelations.StatusConflict, overlayplan.PreviewCurrent); second == nil || *second == *first {
 		t.Fatalf("a new preview kept id %v", second)
 	}
 }

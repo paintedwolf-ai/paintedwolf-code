@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,15 +43,13 @@ type Sources struct {
 	// Roots are the roots a job's paths are spelled against.
 	Roots     func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
 	Promotion Promotion
-	// Preview is the latest preview of a job's result; it never runs one.
-	Preview func(ctx context.Context, task *api.WorkerTask) (worker.PreviewFindings, bool)
 }
 
 // Check reports a source the host left out.
 func (s Sources) Check() error {
 	for name, missing := range map[string]bool{
 		"snapshot": s.Snapshot == nil, "tasks": s.Tasks == nil, "workers": s.Workers == nil,
-		"roots": s.Roots == nil, "promotion": s.Promotion == nil, "preview": s.Preview == nil,
+		"roots": s.Roots == nil, "promotion": s.Promotion == nil,
 	} {
 		if missing {
 			return fmt.Errorf("result relations have no %s source", name)

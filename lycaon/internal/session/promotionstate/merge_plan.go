@@ -61,12 +61,7 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 	}
 	src := overlayplan.Sources{
 		Results: results,
-		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) {
-			order, after, blocked, clean, conflict, ok := m.OverlayPreviewSnapshot(sessionID, jobID)
-			return overlayplan.PreviewSnapshot{
-				PromoteOrder: order, PromoteAfter: after, BlockedBy: blocked, CleanPaths: clean, ConflictPaths: conflict,
-			}, ok
-		},
+		Preview: func(jobID string) (overlayplan.PreviewSnapshot, bool) { return m.Preview(sessionID, jobID) },
 	}
 	if roots := from.Roots; roots != nil {
 		src.Roots = func(task api.WorkerTask) []projectroot.RootRef { return roots(ctx, &task) }
