@@ -456,7 +456,7 @@ func (e *py09RevisionEditorBridge) CaptureDraft(_ context.Context, rootID, _, re
 }
 
 func (e *py09RevisionEditorBridge) PublishDraft(
-	_ context.Context, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
+	_ context.Context, _, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -113,11 +113,12 @@ func buildPortablePythonService(ctx context.Context, matcher *secretmatch.Matche
 		return nil, fmt.Errorf("create durable receipt store: %w", err)
 	}
 	return portablepython.NewService(ctx, portablepython.ServiceConfig{
-		ScratchRoot:    filepath.Join(retainedRoot, "portable-python", "scratch"),
-		SecretScreener: screener,
-		RetainedStore:  retainedStore,
-		StreamPort:     streamPort,
-		ReceiptSink:    receiptStore,
+		ScratchRoot:          filepath.Join(retainedRoot, "portable-python", "scratch"),
+		SecretScreener:       screener,
+		RetainedStore:        retainedStore,
+		StreamPort:           streamPort,
+		ReceiptSink:          receiptStore,
+		SettlementReceiptDir: filepath.Join(retainedRoot, "portable-python", "settlement-receipts"),
 	})
 }
 

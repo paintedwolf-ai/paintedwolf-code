@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +41,8 @@ func openStagedReceiptDB(t *testing.T) (string, string, *db.Store, *pythoneviden
 	return dbPath, sess.ID, conn, pythonevidence.NewSQLReceiptStore(conn)
 }
 
+var stagedAcceptanceCallSeq atomic.Int64
+
 func runRegisteredPythonWithOut(
 	t *testing.T,
 	ctx context.Context,
@@ -48,6 +51,9 @@ func runRegisteredPythonWithOut(
 	tc tools.ToolContext,
 ) (portablepython.ToolResponse, *tools.ToolInvocationOut, api.ActionDescriptor, error) {
 	t.Helper()
+	if tc.Identity.ToolCallID != "" {
+		tc.Identity.ToolCallID = fmt.Sprintf("%s-%d", tc.Identity.ToolCallID, stagedAcceptanceCallSeq.Add(1))
+	}
 	out := &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
 	raw, err := rt.Host.Registry.Run(ctx, "python", args, tc)

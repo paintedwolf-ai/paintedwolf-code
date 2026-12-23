@@ -20,6 +20,9 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 	accepted := map[string]workspaceRequestFrame{
 		`{"action":"connect","root":"@db/src.db"}`:                                                       {Action: "connect", Root: "@db/src.db"},
 		`{"action":"rollback","connection":"c"}`:                                                         {Action: "rollback", Connection: "c"},
+		`{"action":"commit","connection":"c"}`:                                                           {Action: "commit", Connection: "c"},
+		`{"action":"execute","connection":"c","sql":"q","begin":true}`:                                   {Action: "execute", Connection: "c", SQL: "q", Begin: true},
+		`{"action":"execute","connection":"c","begin":false,"sql":"q","values":[]}`:                      {Action: "execute", Connection: "c", SQL: "q"},
 		`{"action":"close","connection":"c"}`:                                                            {Action: "close", Connection: "c"},
 		`{"action":"execute","connection":"c","sql":"q"}`:                                                {Action: "execute", Connection: "c", SQL: "q"},
 		`{"action":"fetch","connection":"c","cursor":"k","count":32}`:                                    {Action: "fetch", Connection: "c", Cursor: "k", Count: 32},
@@ -30,7 +33,7 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 	}
 	for payload, want := range accepted {
 		got, err := parseWorkspaceFrame([]byte(payload))
-		if err != nil || got.Action != want.Action || got.Connection != want.Connection || got.Root != want.Root || got.SQL != want.SQL || got.Cursor != want.Cursor || got.Count != want.Count || !slices.Equal(got.Values, want.Values) || len(got.Named) != len(want.Named) {
+		if err != nil || got.Action != want.Action || got.Connection != want.Connection || got.Root != want.Root || got.SQL != want.SQL || got.Cursor != want.Cursor || got.Count != want.Count || got.Begin != want.Begin || !slices.Equal(got.Values, want.Values) || len(got.Named) != len(want.Named) {
 			t.Errorf("%s = %+v, %v; want %+v", payload, got, err, want)
 		}
 	}
@@ -44,6 +47,8 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 		`{"action":"execute","connection":"c","sql":"q","values":[{"t":"i"}]}`, `{"action":"execute","connection":"c","sql":"q","values":[{"t":"i","x":"1"}]}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[1]}`, `{"action":"execute","connection":"c","sql":"q","values":[{"t":"i","v":"1"}}`,
 		`{"action":"execute","connection":"c","sql":"q","named":{"x":{"t":"s"}}}`, `{"action":"rollback","connection":"c","values":[]}`,
+		`{"action":"commit"}`, `{"action":"commit","connection":"c","begin":true}`, `{"action":"execute","connection":"c","sql":"q","begin":1}`,
+		`{"action":"execute","connection":"c","sql":"q","begin":true,"begin":true}`, `{"action":"fetch","connection":"c","cursor":"k","count":1,"begin":true}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[` + strings.Repeat(`{"t":"n","v":""},`, 999) + `{"t":"n","v":""}]}`,
 		`{"action":"connect","root":"` + strings.Repeat("r", workspaceRequest) + `"}`,
 	}
@@ -138,8 +143,8 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	}
 }
 
-// One connection and one cursor exist at a time, each addressed by its own
-// handle; statements and fetches are counted and rows return typed.
+// Independent connections each hold at most one active cursor, addressed by
+// their own handles; statements and fetches are counted and rows return typed.
 func TestWorkspaceSessionProtocol(t *testing.T) {
 	d, _ := newDeviceProbe(t)
 	s := d.session
@@ -157,8 +162,13 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	connected, err := call(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"})
 	testutil.FailErr(t, "connect", err)
 	conn := connected.Connection
-	if _, err := call(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"}); err == nil {
-		t.Fatal("opened a second connection")
+	secondConnReply, err := call(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"})
+	testutil.FailErr(t, "connect second", err)
+	if secondConnReply.Connection == "" || secondConnReply.Connection == conn {
+		t.Fatalf("second connection handle = %q, first = %q", secondConnReply.Connection, conn)
+	}
+	if _, err := call(workspaceRequestFrame{Action: "close", Connection: secondConnReply.Connection}); err != nil {
+		t.Fatalf("close second connection: %v", err)
 	}
 	if _, err := call(workspaceRequestFrame{Action: "execute", Connection: "forged", SQL: "VALUES(1)"}); err == nil {
 		t.Fatal("accepted a forged connection")
@@ -189,12 +199,12 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	page, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 32})
 	testutil.FailErr(t, "fetch", err)
 	want := [][]wireValue{{{"i", "7"}, {"s", "a"}, {"n", ""}, {"f", "2.5"}, {"b", "AP8="}}}
-	if !page.Done || len(page.Rows) != 1 || !slices.Equal(page.Rows[0], want[0]) || s.cursor != nil {
+	if !page.Done || len(page.Rows) != 1 || !slices.Equal(page.Rows[0], want[0]) || s.connections[conn].cursor != nil {
 		t.Fatalf("page = %+v", page)
 	}
 	second, err := call(workspaceRequestFrame{Action: "execute", Connection: conn, SQL: "VALUES(1),(2)"})
 	testutil.FailErr(t, "execute again", err)
-	if _, err := call(workspaceRequestFrame{Action: "close_cursor", Connection: conn, Cursor: second.Cursor}); err != nil || s.cursor != nil {
+	if _, err := call(workspaceRequestFrame{Action: "close_cursor", Connection: conn, Cursor: second.Cursor}); err != nil || s.connections[conn].cursor != nil {
 		t.Fatalf("close cursor: %v", err)
 	}
 	if _, err := call(workspaceRequestFrame{Action: "close_cursor", Connection: conn, Cursor: second.Cursor}); err == nil {
@@ -206,7 +216,7 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	if s.usage.Statements != 7 || s.usage.Rows != 1 {
 		t.Fatalf("usage = %+v, want 7 statements and 1 row", s.usage)
 	}
-	if _, err := call(workspaceRequestFrame{Action: "close", Connection: conn}); err != nil || s.reader != nil || s.connectionID != "" {
+	if _, err := call(workspaceRequestFrame{Action: "close", Connection: conn}); err != nil || len(s.connections) != 0 {
 		t.Fatalf("close: %v", err)
 	}
 	if _, err := call(workspaceRequestFrame{Action: "rollback", Connection: conn}); err == nil {
@@ -231,11 +241,11 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	}
 	connect := []byte(`{"action":"connect","root":"@db/src.db"}`)
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply(connect); got.Error != "limit" || s.reader != nil {
+	if got := reply(connect); got.Error != "limit" || len(s.connections) != 0 {
 		t.Fatalf("over byte account = %+v", got)
 	}
 	s.usage.Bytes, s.usage.Requests = 0, 32768
-	if got := reply(connect); got.Error == "" || s.reader != nil {
+	if got := reply(connect); got.Error == "" || len(s.connections) != 0 {
 		t.Fatalf("over request bound = %+v", got)
 	}
 	s.usage.Requests = 0

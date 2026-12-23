@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -17,8 +18,10 @@ import (
 )
 
 // Only the intersection of the Python workspace and the managed database
-// snapshot is visible. A raw broker is never copied to the guest.
-func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
+// snapshot is visible. A raw broker is never copied to the guest. Python
+// stages writes only where both its own write access and the command's
+// database write authority hold.
+func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string, pythonWrites bool) func(context.Context, string) (portablepython.Databases, error) {
 	f := tc.Host.Databases
 	reach := toolreach.FromContext(ctx)
 	if f == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
@@ -27,7 +30,10 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
 	}
+	write := pythonWrites && databaseWrites(ctx, b, tc)
 	bindings := map[string]string{}
+	writable := map[string]bool{}
+	entries := map[string]workspace.Entry{}
 	var keys, order []string
 	for _, entry := range f.Entries() {
 		for _, root := range roots {
@@ -41,9 +47,23 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 				return nil
 			}
 			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+			entries[entry.Name] = entry
+			if write && !entry.ReadOnly() {
+				writable[entry.Name] = true
+			}
 			keys = append(keys, entry.Key)
 			order = append(order, entry.Name)
 		}
+	}
+	// Admit the read-only records mount alongside workspace-matched roots (and
+	// in no-root sessions) without widening writable authority.
+	if rec, err := f.Lookup(workspace.RecordsName); err == nil && rec.Records() && rec.Name != "" {
+		if bindings[rec.Name] != "" {
+			return nil
+		}
+		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
+		keys = append(keys, rec.Key)
+		order = append(order, rec.Name)
 	}
 	if len(keys) == 0 {
 		return nil
@@ -69,10 +89,50 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		}
 		parser := sourceparse.New()
 		budget := projectpaths.DatabaseBudget{Memory: mem}
-		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
+		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, write)
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
+		gates := map[string]*workspace.WriteGate{}
+		admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
+			entry, ok := entries[rootName]
+			if !write || !ok || !writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
+				return workspace.ErrUnavailable
+			}
+			if err := validate(ctx); err != nil {
+				return err
+			}
+			gate := gates[rootName]
+			if gate == nil {
+				gate = f.WriteGate(entry, []string{"python", execution, rootName})
+				gates[rootName] = gate
+			}
+			return gate.Admit(ctx, w)
+		}
+		return portablepython.Databases{
+			Namespace:   f.Namespace(),
+			Roots:       bindings,
+			Order:       order,
+			Writable:    writable,
+			Budget:      budget,
+			Broker:      broker,
+			Validate:    validate,
+			OperationID: execution,
+			AdmitWrite:  admitWrite,
+		}, nil
 	}
+}
+
+// databaseWrites is the command's session database write authority: never
+// in Ask mode or a read-only source, and only under a profile that allows mutation.
+func databaseWrites(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) bool {
+	if tc.Source.AskMode || tc.Source.ReadOnly {
+		return false
+	}
+	effects, err := b.CommandEffects(ctx, tc.ProfileID())
+	if err != nil {
+		return false
+	}
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	return err == nil && effects.Allows(mutation)
 }

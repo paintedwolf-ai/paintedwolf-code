@@ -432,9 +432,11 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	}
 
 	// Execute a denied protected write in the same session.
+	denyTC := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	denyTC.Identity.ToolCallID = "call-sess-reopen-a-deny"
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	}, denyTC)
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}

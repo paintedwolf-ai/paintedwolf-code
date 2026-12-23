@@ -99,6 +99,12 @@ class _Connection(_Resource):
         self.row_factory = None
         self._id = _request("connect", root=root)["connection"]
 
+    def commit(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        self._retire()
+        _request("commit", connection=self._id)
+
     def rollback(self):
         if not self._id:
             raise ProgrammingError("closed connection")
@@ -172,7 +178,9 @@ class _Cursor(_Resource):
         self.connection._retire()
         self._closed = False
         self.description = None
-        result = _request("execute", connection=self.connection._id, sql=sql, **args)
+        # As in CPython's default legacy isolation, the host opens a
+        # transaction before DML outside one.
+        result = _request("execute", connection=self.connection._id, sql=sql, begin=True, **args)
         self.connection._cursor = self
         self._id = result.get("cursor")
         names = result.get("columns")

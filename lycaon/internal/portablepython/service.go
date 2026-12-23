@@ -164,6 +164,9 @@ type ServiceConfig struct {
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
+	// SettlementReceiptDir persists durable settlement decisions across restarts.
+	// Production callers wire private host storage here; empty uses in-memory storage.
+	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -187,6 +190,7 @@ type Service struct {
 	receiptSink     pythonevidence.ReceiptSink
 	receiptStoreMu  sync.RWMutex
 	receiptStore    pythonevidence.ReceiptStore
+	settlementStore *SettlementReceiptStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
@@ -300,6 +304,14 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
+	defaultSettlement, err := NewSettlementReceiptStore(cfg.SettlementReceiptDir)
+	if err != nil {
+		if ownedScratch != "" {
+			_ = os.RemoveAll(ownedScratch)
+		}
+		return nil, fmt.Errorf("initialize settlement receipt store: %w", err)
+	}
+
 	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
@@ -313,6 +325,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		receiptStore:    cfg.ReceiptStore,
+		settlementStore: defaultSettlement,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -450,10 +463,19 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
+// SettlementOptions configures durable settlement receipts and step hooks for
+// one ToolRequest.
+type SettlementOptions struct {
+	ProjectID string
+	Store     *SettlementReceiptStore
+	StepHook  func(context.Context, string) error
+}
+
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
 	Databases     func(context.Context, string) (Databases, error)
 	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Settlement    SettlementOptions
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -502,6 +524,7 @@ type ToolRequest struct {
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -616,7 +639,12 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	return s.executeToolInvocation(ctx, req, execID)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func resolveEvidenceSinks(req ToolRequest) (
+	pythonadmission.EvidenceSink,
+	*pythonadmission.MemoryEvidenceStore,
+	pythondocuments.EvidenceSink,
+	*pythondocuments.EvidenceLog,
+) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -629,12 +657,18 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		memDoc = pythondocuments.NewEvidenceLog()
 		docEvidence = memDoc
 	}
+	return admEvidence, memAdm, docEvidence, memDoc
+}
+
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+	admEvidence, memAdm, docEvidence, memDoc := resolveEvidenceSinks(req)
 
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
-	store, rootSpecs := buildDocumentStore(req)
+	receiptStore := s.resolveSettlementStore(req)
+	store, rootSpecs := buildDocumentStore(req, receiptStore)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: execID,
 		Store:       store,
@@ -643,6 +677,17 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:    docEvidence,
 		Now:         s.clock.Now,
 	})
+	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, receiptStore, store, overlay, rootSpecs)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseExec()
+	if prior != nil {
+		if prior.DocumentEvidence == nil {
+			prior.DocumentEvidence = memDoc
+		}
+		return prior, nil
+	}
 
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -721,23 +766,16 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
-	var workspace *workspaceDevice
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				workspace = &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
-			}
-		}
+	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
+	if err != nil {
+		return nil, err
 	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
 		if workspace != nil {
 			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
+				if closeErr := workspace.close(ctx); closeErr != nil {
 					runErr = errors.Join(runErr, closeErr)
 				}
 			}()
@@ -770,6 +808,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	if workspace != nil {
 		resp.Workspace = workspace.session.usage
+		resp.Databases = workspace.databases
+	} else if fileOnly != nil && fileOnly.decision != nil {
+		resp.Databases = fileOnly.decision.ToDatabaseSettlement()
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
@@ -907,8 +948,11 @@ func (s *Service) executePipModule(execID string, args []string, managedRequestH
 	}, nil
 }
 
-func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
+func buildDocumentStore(req ToolRequest, ledger pythondocuments.OperationLedger) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
 	if req.Store != nil {
+		if hs, ok := req.Store.(*pythondocuments.HostDocumentStore); ok && ledger != nil {
+			hs.SetOperationLedger(ledger)
+		}
 		return req.Store, req.RootSpecs
 	}
 	if len(req.Roots) == 0 {
@@ -930,6 +974,9 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 	// HostDocumentStore allows reads and rejects any workspace write with
 	// pythondocuments.ErrMutationDoorUnavailable.
 	store := pythondocuments.NewHostDocumentStore(req.Roots, req.Editor, req.MutationDoor)
+	if ledger != nil {
+		store.SetOperationLedger(ledger)
+	}
 	specs := req.RootSpecs
 	if len(specs) == 0 {
 		specs = make([]pythondocuments.RootSpec, 0, len(req.Roots))

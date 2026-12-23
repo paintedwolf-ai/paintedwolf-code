@@ -117,8 +117,14 @@ func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied
 	if err != nil {
 		return tools.EditorDocumentApplied{}, err
 	}
-	return tools.EditorDocumentApplied{Document: text, Saved: result.Saved,
-		HeldVersionID: result.HeldVersionID, PublicationError: result.PublicationError}, nil
+	return tools.EditorDocumentApplied{
+		Document:          text,
+		Saved:             result.Saved,
+		HeldVersionID:     result.HeldVersionID,
+		PublicationError:  result.PublicationError,
+		Replayed:          result.Replayed,
+		CommittedRevision: result.CommittedRevision,
+	}, nil
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {

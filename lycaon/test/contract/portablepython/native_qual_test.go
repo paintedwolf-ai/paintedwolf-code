@@ -126,7 +126,7 @@ func (e *qualEditorBridge) CaptureDraft(_ context.Context, _, _, relPath string)
 }
 
 func (e *qualEditorBridge) PublishDraft(
-	_ context.Context, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
+	_ context.Context, _, rootID, branch, relPath string, baseRev pythondocuments.DocumentRevision, data []byte,
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

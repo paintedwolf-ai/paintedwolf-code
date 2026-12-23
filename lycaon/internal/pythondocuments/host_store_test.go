@@ -57,7 +57,7 @@ func (b *testEditorBridge) CaptureDraft(_ context.Context, _, _, rel string) (Ed
 	return d, ok, nil
 }
 
-func (b *testEditorBridge) PublishDraft(_ context.Context, rootID, branch, rel string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error) {
+func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, rel string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, ok := b.drafts[rel]

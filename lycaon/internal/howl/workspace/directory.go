@@ -126,6 +126,9 @@ func (d *Directory) open(ctx context.Context) error {
 		if err := checkLedger(d.dir); err != nil {
 			return err
 		}
+		// A leftover that cannot be removed yet is retried on the next open.
+		// It never blocks committed work.
+		_ = sweepStaged(d.dir)
 	}
 	d.info = info
 	db, err := sql.Open("sqlite", ":memory:?_pragma=trusted_schema(0)&_pragma=temp_store(2)")

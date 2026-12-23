@@ -220,12 +220,12 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Effects: tools.InvocationEffects{Out: out},
 		}
 		bridge := newEditorDocumentsBridge(tc)
-		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
+		_, handled, err := bridge.PublishDraft(ctx, "", "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
 		testutil.FailErr(t, "publish empty.txt", err)
 		if !handled {
 			t.Fatal("expected empty.txt to be handled by editor bridge")
 		}
-		_, handled, err = bridge.PublishDraft(ctx, "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
+		_, handled, err = bridge.PublishDraft(ctx, "", "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
 		testutil.FailErr(t, "publish absent.txt", err)
 		if !handled {
 			t.Fatal("expected absent.txt to be handled by editor bridge")
@@ -363,5 +363,147 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 	edit := out.FileEdits[0]
 	if edit.RootID != "r1" || edit.Path != "notes.txt" || edit.Before == nil || *edit.Before != "before-pytest\n" || edit.After != "edited-by-pytest\n" || edit.Deleted {
 		t.Fatalf("command file edit = %+v", edit)
+	}
+}
+
+type replayingEditorDocsStub struct {
+	pythonEditorDocsStub
+	applied map[string]int64
+}
+
+func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
+	if s.applied == nil {
+		s.applied = map[string]int64{}
+	}
+	for k, doc := range s.docs {
+		if doc.ID != edit.DocumentID {
+			continue
+		}
+		if origRev, ok := s.applied[edit.OperationID]; ok {
+			return tools.EditorDocumentApplied{
+				Document:          *doc,
+				Saved:             true,
+				Replayed:          true,
+				CommittedRevision: origRev,
+			}, nil
+		}
+		doc.Revision++
+		doc.Text = edit.Content
+		doc.Dirty = false
+		doc.Absent = false
+		s.docs[k] = doc
+		s.applied[edit.OperationID] = doc.Revision
+		return tools.EditorDocumentApplied{
+			Document:          *doc,
+			Saved:             true,
+			Replayed:          false,
+			CommittedRevision: doc.Revision,
+		}, nil
+	}
+	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
+}
+
+// TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit verifies
+// that replaying PublishDraft with the same OperationID after an intervening
+// edit returns the original CommittedRevision (not the intervening writer's
+// revision) and records exactly one FileEdit.
+func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testing.T) {
+	dir := t.TempDir()
+	docs := &replayingEditorDocsStub{
+		pythonEditorDocsStub: pythonEditorDocsStub{
+			docs: map[string]*tools.EditorDocumentText{
+				"r1/a.txt": {ID: "doc-a", RootID: "r1", Path: "a.txt", Revision: 1, Text: "v1\n"},
+			},
+		},
+	}
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", UserTurn: 1, ToolCallID: "call-1"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ProjectSourceBranch: sourcebranch.Trunk,
+			ActiveRootID:        "r1",
+			Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+			EditorDocuments:     docs,
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	bridge := newEditorDocumentsBridge(tc)
+	base := pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}
+	opID := "op-deterministic-1"
+
+	rev1, handled, err := bridge.PublishDraft(t.Context(), opID, "r1", "", "a.txt", base, []byte("v2\n"))
+	testutil.FailErr(t, "initial PublishDraft", err)
+	if !handled || rev1.DocumentRevision != "2" {
+		t.Fatalf("initial rev = %+v (handled=%t), want rev 2", rev1, handled)
+	}
+	if len(out.FileEdits) != 1 {
+		t.Fatalf("initial FileEdits = %d, want 1", len(out.FileEdits))
+	}
+
+	// Simulate an intervening edit advancing the live document to revision 3.
+	intervening := docs.docs["r1/a.txt"]
+	intervening.Revision = 3
+	intervening.Text = "v3-by-other\n"
+	docs.docs["r1/a.txt"] = intervening
+
+	// Replay with the same opID must return original rev "2" and NOT append a second FileEdit.
+	revReplay, handled, err := bridge.PublishDraft(t.Context(), opID, "r1", "", "a.txt", base, []byte("v2\n"))
+	testutil.FailErr(t, "replay PublishDraft", err)
+	if !handled || revReplay.DocumentRevision != "2" {
+		t.Fatalf("replay rev = %+v (handled=%t), want original rev 2 (not intervening rev 3)", revReplay, handled)
+	}
+	if len(out.FileEdits) != 1 {
+		t.Fatalf("replay appended duplicate FileEdit: got %d, want 1", len(out.FileEdits))
+	}
+}
+
+// TestEditorBridgePinnedIDAndClosedDocumentInterval verifies that PublishDraft
+// compares the pinned baseRev.DocumentID against the live OpenDocument ID and
+// refuses to apply to a replacement document (even with the same revision and
+// base) or a closed document.
+func TestEditorBridgePinnedIDAndClosedDocumentInterval(t *testing.T) {
+	dir := t.TempDir()
+	docs := &replayingEditorDocsStub{
+		pythonEditorDocsStub: pythonEditorDocsStub{
+			docs: map[string]*tools.EditorDocumentText{
+				"r1/a.txt": {ID: "doc-replacement", RootID: "r1", Path: "a.txt", Revision: 1, Text: "v1\n"},
+			},
+		},
+	}
+	out := &tools.ToolInvocationOut{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", UserTurn: 1, ToolCallID: "call-1"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ProjectSourceBranch: sourcebranch.Trunk,
+			ActiveRootID:        "r1",
+			Roots:               []projectroot.RootRef{{ID: "r1", Label: "workspace", Path: dir}},
+			EditorDocuments:     docs,
+		},
+		Effects: tools.InvocationEffects{Out: out},
+	}
+	bridge := newEditorDocumentsBridge(tc)
+	pinnedBase := pythondocuments.DocumentRevision{RootID: "r1", DocumentID: "doc-orig", DocumentRevision: "1"}
+
+	// Replacement document with the same revision and base must NOT receive the edit.
+	_, handled, err := bridge.PublishDraft(t.Context(), "op-pin-1", "r1", "", "a.txt", pinnedBase, []byte("v2\n"))
+	testutil.FailErr(t, "replacement PublishDraft", err)
+	if handled {
+		t.Fatal("expected handled=false when live document ID differs from pinned baseRev.DocumentID")
+	}
+	if docs.docs["r1/a.txt"].Text != "v1\n" {
+		t.Fatalf("replacement document was mutated: got %q, want v1\\n", docs.docs["r1/a.txt"].Text)
+	}
+	if len(out.FileEdits) != 0 {
+		t.Fatalf("expected 0 FileEdits on replacement refusal, got %d", len(out.FileEdits))
+	}
+
+	// Closed document in the lookup->dispatch interval must return handled=false without error.
+	delete(docs.docs, "r1/a.txt")
+	_, handled, err = bridge.PublishDraft(t.Context(), "op-pin-2", "r1", "", "a.txt", pinnedBase, []byte("v2\n"))
+	testutil.FailErr(t, "closed PublishDraft", err)
+	if handled {
+		t.Fatal("expected handled=false when document closed before dispatch")
 	}
 }

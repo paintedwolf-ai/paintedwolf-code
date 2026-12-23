@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -13,6 +14,7 @@ type transaction struct {
 	affected int64
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 	marks    []mark
 	outer    bool
 }
@@ -22,6 +24,7 @@ type mark struct {
 	name     string
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -33,6 +36,9 @@ func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bo
 			}
 		}
 		return auto, s.store.pin(ctx)
+	}
+	if s.store.isStaged() {
+		return s.beginStaged(ctx, p, deps)
 	}
 	if s.store.in.OperationID == "" {
 		return false, fail(Admission, "persistent SQL requires operation identity")
@@ -98,6 +104,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
 		return nil
+	}
+	if s.store.isStaged() {
+		return s.finishStaged(ctx, sql)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -183,7 +192,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -191,6 +200,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.dirty = m.dirty
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
+		tx.dropped = maps.Clone(m.dropped)
 		tx.marks = tx.marks[:index+1]
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]
@@ -277,10 +287,15 @@ func (s *session) checkDelivery(ctx context.Context) error {
 
 // Assert the generation vector while SQLite holds the read locks. A change
 // between dependency discovery and this point invalidates the whole plan.
+// A staged main image is private to this invocation and verified at open, so
+// TEMP-only transactions never take a SQLite read lock on main.
 func (s *workspaceStore) pin(ctx context.Context) error {
 	for alias, l := range s.leases {
 		if err := l.Validate(ctx); err != nil {
 			return err
+		}
+		if alias == "main" && s.isStaged() {
+			continue
 		}
 		if err := s.identity(ctx, alias); err != nil {
 			return err

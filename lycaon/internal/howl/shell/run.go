@@ -158,25 +158,15 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if p.Intent != "" && deps.incomplete() {
 		return errors.New("incomplete edit selection")
 	}
-	if err := s.execute(ctx, p, deps); err != nil {
+	if err := s.write(ctx, p, deps); err != nil {
+		if auto {
+			return errors.Join(err, s.abandonStaged(ctx))
+		}
 		return err
-	}
-	if p.Persistent() && !p.DDL && p.Intent == "" {
-		s.store.tx.affected += s.changes
-	}
-	if p.Intent != "" {
-		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-			return err
-		}
-	}
-	if p.Explain == 0 && len(p.Writes) != 0 {
-		if err := s.store.record(ctx, p, deps); err != nil {
-			return err
-		}
 	}
 	if auto {
 		if err := s.finish(ctx, "COMMIT"); err != nil {
-			return err
+			return errors.Join(err, s.abandonStaged(ctx))
 		}
 	}
 	s.store.retainViews()
@@ -196,8 +186,39 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	return nil
 }
 
+// write runs one statement and its bookkeeping. A staged write also runs
+// inside its own savepoint, so a statement over quota leaves no effect.
+func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err error) {
+	if s.store.isStaged() && p.Persistent() {
+		if err := s.store.openStatement(ctx); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, s.store.closeStatement(ctx, err == nil)) }()
+	}
+	if err := s.execute(ctx, p, deps); err != nil {
+		return err
+	}
+	if p.Persistent() && !p.DDL && p.Intent == "" {
+		s.store.tx.affected += s.changes
+	}
+	if p.Intent != "" {
+		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
+			return err
+		}
+	}
+	if p.Explain == 0 && len(p.Writes) != 0 {
+		if err := s.store.record(ctx, p, deps); err != nil {
+			return err
+		}
+	}
+	if s.store.isStaged() && p.Persistent() {
+		return s.store.chargeStatement(ctx, deps)
+	}
+	return nil
+}
+
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
-	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
+	if err := sqlconn.Authorize(s.store.c, s.store.check(p)); err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, sqlconn.Authorize(s.store.c, nil)) }()

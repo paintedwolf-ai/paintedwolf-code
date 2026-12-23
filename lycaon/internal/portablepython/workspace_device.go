@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
@@ -22,6 +23,8 @@ type workspaceDevice struct {
 	mu      sync.Mutex
 	active  *workspaceFile
 	closed  bool
+	// databases is the typed outcome of staged changes, set at settlement.
+	databases *DatabaseSettlement
 }
 
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
@@ -62,11 +65,18 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close() error {
+func (d *workspaceDevice) close(ctx context.Context) error {
+	_, err := d.settleWithOverlay(context.WithoutCancel(ctx), false, nil)
+	return err
+}
+
+// settleWithOverlay retires the active connection and executes the 6-step
+// settlement contract across staged databases and the file overlay.
+func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, overlay *pythondocuments.OverlayAdapter) (*pythonruntime.SettlementReport, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return nil
+		return nil, nil
 	}
 	d.closed = true
 	defer d.session.cancel()
@@ -74,21 +84,27 @@ func (d *workspaceDevice) close() error {
 		d.active.clear()
 	}
 	s := d.session
-	if s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
-		return errWorkspace
+	failed := s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid()
+	outcome, report, err := s.settleAll(ctx, clean && !failed, overlay)
+	d.databases = outcome
+	if failed {
+		return report, errors.Join(errWorkspace, err)
 	}
-	return nil
+	return report, err
 }
 
-// Retire database handles before the ordinary workspace decides whether
-// the guest completed cleanly and may publish its staged file changes.
+// Retire database handles and settle staged databases and file overlay together.
 type workspaceSettlement struct {
 	pythonruntime.WorkspaceAdapter
 	device *workspaceDevice
 }
 
 func (a workspaceSettlement) Settle(ctx context.Context, clean bool) (*pythonruntime.SettlementReport, error) {
-	err := a.device.close()
+	overlay, _ := a.WorkspaceAdapter.(*pythondocuments.OverlayAdapter)
+	if overlay != nil {
+		return a.device.settleWithOverlay(ctx, clean, overlay)
+	}
+	_, err := a.device.settleWithOverlay(ctx, clean, nil)
 	report, settleErr := a.WorkspaceAdapter.Settle(ctx, clean && err == nil)
 	return report, errors.Join(err, settleErr)
 }

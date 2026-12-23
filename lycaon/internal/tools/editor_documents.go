@@ -148,6 +148,10 @@ type EditorDocumentApplied struct {
 	Saved            bool
 	// HeldVersionID addresses the retained state holding an unsaved edit.
 	HeldVersionID string
+	// Replayed reports that the edit matched an existing durable receipt.
+	Replayed bool
+	// CommittedRevision is the revision originally produced by this operation.
+	CommittedRevision int64
 }
 
 // EditorDocumentPreview describes the exact rebased text awaiting acceptance.

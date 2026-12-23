@@ -35,6 +35,13 @@ type workspaceStore struct {
 	// between statements.
 	tempGrowth func()
 	tempKept   int64
+	// staged records a staged lease's changes until flushed or closed.
+	staged          *sqlite.Session
+	stagedSchema    [32]byte
+	stagedCommitted bool
+	stagedSeq       map[string]int64
+	stagedDropped   map[string]bool
+	stagedWritten   bool
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -134,12 +141,22 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
-		return nil, err
+	if !main.Records {
+		if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+			return nil, err
+		}
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
+	}
+	if main.Staged != nil {
+		if s.store.policy.ReadOnly {
+			return nil, fail(Admission, "read-only staged lease")
+		}
+		if err := s.store.recordChanges(ctx); err != nil {
+			return nil, err
+		}
 	}
 	ok = true
 	return s, nil
@@ -180,8 +197,11 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
+	}
+	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
+		return fail(Admission, "invalid records lease")
 	}
 	return l.Validate(ctx)
 }
@@ -192,6 +212,9 @@ func (s *session) closeConnection(ctx context.Context) error {
 	if s.store.c != nil {
 		if !s.store.autocommit() {
 			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		}
+		if s.store.staged != nil {
+			err = errors.Join(err, s.store.settleStaged(context.WithoutCancel(ctx), err == nil))
 		}
 		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
 	}
@@ -327,6 +350,10 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 				return err
 			}
 		}
+	}
+	if s.leases[alias].Records {
+		// The records entry holds only the private schema.
+		objects = nil
 	}
 	for _, o := range objects {
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {

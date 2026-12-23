@@ -147,6 +147,7 @@ type DocumentSnapshot struct {
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
+	OperationID  string
 	Target       pythonruntime.CanonicalTarget
 	BaseRevision DocumentRevision
 	Bytes        []byte
@@ -157,6 +158,7 @@ type PublishWriteRequest struct {
 // PublishDeleteRequest removes an existing file or directory through the host
 // write door against its canonical earliest-base revision.
 type PublishDeleteRequest struct {
+	OperationID  string
 	Target       pythonruntime.CanonicalTarget
 	BaseRevision DocumentRevision
 	IsDir        bool
@@ -165,6 +167,7 @@ type PublishDeleteRequest struct {
 // PublishMoveRequest moves an existing workspace entry to a destination path,
 // optionally carrying modified bytes if the entry was edited in the overlay.
 type PublishMoveRequest struct {
+	OperationID        string
 	Source             pythonruntime.CanonicalTarget
 	SourceBaseRevision DocumentRevision
 	Target             pythonruntime.CanonicalTarget
@@ -176,6 +179,7 @@ type PublishMoveRequest struct {
 
 // PublishMkdirRequest creates a directory through the host write door.
 type PublishMkdirRequest struct {
+	OperationID  string
 	Target       pythonruntime.CanonicalTarget
 	BaseRevision DocumentRevision
 	Mode         fs.FileMode
@@ -237,12 +241,31 @@ type MemoryDocumentStore struct {
 	mu            sync.Mutex
 	entries       map[CanonicalKey]*memoryEntry
 	tombstoneRev  map[CanonicalKey]string
+	appliedOps    map[string]PublishResult
 	nextRev       uint64
 	nextDocID     uint64
 	nextInode     uint64
 	now           func() time.Time
 	publishLog    []MemoryPublishCall
 	BeforePublish func(op string, target pythonruntime.CanonicalTarget)
+}
+
+func (s *MemoryDocumentStore) lookupOpLocked(opID string) (PublishResult, bool) {
+	if opID == "" || s.appliedOps == nil {
+		return PublishResult{}, false
+	}
+	res, ok := s.appliedOps[opID]
+	return res, ok
+}
+
+func (s *MemoryDocumentStore) recordOpLocked(opID string, res PublishResult) {
+	if opID == "" {
+		return
+	}
+	if s.appliedOps == nil {
+		s.appliedOps = make(map[string]PublishResult)
+	}
+	s.appliedOps[opID] = res
 }
 
 // NewMemoryDocumentStore creates an empty MemoryDocumentStore.
@@ -634,6 +657,9 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
+		return prev, nil
+	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -681,10 +707,12 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 		Target:    req.Target,
 		Bytes:     append([]byte(nil), req.Bytes...),
 	})
-	return PublishResult{
+	res := PublishResult{
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(req.Bytes)),
-	}, nil
+	}
+	s.recordOpLocked(req.OperationID, res)
+	return res, nil
 }
 
 func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
@@ -692,6 +720,9 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
+		return prev, nil
+	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -716,14 +747,16 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 		Operation: "delete",
 		Target:    req.Target,
 	})
-	return PublishResult{
+	res := PublishResult{
 		CommittedRevision: DocumentRevision{
 			RootID:           k.RootID,
 			Branch:           k.Branch,
 			DocumentRevision: revToken,
 			Absent:           true,
 		},
-	}, nil
+	}
+	s.recordOpLocked(req.OperationID, res)
+	return res, nil
 }
 
 func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequest) (PublishResult, error) {
@@ -731,6 +764,9 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
+		return prev, nil
+	}
 
 	srcKey := CanonicalKeyOf(req.Source)
 	dstKey := CanonicalKeyOf(req.Target)
@@ -803,10 +839,12 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		Source:    &srcCopy,
 		Bytes:     append([]byte(nil), moved.savedBytes...),
 	})
-	return PublishResult{
+	res := PublishResult{
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(moved.savedBytes)),
-	}, nil
+	}
+	s.recordOpLocked(req.OperationID, res)
+	return res, nil
 }
 
 func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRequest) (PublishResult, error) {
@@ -814,6 +852,9 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.lookupOpLocked(req.OperationID); ok {
+		return prev, nil
+	}
 
 	k := CanonicalKeyOf(req.Target)
 	cur := s.currentRevisionLocked(k)
@@ -850,7 +891,9 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 		Operation: "mkdir",
 		Target:    req.Target,
 	})
-	return PublishResult{
+	res := PublishResult{
 		CommittedRevision: s.revisionLocked(k, e),
-	}, nil
+	}
+	s.recordOpLocked(req.OperationID, res)
+	return res, nil
 }

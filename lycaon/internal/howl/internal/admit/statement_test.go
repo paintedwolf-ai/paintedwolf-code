@@ -141,3 +141,16 @@ func TestAutomaticReprepare(t *testing.T) {
 		t.Fatalf("reprepare changed authority got=%d denied=%v err=%v", got, denied, err)
 	}
 }
+
+func TestWriteActionsReturnsFreshCopy(t *testing.T) {
+	first := WriteActions()
+	if len(first) == 0 {
+		t.Fatal("WriteActions returned empty slice")
+	}
+	want := first[0]
+	first[0] = 0
+	second := WriteActions()
+	if second[0] != want {
+		t.Fatalf("WriteActions mutated: got %d, want %d", second[0], want)
+	}
+}
