@@ -48,6 +48,7 @@ describe("formatBackgroundTerminationReason", () => {
       ["app_quit", "Ended when Painted Wolf Code quit"],
       ["worker_completed", "Stopped when the worker finished"],
       ["worker_canceled", "Stopped when the worker was canceled"],
+      ["rule_changed", "Stopped when a rule changed"],
       ["timed_out", "Timed out"],
       ["exited", "Exited"],
     ];
