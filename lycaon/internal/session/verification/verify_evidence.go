@@ -205,11 +205,15 @@ func (m *Service) WorkflowGateState(
 	if sess == nil {
 		return false, false, false, false
 	}
-	required = m.RequiresPhaseVerify(ctx, sess.ID)
+	required, err := m.RequiresPhaseVerify(ctx, sess.ID)
+	if err != nil {
+		slog.ErrorContext(ctx, "Read whether the phase needs verification; the check stays unmet", "session_id", sess.ID, "error", err)
+		return true, false, false, false
+	}
 	if !required {
 		return false, false, false, false
 	}
-	passed, repair, unverified, err := m.GateState(ctx, sess, history)
+	passed, repair, unverified, err = m.GateState(ctx, sess, history)
 	if err != nil {
 		slog.ErrorContext(ctx, "Read verification evidence; the check stays unmet", "session_id", sess.ID, "error", err)
 	}

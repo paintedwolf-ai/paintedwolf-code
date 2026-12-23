@@ -563,7 +563,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatal("expected Verification.GateState to be invalidated after observed lower path changed")
 	}
 
-	// Verify the second worker on otherPrimary was NOT invalidated or notified by events on primary.
+	// Events on primary leave the worker on the other root alone.
 	if passed, _, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
 		t.Fatal("expected worker on unrelated root to remain passed after repochange on primary")
 	}

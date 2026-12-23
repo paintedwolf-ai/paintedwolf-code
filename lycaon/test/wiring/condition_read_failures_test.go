@@ -2,20 +2,26 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -181,6 +187,46 @@ func TestFailedHostReadsNeverAnswerACondition(t *testing.T) {
 			}
 		})
 	}
+}
+
+// While the run cannot be read, no guard that asks about its phase lets a
+// completion or a dispatch through.
+func TestUnreadableRunOpensNoGuard(t *testing.T) {
+	h := BuildForTest(t, WithoutCoordinatorLoop())
+	eval := seedConditionSources(t, h, h.ProjectDir(t, "guard-reads"))
+	sess, err := store.NewSQL(h.DB).Sessions.Get(t.Context(), eval.SessionID)
+	testutil.FailErr(t, "read session", err)
+	guards := h.Sessions.Manager.Coordinator.Guards
+	draft := guidance.ParseCloseoutDraft("Done.", citationmd.Options{})
+	const surface = "implement_investigate"
+	finishes := map[string]func() (*guidance.Refusal, bool){
+		"review verdict": func() (*guidance.Refusal, bool) { return guards.MissingVerdict(eval.Ctx, sess, true, true) },
+		"report phase": func() (*guidance.Refusal, bool) {
+			return guards.BeforeReportPhase(eval.Ctx, sess, draft, surface, true)
+		},
+		"verification": func() (*guidance.Refusal, bool) {
+			return guards.SourceEvidence(eval.Ctx, sess, nil, draft.Verification, surface, true)
+		},
+		"open gates": func() (*guidance.Refusal, bool) { return guards.OpenGates(eval.Ctx, sess, true, true) },
+	}
+	require := func(readable bool) {
+		t.Helper()
+		for name, finish := range finishes {
+			refusal, blocked := finish()
+			if stopped := blocked && errors.Is(refusal, guidance.ErrCloseoutStopped); stopped == readable {
+				t.Errorf("%s stopped the closeout = %v with a readable run %v: %v", name, stopped, readable, refusal)
+			}
+		}
+		err := workeradmission.ObserveTaskDispatch(eval.Ctx, guards.WorkerAdmission(), sess, workeradmission.TaskIdentity{}, oartest.ToolCallContext("task", nil))
+		if (err == nil) != readable {
+			t.Errorf("task dispatch = %v with a readable run %v", err, readable)
+		}
+	}
+	require(true)
+	restore := hideTables(h)(t)
+	require(false)
+	restore()
+	require(true)
 }
 
 // declaredConditions lists every registered condition that reads a source, and
