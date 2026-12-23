@@ -95,8 +95,9 @@ func (s Source) output(ctx context.Context, req recordrelations.Request) ([]reco
 // holds. It reads after the jobs, so a run that ends meanwhile is not missed.
 func (s Source) notRetained(ctx context.Context, req recordrelations.Request, retained []string) ([]recordrelations.Incomplete, error) {
 	var tasks []processruns.Task
+	live, _ := s.Jobs.LiveRuns(s.SessionID)
 	err := s.Snapshot(ctx, func(tx *sql.Tx) (err error) {
-		tasks, err = processruns.Tasks(ctx, tx, s.SessionID)
+		tasks, err = processruns.Tasks(ctx, tx, s.SessionID, live)
 		return err
 	})
 	wanted := pinned(req, "task_id")
