@@ -15,7 +15,7 @@ type Transcript interface {
 }
 
 type Evidence interface {
-	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
+	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 }
 type Profiles interface {
 	PromptToolProfile(context.Context, *api.Session) (string, error)
@@ -25,9 +25,6 @@ type Context interface {
 }
 type Workspaces interface {
 	Enrich(context.Context, *api.Session, tools.ToolContext) (tools.ToolContext, error)
-}
-type Workspace interface {
-	ActivePath(context.Context, *api.Session) (string, error)
 }
 type Tools interface {
 	Run(context.Context, string, map[string]any, tools.ToolContext) (string, error)
@@ -47,14 +44,13 @@ type Service struct {
 	Profiles        Profiles
 	Context         Context
 	Workspaces      Workspaces
-	Workspace       Workspace
 	tools           Tools
 	Verification    Verification
 	proof           SourceProof
 }
 
-func New(transcriptStore Transcript, evidenceStore Evidence, profiles Profiles, context Context, workspaces Workspaces, workspace Workspace, tools Tools, verification Verification, proof SourceProof) *Service {
-	return &Service{transcriptStore: transcriptStore, evidenceStore: evidenceStore, Profiles: profiles, Context: context, Workspaces: workspaces, Workspace: workspace, tools: tools, Verification: verification, proof: proof}
+func New(transcriptStore Transcript, evidenceStore Evidence, profiles Profiles, context Context, workspaces Workspaces, tools Tools, verification Verification, proof SourceProof) *Service {
+	return &Service{transcriptStore: transcriptStore, evidenceStore: evidenceStore, Profiles: profiles, Context: context, Workspaces: workspaces, tools: tools, Verification: verification, proof: proof}
 }
 
 // SetInvocations wires durable invocation receipts for harness tool executions.

@@ -51,10 +51,14 @@ type Summaries struct {
 	overlayPending  func(context.Context, *api.WorkerTask) bool
 	names           workercompletion.WorkerNames
 	scratch         *scratch.Folders
+	recorded        workercompletion.RecordedChangeReader
 }
 
 // SetWorkerNames names the worker a summarized job's round belongs to.
 func (m *Summaries) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }
+
+// SetRecordedChanges supplies the changes source history holds for a job.
+func (m *Summaries) SetRecordedChanges(read workercompletion.RecordedChangeReader) { m.recorded = read }
 
 // SetScratch supplies read-only session-area lookup for worker summaries.
 func (m *Summaries) SetScratch(folders *scratch.Folders) { m.scratch = folders }

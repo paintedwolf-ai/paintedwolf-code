@@ -36,8 +36,9 @@ The person decides through one checkpoint bus; clients branch on its `kind`, nev
 
 - `tool_approval` blocks at the stage its immutable plan names. The plan holds the exact subject, the reviewed presentation and host-authored options; an option may install several typed grants at once. Asks come only from structured request fields, never from child output. What a card asks for and how grants are scoped is in [Authorization](authorization.md).
 - `content_apply` blocks after the tool body is computed and before disk. It carries host-authored hunks; partial approval selects hunk ids, and the host composes the final bytes from the stored before-content. A client never submits alternate file content.
+- A review rule covers every content change under its paths, whichever tool or program makes it. A change with no text to compare, such as a large or binary file, a copy or a move, asks through `tool_approval` with the path, sizes and kind of file instead. One answer covers one exact change.
 
-A rejected `tool_approval` returns `approval_denied`; a rejected `content_apply` returns `CONTENT_APPLY_REJECTED`, with the person's redirect when they gave one. A checkpoint that ends without a decision (expired or canceled) is not a refusal and can be retried.
+A rejected `tool_approval` returns `approval_denied`; a rejected content review of either kind returns `CONTENT_APPLY_REJECTED`, with the person's redirect when they gave one. A checkpoint that ends without a decision (expired or canceled) is not a refusal and can be retried.
 
 There is no checkpoint for writing into a file the person has open: the write lands in their editor document and saves as their own save would ([Files](files-live.md#the-open-document-is-the-file)).
 

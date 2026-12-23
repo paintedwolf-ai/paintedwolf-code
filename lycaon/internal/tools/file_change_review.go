@@ -3,13 +3,14 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -25,28 +26,37 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Authored is the text the agent proposed when a document owner carried it
+	// onto text the person has typed since.
+	Authored *string
 }
 
-// EditsExisting reports a change to the content of a file that exists, as
-// opposed to creating, deleting, renaming or changing its mode.
-func (c FileChange) EditsExisting() bool {
-	return c.Preview.Target != FileChangeTargetIndex && c.Preview.Operation == string(api.SourceChangeOpWrite) &&
-		c.Preview.BeforeSHA256 != "" && c.Preview.BeforeSHA256 != c.Preview.AfterSHA256
-}
-
-// ProposedText is a text change before its file is resolved. before is nil when
-// no file exists.
-func ProposedText(path string, before *string, after string) FileChange {
-	preview := api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpCreate), After: after, AfterSHA256: textSHA256(after)}
-	if before != nil {
-		preview.Operation, preview.Before, preview.BeforeSHA256 = string(api.SourceChangeOpWrite), *before, textSHA256(*before)
+// ChangesContent reports a change that puts other bytes at Path. Removals,
+// metadata, folders and staging do not.
+func (c FileChange) ChangesContent() bool {
+	p := c.Preview
+	if p.Target == FileChangeTargetIndex {
+		return false
 	}
-	return FileChange{Path: path, Preview: preview}
+	return c.FromPath != "" || p.AfterSHA256 != "" && p.AfterSHA256 != p.BeforeSHA256
 }
 
-func textSHA256(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
+// EditsExisting reports a change that gives a file already at Path other
+// content, however the bytes get there. A creation or a removal does not.
+func (c FileChange) EditsExisting() bool {
+	p := c.Preview
+	return c.ChangesContent() && p.BeforeSHA256 != "" && p.AfterSHA256 != "" && p.AfterSHA256 != p.BeforeSHA256
+}
+
+// ProposedText is the change a tool proposes to the text at path; a nil before
+// creates the file.
+func ProposedText(path string, before *string, after string) FileChange {
+	change := FileChange{Path: path, Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpCreate), AfterSHA256: textfile.SHA256([]byte(after))}}
+	if before != nil {
+		change.Preview.Operation = string(api.SourceChangeOpWrite)
+		change.Preview.BeforeSHA256 = textfile.SHA256([]byte(*before))
+	}
+	return change
 }
 
 // RuleNames are the tool names a review rule may use for this change by tool:
@@ -115,6 +125,17 @@ type contentReviews struct {
 	decided map[contentReviewKey]string
 	// covered holds approved final bytes the gate releases exactly once.
 	covered map[contentReviewKey]bool
+	// approved holds the final text the person approved for each path.
+	approved map[approvedTextKey]bool
+}
+
+type approvedTextKey struct {
+	path string
+	text [32]byte
+}
+
+func approvedText(path, text string) approvedTextKey {
+	return approvedTextKey{fspath.CanonicalPath(path), sha256.Sum256([]byte(text))}
 }
 
 type contentReviewKey struct {
@@ -122,8 +143,14 @@ type contentReviewKey struct {
 	before, after [32]byte
 }
 
+// contentReview keys the reviewed text. A decoded preview has no byte order
+// mark, so one left in program output does not make another change of it.
 func contentReview(path, before, after string) contentReviewKey {
-	return contentReviewKey{fspath.CanonicalPath(path), sha256.Sum256([]byte(before)), sha256.Sum256([]byte(after))}
+	return contentReviewKey{fspath.CanonicalPath(path), reviewedTextHash(before), reviewedTextHash(after)}
+}
+
+func reviewedTextHash(text string) [32]byte {
+	return sha256.Sum256([]byte(strings.TrimPrefix(text, "\ufeff")))
 }
 
 // ContentDecision returns the final bytes already approved for this exact
@@ -164,6 +191,22 @@ func (r *contentReviews) cover(path, before, final string) {
 		r.covered = make(map[contentReviewKey]bool)
 	}
 	r.covered[contentReview(path, before, final)] = true
+	if r.approved == nil {
+		r.approved = make(map[approvedTextKey]bool)
+	}
+	r.approved[approvedText(path, final)] = true
+}
+
+// AuthoredContentApproved reports a change whose authored text the person
+// approved in this invocation; what else it holds is the person's own typing.
+func (tc ToolContext) AuthoredContentApproved(change FileChange) bool {
+	r := tc.Files.contentReviews
+	if r == nil || change.Authored == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.approved[approvedText(change.Path, *change.Authored)]
 }
 
 func (r *contentReviews) consume(changes []FileChange) bool {

@@ -279,7 +279,6 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	if nextSeq > 0 {
 		rec.SetCustodySeq(nextSeq)
 	}
-	metaLoaded := needCustody
 	if needCustody {
 		if urls := evidence.ExternalCustodyURLs(metaLedger, contentPaths); len(urls) > 0 {
 			evidence.ApplyExternalCustody(&rec, urls)
@@ -291,42 +290,15 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	}
 
 	patched := content
-	var highlightRecs []evidence.Record
+	var frameRecs []evidence.Record
 	var handle string
 	tool := strings.ToLower(strings.TrimSpace(toolName))
 	if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
-		handle, patched, highlightRecs = evidenceCaptureFilmstripCommit(content, rec, ordinal)
+		handle, patched, frameRecs = evidenceCaptureFilmstripCommit(content, rec, ordinal)
 	} else {
 		handle = evidence.FormatHandle(rec.Kind, ordinal)
-		if _, mints := highlightMinters[tool]; mints {
-			ordinalCursor := map[string]int{rec.Kind: ordinal}
-			nextOrdinal := func(kind string) int {
-				ordinalCursor[kind]++
-				return ordinalCursor[kind]
-			}
-			patched, highlightRecs = mintToolHighlightRecords(roots, toolName, content, nextOrdinal)
-		}
 	}
 	rec.Handle = handle
-	if len(highlightRecs) > 0 {
-		if !metaLoaded {
-			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots)
-			if err != nil {
-				return "", content, err
-			}
-		}
-		for i := range highlightRecs {
-			evidence.StampDisplayKeys(roots, &highlightRecs[i])
-			hPaths := evidence.ContentPathsForRecord(highlightRecs[i])
-			if len(hPaths) == 0 && highlightRecs[i].Path != "" {
-				hPaths = evidence.DisplayPathsForRecord(highlightRecs[i])
-			}
-			if urls := evidence.ExternalCustodyURLs(metaLedger, hPaths); len(urls) > 0 {
-				evidence.ApplyExternalCustody(&highlightRecs[i], urls)
-			}
-		}
-	}
-
 	if err := supersedePathsForRecord(ctx, qtx, sessionID, handle, rec, live); err != nil {
 		return "", content, err
 	}
@@ -339,14 +311,14 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 		bumpSecretExposure(s, sessionID, rec)
 	}
 
-	for _, hrec := range highlightRecs {
-		hin, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, hrec)
+	for _, frame := range frameRecs {
+		added, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, frame)
 		if err != nil {
 			return "", content, err
 		}
-		if hin {
-			bumpUntrusted(s, sessionID, hrec)
-			bumpSecretExposure(s, sessionID, hrec)
+		if added {
+			bumpUntrusted(s, sessionID, frame)
+			bumpSecretExposure(s, sessionID, frame)
 		}
 	}
 	if tool == toolcontract.ToolRead {

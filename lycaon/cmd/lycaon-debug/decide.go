@@ -148,7 +148,7 @@ func runDecideStats(args []string) error {
 			}
 			messagesBySession[receipt.SessionID] = msgs
 		}
-		labels, _ := observedLabels(msgs, receipt.OpeningMessageID.String, nil)
+		labels, _, _ := observedLabels(msgs, receipt.OpeningMessageID.String, nil)
 		used := nameSet(labels.Tools)
 		for _, c := range decisions.Turn.Candidates {
 			row := get(c.ID)

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -133,6 +134,9 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Sess
 		Ledger:            m.evidenceStore,
 		Pipeline:          m.pipeline,
 		DecisionPending:   m.DecisionPending,
+		RecordedChanges: func(ctx context.Context, jobID string) workercompletion.RecordedChanges {
+			return m.RecordedChanges.Read(ctx, child.ProjectID, child.ID, jobID)
+		},
 	}, nil
 }
 

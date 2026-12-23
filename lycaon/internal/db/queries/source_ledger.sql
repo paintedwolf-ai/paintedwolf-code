@@ -612,6 +612,25 @@ FROM source_effects e JOIN source_operations o ON o.id = e.operation_id
 WHERE e.project_id = ? AND o.job_id = ? AND o.branch_id != ''
 GROUP BY e.file_id ORDER BY last_ordinal DESC LIMIT ?;
 
+-- The tools whose calls changed files for a job, in name order. Landing a
+-- worker branch repeats its changes, so the landing itself is not one.
+-- name: ListJobChangeTools :many
+SELECT DISTINCT o.tool_name
+FROM source_operations o
+WHERE o.project_id = ? AND o.job_id = ? AND o.cause != 'overlay_promote'
+  AND EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = o.id)
+ORDER BY o.tool_name;
+
+-- The files each named call of a session changed, with the place a move left.
+-- name: ListCallChangedFiles :many
+WITH page AS (SELECT CAST(sqlc.arg(tool_call_ids) AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT DISTINCT o.tool_call_id, e.root_id, e.path, e.from_root_id, e.from_path
+FROM source_operations o JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = sqlc.arg(project_id) AND o.session_id = sqlc.arg(session_id)
+  AND o.tool_call_id IN (SELECT id FROM requested)
+ORDER BY o.tool_call_id, e.root_id, e.path;
+
 -- name: ListJobChangedFilesByFirstWrite :many
 SELECT e.file_id, e.root_id, e.path, MIN(e.ordinal) AS first_ordinal,
        MIN(e.created_ts) AS first_ts

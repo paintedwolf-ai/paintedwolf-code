@@ -22,7 +22,11 @@ func (e *turnContextAssembler) appendExecutionState(ctx context.Context, sess *a
 			return out
 		}
 	}
-	message := inject.RenderExecutionStateMessage(ctx, e.deps.Injects, sess.ID, window, state.VerifyCommand)
+	changes, err := inject.ReadPathChanges(ctx, e.deps.CallsChangingPaths, sess, window)
+	if err != nil {
+		slog.WarnContext(ctx, "read changes behind execution state", "session_id", sess.ID, "error", err)
+	}
+	message := inject.RenderExecutionStateMessage(ctx, e.deps.Injects, sess.ID, window, state.VerifyCommand, changes)
 	if len(message.ContentParts) > 0 {
 		out = append(out, message)
 	}

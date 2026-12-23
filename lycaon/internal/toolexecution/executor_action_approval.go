@@ -8,12 +8,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -114,6 +116,58 @@ func (e *Approvals) awaitApproval(
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+	final, err := e.answerActionReview(ctx, e.actionReview(action, args, tc, approvalResult), tc)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case hitl.CheckpointAuthorizes(final):
+		return args, nil
+	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+	default:
+		return nil, e.unansweredReview(final)
+	}
+}
+
+// awaitContentReview asks about a change a review rule covers and no approval
+// rule asks about.
+func (e *Approvals) awaitContentReview(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, path string) error {
+	decision := gate.AskUnderRule(gate.UserRule{Category: string(gate.ModeWrite), Pattern: path})
+	review := e.actionReview(action, args, tc, &hitl.ApprovalResult{Decision: decision})
+	review.Title = "Review edit: " + path
+	review.Explanation = &hitl.ApprovalExplanation{What: "Change " + path + ".", AllowLine: "this change"}
+	review.GrantOffers, review.SkipGrantOfferAutofill = nil, true
+	final, err := e.answerActionReview(ctx, review, tc)
+	if err != nil {
+		return err
+	}
+	switch {
+	case hitl.CheckpointAuthorizes(final):
+		return nil
+	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+		reject := &toolrejection.ToolReject{Code: policycode.ContentApplyRejected, Data: map[string]any{"path": path}}
+		if final.Result != nil {
+			toolrejection.AttachUserGuidance(reject, strings.TrimSpace(final.Result.Comments))
+		}
+		return reject
+	default:
+		return e.unansweredReview(final)
+	}
+}
+
+func (e *Approvals) unansweredReview(final *hitl.CheckpointResponse) error {
+	switch final.Status {
+	case hitl.DecisionStatusExpired:
+		return e.approvalRefusal(policycode.ApprovalExpired)
+	case hitl.DecisionStatusCanceled:
+		return e.approvalRefusal(policycode.ApprovalCanceled)
+	default:
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
+	}
+}
+
+func (e *Approvals) actionReview(action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) toolApprovalRaise {
 	tool := action.Invocation.Tool
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
@@ -145,7 +199,7 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	}
 	// Reserve a rationale placeholder only when a rationale will be requested.
 	rationaleComing := e.aiRationale != nil && e.aiRationale.Enabled()
-	review := toolApprovalRaise{
+	return toolApprovalRaise{
 		Action:             action,
 		Title:              title,
 		ToolCallID:         tc.Identity.ToolCallID,
@@ -161,6 +215,9 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		GrantDelta:         grantDelta,
 		Presence:           tc.Effects.Presence,
 	}
+}
+
+func (e *Approvals) answerActionReview(ctx context.Context, review toolApprovalRaise, tc tools.ToolContext) (*hitl.CheckpointResponse, error) {
 	permission, err := e.Secrets.composeToolSecretReview(ctx, &review, tc)
 	if err != nil {
 		return nil, err
@@ -169,18 +226,9 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
-		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
-	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
-	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
-	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		recordAuthorizedCheckpoint(ctx, review.Action, final)
 	}
+	return final, nil
 }

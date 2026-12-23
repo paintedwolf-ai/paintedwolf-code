@@ -18,11 +18,11 @@ const maxExecutionStateRows = 3
 // RenderExecutionStateMessage separates host instructions from receipt data.
 // It does not infer completion or execute a rejected operation. The window comes
 // from ReadExecutionStateWindow.
-func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, window []api.Message, declared string) api.Message {
+func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, window []api.Message, declared string, changes PathChanges) api.Message {
 	if renderer == nil {
 		return api.Message{}
 	}
-	vars := executionStateVars(window, declared)
+	vars := executionStateVars(window, declared, changes)
 	if vars == nil {
 		return api.Message{}
 	}
@@ -46,8 +46,8 @@ func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRe
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, ContentParts: parts}
 }
 
-func executionStateVars(window []api.Message, declared string) map[string]any {
-	projection := projectExecutionState(window, declared)
+func executionStateVars(window []api.Message, declared string, changes PathChanges) map[string]any {
+	projection := projectExecutionState(window, declared, changes)
 	if len(projection.Operations) == 0 && !projection.Recovery {
 		return nil
 	}

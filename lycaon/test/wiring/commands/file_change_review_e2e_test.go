@@ -1,0 +1,110 @@
+package commands
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// A review rule asks once about every content change it covers, whatever the
+// file's size or encoding and whatever moved the bytes. Nothing lands before
+// the answer or after a rejection, and a rule for another path asks nothing.
+func TestReviewRuleAsksAboutEveryContentChange(t *testing.T) {
+	large := strings.Repeat("0123456789abcde\n", 5<<16)
+	const latin = "caf\xe9\n"
+	forms := []struct{ name, seed, source, command, want string }{
+		{"append to a large file", large, "", "printf 'x\\n' >> a.txt", large + "x\n"},
+		{"replace a large file", large, "", "printf 'x\\n' > a.txt", "x\n"},
+		{"append to a file that is not UTF-8", latin, "", "printf 'x\\n' >> a.txt", latin + "x\n"},
+		{"write bytes that are not UTF-8", "old\n", "", "printf 'caf\\351\\n' > a.txt", latin},
+		{"copy a large file", "old\n", large, "cp b.src a.txt", large},
+		{"move a file", "old\n", "new\n", "mv b.src a.txt", "new\n"},
+		{"write text", "old\n", "", "printf 'new\\n' > a.txt", "new\n"},
+	}
+	answers := []struct {
+		name, rulePath string
+		approve, lands bool
+		questions      int
+	}{
+		{"rejected", "a.txt", false, false, 1},
+		{"approved", "a.txt", true, true, 1},
+		{"rule for another path", "elsewhere/**", false, true, 0},
+	}
+	for _, form := range forms {
+		for _, answer := range answers {
+			t.Run(form.name+"/"+answer.name, func(t *testing.T) {
+				run := newReviewPathRun(t, answer.rulePath, "", "a.txt", form.seed, form.command)
+				if form.source != "" {
+					testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(filepath.Dir(run.path), "b.src"), []byte(form.source), 0o644))
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+				defer cancel()
+				questions := run.promptAnswering(t, ctx, answer.approve, func() {
+					if run.read(t) != form.seed {
+						t.Error("the file changed before the answer")
+					}
+				})
+				if questions != answer.questions {
+					t.Errorf("asked %d questions, want %d", questions, answer.questions)
+				}
+				want := form.seed
+				if answer.lands {
+					want = form.want
+				}
+				if got := run.read(t); got != want {
+					t.Errorf("the file holds %d bytes, want %d", len(got), len(want))
+				}
+			})
+		}
+	}
+}
+
+// promptAnswering runs one turn, gives every question the same answer and
+// returns how many there were.
+func (r *reviewScopeRun) promptAnswering(t *testing.T, ctx context.Context, approve bool, beforeAnswer func()) int {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.h.Sessions.Manager.Submissions.Prompt(ctx, r.session, "change it")
+		done <- err
+	}()
+	answered := map[string]bool{}
+	testutil.WaitFor(t, "the turn ends", func() bool {
+		select {
+		case err := <-done:
+			testutil.FailErr(t, "prompt", err)
+			return true
+		case <-ctx.Done():
+			t.Fatalf("the turn did not end: %v", ctx.Err())
+		default:
+		}
+		pending, err := r.h.Sessions.Checkpoints.ListPending(ctx, r.session, nil)
+		testutil.FailErr(t, "list pending checkpoints", err)
+		for _, card := range pending {
+			if answered[card.ID] {
+				continue
+			}
+			answered[card.ID] = true
+			beforeAnswer()
+			decision := &hitl.DecisionResult{Approved: approve}
+			var content *hitl.ContentApplyResolve
+			if card.Kind == wire.CheckpointKindContentApply {
+				decision, content = nil, &hitl.ContentApplyResolve{Decision: wire.ContentApplyReject}
+				if approve {
+					content.Decision = wire.ContentApplyApprove
+				}
+			}
+			_, err := r.h.Sessions.Checkpoints.ResolveCheckpoint(r.h.OwnerCtx(t, ctx), r.session, card.ID, card.Kind, decision, content)
+			testutil.FailErr(t, "answer the question", err)
+		}
+		return false
+	})
+	return len(answered)
+}

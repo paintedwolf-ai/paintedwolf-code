@@ -178,10 +178,15 @@ func (r *reviewScopeRun) read(t *testing.T) string {
 
 func newReviewScopeRun(t *testing.T, ruleTool, file, seed, command string) *reviewScopeRun {
 	t.Helper()
+	return newReviewPathRun(t, "**", ruleTool, file, seed, command)
+}
+
+func newReviewPathRun(t *testing.T, rulePath, ruleTool, file, seed, command string) *reviewScopeRun {
+	t.Helper()
 	dir := t.TempDir()
 	overlay := filepath.Join(dir, settingsoverlay.DirName())
 	testutil.FailErr(t, "create overlay", os.MkdirAll(overlay, 0o755))
-	rule := "review_paths:\n  - path: '**'\n"
+	rule := "review_paths:\n  - path: '" + rulePath + "'\n"
 	if ruleTool != "" {
 		rule += "    tool: " + ruleTool + "\n"
 	}

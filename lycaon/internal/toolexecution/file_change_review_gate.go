@@ -14,6 +14,30 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// ContentReview reports whether a review rule asks about one prepared change.
+type ContentReview func(ctx context.Context, change tools.FileChange, tc tools.ToolContext) bool
+
+// SetContentReview supplies the review rules every prepared change is held to.
+func (e *Boundary) SetContentReview(review ContentReview) {
+	if e != nil {
+		e.contentReview = review
+	}
+}
+
+// contentReviewPath returns the first change a review rule asks about and the
+// person has not approved in this invocation.
+func (e *Boundary) contentReviewPath(ctx context.Context, changes []tools.FileChange, tc tools.ToolContext) (string, bool) {
+	if e.contentReview == nil {
+		return "", false
+	}
+	for _, change := range changes {
+		if !tc.AuthoredContentApproved(change) && e.contentReview(ctx, change, tc) {
+			return change.Preview.Path, true
+		}
+	}
+	return "", false
+}
+
 func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.FileChangeReviewer {
 	var classifyOnce sync.Once
 	var classifyPolicy func(string) (hitl.AgentPolicyTarget, bool)
@@ -43,6 +67,12 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 						return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 					}
 				}
+			}
+			if tc.ConsumeContentApproval(changes) {
+				return nil
+			}
+			if path, asks := e.contentReviewPath(ctx, changes, tc); asks {
+				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 			}
 			return nil
 		}
@@ -99,14 +129,24 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		if result != nil && result.Denied {
 			return &toolrejection.ToolReject{Code: result.DenyCode, Data: map[string]any{"path": result.DenySubject, "tool": tool}}
 		}
-		if !result.Required() {
-			return nil
-		}
+		// One answer for these exact bytes satisfies the approval rules and the
+		// content review.
 		if tc.ConsumeContentApproval(changes) {
 			return nil
 		}
+		reviewPath := ""
+		if !result.Required() {
+			path, asks := e.contentReviewPath(ctx, changes, tc)
+			if !asks {
+				return nil
+			}
+			reviewPath = path
+		}
 		if e.Approvals.checkpointMgr == nil {
 			return fmt.Errorf("file change approval checkpoints not configured")
+		}
+		if reviewPath != "" {
+			return e.Approvals.awaitContentReview(ctx, action, args, tc, reviewPath)
 		}
 		_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
 		return err
