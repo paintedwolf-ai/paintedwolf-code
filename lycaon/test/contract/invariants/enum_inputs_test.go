@@ -82,7 +82,10 @@ func TestWireEnumInputs(t *testing.T) {
 		},
 		{
 			name: "secret-screen-surfaces-match-the-wire", input: spec,
-			files:   map[string]string{"lycaon/internal/secretmatch/screen.go": screens.String()},
+			files: map[string]string{
+				"lycaon/internal/secretmatch/screen.go": screens.String(),
+				"lycaon/pkg/api/surface.go":             "package api\ntype ApprovalSecretSurface string\n",
+			},
 			valid:   preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired, ", ") + "]}\n",
 			invalid: preamble + "    ApprovalSecretSurface: {enum: [" + strings.Join(wired[:last], ", ") + "]}\n",
 			sites:   []invariants.Finding{{File: "internal/secretmatch/screen.go", Line: last + 3, Key: wired[last]}},

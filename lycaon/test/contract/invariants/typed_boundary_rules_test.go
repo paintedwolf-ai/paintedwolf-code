@@ -79,7 +79,7 @@ const RunClosed WorkflowRunStatus = "closed"
 		}, failclosed.Family, "internal/grants/key.go:probe"},
 		{argumentCase{
 			"binding-identities-refuse-unknown-providers", "internal/dispatch/bind.go",
-			"package dispatch\nimport \"" + module + "internal/tools\"\nfunc probe(m tools.ToolMeta) (string, bool) { id, $ := m.BindingIdentity(); return id, id != \"\" }\n",
+			"package dispatch\nimport \"" + module + "internal/tools\"\nfunc probe(m tools.ToolMeta) (id string, known bool) { id, $ = m.BindingIdentity(); return id, known }\n",
 			"_", "known", 3, map[string]string{
 				"lycaon/internal/tools/meta.go": "package tools\ntype ToolMeta struct{}\nfunc (ToolMeta) BindingIdentity() (string, bool) { return \"\", false }\n",
 			},
@@ -108,6 +108,7 @@ const RunClosed WorkflowRunStatus = "closed"
 			"oar-facts-have-evaluator-types", "internal/guidance/facts.go",
 			"package guidance\nimport \"" + module + "internal/oarcore\"\ntype phase string\nfunc (p phase) String() string { return string(p) }\nfunc probe(p phase) { oarcore.Evaluate(map[string]any{\"phase\": $}) }\n",
 			"p", "p.String()", 5, map[string]string{
+				"lycaon/internal/oar/oar.go":      "package oar\n",
 				"lycaon/internal/oarcore/core.go": "package oarcore\nfunc Evaluate(facts map[string]any) { for _, v := range facts { coerce(v) } }\nfunc coerce(v any) string { s, _ := v.(string); return s }\n",
 			},
 		}, untypedboundary.Family, "internal/guidance/facts.go:probe"},
@@ -156,7 +157,12 @@ func TestTextBoundaryRules(t *testing.T) {
 	checkInputs(t, errortext.Family, []inputPair{
 		catalogPair("rust-error-text-not-discriminator", crash, 2, crash+":busy",
 			"fn busy(err: DeviceError) -> bool {\n    err.to_string().contains(\"busy\")\n}\n",
-			"fn busy(err: DeviceError) -> bool {\n    err.code() == Code::Busy\n}\n", nil),
+			"fn busy(err: DeviceError) -> bool {\n    err.code() == Code::Busy\n}\n", map[string]string{
+				"lycaon/internal/decide/native/src/lib.rs":       "",
+				"lycaon/internal/documentcore/native/src/lib.rs": "",
+				"lycaon-den/src-tauri/src/lib.rs":                "",
+				"lycaon-den/src-tauri/crates/sample/src/lib.rs":  "",
+			}),
 	})
 	const rule = "lycaon/config/packs/example/rules/reply.yaml"
 	checkInputs(t, providerboundary.Family, []inputPair{

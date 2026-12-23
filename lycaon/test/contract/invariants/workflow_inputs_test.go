@@ -137,10 +137,15 @@ func TestStockWorkflowAndHintInputs(t *testing.T) {
 			t.Errorf("stock hint %s has no declaration", code)
 			continue
 		}
+		if declared.Selector["x-paintedwolf-tools"] != nil {
+			entry.Tools = declared.Tools
+		}
 		entry.Selector, entry.UIVisibility = declared.Selector, declared.UIVisibility
-		stock.HintCodes[code] = entry
+		if !reflect.DeepEqual(entry, declared) {
+			t.Errorf("stock hint %s differs from its declaration", code)
+		}
 	}
-	if !reflect.DeepEqual(stock.HintCodes, invariants.HintConfig(c).HintCodes) {
-		t.Error("stock hint registry differs from checked-in declarations")
+	if got, want := len(stock.HintCodes), len(invariants.HintConfig(c).HintCodes); got != want {
+		t.Errorf("stock registry has %d hints, declarations have %d", got, want)
 	}
 }

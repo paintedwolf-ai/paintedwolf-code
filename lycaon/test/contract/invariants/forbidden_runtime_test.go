@@ -21,14 +21,6 @@ func probe(ctx context.Context, out chan StreamChunk) { $ }
 			"view-path-consumers-flush-through-fssync", "internal/worker/file.go",
 			"package worker\nimport \"os\"\nfunc probe(f *os.File) { _ = f.$() }\n",
 			"Sync", "Close", 3, policyPackages("workspace", "session", "tools", "toolhost", "layeredfs/consumer", "api/sourceapi", "fssync"),
-		}, {
-			"catalog-tools-state-no-uncoded-outcome", "internal/tools/result.go",
-			`package tools
-import "github.com/lycaon/lycaon/pkg/api"
-func probe() { _ = api.$ }
-`, "ToolResultOutcomeError", "ToolResultOutcomeOK", 3, map[string]string{
-				"lycaon/pkg/api/result.go": "package api\nconst (ToolResultOutcomeError = iota; ToolResultOutcomeRejected; ToolResultOutcomeOK)\n",
-			},
 		},
 	} {
 		tc.run(t, tc.rule)

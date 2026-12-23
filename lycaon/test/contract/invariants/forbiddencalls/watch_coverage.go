@@ -112,20 +112,6 @@ func epochFuncs(r *invariants.Run) []*epochFunc {
 	})
 }
 
-// builtFiles names the files in this host's typed program. The others belong to
-// another platform and are read from syntax.
-func builtFiles(r *invariants.Run) map[string]bool {
-	return invariants.RunPart(r, "files built on this host", func(r *invariants.Run) (map[string]bool, error) {
-		built := map[string]bool{}
-		for _, pkg := range r.TypedPackages(invariants.Source...) {
-			for _, f := range pkg.Files {
-				built[f.Rel] = true
-			}
-		}
-		return built, nil
-	})
-}
-
 // An epoch can arrive through another package's result type, even without
 // a direct import. Packages with no import path to either the epoch or its
 // stored inventory token cannot compare them or reach the watch methods.
@@ -219,8 +205,8 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 			case *ast.SelectorExpr:
 				if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
 					out.visitCall(invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, node.Pos())
-				} else if callee, ok := r.Qualified(f, fun); ok {
-					out.visitCall(callee, node.Pos())
+				} else if pkg, ok := qualifier(r, f, fun); ok {
+					out.visitCall(invariants.Identity{Pkg: pkg, Name: fun.Sel.Name}, node.Pos())
 				}
 			}
 		}
@@ -411,10 +397,16 @@ func propagateWatchCoverage(funcs []*epochFunc, covered func(*epochFunc) *bool) 
 var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index.go:credentialIndex.nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
 	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.collapseToOverflow", Reason: "keeps the newest epoch when a full queue collapses; an overflowed stream is always scanned in full"},
+	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.recordOverflowEpoch", Reason: "keeps the newest epoch of an overflowed stream, which is always scanned in full"},
+	{Key: "internal/app/sessions/credential_index_batch.go:freezeContiguousBatchLocked", Reason: "drops queued events the root already applied; classifying the rest uses the sampled credential watch coverage it is given"},
+	{Key: "internal/app/sessions/credential_index_batch.go:drainIrrelevantPrefixLocked", Reason: "drops queued events the root already applied and passes only events proven irrelevant; it reuses no scan"},
 	{Key: "internal/app/sessions/credential_index_batch.go:credentialPendingStream.discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:credentialIndex.currentLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:credentialIndex.proofStillValidLocked", Reason: "compares shared-stream epochs under the root's resampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
+	{Key: "internal/app/sessions/credential_index_coverage.go:canSuppressOpeningLocked", Reason: "requires complete credential watch coverage from the same watcher, with no loss since, before it compares boot identity"},
 	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
+	{Key: "internal/repochange/bus.go:epochSequence.publicationAfter", Reason: "finds the publication in flight for the next generation so a caller can wait for it; it reuses nothing"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/debounce.go:debouncer.NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/debounce.go:debouncer.NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
@@ -423,10 +415,7 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/repochange/epoch_continuity.go:Event.ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
-	{Key: "internal/sourcecatalog/refresh.go:Catalog.buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
-	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
 	{Key: "internal/sourcecatalog/store_core.go:storeCore.sweptThrough", Reason: "deduplicates invalidations covered by a full sweep of this root; openStore separately checks watch coverage before reuse"},
-	{Key: "internal/search/code_progress.go:CodeExecutor.candidatePageScan", Reason: "rejects splicing generations; the sole caller resolves each page via openStore, which checks watch coverage, or a fresh dependency index that reconciles before reading"},
 	{Key: "internal/sourceledger/inventory.go:Inventory.InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }

@@ -93,7 +93,7 @@ func hints(c *Corpus) *hintRegistry {
 		out := &hintRegistry{files: map[string]string{}}
 		out.cfg.HintCodes = map[string]guidance.HintEntry{}
 		for _, file := range c.Glob("lycaon/config/packs/painted-wolf/*/policy/*.yaml") {
-			body, err := extpacks.NormalizePolicyDocument(c.Bytes(file))
+			body, err := extpacks.NormalizePolicyDocument(config.ExpandOverlayDir(c.Bytes(file)))
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", file, err)
 			}

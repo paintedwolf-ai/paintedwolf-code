@@ -36,7 +36,7 @@ func checkInstructionWrites(r *invariants.Run) {
 				if !ok || sel.Sel.Name != "WriteFile" || len(call.Args) == 0 {
 					return
 				}
-				if _, qualified := r.Qualified(f, sel); qualified {
+				if _, qualified := qualifier(r, f, sel); qualified {
 					return
 				}
 				dst := call.Args[0]

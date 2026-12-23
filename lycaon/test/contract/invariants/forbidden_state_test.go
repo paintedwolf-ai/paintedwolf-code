@@ -32,7 +32,7 @@ func TestStateBoundaries(t *testing.T) {
 		tc := argumentCase{
 			"retention-closed-set-is-declared", "internal/session/store.go",
 			"package session\ntype state struct { bySession $ }\n",
-			"map[string]bool", "bool", 2, policyPackages("scopedstore", "llm", "coordinator/assembly", "tools/native", "settings", "secretharvest"),
+			"map[string]bool", "bool", 2, policyPackages("scopedstore", "llm", "coordinator/assembly", "coordinator/promptloop", "tools/native", "settings", "secretharvest"),
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file+"#bySession")
 	})
