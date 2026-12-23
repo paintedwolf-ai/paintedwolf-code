@@ -428,5 +428,6 @@ func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *ap
 	if next.nextJobID != "" {
 		q.changes.byID(ctx, next.nextJobID)
 	}
+	q.outcomes.raise()
 	return true, nil
 }

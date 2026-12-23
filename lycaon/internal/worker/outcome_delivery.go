@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -213,22 +214,51 @@ type ProgressClosureArm interface {
 	Arm(context.Context, string, string)
 }
 
-// deliverPendingOutcomes retries unacknowledged side effects independently.
-func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
-	if p.Queue == nil {
+// OutcomeDelivery hands each committed worker outcome to its coordinator and
+// acknowledges it. A worker's next round starts only after its earlier outcome
+// is acknowledged here.
+type OutcomeDelivery struct {
+	queue    WorkerQueue
+	recorder OutcomeRecorder
+	parents  promptstate.MutexRegistry
+}
+
+// NewOutcomeDelivery delivers queue's committed outcomes to recorder.
+func NewOutcomeDelivery(queue WorkerQueue, recorder OutcomeRecorder) *OutcomeDelivery {
+	return &OutcomeDelivery{queue: queue, recorder: recorder}
+}
+
+// DeliverPending delivers every outcome not yet acknowledged. One that fails
+// stays pending and does not hold back the others.
+func (d *OutcomeDelivery) DeliverPending(ctx context.Context) error {
+	if d.queue == nil {
 		return nil
 	}
-	tasks, err := p.Queue.ListPendingOutcomes(ctx)
+	tasks, err := d.queue.ListPendingOutcomes(ctx)
 	if err != nil {
 		return err
 	}
 	var failures []error
 	for i := range tasks {
-		if err := p.deliverOutcome(ctx, tasks[i]); err != nil {
+		if err := d.deliver(ctx, tasks[i]); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// deliverCommitted delivers outcomes as they commit, until ctx ends.
+func (d *OutcomeDelivery) deliverCommitted(ctx context.Context, committed <-chan struct{}) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-committed:
+			if err := d.DeliverPending(ctx); err != nil && ctx.Err() == nil {
+				workerPollerLog.Warn("worker outcome delivery failed", "error", err)
+			}
+		}
+	}
 }
 
 // committedResult is the result a settled job delivers. A stored result
@@ -266,21 +296,21 @@ func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, jobID string) (
 	return true, nil
 }
 
-// deliverOutcome projects and acknowledges a committed outcome.
-func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
+// deliver projects and acknowledges a committed outcome.
+func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
 	key := task.ParentSessionID
 	if key == "" {
 		key = task.ID
 	}
-	lock := p.outcomeLocks.Acquire(key)
+	lock := d.parents.Acquire(key)
 	lock.Lock()
 	defer lock.Unlock()
 
-	if p.Outcomes == nil {
+	if d.recorder == nil {
 		return errors.New("outcome recorder required")
 	}
-	delivered, err := outcomeAlreadyDelivered(ctx, p.Queue, task.ID)
+	delivered, err := outcomeAlreadyDelivered(ctx, d.queue, task.ID)
 	if err != nil {
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}
@@ -289,11 +319,11 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:
-		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
+		if err := d.recorder.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
 			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusFailed:
-		if err := p.Outcomes.OnWorkerFailed(ctx, task.ID, errors.New(strings.TrimSpace(task.Error))); err != nil {
+		if err := d.recorder.OnWorkerFailed(ctx, task.ID, errors.New(strings.TrimSpace(task.Error))); err != nil {
 			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusCanceled:
@@ -302,7 +332,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 			result = *task.Result
 			result.Status = string(api.WorkerSummaryStatusCanceled)
 		}
-		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
+		if err := d.recorder.OnWorkerComplete(ctx, task.ID, result); err != nil {
 			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting:
@@ -310,9 +340,9 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	default:
 		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", task.ID, task.Status)
 	}
-	if err := p.Queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
+	if err := d.queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
 		return fmt.Errorf("acknowledge outcome for %s: %w", task.ID, err)
 	}
-	p.Outcomes.OnOutcomeDelivered(ctx, task)
+	d.recorder.OnOutcomeDelivered(ctx, task)
 	return nil
 }

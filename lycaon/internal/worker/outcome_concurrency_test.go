@@ -55,7 +55,7 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 	failures := make(chan error, len(tasks))
 	start := make(chan struct{})
 	for _, task := range tasks {
-		group.Go(func() { <-start; failures <- poller.deliverOutcome(ctx, task) })
+		group.Go(func() { <-start; failures <- poller.Outcomes.deliver(ctx, task) })
 	}
 	close(start)
 	group.Wait()
@@ -118,7 +118,7 @@ func TestDeliverOutcomeConcurrentDuplicateDeliversOnce(t *testing.T) {
 	errs := make(chan error, 2)
 	start := make(chan struct{})
 	for range 2 {
-		group.Go(func() { <-start; errs <- poller.deliverOutcome(ctx, *task) })
+		group.Go(func() { <-start; errs <- poller.Outcomes.deliver(ctx, *task) })
 	}
 	close(start)
 	group.Wait()
@@ -186,7 +186,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 		}
 		rec := &recordingFailureOutcome{}
 		poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), rec)
-		testutil.FailErr(t, "deliverOutcome", poller.deliverOutcome(ctx, *task))
+		testutil.FailErr(t, "deliver outcome", poller.Outcomes.deliver(ctx, *task))
 		if rec.failedErr == nil || rec.failedErr.Error() != "Provider gateway returned HTTP 503." {
 			t.Fatalf("coordinator received %v, want %q", rec.failedErr, "Provider gateway returned HTTP 503.")
 		}
@@ -213,7 +213,7 @@ func TestDeliverOutcomePreservesProviderErrorAndUsesPackCopyForClaimRefusal(t *t
 		}
 		rec := &recordingFailureOutcome{}
 		poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), rec)
-		testutil.FailErr(t, "deliverOutcome", poller.deliverOutcome(ctx, *task))
+		testutil.FailErr(t, "deliver outcome", poller.Outcomes.deliver(ctx, *task))
 		want := "This round did not start because blueprint approval was withdrawn."
 		if rec.failedErr == nil || rec.failedErr.Error() != want {
 			t.Fatalf("coordinator received %v, want %q", rec.failedErr, want)

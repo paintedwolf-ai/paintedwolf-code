@@ -64,6 +64,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if !completion.Suspended {
 		notifyRoundSettled(ctx, q, task)
 	}
+	q.outcomes.raise()
 	return true, nil
 }
 
@@ -127,6 +128,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	q.changes.byID(ctx, claimed.ID)
 	notifyRoundSettled(ctx, q, task)
+	q.outcomes.raise()
 	return true, nil
 }
 

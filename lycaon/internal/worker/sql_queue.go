@@ -44,7 +44,8 @@ type SQLQueue struct {
 	store             *SQLStore
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
-	runnable          *runnableSignal
+	runnable          *wakeSignal
+	outcomes          *wakeSignal
 	changes           *jobChanges
 }
 
@@ -119,10 +120,10 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	}
 	store := NewSQLStore(database)
 	changes := &jobChanges{store: store}
-	runnable := newRunnableSignal()
+	runnable := newWakeSignal()
 	q := &SQLQueue{
 		ParentReads: &ParentReadStore{store: store},
-		db:          database, store: store, changes: changes, runnable: runnable,
+		db:          database, store: store, changes: changes, runnable: runnable, outcomes: newWakeSignal(),
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal,
 		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
 	}
@@ -132,7 +133,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 
 func (q *SQLQueue) NotifyRunnable() {
 	if q != nil {
-		q.runnable.NotifyRunnable()
+		q.runnable.raise()
 	}
 }
 
@@ -140,7 +141,16 @@ func (q *SQLQueue) RunnableWake() <-chan struct{} {
 	if q == nil {
 		return nil
 	}
-	return q.runnable.RunnableWake()
+	return q.runnable.raised()
+}
+
+// OutcomeWake is raised by every commit that leaves a worker outcome to deliver,
+// whichever operation ended the job.
+func (q *SQLQueue) OutcomeWake() <-chan struct{} {
+	if q == nil {
+		return nil
+	}
+	return q.outcomes.raised()
 }
 
 // SetWorkersConfig applies enqueue defaults.
