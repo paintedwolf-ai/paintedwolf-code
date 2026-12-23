@@ -35,6 +35,9 @@ type RootEffectsReader interface {
 	QueryRootEffects(ctx context.Context, q sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error)
 }
 
+// Readable compiles the path filter one profile has over one root.
+type Readable func(context.Context) (func(relPath string) bool, error)
+
 // RootConfig scopes source-ledger relation readers to one visible root database.
 type RootConfig struct {
 	ProjectID     string
@@ -49,7 +52,7 @@ type RootConfig struct {
 	TreeBudget    time.Duration
 	// Readable returns the profile's path filter for this root. Its rows and
 	// text leave out every path the filter refuses.
-	Readable func(context.Context) (func(relPath string) bool, error)
+	Readable Readable
 	// WorkerRecords names the worker behind each round, by job id. A row whose
 	// worker is unknown carries no worker_id.
 	WorkerRecords func(ctx context.Context, jobIDs []string) (map[string]string, error)

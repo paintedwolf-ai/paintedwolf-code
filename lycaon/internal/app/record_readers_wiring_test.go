@@ -94,9 +94,6 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 						UpdatedAt: "2026-12-22T00:00:00Z",
 					}}, nil
 				},
-				Worktree: func(_ context.Context, _ string) *api.BoardGitWorktree {
-					return &api.BoardGitWorktree{Branch: "feat/demo", BaseBranch: "main"}
-				},
 			},
 		},
 		workerRuntime: &workerruntime.Runtime{
@@ -132,9 +129,9 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 	if _, _, err := readers.Messages(ctx, recordrelations.Request{}); err != nil || !siblingCalled {
 		t.Fatalf("sibling Messages reader failed: called=%v err=%v", siblingCalled, err)
 	}
-	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil || readers.WorkflowPhases == nil || readers.GitWorktree == nil {
-		t.Fatalf("expected real host readers wired: workers=%v reviews=%v phases=%v worktree=%v",
-			readers.Workers != nil, readers.ReviewSubjects != nil, readers.WorkflowPhases != nil, readers.GitWorktree != nil)
+	if readers.Workers == nil || readers.ReviewRuns == nil || readers.ReviewAssignments == nil || readers.ReviewSubjects == nil || readers.WorkflowPhases == nil {
+		t.Fatalf("expected real host readers wired: workers=%v reviews=%v phases=%v",
+			readers.Workers != nil, readers.ReviewSubjects != nil, readers.WorkflowPhases != nil)
 	}
 
 	// 2. Verify real WorkflowPhases (not nil, nil) and Workers through assembled SQL (shell.OpenReader).

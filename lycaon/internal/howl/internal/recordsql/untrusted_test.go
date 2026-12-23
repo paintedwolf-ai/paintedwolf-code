@@ -50,7 +50,7 @@ func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers
@@ -132,6 +132,14 @@ func TestUntrustedMarkingCatalogInvariant(t *testing.T) {
 		}
 
 		if len(rel.Untrusted) == 0 {
+			if rel.Name == recordrelations.Coverage {
+				mUntrusted.recordCoverage("main", []recordrelations.CoverageEntry{{
+					Relation: recordrelations.GitCommits,
+					Reason:   recordrelations.ReasonShallowHistory,
+					Subject:  "x",
+					Count:    1,
+				}})
+			}
 			allRead := map[string]bool{}
 			for _, c := range rel.Columns {
 				allRead[c] = true

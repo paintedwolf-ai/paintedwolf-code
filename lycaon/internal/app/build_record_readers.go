@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -14,7 +15,7 @@ import (
 )
 
 // wireRecordReaders connects coordination, review, overlay, catalog, cost,
-// secret, and worktree record relations to their live host owners through the
+// secret, source, and Git record relations to their live host owners through the
 // common additive binders without replacing sibling readers.
 func (b *serveBuilder) wireRecordReaders() {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.ToolContext == nil {
@@ -22,6 +23,44 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(b.bindCoordinationReaders)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(b.bindSourceReaders)
+	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(b.bindGitReaders)
+}
+
+// bindGitReaders attaches one visible root's Git history and status, read from
+// the checkout this invocation works in, and the session's worktree when the
+// root lies in it.
+func (b *serveBuilder) bindGitReaders(ctx context.Context, tctx tools.ToolContext, rootID, _ string, readers *recordrelations.Readers) {
+	i := slices.IndexFunc(tctx.Source.Roots, func(r projectroot.RootRef) bool { return !r.Outside && r.ID == rootID })
+	if i < 0 {
+		return
+	}
+	root := tctx.Source.Roots[i]
+	sourcerelations.BindGit(ctx, readers, tctx, root, b.rootReadable(tctx, root))
+	if b.boards == nil || b.boards.Snapshot == nil || b.boards.Snapshot.Worktree == nil || b.sessions.Store == nil {
+		return
+	}
+	rootSession := tctx.RecordTopology().RootSessionID
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{GitWorktree: func(ctx context.Context) (*api.BoardGitWorktree, error) {
+		binding, bound, err := b.sessions.Store.Sessions.GetWorktreeBinding(ctx, rootSession)
+		if err != nil || !bound {
+			return nil, err
+		}
+		if repo, ok := gitrepo.Discover(root.Path); !ok || repo.Root != gitrepo.CanonicalDir(binding.WorktreePath) {
+			return nil, nil
+		}
+		return b.boards.Snapshot.Worktree(ctx, rootSession), nil
+	}})
+}
+
+// rootReadable returns the invocation's profile path filter for one root.
+func (b *serveBuilder) rootReadable(tctx tools.ToolContext, root projectroot.RootRef) sourcerelations.Readable {
+	return func(ctx context.Context) (func(string) bool, error) {
+		scope, err := b.execution.Host.Boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
+		if err != nil {
+			return nil, err
+		}
+		return func(rel string) bool { return scope.Filter == nil || scope.Filter(rel, false) }, nil
+	}
 }
 
 // bindSourceReaders attaches the source history of one visible root, read on
@@ -36,7 +75,6 @@ func (b *serveBuilder) bindSourceReaders(_ context.Context, tctx tools.ToolConte
 		return
 	}
 	root := tctx.Source.Roots[i]
-	boundary := b.execution.Host.Boundary
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID:     tctx.Identity.ProjectID,
 		SessionID:     tctx.Identity.SessionID,
@@ -49,14 +87,8 @@ func (b *serveBuilder) bindSourceReaders(_ context.Context, tctx tools.ToolConte
 			BranchRoot:   tctx.Source.WorkerBranchRoot,
 			Roots:        tctx.Source.Roots,
 		},
-		History: tctx.Source.History,
-		Readable: func(ctx context.Context) (func(string) bool, error) {
-			scope, err := boundary.CompileReadScope(ctx, root.Path, tctx.ProfileID())
-			if err != nil {
-				return nil, err
-			}
-			return func(rel string) bool { return scope.Filter == nil || scope.Filter(rel, false) }, nil
-		},
+		History:       tctx.Source.History,
+		Readable:      b.rootReadable(tctx, root),
 		WorkerRecords: b.workerRecordsByJob,
 	})
 }
@@ -110,12 +142,6 @@ func (b *serveBuilder) bindCoordinationReaders(ctx context.Context, tctx tools.T
 	}
 	if b.security != nil && b.security.Capabilities != nil {
 		deps.Secrets = b.security.Capabilities
-	}
-	if b.boards != nil && b.boards.Snapshot != nil && b.boards.Snapshot.Worktree != nil {
-		worktreeFn := b.boards.Snapshot.Worktree
-		deps.GitWorktree = func(ctx context.Context) (*api.BoardGitWorktree, error) {
-			return worktreeFn(ctx, rootSession), nil
-		}
 	}
 	if roster := b.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster

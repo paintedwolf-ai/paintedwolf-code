@@ -92,6 +92,13 @@ func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
 	return bound, bound.Err()
 }
 
+func (s *Source) addCapabilities(ctx context.Context, r rows) {
+	capabilities(r)
+	if gv, ok := s.view.(GitCapabilityView); ok {
+		gitCapabilities(r, gv.HasGitRepository(ctx))
+	}
+}
+
 func (s *Source) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -209,7 +216,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	rows := make(rows)
 	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	if inventory && body {
 		rows["files"] = nil
@@ -296,7 +303,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	rows := make(rows)
 	rows.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(rows)
+		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
 	a.files(s.inventory, s.partial)
