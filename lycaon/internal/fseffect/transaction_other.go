@@ -25,7 +25,7 @@ func platformTimes(TimesRequest) error { return ErrUnsupported }
 
 func RenameGuarded(string, string, string, string) error { return ErrUnsupported }
 
-func RemoveTreeGuarded(Location, string) error { return ErrUnsupported }
+func (TreeRemoval) Remove(Location, string) error { return ErrUnsupported }
 
 func SyncDirectory(*os.Root, string) error { return ErrUnsupported }
 
