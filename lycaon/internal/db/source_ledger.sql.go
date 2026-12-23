@@ -1607,6 +1607,60 @@ func (q *Queries) LatestStructuralSourceCheckpoint(ctx context.Context, projectI
 	return i, err
 }
 
+const listCallChangedFiles = `-- name: ListCallChangedFiles :many
+WITH page AS (SELECT CAST(?3 AS TEXT) AS ids),
+requested(id) AS (SELECT CAST(entry.value AS TEXT) FROM page, json_each(page.ids) AS entry)
+SELECT DISTINCT o.tool_call_id, e.root_id, e.path, e.from_root_id, e.from_path
+FROM source_operations o JOIN source_effects e ON e.operation_id = o.id
+WHERE o.project_id = ?1 AND o.session_id = ?2
+  AND o.tool_call_id IN (SELECT id FROM requested)
+ORDER BY o.tool_call_id, e.root_id, e.path
+`
+
+type ListCallChangedFilesParams struct {
+	ProjectID   string `json:"project_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallIds string `json:"tool_call_ids"`
+}
+
+type ListCallChangedFilesRow struct {
+	ToolCallID string `json:"tool_call_id"`
+	RootID     string `json:"root_id"`
+	Path       string `json:"path"`
+	FromRootID string `json:"from_root_id"`
+	FromPath   string `json:"from_path"`
+}
+
+// The files each named call of a session changed, with the place a move left.
+func (q *Queries) ListCallChangedFiles(ctx context.Context, arg ListCallChangedFilesParams) ([]ListCallChangedFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCallChangedFiles, arg.ProjectID, arg.SessionID, arg.ToolCallIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCallChangedFilesRow
+	for rows.Next() {
+		var i ListCallChangedFilesRow
+		if err := rows.Scan(
+			&i.ToolCallID,
+			&i.RootID,
+			&i.Path,
+			&i.FromRootID,
+			&i.FromPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEffectsForContributions = `-- name: ListEffectsForContributions :many
 SELECT ec.effect_id, ec.contribution_id
 FROM source_effect_contributions ec JOIN source_effects e ON e.id = ec.effect_id
@@ -1639,6 +1693,44 @@ func (q *Queries) ListEffectsForContributions(ctx context.Context, contributionI
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobChangeTools = `-- name: ListJobChangeTools :many
+SELECT DISTINCT o.tool_name
+FROM source_operations o
+WHERE o.project_id = ? AND o.job_id = ? AND o.cause != 'overlay_promote'
+  AND EXISTS (SELECT 1 FROM source_effects e WHERE e.operation_id = o.id)
+ORDER BY o.tool_name
+`
+
+type ListJobChangeToolsParams struct {
+	ProjectID string `json:"project_id"`
+	JobID     string `json:"job_id"`
+}
+
+// The tools whose calls changed files for a job, in name order. Landing a
+// worker branch repeats its changes, so the landing itself is not one.
+func (q *Queries) ListJobChangeTools(ctx context.Context, arg ListJobChangeToolsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listJobChangeTools, arg.ProjectID, arg.JobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tool_name string
+		if err := rows.Scan(&tool_name); err != nil {
+			return nil, err
+		}
+		items = append(items, tool_name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

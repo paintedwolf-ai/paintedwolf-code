@@ -1,7 +1,7 @@
 # Edit review defaults (content_apply). Project overlay: ${overlay_dir}/review.yaml
 #
-# Targeted, not blanket: only edits whose path matches a review_paths rule pause for human
-# review before applying; everything else applies directly (writes are already sandbox-confined
+# Targeted, not blanket: only content changes whose path matches a review_paths rule pause for
+# human review before applying, whatever tool or program makes them; everything else applies directly (writes are already sandbox-confined
 # and git-revertible). Empty = no edit review.
 #
 # Example (review every edit under infra/, plus command publications to a specific file):

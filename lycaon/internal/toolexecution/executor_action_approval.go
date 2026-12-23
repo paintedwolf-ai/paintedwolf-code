@@ -131,10 +131,9 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 }
 
 // awaitContentReview asks about a change a review rule covers and no approval
-// rule asks about. The answer covers these bytes only.
+// rule asks about.
 func (e *Approvals) awaitContentReview(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, path string) error {
-	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest,
-		ApprovalRequest: &gate.ApprovalRequest{Count: 1}}, gate.PostureLight)
+	decision := gate.AskUnderRule(gate.UserRule{Category: string(gate.ModeWrite), Pattern: path})
 	review := e.actionReview(action, args, tc, &hitl.ApprovalResult{Decision: decision})
 	review.Title = "Review edit: " + path
 	review.Explanation = &hitl.ApprovalExplanation{What: "Change " + path + ".", AllowLine: "this change"}

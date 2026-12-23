@@ -67,7 +67,6 @@ func BuildWorkerCompletionProof(
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
 	proof := WorkerCompletionProof{
-		MutationTools:      collectMutationTools(childMessages),
 		SurveyTools:        collectSurveyTools(childMessages),
 		ReceiptCount:       countSurveyReceipts(childMessages),
 		VisualArtifactIDs:  CollectPresentableVisualArtifactIDs(childMessages),
@@ -183,41 +182,6 @@ func CollectPresentableVisualArtifactIDs(msgs []api.Message) []string {
 		ids = append(ids, id)
 	}
 	return ids
-}
-
-func collectMutationTools(msgs []api.Message) []string {
-	seen := map[string]struct{}{}
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if toolMessageFailed(msg) {
-				pending = map[string]string{}
-				continue
-			}
-			for _, name := range pending {
-				if toolcontract.RecordedFileChange(name) {
-					seen[name] = struct{}{}
-				}
-			}
-			pending = map[string]string{}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	return out
 }
 
 func collectSurveyTools(msgs []api.Message) []string {

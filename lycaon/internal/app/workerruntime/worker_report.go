@@ -84,8 +84,8 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 		ChildSessionID: child.ID, ChildMessages: messages, ProjectDir: projectDir,
 		BaseRevision: r.workerBaseRevision(ctx, task, child.ID),
 		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID,
-		WorkspaceChanges: workspaceChanges,
-		WorkspaceCheck:   bounds.WorkspaceCheck, Ledger: workercloseout.LedgerForMessages(bounds.Ledger, messages),
+		WorkspaceChanges: workspaceChanges, RecordedChanges: bounds.JobChanges(ctx, task.ID),
+		WorkspaceCheck: bounds.WorkspaceCheck, Ledger: workercloseout.LedgerForMessages(bounds.Ledger, messages),
 		Hints: bounds.WorkflowHints, Pipeline: bounds.Pipeline, Reach: toolreach.FromContext(ctx),
 	}, nil
 }

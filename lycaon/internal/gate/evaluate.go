@@ -812,6 +812,18 @@ func userRule(f Facts) (bool, []Fact, string) {
 	return true, cited, f.UserRule.Category + ":" + f.UserRule.Pattern
 }
 
+// AskUnderRule is the decision when a rule the person wrote is the only reason
+// to ask: every other gate has already let the action through.
+func AskUnderRule(rule UserRule) *Decision {
+	_, cited, subject := userRule(Facts{UserRule: &rule})
+	segment := string(api.GateUserRule) + ":" + subject
+	decision := &Decision{Primary: api.GateUserRule, Cited: stampFacts(api.GateUserRule, cited), ReasonKey: segment, Posture: PostureLight}
+	if reason, ok := ParseReasonSegment(segment); ok {
+		decision.Reasons = []Reason{reason}
+	}
+	return decision
+}
+
 func endpointLabel(e Endpoint) string {
 	host := strings.TrimSpace(e.Host)
 	if host == "" {

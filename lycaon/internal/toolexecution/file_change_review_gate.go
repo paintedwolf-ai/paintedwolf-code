@@ -15,7 +15,7 @@ import (
 )
 
 // ContentReview reports whether a review rule asks about one prepared change.
-type ContentReview func(ctx context.Context, tool string, change tools.FileChange, tc tools.ToolContext) bool
+type ContentReview func(ctx context.Context, change tools.FileChange, tc tools.ToolContext) bool
 
 // SetContentReview supplies the review rules every prepared change is held to.
 func (e *Boundary) SetContentReview(review ContentReview) {
@@ -26,12 +26,12 @@ func (e *Boundary) SetContentReview(review ContentReview) {
 
 // contentReviewPath returns the first change a review rule asks about and the
 // person has not approved in this invocation.
-func (e *Boundary) contentReviewPath(ctx context.Context, tool string, changes []tools.FileChange, tc tools.ToolContext) (string, bool) {
+func (e *Boundary) contentReviewPath(ctx context.Context, changes []tools.FileChange, tc tools.ToolContext) (string, bool) {
 	if e.contentReview == nil {
 		return "", false
 	}
 	for _, change := range changes {
-		if change.ChangesContent() && !tc.AuthoredContentApproved(change) && e.contentReview(ctx, tool, change, tc) {
+		if change.ChangesContent() && !tc.AuthoredContentApproved(change) && e.contentReview(ctx, change, tc) {
 			return change.Preview.Path, true
 		}
 	}
@@ -71,7 +71,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			if tc.ConsumeContentApproval(changes) {
 				return nil
 			}
-			if path, asks := e.contentReviewPath(ctx, tool, changes, tc); asks {
+			if path, asks := e.contentReviewPath(ctx, changes, tc); asks {
 				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 			}
 			return nil
@@ -136,7 +136,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 		}
 		reviewPath := ""
 		if !result.Required() {
-			path, asks := e.contentReviewPath(ctx, tool, changes, tc)
+			path, asks := e.contentReviewPath(ctx, changes, tc)
 			if !asks {
 				return nil
 			}
