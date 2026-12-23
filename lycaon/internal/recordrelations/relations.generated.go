@@ -18,7 +18,6 @@ const (
 	GitStatus             Name = "git_status"
 	GitWorktree           Name = "git_worktree"
 	Grants                Name = "grants"
-	HeldCalls             Name = "held_calls"
 	HostResources         Name = "host_resources"
 	ListeningPorts        Name = "listening_ports"
 	MessageParts          Name = "message_parts"
@@ -73,7 +72,6 @@ var compiled = []Relation{
 	{Name: GitStatus, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Disambiguates: nil, Columns: []string{"root_id", "path", "index_status", "worktree_status", "has_editor_draft"}, Arguments: nil},
 	{Name: GitWorktree, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Disambiguates: nil, Columns: []string{"branch", "base_branch", "ahead_of_base", "behind_base"}, Arguments: nil},
 	{Name: Grants, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Disambiguates: nil, Columns: []string{"name", "state", "scope", "ask_required"}, Arguments: nil},
-	{Name: HeldCalls, Database: "records", Kind: "session", Owner: "held_calls", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Disambiguates: nil, Columns: []string{"held_id", "tool", "state", "outcome", "rejection_codes", "stopped", "elapsed_ms", "result_handle", "started_at", "settled_at"}, Arguments: nil},
 	{Name: HostResources, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Disambiguates: nil, Columns: []string{"id", "kind", "name", "status", "host_support", "connection_mode", "access_policy", "required_grant"}, Arguments: nil},
 	{Name: ListeningPorts, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Disambiguates: nil, Columns: []string{"port", "protocol", "address", "pid", "owned", "job_id"}, Arguments: nil},
 	{Name: MessageParts, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "recall", Identity: []string{"message_id", "part_ord"}, Content: []string{"body"}}, Untrusted: []string{"body"}, Persistable: false, Completeness: "retained_body", Requires: nil, Disambiguates: nil, Columns: []string{"message_id", "part_ord", "kind", "tool", "tool_call_id", "handle_id", "arguments", "body", "source_seq"}, Arguments: nil},
@@ -296,25 +294,6 @@ type GrantsRow struct {
 
 func (r GrantsRow) values() []any     { return []any{r.Name, r.State, text(r.Scope), r.AskRequired} }
 func (r GrantsRow) isUntrusted() bool { return false }
-
-// HeldCallsRow is one row of held_calls.
-type HeldCallsRow struct {
-	HeldId         string
-	Tool           string
-	State          string
-	Outcome        *string
-	RejectionCodes *string
-	Stopped        int64
-	ElapsedMs      int64
-	ResultHandle   *string
-	StartedAt      string
-	SettledAt      *string
-}
-
-func (r HeldCallsRow) values() []any {
-	return []any{r.HeldId, r.Tool, r.State, text(r.Outcome), text(r.RejectionCodes), r.Stopped, r.ElapsedMs, text(r.ResultHandle), r.StartedAt, text(r.SettledAt)}
-}
-func (r HeldCallsRow) isUntrusted() bool { return false }
 
 // HostResourcesRow is one row of host_resources.
 type HostResourcesRow struct {
@@ -1143,7 +1122,6 @@ type Readers struct {
 	GitStatus             func(context.Context, Request) ([]GitStatusRow, []Incomplete, error)
 	GitWorktree           func(context.Context, Request) ([]GitWorktreeRow, []Incomplete, error)
 	Grants                func(context.Context, Request) ([]GrantsRow, []Incomplete, error)
-	HeldCalls             func(context.Context, Request) ([]HeldCallsRow, []Incomplete, error)
 	HostResources         func(context.Context, Request) ([]HostResourcesRow, []Incomplete, error)
 	ListeningPorts        func(context.Context, Request) ([]ListeningPortsRow, []Incomplete, error)
 	MessageParts          func(context.Context, Request) ([]MessagePartsRow, []Incomplete, error)
@@ -1211,8 +1189,6 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(GitWorktree, r.GitWorktree)
 	case Grants:
 		return adapt(Grants, r.Grants)
-	case HeldCalls:
-		return adapt(HeldCalls, r.HeldCalls)
 	case HostResources:
 		return adapt(HostResources, r.HostResources)
 	case ListeningPorts:
