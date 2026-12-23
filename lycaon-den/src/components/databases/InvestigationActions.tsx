@@ -116,7 +116,7 @@ export function InvestigationActions(props: Props) {
       const receipt = await client.transferSessionInvestigation(props.sessionId, { ...request, action: checkOnly ? "check" : "copy" });
       if (token !== sequence || owner !== identity() || props.client !== client) return;
       forget();
-      setStatus(`Copied at generation ${receipt.generation}.${receipt.partial ? " Coverage is incomplete." : ""}`);
+      setStatus(`Copied at generation ${receipt.generation}.`);
     } catch {
       if (token === sequence) {
         setBusy(false);
@@ -163,7 +163,6 @@ export function InvestigationActions(props: Props) {
             <p>
               Copy {item.table} from {item.adopt ? item.worker : props.name} at generation {item.source_generation}
               {" "}into {item.adopt ? props.name : item.worker} at generation {item.destination_generation}.
-              {" "}Existing tables are preserved. {item.partial ? "Coverage is incomplete." : ""}
             </p>
             <DenInput
               aria-label="New table name"
