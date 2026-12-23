@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,29 +12,57 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
-// Keep the first preimage per affected table in the current publication.
-// SQLite rolls this change back with the user's effects, including savepoints.
+// An undo has one rule: it returns each table whose saved rows the last such
+// transaction removed or replaced to how it was saved before, under the name it
+// had. Everything else that transaction or a later one made stays, a table's
+// new name and a dropped view included, because no saved row was lost by it.
+//
+// SQLite rolls the copy back with the user's effects, including savepoints.
 func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 	generation := w.Generation + 1
+	if _, err := s.c.ExecContext(ctx, "SAVEPOINT howl_capture"); err != nil {
+		return err
+	}
 	if err := s.clearCheckpoints(ctx, generation); err != nil {
 		return err
 	}
+	copies := 0
 	for _, name := range w.Objects {
-		if w.PriorRows[name] == 0 {
+		if w.PriorRows[name] == 0 || s.tx.created[name] {
 			continue
 		}
-		var exists bool
-		if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.howl_checkpoint WHERE name=?)", name).Scan(&exists); err != nil {
+		before, key := s.tx.saved[name], name
+		if before != nil {
+			key = admit.Fold(before.Table)
+		}
+		if done, err := s.captured(ctx, key, generation); err != nil {
+			return err
+		} else if done {
+			copies++
+			continue
+		}
+		if before == nil {
+			var err error
+			if before, err = s.savedLayout(ctx, name, generation); err != nil {
+				return err
+			}
+		}
+		saved, err := s.capture(ctx, name, before)
+		if err != nil {
 			return err
 		}
-		if exists {
-			continue
+		if saved {
+			copies++
 		}
-		if err := s.capture(ctx, name, generation, w.PriorRows[name]); err != nil {
+	}
+	if copies == 0 {
+		// Nothing saved is lost, so the previous undo stays.
+		if _, err := s.c.ExecContext(ctx, "ROLLBACK TO howl_capture"); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err := s.c.ExecContext(ctx, "RELEASE howl_capture")
+	return err
 }
 
 // Restore is host-only. The approval binds both the current destination
@@ -154,8 +183,11 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	}
 	if !apply {
 		s.store.tx.mark(deps)
-		got, err := s.store.preimageDigest(ctx, name, descriptor, columns, m.Rows)
-		if err != nil {
+		var got string
+		if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+			got, err = s.store.preimageDigest(ctx, name, descriptor, columns, m.Rows)
+			return err
+		}); err != nil {
 			return err
 		}
 		if got != digest {
@@ -196,9 +228,21 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
-	// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
-	r, err := s.store.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols, ",")+") SELECT * FROM main."+backupName(name))
-	if err != nil {
+	from := make([]string, len(cols.names))
+	for i := range from {
+		from[i] = backupColumn(i)
+	}
+	if m.RowID {
+		from = append(from, "rowid")
+	} else {
+		cols.rowid = ""
+	}
+	var r sql.Result
+	if err := wide(ctx, []*sql.Conn{s.store.c}, func() (err error) {
+		// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
+		r, err = s.store.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols.all(), ",")+") SELECT "+strings.Join(from, ",")+" FROM main."+backupName(name)+" ORDER BY rowid")
+		return err
+	}); err != nil {
 		return err
 	}
 	if n, err := r.RowsAffected(); err != nil {

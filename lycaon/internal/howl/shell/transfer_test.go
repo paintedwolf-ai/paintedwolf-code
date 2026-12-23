@@ -128,7 +128,7 @@ func TestCheckpointTierAndCascades(t *testing.T) {
 }
 
 func TestCheckpointIdentity(t *testing.T) {
-	for _, mutation := range []string{"", "c0=1", "c0=x'31'", "c2=8"} {
+	for _, mutation := range []string{"", "c0=1", "c0=x'31'", "rowid=8"} {
 		h := graphHost(t)
 		invoke(t, h, "prepare", 0, "", mainPath, `BEGIN; CREATE TABLE q(v,score REAL); CREATE UNIQUE INDEX by_value ON q(v); INSERT INTO q(rowid,v,score) VALUES(7,'1',-1.5),(40,NULL,2); COMMIT;`)
 		invoke(t, h, "discard", 0, "", mainPath, "CREATE TEMP TABLE q(v); DROP TABLE main.q")
@@ -136,7 +136,7 @@ func TestCheckpointIdentity(t *testing.T) {
 		if mutation != "" {
 			s, err := openWorkspace(t.Context(), in, mainPath, false)
 			testutil.FailErr(t, "open workspace", err)
-			if _, err = s.store.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
+			if _, err = s.store.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=7"); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
 			if err := s.close(t.Context()); err != nil {

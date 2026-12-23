@@ -34,10 +34,10 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
-	// tempGrowth holds temp pages beyond tempHeadroom; tempKept is its size
-	// between statements.
-	tempGrowth func()
-	tempKept   int64
+	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
+	tempGrowth []func()
+	// appends holds the memory for the rows an open transaction added.
+	appends func()
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -245,7 +245,10 @@ func (s *session) closeConnection(ctx context.Context) error {
 		s.module.Close()
 	}
 
-	s.store.releaseTemp()
+	s.store.releaseTemp(0)
+	if s.store.appends != nil {
+		s.store.appends()
+	}
 	if s.release != nil {
 		s.release()
 	}
@@ -369,20 +372,12 @@ func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (e
 // createLayout is shared between the durable owner and transient read-only
 // schemas. Only host-owned DDL enters this path.
 func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects []schema.Object) error {
-	qualify := func(ddl string) string {
-		for _, prefix := range []string{"CREATE TABLE ", "CREATE VIRTUAL TABLE ", "CREATE VIEW "} {
-			if rest, ok := strings.CutPrefix(ddl, prefix); ok {
-				return prefix + quote(alias) + "." + rest
-			}
-		}
-		return ""
-	}
 	if err := s.installCurrent(ctx, alias); err != nil {
 		return err
 	}
 	for _, ddl := range strings.Split(privateSchema, ";") {
 		if ddl = strings.TrimSpace(ddl); ddl != "" {
-			if _, err := s.c.ExecContext(ctx, qualify(ddl)); err != nil {
+			if _, err := s.c.ExecContext(ctx, qualifyDDL(alias, ddl)); err != nil {
 				return err
 			}
 		}
@@ -398,12 +393,12 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 		} else if o.Records {
 			continue
 		}
-		if _, err := s.c.ExecContext(ctx, qualify(o.PhysicalSQL())); err != nil {
+		if _, err := s.c.ExecContext(ctx, qualifyDDL(alias, o.PhysicalSQL())); err != nil {
 			return fmt.Errorf("create %s: %w", o.Name, err)
 		}
 	}
 	// #nosec G202 -- quote escapes the database alias. Owner and digest use placeholders.
-	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, schema.Digest())
+	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, s.layoutDigest(alias))
 	return err
 }
 
@@ -416,7 +411,7 @@ func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	if err != nil && Kind(err) != Execution {
 		return err
 	}
-	if err != nil || root != s.leases[alias].RootID || digest != schema.Digest() || gen < 0 {
+	if err != nil || root != s.leases[alias].RootID || digest != s.layoutDigest(alias) || gen < 0 {
 		return fail(Recovery, "incompatible or unowned database, recovery required")
 	}
 	if prior, ok := s.generations[alias]; ok && prior != gen {

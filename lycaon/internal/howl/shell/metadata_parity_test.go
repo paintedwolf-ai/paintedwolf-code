@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"os"
@@ -172,7 +173,7 @@ func TestMetadataParity(t *testing.T) {
 		testutil.FailErr(t, "command context", err)
 		t.Logf("CLI %s", version)
 	}
-	t.Logf("DDL SHA256=%s checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", schema.Digest(), checks, len(tables), virtuals, logicalIndexes, h.loads)
+	t.Logf("DDL SHA256=%x checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", sha256.Sum256([]byte(schema.Reference())), checks, len(tables), virtuals, logicalIndexes, h.loads)
 }
 
 // virtualColumns is what SQLite reports for a virtual table's arguments. An
