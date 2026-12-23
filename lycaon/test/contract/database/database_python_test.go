@@ -36,13 +36,21 @@ func TestComposedPythonRegistry(t *testing.T) {
 	composedRegistry(t, true)
 }
 
-func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+// stagedGuest finds the packaged Python guest. Checkouts without one skip
+// unless the run requires native packages.
+func stagedGuest(t *testing.T) string {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
 		t.Skip("staged portable Python image unavailable")
 	}
 	testutil.FailErr(t, "discover verified guest", err)
+	return image
+}
+
+func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Service, sess *api.Session) {
+	t.Helper()
+	image := stagedGuest(t)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
