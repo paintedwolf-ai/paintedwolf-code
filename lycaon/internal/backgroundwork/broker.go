@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -414,23 +415,14 @@ func requestIsInteractive(req Request) bool {
 	return priority == PriorityInteractive
 }
 
+// The queue lives as long as the process and a request reaches its caller's
+// whole graph, so removal must also clear the slots it frees.
 func (b *Broker) compactLocked() {
-	out := b.pending[:0]
-	for _, w := range b.pending {
-		if !w.granted && w.err == nil {
-			out = append(out, w)
-		}
-	}
-	b.pending = out
+	b.pending = slices.DeleteFunc(b.pending, func(w *waiter) bool { return w.granted || w.err != nil })
 }
 
 func (b *Broker) removeLocked(target *waiter) {
-	for i, w := range b.pending {
-		if w == target {
-			b.pending = append(b.pending[:i], b.pending[i+1:]...)
-			return
-		}
-	}
+	b.pending = slices.DeleteFunc(b.pending, func(w *waiter) bool { return w == target })
 }
 
 func normalizeResources(resources []Resource) []Resource {
