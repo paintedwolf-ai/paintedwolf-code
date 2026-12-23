@@ -18,6 +18,9 @@ var goldenForms = map[string]string{
 	// Only the macOS base64 wraps with -b; its -D decode spelling is tested there too.
 	"base64:-b": "internal/tools/native/literal/forms_test.go",
 
+	// Upstream readtags has no source for the workspace's own declarations.
+	"readtags:--project-tags": "internal/toolhost/readtags_program_test.go",
+
 	// The syntax override admits intentionally broken source; no reference
 	// userland implements it, and the mutation lane's golden tests own it.
 	"edit:--syntax-override-reason":          "internal/tools/native/mutation/syntax_override_test.go",
@@ -55,6 +58,7 @@ func TestCatalogCoverageInConformanceCorpus(t *testing.T) {
 	}
 
 	coverPythonForms(t, catalog.Commands, coveredCommands, coveredForms)
+	coverUpstreamRecordForms(t, catalog.Commands, coveredCommands, coveredForms)
 
 	var missingCommands, missingForms []string
 	for _, spec := range catalog.Commands {
