@@ -2636,6 +2636,101 @@ type WatchProjectSequences struct {
 	Sequence  int64  `json:"sequence"`
 }
 
+type WatchQueryDeliveries struct {
+	ID                    int64  `json:"id"`
+	PresentationID        string `json:"presentation_id"`
+	WatchID               string `json:"watch_id"`
+	Handle                string `json:"handle"`
+	SessionID             string `json:"session_id"`
+	OwnerID               string `json:"owner_id"`
+	VisibilityFingerprint string `json:"visibility_fingerprint"`
+	EnvelopeJson          string `json:"envelope_json"`
+	Claimed               int64  `json:"claimed"`
+	CreatedAt             string `json:"created_at"`
+}
+
+type WatchQueryPendingDeliveries struct {
+	PresentationID string `json:"presentation_id"`
+	WatchID        string `json:"watch_id"`
+	EnvelopeJson   string `json:"envelope_json"`
+	CreatedAt      string `json:"created_at"`
+}
+
+type WatchQueryRetainedBodies struct {
+	Handle    string `json:"handle"`
+	WatchID   string `json:"watch_id"`
+	BodyJson  string `json:"body_json"`
+	ExpiresAt string `json:"expires_at"`
+	CreatedAt string `json:"created_at"`
+}
+
+type WatchQueryRetrievals struct {
+	Handle                string `json:"handle"`
+	WatchID               string `json:"watch_id"`
+	ProjectID             string `json:"project_id"`
+	SessionID             string `json:"session_id"`
+	OwnerID               string `json:"owner_id"`
+	Role                  string `json:"role"`
+	VisibilityFingerprint string `json:"visibility_fingerprint"`
+	Persistable           int64  `json:"persistable"`
+	BootID                string `json:"boot_id"`
+	RowsJson              string `json:"rows_json"`
+	PinnedCount           int64  `json:"pinned_count"`
+	ExpiresAt             string `json:"expires_at"`
+	Consumed              int64  `json:"consumed"`
+}
+
+type WatchQuerySubscriptions struct {
+	WatchID                 string `json:"watch_id"`
+	Handle                  string `json:"handle"`
+	InvocationID            string `json:"invocation_id"`
+	ScheduleClass           string `json:"schedule_class"`
+	ProjectID               string `json:"project_id"`
+	SessionID               string `json:"session_id"`
+	OwnerID                 string `json:"owner_id"`
+	Role                    string `json:"role"`
+	VisibilityFingerprint   string `json:"visibility_fingerprint"`
+	WorkspaceID             string `json:"workspace_id"`
+	BaselineID              string `json:"baseline_id"`
+	IncludedResultsJson     string `json:"included_results_json"`
+	CatalogVersion          int64  `json:"catalog_version"`
+	SqlText                 string `json:"sql_text"`
+	NormalizedSql           string `json:"normalized_sql"`
+	DatabaseOperand         string `json:"database_operand"`
+	Mode                    string `json:"mode"`
+	ParamsJson              string `json:"params_json"`
+	AttachedJson            string `json:"attached_json"`
+	OnJson                  string `json:"on_json"`
+	KeysJson                string `json:"keys_json"`
+	Since                   string `json:"since"`
+	Repeat                  int64  `json:"repeat"`
+	DeliveryMode            string `json:"delivery_mode"`
+	ExpiresAt               string `json:"expires_at"`
+	Standing                int64  `json:"standing"`
+	State                   string `json:"state"`
+	TerminalReason          string `json:"terminal_reason"`
+	PositionJson            string `json:"position_json"`
+	Complete                int64  `json:"complete"`
+	Armed                   int64  `json:"armed"`
+	MultisetJson            string `json:"multiset_json"`
+	KeyedJson               string `json:"keyed_json"`
+	ResultDigest            string `json:"result_digest"`
+	OccurrenceEpoch         string `json:"occurrence_epoch"`
+	ExaminedThrough         int64  `json:"examined_through"`
+	DeliveredThrough        int64  `json:"delivered_through"`
+	PendingOccJson          string `json:"pending_occ_json"`
+	ConsecutiveSqlFailures  int64  `json:"consecutive_sql_failures"`
+	ContentionRetryIdx      int64  `json:"contention_retry_idx"`
+	AnchorTime              string `json:"anchor_time"`
+	LastEvalID              int64  `json:"last_eval_id"`
+	LastBootID              string `json:"last_boot_id"`
+	PinnedCount             int64  `json:"pinned_count"`
+	RetentionCountsJson     string `json:"retention_counts_json"`
+	PresentationReservedID  string `json:"presentation_reserved_id"`
+	PresentationCommittedID string `json:"presentation_committed_id"`
+	UpdatedAt               string `json:"updated_at"`
+}
+
 type WatchRegistrations struct {
 	WatchID              string         `json:"watch_id"`
 	ProjectID            string         `json:"project_id"`
@@ -2724,11 +2819,27 @@ type WatchSessionState struct {
 	QueuedWakeBatchID  sql.NullString `json:"queued_wake_batch_id"`
 }
 
+type WatchTableRevisions struct {
+	TableName string `json:"table_name"`
+	Revision  int64  `json:"revision"`
+	UpdatedAt string `json:"updated_at"`
+}
+
 type WatchWaitSelections struct {
 	LeaseID   string         `json:"lease_id"`
 	WatchID   string         `json:"watch_id"`
 	Handle    string         `json:"handle"`
 	ExpiresAt sql.NullString `json:"expires_at"`
+}
+
+type WatchWakeWork struct {
+	ID                 int64  `json:"id"`
+	Store              string `json:"store"`
+	TableName          string `json:"table_name"`
+	Revision           int64  `json:"revision"`
+	AdvanceKind        string `json:"advance_kind"`
+	CausalWatchIdsJson string `json:"causal_watch_ids_json"`
+	CreatedAt          string `json:"created_at"`
 }
 
 type WorkerAssignmentState struct {

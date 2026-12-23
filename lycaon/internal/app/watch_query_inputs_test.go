@@ -172,7 +172,7 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	claimed, err := scans.Runs.ClaimNext(t.Context())
 	testutil.FailErr(t, "claim scan", err)
 	_, err = scans.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{FindingsCount: 1, Findings: []wire.SecurityFinding{{
-		RuleID: "rule-1", Level: wire.FindingLevelHigh, Message: "Unchecked input", FilePath: "a.go",
+		RuleID: "rule-1", Level: wire.FindingLevelHigh, Message: "Unchecked input",
 		Fingerprints: wire.SecurityFindingFingerprints{Primary: "finding-1"},
 	}}})
 	testutil.FailErr(t, "complete scan", err)
