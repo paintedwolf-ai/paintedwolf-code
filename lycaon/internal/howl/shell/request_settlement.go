@@ -39,11 +39,11 @@ type StagedMutation struct {
 	IDColumn         string                           `json:"id_column,omitempty"`
 	ReferenceColumns map[string]recordrelations.Name  `json:"reference_columns,omitempty"`
 	MintedID         any                              `json:"minted_id,omitempty"`
-	Columns  []string                         `json:"columns,omitempty"`
-	Values   map[string]any                   `json:"values,omitempty"`
-	Before   map[string]any                   `json:"before,omitempty"`
-	Settles  recordrelations.SettlementTiming `json:"settles"`
-	Effect   recordrelations.EffectClass      `json:"effect,omitempty"`
+	Columns          []string                         `json:"columns,omitempty"`
+	Values           map[string]any                   `json:"values,omitempty"`
+	Before           map[string]any                   `json:"before,omitempty"`
+	Settles          recordrelations.SettlementTiming `json:"settles"`
+	Effect           recordrelations.EffectClass      `json:"effect,omitempty"`
 }
 
 // CommitReceipt identifies one durable commit unit for idempotent settlement
@@ -182,7 +182,8 @@ type RecoveryStore interface {
 	ListAbandonedReservations(ctx context.Context, scope RecoveryScope) ([]Reservation, error)
 	// ClaimReservation atomically acquires a fenced claim on an abandoned
 	// reservation. Returns (claimed, false, nil) if a concurrent live writer or
-	// another recovery pass already owns or completed the reservation.
+	// another recovery pass already owns or completed the reservation. The
+	// result carries every approved mutation, including those already applied.
 	ClaimReservation(ctx context.Context, receipt CommitReceipt, scope RecoveryScope) (Reservation, bool, error)
 	// HasCommitWitness reports whether a prepared reservation has a durable
 	// commit witness proving its owning SQLite transaction committed.
@@ -335,6 +336,11 @@ func RecoverReservations(ctx context.Context, store RecoveryStore, settler Reque
 			continue
 		}
 		if !claimed {
+			continue
+		}
+		if err := validateClaimedReservation(candidate.Receipt, res); err != nil {
+			reports = append(reports, RecoveryReport{Receipt: candidate.Receipt, Err: err})
+			errs = append(errs, err)
 			continue
 		}
 		if res.ClaimOwner == "" {
@@ -598,13 +604,29 @@ func validatePreparedReservation(expected, got Reservation) error {
 	if err := validateReceiptMatch(expected.Receipt, got.Receipt); err != nil {
 		return err
 	}
-	if got.Phase != ReservationPrepared {
+	if got.Phase != ReservationPrepared || claimsProgress(expected, got) {
 		return classify(Stale, ErrOperationConflict)
 	}
 	if err := validateOrderedMutationsMatch(expected.Mutations, got.Mutations); err != nil {
 		return err
 	}
 	return validateOrderedMutationsMatch(expected.Deferred, got.Deferred)
+}
+
+// claimsProgress reports a returned reservation that marks pending effects done.
+// Only an apply can finish them.
+func claimsProgress(expected, got Reservation) bool {
+	return len(expected.Mutations) > 0 && got.CommitDone && !expected.CommitDone ||
+		len(expected.Deferred) > 0 && got.DeferredDone && !expected.DeferredDone
+}
+
+// validateClaimedReservation checks that a recovered reservation is the one
+// listed and still holds the exact effects its receipt was approved for.
+func validateClaimedReservation(listed CommitReceipt, claimed Reservation) error {
+	if err := validateReceiptMatch(listed, claimed.Receipt); err != nil {
+		return err
+	}
+	return validateWitnessPayload(claimed)
 }
 
 // promoteReservation performs one validated CommitReservation transition for
@@ -631,7 +653,7 @@ func validatePromotedReservation(expected, committed Reservation) error {
 	if err := validateReceiptMatch(expected.Receipt, committed.Receipt); err != nil {
 		return err
 	}
-	if committed.Phase != ReservationCommitted {
+	if committed.Phase != ReservationCommitted || claimsProgress(expected, committed) {
 		return classify(Stale, ErrOperationConflict)
 	}
 	if expected.ClaimOwner != "" && committed.ClaimOwner != "" && committed.ClaimOwner != expected.ClaimOwner {

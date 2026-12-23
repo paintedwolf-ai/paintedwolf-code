@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type writableRecordsHost struct {
@@ -76,6 +78,7 @@ type fakeRequestSettler struct {
 	findings                  []recordrelations.SharedFindingsRow
 	scanRuns                  []recordrelations.ScanRunsRow
 	deferredApplied           []string
+	applied                   []StagedMutation
 	reservations              map[string]Reservation
 	liveReservations          map[string]bool
 	witnesses                 map[string]bool
@@ -89,6 +92,7 @@ type fakeRequestSettler struct {
 	commitResOverrideOnce     bool
 	reserveMutateFn           func(Reservation) Reservation
 	commitMutateFn            func(Reservation) Reservation
+	claimMutateFn             func(Reservation) Reservation
 	lookupErr                 error
 	lookupErrOnce             bool
 	lookupErrSkip             int
@@ -259,6 +263,7 @@ func (f *fakeRequestSettler) RestoreCommittedWitness(_ context.Context, res Rese
 
 func (f *fakeRequestSettler) applyMutationsLocked(muts []StagedMutation) []string {
 	var added []string
+	f.applied = append(f.applied, cloneStagedMutations(muts)...)
 	for _, m := range muts {
 		switch m.Relation {
 		case "shared_findings":
@@ -429,6 +434,9 @@ func (f *fakeRequestSettler) ClaimReservation(_ context.Context, receipt CommitR
 	res.ClaimOwner = scope.OwnerID
 	res.ClaimFence = scope.Fence
 	f.reservations[k] = res
+	if f.claimMutateFn != nil {
+		return f.claimMutateFn(cloneReservation(res)), true, nil
+	}
 	return cloneReservation(res), true, nil
 }
 
@@ -470,6 +478,12 @@ func (f *fakeRequestSettler) readers() *recordrelations.Readers {
 			return out, nil
 		},
 		HostResources: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
+			return nil, nil
+		},
+		SourceFiles: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.SourceFilesRow, error) {
+			return nil, nil
+		},
+		SourceLines: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.SourceLinesRow, error) {
 			return nil, nil
 		},
 		ScanRuns: func(_ context.Context, _ recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
@@ -1100,27 +1114,18 @@ func TestRecordsTransactionPreparedAbortAndFailClosedRecovery(t *testing.T) {
 	// - ReservationPrepared (crash before SQLite commit) is discarded without applying.
 	// - ReservationCommitted with ApplyCommit failure + transient RecordRecoveryFailureAndRelease error:
 	//   MUST preserve the reservation intact, surface the error, and STILL recover unrelated committed reservation!
-	rPrep := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-prep", Ordinal: 1, PayloadDigest: "p1"}
-	rFail := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-fail", Ordinal: 1, PayloadDigest: "p2"}
-	rGood := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-good", Ordinal: 1, PayloadDigest: "p3"}
+	rPrep := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-prep", Ordinal: 1}
+	rFail := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-fail", Ordinal: 1}
+	rGood := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "w1", OperationID: "crash-good", Ordinal: 1}
 
-	settler.reservations[receiptKey(rPrep)] = Reservation{
-		Receipt:   rPrep,
-		Phase:     ReservationPrepared,
-		Mutations: []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "prep-never", "summary": "prep", "body": "b"}}},
-	}
-	settler.reservations[receiptKey(rFail)] = Reservation{
-		Receipt:      rFail,
-		Phase:        ReservationCommitted,
-		Mutations:    []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "fail-rec", "summary": "fail", "body": "b"}}},
-		DeferredDone: true,
-	}
-	settler.reservations[receiptKey(rGood)] = Reservation{
-		Receipt:      rGood,
-		Phase:        ReservationCommitted,
-		Deferred:     []StagedMutation{{Relation: "host_resources", Op: StagedInsert, Values: map[string]any{"id": "good-def", "name": "recovered"}}},
-		CommitDone:   true,
-		DeferredDone: false,
+	prep := approvedReservation(t, rPrep, []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "prep-never", "summary": "prep", "body": "b"}}}, nil)
+	failing := approvedReservation(t, rFail, []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "fail-rec", "summary": "fail", "body": "b"}}}, nil)
+	good := approvedReservation(t, rGood, nil, []StagedMutation{{Relation: "host_resources", Op: StagedInsert, Values: map[string]any{"id": "good-def", "name": "recovered"}}})
+	rPrep, rFail, rGood = prep.Receipt, failing.Receipt, good.Receipt
+	failing.Phase, failing.DeferredDone = ReservationCommitted, true
+	good.Phase, good.CommitDone = ReservationCommitted, true
+	for _, held := range []Reservation{prep, failing, good} {
+		settler.reservations[receiptKey(held.Receipt)] = held
 	}
 	settler.applyCommitErr = errors.New("injected step-4 failure")
 	settler.applyCommitErrOnce = true
@@ -1161,6 +1166,28 @@ func TestRecordsTransactionPreparedAbortAndFailClosedRecovery(t *testing.T) {
 	if len(settler.reservations) != 0 {
 		t.Fatalf("reservations remaining after second recovery: %d, want 0", len(settler.reservations))
 	}
+}
+
+// approvedReservation builds the prepared reservation an approved batch leaves,
+// with the digest its receipt was approved for.
+func approvedReservation(t *testing.T, receipt CommitReceipt, commit, deferred []StagedMutation) Reservation {
+	t.Helper()
+	for i := range commit {
+		commit[i].Settles = recordrelations.SettleCommit
+	}
+	for i := range deferred {
+		deferred[i].Settles = recordrelations.SettleInvocationEnd
+	}
+	ids, digest, err := computeIntentAndIDs(receipt, slices.Concat(commit, deferred))
+	testutil.FailErr(t, "approve "+receipt.OperationID, err)
+	for i := range commit {
+		commit[i].ID = ids[i]
+	}
+	for i := range deferred {
+		deferred[i].ID = ids[len(commit)+i]
+	}
+	receipt.PayloadDigest = digest
+	return Reservation{Receipt: receipt, Phase: ReservationPrepared, Mutations: commit, Deferred: deferred}
 }
 
 func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T) {

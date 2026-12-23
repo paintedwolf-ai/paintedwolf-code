@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func rwSharedFindingsSpec() recordrelations.WriteSpec {
@@ -343,31 +345,24 @@ func TestSQ98FencedRecoveryConcurrentLiveWriterWitnessAndLiveFailure(t *testing.
 	// 1) live writer in sess-1 (must NOT be touched by recovery)
 	// 2) abandoned witnessed prepared reservation in sess-1 (crash after SQLite COMMIT, before CommitReservation -> MUST promote & apply once)
 	// 3) abandoned committed reservation in sess-2 (different session -> must NOT be touched by sess-1 recovery)
-	rLive := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-live", Principal: "w1", OperationID: "live-op", Ordinal: 1, PayloadDigest: "d-live"}
-	rWitnessed := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-old", Principal: "w1", OperationID: "witnessed-op", Ordinal: 1, PayloadDigest: "d-wit"}
-	rOther := CommitReceipt{SessionID: "sess-2", SessionIncarnation: "inc-2", Principal: "w2", OperationID: "other-op", Ordinal: 1, PayloadDigest: "d-other"}
+	rLive := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-live", Principal: "w1", OperationID: "live-op", Ordinal: 1}
+	rWitnessed := CommitReceipt{SessionID: "sess-1", SessionIncarnation: "inc-old", Principal: "w1", OperationID: "witnessed-op", Ordinal: 1}
+	rOther := CommitReceipt{SessionID: "sess-2", SessionIncarnation: "inc-2", Principal: "w2", OperationID: "other-op", Ordinal: 1}
 
-	settler.reservations[receiptKey(rLive)] = Reservation{
-		Receipt:   rLive,
-		Phase:     ReservationPrepared,
-		Mutations: []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "live-1", "summary": "live", "body": "b"}}},
+	finding := func(id, summary string) []StagedMutation {
+		return []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": id, "summary": summary, "body": "b"}}}
+	}
+	live := approvedReservation(t, rLive, finding("live-1", "live"), nil)
+	witnessed := approvedReservation(t, rWitnessed, finding("wit-1", "witnessed"), nil)
+	other := approvedReservation(t, rOther, finding("other-1", "other"), nil)
+	rLive, rWitnessed, rOther = live.Receipt, witnessed.Receipt, other.Receipt
+	witnessed.DeferredDone, other.DeferredDone = true, true
+	other.Phase = ReservationCommitted
+	for _, held := range []Reservation{live, witnessed, other} {
+		settler.reservations[receiptKey(held.Receipt)] = held
 	}
 	settler.liveReservations[receiptKey(rLive)] = true
-
-	settler.reservations[receiptKey(rWitnessed)] = Reservation{
-		Receipt:      rWitnessed,
-		Phase:        ReservationPrepared,
-		Mutations:    []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "wit-1", "summary": "witnessed", "body": "b"}}},
-		DeferredDone: true,
-	}
 	settler.witnesses[receiptKey(rWitnessed)] = true
-
-	settler.reservations[receiptKey(rOther)] = Reservation{
-		Receipt:      rOther,
-		Phase:        ReservationCommitted,
-		Mutations:    []StagedMutation{{Relation: "shared_findings", Op: StagedInsert, Values: map[string]any{"finding_id": "other-1", "summary": "other", "body": "b"}}},
-		DeferredDone: true,
-	}
 
 	// Ordinary SELECT on sess-1 succeeds independently of recovery.
 	var out, stderr bytes.Buffer
@@ -1309,10 +1304,10 @@ func TestCommitBoundaryWitnessScopeAndPayloadMismatchRetainsWitness(t *testing.T
 	}
 }
 
-// TestCommitBoundaryReturnedMutationTamperingRejected proves that ReserveAndValidate
-// and CommitReservation returns carrying a conflicting receipt, different op,
-// changed value, or missing deferred subset are rejected without relabeling or
-// applying, preserving pending evidence after a possibly durable transition.
+// TestCommitBoundaryReturnedMutationTamperingRejected proves that a reservation
+// returned with a conflicting receipt, different op, changed value, missing
+// deferred subset or unearned progress is rejected without being applied, and
+// that its evidence survives a possibly durable transition.
 func TestCommitBoundaryReturnedMutationTamperingRejected(t *testing.T) {
 	h := graphHost(t)
 	settler := newFakeRequestSettler()
@@ -1366,6 +1361,7 @@ func TestCommitBoundaryReturnedMutationTamperingRejected(t *testing.T) {
 		{"different-op", func(r Reservation) Reservation { r.Mutations[0].Op = StagedDelete; return r }},
 		{"changed-value", func(r Reservation) Reservation { r.Mutations[0].Values["summary"] = "tampered"; return r }},
 		{"missing-deferred", func(r Reservation) Reservation { r.Deferred = nil; return r }},
+		{"claimed-done", func(r Reservation) Reservation { r.DeferredDone = true; return r }},
 	} {
 		relBefore := settler.releaseCalls
 		settler.commitMutateFn = tc.mutate
@@ -1381,154 +1377,111 @@ func TestCommitBoundaryReturnedMutationTamperingRejected(t *testing.T) {
 		}
 	}
 
-	// 3. Recovery path uses the same owner: missing deferred subset on recovery promotion is rejected.
-	for k, r := range settler.reservations {
-		r.Phase = ReservationPrepared
-		settler.reservations[k] = r
-		settler.witnesses[k] = true
-		delete(settler.decisions, k)
-	}
-	settler.commitMutateFn = func(r Reservation) Reservation { r.Deferred = nil; return r }
-	reports, recErr := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-tamper", Fence: "ft-1"})
-	if !errors.Is(recErr, ErrOperationConflict) || len(reports) == 0 {
-		t.Fatalf("recovery missing deferred subset: reports=%+v err=%v, want ErrOperationConflict", reports, recErr)
-	}
-	if settler.applyCommitCalls != 0 || len(settler.findings) != 0 || len(settler.deferredApplied) != 0 {
-		t.Fatalf("recovery missing deferred applied effects: apply=%d findings=%d deferred=%d", settler.applyCommitCalls, len(settler.findings), len(settler.deferredApplied))
+	// 3. Recovery validates what the store returns before promoting or applying it.
+	intact := settler.reservations
+	for _, tc := range []struct {
+		name   string
+		claim  func(Reservation) Reservation
+		commit func(Reservation) Reservation
+	}{
+		{name: "claimed another operation", claim: func(r Reservation) Reservation { r.Receipt.OperationID = "other"; return r }},
+		{name: "claimed a changed value", claim: func(r Reservation) Reservation { r.Mutations[0].Values["summary"] = "tampered"; return r }},
+		{name: "claimed without deferred work", claim: func(r Reservation) Reservation { r.Deferred = nil; return r }},
+		{name: "promoted without deferred work", commit: func(r Reservation) Reservation { r.Deferred = nil; return r }},
+		{name: "promoted as already applied", commit: func(r Reservation) Reservation { r.CommitDone = true; return r }},
+	} {
+		for _, phase := range []ReservationPhase{ReservationPrepared, ReservationCommitted} {
+			if tc.commit != nil && phase == ReservationCommitted {
+				continue
+			}
+			settler.reservations, settler.decisions, settler.witnesses = map[string]Reservation{}, map[string]SettlementOutcome{}, map[string]bool{}
+			for k, r := range intact {
+				if len(settler.reservations) == 0 {
+					r = cloneReservation(r)
+					r.Phase = phase
+					settler.reservations[k], settler.witnesses[k] = r, true
+				}
+			}
+			settler.claimMutateFn, settler.commitMutateFn = tc.claim, tc.commit
+			reports, err := RecoverReservations(t.Context(), settler, settler, RecoveryScope{SessionID: "sess-1", OwnerID: "boot-tamper", Fence: "ft-1"})
+			if !errors.Is(err, ErrOperationConflict) || len(reports) != 1 {
+				t.Fatalf("%s (%s): reports=%+v err=%v, want ErrOperationConflict", tc.name, phase, reports, err)
+			}
+			if len(settler.applied) != 0 || len(settler.reservations) != 1 {
+				t.Fatalf("%s (%s): applied=%+v reservations=%d, want nothing applied and the evidence kept", tc.name, phase, settler.applied, len(settler.reservations))
+			}
+		}
 	}
 }
 
-// TestIntentDigestTypedReferenceVsUnrelatedEqualScalar proves that replay and
-// recovery normalize ONLY declared typed ReferenceColumns pointing to an
-// earlier minted parent relation, while preserving unrelated literal scalars
-// even when they equal a minted ID and sit in a column ending in "_id".
-func TestIntentDigestTypedReferenceVsUnrelatedEqualScalar(t *testing.T) {
+// TestIntentDigestSeparatesReferencesFromEqualScalars proves that a retry
+// matches through a declared reference to a row minted in the same commit, and
+// that an equal value in an undeclared column stays a literal.
+func TestIntentDigestSeparatesReferencesFromEqualScalars(t *testing.T) {
 	h := graphHost(t)
 	settler := newFakeRequestSettler()
 	broker := &writableRecordsHost{testHost: h, readers: settler.readers()}
 	minter := newSequentialMinter("f")
-	var out, stderr bytes.Buffer
-
-	scanSpec := recordrelations.WriteSpec{
-		Relation:         recordrelations.ScanRuns,
-		Forms:            []recordrelations.WriteForm{recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect},
-		HostColumns:      []string{"scan_id", "created_at", "started_at"},
-		IDColumn:         "scan_id",
-		ReferenceColumns: map[string]recordrelations.Name{"pass_id": recordrelations.SharedFindings},
-		Defaults:         map[string]any{"scanner": "s", "coverage_state": "full", "fingerprint_scheme": "v1", "created_at": "2026-12-22T00:00:00Z", "started_at": "2026-12-22T00:00:00Z"},
-		Settles:          recordrelations.SettleCommit,
-		Effect:           recordrelations.EffectHostState,
-	}
+	insert := []recordrelations.WriteForm{recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect}
 	specs := map[string]recordrelations.WriteSpec{
-		"shared_findings": sharedFindingsSpec(),
-		"scan_runs":       scanSpec,
+		"source_files": {
+			Relation: recordrelations.SourceFiles, Forms: insert, HostColumns: []string{"path"}, IDColumn: "path",
+			Defaults: map[string]any{"change_count": int64(0), "unrecorded": int64(0), "settled": int64(1)},
+			Settles:  recordrelations.SettleCommit, Effect: recordrelations.EffectHostState,
+		},
+		"source_lines": {
+			Relation: recordrelations.SourceLines, Forms: insert, HostColumns: []string{"at"},
+			ReferenceColumns: map[string]recordrelations.Name{"path": recordrelations.SourceFiles},
+			Settles:          recordrelations.SettleCommit, Effect: recordrelations.EffectHostState,
+		},
+	}
+	run := func(operation, database, statements string, recovery *RecoveryConfig) error {
+		_, err := Run(t.Context(), Invocation{
+			Args: []string{database, statements}, Broker: broker, Budget: h, OperationID: operation,
+			SessionID: "sess-1", SessionIncarnation: "inc-1", Principal: "worker-1",
+			AdmitWrite:      func(context.Context, Write) error { return nil },
+			WritableRecords: specs, IDMinter: minter, RequestSettler: settler, Recovery: recovery,
+			Stdout: io.Discard, Stderr: io.Discard,
+		})
+		return err
+	}
+	// child writes the parent's minted path into one column of the child row.
+	child := func(schema, columns, selected string) string {
+		return "INSERT INTO " + schema + "source_files(root_id, branch) VALUES ('r', 'b'); " +
+			"INSERT INTO " + schema + "source_lines(" + columns + ", start_line, end_line, actor) SELECT " + selected + ", 1, 1, 'a' FROM " + schema + "source_files; "
+	}
+	reference, literal := child("", "root_id, path", "'r', path"), child("", "path, root_id", "'p', path")
+
+	for attempt := range 2 {
+		testutil.FailErr(t, fmt.Sprintf("reference attempt %d", attempt), run("reference", recordsPath, "BEGIN; "+reference+"COMMIT", nil))
+	}
+	if len(settler.applied) != 2 || settler.applied[1].Values["path"] != settler.applied[0].MintedID {
+		t.Fatalf("applied %+v, want one parent and its child", settler.applied)
 	}
 
-	// 1. Genuine typed reference (scan_runs.pass_id -> shared_findings): exact retry
-	// mints a fresh parent ID (f-2 vs f-1) yet produces the same PayloadDigest and replays once.
-	refSQL := "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('parent', 'b'); " +
-		"INSERT INTO scan_runs(pass_id, state) SELECT finding_id, 'running' FROM shared_findings WHERE summary='parent'; COMMIT"
-	for attempt := 0; attempt < 2; attempt++ {
-		if _, err := Run(t.Context(), Invocation{
-			Args:               []string{recordsPath, refSQL},
-			Broker:             broker,
-			Budget:             h,
-			OperationID:        "typed-ref-replay",
-			SessionID:          "sess-1",
-			SessionIncarnation: "inc-1",
-			Principal:          "worker-1",
-			WritableRecords:    specs,
-			IDMinter:           minter,
-			RequestSettler:     settler,
-			Stdout:             &out,
-			Stderr:             &stderr,
-		}); err != nil {
-			t.Fatalf("typed-ref attempt %d failed: %v", attempt, err)
+	testutil.FailErr(t, "literal", run("literal", recordsPath, "BEGIN; "+literal+"COMMIT", nil))
+	if err := run("literal", recordsPath, "BEGIN; "+literal+"COMMIT", nil); !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("a different literal under one operation: %v, want ErrOperationConflict", err)
+	}
+
+	// Both forms survive a crash after the SQLite commit: recovery rebuilds the
+	// same digest from the witness and applies the values as written.
+	for name, columns := range map[string][2]string{
+		"reference-recovery": {"root_id, path", "'r', path"},
+		"literal-recovery":   {"path, root_id", "'p', path"},
+	} {
+		settler.applied = nil
+		settler.commitResErr, settler.commitResErrOnce = errors.New("unavailable"), true
+		statements := "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.\"" + name + "\"(x INT); " + child("records.", columns[0], columns[1]) + "COMMIT"
+		if err := run(name, mainPath, statements, nil); Kind(err) != Uncertain {
+			t.Fatalf("%s: kind=%q err=%v, want Uncertain", name, Kind(err), err)
 		}
-	}
-	if settler.applyCommitCalls != 1 || len(settler.findings) != 1 {
-		t.Fatalf("typed-ref exact retry did not deduplicate: applyCalls=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
-	}
-
-	// Verify outbox witness round-trip and payload validation preserve the typed reference.
-	settler.commitResErr = errors.New("unavailable")
-	settler.commitResErrOnce = true
-	_, err := Run(t.Context(), Invocation{
-		Args: []string{mainPath, "ATTACH '" + recordsPath + "' AS records; BEGIN; CREATE TABLE main.t_ref(x INT); " +
-			"INSERT INTO records.shared_findings(summary, body) VALUES ('parent-rec', 'b'); " +
-			"INSERT INTO records.scan_runs(pass_id, state) SELECT finding_id, 'running' FROM records.shared_findings WHERE summary='parent-rec'; COMMIT"},
-		Broker:             broker,
-		Budget:             h,
-		OperationID:        "typed-ref-recover",
-		SessionID:          "sess-1",
-		SessionIncarnation: "inc-1",
-		Principal:          "worker-1",
-		AdmitWrite:         func(context.Context, Write) error { return nil },
-		WritableRecords:    specs,
-		IDMinter:           minter,
-		RequestSettler:     settler,
-		Stdout:             &out,
-		Stderr:             &stderr,
-	})
-	if Kind(err) != Uncertain {
-		t.Fatalf("typed-ref dirty commit: kind=%q err=%v, want Uncertain", Kind(err), err)
-	}
-	clear(settler.reservations)
-	if _, err := Run(t.Context(), Invocation{
-		Args:               []string{mainPath, "SELECT count(*) FROM main.t_ref"},
-		Broker:             broker,
-		Budget:             h,
-		OperationID:        "typed-ref-reopen",
-		SessionID:          "sess-1",
-		SessionIncarnation: "inc-1",
-		Principal:          "worker-1",
-		RequestSettler:     settler,
-		Recovery:           &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot-ref", Fence: "f-ref"}},
-		Stdout:             &out,
-		Stderr:             &stderr,
-	}); err != nil {
-		t.Fatalf("typed-ref witness recovery failed: %v", err)
-	}
-	if settler.applyCommitCalls != 2 || len(settler.findings) != 2 {
-		t.Fatalf("typed-ref witness recovery: applyCalls=%d findings=%d", settler.applyCommitCalls, len(settler.findings))
-	}
-
-	// 2. Unrelated equal scalar in a column ending in "_id" (scan_runs.root_id is NOT in
-	// ReferenceColumns): literal value matching the minted ID is NOT normalized, so a second
-	// run with a different literal in root_id produces a different PayloadDigest -> ErrOperationConflict.
-	literalSQL := "BEGIN; INSERT INTO shared_findings(summary, body) VALUES ('lit-parent', 'b'); " +
-		"INSERT INTO scan_runs(root_id, state) SELECT finding_id, 'running' FROM shared_findings WHERE summary='lit-parent'; COMMIT"
-	if _, err := Run(t.Context(), Invocation{
-		Args:               []string{recordsPath, literalSQL},
-		Broker:             broker,
-		Budget:             h,
-		OperationID:        "unrelated-equal-scalar",
-		SessionID:          "sess-1",
-		SessionIncarnation: "inc-1",
-		Principal:          "worker-1",
-		WritableRecords:    specs,
-		IDMinter:           minter,
-		RequestSettler:     settler,
-		Stdout:             &out,
-		Stderr:             &stderr,
-	}); err != nil {
-		t.Fatalf("unrelated-equal-scalar initial commit failed: %v", err)
-	}
-	_, err = Run(t.Context(), Invocation{
-		Args:               []string{recordsPath, literalSQL},
-		Broker:             broker,
-		Budget:             h,
-		OperationID:        "unrelated-equal-scalar",
-		SessionID:          "sess-1",
-		SessionIncarnation: "inc-1",
-		Principal:          "worker-1",
-		WritableRecords:    specs,
-		IDMinter:           minter,
-		RequestSettler:     settler,
-		Stdout:             &out,
-		Stderr:             &stderr,
-	})
-	if !errors.Is(err, ErrOperationConflict) {
-		t.Fatalf("unrelated _id column with different minted scalar must NOT alias: err=%v, want ErrOperationConflict", err)
+		clear(settler.reservations)
+		recovery := &RecoveryConfig{Store: settler, Scope: RecoveryScope{SessionID: "sess-1", OwnerID: "boot", Fence: "fence"}}
+		testutil.FailErr(t, name, run(name+"-reopen", mainPath, "SELECT 1", recovery))
+		column := strings.Split(columns[0], ", ")[1]
+		if len(settler.applied) != 2 || settler.applied[1].Values[column] != settler.applied[0].MintedID {
+			t.Fatalf("%s applied %+v, want one parent and its child", name, settler.applied)
+		}
 	}
 }
