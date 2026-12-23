@@ -657,7 +657,7 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	if got := loader.statusN.Load(); got != 2 {
 		t.Errorf("status execs = %d, want 2 after WorktreeChanged", got)
 	}
-	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
+	if miss.CacheHit || !slices.Equal(miss.ChangeSignal, []repochange.Source{repochange.SourceMutation}) {
 		t.Errorf("miss = %+v, want cache miss with SourceMutation", miss)
 	}
 }
@@ -691,7 +691,7 @@ func TestStatusCache_ObserverInvalidatesOnLateWatcherEventDuringLoad(t *testing.
 	if got := loader.statusN.Load(); got != 2 {
 		t.Fatalf("status execs = %d, want 2 after late watcher invalidation during first load", got)
 	}
-	if first.CacheHit || first.ChangeSignal != repochange.SourceWatcher {
+	if first.CacheHit || !slices.Equal(first.ChangeSignal, []repochange.Source{repochange.SourceWatcher}) {
 		t.Fatalf("first = %+v, want cache miss with SourceWatcher", first)
 	}
 
@@ -712,7 +712,7 @@ func TestStatusCache_ObserverInvalidatesOnLateWatcherEventDuringLoad(t *testing.
 	if got := loader.statusN.Load(); got != 3 {
 		t.Fatalf("status execs = %d, want 3 after SourceMutation", got)
 	}
-	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
+	if miss.CacheHit || !slices.Equal(miss.ChangeSignal, []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("miss = %+v, want cache miss with SourceMutation", miss)
 	}
 }

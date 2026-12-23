@@ -40,9 +40,13 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 	return env, cat
 }
 
+// warmCatalogForEnv indexes env's files, which must all be written by now. The
+// watch carries no platform events, so a late report of that writing cannot
+// take the index out of use before the plan is chosen.
 func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemanticsEnv) {
 	t.Helper()
 	repochangetest.Acquire(t)
+	repochangetest.ControlStream(t, env.Dir)
 	repochangetest.Watch(t, env.Dir)
 	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
 	testutil.WaitFor(t, "warm catalog index ready and complete", func() bool {
