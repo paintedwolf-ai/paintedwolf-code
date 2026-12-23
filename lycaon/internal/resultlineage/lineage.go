@@ -150,6 +150,10 @@ func (l *Lineage) Landings(jobID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An unreadable result can still be rejected while nothing lands.
+	if !slices.ContainsFunc(l.order, func(id string) bool { return l.byJob[id].Status == api.WorkerMergeStatusApplying }) {
+		return nil, nil
+	}
 	starts, err := l.starts(r)
 	if err != nil {
 		return nil, err

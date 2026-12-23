@@ -311,4 +311,10 @@ func TestAnUnaccountedStartIsNeverIgnored(t *testing.T) {
 	if landings, err := lineage.Landings("a"); err != nil || !slices.Equal(landings, []string{"d"}) {
 		t.Errorf("landings in the way: %v, %v", landings, err)
 	}
+	if landings, err := lineage.Landings("b"); err == nil {
+		t.Errorf("an unreadable start is in the way of %v", landings)
+	}
+	if landings, err := lineage.Landed("d").Landings("b"); err != nil || len(landings) != 0 {
+		t.Errorf("landings in the way while nothing lands: %v, %v", landings, err)
+	}
 }
