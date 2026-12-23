@@ -2,14 +2,11 @@ package repochange_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -30,25 +27,6 @@ func seedBareGitLayout(t *testing.T, root string) {
 			[]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"), 0o644))
 	testutil.FailErr(t, "write reflog",
 		os.WriteFile(filepath.Join(gitDir, "logs", "HEAD"), []byte(""), 0o644))
-}
-
-func waitForRefEvent(t *testing.T, step string, limit time.Duration, cond func() bool, diag func() string) {
-	t.Helper()
-	deadline := time.Now().Add(limit)
-	timedOut := false
-	testutil.WaitFor(t, step, func() bool {
-		if cond() {
-			return true
-		}
-		if time.Now().After(deadline) {
-			timedOut = true
-			return true
-		}
-		return false
-	})
-	if timedOut {
-		t.Fatalf("%s did not occur within %v (%s)", step, limit, diag())
-	}
 }
 
 func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
@@ -90,20 +68,15 @@ func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
 	// A commit made in an outside terminal appends the HEAD reflog and moves
 	// the loose branch ref. Both also belong to the root metadata namespace.
 	gitDir := filepath.Join(root, ".git")
+	scheduled := repochange.RefMovesScheduledForTest(root)
 	testutil.FailErr(t, "append reflog", os.WriteFile(filepath.Join(gitDir, "logs", "HEAD"),
 		[]byte("aaa bbb author <a@b> 0 +0000\tcommit: outside\n"), 0o644))
 	testutil.FailErr(t, "move branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"),
 		[]byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
 
-	waitForRefEvent(t, "the outside commit is reported as HeadMoved", 15*time.Second,
+	awaitWatchDelivery(t, root, "the outside commit is reported as HeadMoved",
 		func() bool { return headMoved.Load() > 0 },
-		func() string {
-			mu.Lock()
-			gotWorktree := slices.Clone(worktree)
-			mu.Unlock()
-			return fmt.Sprintf("worktree=%v coverage=%+v", gotWorktree, repochange.Coverage(root))
-		},
-	)
+		func() bool { return repochange.RefMovesScheduledForTest(root) > scheduled })
 	repochange.ResetDebouncerForTest(t.Context())
 	mu.Lock()
 	defer mu.Unlock()
@@ -134,12 +107,7 @@ func TestRefWatchReportsIndexChanges(t *testing.T) {
 	testutil.FailErr(t, "write index lock", os.WriteFile(filepath.Join(gitDir, "index.lock"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write fetch head", os.WriteFile(filepath.Join(gitDir, "FETCH_HEAD"), []byte("x"), 0o644))
-	waitForRefEvent(t, "the index change invalidates status", 15*time.Second,
-		func() bool { return indexChanged.Load() > 0 },
-		func() string {
-			return fmt.Sprintf("indexChanged=%d coverage=%+v", indexChanged.Load(), repochange.Coverage(root))
-		},
-	)
+	awaitWatchDelivery(t, root, "the index change invalidates status", func() bool { return indexChanged.Load() > 0 }, nil)
 }
 
 func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
@@ -168,11 +136,9 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 	ensureLiveRoot(t, root)
 	repochange.ResetDebouncerForTest(t.Context())
 	beforeMove := headMoved.Load()
+	scheduled := repochange.RefMovesScheduledForTest(canonical)
 	testutil.FailErr(t, "move shared branch", os.WriteFile(branch, []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
-	waitForRefEvent(t, "the head move is reported", 15*time.Second,
+	awaitWatchDelivery(t, canonical, "the head move is reported",
 		func() bool { return headMoved.Load() > beforeMove },
-		func() string {
-			return fmt.Sprintf("beforeMove=%d headMoved=%d coverage=%+v", beforeMove, headMoved.Load(), repochange.Coverage(root))
-		},
-	)
+		func() bool { return repochange.RefMovesScheduledForTest(canonical) > scheduled })
 }

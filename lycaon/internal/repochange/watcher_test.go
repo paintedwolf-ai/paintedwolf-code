@@ -2,6 +2,7 @@ package repochange_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,23 +42,38 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
 	testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), nil, 0o644))
-	deadline := time.NewTimer(15 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for !seen.Load() {
+	awaitWatchDelivery(t, root, "the watch reports its barrier write", func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
-		if seen.Load() {
-			break
-		}
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
-			t.Fatalf("ensureLiveRoot: watch did not report barrier %q for %q within 15s (coverage=%+v)", watchBarrier, root, repochange.Coverage(dir))
-		case <-t.Context().Done():
-			t.Fatalf("ensureLiveRoot: test ended before watch barrier %q arrived: %v", watchBarrier, t.Context().Err())
-		}
+		return seen.Load()
+	}, nil)
+}
+
+// awaitWatchDelivery waits until delivered holds for changes already made under
+// root. A quiet settle proves the watcher handled all of them, so a missing
+// delivery fails at once unless pending reports one still scheduled. When the
+// platform cannot prove delivery, the test deadline bounds the wait; under
+// -timeout=0 the runner's backstop reports it.
+func awaitWatchDelivery(t *testing.T, root, step string, delivered, pending func() bool) {
+	t.Helper()
+	wait := time.Duration(math.MaxInt64)
+	if deadline, ok := t.Deadline(); ok {
+		wait = time.Until(deadline)
 	}
+	status := repochange.SettleRootStatus(t.Context(), root, wait)
+	if delivered() {
+		return
+	}
+	switch status {
+	case repochange.SettleQuiet:
+		if pending == nil || !pending() {
+			t.Fatalf("%s: the watcher handled every change without delivering it (coverage=%+v)", step, repochange.Coverage(root))
+		}
+	case repochange.SettleUnwatched, repochange.SettleUnsettled:
+		t.Fatalf("%s: settling the watcher returned status %d (coverage=%+v)", step, status, repochange.Coverage(root))
+	case repochange.SettleUnproven:
+		// The platform cannot prove delivery; the test deadline bounds the wait.
+	}
+	testutil.WaitFor(t, step, delivered)
 }
 
 func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
