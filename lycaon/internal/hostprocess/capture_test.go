@@ -83,8 +83,8 @@ func TestCaptureOwnsAProcessOnlyAcrossTheWalk(t *testing.T) {
 				t.Fatalf("listeners = %+v", got.Listeners)
 			}
 			if tc.absent {
-				if len(got.Processes) != 0 || got.Listeners[0].Holder != nil {
-					t.Fatalf("a reused PID was attributed: %+v held by %+v", got.Processes, got.Listeners[0].Holder)
+				if len(got.Processes) != 0 || got.Listeners[0].Holder != nil || got.Unread != 1 {
+					t.Fatalf("a reused PID was attributed or left out unsaid: %+v held by %+v, %d unread", got.Processes, got.Listeners[0].Holder, got.Unread)
 				}
 				return
 			}

@@ -82,8 +82,12 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 		}
 		after, err := s.inspect(pid)
 		if err != nil || !sameProcess(before.Process, after) {
-			// The number changed hands around the walk, so neither holder is known.
+			// The number changed hands around the walk, so its holder now is
+			// live and its descent unknown.
 			delete(observed, pid)
+			if err == nil {
+				capture.Unread++
+			}
 			continue
 		}
 		after.Owned = true
