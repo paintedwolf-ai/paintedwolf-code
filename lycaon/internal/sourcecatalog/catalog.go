@@ -26,6 +26,15 @@ const (
 // detachedRefreshMaxWait bounds speculative refresh admission.
 const detachedRefreshMaxWait = 30 * time.Second
 
+// ErrRefreshUnresolved reports that bounded catalog refresh attempts ended
+// without settling a current generation.
+var ErrRefreshUnresolved = errors.New("source catalog refresh unresolved")
+
+type buildAttempt struct {
+	done          chan struct{}
+	unresolvedErr error
+}
+
 type record struct {
 	projectID string
 	signature string
@@ -37,7 +46,7 @@ type record struct {
 	stale               bool
 	mustAdvanceRevision bool
 	building            bool
-	done                chan struct{}
+	attempt             *buildAttempt
 	cancel              context.CancelFunc
 	lastUsed            time.Time
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
@@ -52,11 +61,12 @@ type record struct {
 
 // settle ends the record's build. The build context carries its caller's
 // values, such as an HTTP request and the host serving it; the record outlives both.
-func (r *record) settle() {
+func (r *record) settle(unresolvedErr error) {
 	r.building = false
 	r.cancel()
 	r.cancel = nil
-	close(r.done)
+	r.attempt.unresolvedErr = unresolvedErr
+	close(r.attempt.done)
 }
 
 // ScopeProvider supplies walk budgets and traversal order without excluding paths.
@@ -77,6 +87,7 @@ type Catalog struct {
 	byteBudget  int64
 	now         func() time.Time
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
+	onJoinWait  func()
 	Literals    *LiteralSearch
 }
 
