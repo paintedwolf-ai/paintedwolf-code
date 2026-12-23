@@ -108,6 +108,9 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		Queue:   queue,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}
@@ -225,6 +228,9 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		WorkerRecords: workerrecords.New(sqlDB),
 		Reviews:       &workerops.Service{},
 		Plan:          planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterTaskTool failed", err)
 	}
@@ -233,6 +239,9 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		Queue:   queue,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterWorkerTools failed", err)
 	}

@@ -91,12 +91,13 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
 	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared, is kept.
+		// The subject is sealed: a reviewer's view, once prepared, is kept
+		// while it can be rebuilt.
 		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
 		if err != nil {
 			return Binding{}, err
 		}
-		if ok {
+		if ok && !req.Facts.LaneLost {
 			current.Action = ActionSubject
 			return current, nil
 		}
@@ -168,7 +169,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	// A replay after the switch committed returns that switch instead of
 	// preparing an orphan view.
 	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
+	if hadLane && !req.Facts.LaneLost && source != "" && latest.SourceResultID == source {
 		previous.Action = sel.Action
 		return previous, nil
 	}

@@ -48,6 +48,27 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 	return resp, err
 }
 
+// PromptWorkerContinuation runs a continuation round's turn. The host opens it
+// with text; without any, the turn continues the child's history.
+func (m *Service) PromptWorkerContinuation(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+	ctx, unlockDispatch := m.LockDispatch(ctx, id)
+	defer unlockDispatch()
+	jobID = strings.TrimSpace(jobID)
+	in := promptinput.Input{TurnKind: turnkind.User, Text: text, WorkerJobID: jobID}
+	if strings.TrimSpace(text) != "" {
+		in.TurnKind = turnkind.HostSignal
+		in.HostSignal = &promptinput.HostSignal{
+			Kind: api.MessageKindWorkerContinuation,
+			ID:   "worker_continuation:" + jobID,
+		}
+	}
+	resp, err := m.Input(ctx, id, in)
+	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
+		return nil, errors.Join(err, drainErr)
+	}
+	return resp, err
+}
+
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	ctx, release := m.LockDispatch(ctx, id)
 	defer release()

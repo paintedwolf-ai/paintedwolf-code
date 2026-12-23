@@ -1,15 +1,12 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -111,72 +108,6 @@ func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef
 	return store, manifest, promoter, true, nil
 }
 
-// SyncTaskCheckpointToWorkspace rehydrates task.WorkspaceRoot from the published
-// checkpoint manifest, in the layout promotion reads through PromoteRoots.
-func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.RootRef) error {
-	if task == nil {
-		return nil
-	}
-	store, manifest, hasCP, err := OpenTaskCheckpointStore(task, "")
-	if err != nil || !hasCP {
-		return err
-	}
-	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
-	if workspaceRoot == "" {
-		return nil
-	}
-	unlock := lockWorkspaceMark(workspaceRoot)
-	defer unlock()
-	storeDir := store.RootDir()
-	if err := validateCheckpointBranchRoots(task, roots, manifest); err != nil {
-		return err
-	}
-	if workspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest.CheckpointID, len(roots) > 1) {
-		return nil
-	}
-	if err := clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
-		return err
-	}
-	replaced := checkpointNonDirectoryEntries(manifest)
-	for _, entry := range manifest.Entries {
-		if beneathCheckpointNonDirectory(entry.Path, replaced) {
-			continue
-		}
-		targetDir, err := checkpointBranchDir(task, roots, entry.Path.RootID)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
-			return err
-		}
-		if err := applyManifestEntry(store, targetDir, entry); err != nil {
-			return err
-		}
-	}
-	_ = markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest, roots)
-	return nil
-}
-
-func checkpointBranchDir(task *api.WorkerTask, roots []projectroot.RootRef, rootID string) (string, error) {
-	if len(roots) <= 1 {
-		return task.WorkspaceRoot, nil
-	}
-	rootID = strings.TrimSpace(rootID)
-	for _, root := range roots {
-		if root.ID == rootID {
-			dir, err := projectroot.BranchDirForID(root.ID)
-			if err != nil {
-				return "", err
-			}
-			return filepath.Join(task.WorkspaceRoot, dir), nil
-		}
-	}
-	return "", fmt.Errorf("%w: unresolved checkpoint root id %q", layeredfs.ErrInvalidRoot, rootID)
-}
-
 func checkpointNonDirectoryEntries(manifest checkpoint.Manifest) map[layeredfs.QualifiedPath]bool {
 	replaced := make(map[layeredfs.QualifiedPath]bool)
 	for _, entry := range manifest.Entries {
@@ -196,69 +127,6 @@ func beneathCheckpointNonDirectory(path layeredfs.QualifiedPath, replaced map[la
 		}
 	}
 	return false
-}
-
-func applyManifestEntryToRoot(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
-	if !filepath.IsLocal(entry.Path.Rel) || entry.Path.Rel == "." {
-		return fmt.Errorf("%w: invalid entry path %q", checkpoint.ErrInvalidManifest, entry.Path.Rel)
-	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	rel := filepath.FromSlash(entry.Path.Rel)
-	abs := filepath.Join(rootDir, rel)
-	if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
-		return root.RemoveAll(rel)
-	}
-	if entry.DirectoryReplaced {
-		if err := root.RemoveAll(rel); err != nil {
-			return err
-		}
-	}
-	switch entry.Kind {
-	case layeredfs.EntryDirectory:
-		mode := entry.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o755
-		}
-		if err := root.MkdirAll(rel, mode|0o700); err != nil {
-			return err
-		}
-		if err := root.Chmod(rel, mode); err != nil {
-			return err
-		}
-		return checkpoint.ApplyPathXattrs(abs, entry.Final.Xattrs)
-	case layeredfs.EntrySymlink:
-		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-			return err
-		}
-		if err := root.RemoveAll(rel); err != nil {
-			return err
-		}
-		return root.Symlink(entry.Final.LinkTarget, rel)
-	case layeredfs.EntryRegular:
-		mode := entry.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		raw, err := store.ReadBlob(entry.Final.SHA256)
-		if err != nil {
-			return err
-		}
-		if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.Location{Root: rootDir, Rel: rel},
-			Source:   bytes.NewReader(raw),
-			Mode:     mode,
-			DirMode:  0o755,
-		}); err != nil {
-			return err
-		}
-		return checkpoint.ApplyPathXattrs(abs, entry.Final.Xattrs)
-	default:
-		return fmt.Errorf("checkpoint: unsupported entry kind %q", entry.Kind)
-	}
 }
 
 // CheckpointKeepTargetResolutions builds ResolutionKeepTarget entries for any Stage-1 resolved

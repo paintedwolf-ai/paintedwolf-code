@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +44,8 @@ type SQLQueue struct {
 	store             *SQLStore
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
-	runnable          *runnableSignal
+	runnable          *wakeSignal
+	outcomes          *wakeSignal
 	changes           *jobChanges
 }
 
@@ -94,6 +96,17 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 	q.onRoundSettled = onSettled
 }
 
+// SetSettlementContinuation wires worker records and policy checks used when
+// settlement admits a worker's next round and when a continuation job is
+// claimed.
+func SetSettlementContinuation(q *SQLQueue, records *workerrecords.Store, check SettlementAdmissionCheck) {
+	if q == nil || q.store == nil {
+		return
+	}
+	q.store.records = records
+	q.store.settlementCheck = check
+}
+
 // SQLServices binds queue transitions and promotion persistence to one installation.
 type SQLServices struct {
 	Queue      *SQLQueue
@@ -107,10 +120,10 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	}
 	store := NewSQLStore(database)
 	changes := &jobChanges{store: store}
-	runnable := newRunnableSignal()
+	runnable := newWakeSignal()
 	q := &SQLQueue{
 		ParentReads: &ParentReadStore{store: store},
-		db:          database, store: store, changes: changes, runnable: runnable,
+		db:          database, store: store, changes: changes, runnable: runnable, outcomes: newWakeSignal(),
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal,
 		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
 	}
@@ -120,7 +133,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 
 func (q *SQLQueue) NotifyRunnable() {
 	if q != nil {
-		q.runnable.NotifyRunnable()
+		q.runnable.raise()
 	}
 }
 
@@ -128,7 +141,16 @@ func (q *SQLQueue) RunnableWake() <-chan struct{} {
 	if q == nil {
 		return nil
 	}
-	return q.runnable.RunnableWake()
+	return q.runnable.raised()
+}
+
+// OutcomeWake is raised by every commit that leaves a worker outcome to deliver,
+// whichever operation ended the job.
+func (q *SQLQueue) OutcomeWake() <-chan struct{} {
+	if q == nil {
+		return nil
+	}
+	return q.outcomes.raised()
 }
 
 // SetWorkersConfig applies enqueue defaults.

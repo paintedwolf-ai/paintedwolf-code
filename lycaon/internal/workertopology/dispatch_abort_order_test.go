@@ -123,6 +123,17 @@ func newProductionTopologyFixtureOn(t *testing.T, sqlDB *db.Store, sessionID, wf
 	return records, sqlQueue, iq, rt
 }
 
+// requireNoPendingOutcome checks that a unit which never began has nothing to
+// report to its coordinator.
+func requireNoPendingOutcome(t *testing.T, queue *worker.SQLQueue) {
+	t.Helper()
+	pending, err := queue.ListPendingOutcomes(t.Context())
+	testutil.FailErr(t, "pending outcomes", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending outcomes = %+v, want none", pending)
+	}
+}
+
 func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing.T) {
 	const sessionID = "coord-abort-enqueue"
 	const wfRunID = "wf-abort-enqueue"
@@ -177,6 +188,7 @@ func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("held job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
+	requireNoPendingOutcome(t, sqlQueue)
 	// No round should have been admitted, and the worker must be durably closed.
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
@@ -313,6 +325,7 @@ func TestRuntimeFailedAdmissionCleansUpHeldJob(t *testing.T) {
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("orphaned held job %s = (%v, %+v), want canceled", jobID, ok, task)
 	}
+	requireNoPendingOutcome(t, sqlQueue)
 }
 
 func TestRuntimeFailedReleaseCleansUpHeldJobAndSettlesRound(t *testing.T) {

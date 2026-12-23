@@ -54,6 +54,20 @@ func writeTreeFile(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(content), 0o644))
 }
 
+// blockPublication adds a file no checkpoint can hold, because nothing may read it.
+func blockPublication(t *testing.T, root string) {
+	t.Helper()
+	writeTreeFile(t, root, "unreadable.txt", "no read bit\n")
+	testutil.FailErr(t, "remove read bit", os.Chmod(filepath.Join(root, "unreadable.txt"), 0))
+}
+
+func stoppedBranch(task *api.WorkerTask) workspace.StoppedBranch {
+	return workspace.StoppedBranch{
+		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
+		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath},
+	}
+}
+
 func retainedFile(t *testing.T, record recovery.InterruptedWorkingRecord, rel string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, filepath.FromSlash(rel)))
@@ -106,6 +120,9 @@ func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *test
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("tree survives cancellation: %v", err)
+	}
+	if got, _ := f.engine.Queue.Get(task.ID); !got.Result.ChangeReport.ChangesInRecoveryFolder || !slices.Contains(got.Result.ChangeReport.ChangedPaths, "app.txt") {
+		t.Fatalf("result does not say where the changes went: %+v", got.Result.ChangeReport)
 	}
 	record := onlyRecord(t, f.engine, task.ID)
 	if record.InterruptedPhase != recovery.PhaseRelease || record.InterruptedOp != "cancel" || record.UnknownScope {
@@ -174,9 +191,10 @@ func TestCancelRetainsChangesPastTheOverlayBudget(t *testing.T) {
 	for i := range files {
 		writeTreeFile(t, task.WorkspaceRoot, fmt.Sprintf("many/%d/f%d.txt", i%64, i), "x")
 	}
+	blockPublication(t, task.WorkspaceRoot)
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-	if record := onlyRecord(t, f.engine, task.ID); len(record.AffectedPaths) != files {
-		t.Fatalf("retained %d paths, want %d", len(record.AffectedPaths), files)
+	if record := onlyRecord(t, f.engine, task.ID); len(record.AffectedPaths) != files+1 {
+		t.Fatalf("retained %d paths, want %d", len(record.AffectedPaths), files+1)
 	}
 }
 
@@ -218,6 +236,7 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 			f.boot()
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+			blockPublication(t, task.WorkspaceRoot)
 			const runID = "run-under-stop"
 			_, err := f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = ? WHERE id = ?`, runID, task.ID)
 			testutil.FailErr(t, "bind run", err)
@@ -318,7 +337,7 @@ func TestAnExpiredCallerDoesNotRetainTheWholeTree(t *testing.T) {
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := f.engine.Workspace.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath})
+	_, err := f.engine.Workspace.RetainCanceledWork(ctx, stoppedBranch(task))
 	assertRetentionBlocked(t, f, task, err)
 }
 
@@ -343,6 +362,7 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	blockPublication(t, task.WorkspaceRoot)
 	unrecorded := workspace.NewManager(f.engine.BranchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(unrecorded)
 
@@ -365,6 +385,7 @@ func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
 	before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
 	testutil.FailErr(t, "stat", err)
+	blockPublication(t, task.WorkspaceRoot)
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -398,6 +419,7 @@ func TestCancelCopiesWhenLinkingIsImpossible(t *testing.T) {
 			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
 			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "app.txt"))
 			testutil.FailErr(t, "stat", err)
+			blockPublication(t, task.WorkspaceRoot)
 
 			assertRetentionBlocked(t, f, task, f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -422,7 +444,9 @@ func TestRetentionRetriesAcrossARestartWithoutDuplicating(t *testing.T) {
 	f := newEngineFixture(t)
 	task := f.claimMaterializedWorker()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
-	testutil.FailErr(t, "retain", f.engine.Workspace.RetainCanceledWork(t.Context(), task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath}))
+	blockPublication(t, task.WorkspaceRoot)
+	_, err := f.engine.Workspace.RetainCanceledWork(t.Context(), stoppedBranch(task))
+	testutil.FailErr(t, "retain", err)
 
 	engine := f.boot()
 	testutil.FailErr(t, "cancel on the next engine", engine.Queue.Cancel(t.Context(), task.ID, nil))

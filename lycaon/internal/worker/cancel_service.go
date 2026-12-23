@@ -39,7 +39,7 @@ type CancelService struct {
 	Reject        *guidance.StaticRejectFormatter
 	// Results names the worker and result a refused job belongs to.
 	Names        JobNamer
-	OnJobRetired func(ctx context.Context, childSessionID, jobID string)
+	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 }
 
 // CancelJob is a person's stop from the worker pane: it fences at once with
@@ -214,22 +214,46 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
 	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
+		// If this non-terminal job settled and admitted a continuation round
+		// while cancellation was racing with settlement, stop the worker row
+		// and cancel the admitted round instead of leaving it runnable.
+		if sq, ok := s.Queue.(*SQLQueue); ok {
+			nextJobID, raced, raceErr := requestWorkerStopByJob(settleCtx, sq, jobID)
+			if raceErr != nil {
+				return api.WorkerCancelResult{}, raceErr
+			}
+			if raced {
+				if nextJobID == "" {
+					return api.WorkerCancelResult{
+						JobID:     task.ID,
+						Status:    task.Status,
+						AgentType: task.AgentType,
+					}, nil
+				}
+				if nextTask, found := s.Queue.Get(nextJobID); found {
+					return s.cancelImmediate(ctx, nextTask, sessionID, reason)
+				}
+			}
+		}
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
-	if s.OnJobRetired != nil {
-		s.OnJobRetired(settleCtx, task.ChildSessionID, jobID)
+	report := *result.ChangeReport
+	if s.OnJobSettled != nil {
+		// Delivering the canceled outcome repeats this and retries a failure.
+		if err := s.OnJobSettled(settleCtx, task.ChildSessionID, jobID); err != nil {
+			slog.WarnContext(settleCtx, "settle canceled worker watches", "component", "worker", "job_id", jobID, "err", err)
+		}
 	}
 	if s.Cancellations != nil && sessionID != "" {
+		// Delivery may write this record first, from the same committed result.
 		if err := s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		}); err != nil {
@@ -292,6 +316,16 @@ func (s *CancelService) reject(ctx context.Context, code policycode.Code, data m
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
 }
 
+func cancellationChanges(report api.WorkerChangeReport) string {
+	if len(report.ChangedPaths) > 0 {
+		return fmt.Sprintf(" — %d path(s) changed since leg start", len(report.ChangedPaths))
+	}
+	if report.WorkspaceDirty {
+		return " — workspace dirty (paths unknown)"
+	}
+	return " — no verified file changes"
+}
+
 func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerChangeReport) string {
 	agent := strings.TrimSpace(task.AgentType)
 	if agent == "" {
@@ -299,13 +333,7 @@ func cancellationSummary(task api.WorkerTask, reason string, report api.WorkerCh
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s canceled", agent)
-	if len(report.ChangedPaths) > 0 {
-		fmt.Fprintf(&b, " — %d path(s) changed since leg start", len(report.ChangedPaths))
-	} else if report.WorkspaceDirty {
-		b.WriteString(" — workspace dirty (paths unknown)")
-	} else {
-		b.WriteString(" — no verified file changes")
-	}
+	b.WriteString(cancellationChanges(report))
 	if r := strings.TrimSpace(reason); r != "" {
 		fmt.Fprintf(&b, " (%s)", r)
 	}

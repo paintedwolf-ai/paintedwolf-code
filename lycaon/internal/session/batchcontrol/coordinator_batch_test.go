@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,6 +29,9 @@ func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, 
 }
 func (f *reconcileFixture) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return f.state
+}
+func (f *reconcileFixture) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
 	if id != "session" || seq != 7 {

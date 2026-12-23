@@ -29,6 +29,7 @@ const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
 	RolePerson      Role = "person"
+	RoleHost        Role = "host"
 )
 
 func (r Role) valid() bool {
@@ -71,6 +72,7 @@ var (
 	ErrInvalidName         = errors.New("worker name must be 1 to 64 characters without surrounding space")
 	ErrInvalidAgent        = errors.New("worker agent required")
 	ErrInvalidScope        = errors.New("worker scope mode must be read or write")
+	ErrInvalidResultsAhead = errors.New("results_ahead must be zero or greater")
 	ErrBindingTaken        = errors.New("workflow work already bound to another worker")
 	ErrBindingInvalid      = errors.New("binding belongs to another session")
 	ErrWorkerClosed        = errors.New("worker is closed")
@@ -78,9 +80,14 @@ var (
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
+	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
+	ErrMessageTooLarge     = errors.New("message exceeds size limit")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
-	ErrPageStale           = errors.New("delivery page is not the outstanding page")
+	ErrMessageNotFound     = errors.New("message not found")
+	ErrNotRecipient        = errors.New("reader session is not the message recipient")
+	ErrInvalidRead         = errors.New("read requires a valid message identity and source")
+	ErrInvalidBlock        = errors.New("block requires a valid message identity and reason")
 	ErrNoRunningRound      = errors.New("worker has no running round to instruct")
 	ErrInvalidProfile      = errors.New("worker agent and scope mode must both be set")
 	ErrResultNotFound      = errors.New("result not found")

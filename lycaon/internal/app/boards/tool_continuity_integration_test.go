@@ -375,12 +375,16 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    services.Queue.ReleaseAdmitted,
+		Cancel:     services.Queue.Cancel,
 	}
 	testutil.FailErr(t, "register production worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 		Ops:     ops,
 		Queue:   services.Queue,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    plantest.New(t, plantest.Deps(records)),
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return brief.Goal, nil
+		},
 	}))
 
 	instDef, ok := reg.Definition(worker.InstructWorkerTool)
@@ -549,10 +553,10 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
 		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
 		testutil.FailErr(t, "read operation "+opID, err)
-		if !ok || kind != "start_round" {
-			t.Fatalf("operation %s = (ok=%v, kind=%q), want start_round", opID, ok, kind)
+		if !ok || kind != "admit_round" {
+			t.Fatalf("operation %s = (ok=%v, kind=%q), want admit_round", opID, ok, kind)
 		}
-		var receipt workerrecords.RoundStartReceipt
+		var receipt workerrecords.RoundReceipt
 		testutil.FailErr(t, "decode receipt", json.Unmarshal(raw, &receipt))
 		if receipt.Ordinal != 2 || receipt.JobID == "" || seenJobs[receipt.JobID] {
 			t.Fatalf("unexpected round start receipt for %s: %+v", opID, receipt)
