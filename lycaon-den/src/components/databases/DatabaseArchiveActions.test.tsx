@@ -5,6 +5,7 @@ import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+import { PendingRequests } from "./pending-requests.ts";
 
 afterEach(cleanup);
 
@@ -27,7 +28,7 @@ function mount() {
     image: req.mode === "apply" && req.action === "export" ? "AAH/" : "",
   }));
   const client = stubClient({ reviewSessionDatabaseArchive: review });
-  render(() => <DatabaseArchiveActions client={client} sessionId={session} row={row} />);
+  render(() => <DatabaseArchiveActions pending={new PendingRequests()} projectId={session} client={client} sessionId={session} row={row} />);
   fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
   flush();
   return review;

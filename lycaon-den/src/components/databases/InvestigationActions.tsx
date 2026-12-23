@@ -7,21 +7,11 @@ import { DenSelect } from "../primitives/DenSelect.tsx";
 import { LycaonApiError } from "../../api/http.ts";
 import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
+import type { PendingRequests } from "./pending-requests.ts";
 
-// Pending requests stay with this panel across metadata refreshes. Never
-// reinstate selection details or a write action from a detached component.
-export class InvestigationReceipts {
-  private readonly clients = new WeakMap<object, Map<string, InvestigationTransfer>>();
-
-  for(client: object) {
-    let requests = this.clients.get(client);
-    if (!requests) {
-      requests = new Map();
-      this.clients.set(client, requests);
-    }
-    return requests;
-  }
-}
+// Never reinstate selection details or a write action from a detached
+// component. Only the request whose outcome is unknown is kept.
+export type InvestigationReceipts = PendingRequests<InvestigationTransfer>;
 
 function refusedCopy(error: unknown): string {
   if (error instanceof LycaonApiError && error.details?.field === "destination") {
