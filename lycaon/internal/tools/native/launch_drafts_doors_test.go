@@ -53,8 +53,8 @@ func newLaunchDoorWorld(t *testing.T) *launchDoorWorld {
 	testutil.FailErr(t, "make subdirectory", os.Mkdir(filepath.Join(f.dir, "sub"), 0o755))
 	w.write("a.txt", "saved\n")
 	w.write("sub/b.txt", "saved b\n")
-	w.script("copy.sh", "cp a.txt witness.txt\n")
-	w.script("copy-on-enter.sh", "IFS= read -r _\ncp a.txt witness.txt\nIFS= read -r _\n")
+	w.script("copy.sh", "cp a.txt witness.partial\n"+leaveWitness)
+	w.script("copy-on-enter.sh", "IFS= read -r _\ncp a.txt witness.partial\n"+leaveWitness+"IFS= read -r _\n")
 	return w
 }
 
@@ -72,6 +72,10 @@ func (w *launchDoorWorld) read(path string) (string, bool) {
 	raw, err := os.ReadFile(filepath.Join(w.dir, filepath.FromSlash(path)))
 	return string(raw), err == nil
 }
+
+// leaveWitness ends a script's write with a rename, so witness.txt appears only
+// once it is complete.
+const leaveWitness = "mv witness.partial witness.txt\n"
 
 func (w *launchDoorWorld) witness() string {
 	w.t.Helper()
@@ -303,7 +307,7 @@ func TestCapturedLaunchRunsTheSavedExecutable(t *testing.T) {
 	for _, capture := range []string{"terminal_capture", "snapshot_capture", "terminal_open"} {
 		t.Run(capture, func(t *testing.T) {
 			w := newLaunchDoorWorld(t)
-			script := "#!/bin/sh\nprintf 'updated executable' > witness.txt\n"
+			script := "#!/bin/sh\nprintf 'updated executable' > witness.partial\n" + leaveWitness
 			if capture == "snapshot_capture" {
 				script += "exit 42\n"
 			}
