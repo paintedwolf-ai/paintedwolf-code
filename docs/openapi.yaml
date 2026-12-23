@@ -9574,7 +9574,7 @@ paths:
       operationId: stopWorker
       x-person-action: record
       summary: Stop a worker
-      description: Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn.
+      description: Stops the worker's open round at once, whichever round that is by then, and starts no further round until the coordinator instructs the worker. A worker that never started is withdrawn. Stopping a worker with nothing left to run succeeds and changes nothing.
       parameters:
         - $ref: '#/components/parameters/WorkerId'
       responses:
@@ -9588,8 +9588,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         default:
@@ -34156,6 +34154,10 @@ components:
         worker_id:
           type: string
           format: uuid
+        worker_record_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity. Older stored dispatches may omit it.
         label:
           type: string
           description: Roster display label at dispatch. Older stored dispatches may omit it.
