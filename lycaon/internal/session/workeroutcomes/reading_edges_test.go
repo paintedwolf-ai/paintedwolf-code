@@ -87,7 +87,7 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 	if !counts.WorkerReadUnknown || !full.WorkerReadUnknown {
 		t.Fatalf("expected WorkerReadUnknown=true on missing deps: counts=%+v full=%+v", counts, full)
 	}
-	if workeroutcomes.BatchReadyForSynthesis(full, nil, progress.Snapshot{}, false, true) {
+	if workeroutcomes.BatchReadyForSynthesis(full, workeroutcomes.ParentReading{}, progress.Snapshot{}, false, true) {
 		t.Fatal("BatchReadyForSynthesis must be false when WorkerReadUnknown is true")
 	}
 	sf := surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, coord, nil, full)
