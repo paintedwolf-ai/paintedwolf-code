@@ -222,7 +222,7 @@ func ensureViewRepoInitialized(
 }
 
 func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, viewID, repoRel, finalGitDir string) (string, map[string]string, error) {
-	tipOIDs, initialRefs, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
+	tipOIDs, initialRefs, _, err := collectCapturedRefAndIndexOIDs(ctx, finalGitDir)
 	if err != nil {
 		return "", nil, err
 	}

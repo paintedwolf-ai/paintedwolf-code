@@ -3,8 +3,6 @@ package privategit
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -48,21 +46,12 @@ func (m *Manager) InspectGitState(ctx context.Context, viewID string) (LiveGitSt
 	if err != nil {
 		return LiveGitState{}, true, err
 	}
-	_, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	_, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return LiveGitState{}, true, err
 	}
 	branches := filterBranchRefs(currentRefs)
 	initialBranches := filterBranchRefs(repo.initialRefs)
-	idxBytes, idxErr := os.ReadFile(filepath.Join(repo.privateGitDir, "index"))
-	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
-		return LiveGitState{}, true, idxErr
-	}
-	var idxDigest string
-	if len(idxBytes) > 0 {
-		sum := sha256.Sum256(idxBytes)
-		idxDigest = hex.EncodeToString(sum[:])
-	}
 	headRef := headSym
 	if headRef == "" {
 		headRef = headOID
@@ -159,7 +148,7 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 
-	tipOIDs, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +220,7 @@ func captureCheckpointGitState(
 		DeletedRefs:  deletedRefs,
 		Tags:         tags,
 		Stashes:      stashes,
+		IndexDigest:  idxDigest,
 		Artifact: CheckpointGitArtifacts{
 			IndexBytes:      idxBytes,
 			ConfigBytes:     cfgBytes,
