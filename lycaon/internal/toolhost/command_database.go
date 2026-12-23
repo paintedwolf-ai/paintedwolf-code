@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -334,7 +335,16 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		return nil, workspace.ErrUnavailable
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
-	return workspace.BindRecords(base, &reach, func(workspace.Entry) *recordrelations.Readers { return tc.Host.RecordReaders })
+	incarnation := strconv.FormatInt(frame.Epoch(), 10)
+	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
+		if entry.Records() {
+			return tc.Host.RecordReaders
+		}
+		if tc.Host.RootRecordReaders == nil || entry.RootID() == "" {
+			return nil
+		}
+		return tc.Host.RootRecordReaders(entry.RootID(), incarnation)
+	})
 }
 
 func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {

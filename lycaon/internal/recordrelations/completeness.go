@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"context"
 	"fmt"
 	"slices"
 )
@@ -62,6 +63,14 @@ type Incomplete struct {
 	Reason  IncompleteReason
 	Subject string
 	Count   int64
+}
+
+// CompleteReader adapts a reader that returns every row in scope or fails.
+func CompleteReader[R any](read func(context.Context, Request) ([]R, error)) func(context.Context, Request) ([]R, []Incomplete, error) {
+	return func(ctx context.Context, req Request) ([]R, []Incomplete, error) {
+		rows, err := read(ctx, req)
+		return rows, nil, err
+	}
 }
 
 // CoverageEntry is one row of records.coverage bound to the statement that read

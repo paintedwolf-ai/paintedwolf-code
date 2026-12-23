@@ -7,6 +7,23 @@ import (
 	"strings"
 )
 
+type statementScopeKey struct{}
+
+// StatementScope identifies one SQL statement execution, so a reader can share
+// work within a statement and never across reused caller contexts.
+type StatementScope struct{ _ byte }
+
+// WithStatementScope attaches a fresh StatementScope to ctx for one statement.
+func WithStatementScope(ctx context.Context) context.Context {
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
+}
+
+// StatementScopeFrom returns the active StatementScope, or nil outside a statement.
+func StatementScopeFrom(ctx context.Context) *StatementScope {
+	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
+	return s
+}
+
 // Relation is the compiled form of one catalog entry and its DDL columns.
 type Relation struct {
 	Name                Name
@@ -72,6 +89,16 @@ func (e *FilterRequiredError) Error() string {
 
 // ErrNoReader reports a relation whose reader is not bound in this session.
 var ErrNoReader = errors.New("record relation has no reader")
+
+// CodedError is implemented by domain-typed reader failures (such as
+// SCAN_COMPARE_*, SCAN_PASS_NOT_FOUND, SCAN_NOT_FOUND, SCAN_NOT_COMPLETE,
+// SCAN_ACCOUNTING_NOT_IN_WORKFLOW) that surface through the command database
+// stop channel with their typed code and facts.
+type CodedError interface {
+	error
+	RejectCode() string
+	RejectData() map[string]any
+}
 
 // Example is a query of the right shape for a relation that requires a value:
 // each required value comes from the newest row of its declared source.

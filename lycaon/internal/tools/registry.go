@@ -391,6 +391,9 @@ type InvocationHost struct {
 	// opens a managed database, after its worker identity and roots are final.
 	BindRecords   func(context.Context, *ToolContext) error `json:"-"`
 	RecordReaders *recordrelations.Readers                  `json:"-"`
+	// RootRecordReaders returns the readers of one root's database, by logical
+	// root and roots generation.
+	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

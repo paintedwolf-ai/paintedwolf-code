@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,6 +22,7 @@ type OrientOpts struct {
 	Now               time.Time
 	IncludeDetail     bool
 	TruncatedSections *[]string
+	ScanBoard         ScanBoardOptions
 }
 
 // FormatNowLine returns a local clock line: "Now: YYYY-MM-DD HH:MM TZ".
@@ -66,7 +68,7 @@ func BuildOrientationLines(snapshot api.BoardSnapshot, opts OrientOpts) []string
 		lines = append(lines, other)
 	}
 	lines = append(lines, workerStateLinesWithDetail(snapshot, now, opts.IncludeDetail)...)
-	if scanLines := FormatScansLines(snapshot.Scans, gitHeadShort(snapshot.Git), now, opts.IncludeDetail); len(scanLines) > 0 {
+	if scanLines := FormatScansLinesWithOptions(snapshot.Scans, gitHeadShort(snapshot.Git), now, opts.IncludeDetail, opts.ScanBoard); len(scanLines) > 0 {
 		lines = append(lines, scanLines...)
 	}
 	if flags := FormatFlagsLine(StandingFlagsFromSnapshot(snapshot)); flags != "" {
@@ -221,6 +223,12 @@ func WorkerJobIDPrefix(id string) string {
 
 // FormatScansLines renders compact inject or full per-kind scan summaries.
 func FormatScansLines(scans *api.BoardScansSlice, gitHeadShort string, now time.Time, full bool) []string {
+	return FormatScansLinesWithOptions(scans, gitHeadShort, now, full, ScanBoardOptions{})
+}
+
+// FormatScansLinesWithOptions renders compact inject or full per-kind scan
+// summaries with typed recipient reach and authorized database operand options.
+func FormatScansLinesWithOptions(scans *api.BoardScansSlice, gitHeadShort string, now time.Time, full bool, opts ScanBoardOptions) []string {
 	if scans == nil || (scans.CurrentAssessment == nil && scans.LatestAttempt == nil) {
 		return nil
 	}
@@ -228,17 +236,50 @@ func FormatScansLines(scans *api.BoardScansSlice, gitHeadShort string, now time.
 		return FormatScansDetailLines(scans, gitHeadShort, now)
 	}
 	lines := make([]string, 0, 2)
-	if line := FormatScansLine(scans.CurrentAssessment, scans.Compare, gitHeadShort, now); line != "" {
+	if line := FormatScansLineWithOptions(scans.CurrentAssessment, scans.Compare, gitHeadShort, now, opts); line != "" {
 		lines = append(lines, line)
 	}
-	if line := FormatScansLine(scans.LatestAttempt, nil, gitHeadShort, now); line != "" {
+	if line := FormatScansLineWithOptions(scans.LatestAttempt, nil, gitHeadShort, now, opts); line != "" {
 		lines = append(lines, strings.Replace(line, "Scan:", "Latest scan attempt:", 1))
 	}
 	return lines
 }
 
+// ScanBoardOptions carries typed recipient reach and the authorized database
+// operand (already quoted by workspace.QuotedOperand / workspace.Frame.Operand)
+// for rendering scan board pointers without hardcoded prose or hand-quoting.
+type ScanBoardOptions struct {
+	CanReadRootRecords bool
+	// RootDBOperand is an authorized shell operand from workspace.QuotedOperand
+	// or workspace.Frame.Operand. Alternatively, Namespace + Basename are quoted
+	// through workspace.QuotedOperand.
+	RootDBOperand string
+	Namespace     string
+	Basename      string
+}
+
+func (o ScanBoardOptions) quotedOperand() string {
+	if op := strings.TrimSpace(o.RootDBOperand); op != "" {
+		return op
+	}
+	if ns := strings.TrimSpace(o.Namespace); ns != "" && strings.TrimSpace(o.Basename) != "" {
+		return workspace.QuotedOperand(ns, o.Basename)
+	}
+	return ""
+}
+
+// FormatScansLineWithOptions renders a one-line summary of the most recent scan
+// using typed recipient reach and authorized database operand options.
+func FormatScansLineWithOptions(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
+	return formatScansLine(summary, compare, gitHeadShort, now, opts)
+}
+
 // FormatScansLine renders a one-line summary of the most recent scan.
 func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time) string {
+	return formatScansLine(summary, compare, gitHeadShort, now, ScanBoardOptions{})
+}
+
+func formatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompareSlice, gitHeadShort string, now time.Time, opts ScanBoardOptions) string {
 	if summary == nil {
 		return ""
 	}
@@ -277,7 +318,7 @@ func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 				parts = append(parts, top)
 			}
 		}
-		if warn := formatScanWarningsBoardSegment(s.WarningSummary); warn != "" {
+		if warn := formatScanWarningsBoardSegment(s.WarningSummary, s.AssessmentID, opts); warn != "" {
 			parts = append(parts, "warn: "+warn)
 		}
 	case api.CodeScanStatusFailed:
@@ -459,18 +500,67 @@ func formatFindingsLevelTail(byLevel map[string]int) string {
 	return strings.Join(parts, " ")
 }
 
-func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
+// quoteSQLStringLiteral quotes v as a single-quoted SQL string literal,
+// rejecting NUL bytes.
+func quoteSQLStringLiteral(v string) (string, bool) {
+	if strings.ContainsRune(v, '\x00') {
+		return "", false
+	}
+	return "'" + strings.ReplaceAll(v, "'", "''") + "'", true
+}
+
+// quoteShellSingle quotes a SQL statement as a single-quoted POSIX shell word
+// so metacharacters inside literals never expand.
+func quoteShellSingle(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ScanCoverageQuery returns the host-supplied sqlite3 command over scan_coverage
+// using an authorized database operand from workspace.QuotedOperand and proper
+// SQL + shell quoting. Returns empty when the operand or identifier is invalid.
+func ScanCoverageQuery(quotedRootOperand, passID string) string {
+	quotedRootOperand = strings.TrimSpace(quotedRootOperand)
+	passID = strings.TrimSpace(passID)
+	if quotedRootOperand == "" || strings.ContainsRune(quotedRootOperand, '\x00') {
+		return ""
+	}
+	var sqlText string
+	if passID != "" {
+		lit, ok := quoteSQLStringLiteral(passID)
+		if !ok {
+			return ""
+		}
+		sqlText = "SELECT c.scan_id, c.scanner, c.warning_kind, c.path, c.line, c.construct, c.detail FROM scan_coverage c JOIN scan_runs r ON r.scan_id = c.scan_id WHERE r.pass_id = " + lit
+	} else {
+		sqlText = "SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage"
+	}
+	return "sqlite3 " + quotedRootOperand + " " + quoteShellSingle(sqlText)
+}
+
+// ScanLimitationCount returns the total count of analysis limitations in summaries.
+func ScanLimitationCount(summaries []api.ScanWarningSummary) int {
 	count := 0
 	for _, summary := range summaries {
 		count += summary.Count
 	}
+	return count
+}
+
+func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary, passID string, opts ScanBoardOptions) string {
+	count := ScanLimitationCount(summaries)
 	if count == 0 {
 		return ""
 	}
+	label := fmt.Sprintf("%d analysis limitations", count)
 	if count == 1 {
-		return "1 analysis limitation; inspect scan_summary"
+		label = "1 analysis limitation"
 	}
-	return fmt.Sprintf("%d analysis limitations; inspect scan_summary", count)
+	if opts.CanReadRootRecords {
+		if q := ScanCoverageQuery(opts.quotedOperand(), passID); q != "" {
+			return label + "; " + q
+		}
+	}
+	return label
 }
 
 func shortScanBoardID(id string) string {

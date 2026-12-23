@@ -206,47 +206,39 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		return
 	}
 	if deps.Workers != nil {
-		target.Workers = completeReader(deps.readWorkers)
-		target.WorkerRounds = completeReader(deps.readWorkerRounds)
-		target.WorkerReports = completeReader(deps.readWorkerReports)
-		target.WorkerPaths = completeReader(deps.readWorkerPaths)
-		target.PathReservations = completeReader(deps.readPathReservations)
+		target.Workers = recordrelations.CompleteReader(deps.readWorkers)
+		target.WorkerRounds = recordrelations.CompleteReader(deps.readWorkerRounds)
+		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
+		target.WorkerPaths = recordrelations.CompleteReader(deps.readWorkerPaths)
+		target.PathReservations = recordrelations.CompleteReader(deps.readPathReservations)
 	}
 	if deps.Overlays != nil {
-		target.OverlayPaths = completeReader(deps.readOverlayPaths)
+		target.OverlayPaths = recordrelations.CompleteReader(deps.readOverlayPaths)
 	}
 	if deps.Findings != nil {
-		target.SharedFindings = completeReader(deps.readSharedFindings)
+		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)
 	}
 	if deps.Reviews != nil {
-		target.ReviewRuns = completeReader(deps.readReviewRuns)
-		target.ReviewAssignments = completeReader(deps.readReviewAssignments)
-		target.ReviewSubjects = completeReader(deps.readReviewSubjects)
+		target.ReviewRuns = recordrelations.CompleteReader(deps.readReviewRuns)
+		target.ReviewAssignments = recordrelations.CompleteReader(deps.readReviewAssignments)
+		target.ReviewSubjects = recordrelations.CompleteReader(deps.readReviewSubjects)
 	}
 	if deps.Costs != nil {
-		target.Costs = completeReader(deps.readCosts)
-		target.CostPricing = completeReader(deps.readCostPricing)
+		target.Costs = recordrelations.CompleteReader(deps.readCosts)
+		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
-		target.Workflows = completeReader(deps.readWorkflows)
+		target.Workflows = recordrelations.CompleteReader(deps.readWorkflows)
 	}
 	if deps.WorkflowRuns != nil {
-		target.WorkflowRunDetails = completeReader(deps.readWorkflowRunDetails)
-		target.WorkflowPhases = completeReader(deps.readWorkflowPhases)
+		target.WorkflowRunDetails = recordrelations.CompleteReader(deps.readWorkflowRunDetails)
+		target.WorkflowPhases = recordrelations.CompleteReader(deps.readWorkflowPhases)
 	}
 	if deps.Secrets != nil {
-		target.Secrets = completeReader(deps.readSecrets)
+		target.Secrets = recordrelations.CompleteReader(deps.readSecrets)
 	}
 	if deps.GitWorktree != nil {
-		target.GitWorktree = completeReader(deps.readGitWorktree)
-	}
-}
-
-// completeReader adapts a reader that returns every row in scope or fails.
-func completeReader[R any](read func(context.Context, recordrelations.Request) ([]R, error)) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-		rows, err := read(ctx, req)
-		return rows, nil, err
+		target.GitWorktree = recordrelations.CompleteReader(deps.readGitWorktree)
 	}
 }
 

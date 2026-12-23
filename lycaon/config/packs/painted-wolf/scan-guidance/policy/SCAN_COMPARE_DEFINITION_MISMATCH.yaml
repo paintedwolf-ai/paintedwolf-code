@@ -4,17 +4,17 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_compare
+    - command
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_DEFINITION_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-emit: guard:command_composition_redirect
 message: Scanner definition changed — comparison is incompatible
-what: The two scans have different execution fingerprints.
+what: The two scans passed to scan_comparison() have different execution fingerprints.
 cause: Their engine artifact, rules, exclusions, parser, mapper, or runtime definition changed.
 why: A changed scanner definition is not evidence that source findings appeared or disappeared.
-fix: Select scans with the same execution fingerprint, or establish a new baseline under the current definition.
+fix: Query scan_runs for scans with matching execution_fingerprint before calling scan_comparison(), or establish a new baseline under the current definition.
 instead: Branch on Code; do not interpret incompatible scanner definitions as a source diff
 x-paintedwolf-scenarios:
   - id: default
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: incompatible scans
       path: src/main.go
       profile: coordinator
-      tool: scan_compare
+      tool: command

@@ -138,6 +138,16 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 		if err := m.bindWorkerSubtree(ctx, sess, tctx); err != nil {
 			return err
 		}
+		if len(m.rootRecordBinders) > 0 {
+			call := *tctx
+			tctx.Host.RootRecordReaders = func(rootID, incarnation string) *recordrelations.Readers {
+				readers := &recordrelations.Readers{}
+				for _, bind := range m.rootRecordBinders {
+					bind(ctx, call, rootID, incarnation, readers)
+				}
+				return readers
+			}
+		}
 		if len(m.recordReaderBinders) == 0 {
 			return nil
 		}

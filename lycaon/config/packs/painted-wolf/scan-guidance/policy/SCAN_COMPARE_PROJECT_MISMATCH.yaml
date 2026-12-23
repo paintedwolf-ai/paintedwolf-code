@@ -4,22 +4,22 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_compare
+    - command
 requires_facts: [paintedwolf.conflict, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_PROJECT_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:scan_compare
-message: Scan ids must belong to the active project
-what: old_scan_id or new_scan_id is not keyed to the session folder.
-cause: Scan tools are host-bound — ids from another checkout or project cannot be compared here.
-why: Compare enforces same canonical_path as this session.
-fix: Use scans belonging to this session and the intended comparison. Preserve assigned IDs and report the mismatch for bound work; choosing another project or arbitrary new scans would change the task.
-instead: Branch on Code; use scan ids from this session only
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Scan ids must belong to the active root
+what: old_scan_id or new_scan_id does not belong to this root database.
+cause: Scan relations are root-scoped — ids from another root or project cannot be compared in this database.
+why: scan_comparison() enforces the same root canonical path for both scans.
+fix: Query scan_runs in the matching root database and use scans belonging to that root. Preserve assigned IDs and report the mismatch for bound work; choosing another root or arbitrary new scans would change the task.
+instead: Branch on Code; use scan ids from this root database only
 x-paintedwolf-scenarios:
   - id: default
     vars:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: scan_compare
+      tool: command
