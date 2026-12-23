@@ -1,0 +1,264 @@
+// Package recordrelations holds the platform relation catalog: one entry per
+// host record relation that sqlite3 reads through the record module. The
+// typed form is generated from tools/record-relations.yaml.
+package recordrelations
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/lycaon/lycaon/config"
+)
+
+// Name is a relation name, shared by the catalog entry, the DDL and the reader.
+type Name string
+
+// Database is where a relation is declared.
+type Database string
+
+const (
+	RootDatabase    Database = "root"
+	RecordsDatabase Database = "records"
+)
+
+// Kind is the record kind, the permission axis for records. The set is closed:
+// a sixth kind is a design change, never a catalog edit.
+type Kind string
+
+const (
+	SessionKind      Kind = "session"
+	SandboxKind      Kind = "sandbox"
+	RootKind         Kind = "root"
+	CoordinationKind Kind = "coordination"
+	ReviewKind       Kind = "review"
+)
+
+// Kinds lists every record kind.
+var Kinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
+
+// Completeness names when a read of the relation is incomplete.
+type Completeness string
+
+const (
+	DeliveryOnly      Completeness = "delivery_only"
+	RetainedBody      Completeness = "retained_body"
+	LedgerWindow      Completeness = "ledger_window"
+	GitHistory        Completeness = "git_history"
+	InventoryRevision Completeness = "inventory_revision"
+)
+
+var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision}
+
+// NoEvidence marks a relation whose rows ground no citation.
+const NoEvidence = "none"
+
+// Evidence declares how a delivered row is credited.
+type Evidence struct {
+	Kind     string   `yaml:"kind"`
+	Identity []string `yaml:"identity,omitempty"`
+	Content  []string `yaml:"content,omitempty"`
+}
+
+// Source names where a host-built example takes a required value from.
+type Source struct {
+	Relation Name   `yaml:"relation"`
+	Column   string `yaml:"column"`
+	Order    string `yaml:"order"`
+}
+
+// Require is a column a read must pin by equality.
+type Require struct {
+	Column string `yaml:"column"`
+	From   Source `yaml:"from"`
+}
+
+// Field accounts for one field of a reader's typed result that is not a
+// same-named column of the relation its declaring type becomes rows of. Field is the Go type and the JSON name, as in
+// recall.Hit.observed_at. A column mapping still accounts for the fields
+// below it; a drop accounts for the whole field.
+type Field struct {
+	Field  string `yaml:"field"`
+	Column string `yaml:"column,omitempty"`
+	Drop   Drop   `yaml:"drop,omitempty"`
+}
+
+// Drop is why a result field has no column of its own.
+type Drop string
+
+const (
+	// DropDerived is computed by a query over columns: counts, groupings,
+	// presence and values read from the file a column names.
+	DropDerived Drop = "derived"
+	// DropEcho repeats the request or its mode.
+	DropEcho Drop = "echo"
+	// DropPaging is a cursor, page bound or truncation flag that keyset
+	// predicates and LIMIT replace.
+	DropPaging Drop = "paging"
+	// DropProse is a note, hint or next step written for the model.
+	DropProse Drop = "prose"
+	// DropReceipt is the survey receipt the prompt loop reads.
+	DropReceipt Drop = "receipt"
+	// DropRelated is carried by the rows of another relation.
+	DropRelated Drop = "related"
+	// DropUnhomed has no column in the schema.
+	DropUnhomed Drop = "unhomed"
+)
+
+var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
+
+// Card names the card that gives a map-built reader its typed result.
+type Card string
+
+const (
+	// SD10 rebuilds the worker, findings and review readers.
+	SD10 Card = "SD10"
+	// SD11 rebuilds the scan query reader.
+	SD11 Card = "SD11"
+)
+
+var untypedUntil = []Card{SD10, SD11}
+
+// Reader marks a relation that no current tool reads.
+type Reader string
+
+// ReaderNone is the only reader marker.
+const ReaderNone Reader = "none"
+
+// Entry is one catalog entry as authored.
+type Entry struct {
+	Database     Database     `yaml:"database"`
+	Kind         Kind         `yaml:"kind"`
+	Owner        string       `yaml:"owner"`
+	Evidence     Evidence     `yaml:"evidence"`
+	Untrusted    []string     `yaml:"untrusted"`
+	Persistable  *bool        `yaml:"persistable"`
+	Completeness Completeness `yaml:"completeness"`
+	Requires     []Require    `yaml:"requires,omitempty"`
+	Fields       []Field      `yaml:"fields,omitempty"`
+	// ResultUntypedUntil marks a relation whose reader builds its result from
+	// maps, so no field can be accounted until that card types it.
+	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
+	// Reader is none for a relation that no current tool reads. Every entry
+	// states exactly one of fields, result_untyped_until or reader none.
+	Reader Reader `yaml:"reader,omitempty"`
+}
+
+// Catalog is the authored relation catalog.
+type Catalog struct {
+	Relations map[Name]Entry `yaml:"relations"`
+}
+
+// Load reads and validates the platform relation catalog.
+func Load() (Catalog, error) {
+	data, err := config.Read(config.RecordRelations)
+	if err != nil {
+		return Catalog{}, err
+	}
+	return Parse(data)
+}
+
+// Parse decodes a relation catalog and checks every entry is fully set.
+func Parse(data []byte) (Catalog, error) {
+	var c Catalog
+	if err := config.DecodeYAML(data, &c); err != nil {
+		return Catalog{}, fmt.Errorf("record relations: %w", err)
+	}
+	if len(c.Relations) == 0 {
+		return Catalog{}, errors.New("record relations: empty catalog")
+	}
+	for _, name := range c.Names() {
+		if err := c.Relations[name].validate(); err != nil {
+			return Catalog{}, fmt.Errorf("record relation %s: %w", name, err)
+		}
+	}
+	for _, name := range c.Names() {
+		for _, r := range c.Relations[name].Requires {
+			if _, ok := c.Relations[r.From.Relation]; !ok {
+				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
+			}
+		}
+	}
+	return c, nil
+}
+
+// Names lists entries in name order.
+func (c Catalog) Names() []Name {
+	names := make([]Name, 0, len(c.Relations))
+	for name := range c.Relations {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return names[i] < names[j] })
+	return names
+}
+
+func (e Entry) validate() error {
+	switch e.Database {
+	case RootDatabase:
+		if e.Kind != RootKind {
+			return errors.New("a root database relation must be of the root kind")
+		}
+	case RecordsDatabase:
+	default:
+		return fmt.Errorf("unknown database %q", e.Database)
+	}
+	if !slices.Contains(Kinds, e.Kind) {
+		return fmt.Errorf("unknown record kind %q", e.Kind)
+	}
+	if !slices.Contains(completenessRules, e.Completeness) {
+		return fmt.Errorf("unknown completeness rule %q", e.Completeness)
+	}
+	if e.Owner == "" {
+		return errors.New("owner is required")
+	}
+	if e.Persistable == nil {
+		return errors.New("persistable is required")
+	}
+	if e.Untrusted == nil {
+		return errors.New("untrusted is required; write [] for none")
+	}
+	switch {
+	case e.Evidence.Kind == "":
+		return errors.New("evidence kind is required")
+	case e.Evidence.Kind == NoEvidence && (len(e.Evidence.Identity) > 0 || len(e.Evidence.Content) > 0):
+		return errors.New("evidence kind none declares no identity or content")
+	case e.Evidence.Kind != NoEvidence && (len(e.Evidence.Identity) == 0 || len(e.Evidence.Content) == 0):
+		return errors.New("evidence needs identity and content columns")
+	}
+	for _, r := range e.Requires {
+		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
+			return errors.New("a required column needs a value source with an order")
+		}
+	}
+	if e.Reader != "" && e.Reader != ReaderNone {
+		return fmt.Errorf("unknown reader %q", e.Reader)
+	}
+	if e.ResultUntypedUntil != "" && !slices.Contains(untypedUntil, e.ResultUntypedUntil) {
+		return fmt.Errorf("result_untyped_until %q names no card that types the reader", e.ResultUntypedUntil)
+	}
+	if states := btoi(len(e.Fields) > 0) + btoi(e.ResultUntypedUntil != "") + btoi(e.Reader != ""); states != 1 {
+		return errors.New("state exactly one of fields, result_untyped_until or reader none")
+	}
+	seen := map[string]bool{}
+	for _, f := range e.Fields {
+		if f.Field == "" || (f.Column == "") == (f.Drop == "") {
+			return fmt.Errorf("field %q needs exactly one of column or drop", f.Field)
+		}
+		if f.Drop != "" && !slices.Contains(drops, f.Drop) {
+			return fmt.Errorf("field %q: unknown drop %q", f.Field, f.Drop)
+		}
+		if seen[f.Field] {
+			return fmt.Errorf("field %q is accounted twice", f.Field)
+		}
+		seen[f.Field] = true
+	}
+	return nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

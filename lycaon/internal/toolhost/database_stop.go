@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -68,6 +69,19 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_execution"] = true
 	case shell.Interrupted:
 		data["database_interrupted"] = true
+	case shell.RecordsReadOnly:
+		target, _ := shell.RecordsWrite(err)
+		data["records_write_target"] = target
+		code = "COMMAND_RECORDS_READ_ONLY"
+	case shell.RecordsFilterRequired:
+		if missing, ok := shell.RecordsFilter(err); ok {
+			data["database_relation"] = string(missing.Relation)
+			data["records_required"] = missing.Column
+			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
+				data["records_example"] = r.Example()
+			}
+		}
+		code = "COMMAND_RECORDS_FILTER_REQUIRED"
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

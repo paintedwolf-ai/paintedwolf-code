@@ -23,6 +23,7 @@ const (
 	NativeTools         = PlatformTools + "/native-tools.yaml"
 	NativeOperations    = PlatformTools + "/native-operations.yaml"
 	LycaonTools         = PlatformTools + "/lycaon-tools.yaml"
+	RecordRelations     = PlatformTools + "/record-relations.yaml"
 	ToolSchemasDir      = PlatformTools + "/schemas"
 	ToolProfilesDir     = PlatformTools + "/profiles"
 	PlatformShared      = Platform + "/shared"

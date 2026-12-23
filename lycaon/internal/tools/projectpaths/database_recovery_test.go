@@ -24,7 +24,7 @@ func (r recoveryTestRegistry) WithInventory(_ context.Context, fn func(workspace
 
 func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	ctx := t.Context()
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
 		ID:             "writable",
 		Tools:          map[string]bool{"command": true},
 		CommandEffects: toolcontract.AllCommandEffects(),

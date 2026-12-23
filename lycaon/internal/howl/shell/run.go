@@ -124,6 +124,8 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		s.module.Begin(ctx)
 		defer s.module.End()
+		s.records.Begin(ctx)
+		defer s.records.End()
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
 			// Any write may add temp pages: its own, or the evidence the
@@ -159,6 +161,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return errors.New("incomplete edit selection")
 	}
 	if err := s.execute(ctx, p, deps); err != nil {
+		if cause := s.records.Failure(); cause != nil {
+			return errors.Join(cause, err)
+		}
 		return err
 	}
 	if p.Persistent() && !p.DDL && p.Intent == "" {
