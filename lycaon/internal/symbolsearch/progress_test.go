@@ -116,3 +116,42 @@ func TestSymbolProgressBoundsRetainedDeclarationBytes(t *testing.T) {
 		t.Fatalf("retained %d matches; gaps=%+v", len(state.matches), state.gaps)
 	}
 }
+
+func TestSymbolProgressCountsResumedOutlinesWithoutDiscovery(t *testing.T) {
+	files := map[string]string{}
+	for i := range OutlineFileCap + 3 {
+		files[fmt.Sprintf("f%03d.go", i)] = "package p\nfunc Target() {}\n"
+	}
+	p := symbolSearchFixture(t, files)
+	hits := make([]projectsource.DeclarationSearchHit, 0, len(files))
+	for i := range len(files) {
+		hits = append(hits, projectsource.DeclarationSearchHit{RootID: p.Roots[0].ID, Path: fmt.Sprintf("f%03d.go", i)})
+	}
+	calls := 0
+	discover := func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		calls++
+		return hits, projectsource.DeclarationCoverage{}, nil
+	}
+	state := &Progress{}
+	req := Request{Query: "Target", Exact: true, Limit: 200, Progress: state, Wall: testSymbolWall, OutlineWall: testSymbolWall}
+
+	first, err := Run(t.Context(), p, req, discover)
+	testutil.FailErr(t, "fresh discovery slice", err)
+	if first.FilesOutlined != OutlineFileCap || len(first.Passes) != 1 || first.Passes[0].Files != OutlineFileCap {
+		t.Fatalf("fresh slice miscounted outlines: filesOutlined=%d passes=%+v", first.FilesOutlined, first.Passes)
+	}
+
+	second, err := Run(t.Context(), p, req, discover)
+	testutil.FailErr(t, "pending-only resumed slice", err)
+	if second.FilesOutlined != 3 || len(second.Passes) != 0 || calls != 1 || second.Incomplete {
+		t.Fatalf("pending-only resumed slice miscounted outlines: filesOutlined=%d passes=%+v calls=%d incomplete=%v",
+			second.FilesOutlined, second.Passes, calls, second.Incomplete)
+	}
+
+	third, err := Run(t.Context(), p, req, discover)
+	testutil.FailErr(t, "already completed slice", err)
+	if third.FilesOutlined != 0 || len(third.Passes) != 0 || calls != 1 {
+		t.Fatalf("completed slice should outline zero files: filesOutlined=%d passes=%+v calls=%d",
+			third.FilesOutlined, third.Passes, calls)
+	}
+}

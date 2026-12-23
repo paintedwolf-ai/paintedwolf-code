@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -115,5 +116,13 @@ func TestSearchHTTPFederationStopsAtExplicitRetentionBound(t *testing.T) {
 	}
 	if terminal != 1 || result.Exhaustive {
 		t.Fatalf("overflow coverage=%+v exhaustive=%v", result.Issues, result.Exhaustive)
+	}
+}
+
+func TestSearchAdminFixturesStartUnwatched(t *testing.T) {
+	f := newSearchFixture(t)
+	p := f.addProject(t, "unwatched", "source", map[string]string{"f000.go": "package p\nfunc Target() {}\n"})
+	if cov := repochange.Coverage(p.Roots[0].Path); cov.Watching {
+		t.Fatalf("searchadmin fixture bound an unowned watcher: %+v", cov)
 	}
 }
