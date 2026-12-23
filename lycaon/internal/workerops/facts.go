@@ -428,14 +428,10 @@ func resultChangeState(hasCheckpoint bool, state string) workerstate.ResultChang
 	if !hasCheckpoint {
 		return workerstate.ResultChangeNone
 	}
-	switch state {
-	case workerrecords.ChangeLanded:
-		return workerstate.ResultChangeLanded
-	case workerrecords.ChangeRejected:
-		return workerstate.ResultChangeRejected
-	case workerrecords.ChangeShelved:
-		return workerstate.ResultChangeShelved
-	default:
-		return workerstate.ResultChangeOpen
+	for _, change := range workerstate.AllResultChanges() {
+		if string(change) == state {
+			return change
+		}
 	}
+	return workerstate.ResultChangeOpen
 }

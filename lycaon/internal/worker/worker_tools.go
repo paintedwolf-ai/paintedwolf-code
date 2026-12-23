@@ -88,7 +88,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
-			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
+			return "", ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
 			if receipt.JobID != "" {
@@ -232,7 +232,7 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
 		if err != nil {
-			return "", workerToolReject(ShelveOverlayTool, "", "", err, handle)
+			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
 		raw, err := json.Marshal(map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""})
 		return string(raw), err
@@ -261,7 +261,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Limit:       int(limit),
 		})
 		if err != nil {
-			return "", workerToolReject(WorkerHistoryTool, name, "", err)
+			return "", ToolRejectFromError(WorkerHistoryTool, name, "", err)
 		}
 		rounds := make([]map[string]any, 0, len(page.Rounds))
 		for _, r := range page.Rounds {
@@ -317,16 +317,9 @@ var agentChangeCodes = map[workerstate.AgentChange]string{
 	workerstate.AgentChangeOpenChanges: "INSTRUCT_WORKER_AGENT_CHANGES_OPEN",
 }
 
-// ToolRejectFromError maps a worker operation error (including a per-result
-// *workerops.Refusal) to its typed *toolrejection.ToolReject. Unmapped errors
+// ToolRejectFromError maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
 func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
-	return workerToolReject(tool, worker, agent, err, handle...)
-}
-
-// workerToolReject maps operation errors to typed rejections. Unmapped errors
-// pass through unchanged.
-func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):

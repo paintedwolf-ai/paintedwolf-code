@@ -953,9 +953,6 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 		if stored.ChangeReport == nil || !slices.Equal(stored.ChangeReport.ChangedPaths, want) {
 			t.Fatalf("%s: stored worker_results ChangeReport = %+v, want %v", label, stored.ChangeReport, want)
 		}
-		if helperGot := ResultChangedPaths(task.Result); !slices.Equal(helperGot, want) {
-			t.Fatalf("%s: ResultChangedPaths = %v, want %v", label, helperGot, want)
-		}
 	}
 
 	// Round 1: changes a.go (stays unlanded).
@@ -981,4 +978,21 @@ func TestI4ResultRecordsFilesChangedSincePreviousResult(t *testing.T) {
 	testutil.FailErr(t, "r4 revert a.go", os.WriteFile(filepath.Join(r4.WorkspaceRoot, "a.go"), initial["a.go"], 0o644))
 	r4Done := f.completeRound(t, r4)
 	assertChanged(t, "round 4 (revert a.go)", r4Done, []string{"a.go"})
+
+	stop := func(jobID string) *api.WorkerTask {
+		t.Helper()
+		testutil.FailErr(t, "stop "+jobID, f.queue.FinishCanceled(t.Context(), jobID, nil))
+		stopped, ok := f.queue.Get(jobID)
+		if !ok {
+			t.Fatalf("stopped round %s is gone", jobID)
+		}
+		return stopped
+	}
+
+	// Round 5 is stopped after an edit, round 6 before one.
+	r5 := f.startRound(t, "job-5", false)
+	testutil.FailErr(t, "r5 write a.go", os.WriteFile(filepath.Join(r5.WorkspaceRoot, "a.go"), []byte("package p\n\nconst A = 5\n"), 0o644))
+	assertChanged(t, "round 5 (stopped after editing a.go)", stop(r5.ID), []string{"a.go"})
+	r6 := f.startRound(t, "job-6", false)
+	assertChanged(t, "round 6 (stopped with no changes)", stop(r6.ID), nil)
 }

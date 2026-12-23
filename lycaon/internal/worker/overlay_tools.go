@@ -28,7 +28,7 @@ type OverlayToolDeps struct {
 func overlayJob(ctx context.Context, deps OverlayToolDeps, tool string, tctx tools.ToolContext, handle string, op workerstate.Operation) (jobID, resultHandle string, unlock func(), err error) {
 	ref, unlock, err := deps.Results.Result(ctx, coordinatorActor(tctx), handle, op)
 	if err != nil {
-		return "", "", nil, workerToolReject(tool, "", "", err, handle)
+		return "", "", nil, ToolRejectFromError(tool, "", "", err, handle)
 	}
 	return ref.JobID, handle, unlock, nil
 }

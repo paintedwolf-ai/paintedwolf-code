@@ -64,15 +64,6 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	return true, nil
 }
 
-// ResultChangedPaths returns a copy of the files changed since the previous
-// result as stored on result, or nil when none were recorded.
-func ResultChangedPaths(result *api.WorkerResult) []string {
-	if result == nil || result.ChangeReport == nil || len(result.ChangeReport.ChangedPaths) == 0 {
-		return nil
-	}
-	return append([]string(nil), result.ChangeReport.ChangedPaths...)
-}
-
 // resultChangedPaths lists the files a round changed since the worker's previous result.
 func (b *BranchService) resultChangedPaths(ctx context.Context, task *api.WorkerTask, checkpointID, overlayPath string) ([]string, error) {
 	roots := b.rootRefs(ctx, task)
