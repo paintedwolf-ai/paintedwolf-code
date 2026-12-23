@@ -200,8 +200,10 @@ type InvocationIdentity struct {
 	ToolCallID string
 	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
-	UserTurn         int
-	WorkerJobID      string
+	UserTurn    int
+	WorkerJobID string
+	// WorkerRecordID names the worker across its rounds; WorkerJobID names one round.
+	WorkerRecordID   string
 	WorkerLegID      string
 	ParentSessionID  string
 	RootSessionID    string
@@ -384,8 +386,11 @@ type InvocationFiles struct {
 
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
-	Databases     *workspace.Frame         `json:"-"`
-	RecordReaders *recordrelations.Readers `json:"-"`
+	Databases *workspace.Frame `json:"-"`
+	// BindRecords attaches record readers and worker lineage when an invocation
+	// opens a managed database, after its worker identity and roots are final.
+	BindRecords   func(context.Context, *ToolContext) error `json:"-"`
+	RecordReaders *recordrelations.Readers                  `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

@@ -13,6 +13,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type readFindingsPageResult struct {
+	Findings  []api.Finding `json:"findings"`
+	NextAfter int64         `json:"next_after"`
+	HasMore   bool          `json:"has_more"`
+}
+
 func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolContext, deps ToolDeps) (string, error) {
 	if deps.Findings == nil || deps.Findings() == nil || deps.RootSession == nil {
 		return "", fmt.Errorf("findings unavailable")
@@ -70,7 +76,7 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 		item.Body = ""
 		wire = append(wire, item)
 	}
-	data, err := json.Marshal(map[string]any{"findings": wire, "next_after": next, "has_more": more})
+	data, err := json.Marshal(readFindingsPageResult{Findings: wire, NextAfter: next, HasMore: more})
 	return string(data), err
 }
 

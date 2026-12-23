@@ -354,21 +354,21 @@ func (o teeSourceObserver) CommitDeliveredSource(ctx context.Context, sessionID 
 
 func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line\nsecond line"},
-			}, nil
+			}, nil, nil
 		},
-		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
+		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			rootID := "root-1"
 			return []recordrelations.SourceChangesRow{
 				{Ordinal: 7, RootId: &rootID, Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
-			}, nil
+			}, nil, nil
 		},
-		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
 				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "static", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
@@ -463,11 +463,11 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	const row1 = "m1|first recall line\n"
 	const row2 = "M2|second recall line\n"
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first recall line"},
 				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second recall line"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
@@ -565,10 +565,10 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 
 func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
@@ -711,7 +711,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 
 func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Messages: func(_ context.Context, req recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(_ context.Context, req recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			all := []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line"},
 				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second line"},
@@ -719,12 +719,12 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 			if want, ok := req.Equal["message_id"].(string); ok {
 				for _, row := range all {
 					if row.MessageId == want {
-						return []recordrelations.MessagesRow{row}, nil
+						return []recordrelations.MessagesRow{row}, nil, nil
 					}
 				}
-				return nil, nil
+				return nil, nil, nil
 			}
-			return all, nil
+			return all, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)
@@ -827,11 +827,11 @@ func TestSettleRecordProvenancePerSourceMixedOutcomes(t *testing.T) {
 
 func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first body"},
 				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second body"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	f := wireRecordsSQLiteFixture(t, readers)

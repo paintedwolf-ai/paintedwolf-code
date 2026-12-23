@@ -698,6 +698,9 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 
 	if entries, err := os.ReadDir(noRootPrivate); err != nil || len(entries) != 0 {
 		t.Fatalf("rootless+resolver records mount wrote session storage %s: %v %v", noRootPrivate, entries, err)
+	}
+}
+
 type provenanceCapture struct {
 	command.ProgramProvenance
 	staged []evidence.ProgramHTTPProvenance
@@ -728,21 +731,21 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 		}}
 	})
 	readers := &recordrelations.Readers{
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "web#1", SessionId: f.Session, Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
 				{HandleId: "local#1", SessionId: f.Session, Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
-			}, nil
+			}, nil, nil
 		},
-		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
 					{HandleId: "web#1", SessionId: f.Session, LineNo: 1, Text: "web line " + syntheticSecret, RowUntrusted: true},
-				}, nil
+				}, nil, nil
 			}
 			return []recordrelations.ObservationLinesRow{
 				{HandleId: "local#1", SessionId: f.Session, LineNo: 1, Text: "local clean line", RowUntrusted: false},
-			}, nil
+			}, nil, nil
 		},
 	}
 
