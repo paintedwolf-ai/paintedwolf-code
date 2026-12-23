@@ -68,7 +68,7 @@ func TestReachRulesAndWidening(t *testing.T) {
 				t.Fatalf("%s scope %q refused: %v", rel, own, err)
 			}
 		}
-		for _, wide := range []string{"project", "all"} {
+		for _, wide := range []string{"subtree", "project", "all"} {
 			err := worker.CheckWidening(rel, wide)
 			if err == nil || err.Scope != wide || err.Reader != "coordinator" || err.Kind != recordrelations.SessionKind {
 				t.Fatalf("worker widening %s to %q = %+v, want refused", rel, wide, err)

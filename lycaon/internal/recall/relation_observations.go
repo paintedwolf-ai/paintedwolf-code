@@ -151,8 +151,7 @@ func (r relationReader) readable(o observation) (lines []string, complete bool, 
 }
 
 func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
-	widen, _ := req.Equal["scope"].(string)
-	recorded, err := r.recorded(ctx, req, r.scope(widen))
+	recorded, err := r.recorded(ctx, req, r.scope(recordrelations.Observations, req))
 	if err != nil {
 		return nil, err
 	}
@@ -221,8 +220,7 @@ func (r relationReader) current(ctx context.Context, o observation) (*int64, err
 }
 
 func (r relationReader) observationLines(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
-	widen, _ := req.Equal["scope"].(string)
-	recorded, err := r.recorded(ctx, req, r.scope(widen))
+	recorded, err := r.recorded(ctx, req, r.scope(recordrelations.ObservationLines, req))
 	if err != nil {
 		return nil, nil, err
 	}

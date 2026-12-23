@@ -44,25 +44,19 @@ func (s *Service) beginRead(ctx context.Context) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
-// scope bounds a read to the sessions the caller's topology owns, or to the
-// projects a coordinator asked for.
-func (r relationReader) scope(widen string) Scope {
-	switch top := r.caller.Topology; {
-	case !top.IsWorker && widen == string(WidenAll):
+// scope bounds a read of rel to the sessions the caller's topology owns, or to
+// the projects a coordinator asked for.
+func (r relationReader) scope(rel recordrelations.Name, req recordrelations.Request) Scope {
+	asked, _ := req.Equal["scope"].(string)
+	switch width, _ := r.caller.Topology.Width(rel, asked); width {
+	case recordrelations.WidthAll:
 		return Scope{}
-	case !top.IsWorker && widen == string(WidenProject):
+	case recordrelations.WidthProject:
 		return Scope{ProjectID: r.caller.ProjectID}
+	case recordrelations.WidthSession:
+		return Scope{Sessions: []string{r.caller.Topology.SessionID}}
 	default:
-		sessions := []string{top.SessionID}
-		if !top.IsWorker && widen != "session" {
-			for _, id := range top.ChildWorkerSessions {
-				if id != "" && !slices.Contains(sessions, id) {
-					sessions = append(sessions, id)
-				}
-			}
-			slices.Sort(sessions)
-		}
-		return Scope{Sessions: sessions}
+		return Scope{Sessions: r.caller.Topology.OwnedSessions()}
 	}
 }
 
