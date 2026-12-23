@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -185,13 +184,7 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		return restoredCount, wErr
 	}
 	for _, wr := range wakeRows {
-		dbOp, storeName := e.wakeWorkTarget(wr.Store)
-		e.SignalAdvance(AdvanceEvent{
-			Kind:           AdvanceKind(wr.AdvanceKind),
-			Store:          StoreKey{Database: dbOp, Store: storeName, Table: wr.Table},
-			Revision:       wr.Revision,
-			CausalWatchIDs: wr.CausalWatchIDs,
-		})
+		e.SignalHostAdvance(wr)
 	}
 
 	// Recover actual persisted pending deliveries (including completed one-shots
@@ -279,14 +272,4 @@ func (e *Engine) buildOwedTerminalNotice(sub *Subscription, reason TerminalReaso
 		PresentationID:        fmt.Sprintf("pres_term_%s_%s", sub.WatchID, reason),
 		DeliveredAt:           e.clock.Now(),
 	}
-}
-
-func (e *Engine) wakeWorkTarget(rawStore string) (database, store string) {
-	if strings.HasPrefix(rawStore, "$db/") {
-		return rawStore, "main"
-	}
-	if rawStore == "" || strings.EqualFold(rawStore, "main") {
-		return e.defaultWakeDatabase, "main"
-	}
-	return rawStore, rawStore
 }

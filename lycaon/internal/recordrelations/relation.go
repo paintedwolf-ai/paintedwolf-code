@@ -199,6 +199,9 @@ type ReadRow struct {
 // read dispatches one statement read to a bound reader.
 type reader func(context.Context, Request) ([]ReadRow, error)
 
+// Serves reports whether a reader is bound for a relation.
+func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != nil }
+
 // ReadRows calls the reader bound for a relation once and returns its rows
 // with per-row untrusted flags in visible column order.
 func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, error) {

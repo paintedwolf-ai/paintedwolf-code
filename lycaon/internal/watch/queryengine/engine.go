@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch"
 )
@@ -32,40 +34,40 @@ type RegisterInput struct {
 
 // RegisterResult is returned after registration and initial reconciliation commit.
 type RegisterResult struct {
-	WatchID    string
-	Handle     string
-	State      SubscriptionState
-	Fire       *DeliveryEnvelope
-	Replayed   bool
-	Analysis   *sqlshape.Analysis
-	DueAt      *time.Time
+	WatchID  string
+	Handle   string
+	State    SubscriptionState
+	Fire     *DeliveryEnvelope
+	Replayed bool
+	Analysis *sqlshape.Analysis
+	DueAt    *time.Time
 }
 
 // PreviewResult is the structured output of --preview (SD21 §5b).
 type PreviewResult struct {
-	Admitted          bool                       `json:"admitted"`
-	Refusal           *sqlshape.Refusal          `json:"refusal,omitempty"`
-	ReadRelations     []string                   `json:"read_relations,omitempty"`
-	PositionStores    []StoreKey                 `json:"position_stores,omitempty"`
-	EffectiveRoute    string                     `json:"effective_route,omitempty"`
-	Mode              sqlshape.Mode              `json:"mode,omitempty"`
-	HoldsNow          *bool                      `json:"holds_now,omitempty"`
-	RowCount          int                        `json:"row_count,omitempty"`
-	KeyCount          int                        `json:"key_count,omitempty"`
-	BacklogSize       int64                      `json:"backlog_size,omitempty"`
-	DueAt             *time.Time                 `json:"due_at,omitempty"`
-	Complete          bool                       `json:"complete"`
-	IncompleteReason  string                     `json:"incomplete_reason,omitempty"`
-	FixedKinds        map[string][]string        `json:"fixed_kinds,omitempty"`
-	KnownKeys         map[string]bool            `json:"known_keys,omitempty"`
-	SinceOptions      []sqlshape.Since           `json:"since_options,omitempty"`
-	WorkspaceID       string                     `json:"workspace_id,omitempty"`
-	BaselineID        string                     `json:"baseline_id,omitempty"`
-	IncludedResults   []string                   `json:"included_results,omitempty"`
-	Inputs            []sqlshape.RevisionInput   `json:"inputs,omitempty"`
-	TransientCoalesce bool                       `json:"transient_coalesce,omitempty"`
-	KeyStability      sqlshape.KeyStability      `json:"key_stability,omitempty"`
-	DuplicateOf       string                     `json:"duplicate_of,omitempty"`
+	Admitted          bool                     `json:"admitted"`
+	Refusal           *sqlshape.Refusal        `json:"refusal,omitempty"`
+	ReadRelations     []string                 `json:"read_relations,omitempty"`
+	PositionStores    []StoreKey               `json:"position_stores,omitempty"`
+	EffectiveRoute    string                   `json:"effective_route,omitempty"`
+	Mode              sqlshape.Mode            `json:"mode,omitempty"`
+	HoldsNow          *bool                    `json:"holds_now,omitempty"`
+	RowCount          int                      `json:"row_count,omitempty"`
+	KeyCount          int                      `json:"key_count,omitempty"`
+	BacklogSize       int64                    `json:"backlog_size,omitempty"`
+	DueAt             *time.Time               `json:"due_at,omitempty"`
+	Complete          bool                     `json:"complete"`
+	IncompleteReason  string                   `json:"incomplete_reason,omitempty"`
+	FixedKinds        map[string][]string      `json:"fixed_kinds,omitempty"`
+	KnownKeys         map[string]bool          `json:"known_keys,omitempty"`
+	SinceOptions      []sqlshape.Since         `json:"since_options,omitempty"`
+	WorkspaceID       string                   `json:"workspace_id,omitempty"`
+	BaselineID        string                   `json:"baseline_id,omitempty"`
+	IncludedResults   []string                 `json:"included_results,omitempty"`
+	Inputs            []sqlshape.RevisionInput `json:"inputs,omitempty"`
+	TransientCoalesce bool                     `json:"transient_coalesce,omitempty"`
+	KeyStability      sqlshape.KeyStability    `json:"key_stability,omitempty"`
+	DuplicateOf       string                   `json:"duplicate_of,omitempty"`
 }
 
 // RetrievalEntry stores omitted rows for a delivery's lifetime.
@@ -136,13 +138,13 @@ type Subscription struct {
 	// Pending evaluation & causal ancestry (SD21 §12).
 	Registering              bool // serializes initial reconciling eval against StepScheduler
 	PendingEval              bool
-	PendingVisReason   VisibilityReason
-	PendingNewRoute    *RouteContext
-	PendingCatalogVer  int64
-	PendingDueReached  bool
+	PendingVisReason         VisibilityReason
+	PendingNewRoute          *RouteContext
+	PendingCatalogVer        int64
+	PendingDueReached        bool
 	PendingAdvancesAllCausal bool
-	PendingCausalIDs   map[string]bool
-	HasExternalAdvance bool
+	PendingCausalIDs         map[string]bool
+	HasExternalAdvance       bool
 
 	// Delivery parking & retention counts (SD21 §13).
 	DeliveryParked          bool
@@ -157,20 +159,19 @@ type Subscription struct {
 // Engine is the one shared query subscription engine for host plans, agent
 // wait/subscribe builtins, and standing watches.
 type Engine struct {
-	mu            sync.Mutex
-	bootID        string
-	clock         watch.Clock
-	deadlines     *watch.DeadlineHeap
-	catalog       sqlshape.CatalogView
-	evaluator     SourceEvaluator
-	keyProvider   HostKeyProvider
-	store         DurableStore
-	retained      RetainedBodyStore
+	mu                sync.Mutex
+	bootID            string
+	clock             watch.Clock
+	deadlines         *watch.DeadlineHeap
+	catalog           sqlshape.CatalogView
+	evaluator         SourceEvaluator
+	keyProvider       HostKeyProvider
+	store             DurableStore
+	retained          RetainedBodyStore
 	arbiter           PresentationArbiter
 	routeResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	liveRouteResolver   func(ctx context.Context, sub *Subscription) (RouteContext, error)
-	onDelivery          func(DeliveryEnvelope) error
-	defaultWakeDatabase string
+	liveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	onDelivery        func(DeliveryEnvelope) error
 
 	subsByID     map[string]*Subscription
 	subsByHandle map[string]*Subscription
@@ -183,29 +184,28 @@ type Engine struct {
 	evalSeq      int64
 
 	// Per-project pin accounting and delivery parking queue (SD21 §13).
-	projectPins   map[string]int
-	parkedQueue   map[string][]string // projectID -> watchIDs in FIFO order
-	retrievals    map[string]*RetrievalEntry
-	handleSeq     int64
-	pinQuota      int
+	projectPins map[string]int
+	parkedQueue map[string][]string // projectID -> watchIDs in FIFO order
+	retrievals  map[string]*RetrievalEntry
+	handleSeq   int64
+	pinQuota    int
 }
 
 // Config configures a new Engine.
 type Config struct {
-	BootID        string
-	Clock         watch.Clock
-	Deadlines     *watch.DeadlineHeap
-	Catalog       sqlshape.CatalogView
-	Evaluator     SourceEvaluator
-	KeyProvider   HostKeyProvider
-	Store         DurableStore
-	RetainedStore RetainedBodyStore
+	BootID            string
+	Clock             watch.Clock
+	Deadlines         *watch.DeadlineHeap
+	Catalog           sqlshape.CatalogView
+	Evaluator         SourceEvaluator
+	KeyProvider       HostKeyProvider
+	Store             DurableStore
+	RetainedStore     RetainedBodyStore
 	Arbiter           PresentationArbiter
 	RouteResolver     func(ctx context.Context, sub *Subscription) (RouteContext, bool)
-	LiveRouteResolver   func(ctx context.Context, sub *Subscription) (RouteContext, error)
-	OnDelivery          func(DeliveryEnvelope) error
-	DefaultWakeDatabase string
-	PinQuota            int // defaults to PerProjectPinQuota (50,000)
+	LiveRouteResolver func(ctx context.Context, sub *Subscription) (RouteContext, error)
+	OnDelivery        func(DeliveryEnvelope) error
+	PinQuota          int // defaults to PerProjectPinQuota (50,000)
 }
 
 // NewEngine creates a query subscription engine.
@@ -233,26 +233,25 @@ func NewEngine(cfg Config) *Engine {
 		}
 	}
 	return &Engine{
-		bootID:        boot,
-		clock:         clk,
-		deadlines:     heap,
-		catalog:       cfg.Catalog,
-		evaluator:     cfg.Evaluator,
-		keyProvider:   cfg.KeyProvider,
-		store:         cfg.Store,
-		retained:      retained,
+		bootID:            boot,
+		clock:             clk,
+		deadlines:         heap,
+		catalog:           cfg.Catalog,
+		evaluator:         cfg.Evaluator,
+		keyProvider:       cfg.KeyProvider,
+		store:             cfg.Store,
+		retained:          retained,
 		arbiter:           cfg.Arbiter,
-		routeResolver:       cfg.RouteResolver,
-		liveRouteResolver:   cfg.LiveRouteResolver,
-		onDelivery:          cfg.OnDelivery,
-		defaultWakeDatabase: cfg.DefaultWakeDatabase,
-		subsByID:      map[string]*Subscription{},
-		subsByHandle:  map[string]*Subscription{},
-		byInvocation:  map[string]string{},
-		projectPins:   map[string]int{},
-		parkedQueue:   map[string][]string{},
-		retrievals:    map[string]*RetrievalEntry{},
-		pinQuota:      quota,
+		routeResolver:     cfg.RouteResolver,
+		liveRouteResolver: cfg.LiveRouteResolver,
+		onDelivery:        cfg.OnDelivery,
+		subsByID:          map[string]*Subscription{},
+		subsByHandle:      map[string]*Subscription{},
+		byInvocation:      map[string]string{},
+		projectPins:       map[string]int{},
+		parkedQueue:       map[string][]string{},
+		retrievals:        map[string]*RetrievalEntry{},
+		pinQuota:          quota,
 	}
 }
 
@@ -287,6 +286,9 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 	snap, evalErr := e.evaluator.Evaluate(ctx, route, tempSub)
 	if evalErr != nil {
+		if isAuthorityFailure(evalErr) {
+			return PreviewResult{}, evalErr
+		}
 		var ee *EvalError
 		if errors.As(evalErr, &ee) && ee.Code == EvalErrBudget {
 			return PreviewResult{
@@ -360,7 +362,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 			res.DueAt = &dueAt
 		}
 	}
-	if known, kErr := e.evaluator.CheckKnownKeys(ctx, route, analysis); kErr == nil && len(known) > 0 {
+	if known, kErr := e.evaluator.CheckKnownKeys(ctx, route, req, analysis); kErr == nil && len(known) > 0 {
 		res.KnownKeys = known
 	}
 
@@ -464,8 +466,17 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		Keyed:          KeyedMap{},
 	}
 
+	watermark, err := e.evaluator.OpenWatermark(ctx, in.Route, req, analysis)
+	if err != nil {
+		if analysis.HasObservedInput {
+			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
+		}
+		return RegisterResult{}, nil, err
+	}
+	defer func() { _ = watermark.Close() }()
+
 	applyWatermark := func(tx *sql.Tx) error {
-		wmPos, occWM, wErr := e.evaluator.ReadWatermark(ctx, tx, in.Route, analysis)
+		wmPos, occWM, wErr := watermark.Read(ctx, tx)
 		if wErr != nil {
 			return wErr
 		}
@@ -641,6 +652,16 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 		e.drainParkedDeliveries(ctx, projectID)
 	}
 	return nil
+}
+
+// SignalHostAdvance signals one durable advance of a table in the host store.
+func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
+	e.SignalAdvance(AdvanceEvent{
+		Kind:           AdvanceKind(row.AdvanceKind),
+		Store:          StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
+		Revision:       row.Revision,
+		CausalWatchIDs: row.CausalWatchIDs,
+	})
 }
 
 // SignalAdvance notifies matching live subscriptions of a data, visibility, or
@@ -1087,13 +1108,10 @@ func opaquePositionToken(pos PositionVector, evalID int64) string {
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, func(a, b StoreKey) int {
-		if a.Store != b.Store {
-			return strings.Compare(a.Store, b.Store)
-		}
-		return strings.Compare(a.Table, b.Table)
+		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Store, b.Store), strings.Compare(a.Table, b.Table))
 	})
 	for _, k := range keys {
-		fmt.Fprintf(h, "%s.%s=%d;", k.Store, k.Table, pos.Entries[k])
+		fmt.Fprintf(h, "%q.%q.%q=%d;", k.Database, k.Store, k.Table, pos.Entries[k])
 	}
 	return "pos_" + hex.EncodeToString(h.Sum(nil))[:16]
 }

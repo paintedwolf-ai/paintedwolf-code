@@ -84,7 +84,7 @@ func TestRecordRelationsCatalogAdapterAndDiscovery(t *testing.T) {
 	if len(keys) != 1 || keys[0].Relation != "scan_findings" {
 		t.Fatalf("expected 1 discovery key for scan_findings, got %+v", keys)
 	}
-	if len(refusals) != len(sqlshape.RefusalPrecedence) {
-		t.Fatalf("expected full closed refusal vocabulary (%d), got %d", len(sqlshape.RefusalPrecedence), len(refusals))
+	if len(refusals) != len(sqlshape.RefusalReasons()) {
+		t.Fatalf("expected full closed refusal vocabulary (%d), got %d", len(sqlshape.RefusalReasons()), len(refusals))
 	}
 }

@@ -58,6 +58,33 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 	return frame
 }
 
+// DatabasesWithheld reports that a session's own state or profile rules out
+// managed databases, so waiting will not bring a frame back.
+func (m *Service) DatabasesWithheld(ctx context.Context, sess *api.Session, profile string) bool {
+	if m == nil || !databasesOffered(sess) {
+		return true
+	}
+	if assignment, ok := m.databaseAssignment(ctx, sess); ok && assignment.status == api.WorkerStatusComplete {
+		return true
+	}
+	if m.databaseViews.boundary == nil {
+		return false
+	}
+	_, visible, _ := m.databaseViews.boundary.DatabaseAuthority(ctx, sess.ID, databaseProfile(profile))
+	return !visible
+}
+
+func databasesOffered(sess *api.Session) bool {
+	return sess != nil && sess.ID != "" && sess.ProjectID != "" && prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) != prompts.DatabaseAbsent
+}
+
+func databaseProfile(profile string) string {
+	if profile == "" {
+		return toolprofiles.DefaultToolProfileID
+	}
+	return profile
+}
+
 // InvestigationFrame permits a reviewed transfer on exactly the selected
 // attempt. The ordinary execution and prompt paths exclude settled jobs.
 func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
@@ -68,16 +95,11 @@ func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, pro
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
 func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, context.Context) {
-	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil, ctx
-	}
-	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
+	if m == nil || m.databases == nil || !databasesOffered(sess) {
 		return nil, ctx
 	}
 	actor := sess.ID
-	if profile == "" {
-		profile = toolprofiles.DefaultToolProfileID
-	}
+	profile = databaseProfile(profile)
 	assignment, ok := m.databaseAssignment(ctx, sess)
 	if !ok {
 		return nil, ctx

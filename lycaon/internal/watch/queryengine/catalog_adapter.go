@@ -45,6 +45,11 @@ type RecordRelationsCatalog struct {
 	calendarDueChecker func(predicates []sqlshape.CalendarPredicate, horizonDays int) bool
 }
 
+// HostStoreDatabase identifies the host's own store in revision inputs. Every
+// managed database that projects host tables shares its revisions, so a watch
+// on a project's database wakes on the same commit as one on the records.
+const HostStoreDatabase = "host"
+
 var _ sqlshape.CatalogView = (*RecordRelationsCatalog)(nil)
 
 // NewRecordRelationsCatalog builds a sqlshape.CatalogView from the compiled
@@ -140,11 +145,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 	spec.SnapshotScoped = slices.Clone(w.SnapshotScoped)
 
 	for _, inp := range w.RevisionInputs {
-		spec.RevisionInputs = append(spec.RevisionInputs, sqlshape.RevisionInput{
-			Store:    inp.Store,
-			Table:    inp.Table,
-			Contract: sqlshape.SourceContract(inp.Contract),
-		})
+		spec.RevisionInputs = append(spec.RevisionInputs, revisionInput(inp))
 		if inp.Generated {
 			spec.Generated = true
 		}
@@ -169,11 +170,7 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 		for _, ke := range w.Kinds {
 			var inputs []sqlshape.RevisionInput
 			for _, inp := range ke.RevisionInputs {
-				inputs = append(inputs, sqlshape.RevisionInput{
-					Store:    inp.Store,
-					Table:    inp.Table,
-					Contract: sqlshape.SourceContract(inp.Contract),
-				})
+				inputs = append(inputs, revisionInput(inp))
 			}
 			spec.Kinds[ke.Kind] = sqlshape.KindSpec{
 				Kind:                ke.Kind,
@@ -184,6 +181,16 @@ func relationToSpec(r recordrelations.Relation) sqlshape.RelationSpec {
 		}
 	}
 	return spec
+}
+
+// revisionInput names the database that owns an input's revisions. An observed
+// input keeps the operand it was read through, which the analyzer fills in.
+func revisionInput(inp recordrelations.WatchRevisionInput) sqlshape.RevisionInput {
+	out := sqlshape.RevisionInput{Store: inp.Store, Table: inp.Table, Contract: sqlshape.SourceContract(inp.Contract)}
+	if inp.Contract == recordrelations.WatchContractTransactional {
+		out.Database = HostStoreDatabase
+	}
+	return out
 }
 
 func defaultNonWatchableReason(r recordrelations.Relation) sqlshape.NonWatchableReason {
@@ -266,8 +273,9 @@ func (c *RecordRelationsCatalog) DiscoverySnapshot() ([]WatchRelationRow, []Watc
 			})
 		}
 	}
-	refusals := make([]WatchRefusalRow, len(sqlshape.RefusalPrecedence))
-	for i, reason := range sqlshape.RefusalPrecedence {
+	reasons := sqlshape.RefusalReasons()
+	refusals := make([]WatchRefusalRow, len(reasons))
+	for i, reason := range reasons {
 		refusals[i] = WatchRefusalRow{Reason: string(reason)}
 	}
 	return relRows, keyRows, refusals

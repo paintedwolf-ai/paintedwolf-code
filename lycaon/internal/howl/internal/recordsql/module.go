@@ -92,6 +92,12 @@ func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 	}
 }
 
+// Unserved reports a record relation that has no reader in one schema alias.
+func (m *Module) Unserved(alias, object string) bool {
+	rel, ok := m.objects[object]
+	return ok && !m.readers[alias].Serves(rel.catalog.Name)
+}
+
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)

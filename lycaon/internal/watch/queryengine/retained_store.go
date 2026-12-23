@@ -117,7 +117,9 @@ SELECT body_json, expires_at FROM watch_query_retained_bodies WHERE handle = ?1`
 		return nil, fmt.Errorf("malformed retained body expires_at for %s: %w", handle, err)
 	}
 	if !s.clock.Now().Before(exp) {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM watch_query_retained_bodies WHERE handle = ?1`, handle)
+		if err := s.DeleteRetainedRows(ctx, handle); err != nil {
+			return nil, err
+		}
 		return nil, ErrEvidenceExpired
 	}
 	var rows []Row

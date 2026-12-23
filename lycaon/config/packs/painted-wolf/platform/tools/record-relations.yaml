@@ -294,6 +294,8 @@ relations:
       kind: state
       revision_scope: session
       revision_inputs:
+        - { store: main, table: workers, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:
         - { columns: [worker_id], stability: stable, disclosure: retained }
@@ -310,6 +312,9 @@ relations:
       kind: state
       revision_scope: session
       revision_inputs:
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: worker_messages, contract: transactional }
+        - { store: main, table: worker_message_deliveries, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:
         - { columns: [worker_id, round], stability: stable, disclosure: retained }
@@ -352,7 +357,7 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: review_runs, contract: transactional }
+        - { store: main, table: workflow_runs, contract: transactional }
       keys:
         - { columns: [run_id], stability: stable, disclosure: retained }
   review_assignments:
@@ -368,7 +373,9 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: review_assignments, contract: transactional }
+        - { store: main, table: workflow_review_assignments, contract: transactional }
+        - { store: main, table: workflow_runs, contract: transactional }
+        - { store: main, table: worker_jobs, contract: transactional }
       keys:
         - { columns: [assignment_id], stability: stable, disclosure: retained }
   review_subjects:
@@ -431,7 +438,12 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: scan_runs, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_run_facts, contract: transactional }
+        - { store: main, table: scan_finding_sets, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: assessment_scan_bindings, contract: transactional }
+        - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [scan_id], stability: stable, disclosure: retained }
   scan_findings:
@@ -494,7 +506,14 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: scan_findings, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_run_facts, contract: transactional }
+        - { store: main, table: scan_finding_sets, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: assessment_scan_bindings, contract: transactional }
+        - { store: main, table: history_pruned_bodies, contract: transactional }
+        - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_events, contract: transactional }
       keys:
         - { columns: [scan_id, fingerprint], stability: stable, disclosure: retained }
   scan_groups:
@@ -521,7 +540,13 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: scan_groups, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_run_facts, contract: transactional }
+        - { store: main, table: scan_finding_sets, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: assessment_scan_bindings, contract: transactional }
+        - { store: main, table: history_pruned_bodies, contract: transactional }
+        - { store: main, table: scan_finding_entries, contract: transactional }
       keys:
         - { columns: [group_id], stability: stable, disclosure: retained }
   scan_coverage:
@@ -548,7 +573,12 @@ relations:
       kind: state
       revision_scope: project
       revision_inputs:
-        - { store: main, table: scan_runs, contract: transactional }
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: scan_run_facts, contract: transactional }
+        - { store: main, table: scan_finding_sets, contract: transactional }
+        - { store: main, table: security_full_passes, contract: transactional }
+        - { store: main, table: assessment_scan_bindings, contract: transactional }
+        - { store: main, table: history_pruned_bodies, contract: transactional }
   scan_totals:
     database: root
     kind: root

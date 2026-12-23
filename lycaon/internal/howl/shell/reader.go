@@ -142,8 +142,12 @@ type PlanFacts struct {
 	Reads       []PlanRead
 	Schemas     []string
 	TempObjects []string
-	Writes      bool
-	DDL         bool
+	// Functions are the SQL functions the statement calls.
+	Functions []string
+	// Unserved are the record relations read that no owner serves here.
+	Unserved []string
+	Writes   bool
+	DDL      bool
 }
 
 // Facts returns the authorizer read/write/DDL facts collected during Prepare.
@@ -151,7 +155,12 @@ func (p *Prepared) Facts() PlanFacts {
 	if p == nil || p.plan == nil {
 		return PlanFacts{}
 	}
-	var out PlanFacts
+	p.owner.mu.Lock()
+	defer p.owner.mu.Unlock()
+	if p.owner.s == nil {
+		return PlanFacts{}
+	}
+	out := PlanFacts{Functions: p.plan.Functions()}
 	out.Writes = len(p.plan.Writes) > 0
 	out.DDL = p.plan.DDL
 	seenSchema := map[string]bool{}
@@ -169,6 +178,9 @@ func (p *Prepared) Facts() PlanFacts {
 			seenSchema[sc] = true
 			out.Schemas = append(out.Schemas, sc)
 		}
+		if p.owner.s.records.Unserved(sc, rel) {
+			out.Unserved = append(out.Unserved, rel)
+		}
 		if len(cols) == 0 {
 			out.Reads = append(out.Reads, PlanRead{Schema: sc, Relation: rel})
 			continue
@@ -183,6 +195,7 @@ func (p *Prepared) Facts() PlanFacts {
 	}
 	slices.Sort(out.Schemas)
 	slices.Sort(out.TempObjects)
+	slices.Sort(out.Unserved)
 	return out
 }
 
@@ -195,19 +208,6 @@ func (r *Reader) IncompleteEvidence() bool {
 		return false
 	}
 	return r.s.result.IncompleteEvidence
-}
-
-// LeaseRootID returns the verified RootID for the attached lease alias.
-func (r *Reader) LeaseRootID(alias string) string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.s == nil {
-		return ""
-	}
-	if l := r.s.store.leases[alias]; l != nil {
-		return l.RootID
-	}
-	return ""
 }
 
 // Execute runs a previously prepared statement under the live invocation

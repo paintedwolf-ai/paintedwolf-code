@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // WatchWaitResult is the outcome of a blocking `wait <db> "<SELECT>"` or `wait <handle>`.
@@ -383,7 +383,7 @@ func analyzeReqFromParsed(parsed queryengine.ParsedBuiltin, dest string) sqlshap
 }
 
 func formatEnvelopeOutput(env queryengine.DeliveryEnvelope) (string, error) {
-	b, err := json.Marshal(env)
+	b, err := literaljson.Marshal(env)
 	if err != nil {
 		return "", err
 	}
@@ -461,6 +461,9 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "wait: reached coordinator_max_sleep_ms cap\n")
 				return readResult(124), nil
 			}
+			if res.Envelope != nil && res.Envelope.Untrusted {
+				MarkUntrustedOutput(ctx)
+			}
 			if res.Output != "" {
 				if _, err := fmt.Fprint(nonNilWriter(streams.Output), res.Output); err != nil {
 					return readFailure(err), err
@@ -480,7 +483,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 				if !prev.Admitted && prev.Refusal != nil {
 					return refusedResult(prev.Refusal.Code), watchRefusalRejection("wait", prev.Refusal)
 				}
-				b, err := json.Marshal(prev)
+				b, err := literaljson.Marshal(prev)
 				if err != nil {
 					return ownerFailure(err), err
 				}
@@ -502,6 +505,9 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			if res.Capped {
 				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "wait: reached coordinator_max_sleep_ms cap\n")
 				return readResult(124), nil
+			}
+			if res.Envelope != nil && res.Envelope.Untrusted {
+				MarkUntrustedOutput(ctx)
 			}
 			if res.Output != "" {
 				if _, err := fmt.Fprint(nonNilWriter(streams.Output), res.Output); err != nil {
@@ -624,7 +630,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 			if !prev.Admitted && prev.Refusal != nil {
 				return refusedResult(prev.Refusal.Code), watchRefusalRejection("subscribe", prev.Refusal)
 			}
-			b, err := json.Marshal(prev)
+			b, err := literaljson.Marshal(prev)
 			if err != nil {
 				return ownerFailure(err), err
 			}

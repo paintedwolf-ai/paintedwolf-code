@@ -5,13 +5,13 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.reason, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_reason, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WATCH_QUERY_EVALUATION_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
-message: Subscription evaluation failed ({{ paintedwolf.reason }})
-what: Evaluating the subscription query failed with reason {{ paintedwolf.reason }}.
+message: Subscription evaluation failed ({{ paintedwolf.rejection_reason }})
+what: Evaluating the subscription query failed with reason {{ paintedwolf.rejection_reason }}.
 cause: The query either exceeded an evaluation or lifetime resource budget, or failed with repeated runtime SQL errors.
 why: Over-budget or failing subscriptions commit no state and are stopped to protect host scheduling.
 fix: Narrow the query predicate or projection so it stays within the evaluation row and instruction limits, then register a new subscription.

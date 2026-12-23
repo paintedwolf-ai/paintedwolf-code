@@ -35,7 +35,15 @@ func (s *stubWatchEval) Authorize(_ context.Context, _ queryengine.RouteContext,
 	return sqlshape.AuthorizerFacts{Compiled: true, Reads: reads, Functions: funcs}, nil
 }
 
-func (s *stubWatchEval) ReadWatermark(_ context.Context, _ *sql.Tx, _ queryengine.RouteContext, _ *sqlshape.Analysis) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
+func (s *stubWatchEval) OpenWatermark(_ context.Context, _ queryengine.RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (queryengine.WatermarkSource, error) {
+	return stubWatchMark{}, nil
+}
+
+type stubWatchMark struct{}
+
+func (stubWatchMark) Close() error { return nil }
+
+func (stubWatchMark) Read(_ context.Context, _ *sql.Tx) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
 	return queryengine.PositionVector{Entries: map[queryengine.StoreKey]int64{{Store: "main", Table: "scan_findings"}: 1}}, queryengine.OccurrenceWatermark{}, nil
 }
 
@@ -53,7 +61,7 @@ func (s *stubWatchEval) RegisterObservedInterest(_ context.Context, _ string, _ 
 
 func (s *stubWatchEval) ReleaseObservedInterest(_ context.Context, _ string) error { return nil }
 
-func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ *sqlshape.Analysis) (map[string]bool, error) {
+func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
 	return nil, nil
 }
 

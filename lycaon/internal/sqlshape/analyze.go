@@ -330,9 +330,9 @@ func normalizeTransitions(req AnalyzeRequest) []Transition {
 		return out
 	}
 	if len(req.Keys) > 0 {
-		return slices.Clone(AllTransitions)
+		return slices.Clone(allTransitions)
 	}
-	return slices.Clone(DefaultKeylessTransitions)
+	return slices.Clone(defaultKeylessTransitions)
 }
 
 func tokensHaveClockKeyword(tokens []Token) bool {

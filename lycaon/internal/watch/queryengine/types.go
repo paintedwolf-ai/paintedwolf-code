@@ -21,8 +21,8 @@ const (
 	DefaultHandleLifetime = 7 * 24 * time.Hour
 )
 
-// RetryScheduleSteps is the contention retry backoff in scheduler steps (1+2+4+8=15).
-var RetryScheduleSteps = []int{1, 2, 4, 8}
+// retryScheduleSteps is the contention retry backoff in scheduler steps (1+2+4+8=15).
+var retryScheduleSteps = [...]int{1, 2, 4, 8}
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
@@ -241,17 +241,24 @@ type RouteContext struct {
 // scan relations, SD24 root relations, etc.).
 type SourceEvaluator interface {
 	Authorize(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error)
-	// ReadWatermark runs inside the durable store's registration transaction tx
-	// (when non-nil) so host revision/watermark reads and retention pin acquisition
-	// execute in one atomic transaction without nested connections.
-	ReadWatermark(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
+	// OpenWatermark opens the sources a registration watermark reads. It runs
+	// before the registration transaction, which holds the host's only writer.
+	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
 	RegisterObservedInterest(ctx context.Context, subID string, inputs []sqlshape.RevisionInput) (map[StoreKey]int64, error)
 	ReleaseObservedInterest(ctx context.Context, subID string) error
 	// CheckKnownKeys optionally checks whether bound unique key values exist in
 	// the preview snapshot (SD21 §5b).
-	CheckKnownKeys(ctx context.Context, route RouteContext, analysis *sqlshape.Analysis) (map[string]bool, error)
+	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
+}
+
+// WatermarkSource reads one registration watermark. Read runs inside the
+// registration transaction tx, or with a nil tx when the engine has no store,
+// so host revisions and the retention pin come from one transaction.
+type WatermarkSource interface {
+	Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error)
+	Close() error
 }
 
 // HostKeyProvider supplies the host watch root key from the credential store.
@@ -262,13 +269,13 @@ type HostKeyProvider interface {
 
 // ChangeDescription reports exact multiset or keyed transition counts.
 type ChangeDescription struct {
-	Added            int                       `json:"added"`
-	Removed          int                       `json:"removed"`
-	Updated          int                       `json:"updated,omitempty"`
-	BecameEmpty      bool                      `json:"became_empty,omitempty"`
-	BecameNonEmpty   bool                      `json:"became_non_empty,omitempty"`
-	KeyStability     sqlshape.KeyStability     `json:"key_stability,omitempty"`
-	RemovedKeys      [][]sqlshape.ParamValue   `json:"removed_keys,omitempty"` // populated only for KeyDisclosureRetained
+	Added          int                     `json:"added"`
+	Removed        int                     `json:"removed"`
+	Updated        int                     `json:"updated,omitempty"`
+	BecameEmpty    bool                    `json:"became_empty,omitempty"`
+	BecameNonEmpty bool                    `json:"became_non_empty,omitempty"`
+	KeyStability   sqlshape.KeyStability   `json:"key_stability,omitempty"`
+	RemovedKeys    [][]sqlshape.ParamValue `json:"removed_keys,omitempty"` // populated only for KeyDisclosureRetained
 }
 
 // OverflowNotice reports unexamined source rows evicted before evaluation.

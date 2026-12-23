@@ -3,7 +3,10 @@
 // app packages without creating domain import cycles.
 package sqlshape
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Mode is one of the three subscription evaluation modes.
 type Mode string
@@ -34,8 +37,8 @@ const (
 	TransitionBecameNonEmpty Transition = "became_non_empty"
 )
 
-// AllTransitions is the default set when --on is omitted in change mode.
-var AllTransitions = []Transition{
+// allTransitions is the default set when --on is omitted in change mode.
+var allTransitions = []Transition{
 	TransitionAdded,
 	TransitionRemoved,
 	TransitionUpdated,
@@ -43,8 +46,8 @@ var AllTransitions = []Transition{
 	TransitionBecameNonEmpty,
 }
 
-// DefaultKeylessTransitions is the default set when --key is omitted in change mode.
-var DefaultKeylessTransitions = []Transition{
+// defaultKeylessTransitions is the default set when --key is omitted in change mode.
+var defaultKeylessTransitions = []Transition{
 	TransitionAdded,
 	TransitionRemoved,
 	TransitionBecameEmpty,
@@ -105,11 +108,11 @@ const (
 type NonWatchableReason string
 
 const (
-	NonWatchableFeedsDelivery  NonWatchableReason = "feeds_delivery"
-	NonWatchableHistory        NonWatchableReason = "history"
-	NonWatchableHostOperation  NonWatchableReason = "host_operation"
-	NonWatchableWithheld       NonWatchableReason = "withheld"
-	NonWatchableUndeclared     NonWatchableReason = "undeclared"
+	NonWatchableFeedsDelivery NonWatchableReason = "feeds_delivery"
+	NonWatchableHistory       NonWatchableReason = "history"
+	NonWatchableHostOperation NonWatchableReason = "host_operation"
+	NonWatchableWithheld      NonWatchableReason = "withheld"
+	NonWatchableUndeclared    NonWatchableReason = "undeclared"
 )
 
 // RefusalReason is the closed set of WATCH_QUERY_UNWATCHABLE refusal reasons.
@@ -146,8 +149,8 @@ const (
 	RefusalBudget                RefusalReason = "budget"
 )
 
-// RefusalPrecedence defines the exact precedence order for overlapping refusals.
-var RefusalPrecedence = []RefusalReason{
+// refusalPrecedence orders overlapping refusals, first match wins.
+var refusalPrecedence = []RefusalReason{
 	RefusalInvalidSQL,
 	RefusalNoChangeSource,
 	RefusalRelationNotWatchable,
@@ -178,14 +181,17 @@ var RefusalPrecedence = []RefusalReason{
 	RefusalBudget,
 }
 
+// RefusalReasons lists every refusal in precedence order.
+func RefusalReasons() []RefusalReason { return slices.Clone(refusalPrecedence) }
+
 // RefusalRank returns the precedence rank of r (lower wins).
 func RefusalRank(r RefusalReason) int {
-	for i, candidate := range RefusalPrecedence {
+	for i, candidate := range refusalPrecedence {
 		if candidate == r {
 			return i
 		}
 	}
-	return len(RefusalPrecedence)
+	return len(refusalPrecedence)
 }
 
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
@@ -238,11 +244,11 @@ type KeySpec struct {
 
 // KindSpec describes one kind value of a question relation (tasks, events, requirements).
 type KindSpec struct {
-	Kind               string          `json:"kind"`
-	Roles              []string        `json:"roles,omitempty"`
-	RevisionInputs     []RevisionInput `json:"revision_inputs,omitempty"`
-	ApplicableColumns  map[string]bool `json:"applicable_columns,omitempty"`
-	InapplicableColumns []string       `json:"inapplicable_columns,omitempty"`
+	Kind                string          `json:"kind"`
+	Roles               []string        `json:"roles,omitempty"`
+	RevisionInputs      []RevisionInput `json:"revision_inputs,omitempty"`
+	ApplicableColumns   map[string]bool `json:"applicable_columns,omitempty"`
+	InapplicableColumns []string        `json:"inapplicable_columns,omitempty"`
 }
 
 // RelationSpec holds the catalog watch metadata for one relation.
@@ -358,28 +364,28 @@ type AnalyzeRequest struct {
 
 // Analysis is the typed result of an admitted subscription statement.
 type Analysis struct {
-	NormalizedSQL        string
-	EvaluatedSQL         string // augmented with seq, epoch for occurrence mode when omitted
-	Mode                 Mode
-	StrictTier           bool
-	ReadRelations        []string
-	ReadColumns          map[string][]string
-	FixedKinds           map[string][]string // question relation -> fixed kinds
-	BoundTargets         map[string][]ParamValue
-	BoundIDs             map[string][]ParamValue
-	RevisionInputs       []RevisionInput
-	ClockComparisons     []ClockComparison
-	HasClockInput        bool
-	HasObservedInput     bool
-	KeyColumns           []string
-	KeyStability         KeyStability
-	KeyDisclosure        KeyDisclosure
-	Transitions          []Transition
-	OccurrenceKeyAdded   bool
-	BranchCount          int
-	BranchReadRelations  [][]string
-	OrderByColumns       []string
-	HasLimit             bool
-	ProjectedColumns     []string
-	CalendarPredicates   []CalendarPredicate
+	NormalizedSQL       string
+	EvaluatedSQL        string // augmented with seq, epoch for occurrence mode when omitted
+	Mode                Mode
+	StrictTier          bool
+	ReadRelations       []string
+	ReadColumns         map[string][]string
+	FixedKinds          map[string][]string // question relation -> fixed kinds
+	BoundTargets        map[string][]ParamValue
+	BoundIDs            map[string][]ParamValue
+	RevisionInputs      []RevisionInput
+	ClockComparisons    []ClockComparison
+	HasClockInput       bool
+	HasObservedInput    bool
+	KeyColumns          []string
+	KeyStability        KeyStability
+	KeyDisclosure       KeyDisclosure
+	Transitions         []Transition
+	OccurrenceKeyAdded  bool
+	BranchCount         int
+	BranchReadRelations [][]string
+	OrderByColumns      []string
+	HasLimit            bool
+	ProjectedColumns    []string
+	CalendarPredicates  []CalendarPredicate
 }

@@ -264,7 +264,7 @@ func ReadTableRevisions(ctx context.Context, tx *sql.Tx, tables []string) (map[s
 		out[low] = 0
 		var rev int64
 		err := tx.QueryRowContext(ctx, `SELECT revision FROM watch_table_revisions WHERE table_name = ?`, low).Scan(&rev)
-		if err != nil && err != sql.ErrNoRows {
+		if err != nil && !IsNoRows(err) {
 			return nil, err
 		}
 		if err == nil {

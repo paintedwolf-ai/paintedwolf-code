@@ -50,6 +50,7 @@ var serveRunnerOrder = []string{
 	"managed-secret-maintenance",
 	"vault-unlock-sweep",
 	"watch-scheduler",
+	"watch-queries",
 	"worker-poller",
 	"scan-runner",
 	"scan-cadence",

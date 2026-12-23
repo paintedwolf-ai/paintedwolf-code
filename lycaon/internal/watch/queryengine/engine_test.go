@@ -54,7 +54,9 @@ func (m *mockCatalog) LookupRelation(_, name string) (sqlshape.RelationSpec, boo
 	r, ok := m.rels[name]
 	return r, ok
 }
-func (m *mockCatalog) ResolveIDKind(_ string, _ sqlshape.ParamValue) (string, bool) { return "worker", true }
+func (m *mockCatalog) ResolveIDKind(_ string, _ sqlshape.ParamValue) (string, bool) {
+	return "worker", true
+}
 func (m *mockCatalog) CheckTarget(_ string, _ sqlshape.ParamValue) sqlshape.TargetCheckResult {
 	return sqlshape.TargetCheckResult{Permitted: true}
 }
@@ -77,9 +79,24 @@ type mockEvaluator struct {
 func (m *mockEvaluator) Authorize(_ context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
 	return m.authFn(route, req), nil
 }
-func (m *mockEvaluator) ReadWatermark(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
+
+// mockWatermark reads the evaluator's watermark function for one registration.
+type mockWatermark struct {
+	eval     *mockEvaluator
+	route    RouteContext
+	analysis *sqlshape.Analysis
+}
+
+func (m *mockEvaluator) OpenWatermark(_ context.Context, route RouteContext, _ sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error) {
+	return mockWatermark{eval: m, route: route, analysis: analysis}, nil
+}
+
+func (mockWatermark) Close() error { return nil }
+
+func (w mockWatermark) Read(ctx context.Context, tx *sql.Tx) (PositionVector, OccurrenceWatermark, error) {
+	m := w.eval
 	if m.wmFn != nil {
-		return m.wmFn(ctx, tx, route, analysis)
+		return m.wmFn(ctx, tx, w.route, w.analysis)
 	}
 	if m.wm.Entries == nil {
 		return NewPositionVector(), m.occWM, nil
@@ -109,7 +126,7 @@ func (m *mockEvaluator) ReleaseObservedInterest(_ context.Context, subID string)
 	m.mu.Unlock()
 	return nil
 }
-func (m *mockEvaluator) CheckKnownKeys(_ context.Context, _ RouteContext, _ *sqlshape.Analysis) (map[string]bool, error) {
+func (m *mockEvaluator) CheckKnownKeys(_ context.Context, _ RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
 	return nil, nil
 }
 
