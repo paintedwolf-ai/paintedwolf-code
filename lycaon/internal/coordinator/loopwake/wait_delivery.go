@@ -62,6 +62,12 @@ func processWakeReport(wake anchor.ID, env anchor.Envelope) string {
 // WaitShows names the finished sources whose report the wait's end carries. An
 // end that names only its condition shows nothing: the opening does.
 func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
+	if winner.Kind == watch.ConditionWatchMatch {
+		if commands := watch.WinnerCommands(winner.Report); len(commands) > 0 {
+			return map[owedresults.Kind][]string{owedresults.KindProcess: commands}
+		}
+		return nil
+	}
 	if winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
 		return nil
 	}

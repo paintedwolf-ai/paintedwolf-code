@@ -34,7 +34,7 @@ func (s owedScenario) String() string {
 
 func owedScenarios() []owedScenario {
 	var all []owedScenario
-	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan} {
+	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan, owedCommand} {
 		for _, state := range []owedState{owedIdle, owedBusy, owedWaiting} {
 			all = append(all, owedScenario{kind, state, false}, owedScenario{kind, state, true})
 		}
@@ -44,7 +44,7 @@ func owedScenarios() []owedScenario {
 
 // owedTables are the tables whose commits carry a finish to its session. A
 // kill at another commit leaves the same facts as one at its neighbour.
-var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries"}
+var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "process_runs", "command_completions", "wait_leases", "prompt_submissions", "turns", "session_entries"}
 
 func isOwedPoint(point string) bool {
 	return slices.ContainsFunc(strings.Fields(point), func(op string) bool {
@@ -157,7 +157,7 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 	session := startOwedWork(t, h, model)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(session), 0o600))
 	tracer.armed.Store(true)
-	model.work.Open()
+	model.finishWork(t, h)
 	if scenario.another {
 		if scenario.state == owedBusy {
 			model.turn.Open()
@@ -184,9 +184,9 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 	for _, name := range []string{crashBoot1, crashBoot2} {
 		t.Run(name, func(t *testing.T) {
 			model := newOwedModel(scenario.kind, scenario.state)
-			model.work.Open()
 			model.turn.Open()
 			h := BuildForTestAt(t, dir, model.options()...)
+			model.finishWork(t, h)
 			h.Start(t)
 			continueOwed(t, h, string(session))
 		})

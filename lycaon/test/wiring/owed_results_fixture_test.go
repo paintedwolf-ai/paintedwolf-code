@@ -2,9 +2,11 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
@@ -27,7 +30,24 @@ const (
 	owedWorker   owedKind = "worker"
 	owedQuestion owedKind = "question"
 	owedScan     owedKind = "scan"
+	owedCommand  owedKind = "command"
 )
+
+// owedCommandLine runs until the test lets it finish, and gives up by itself in
+// case its test is gone.
+const owedCommandLine = `external -- /bin/sh -c 'n=0; until [ -e finish ] || [ $n -ge 1200 ]; do n=$((n+1)); sleep 0.05; done' &`
+
+// finishWork lets the work end; a command looks for a file in the project.
+func (m *owedModel) finishWork(t *testing.T, h *Harness) {
+	t.Helper()
+	m.work.Open()
+	if m.kind != owedCommand {
+		return
+	}
+	testutil.FailErr(t, "let the command finish", os.WriteFile(filepath.Join(h.ProjectDir(t, "project"), "finish"), nil, 0o600))
+}
+
+var startedCommand = regexp.MustCompile(`"background_jobs":\[\{"handle":"([^"]+)"`)
 
 // owedState is what the session does while the work finishes.
 type owedState string
@@ -87,19 +107,33 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	if m.kind == owedScan {
 		starts, args = "scan_pack", map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	}
-	switch {
-	case !calledTool(req.Messages, starts):
+	if m.kind == owedCommand {
+		starts, args = "command", map[string]any{"command": owedCommandLine}
+	}
+	if !calledTool(req.Messages, starts) {
 		return owedCall("start-1", starts, args), nil
+	}
+	if m.kind == owedCommand {
+		m.work.reach.Do(func() { m.work.reached <- struct{}{} })
+	}
+	switch {
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {
 			return nil, err
 		}
 	case m.state == owedWaiting && !calledTool(req.Messages, "wait"):
-		condition := "all_workers_idle"
-		if m.kind == owedScan {
-			condition = "scan_done"
+		condition := map[string]any{"kind": "all_workers_idle"}
+		switch m.kind {
+		case owedScan:
+			condition["kind"] = "scan_done"
+		case owedCommand:
+			handle, err := startedCommandHandle(req.Messages)
+			if err != nil {
+				return nil, err
+			}
+			condition = map[string]any{"kind": "process_done", "handles": []any{handle}}
 		}
-		return owedCall("wait-1", "wait", map[string]any{"conditions": []any{map[string]any{"kind": condition}}}), nil
+		return owedCall("wait-1", "wait", map[string]any{"conditions": []any{condition}}), nil
 	}
 	return &modelcall.Completion{Content: "Noted."}, nil
 }
@@ -127,6 +161,15 @@ func (m *owedModel) Stream(ctx context.Context, req modelcall.CompletionRequest)
 
 func owedCall(id, tool string, args map[string]any) *modelcall.Completion {
 	return &modelcall.Completion{ToolCalls: []wire.ToolCall{{ID: id, Name: tool, Args: args}}}
+}
+
+func startedCommandHandle(messages []wire.Message) (string, error) {
+	for _, msg := range messages {
+		if found := startedCommand.FindStringSubmatch(msg.Content); found != nil {
+			return found[1], nil
+		}
+	}
+	return "", errors.New("no result names the started command")
 }
 
 func calledTool(messages []wire.Message, tool string) bool {
@@ -198,7 +241,8 @@ func waitForOwedShown(t *testing.T, h *Harness, sessionID string) {
 
 // continueOwed waits until a restarted session was shown what it is owed. A
 // person's turn that ended before the model answered waits for the person, and
-// so does everything after it; the person then goes on.
+// so does everything after it and a command that the restart lost; the person
+// then goes on.
 func continueOwed(t *testing.T, h *Harness, sessionID string) {
 	t.Helper()
 	var stopped int
@@ -207,6 +251,11 @@ func continueOwed(t *testing.T, h *Harness, sessionID string) {
 		testutil.FailErr(t, "read the last turn", h.DB.QueryRowContext(t.Context(),
 			`SELECT count(*) FROM session_turn_heads head JOIN turns turn ON turn.id = head.turn_id
 			 WHERE head.session_id = ? AND turn.origin = 'user' AND turn.status = 'interrupted'`, sessionID).Scan(&stopped))
+		var lost int
+		testutil.FailErr(t, "count lost commands", h.DB.QueryRowContext(t.Context(),
+			`SELECT count(*) FROM owed_results owed JOIN process_runs run ON run.handle = owed.source_id AND run.attempt = owed.attempt
+			 WHERE owed.session_id = ? AND owed.kind = 'process' AND owed.closed_at IS NULL AND run.sub_state = 'lost'`, sessionID).Scan(&lost))
+		stopped += lost
 		return all > 0 && (open == 0 || stopped > 0)
 	})
 	if stopped > 0 {
@@ -216,7 +265,7 @@ func continueOwed(t *testing.T, h *Harness, sessionID string) {
 	waitForOwedShown(t, h, sessionID)
 }
 
-var owedSignals = []string{anchor.WorkerTaskFinished.String(), anchor.LegFinished.String(), anchor.ScanFinished.String()}
+var owedSignals = []string{anchor.WorkerTaskFinished.String(), anchor.LegFinished.String(), anchor.ScanFinished.String(), anchor.ProcessFinished.String()}
 
 // checkOwedShownOnce holds a store to the rule that each finish reached the
 // session in one message, and that the model answered after it. The messages
@@ -227,7 +276,7 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string) {
 	for _, entry := range rowsOf(t, dump, "session_entries") {
 		order[entry["id"].(string)] = entry["ord"].(float64)
 	}
-	owed := map[string]string{}
+	owed, inResult := map[string]string{}, 0
 	for _, row := range rowsOf(t, dump, "owed_results") {
 		if row["session_id"] != sessionID {
 			continue
@@ -236,9 +285,13 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string) {
 		if ref == "" {
 			t.Errorf("%v %v was never shown", row["kind"], row["source_id"])
 		}
+		if by := row["closed_by"]; row["kind"] == string(owedresults.KindProcess) && by != string(owedresults.ClosedByOpening) && by != string(owedresults.ClosedByWait) {
+			inResult++ // A tool result or a request's own block showed it.
+			continue
+		}
 		owed[fmt.Sprintf("%s/%s/%v", row["source_id"], row["kind"], row["attempt"])] = ref
 	}
-	if len(owed) == 0 {
+	if len(owed)+inResult == 0 {
 		t.Fatal("the session was owed nothing")
 	}
 	var shown int
