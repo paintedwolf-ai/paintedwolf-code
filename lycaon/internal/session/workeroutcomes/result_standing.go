@@ -107,7 +107,7 @@ func (f resultFacts) standing() ResultStanding {
 		return StandingNeedsCoordinator
 	case f.nextRound > 0 && f.nextRefused == "":
 		return StandingContinues
-	case f.jobStatus == api.WorkerStatusCanceled || f.status == api.WorkerSummaryStatusCanceled:
+	case f.jobStatus == api.WorkerStatusCanceled || (f.jobStatus != api.WorkerStatusFailed && f.status == api.WorkerSummaryStatusCanceled):
 		return StandingStopped
 	case f.finishedAssignment():
 		return StandingComplete
@@ -126,7 +126,7 @@ func (f resultFacts) finishedAssignment() bool {
 		api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusPartial:
 		return false
 	}
-	return f.status == "" && f.jobStatus == api.WorkerStatusComplete
+	return false
 }
 
 // TaskResultStanding derives the standing of a settled worker job.

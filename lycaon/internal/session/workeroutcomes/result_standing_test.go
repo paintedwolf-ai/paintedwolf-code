@@ -59,32 +59,34 @@ func everyFinishedJob() []finishedJob {
 	return jobs
 }
 
-// Every finished result has one standing, decided by what the host recorded.
+// What the host recorded decides each standing. The cases cover every finished job once.
 func TestEveryFinishedResultHasOneStanding(t *testing.T) {
 	seen := map[workeroutcomes.ResultStanding]bool{}
 	for _, job := range everyFinishedJob() {
+		summary, leg := api.WorkerSummaryStatus(job.Result.Status), job.Result.CompletionReport.LegStatus
+		stopped := job.Status == api.WorkerStatusCanceled || (job.Status == api.WorkerStatusComplete && summary == api.WorkerSummaryStatusCanceled)
+		asks := job.Status != api.WorkerStatusCanceled && (summary == api.WorkerSummaryStatusNeedsDecision || summary == api.WorkerSummaryStatusHeld)
+		endedByHost := slices.Contains([]api.WorkerResultProvenance{
+			api.WorkerResultProvenanceDecisionPending, api.WorkerResultProvenanceReportMissing, api.WorkerResultProvenanceSpendLimit,
+		}, job.Result.Provenance)
+		reportsComplete := leg == "complete" || (leg == "" && summary != "")
+		deliversWork := summary == api.WorkerSummaryStatusComplete || summary == api.WorkerSummaryStatusOpen || (summary == "" && leg == "complete")
+
+		want := workeroutcomes.StandingNeedsCoordinator
+		switch {
+		case asks:
+		case job.Result.NextRound > 0:
+			want = workeroutcomes.StandingContinues
+		case stopped:
+			want = workeroutcomes.StandingStopped
+		case job.Status == api.WorkerStatusComplete && !endedByHost && reportsComplete && deliversWork:
+			want = workeroutcomes.StandingComplete
+		}
 		got := workeroutcomes.TaskResultStanding(&api.WorkerTask{ID: job.ID, Status: job.Status, Result: job.Result})
+		if got != want {
+			t.Fatalf("%s has standing %q, want %q", job, got, want)
+		}
 		seen[got] = true
-		if !slices.Contains(workeroutcomes.AllResultStandings(), got) {
-			t.Fatalf("%s has standing %q", job, got)
-		}
-		admitted := job.Result.NextRound > 0
-		if got.CarriesOn() && !admitted {
-			t.Fatalf("%s carries on with no next round", job)
-		}
-		awaitsDecision := job.Status != api.WorkerStatusCanceled &&
-			(job.Result.Status == string(api.WorkerSummaryStatusNeedsDecision) || job.Result.Status == string(api.WorkerSummaryStatusHeld))
-		if admitted && !awaitsDecision && !got.CarriesOn() {
-			t.Fatalf("%s has a next round and standing %q", job, got)
-		}
-		if job.Status == api.WorkerStatusCanceled && !admitted && got != workeroutcomes.StandingStopped {
-			t.Fatalf("%s has standing %q, want stopped", job, got)
-		}
-		unfinished := job.Status != api.WorkerStatusComplete || job.Result.CompletionReport.LegStatus == "partial" || job.Result.CompletionReport.LegStatus == "blocked" ||
-			job.Result.Provenance == api.WorkerResultProvenanceSpendLimit || job.Result.Provenance == api.WorkerResultProvenanceReportMissing
-		if unfinished && got == workeroutcomes.StandingComplete {
-			t.Fatalf("%s is complete", job)
-		}
 	}
 	for _, standing := range workeroutcomes.AllResultStandings() {
 		if !seen[standing] {

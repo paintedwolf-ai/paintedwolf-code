@@ -80,6 +80,7 @@ var (
 	ErrRoundNotFound       = errors.New("round not found")
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
+	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
 	ErrPageStale           = errors.New("delivery page is not the outstanding page")
