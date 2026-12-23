@@ -43,7 +43,7 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "database_commit_unsettled" | "database_failure" | "database_receipt_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
@@ -126,11 +126,11 @@ export const API_ERROR_CODE_GROUPS = {
   worktree_not_found: ["worktree_missing"],
   worktree_unavailable: ["worktree_missing"],
   git_state_changed: [],
-  internal_error: ["document_command_unsettled", "project_removal_unconfirmed"],
+  internal_error: ["database_commit_unsettled", "document_command_unsettled", "project_removal_unconfirmed"],
   invalid_json: ["document_update_refusal", "mode_upgrade_refusal"],
   invalid_path: [],
   blueprint_content_conflict: ["stale_review"],
-  idempotency_conflict: [],
+  idempotency_conflict: ["database_receipt_refusal"],
   home_start_not_found: [],
   home_start_conflict: ["home_prompt_refresh", "home_replacement_refresh"],
   home_start_closed: ["home_prompt_refresh"],
@@ -151,7 +151,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_run_not_active: ["stale_review", "workflow_changed", "workflow_exit_stale"],
   cursor_generation_expired: [],
   event_replay_unavailable: [],
-  invalid_request: ["document_update_refusal", "mode_upgrade_refusal"],
+  invalid_request: ["database_receipt_refusal", "document_update_refusal", "mode_upgrade_refusal"],
   provider_catalog_unavailable: [],
   invalid_workflow_transition: ["stale_review"],
   invalid_workflow_target: [],
@@ -427,12 +427,12 @@ export const API_ERROR_CODE_GROUPS = {
   watch_not_person_owned: [],
   watch_keep_unavailable: [],
   watch_condition_invalid: [],
-  database_access_changed: [],
-  database_busy: [],
-  database_limit_reached: [],
-  database_damaged: [],
-  database_commit_unconfirmed: [],
-  database_unreadable: [],
+  database_access_changed: ["database_failure"],
+  database_busy: ["database_failure"],
+  database_limit_reached: ["database_failure"],
+  database_damaged: ["database_failure"],
+  database_commit_unconfirmed: ["database_commit_unsettled", "database_failure"],
+  database_unreadable: ["database_failure"],
   watch_capacity_reached: [],
 } as const satisfies Record<ApiErrorCode, readonly ApiErrorCodeGroup[]>;
 
@@ -447,6 +447,29 @@ export function isApiErrorCode(value: string | undefined): value is ApiErrorCode
  */
 export function isApiErrorCodeAttachmentRefusal(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("attachment_refusal");
+}
+
+/**
+ * database_commit_unsettled: The host may have saved a database change despite
+ * the failed response.
+ */
+export function isApiErrorCodeDatabaseCommitUnsettled(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("database_commit_unsettled");
+}
+
+/**
+ * database_failure: Why the host could not complete a chat database request.
+ */
+export function isApiErrorCodeDatabaseFailure(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("database_failure");
+}
+
+/**
+ * database_receipt_refusal: The host refused a receipt check for a reason that
+ * settles the operation.
+ */
+export function isApiErrorCodeDatabaseReceiptRefusal(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("database_receipt_refusal");
 }
 
 /**
