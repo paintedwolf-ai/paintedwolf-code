@@ -171,7 +171,6 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 			Path               string `json:"path"`
 			OperationCompleted bool   `json:"operation_completed"`
 			RerunOperation     bool   `json:"rerun_operation"`
-			ExportAction       string `json:"export_action"`
 		} `json:"export_error"`
 	}
 	testutil.FailErr(t, "unmarshal verify late failure", json.Unmarshal([]byte(lateRaw), &lateVerifyEnv))

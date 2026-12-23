@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 794 |
+| OAR host facts | 795 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 93 |
 | Reader fact families | 6 |
@@ -660,6 +660,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.rule_pattern` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
 | `paintedwolf.rule_scope` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
 | `paintedwolf.rule_unit_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `APPROVAL_RULE_DENIED (copy)` |
+| `paintedwolf.save_as_operation_ran` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCRATCH_EXPORT_CLEANUP_FAILED (copy)`, `SCRATCH_EXPORT_DESTINATION_EXISTS (copy)`, `SCRATCH_EXPORT_FAILED (copy)`, `SCRATCH_EXPORT_HARD_LINK_REFUSED (copy)`, `SCRATCH_EXPORT_HOST_META_UNAVAILABLE (copy)`, `SCRATCH_EXPORT_INVALID_DESTINATION (copy)`, `SCRATCH_EXPORT_INVALID_FORMAT (copy)`, `SCRATCH_EXPORT_NON_REGULAR_TARGET (copy)`, `SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED (copy)`, `SCRATCH_EXPORT_PARENT_MISSING (copy)`, `SCRATCH_EXPORT_PARENT_NOT_DIRECTORY (copy)`, `SCRATCH_EXPORT_PROVENANCE_MISMATCH (copy)`, `SCRATCH_EXPORT_QUOTA_EXCEEDED (copy)`, `SCRATCH_EXPORT_RECORDED_FAILURE (copy)`, `SCRATCH_EXPORT_RECORD_TOO_LARGE (copy)`, `SCRATCH_EXPORT_RESERVED_PATH (copy)`, `SCRATCH_EXPORT_SESSION_MISMATCH (copy)`, `SCRATCH_EXPORT_SYMLINK_REFUSED (copy)`, `SCRATCH_EXPORT_UNAVAILABLE (copy)`, `SCRATCH_EXPORT_WRITE_DENIED (copy)` |
 | `paintedwolf.saved_output_paths` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_OUTPUT_SCREEN_LIMIT (copy)` |
 | `paintedwolf.scan_baseline_missing` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_COMPARE_OLD_NOT_FOUND (copy)` |
 | `paintedwolf.scan_id` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SCAN_NOT_COMPLETE (copy)` |

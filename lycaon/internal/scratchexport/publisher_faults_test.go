@@ -2,237 +2,191 @@ package scratchexport
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// faultyFileOutcomes is the write-once outcome file store with a switchable
-// persistence fault.
-type faultyFileOutcomes struct {
-	FileOutcomes
-	fail atomic.Bool
+const (
+	faultDest    = "fault.txt"
+	faultPayload = "fault-class-payload\n"
+	hostSentinel = "private-host-root-sentinel"
+)
+
+// exportStages are the durable steps an export passes, in order. The rename
+// lies between the third and the fourth.
+var exportStages = []string{"after_stage_replace", "after_stage", "after_ready_intent", "after_rename", "after_published_intent"}
+
+type exportFault struct {
+	name string
+	// crash stops the host at a stage; the export is finished by recovery.
+	crash string
+	// arrange breaks one step and returns the context the export runs under.
+	arrange func(t *testing.T, pub *Publisher, req *ServiceRequest) context.Context
+	saves   bool
 }
 
-func (s *faultyFileOutcomes) RecordExportOutcome(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error {
-	if s.fail.Load() {
-		return errors.New("outcome store unavailable")
+func exportFaults() []exportFault {
+	var faults []exportFault
+	for i, stage := range exportStages {
+		faults = append(faults,
+			exportFault{name: "caller stops " + stage, saves: i >= 3, arrange: func(t *testing.T, pub *Publisher, _ *ServiceRequest) context.Context {
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				pub.reached = func(at string) {
+					if at == stage {
+						cancel()
+					}
+				}
+				return ctx
+			}},
+			// A result that was ready is finished; an earlier one is not.
+			exportFault{name: "host stops " + stage, crash: stage, saves: i >= 2},
+		)
 	}
-	return s.FileOutcomes.RecordExportOutcome(ctx, sessionID, invocationID, outcome)
-}
-
-// scratchBytesOnDisk sums every regular file under the session scratch root,
-// staged temps included.
-func scratchBytesOnDisk(t *testing.T, root string) int64 {
-	t.Helper()
-	var total int64
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		total += info.Size()
-		return nil
-	})
-	testutil.FailErr(t, "walk scratch root", err)
-	return total
-}
-
-func stagedEntries(t *testing.T, scratchRoot string) int {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir)))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("read stage directory: %v", err)
-	}
-	return len(entries)
-}
-
-type publishFault struct {
-	name         string
-	crashAt      string
-	cancelAt     string
-	frameCancels bool
-	stageENOSPC  bool
-	settleFails  bool
-	outcomeFails bool
-	wantErr      error
-	// publishes is the occurrence's terminal outcome once reconciled.
-	publishes bool
-	// settledBefore marks faults after quota settlement, which a restarted
-	// in-memory quota does not see again.
-	settledBefore bool
-	// unboundStage marks a staged file left before its identity was bound;
-	// recovery keeps it under a quota hold instead of deleting it.
-	unboundStage bool
-}
-
-func publishFaults(crash, settleFailure error) []publishFault {
-	faults := []publishFault{
-		{name: "producer cancelled", frameCancels: true, wantErr: context.Canceled},
-		{name: "cancel after staging", cancelAt: "after_stage", wantErr: context.Canceled},
-		{name: "staging write out of space", stageENOSPC: true, wantErr: syscall.ENOSPC},
-		{name: "settlement after rename fails", settleFails: true, wantErr: settleFailure},
-		{name: "outcome persistence fails", outcomeFails: true, wantErr: ErrOutcomePersistence, publishes: true, settledBefore: true},
-	}
-	// Every crash point the publisher injects between its durable steps.
-	for _, stage := range []struct {
-		name                        string
-		publishes, settled, unbound bool
-	}{
-		{name: "after_stage_replace", unbound: true},
-		{name: "after_stage"},
-		{name: "after_ready_intent", publishes: true},
-		{name: "after_rename", publishes: true},
-		{name: "after_published_intent", publishes: true, settled: true},
-	} {
-		faults = append(faults, publishFault{
-			name: "crash " + stage.name, crashAt: stage.name, wantErr: crash,
-			publishes: stage.publishes, settledBefore: stage.settled, unboundStage: stage.unbound,
-		})
-	}
-	return faults
-}
-
-// For every fault the publisher can meet, quota always accounts for exactly the
-// bytes left in scratch (before and after a restart, across repeated recovery),
-// only an identity-unbound staged file outlives recovery, no failure surface
-// names a host path, the write-once outcome file settles the occurrence, and a
-// replay returns that outcome without running the producer again.
-func TestPublisherFaultsAccountBytesOnceAndReplayWithoutRerun(t *testing.T) {
-	crash := errors.New("simulated crash")
-	settleFailure := errors.New("quota store unavailable")
-	const sentinel = "private-host-root-sentinel"
-	payload := []byte("fault-class-payload\n")
-	sum := sha256.Sum256(payload)
-	wantSHA := hex.EncodeToString(sum[:])
-	payloadLen := int64(len(payload))
-
-	for _, f := range publishFaults(crash, settleFailure) {
-		t.Run(f.name, func(t *testing.T) {
-			scratchRoot, hostMetaRoot := t.TempDir(), t.TempDir()
-			const session = "sess-fault"
-			outcomes := &faultyFileOutcomes{FileOutcomes: FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return hostMetaRoot, nil }}}
-			outcomes.fail.Store(f.outcomeFails)
-			quota := NewSessionQuota(1024)
+	return append(faults,
+		exportFault{name: "caller stops while the result is framed", arrange: func(t *testing.T, _ *Publisher, req *ServiceRequest) context.Context {
 			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-
-			pub := &Publisher{Quota: quota, Outcomes: outcomes}
-			if f.settleFails {
-				pub.Quota = &failingSettleQuota{SessionQuota: quota, settleErr: settleFailure}
+			t.Cleanup(cancel)
+			frame := req.Frame
+			req.Frame = func(limit int64) (FramedPayload, error) {
+				cancel()
+				return frame(limit)
 			}
-			pub.faultHook = func(stage string) error {
-				switch stage {
-				case f.crashAt:
-					return crash
-				case f.cancelAt:
-					cancel()
+			return ctx
+		}},
+		exportFault{name: "disk is full", arrange: func(t *testing.T, pub *Publisher, _ *ServiceRequest) context.Context {
+			pub.stageReplace = func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+				return fseffect.Result{}, &os.PathError{Op: "write", Path: filepath.Join(req.Root, hostSentinel, req.Rel), Err: syscall.ENOSPC}
+			}
+			return t.Context()
+		}},
+		exportFault{name: "folder is not flushed after the rename", saves: true, arrange: func(t *testing.T, pub *Publisher, _ *ServiceRequest) context.Context {
+			pub.relocateDest = func(from, to fseffect.Location, expected string) error {
+				if err := fseffect.RelocateGuardedExistingParent(from, to, expected); err != nil {
+					return err
+				}
+				return &os.PathError{Op: "sync", Path: filepath.Join(to.Root, hostSentinel), Err: syscall.EIO}
+			}
+			return t.Context()
+		}},
+		exportFault{name: "permission ends while the result is staged", arrange: func(t *testing.T, _ *Publisher, req *ServiceRequest) context.Context {
+			asked := 0
+			req.AuthorizeWrite = func(ctx context.Context, dest scratch.Destination) error {
+				if asked++; asked > 1 {
+					return denyWrite(ctx, dest)
 				}
 				return nil
 			}
-			if f.stageENOSPC {
-				pub.stageReplace = func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
-					return fseffect.Result{}, &os.PathError{Op: "write", Path: filepath.Join(req.Root, sentinel, req.Rel), Err: syscall.ENOSPC}
-				}
+			return t.Context()
+		}},
+	)
+}
+
+// Whatever stops an export, and whether or not its outcome can be recorded at
+// that moment, the reply, the recorded outcome and a repeated call all say
+// what is on disk; the producer runs once; no staged file, intent or used-up
+// room is left behind; and no failure names a host path.
+func TestExportOutcomeIsWhatIsOnDisk(t *testing.T) {
+	const limit = 1024
+	for _, fault := range exportFaults() {
+		for _, recorderDown := range []bool{false, true} {
+			name := fault.name
+			if recorderDown {
+				name += " with the outcome store down"
 			}
-			var frameCalls atomic.Int32
-			req := PublishRequest{
-				SessionID:    session,
-				InvocationID: "inv-fault",
-				ScratchRoot:  scratchRoot,
-				HostMetaRoot: hostMetaRoot,
-				Destination:  "fault.txt",
-				Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
-				Frame: func(limit int64) (FramedPayload, error) {
-					frameCalls.Add(1)
-					if f.frameCancels {
-						cancel()
-						return FramedPayload{}, context.Canceled
+			t.Run(name, func(t *testing.T) {
+				f := newExportFixture(t)
+				f.outcomes.fail.Store(recorderDown)
+				pub, req := f.publisher(limit), f.request("inv-fault", faultDest, faultPayload)
+				noHostPath := func(err error) {
+					t.Helper()
+					shown := AttachExportFailure(`{"ok":true}`, faultDest, err)
+					for _, private := range []string{f.at.scratch, f.at.meta, hostSentinel} {
+						if strings.Contains(shown, private) {
+							t.Fatalf("failure names a host path: %s", shown)
+						}
 					}
-					return FrameText(payload, limit, false, nil)
-				},
-			}
-			accounted := func(q *SessionQuota) int64 { return q.Used(session) + q.Reserved(session) }
-			assertNoHostPath := func(label string, err error) {
-				t.Helper()
-				shown := AttachExportFailure(`{"ok":true}`, req.Destination, err)
-				for _, private := range []string{scratchRoot, hostMetaRoot, sentinel} {
-					if strings.Contains(shown, private) {
-						t.Fatalf("%s failure names a host path: %s", label, shown)
+				}
+				if fault.crash != "" {
+					f.publishUntilCrash(pub, req, fault.crash)
+				} else {
+					ctx := t.Context()
+					if fault.arrange != nil {
+						ctx = fault.arrange(t, pub, &req)
+					}
+					_, err := pub.Publish(ctx, req)
+					if content, there := f.saved(faultDest); (err == nil) != there || there != fault.saves || there && content != faultPayload {
+						t.Fatalf("export returned %v, file there=%t %q, want saved=%t", err, there, content, fault.saves)
+					}
+					if err != nil {
+						noHostPath(err)
 					}
 				}
-			}
 
-			_, err := pub.Publish(ctx, req)
-			if !errors.Is(err, f.wantErr) {
-				t.Fatalf("publish err = %v, want %v", err, f.wantErr)
-			}
-			assertNoHostPath("delivered", err)
-			if got, want := accounted(quota), scratchBytesOnDisk(t, scratchRoot); got != want {
-				t.Fatalf("before restart quota accounts %d bytes, scratch holds %d", got, want)
-			}
+				f.outcomes.fail.Store(false)
+				restarted := f.publisher(limit)
+				f.recoverSession(restarted, allowRecovery)
+				recorded, found := f.outcome(req.InvocationID)
+				if _, there := f.saved(faultDest); !found || recorded.Succeeded != there || there != fault.saves {
+					t.Fatalf("recorded found=%t %+v, file there=%t, want saved=%t", found, recorded, there, fault.saves)
+				}
+				if staged, intents := f.staged(), f.intents(); len(staged) != 0 || len(intents) != 0 {
+					t.Fatalf("left behind staged=%v intents=%v", staged, intents)
+				}
+				room, err := restarted.Quota.Available(t.Context(), f.at.scratch)
+				testutil.FailErr(t, "measure room", err)
+				if used := limit - room; used != 0 && !fault.saves || fault.saves && used != int64(len(faultPayload)) {
+					t.Fatalf("%d bytes are used", used)
+				}
 
-			// Restart: a fresh in-memory quota and publisher over the same files.
-			outcomes.fail.Store(false)
-			restarted := NewSessionQuota(1024)
-			recovered := &Publisher{Quota: restarted, Outcomes: outcomes}
-			for pass := range 2 {
-				_, err := recovered.Recover(t.Context(), hostMetaRoot, scratchRoot, session)
-				testutil.FailErr(t, "Recover", err)
-				want := scratchBytesOnDisk(t, scratchRoot)
-				if f.settledBefore {
-					want -= payloadLen
+				f.recoverSession(restarted, allowRecovery)
+				produced := f.produced.Load()
+				_, replayErr := restarted.Publish(t.Context(), req)
+				if (replayErr == nil) != fault.saves || f.produced.Load() != produced {
+					t.Fatalf("repeated call: err=%v, producer ran %d more times", replayErr, f.produced.Load()-produced)
 				}
-				if got := accounted(restarted); got != want {
-					t.Fatalf("recovery pass %d: quota accounts %d bytes, want %d", pass+1, got, want)
+				if replayErr != nil {
+					noHostPath(replayErr)
 				}
-			}
-			if staged := stagedEntries(t, scratchRoot); (staged != 0) != f.unboundStage {
-				t.Fatalf("staged entries after recovery = %d, unbound stage %t", staged, f.unboundStage)
-			}
-			if !f.unboundStage {
-				recorded, found, err := outcomes.LookupExportOutcome(t.Context(), session, req.InvocationID)
-				testutil.FailErr(t, "lookup outcome", err)
-				if !found || recorded.Succeeded != f.publishes {
-					t.Fatalf("recorded outcome found=%t %+v, want succeeded=%t", found, recorded, f.publishes)
+				if again, _ := f.outcome(req.InvocationID); !reflect.DeepEqual(again, recorded) {
+					t.Fatalf("outcome changed from %+v to %+v", recorded, again)
 				}
-				testutil.FailErr(t, "record contradicting outcome", outcomes.RecordExportOutcome(t.Context(), session, req.InvocationID, ExportOutcome{Destination: "other", Succeeded: !f.publishes}))
-				again, _, err := outcomes.LookupExportOutcome(t.Context(), session, req.InvocationID)
-				testutil.FailErr(t, "lookup outcome again", err)
-				if !reflect.DeepEqual(again, recorded) {
-					t.Fatalf("terminal outcome changed:\nfirst: %+v\nlater: %+v", recorded, again)
-				}
-			}
+			})
+		}
+	}
+}
 
-			receipt, err := recovered.Publish(t.Context(), req)
-			if frameCalls.Load() != 1 {
-				t.Fatalf("replay ran the producer again: %d calls", frameCalls.Load())
+// Leftover files at the staging path of a failed export are removed only when
+// they are the export's own.
+func TestFailedExportLeavesForeignStagedFile(t *testing.T) {
+	for _, stage := range []string{"after_stage", "after_ready_intent"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newExportFixture(t)
+			pub := f.publisher(1024)
+			f.publishUntilCrash(pub, f.request("inv", "out.txt", "original"), stage)
+			staged := filepath.Join(stageSubdir, f.staged()[0])
+			// The same bytes in another file are still another file.
+			f.put("other", "original")
+			testutil.FailErr(t, "replace the staged file", os.Rename(filepath.Join(f.at.scratch, "other"), filepath.Join(f.at.scratch, staged)))
+
+			f.recoverSession(pub, allowRecovery)
+			if content, there := f.saved(staged); !there || content != "original" {
+				t.Fatalf("foreign staged file there=%t %q", there, content)
 			}
-			if f.publishes {
-				testutil.FailErr(t, "replay", err)
-				if receipt.SHA256 != wantSHA {
-					t.Fatalf("replayed receipt digest %q, want %q", receipt.SHA256, wantSHA)
-				}
-				return
+			if outcome, found := f.outcome("inv"); !found || outcome.Succeeded {
+				t.Fatalf("outcome found=%t %+v, want a failure", found, outcome)
 			}
-			if !errors.Is(err, ErrRecordedExportFailed) {
-				t.Fatalf("replay err = %v, want ErrRecordedExportFailed", err)
+			if _, there := f.saved("out.txt"); there {
+				t.Fatal("a file the export did not stage became visible")
 			}
-			assertNoHostPath("replayed", err)
 		})
 	}
 }

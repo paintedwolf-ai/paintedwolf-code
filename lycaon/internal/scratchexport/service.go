@@ -11,11 +11,18 @@ import (
 // regular file at dest inside session scratch under the active posture.
 type WriteAuthorizer func(ctx context.Context, dest scratch.Destination) error
 
+// RecoveryAuthorizer is WriteAuthorizer for a call whose turn is over: surfaceID
+// is the coordinator surface the call was made on.
+type RecoveryAuthorizer func(ctx context.Context, surfaceID string, dest scratch.Destination) error
+
 // ServiceRequest describes one result to save as a new file.
 type ServiceRequest struct {
 	SessionID    string
 	InvocationID string
-	ScratchRoot  string
+	// SurfaceID is the coordinator surface of the call, so that a recovery can
+	// ask for permission as the call did.
+	SurfaceID   string
+	ScratchRoot string
 	// HostMetaRoot holds the export's records, outside the scratch folder.
 	HostMetaRoot           string
 	Destination            string
@@ -171,7 +178,7 @@ func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src Origin
 
 // Recover settles the exports of sessionID that a stop of the host left
 // unfinished.
-func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string, authorize WriteAuthorizer) error {
+func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string, authorize RecoveryAuthorizer) error {
 	if !s.available() {
 		return ErrScratchUnavailable
 	}

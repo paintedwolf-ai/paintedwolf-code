@@ -2594,124 +2594,104 @@
       "summary": "The accounting view of scan_query has no active workflow run to account for."
     },
     "SCRATCH_EXPORT_CLEANUP_FAILED": {
-      "branch_instruction": "Use the preserved inline result without re-running the operation",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host could not remove temporary staging data after a scratch export interruption."
+      "summary": "The result was not saved, and a temporary copy of it could not be removed from @scratch."
     },
     "SCRATCH_EXPORT_DESTINATION_EXISTS": {
-      "branch_instruction": "Use the preserved result if already run, or pick a new @scratch path before execution",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Scratch export refuses to overwrite an existing file at the requested destination."
+      "summary": "A file already exists at that path in @scratch. It was not changed."
     },
     "SCRATCH_EXPORT_FAILED": {
-      "branch_instruction": "Use the preserved inline result; omit save_as if rejected before execution",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host could not publish the requested save_as artifact to @scratch."
+      "summary": "The result was not saved to @scratch."
     },
     "SCRATCH_EXPORT_HARD_LINK_REFUSED": {
-      "branch_instruction": "Use the preserved result if already run, or choose a non-hard-linked @scratch path",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The target path in @scratch has multiple hard links and cannot be used for export."
+      "summary": "That path in @scratch names a file that has other hard links. It was not changed."
     },
     "SCRATCH_EXPORT_HOST_META_UNAVAILABLE": {
-      "branch_instruction": "Use the preserved inline result or omit save_as before execution",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host could not access durable metadata storage for scratch export custody."
+      "summary": "Results cannot be saved to @scratch in this session right now."
     },
     "SCRATCH_EXPORT_INVALID_DESTINATION": {
-      "branch_instruction": "Supply a normalized relative @scratch filename on pre-execution rejection",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The save_as path could not be normalized to a safe relative path inside @scratch."
+      "summary": "`save_as` needs a relative path to a new file inside @scratch, without `..`."
     },
     "SCRATCH_EXPORT_INVALID_FORMAT": {
-      "branch_instruction": "Use the preserved inline result or omit save_as",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The producer payload could not be framed in a supported scratch export format."
+      "summary": "This result cannot be saved as a text or JSON file."
     },
     "SCRATCH_EXPORT_NON_REGULAR_TARGET": {
-      "branch_instruction": "Use the preserved result if already run, or pick a regular @scratch filename",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The requested @scratch destination is a directory or special file rather than a regular file."
+      "summary": "That path in @scratch is a folder or a special file."
     },
     "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED": {
-      "branch_instruction": "Use the preserved inline result without re-running the operation",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host could not durably record the scratch export outcome in session storage."
+      "summary": "The host cannot confirm that this result was or will be saved to @scratch."
     },
     "SCRATCH_EXPORT_PARENT_MISSING": {
-      "branch_instruction": "Use the preserved result if already run, or target an existing @scratch directory",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "A required parent directory inside @scratch is missing."
+      "summary": "The folder in that path does not exist in @scratch."
     },
     "SCRATCH_EXPORT_PARENT_NOT_DIRECTORY": {
-      "branch_instruction": "Use the preserved result if already run, or choose a path with directory parents",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "A path component before the final filename in @scratch is a regular file rather than a directory."
+      "summary": "Part of that path in @scratch is a file, not a folder."
     },
     "SCRATCH_EXPORT_PROVENANCE_MISMATCH": {
-      "branch_instruction": "Use the preserved inline result and do not trust the mismatched file",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host detected a provenance or identity mismatch while verifying the scratch artifact."
+      "summary": "The result was not saved: its file changed or disappeared on the way. A file at that path is not this result."
     },
     "SCRATCH_EXPORT_QUOTA_EXCEEDED": {
-      "branch_instruction": "Use the preserved inline result, or narrow scope / omit save_as before execution",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Publishing this save_as artifact would exceed the session's scratch export byte budget."
+      "summary": "@scratch has no room left for this result. Every file in @scratch counts, and deleting files makes room again."
     },
     "SCRATCH_EXPORT_RECORDED_FAILURE": {
-      "branch_instruction": "Use the preserved operation result without re-running the occurrence",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Replaying the same invocation occurrence returned its previously recorded export failure."
+      "summary": "This same call ran before, and its result was not saved."
     },
     "SCRATCH_EXPORT_RECORD_TOO_LARGE": {
-      "branch_instruction": "Use the preserved inline result, or narrow scope / omit save_as on new calls",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "A mandatory record or whole-envelope export is larger than the configured maximum export size."
+      "summary": "This result is larger than one saved file may be, and a shortened copy would not be valid."
     },
     "SCRATCH_EXPORT_RESERVED_PATH": {
-      "branch_instruction": "Choose a non-reserved relative @scratch filename on pre-execution rejection",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "Paths inside internal host-owned scratch subdirectories cannot be targeted by save_as."
+      "summary": "That path in @scratch is reserved for the host."
     },
     "SCRATCH_EXPORT_SESSION_MISMATCH": {
-      "branch_instruction": "Keep export operations strictly within the active session",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The host rejected a scratch export or replay request whose session identity did not match."
+      "summary": "That file in @scratch belongs to another session."
     },
     "SCRATCH_EXPORT_SYMLINK_REFUSED": {
-      "branch_instruction": "Use the preserved result if already run, or pick a non-symlink @scratch path",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "A symbolic link was encountered along or at the requested @scratch destination."
+      "summary": "That path in @scratch goes through a symbolic link."
     },
     "SCRATCH_EXPORT_UNAVAILABLE": {
-      "branch_instruction": "Omit save_as and use bounded inline output",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The session does not have an active writable @scratch export service."
+      "summary": "This session has no @scratch folder to save to."
     },
     "SCRATCH_EXPORT_WRITE_DENIED": {
-      "branch_instruction": "Omit save_as in read-only posture",
       "category": "recoverable",
       "emit": "guard:scratch_export",
-      "summary": "The current session mode, worker scope, or write policy does not permit writing to @scratch."
+      "summary": "This session may not write to @scratch."
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",

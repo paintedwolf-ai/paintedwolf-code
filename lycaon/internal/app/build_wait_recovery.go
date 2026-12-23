@@ -14,6 +14,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -127,8 +128,8 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				After: append([]string(nil), leases.After...),
 				Run: func(ctx context.Context) error {
 					return b.sessionFiles().eachScratchDirectory(ctx, func(sessionID, scratchDir, metaDir string) error {
-						authorize := func(ctx context.Context, dest scratch.Destination) error {
-							return b.scratchWrites().authorize(ctx, sessionID, dest)
+						authorize := func(ctx context.Context, surfaceID string, dest scratch.Destination) error {
+							return b.scratchWrites().authorize(toolpolicy.ReplaceCoordinatorSurface(ctx, surfaceID), sessionID, dest)
 						}
 						if err := scratchExport.Recover(ctx, metaDir, scratchDir, sessionID, authorize); err != nil {
 							return fmt.Errorf("scratch export recovery for session %q: %w", sessionID, err)

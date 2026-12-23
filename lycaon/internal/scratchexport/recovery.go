@@ -11,12 +11,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // Recover settles every export of sessionID that a stop of the host left
 // unfinished. A result that was ready becomes visible only if authorize still
 // allows it. An intent that cannot be read is kept.
-func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string, authorize WriteAuthorizer) error {
+func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string, authorize RecoveryAuthorizer) error {
 	at, err := newExportFolders(scratchRoot, hostMetaRoot)
 	if err != nil {
 		return err
@@ -47,7 +48,13 @@ func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sess
 		if !found || intent.SessionID != sessionID {
 			continue
 		}
-		if _, _, err := p.settleRecorded(ctx, at, intent.SessionID, intent.InvocationID, authorize); err != nil {
+		var asCalled WriteAuthorizer
+		if authorize != nil {
+			asCalled = func(ctx context.Context, dest scratch.Destination) error {
+				return authorize(ctx, intent.SurfaceID, dest)
+			}
+		}
+		if _, _, err := p.settleRecorded(ctx, at, intent.SessionID, intent.InvocationID, asCalled); err != nil {
 			failures = append(failures, err)
 		}
 	}

@@ -533,8 +533,6 @@ func TestScratchExportUsesTheSessionsOwnFolders(t *testing.T) {
 		ids = append(ids, sess.ID)
 	}
 	quota := export.Publisher.Quota
-	empty, err := quota.Available(ctx, ids[0])
-	testutil.FailErr(t, "quota before folders exist", err)
 	outcome := scratchexport.ExportOutcome{Destination: "saved.txt", Succeeded: true}
 	if err := export.Publisher.Outcomes.RecordExportOutcome(ctx, ids[0], "call-1", outcome); !errors.Is(err, scratchexport.ErrOutcomePersistence) {
 		t.Fatalf("outcome recorded without session folders: %v", err)
@@ -544,8 +542,10 @@ func TestScratchExportUsesTheSessionsOwnFolders(t *testing.T) {
 	testutil.FailErr(t, "session folder name", err)
 	dirs, err := folders.Ensure(name)
 	testutil.FailErr(t, "create session folders", err)
+	empty, err := quota.Available(ctx, dirs.Scratch)
+	testutil.FailErr(t, "quota of an empty folder", err)
 	testutil.FailErr(t, "write existing file", os.WriteFile(filepath.Join(dirs.Scratch, "notes.txt"), make([]byte, 4096), 0o600))
-	used, err := quota.Available(ctx, ids[0])
+	used, err := quota.Available(ctx, dirs.Scratch)
 	testutil.FailErr(t, "quota with a file", err)
 	if empty-used < 4096 {
 		t.Fatalf("a 4,096-byte file took %d bytes of the quota", empty-used)

@@ -129,3 +129,42 @@ func TestPreflightDestination(t *testing.T) {
 		})
 	}
 }
+
+func TestDestinationPlatformEscapesAndEffectIdentity(t *testing.T) {
+	t.Parallel()
+
+	for _, bad := range []string{
+		"@scratch/report.txt:ads",
+		"@scratch/sub:stream/out.txt",
+		"@scratch/trailing-dot.",
+		"@scratch/trailing-space ",
+		"@scratch/dir./out.txt",
+		"@scratch/dir /out.txt",
+		"@scratch/a/../b.txt",
+		`@scratch/a\b.txt`,
+		"C:out.txt",
+	} {
+		if _, err := scratch.NormalizeDestination(bad); err == nil {
+			t.Errorf("NormalizeDestination(%q) succeeded, want rejection", bad)
+		}
+		if _, err := scratch.BuildDestinationEffect("search", bad); err == nil {
+			t.Errorf("BuildDestinationEffect(%q) succeeded, want rejection", bad)
+		}
+	}
+
+	effA, err := scratch.BuildDestinationEffect("search", "@scratch/reports/out.json")
+	testutil.FailErr(t, "build effect A", err)
+	effB, err := scratch.BuildDestinationEffect("search", "reports/out.json")
+	testutil.FailErr(t, "build effect B", err)
+	if effA.NormalizedPath != "@scratch/reports/out.json" || effA.RelPath != "reports/out.json" {
+		t.Fatalf("unexpected effect A: %+v", effA)
+	}
+	if effA.BatchConflictKey != effB.BatchConflictKey || effA.GrantIdentity != effB.GrantIdentity {
+		t.Fatalf("equivalent destinations diverged: A=%+v B=%+v", effA, effB)
+	}
+	effDistinct, err := scratch.BuildDestinationEffect("search", "@scratch/reports/other.json")
+	testutil.FailErr(t, "build distinct effect", err)
+	if effA.BatchConflictKey == effDistinct.BatchConflictKey || effA.GrantIdentity == effDistinct.GrantIdentity {
+		t.Fatalf("distinct destinations collided: A=%+v distinct=%+v", effA, effDistinct)
+	}
+}

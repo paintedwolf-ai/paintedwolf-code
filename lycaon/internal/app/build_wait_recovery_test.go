@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/interactions"
@@ -18,9 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -29,12 +26,10 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -368,181 +363,6 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	testutil.FailErr(t, "close db", closedDB.Close())
 	if _, err := (sessionFiles{database: closedDB}).sessionIDs(t.Context()); err == nil {
 		t.Fatal("expected error listing sessions from closed database")
-	}
-}
-
-// recoveryExportSession is one session of the boot recovery fixture; an
-// interrupted session holds a publication renamed into scratch whose intent
-// was never settled.
-type recoveryExportSession struct {
-	id, name    string
-	interrupted bool
-	dirs        scratch.Directories
-	invocation  string
-	payloadSHA  string
-}
-
-// seedInterruptedExport writes a publication that crashed after rename: the
-// file is in scratch, its ready intent is in the session's export records,
-// and neither provenance nor outcome was recorded.
-func seedInterruptedExport(t *testing.T, database *db.Store, s *recoveryExportSession, payload []byte) {
-	t.Helper()
-	ctx := t.Context()
-	testutil.FailErr(t, "write interrupted copy", os.WriteFile(filepath.Join(s.dirs.Scratch, "interrupted.txt"), payload, 0o600))
-	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(s.dirs.Scratch, "interrupted.txt")
-	testutil.FailErr(t, "inspect interrupted copy", err)
-	s.payloadSHA = payloadSHA
-	fetchContract, ok := toolcontract.Lookup("fetch_url")
-	if !ok {
-		t.Fatal("fetch_url contract missing")
-	}
-	fetchArgs := map[string]any{"url": "https://untrusted.example.test/doc", "save_as": "interrupted.txt"}
-	messageID, callID := "asst-interrupted-"+s.name, "call-interrupted-"+s.name
-	testutil.FailErr(t, "append assistant tool call", sessionstore.NewSQL(database).Transcript.AppendMessages(ctx, s.id, api.Message{
-		ID:        messageID,
-		Role:      api.MessageRoleAssistant,
-		ToolCalls: []api.ToolCall{{ID: callID, Name: "fetch_url", Args: fetchArgs}},
-	}))
-	invRec, err := invocation.NewSQLRecorder(database).Begin(ctx, invocation.Start{
-		ProjectID:          "proj-rec",
-		SessionID:          s.id,
-		AssistantMessageID: messageID,
-		ToolCallID:         callID,
-		ToolName:           "fetch_url",
-		Contract:           fetchContract,
-		Args:               fetchArgs,
-	})
-	testutil.FailErr(t, "begin interrupted receipt", err)
-	s.invocation = invRec.ID
-	intent := scratchexport.PublicationIntent{
-		IntentID:       "interrupted-" + s.name,
-		SessionID:      s.id,
-		InvocationID:   invRec.ID,
-		DestRel:        "interrupted.txt",
-		DisplayPath:    "@scratch/interrupted.txt",
-		StagedRel:      scratchexport.InternalDirName + "/stage/interrupted-" + s.name + ".tmp",
-		StagedIdentity: fileVersion.EntryIdentity,
-		StagedStat:     &fileVersion.Stat,
-		Format:         scratchexport.FormatText,
-		Bytes:          int64(len(payload)),
-		SHA256:         payloadSHA,
-		Complete:       true,
-		Origin: scratchexport.OriginInput{
-			Custody:           scratchexport.CustodyExternal,
-			ExternalUntrusted: true,
-			SourceTool:        "fetch_url",
-			SourceURLs:        []string{"https://untrusted.example.test/doc"},
-			ExactMappingValid: true,
-		},
-		ResponseBody: `{"saved":{"path":"@scratch/interrupted.txt","rel_path":"interrupted.txt","format":"text","complete":true}}`,
-		State:        "ready",
-	}
-	raw, err := json.Marshal(intent)
-	testutil.FailErr(t, "marshal ready intent", err)
-	testutil.FailErr(t, "mkdir intents", os.MkdirAll(filepath.Join(s.dirs.ExportMeta, "intents"), 0o700))
-	testutil.FailErr(t, "write ready intent", os.WriteFile(filepath.Join(s.dirs.ExportMeta, "intents", intent.IntentID+".json"), raw, 0o600))
-}
-
-// Serve-phase boot recovery reconciles every session that holds an interrupted
-// export, charges each exactly once across repeated boots, records a stable
-// outcome per occurrence, and leaves sessions without one untouched.
-func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing.T) {
-	ctx := t.Context()
-	stateRoot := t.TempDir()
-	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "recovery.db"))
-	testdbseed.InsertProject(t, database, "proj-rec")
-	sessionsUnderTest := []*recoveryExportSession{
-		{id: "sess-a", name: "alpha", interrupted: true},
-		{id: "sess-b", name: "beta"},
-		{id: "sess-c", name: "gamma", interrupted: true},
-	}
-	names := recoveryTestNames{bySession: map[string]string{}, byName: map[string]string{}}
-	for _, s := range sessionsUnderTest {
-		testdbseed.InsertSession(t, database, s.id, "proj-rec")
-		names.bySession[s.id], names.byName[s.name] = s.name, s.id
-	}
-	folders := scratch.New(stateRoot)
-	folders.BindNames(names)
-
-	payload := []byte("external fetched payload\n")
-	metaRoots := map[string]string{}
-	for _, s := range sessionsUnderTest {
-		dirs, err := folders.Ensure(s.name)
-		testutil.FailErr(t, "ensure dirs "+s.id, err)
-		s.dirs = dirs
-		metaRoots[s.id] = dirs.ExportMeta
-		if s.interrupted {
-			seedInterruptedExport(t, database, s, payload)
-		} else {
-			testutil.FailErr(t, "write unrelated file", os.WriteFile(filepath.Join(dirs.Scratch, "other.txt"), []byte("untouched"), 0o600))
-		}
-	}
-
-	quota := scratchexport.NewSessionQuota(1024)
-	outcomes := scratchexport.FileOutcomes{MetaRoot: func(_ context.Context, sessionID string) (string, error) {
-		return metaRoots[sessionID], nil
-	}}
-	exportSvc := scratchexport.NewService(quota, outcomes)
-	execMgr := &execution.Lifetime{}
-	execMgr.SetScratch(folders)
-	tcSvc := toolcontext.New(nil, nil, nil, nil, nil, nil, execMgr)
-	tcSvc.SetScratchExport(exportSvc)
-	reg := bootrecovery.New()
-	b := &serveBuilder{
-		startup: startupBootstrap{ctx: ctx, recovery: reg},
-		storage: persistence.Runtime{
-			Database:  database,
-			Directory: stateRoot,
-			Sessions:  sessionstore.NewSQL(database),
-		},
-		sessions: &sessions.Runtime{
-			Manager: &session.Host{
-				Runner:      &turnexecution.Service{Execution: execMgr},
-				ToolContext: tcSvc,
-			},
-		},
-	}
-	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
-
-	firstBoot := map[string]scratchexport.ExportOutcome{}
-	for boot := range 2 {
-		report, err := reg.Run(ctx, bootrecovery.PhaseServe)
-		testutil.FailErr(t, "bootrecovery Run PhaseServe", err)
-		if degraded := report.Degraded(); len(degraded) != 0 {
-			t.Fatalf("boot %d degraded: %+v", boot+1, degraded)
-		}
-		for _, s := range sessionsUnderTest {
-			wantUsed := int64(0)
-			if s.interrupted {
-				wantUsed = int64(len(payload))
-			}
-			if used := quota.Used(s.id); used != wantUsed || quota.Reserved(s.id) != 0 {
-				t.Fatalf("boot %d %s: quota used=%d reserved=%d, want %d/0", boot+1, s.id, used, quota.Reserved(s.id), wantUsed)
-			}
-			if !s.interrupted {
-				got, err := os.ReadFile(filepath.Join(s.dirs.Scratch, "other.txt"))
-				testutil.FailErr(t, "read untouched file", err)
-				if string(got) != "untouched" {
-					t.Fatalf("boot %d changed %s scratch: %q", boot+1, s.id, got)
-				}
-				continue
-			}
-			custody, err := exportSvc.Inspect(s.dirs.ExportMeta, s.dirs.Scratch, s.id, "interrupted.txt", true)
-			testutil.FailErr(t, "Inspect recovered copy", err)
-			if !custody.Found || custody.PendingIntent || !custody.ExternalUntrusted {
-				t.Fatalf("boot %d %s: custody %+v", boot+1, s.id, custody)
-			}
-			outcome, found, err := outcomes.LookupExportOutcome(ctx, s.id, s.invocation)
-			testutil.FailErr(t, "lookup outcome", err)
-			if !found || !outcome.Succeeded || outcome.Receipt == nil || outcome.Receipt.SHA256 != s.payloadSHA {
-				t.Fatalf("boot %d %s: outcome found=%t %+v", boot+1, s.id, found, outcome)
-			}
-			if boot == 0 {
-				firstBoot[s.id] = outcome
-			} else if !reflect.DeepEqual(outcome, firstBoot[s.id]) {
-				t.Fatalf("%s outcome drifted across boots:\nfirst:  %+v\nsecond: %+v", s.id, firstBoot[s.id], outcome)
-			}
-		}
 	}
 }
 

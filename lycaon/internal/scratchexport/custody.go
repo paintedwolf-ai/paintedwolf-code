@@ -204,7 +204,11 @@ func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVe
 
 // ProvenanceStore persists and verifies host-authoritative origin/custody
 // metadata under HostMetaRoot (outside agent-writable session scratch).
-type ProvenanceStore struct{}
+type ProvenanceStore struct {
+	// intentsRead is a package-private test hook called between the two reads
+	// of Inspect.
+	intentsRead func()
+}
 
 // Record writes rec atomically under hostMetaRoot.
 func (ProvenanceStore) Record(hostMetaRoot string, rec OriginRecord) error {
@@ -257,6 +261,9 @@ func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath s
 	intents, err := intentsForDest(hostMetaRoot, strings.TrimSpace(sessionID), dest.RelPath)
 	if err != nil {
 		return CustodyAssessment{}, err
+	}
+	if s.intentsRead != nil {
+		s.intentsRead()
 	}
 	rec, recorded, err := s.Load(hostMetaRoot, sessionID, dest.RelPath)
 	if err != nil {

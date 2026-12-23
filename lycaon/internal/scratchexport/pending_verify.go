@@ -200,7 +200,7 @@ func (c PendingVerifyCoordinator) SettlePending(ctx context.Context, req SettleV
 		ctx = c.WithSurface(ctx, strings.TrimSpace(req.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(req.SessionID, req.CallAuthorizer)
-	return c.settleOnce(ctx, req.SessionID, req.InvocationID, req.ScratchDir, req.MetaDir, destRel, req.SpillCeiling, req.SettledRaw, req.Meta, auth)
+	return c.settleOnce(ctx, req.SessionID, req.InvocationID, req.SurfaceID, req.ScratchDir, req.MetaDir, destRel, req.SpillCeiling, req.SettledRaw, req.Meta, auth)
 }
 
 // SettleByProgramID loads a persisted pending-verify binding on restart or
@@ -244,7 +244,7 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 		ctx = c.WithSurface(ctx, strings.TrimSpace(rec.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(rec.SessionID, nil)
-	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
+	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, rec.SurfaceID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
 }
 
 func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth func(context.Context, scratch.Destination) error) func(context.Context, scratch.Destination) error {
@@ -279,7 +279,7 @@ func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, 
 
 func (c PendingVerifyCoordinator) settleOnce(
 	ctx context.Context,
-	sessionID, invocationID, scratchDir, metaDir, destRel string,
+	sessionID, invocationID, surfaceID, scratchDir, metaDir, destRel string,
 	spillCeiling int64,
 	settledRaw string,
 	meta map[string]any,
@@ -298,6 +298,7 @@ func (c PendingVerifyCoordinator) settleOnce(
 	req := ServiceRequest{
 		SessionID:              sessionID,
 		InvocationID:           invocationID,
+		SurfaceID:              surfaceID,
 		ScratchRoot:            scratchDir,
 		HostMetaRoot:           metaDir,
 		Destination:            destRel,

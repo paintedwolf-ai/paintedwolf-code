@@ -180,6 +180,7 @@ func PublishSaveAsWithResponse(
 	return tc.Host.ScratchExport.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              tc.Identity.SessionID,
 		InvocationID:           invID,
+		SurfaceID:              tc.Turn.TurnSurfaceID,
 		ScratchRoot:            tc.Host.SessionScratchDir,
 		HostMetaRoot:           tc.Host.SessionScratchExportMetaDir,
 		Destination:            rawDest,

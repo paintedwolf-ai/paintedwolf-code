@@ -1,0 +1,198 @@
+package scratchexport
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// A result that was ready when the host stopped becomes visible only if the
+// session may still write it. A denial is final and leaves no file.
+func TestRecoveryAsksBeforeAFileBecomesVisible(t *testing.T) {
+	for name, authorize := range map[string]RecoveryAuthorizer{"denied": denyRecovery, "nobody to ask": nil} {
+		t.Run(name, func(t *testing.T) {
+			f := newExportFixture(t)
+			pub := f.publisher(4096)
+			req := f.request("inv", "out.txt", "content")
+			f.publishUntilCrash(pub, req, "after_ready_intent")
+			f.recoverSession(pub, authorize)
+			if _, there := f.saved("out.txt"); there || len(f.staged()) != 0 || len(f.intents()) != 0 {
+				t.Fatalf("file there=%t staged=%v intents=%v", there, f.staged(), f.intents())
+			}
+			outcome, found := f.outcome("inv")
+			if !found || outcome.Succeeded || outcome.ErrorCode != ErrorCode(ErrWriteNotAuthorized).String() {
+				t.Fatalf("outcome found=%t %+v", found, outcome)
+			}
+			// The reply prepared for a saved file must not be replayed.
+			if strings.Contains(outcome.ResponseBody, `"saved"`) {
+				t.Fatalf("a denied export replies %s", outcome.ResponseBody)
+			}
+			f.recoverSession(pub, allowRecovery)
+			if _, err := pub.Publish(t.Context(), req); !errors.Is(err, ErrRecordedExportFailed) {
+				t.Fatalf("repeated call after the denial = %v", err)
+			}
+		})
+	}
+}
+
+// A stop while recovery asks for permission is no answer: the next start asks
+// again.
+func TestRecoveryStoppedWhileAskingDecidesNothing(t *testing.T) {
+	f := newExportFixture(t)
+	pub := f.publisher(4096)
+	f.publishUntilCrash(pub, f.request("inv", "out.txt", "content"), "after_ready_intent")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := pub.Recover(ctx, f.at.meta, f.at.scratch, testSession, func(context.Context, string, scratch.Destination) error {
+		cancel()
+		return ErrWriteNotAuthorized
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped recovery = %v", err)
+	}
+	if _, found := f.outcome("inv"); found {
+		t.Fatal("a stopped recovery recorded an outcome")
+	}
+	f.recoverSession(pub, allowRecovery)
+	if content, _ := f.saved("out.txt"); content != "content" {
+		t.Fatalf("content after the next start = %q", content)
+	}
+}
+
+// A failure that was recorded and reported stays one, although the staged file
+// is still there when the host starts again.
+func TestRecordedFailureIsNeverPublishedLater(t *testing.T) {
+	f := newExportFixture(t)
+	pub := f.publisher(4096)
+	req := f.request("inv", "out.txt", "content")
+	asked := 0
+	req.AuthorizeWrite = func(ctx context.Context, dest scratch.Destination) error {
+		if asked++; asked > 1 {
+			return denyWrite(ctx, dest)
+		}
+		return nil
+	}
+	f.publishUntilCrash(pub, req, "after_failed_outcome")
+	if len(f.staged()) != 1 {
+		t.Fatalf("staged = %v, want the file of the failed export", f.staged())
+	}
+	f.recoverSession(pub, allowRecovery)
+	if _, there := f.saved("out.txt"); there || len(f.staged()) != 0 || len(f.intents()) != 0 {
+		t.Fatalf("file there=%t staged=%v intents=%v", there, f.staged(), f.intents())
+	}
+}
+
+// Recovery settles every export of the session, one failure notwithstanding,
+// and leaves other sessions' exports alone.
+func TestRecoverySettlesEachExportOnItsOwn(t *testing.T) {
+	f := newExportFixture(t)
+	pub := f.publisher(4096)
+	for _, inv := range []string{"inv-a", "inv-b", "inv-c"} {
+		f.publishUntilCrash(pub, f.request(inv, inv+".txt", inv), "after_ready_intent")
+	}
+	other := f.request("inv-other", "other.txt", "other")
+	other.SessionID = "sess-other"
+	f.publishUntilCrash(pub, other, "after_ready_intent")
+	f.recoverSession(pub, func(_ context.Context, _ string, dest scratch.Destination) error {
+		if dest.RelPath == "inv-b.txt" {
+			return ErrWriteNotAuthorized
+		}
+		return nil
+	})
+	var saved []string
+	for _, name := range f.entries(f.at.scratch) {
+		if strings.HasSuffix(name, ".txt") {
+			saved = append(saved, name)
+		}
+	}
+	if !slices.Equal(saved, []string{"inv-a.txt", "inv-c.txt"}) || len(f.intents()) != 1 {
+		t.Fatalf("saved=%v intents=%v", saved, f.intents())
+	}
+}
+
+// A result whose destination was taken or whose file changed before recovery is
+// not saved, and what is there stays as it is.
+func TestRecoveryNeverClaimsAnotherFile(t *testing.T) {
+	for _, stage := range []string{"after_ready_intent", "after_rename"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newExportFixture(t)
+			pub := f.publisher(4096)
+			f.publishUntilCrash(pub, f.request("inv", "out.txt", "content"), stage)
+			f.put("replacement", "someone else's")
+			testutil.FailErr(t, "replace the destination", os.Rename(filepath.Join(f.at.scratch, "replacement"), filepath.Join(f.at.scratch, "out.txt")))
+			f.recoverSession(pub, allowRecovery)
+			if outcome, found := f.outcome("inv"); !found || outcome.Succeeded {
+				t.Fatalf("outcome found=%t %+v", found, outcome)
+			}
+			if content, _ := f.saved("out.txt"); content != "someone else's" {
+				t.Fatalf("content = %q", content)
+			}
+			if got := f.inspect("out.txt"); got.Found && !got.Mutated {
+				t.Fatalf("another file is taken for the saved result: %+v", got)
+			}
+		})
+	}
+}
+
+// Everything that is written can be read back. A failure whose reply does not
+// fit in a record keeps the failure, and an export whose records cannot be
+// written saves nothing.
+func TestOversizeRepliesNeverLoseTheOutcome(t *testing.T) {
+	huge := strings.Repeat("x", maxRecordBytes)
+	for _, recorderDown := range []bool{false, true} {
+		f := newExportFixture(t)
+		f.outcomes.fail.Store(recorderDown)
+		pub := f.publisher(4096)
+		refused := f.request("inv-refused", "missing/out.txt", "content")
+		refused.FallbackResponse = func(error) string { return huge }
+		if _, err := pub.Publish(t.Context(), refused); !errors.Is(err, ErrParentMissing) {
+			t.Fatalf("refused export = %v", err)
+		}
+		saved := f.request("inv-saved", "out.txt", "content")
+		saved.FormatResponse = func(Receipt) (string, error) { return huge, nil }
+		if _, err := pub.Publish(t.Context(), saved); !errors.Is(err, errRecordOversize) {
+			t.Fatalf("export with an oversize reply = %v", err)
+		}
+		f.outcomes.fail.Store(false)
+		f.recoverSession(pub, allowRecovery)
+		for _, inv := range []string{"inv-refused", "inv-saved"} {
+			if outcome, found := f.outcome(inv); !found || outcome.Succeeded {
+				t.Fatalf("recorder down=%t %s: found=%t %+v", recorderDown, inv, found, outcome)
+			}
+		}
+		if _, there := f.saved("out.txt"); there {
+			t.Fatal("an export that was refused is on disk")
+		}
+	}
+}
+
+// A refusal by the tool is settled like any other failure, and never undoes an
+// export that already happened.
+func TestRefusalStandsUnlessTheResultWasSaved(t *testing.T) {
+	f := newExportFixture(t)
+	svc := &Service{Publisher: f.publisher(4096)}
+	req := f.request("inv-refused", "refused.txt", "content")
+	outcome, err := svc.Refuse(t.Context(), req, ErrInvalidFormat)
+	testutil.FailErr(t, "refuse", err)
+	if outcome.Succeeded || outcome.ErrorCode != ErrorCode(ErrInvalidFormat).String() || outcome.ResponseBody == "" {
+		t.Fatalf("refused outcome = %+v", outcome)
+	}
+	if _, err := svc.Publish(t.Context(), req); !errors.Is(err, ErrRecordedExportFailed) {
+		t.Fatalf("export after the refusal = %v", err)
+	}
+	req = f.request("inv-saved", "saved.txt", "content")
+	_, err = svc.Publish(t.Context(), req)
+	testutil.FailErr(t, "export", err)
+	outcome, err = svc.Refuse(t.Context(), req, ErrWriteNotAuthorized)
+	testutil.FailErr(t, "refuse after the export", err)
+	if !outcome.Succeeded {
+		t.Fatalf("a refusal undid a saved result: %+v", outcome)
+	}
+}

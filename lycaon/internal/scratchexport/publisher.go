@@ -91,6 +91,7 @@ func beginExport(req ServiceRequest) (exportFolders, PublicationIntent, error) {
 	intent := PublicationIntent{
 		SessionID:    strings.TrimSpace(req.SessionID),
 		InvocationID: strings.TrimSpace(req.InvocationID),
+		SurfaceID:    strings.TrimSpace(req.SurfaceID),
 		DestRel:      strings.TrimSpace(req.Destination),
 		DisplayPath:  SafeScratchDestDisplay(req.Destination),
 		Origin:       req.Origin,

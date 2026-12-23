@@ -25,23 +25,24 @@ const (
 // recorded outcome. Its file name is derived from the destination and the
 // invocation, so either finds it without reading other intents.
 type PublicationIntent struct {
-	SessionID         string                   `json:"session_id"`
-	InvocationID      string                   `json:"invocation_id"`
-	DestRel           string                   `json:"dest_rel"`
-	DisplayPath       string                   `json:"display_path"`
-	StagedIdentity    string                   `json:"staged_identity,omitempty"`
-	Format            Format                   `json:"format"`
-	Bytes             int64                    `json:"bytes"`
-	SHA256            string                   `json:"sha256,omitempty"`
-	Complete          bool                     `json:"complete"`
-	Lines             *int64                   `json:"lines,omitempty"`
-	Rows              *int64                   `json:"rows,omitempty"`
-	OriginalTotal     *int64                   `json:"original_total,omitempty"`
-	ProducerTruncated bool                     `json:"producer_truncated,omitempty"`
-	ExportTruncated   bool                     `json:"export_truncated,omitempty"`
-	Continuation      any                      `json:"continuation,omitempty"`
-	Origin            OriginInput              `json:"origin"`
-	State             intentState              `json:"state"`
+	SessionID         string      `json:"session_id"`
+	InvocationID      string      `json:"invocation_id"`
+	SurfaceID         string      `json:"surface_id,omitempty"`
+	DestRel           string      `json:"dest_rel"`
+	DisplayPath       string      `json:"display_path"`
+	StagedIdentity    string      `json:"staged_identity,omitempty"`
+	Format            Format      `json:"format"`
+	Bytes             int64       `json:"bytes"`
+	SHA256            string      `json:"sha256,omitempty"`
+	Complete          bool        `json:"complete"`
+	Lines             *int64      `json:"lines,omitempty"`
+	Rows              *int64      `json:"rows,omitempty"`
+	OriginalTotal     *int64      `json:"original_total,omitempty"`
+	ProducerTruncated bool        `json:"producer_truncated,omitempty"`
+	ExportTruncated   bool        `json:"export_truncated,omitempty"`
+	Continuation      any         `json:"continuation,omitempty"`
+	Origin            OriginInput `json:"origin"`
+	State             intentState `json:"state"`
 	// Renamed marks a failed intent whose file may be at the destination, so
 	// its origin still governs whatever is there.
 	Renamed       bool     `json:"renamed,omitempty"`
