@@ -165,3 +165,29 @@ func TestNotesAndGraphAgreeOnCalls(t *testing.T) {
 		})
 	}
 }
+
+// A form that declares something reads its names, slots and parameters. Only
+// the expressions inside them run, and here those all call run.
+func TestDeclaringFormsCallOnlyTheirExpressions(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{
+		"(defclass c (b) ((s :initform (run 1)) (u :type list)) (:documentation \"d\"))",
+		"(define-condition c (b) ((s :initform (run 1))) (:report \"d\"))",
+		"(defstruct (p (:include q)) (s (run 1)) u)",
+		"(deftype d (&optional (n 1)) (run n))",
+		"(define-modify-macro m (&optional (n (run 1))) +)",
+	} {
+		s := callSource{"form", "a.lisp", text + "\n"}
+		sites, malformed := graphCalls(t, s)
+		var got []string
+		for _, site := range sites {
+			got = append(got, site.name)
+		}
+		for _, note := range fileoutline.AnalyzeText(t.Context(), s.path, []byte(s.text)).Calls {
+			got = append(got, note.Name)
+		}
+		if malformed || !slices.Equal(got, []string{"run", "run"}) {
+			t.Errorf("%s: malformed %v, the graph and the notes call %q", text, malformed, got)
+		}
+	}
+}
