@@ -339,23 +339,33 @@ func resolveOverlayDisposition(
 
 func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.WorkerTask) (bool, error) {
 	for _, afterID := range job.AfterWorkers {
-		latestID := afterID
-		if req.Facts.Records != nil {
-			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
-			if err != nil {
-				return false, err
-			}
-			latestID = resolved
+		_, facts, err := producerAssignment(ctx, req, afterID)
+		if err != nil {
+			return false, err
 		}
-		var upstream *api.WorkerTask
-		if req.Ledger != nil {
-			upstream, _ = req.Ledger.Get(latestID)
-		}
-		if !api.WorkerOutputReady(upstream) {
+		if !api.WorkerAssignmentReady(facts) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// producerAssignment reads the producer a prerequisite names: its latest round
+// job and the facts that decide whether its assignment is ready.
+func producerAssignment(ctx context.Context, req ReadParentRequest, jobID string) (string, api.WorkerAssignmentFacts, error) {
+	state := workerrecords.ProducerState{LatestJobID: jobID}
+	if req.Facts.Records != nil {
+		read, err := req.Facts.Records.ProducerStateForJob(ctx, jobID)
+		if err != nil {
+			return "", api.WorkerAssignmentFacts{}, err
+		}
+		state = read
+	}
+	var latest *api.WorkerTask
+	if req.Ledger != nil {
+		latest, _ = req.Ledger.Get(state.LatestJobID)
+	}
+	return state.LatestJobID, state.Facts(latest), nil
 }
 
 func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *api.WorkerTask) (PrerequisiteState, error) {
@@ -366,20 +376,13 @@ func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *a
 		return st, nil
 	}
 	for _, afterID := range job.AfterWorkers {
-		latestID := afterID
-		if req.Facts.Records != nil {
-			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
-			if err != nil {
-				return PrerequisiteState{}, err
-			}
-			latestID = resolved
+		latestID, facts, err := producerAssignment(ctx, req, afterID)
+		if err != nil {
+			return PrerequisiteState{}, err
 		}
-		var upstream *api.WorkerTask
-		if req.Ledger != nil {
-			upstream, _ = req.Ledger.Get(latestID)
-		}
-		ready := api.WorkerOutputReady(upstream)
-		active := upstream != nil && isJobActiveProducer(upstream.Status)
+		upstream := facts.LatestJob
+		ready := api.WorkerAssignmentReady(facts)
+		active := facts.LatestRoundUnsettled || upstream != nil && isJobActiveProducer(upstream.Status)
 		blocked := !ready && !active
 		pd := ProducerDisposition{
 			JobID:   latestID,

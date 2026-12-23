@@ -3563,6 +3563,10 @@
         "aborted"
       ],
       "groups": {
+        "available": [
+          "merged",
+          "aborted"
+        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3575,11 +3579,6 @@
         "unclaimed": [
           "pending",
           "rebasing"
-        ],
-        "unlanded": [
-          "orphaned",
-          "rejected",
-          "aborted"
         ]
       }
     },

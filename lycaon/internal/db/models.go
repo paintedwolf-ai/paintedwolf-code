@@ -2634,6 +2634,14 @@ type WatchWaitSelections struct {
 	ExpiresAt sql.NullString `json:"expires_at"`
 }
 
+type WorkerAssignmentState struct {
+	WorkerID             string `json:"worker_id"`
+	LatestJobID          string `json:"latest_job_id"`
+	LatestRoundUnsettled int64  `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64  `json:"has_unlanded_changes"`
+	LatestChangedState   string `json:"latest_changed_state"`
+}
+
 type WorkerAttempts struct {
 	ID          string         `json:"id"`
 	WorkerJobID string         `json:"worker_job_id"`

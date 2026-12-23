@@ -374,11 +374,46 @@ func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api
 	return round.StartedBy, true, nil
 }
 
-// LatestRoundJob is the job of the latest round of the worker that ran jobID,
-// or jobID itself when it ran no worker round: a long-lived producer is ready
-// on its latest round.
-func (s *Store) LatestRoundJob(ctx context.Context, jobID string) (string, error) {
-	return s.q.LatestRoundJobForJob(ctx, strings.TrimSpace(jobID))
+// ProducerState describes the assignment facts of the worker that ran a
+// prerequisite job: its latest round job, whether that round is unsettled,
+// whether any settled result still has changes open or shelved, and the change
+// state of its latest settled result that changed anything.
+type ProducerState struct {
+	LatestJobID          string
+	LatestRoundUnsettled bool
+	HasUnlandedChanges   bool
+	LatestChangedState   string
+}
+
+// Facts combines the state with its latest round job, which is what decides
+// whether the assignment is ready for dependents.
+func (p ProducerState) Facts(latest *api.WorkerTask) api.WorkerAssignmentFacts {
+	return api.WorkerAssignmentFacts{
+		LatestJob:            latest,
+		LatestRoundUnsettled: p.LatestRoundUnsettled,
+		HasUnlandedChanges:   p.HasUnlandedChanges,
+		LatestChangedState:   p.LatestChangedState,
+	}
+}
+
+// ProducerStateForJob reads the assignment state of the worker that ran jobID,
+// or jobID itself with empty/false flags when it ran no worker round.
+func (s *Store) ProducerStateForJob(ctx context.Context, jobID string) (ProducerState, error) {
+	return ProducerStateFromQueries(ctx, s.q, jobID)
+}
+
+// ProducerStateFromQueries reads ProducerState directly through db.Queries.
+func ProducerStateFromQueries(ctx context.Context, q *db.Queries, jobID string) (ProducerState, error) {
+	row, err := q.ProducerAssignmentStateForJob(ctx, strings.TrimSpace(jobID))
+	if err != nil {
+		return ProducerState{}, err
+	}
+	return ProducerState{
+		LatestJobID:          row.LatestJobID,
+		LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+		HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+		LatestChangedState:   row.LatestChangedState,
+	}, nil
 }
 
 // JobNames are what a coordinator calls a job: its worker and, once its round

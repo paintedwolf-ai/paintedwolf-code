@@ -529,7 +529,53 @@ type WorkerSourceEvidence struct {
 	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
 }
 
-// WorkerOutputReady reports a successful result whose writes are available on primary.
+// WorkerAssignmentFacts holds the facts that decide whether a producer's
+// assignment is ready for its dependents.
+type WorkerAssignmentFacts struct {
+	LatestJob            *WorkerTask `json:"-"`
+	LatestRoundUnsettled bool        `json:"-"`
+	HasUnlandedChanges   bool        `json:"-"`
+	// LatestChangedState is the change state of the producer's latest settled
+	// result that changed anything: "", "landed", "open", "shelved", or "rejected".
+	LatestChangedState string `json:"-"`
+}
+
+// WorkerAssignmentReady reports whether a producer's assignment is complete
+// and all of its changes have landed, including when its final round changed
+// nothing. A producer whose latest result that changed anything was not landed
+// (for example, rejected) is not ready even if a later round changed nothing.
+func WorkerAssignmentReady(facts WorkerAssignmentFacts) bool {
+	if facts.LatestRoundUnsettled || facts.HasUnlandedChanges {
+		return false
+	}
+	if facts.LatestChangedState != "" && facts.LatestChangedState != "landed" {
+		return false
+	}
+	return WorkerOutputReady(facts.LatestJob)
+}
+
+// WorkerAssignmentState distinguishes ready, waiting, and blocked producers.
+func WorkerAssignmentState(facts WorkerAssignmentFacts) WorkerDependencyState {
+	if WorkerAssignmentReady(facts) {
+		return WorkerDependencyStateReady
+	}
+	if facts.LatestRoundUnsettled {
+		return WorkerDependencyStateWaiting
+	}
+	state := WorkerOutputState(facts.LatestJob)
+	if state == WorkerDependencyStateReady {
+		if facts.LatestChangedState == "rejected" {
+			return WorkerDependencyStateBlocked
+		}
+		if facts.HasUnlandedChanges || (facts.LatestChangedState != "" && facts.LatestChangedState != "landed") {
+			return WorkerDependencyStateWaiting
+		}
+	}
+	return state
+}
+
+// WorkerOutputReady reports a successful result whose writes are available on
+// primary, including a completed write round that changed nothing.
 func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
@@ -537,7 +583,7 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 		return false
 	}
-	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
+	return !task.EffectiveScope().IsWrite() || task.MergeStatus.IsAvailable()
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
@@ -555,7 +601,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 			return WorkerDependencyStateBlocked
 		}
-		if task.MergeStatus.IsUnlanded() {
+		if task.MergeStatus.IsRefused() {
 			return WorkerDependencyStateBlocked
 		}
 	}

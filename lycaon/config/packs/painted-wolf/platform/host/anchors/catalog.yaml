@@ -258,7 +258,7 @@ anchors:
 
   - id: worker.prerequisite.blocked
     title: Worker prerequisite blocked
-    description: A waiting worker's prerequisite can no longer be met because its producer was closed or its changes were rejected; the worker keeps waiting until the coordinator replaces or withdraws it.
+    description: A waiting worker's prerequisite cannot proceed because its producer failed, was closed, had its changes rejected, or has shelved changes; the worker keeps waiting until the coordinator acts.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
