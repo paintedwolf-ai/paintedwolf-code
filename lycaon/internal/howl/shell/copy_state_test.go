@@ -1172,26 +1172,31 @@ func TestD248DurableOutboxRecoveryAndIdempotency(t *testing.T) {
 		t.Fatalf("owner applied before delivery succeeded: %v", appliedLabels)
 	}
 
-	// Reopening writable without ApplyRequests owner MUST fail closed.
-	if cNoOwner, err := OpenSession(t.Context(), Invocation{
+	// A host that cannot apply the request keeps it for one that can.
+	cNoOwner, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-no-owner",
 		AdmitWrite: func(context.Context, Write) error { return nil },
-	}, false); err == nil {
-		_ = cNoOwner.Close()
-		t.Fatal("writable reopen with pending hostreq outbox succeeded without ApplyRequests owner")
+	}, false)
+	if err != nil {
+		t.Fatalf("reopen without an owner: %v", err)
+	}
+	_ = cNoOwner.Close()
+	if len(appliedLabels) != 0 {
+		t.Fatalf("applied without an owner: %v", appliedLabels)
 	}
 
-	// 2. Reopen with ambiguous acknowledgement: owner applies once, returns error,
-	// so outbox row remains; next reopen delivers the exact same HostRequest.ID,
+	// 2. Reopen with ambiguous acknowledgement: the owner applies once and returns an
+	// error, which the operation that made the request was told; the row remains; next reopen delivers the exact same HostRequest.ID,
 	// causing zero duplicate effects and clearing the outbox.
 	mode = "ambiguous-ack"
-	if cAmbig, err := OpenSession(t.Context(), Invocation{
+	cAmbig, err := OpenSession(t.Context(), Invocation{
 		Args: []string{"root.db"}, Broker: broker, Budget: copyBudget{}, OperationID: "d248-reopen-1",
 		AdmitWrite: func(context.Context, Write) error { return nil }, ApplyRequests: ownerApply,
-	}, false); err == nil {
-		_ = cAmbig.Close()
-		t.Fatal("expected ambiguous-ack reopen to surface delivery error")
+	}, false)
+	if err != nil {
+		t.Fatalf("ambiguous-ack reopen: %v", err)
 	}
+	_ = cAmbig.Close()
 	if !slices.Equal(appliedLabels, []string{"survives-crash"}) || len(seenIDs) != 1 {
 		t.Fatalf("after ambiguous-ack: labels=%v seenIDs=%v", appliedLabels, seenIDs)
 	}

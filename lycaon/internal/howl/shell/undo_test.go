@@ -28,7 +28,7 @@ func TestUndoReturnsCommittedState(t *testing.T) {
 		"plain":         "CREATE TABLE t(id, a TEXT, b)",
 		"keyed":         "CREATE TABLE t(a TEXT COLLATE NOCASE, id, b, PRIMARY KEY(id,a)) WITHOUT ROWID",
 	}
-	const dump = "SELECT sql FROM sqlite_schema WHERE name NOT IN (SELECT name FROM pragma_table_list WHERE type='virtual') AND tbl_name='t' ORDER BY name; SELECT id,typeof(id),a,quote(b) FROM t ORDER BY id;"
+	const dump = "SELECT sql FROM sqlite_schema WHERE tbl_name='t' ORDER BY name; SELECT id,typeof(id),a,quote(b) FROM t ORDER BY id;"
 	for _, before := range []string{
 		"",
 		"INSERT INTO t(id,a,b) VALUES(4,'x',1),(9,'x',2),(-3,'x',3);",
@@ -115,11 +115,15 @@ func TestWidestTableCanBeSaved(t *testing.T) {
 // views the host declares differently later do not make it unusable, and the
 // next writable open brings them up to date.
 func TestSavedDatabaseOutlivesHostDeclarations(t *testing.T) {
+	saved := func(ddl string) string {
+		return "PRAGMA writable_schema=ON; INSERT INTO main.sqlite_schema VALUES('table','retired','retired',0,'" + ddl + "'); PRAGMA writable_schema=OFF"
+	}
 	const current = "SELECT group_concat(sql,char(10)) FROM (SELECT sql FROM main.sqlite_schema WHERE sql LIKE 'CREATE V%' ORDER BY name)"
 	for name, earlier := range map[string]string{
 		"relation added since":   "DROP TABLE main.calls",
 		"record added since":     "DROP TABLE main.source_lines",
-		"relation removed since": "CREATE VIRTUAL TABLE main.retired USING " + schema.GraphModule,
+		"relation removed since": saved("CREATE VIRTUAL TABLE retired USING " + schema.GraphModule),
+		"record removed since":   saved("CREATE VIRTUAL TABLE retired USING " + schema.RecordModule),
 		"view changed since":     "DROP VIEW main.dependencies; CREATE VIEW main.dependencies AS SELECT 1 AS n",
 		"view removed since":     "CREATE VIEW main.retired AS SELECT 1 AS n",
 	} {

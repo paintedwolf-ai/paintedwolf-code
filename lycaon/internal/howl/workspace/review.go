@@ -179,6 +179,9 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 	return review, err
 }
 
+// waitingReview is what a request stores until its proposal is prepared.
+func waitingReview(in relation.Intent) Review { return Review{Intent: in, State: "pending"} }
+
 // Admit refuses a request before it commits when the proposals nobody decided
 // yet leave no room for it. The database that holds the requests has a single
 // writer, so the requests themselves keep the room until they are stored.
@@ -192,7 +195,7 @@ func (r *Reviews) Admit(ctx context.Context, waiting []relation.Intent) error {
 			return err
 		}
 		for _, in := range waiting {
-			b, err := json.Marshal(Review{Intent: in})
+			b, err := json.Marshal(waitingReview(in))
 			if err != nil {
 				return err
 			}
@@ -239,7 +242,7 @@ func (r *Reviews) queue(ctx context.Context, waiting []relation.Intent, states m
 			if in.RootID != r.entry.Key || !in.ValidID() {
 				return ErrUnavailable
 			}
-			payload, err := json.Marshal(Review{Intent: in})
+			payload, err := json.Marshal(waitingReview(in))
 			if err != nil {
 				return err
 			}
