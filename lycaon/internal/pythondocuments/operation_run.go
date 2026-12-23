@@ -1,6 +1,9 @@
 package pythondocuments
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // RunOperation applies one publication step at most once. A repeated step
 // returns its recorded answer, and a step that is recorded as begun without a
@@ -8,8 +11,8 @@ import "errors"
 // operation ID, so only it may be asked a second time. apply calls began
 // immediately before its first effect. An error before that call leaves the
 // step free to run later.
-func RunOperation(ops OperationLedger, want OperationRecord, apply func(began func()) (PublishResult, error)) (PublishResult, error) {
-	prior, answered, err := priorOperation(ops, want)
+func RunOperation(ctx context.Context, ops OperationLedger, want OperationRecord, apply func(began func()) (PublishResult, error)) (PublishResult, error) {
+	prior, answered, err := priorOperation(ctx, ops, want)
 	if answered {
 		return prior.Result, err
 	}
@@ -19,7 +22,7 @@ func RunOperation(ops OperationLedger, want OperationRecord, apply func(began fu
 	record := func(status OperationStatus, result PublishResult) error {
 		rec := want
 		rec.Status, rec.Result = status, result
-		return ops.SaveOperation(rec)
+		return ops.SaveOperation(ctx, rec)
 	}
 	if prior.Status == OperationPending {
 		if !prior.recognizedBy(want) {
@@ -49,11 +52,11 @@ func RunOperation(ops OperationLedger, want OperationRecord, apply func(began fu
 
 // priorOperation reads what is recorded for want. answered means the record or
 // the error decides and the step must not run.
-func priorOperation(ops OperationLedger, want OperationRecord) (prior OperationRecord, answered bool, err error) {
+func priorOperation(ctx context.Context, ops OperationLedger, want OperationRecord) (prior OperationRecord, answered bool, err error) {
 	if want.OperationID == "" || ops == nil {
 		return OperationRecord{}, false, nil
 	}
-	prior, ok, err := ops.LoadOperation(want.OperationID)
+	prior, ok, err := ops.LoadOperation(ctx, want.OperationID)
 	if err != nil {
 		return OperationRecord{}, true, err
 	}

@@ -1149,6 +1149,6 @@ func countOutboxRows(t *testing.T, dbPath string) int {
 	testutil.FailErr(t, "open staged db for outbox count", err)
 	defer func() { _ = db.Close() }()
 	var n int
-	testutil.FailErr(t, "count howl_outbox", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM howl_outbox WHERE id NOT LIKE 'overlay:%'").Scan(&n))
+	testutil.FailErr(t, "count howl_outbox", db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM howl_outbox").Scan(&n))
 	return n
 }

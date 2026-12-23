@@ -157,13 +157,8 @@ func (s *Service) executePipModule(execID string, args []string, managedRequestH
 	}, nil
 }
 
-func buildDocumentStore(req ToolRequest, ledger pythondocuments.OperationLedger) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
+func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
 	if req.Store != nil {
-		if recorded, ok := req.Store.(interface {
-			SetOperationLedger(pythondocuments.OperationLedger)
-		}); ok && ledger != nil {
-			recorded.SetOperationLedger(ledger)
-		}
 		return req.Store, req.RootSpecs
 	}
 	if len(req.Roots) == 0 {
@@ -180,9 +175,6 @@ func buildDocumentStore(req ToolRequest, ledger pythondocuments.OperationLedger)
 		return mem, specs
 	}
 	store := pythondocuments.NewHostDocumentStore(req.Roots, req.Editor, req.MutationDoor)
-	if ledger != nil {
-		store.SetOperationLedger(ledger)
-	}
 	specs := req.RootSpecs
 	if len(specs) == 0 {
 		specs = make([]pythondocuments.RootSpec, 0, len(req.Roots))

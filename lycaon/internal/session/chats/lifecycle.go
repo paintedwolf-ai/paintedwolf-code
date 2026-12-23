@@ -179,6 +179,11 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if err := m.DisposeRuntime(ctx, id); err != nil {
 		return fmt.Errorf("dispose session runtime: %w", err)
 	}
+	if m.settlements != nil {
+		if err := m.settlements.StopSettlements(ctx, tree); err != nil {
+			return fmt.Errorf("stop unfinished file changes: %w", err)
+		}
+	}
 	if m.queue != nil {
 		m.queue.Clear(id)
 	}

@@ -1,6 +1,7 @@
 package pythondocuments
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -14,12 +15,12 @@ type stoppingLedger struct {
 	stop    int
 }
 
-func (l *stoppingLedger) LoadOperation(id string) (OperationRecord, bool, error) {
+func (l *stoppingLedger) LoadOperation(_ context.Context, id string) (OperationRecord, bool, error) {
 	rec, ok := l.records[id]
 	return rec, ok, nil
 }
 
-func (l *stoppingLedger) SaveOperation(rec OperationRecord) error {
+func (l *stoppingLedger) SaveOperation(_ context.Context, rec OperationRecord) error {
 	l.saves++
 	if l.stop != 0 && l.saves >= l.stop {
 		return errors.New("stopped")
@@ -47,7 +48,7 @@ func TestInterruptedOperationHasOneEffect(t *testing.T) {
 					want := PublishWriteRequest{OperationID: "op"}.Operation()
 					want.Owner = owner
 					applied := false
-					_, first := RunOperation(ledger, want, func(began func()) (PublishResult, error) {
+					_, first := RunOperation(t.Context(), ledger, want, func(began func()) (PublishResult, error) {
 						if begins {
 							began()
 							applied = true
@@ -56,7 +57,7 @@ func TestInterruptedOperationHasOneEffect(t *testing.T) {
 					})
 					ledger.stop = 0
 					ran := false
-					again, second := RunOperation(ledger, want, func(func()) (PublishResult, error) {
+					again, second := RunOperation(t.Context(), ledger, want, func(func()) (PublishResult, error) {
 						ran = true
 						return PublishResult{BytesWritten: 1}, nil
 					})

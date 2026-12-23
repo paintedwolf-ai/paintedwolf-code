@@ -237,8 +237,8 @@ func (e *OperationOutcomeUnresolvedError) Error() string {
 // OperationLedger keeps the record of each publication step across restarts:
 // first that it begins, then its result.
 type OperationLedger interface {
-	LoadOperation(opID string) (OperationRecord, bool, error)
-	SaveOperation(rec OperationRecord) error
+	LoadOperation(ctx context.Context, opID string) (OperationRecord, bool, error)
+	SaveOperation(ctx context.Context, rec OperationRecord) error
 }
 
 // StagedFileMutation is one file change of a program, as saved until it is made.

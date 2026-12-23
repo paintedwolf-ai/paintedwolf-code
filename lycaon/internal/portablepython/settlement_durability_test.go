@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -21,11 +21,11 @@ func newDurablePortablePythonService(t *testing.T, receiptDir string) *portablep
 	image, err := portablepython.DiscoverImageDir()
 	testutil.FailErr(t, "discover image", err)
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
-		ImageDir:             image,
-		ScratchRoot:          t.TempDir(),
-		SettlementReceiptDir: receiptDir,
+		ImageDir:    image,
+		ScratchRoot: t.TempDir(),
 	})
 	testutil.FailErr(t, "new durable service", err)
+	svc.SetSettlementStore(settlementtest.Open(t, receiptDir))
 	t.Cleanup(func() { testutil.FailErr(t, "close durable service", svc.Close(t.Context())) })
 	return svc
 }
@@ -37,7 +37,7 @@ func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
-	// 1. Run file-only call through production ServiceConfig.SettlementReceiptDir (no injected Store).
+	// 1. Run file-only call with the store the service was given.
 	svc1 := newDurablePortablePythonService(t, receiptDir)
 	execID := "prod-durable-file-1"
 	resp1, err := svc1.ExecuteTool(t.Context(), portablepython.ToolRequest{
@@ -57,7 +57,7 @@ func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 		t.Fatalf("expected clean completion, got %+v", resp1)
 	}
 
-	// 2. Restart with a brand-new Service pointing at the same SettlementReceiptDir.
+	// 2. Restart with a new service over the same settlements.
 	svc2 := newDurablePortablePythonService(t, receiptDir)
 	replayResp, err := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		ExecutionID: execID,
@@ -112,7 +112,9 @@ func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
 
 	// 4. Corrupt receipt on disk fails closed and NEVER re-executes Python.
 	corruptID := "prod-corrupt-receipt"
-	testutil.FailErr(t, "write corrupt receipt", os.WriteFile(filepath.Join(receiptDir, corruptID+".json"), []byte("{not-json"), 0o600))
+	_, err = settlementtest.Database(t, receiptDir).ExecContext(t.Context(),
+		`INSERT INTO python_settlements (execution_id, session_id, outcome, decision_json) VALUES (?, 'sess-A', 'published', '[]')`, corruptID)
+	testutil.FailErr(t, "write corrupt receipt", err)
 	_, cErr := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		ExecutionID: corruptID,
 		CallID:      corruptID,
@@ -180,7 +182,7 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
 	s.databases.SettlementStore = nil
 	files := pythondocuments.NewMemoryDocumentStore()
-	var receipts *portablepython.SettlementReceiptStore
+	var receipts *portablepython.SettlementStore
 	run := func(id, session, code string) *portablepython.ToolResponse {
 		t.Helper()
 		resp, err := newDurablePortablePythonService(t, receiptDir).ExecuteTool(t.Context(), portablepython.ToolRequest{
@@ -211,8 +213,7 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 		t.Fatalf("another session finished the change: %q", got.Stdout)
 	}
 	var err error
-	receipts, err = portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "receipts", err)
+	receipts = settlementtest.Open(t, receiptDir)
 	release, err := receipts.Acquire(t.Context(), "first")
 	testutil.FailErr(t, "hold receipt", err)
 	if got := run("during", "session", look); got.Stdout != "False\n" {
@@ -222,8 +223,8 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 	if got := run("later", "session", look); got.Stdout != "True\n" {
 		t.Fatalf("left the settlement unfinished: %q", got.Stdout)
 	}
-	dec, ok, err := receipts.Load("first")
-	if err != nil || !ok || dec.Decision != portablepython.DatabasePublished || dec.OutboxCleanupPending {
+	dec, ok, err := receipts.Load(t.Context(), "first")
+	if err != nil || !ok || dec.Decision != portablepython.DatabasePublished {
 		t.Fatalf("receipt %+v %v %v", dec, ok, err)
 	}
 }
@@ -253,8 +254,7 @@ func (b closingBroker) Open(ctx context.Context, operand string, readonly bool) 
 // is reported with the commit, and does not become a refusal.
 func TestFailureAfterCommitKeepsTheCommit(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY)")
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipts", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	s.databases.SettlementStore = receipts
 	s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 	var saving atomic.Bool
@@ -276,9 +276,8 @@ func TestFailureAfterCommitKeepsTheCommit(t *testing.T) {
 }
 
 // TestCrashAfterRootCommitBeforeSaveReconciles verifies that a crash strictly
-// after CommitStaged commits howl_commits and before receipts.Save updates the
-// durable receipt is reconciled on restart from the durable intent + actual
-// howl_commits row + howl_outbox, never losing the real commit.
+// after CommitStaged commits and before the settlement is saved again is
+// reconciled on restart from the saved intent and the database's own commit.
 func TestCrashAfterRootCommitBeforeSaveReconciles(t *testing.T) {
 	receiptDir := t.TempDir()
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
@@ -289,7 +288,7 @@ func TestCrashAfterRootCommitBeforeSaveReconciles(t *testing.T) {
 	execID := "crash-after-commit-before-save"
 
 	svc1 := newDurablePortablePythonService(t, receiptDir)
-	s.databases.SettlementStore = nil // force production ServiceConfig.SettlementReceiptDir
+	s.databases.SettlementStore = nil
 	s.databases.StepHook = func(_ context.Context, step string) error {
 		if step == "after_db_commit:"+name {
 			return errors.New("simulated crash immediately after CommitStaged before Save")
@@ -357,15 +356,14 @@ open("/workspace/after.txt", "w").write("delivered-on-reconcile")
 	if errno != 0 || string(snap.Bytes) != "delivered-on-reconcile" {
 		t.Fatalf("overlay not delivered during reconciliation: errno=%v bytes=%q", errno, string(snap.Bytes))
 	}
-	if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
-		t.Fatalf("outbox not deleted after reconciliation: count=%d", gotOutbox)
+	if got := settlementtest.Contents(t, receiptDir, execID); got != 0 {
+		t.Fatalf("%d file changes kept their content after reconciliation", got)
 	}
 }
 
-// A retry that lacks its evidence or authority fails: absence never proves
-// delivery. After a stop between two files, the first is not taken for someone
-// else's edit.
-func TestRetryPendingOverlayFailClosedAndTwoFileProgress(t *testing.T) {
+// After a stop between two files, the first is not taken for someone else's
+// edit. A pending settlement without its file changes is an error.
+func TestFinishFileChangesAfterStopBetweenFiles(t *testing.T) {
 	receiptDir := t.TempDir()
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
 	memStore := pythondocuments.NewMemoryDocumentStore()
@@ -416,49 +414,23 @@ open("/workspace/b.txt", "w").write("file-2")
 		t.Fatalf("expected b.txt absent before retry, errno=%v", errnoB)
 	}
 
-	// Fail-closed checks on RetryPendingOverlay: missing broker, missing operand, revoked authority.
-	reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "reopen store", err)
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, nil, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
-		t.Fatal("expected fail-closed error when broker is nil")
-	}
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, "", s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
-		t.Fatal("expected fail-closed error when operand is empty")
-	}
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(context.Context) error {
-		return errors.New("authority revoked")
-	}); err == nil {
-		t.Fatal("expected fail-closed error when authority revoked")
-	}
-	// Verify pending flag was NOT cleared by any of those failed retries!
-	stillPending, ok, err := reopened.Load(execID)
-	if err != nil || !ok || !stillPending.OverlayPending {
-		t.Fatalf("failed retry cleared OverlayPending: ok=%t err=%v dec=%+v", ok, err, stillPending)
-	}
-
-	// Now retry legitimately: a.txt is skipped (no false conflict!), b.txt publishes cleanly!
+	// The first file is not taken for another writer's edit, and the second is written.
+	reopened := settlementtest.Open(t, receiptDir)
 	s.databases.StepHook = nil
-	updated, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
+	updated, err := portablepython.FinishFileChanges(t.Context(), reopened, execID, memStore, nil)
 	testutil.FailErr(t, "two-file retry", err)
-	if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
+	if updated.Decision != portablepython.DatabasePublished {
 		t.Fatalf("expected published after two-file retry, got %+v", updated)
 	}
 	snapB, errnoB := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"})
 	if errnoB != 0 || string(snapB.Bytes) != "file-2" {
 		t.Fatalf("expected b.txt='file-2', got errno=%v bytes=%q", errnoB, string(snapB.Bytes))
 	}
-	// Verify missing outbox entry on a pending receipt fails closed (never infers delivery from absence).
-	ghostID := "ghost-missing-outbox"
-	testutil.FailErr(t, "save ghost pending receipt", reopened.Save(portablepython.SettlementDecision{
-		ExecutionID:    ghostID,
-		Kind:           portablepython.CommitKindMixed,
-		Decision:       portablepython.DatabaseOverlayPending,
-		OverlayPending: true,
-		OutboxRoot:     name,
-		OutboxID:       shell.OverlayOutboxPrefix + ghostID,
-	}))
-	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, ghostID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) }); err == nil {
-		t.Fatal("expected fail-closed error when referenced outbox entry is missing")
+	// A settlement whose file changes are missing is never taken as finished.
+	missing := portablepython.SettlementDecision{ExecutionID: "without-changes", Kind: portablepython.CommitKindMixed, Decision: portablepython.DatabaseOverlayPending}
+	testutil.FailErr(t, "save a settlement without changes", reopened.Save(t.Context(), missing))
+	if _, err := portablepython.FinishFileChanges(t.Context(), reopened, missing.ExecutionID, memStore, nil); err == nil {
+		t.Fatal("a pending settlement without file changes was reported as finished")
 	}
 }
 
@@ -479,16 +451,15 @@ func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service
 	if errno != 0 || string(snap.Bytes) != "external-edit" {
 		t.Fatalf("external edit overwritten: errno=%v bytes=%q", errno, string(snap.Bytes))
 	}
-	checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "reopen receipt store", err)
-	persisted, ok, err := checkStore.Load(execID)
+	checkStore := settlementtest.Open(t, receiptDir)
+	persisted, ok, err := checkStore.Load(t.Context(), execID)
 	testutil.FailErr(t, "load persisted receipt", err)
-	if !ok || persisted.Decision != portablepython.DatabasePartialSettlement || persisted.OverlayPending || persisted.OutboxCleanupPending {
+	if !ok || persisted.Decision != portablepython.DatabasePartialSettlement {
 		t.Fatalf("expected durable terminal partial receipt, got ok=%t dec=%+v", ok, persisted)
 	}
 	if committedDB != "" {
-		if got := queryInt64(t, committedDB, "SELECT COUNT(*) FROM main.howl_outbox"); got != 0 {
-			t.Fatalf("expected outbox deleted after durable terminal receipt, got %d row(s)", got)
+		if got := settlementtest.Contents(t, receiptDir, execID); got != 0 {
+			t.Fatalf("%d file changes kept their content after the settlement ended", got)
 		}
 		if got := queryInt64(t, committedDB, "SELECT COUNT(*) FROM notes WHERE k=2"); got != 1 {
 			t.Fatalf("expected committed DB row k=2 preserved, got %d", got)
@@ -496,9 +467,9 @@ func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service
 	}
 }
 
-// The pending outbox entry is deleted only after the final receipt is saved, so
-// a failed save can still be recovered.
-func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) {
+// The content of the file changes is cleared with the save that ends the
+// settlement, so a failed save can still be recovered.
+func TestFailedEndKeepsFileChanges(t *testing.T) {
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
 	for _, tc := range []struct {
@@ -513,7 +484,7 @@ func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) 
 			s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
 			memStore := pythondocuments.NewMemoryDocumentStore()
 			name := s.databases.Order[0]
-			execID := "preserve-outbox-" + tc.name
+			execID := "failed-end-" + tc.name
 			stopStep := tc.stopStep
 			if stopStep == "after_db_commit:" {
 				stopStep += name
@@ -529,14 +500,14 @@ func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) 
 			req := portablepython.ToolRequest{
 				ExecutionID: execID,
 				CallID:      execID,
-				SessionID:   "sess-outbox",
+				SessionID:   "sess-end",
 				Actor:       "coordinator",
 				View:        "primary",
 				Surface:     "agent",
 				Store:       memStore,
 				RootSpecs:   specs,
 				Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
-				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-outbox"},
+				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-end"},
 				RawArgs: map[string]any{"code": `
 import os, sqlite3
 c = sqlite3.connect(os.environ['db'] + '/` + name + `')
@@ -548,8 +519,8 @@ open("/workspace/a.txt", "w").write("from-py")
 			}
 			svc1 := newDurablePortablePythonService(t, receiptDir)
 			_, _ = svc1.ExecuteTool(t.Context(), req)
-			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 1 {
-				t.Fatalf("expected 1 pending outbox row before replay, got %d", got)
+			if got := settlementtest.Contents(t, receiptDir, execID); got != 1 {
+				t.Fatalf("expected 1 pending file change before replay, got %d", got)
 			}
 
 			// External writer creates a.txt before replay so overlay publication conflicts.
@@ -563,8 +534,7 @@ open("/workspace/a.txt", "w").write("from-py")
 
 			// Replay with failing terminal partial receipt persistence.
 			s.databases.StepHook = nil
-			failingStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
-			testutil.FailErr(t, "open failing receipt store", err)
+			failingStore := settlementtest.Open(t, receiptDir)
 			failingStore.BeforeSave = func(d portablepython.SettlementDecision) error {
 				if d.Decision == portablepython.DatabasePartialSettlement {
 					return errors.New("injected terminal receipt save failure")
@@ -578,15 +548,13 @@ open("/workspace/a.txt", "w").write("from-py")
 				t.Fatal("expected replay to propagate terminal receipt save failure, got nil")
 			}
 
-			// Outbox row MUST still exist and stored receipt MUST remain pending!
-			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 1 {
-				t.Fatalf("pending outbox deleted before terminal receipt was durable: got %d row(s)", got)
+			if got := settlementtest.Contents(t, receiptDir, execID); got != 1 {
+				t.Fatalf("content cleared although the end was not saved: %d file changes have content", got)
 			}
-			checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
-			testutil.FailErr(t, "reopen store", err)
-			stillPending, ok, err := checkStore.Load(execID)
+			checkStore := settlementtest.Open(t, receiptDir)
+			stillPending, ok, err := checkStore.Load(t.Context(), execID)
 			testutil.FailErr(t, "load still-pending receipt", err)
-			if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending || !stillPending.OverlayPending || stillPending.OutboxCleanupPending {
+			if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending {
 				t.Fatalf("expected stored receipt to remain pending, got ok=%t dec=%+v", ok, stillPending)
 			}
 			snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
@@ -594,7 +562,6 @@ open("/workspace/a.txt", "w").write("from-py")
 				t.Fatalf("external edit altered during failed replay: errno=%v bytes=%q", errno, string(snap.Bytes))
 			}
 
-			// Fresh Service without persistence fault recovers cleanly to durable partial + deletes outbox.
 			svc3 := newDurablePortablePythonService(t, receiptDir)
 			assertDurablePartialAfterRecovery(t, svc3, req, receiptDir, execID, memStore, s.committed)
 		})
@@ -642,8 +609,7 @@ func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
 	testutil.FailErr(t, "external write a.txt", wErr)
 
 	req.Settlement.StepHook = nil
-	failingStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "open failing receipt store", err)
+	failingStore := settlementtest.Open(t, receiptDir)
 	failingStore.BeforeSave = func(d portablepython.SettlementDecision) error {
 		if d.Decision == portablepython.DatabasePartialSettlement {
 			return errors.New("injected file-only terminal save failure")
@@ -656,11 +622,10 @@ func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
 	if _, replayErr := svc2.ExecuteTool(t.Context(), reqFail); replayErr == nil {
 		t.Fatal("expected file-only replay to propagate terminal save failure, got nil")
 	}
-	checkStore, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "reopen store", err)
-	stillPending, ok, err := checkStore.Load(execID)
+	checkStore := settlementtest.Open(t, receiptDir)
+	stillPending, ok, err := checkStore.Load(t.Context(), execID)
 	testutil.FailErr(t, "load still-pending receipt", err)
-	if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending || !stillPending.OverlayPending {
+	if !ok || stillPending.Decision != portablepython.DatabaseOverlayPending {
 		t.Fatalf("expected file-only receipt to remain pending, got ok=%t dec=%+v", ok, stillPending)
 	}
 
@@ -681,40 +646,33 @@ func TestFileOnlyReplayPropagatesTerminalReceiptSaveFailure(t *testing.T) {
 func TestReceiptIsolationOnFailedTerminalTransition(t *testing.T) {
 	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}}
 
-	for _, mode := range []string{"memory", "disk"} {
-		t.Run(mode, func(t *testing.T) {
-			var receiptDir string
-			if mode == "disk" {
-				receiptDir = t.TempDir()
-			}
-			store, err := portablepython.NewSettlementReceiptStore(receiptDir)
-			testutil.FailErr(t, "new receipt store", err)
+	store := settlementtest.Open(t, t.TempDir())
 
-			s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
-			memStore := pythondocuments.NewMemoryDocumentStore()
-			name := s.databases.Order[0]
-			execID := "isolate-receipt-" + mode
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	name := s.databases.Order[0]
+	execID := "isolate-receipt"
 
-			s.databases.SettlementStore = store
-			s.databases.StepHook = func(_ context.Context, step string) error {
-				if step == "overlay_publish" {
-					return errors.New("interrupt before overlay publish")
-				}
-				return nil
-			}
-			svc := newDurablePortablePythonService(t, t.TempDir())
-			_, _ = svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-				ExecutionID: execID,
-				CallID:      execID,
-				SessionID:   "sess-iso",
-				Actor:       "coordinator",
-				View:        "primary",
-				Surface:     "agent",
-				Store:       memStore,
-				RootSpecs:   specs,
-				Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
-				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-iso", Store: store},
-				RawArgs: map[string]any{"code": `
+	s.databases.SettlementStore = store
+	s.databases.StepHook = func(_ context.Context, step string) error {
+		if step == "overlay_publish" {
+			return errors.New("interrupt before overlay publish")
+		}
+		return nil
+	}
+	svc := newDurablePortablePythonService(t, t.TempDir())
+	_, _ = svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-iso",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-iso", Store: store},
+		RawArgs: map[string]any{"code": `
 import os, sqlite3
 c = sqlite3.connect(os.environ['db'] + '/` + name + `')
 c.execute("INSERT INTO notes VALUES(2, 'non-destructive')")
@@ -723,153 +681,69 @@ c.close()
 open("/workspace/a.txt", "w").write("file-1")
 open("/workspace/b.txt", "w").write("file-2")
 `},
-			})
+	})
 
-			// Pre-condition: published non-destructive root starts with RestoreAvailable == false.
-			initial, ok, err := store.Load(execID)
-			testutil.FailErr(t, "load initial pending receipt", err)
-			if !ok || len(initial.RootOutcomes) != 1 || initial.RootOutcomes[0].RestoreAvailable {
-				t.Fatalf("expected 1 non-destructive root with RestoreAvailable=false, got ok=%t dec=%+v", ok, initial)
-			}
-
-			// External writer creates b.txt so a.txt commits (file progress) and b.txt conflicts.
-			_, wErr := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
-				Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"},
-				BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true},
-				Bytes:        []byte("external-b"),
-				Create:       true,
-			})
-			testutil.FailErr(t, "external write b.txt", wErr)
-
-			// Inject terminal save failure; allow per-file progress saves to succeed.
-			store.BeforeSave = func(d portablepython.SettlementDecision) error {
-				if d.Decision == portablepython.DatabasePartialSettlement {
-					return errors.New("injected partial save failure")
-				}
-				return nil
-			}
-			returned, retryErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
-			if retryErr == nil {
-				t.Fatal("expected terminal save failure, got nil")
-			}
-
-			// Both returned pending decision and stored receipt must keep RestoreAvailable == false
-			// while preserving a.txt's applied file progress.
-			keyA := pythondocuments.OperationIdentity(execID, pythonruntime.WorkspaceCreate, pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}, nil)
-			loaded, ok, err := store.Load(execID)
-			testutil.FailErr(t, "reload after failed terminal save", err)
-			if !ok {
-				t.Fatal("missing stored receipt after failed terminal save")
-			}
-			for label, dec := range map[string]*portablepython.SettlementDecision{"returned": returned, "stored": loaded} {
-				if dec.Decision != portablepython.DatabaseOverlayPending || !dec.OverlayPending || dec.RestoreAvailable {
-					t.Fatalf("%s: expected pending receipt without top-level restore flag, got %+v", label, dec)
-				}
-				if len(dec.RootOutcomes) != 1 || dec.RootOutcomes[0].RestoreAvailable {
-					t.Fatalf("%s: failed terminal save mutated RootOutcomes[0].RestoreAvailable: %+v", label, dec.RootOutcomes)
-				}
-				if dec.AppliedMutations[keyA] == "" {
-					t.Fatalf("%s: lost actual file progress for a.txt: %+v", label, dec.AppliedMutations)
-				}
-			}
-
-			// Mutating caller's loaded slice must not leak into subsequent store reads.
-			loaded.RootOutcomes[0].RestoreAvailable = true
-			reloaded, ok, err := store.Load(execID)
-			testutil.FailErr(t, "second reload", err)
-			if !ok || reloaded.RootOutcomes[0].RestoreAvailable {
-				t.Fatalf("caller mutation leaked into store: %+v", reloaded)
-			}
-
-			// Clear fault and verify clean recovery to durable partial settlement.
-			store.BeforeSave = nil
-			recovered, recErr := portablepython.RetryPendingOverlay(t.Context(), store, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(ctx context.Context) error { return s.databases.Validate(ctx) })
-			var conflictErr *pythondocuments.RevisionConflictError
-			if !errors.As(recErr, &conflictErr) {
-				t.Fatalf("expected durable RevisionConflictError on recovery, got %v", recErr)
-			}
-			if recovered.Decision != portablepython.DatabasePartialSettlement || recovered.OverlayPending || recovered.OutboxCleanupPending || recovered.RestoreAvailable || recovered.RootOutcomes[0].RestoreAvailable {
-				t.Fatalf("unexpected recovered partial receipt: %+v", recovered)
-			}
-			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 0 {
-				t.Fatalf("expected outbox deleted after recovery, got %d row(s)", got)
-			}
-			snapA, errnoA := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
-			if errnoA != 0 || string(snapA.Bytes) != "file-1" {
-				t.Fatalf("expected a.txt='file-1', got errno=%v bytes=%q", errnoA, string(snapA.Bytes))
-			}
-			snapB, errnoB := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"})
-			if errnoB != 0 || string(snapB.Bytes) != "external-b" {
-				t.Fatalf("expected b.txt='external-b', got errno=%v bytes=%q", errnoB, string(snapB.Bytes))
-			}
-		})
+	// Pre-condition: published non-destructive root starts with RestoreAvailable == false.
+	initial, ok, err := store.Load(t.Context(), execID)
+	testutil.FailErr(t, "load initial pending receipt", err)
+	if !ok || len(initial.RootOutcomes) != 1 || initial.RootOutcomes[0].RestoreAvailable {
+		t.Fatalf("expected 1 non-destructive root with RestoreAvailable=false, got ok=%t dec=%+v", ok, initial)
 	}
-}
 
-// TestReceiptStoreIsolatesNestedMutationFrames verifies that mutating nested
-// WriteOriginFrame and FlushCloseFrame pointers after Save or through a loaded
-// receipt never alters stored provenance in either memory or disk stores.
-func TestReceiptStoreIsolatesNestedMutationFrames(t *testing.T) {
-	for _, mode := range []string{"memory", "disk"} {
-		t.Run(mode, func(t *testing.T) {
-			var dir string
-			if mode == "disk" {
-				dir = t.TempDir()
-			}
-			store, err := portablepython.NewSettlementReceiptStore(dir)
-			testutil.FailErr(t, "new receipt store", err)
+	// External writer creates b.txt so a.txt commits (file progress) and b.txt conflicts.
+	_, wErr := memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"},
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true},
+		Bytes:        []byte("external-b"),
+		Create:       true,
+	})
+	testutil.FailErr(t, "external write b.txt", wErr)
 
-			writeFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 10, Function: "write_fn", Confidence: pythonruntime.FrameDeclared}
-			flushFrame := &pythonruntime.DeclaredFrame{File: "script.py", Line: 12, Function: "close_fn", Confidence: pythonruntime.FrameDeclared}
-			dec := portablepython.SettlementDecision{
-				ExecutionID:    "frame-iso-" + mode,
-				Kind:           portablepython.CommitKindFileOnly,
-				Decision:       portablepython.DatabaseOverlayPending,
-				OverlayPending: true,
-				OverlayMutations: []pythondocuments.StagedFileMutation{{
-					Operation:        "write",
-					Target:           pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"},
-					Data:             []byte("hello"),
-					WriteOriginFrame: writeFrame,
-					FlushCloseFrame:  flushFrame,
-				}},
-			}
-			testutil.FailErr(t, "save receipt", store.Save(dec))
+	// Inject terminal save failure; allow per-file progress saves to succeed.
+	store.BeforeSave = func(d portablepython.SettlementDecision) error {
+		if d.Decision == portablepython.DatabasePartialSettlement {
+			return errors.New("injected partial save failure")
+		}
+		return nil
+	}
+	returned, retryErr := portablepython.FinishFileChanges(t.Context(), store, execID, memStore, nil)
+	if retryErr == nil {
+		t.Fatal("expected terminal save failure, got nil")
+	}
 
-			// Mutate caller's frame pointers after Save.
-			writeFrame.File = "mutated-after-save.py"
-			writeFrame.Line = 999
-			flushFrame.Function = "mutated_after_save"
+	loaded, ok, err := store.Load(t.Context(), execID)
+	testutil.FailErr(t, "reload after failed terminal save", err)
+	if !ok {
+		t.Fatal("missing stored receipt after failed terminal save")
+	}
+	for label, dec := range map[string]*portablepython.SettlementDecision{"returned": returned, "stored": loaded} {
+		if dec.Decision != portablepython.DatabaseOverlayPending || dec.RestoreAvailable {
+			t.Fatalf("%s: expected pending receipt without top-level restore flag, got %+v", label, dec)
+		}
+		if len(dec.RootOutcomes) != 1 || dec.RootOutcomes[0].RestoreAvailable {
+			t.Fatalf("%s: failed terminal save mutated RootOutcomes[0].RestoreAvailable: %+v", label, dec.RootOutcomes)
+		}
+	}
+	if made := loaded.FileReport; made == nil || len(made.Published) != 1 || made.Published[0].Target.RelPath != "a.txt" {
+		t.Fatalf("lost the record that a.txt was written: %+v", made)
+	}
 
-			loaded1, ok, err := store.Load(dec.ExecutionID)
-			testutil.FailErr(t, "first load", err)
-			if !ok || len(loaded1.OverlayMutations) != 1 {
-				t.Fatalf("unexpected first load: ok=%t dec=%+v", ok, loaded1)
-			}
-			m1 := loaded1.OverlayMutations[0]
-			if m1.WriteOriginFrame == nil || m1.WriteOriginFrame.File != "script.py" || m1.WriteOriginFrame.Line != 10 {
-				t.Fatalf("caller mutation leaked into WriteOriginFrame: %+v", m1.WriteOriginFrame)
-			}
-			if m1.FlushCloseFrame == nil || m1.FlushCloseFrame.Function != "close_fn" {
-				t.Fatalf("caller mutation leaked into FlushCloseFrame: %+v", m1.FlushCloseFrame)
-			}
-
-			// Mutate loaded receipt's frame pointers and verify subsequent Load stays intact.
-			m1.WriteOriginFrame.File = "mutated-after-load.py"
-			m1.FlushCloseFrame.Line = 777
-
-			loaded2, ok, err := store.Load(dec.ExecutionID)
-			testutil.FailErr(t, "second load", err)
-			if !ok || len(loaded2.OverlayMutations) != 1 {
-				t.Fatalf("unexpected second load: ok=%t dec=%+v", ok, loaded2)
-			}
-			m2 := loaded2.OverlayMutations[0]
-			if m2.WriteOriginFrame == nil || m2.WriteOriginFrame.File != "script.py" || m2.WriteOriginFrame.Line != 10 {
-				t.Fatalf("loaded mutation leaked into WriteOriginFrame: %+v", m2.WriteOriginFrame)
-			}
-			if m2.FlushCloseFrame == nil || m2.FlushCloseFrame.Line != 12 || m2.FlushCloseFrame.Function != "close_fn" {
-				t.Fatalf("loaded mutation leaked into FlushCloseFrame: %+v", m2.FlushCloseFrame)
-			}
-		})
+	// Clear fault and verify clean recovery to durable partial settlement.
+	store.BeforeSave = nil
+	recovered, recErr := portablepython.FinishFileChanges(t.Context(), store, execID, memStore, nil)
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(recErr, &conflictErr) {
+		t.Fatalf("expected durable RevisionConflictError on recovery, got %v", recErr)
+	}
+	if recovered.Decision != portablepython.DatabasePartialSettlement || recovered.RestoreAvailable || recovered.RootOutcomes[0].RestoreAvailable {
+		t.Fatalf("unexpected recovered partial receipt: %+v", recovered)
+	}
+	snapA, errnoA := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+	if errnoA != 0 || string(snapA.Bytes) != "file-1" {
+		t.Fatalf("expected a.txt='file-1', got errno=%v bytes=%q", errnoA, string(snapA.Bytes))
+	}
+	snapB, errnoB := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"})
+	if errnoB != 0 || string(snapB.Bytes) != "external-b" {
+		t.Fatalf("expected b.txt='external-b', got errno=%v bytes=%q", errnoB, string(snapB.Bytes))
 	}
 }

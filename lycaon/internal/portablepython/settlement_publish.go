@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,14 +23,14 @@ func (s *workspaceSession) settleAll(
 	overlay *pythondocuments.OverlayAdapter,
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	execID := s.access.OperationID
-	receipts := s.access.SettlementStore
+	settlements := s.access.SettlementStore
 
 	defer s.closeAllStages()
 
 	// A settlement already recorded for this execution is finished or reported,
 	// never run again.
-	if receipts != nil && execID != "" {
-		prior, ok, err := receipts.Load(execID)
+	if settlements != nil && execID != "" {
+		prior, ok, err := settlements.Load(ctx, execID)
 		if err != nil {
 			if overlay != nil {
 				overlay.ClearOverlay()
@@ -50,7 +49,7 @@ func (s *workspaceSession) settleAll(
 				store = overlay.Store()
 			}
 			if prior.Decision == DatabaseCommitting {
-				reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, &s.access, store, overlay)
+				reconciled, recErr := reconcileInterruptedSettlement(ctx, settlements, prior, &s.access, store, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -59,9 +58,8 @@ func (s *workspaceSession) settleAll(
 				}
 				return nil, nil, recErr
 			}
-			if prior.OverlayPending {
-				operand := s.access.Roots[prior.OutboxRoot]
-				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.validator(prior.OutboxRoot), overlay)
+			if prior.Decision == DatabaseOverlayPending {
+				updated, retryErr := FinishFileChanges(ctx, settlements, execID, store, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -69,14 +67,6 @@ func (s *workspaceSession) settleAll(
 					return updated.ToDatabaseSettlement(), updated.FileReport, retryErr
 				}
 				return nil, nil, retryErr
-			}
-			if prior.OutboxCleanupPending && prior.OutboxID != "" {
-				if err := deletePendingOutbox(ctx, receipts, prior, &s.access, execID); err != nil {
-					if overlay != nil {
-						overlay.ClearOverlay()
-					}
-					return prior.ToDatabaseSettlement(), prior.FileReport, err
-				}
 			}
 			if overlay != nil {
 				overlay.ClearOverlay()
@@ -155,13 +145,6 @@ type preparedRootEntry struct {
 	prepared *shell.PreparedStagedPublish
 }
 
-func saveIfStore(store *SettlementReceiptStore, dec SettlementDecision) error {
-	if store == nil {
-		return nil
-	}
-	return store.Save(dec)
-}
-
 func (s *workspaceSession) collectChangedRoots() ([]stagedRootEntry, error) {
 	var out []stagedRootEntry
 	for _, name := range s.access.Order {
@@ -222,7 +205,7 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 	overlay *pythondocuments.OverlayAdapter,
 	mutations []pythondocuments.StagedFileMutation,
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
-	receipts := s.access.SettlementStore
+	settlements := s.access.SettlementStore
 
 	// Every changed root is checked and approved before the first import.
 	prepared, failOutcome, preflightErr := s.preflightDatabaseRoots(ctx, execID, roots, mutations)
@@ -244,28 +227,8 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		return nil, &pythonruntime.SettlementReport{CleanCompletion: true}, nil
 	}
 
-	var outboxEntry *shell.OverlayOutboxEntry
-	var outboxRootName, outboxRootOperand string
-	if len(mutations) > 0 {
-		last := prepared[len(prepared)-1]
-		outboxRootName = last.entry.name
-		outboxRootOperand = last.entry.operand
-		payload, err := json.Marshal(OverlayOutboxPayload{
-			ExecutionID: execID,
-			Root:        outboxRootName,
-			Mutations:   mutations,
-		})
-		if err != nil {
-			return s.discardAllWithError(ctx, overlay, err)
-		}
-		outboxEntry = &shell.OverlayOutboxEntry{
-			ID:      shell.OverlayOutboxPrefix + execID,
-			Payload: payload,
-		}
-		prepared[len(prepared)-1].req.OverlayOutbox = outboxEntry
-	}
-
-	// The intent is saved before the first database changes.
+	// The intent, with the file changes, is saved before the first database
+	// changes. Recovery asks each database whether its commit happened.
 	planned := make([]PlannedRoot, 0, len(prepared))
 	for _, p := range prepared {
 		planned = append(planned, PlannedRoot{
@@ -284,12 +247,8 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		Decision:            DatabaseCommitting,
 		DiscardedStatements: s.discardedWrites,
 		PlannedRoots:        planned,
-		OutboxRoot:          outboxRootName,
 	}
-	if outboxEntry != nil {
-		intent.OutboxID = outboxEntry.ID
-	}
-	if err := saveIfStore(receipts, intent); err != nil {
+	if err := settlements.Begin(ctx, intent, mutations); err != nil {
 		return s.discardAllWithError(ctx, overlay, fmt.Errorf("persist settlement intent: %w", err))
 	}
 
@@ -302,13 +261,19 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		intent.Decision = DatabasePublished
 		intent.RootOutcomes = outcomes
 		intent.CommittedSteps = committedSteps
-		if saveErr := saveIfStore(receipts, intent); saveErr != nil {
+		if saveErr := settlements.Save(ctx, intent); saveErr != nil {
 			return intent.ToDatabaseSettlement(), &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: saveErr, PartialFailureError: saveErr.Error()}, fmt.Errorf("save published settlement receipt: %w", saveErr)
 		}
 		return intent.ToDatabaseSettlement(), &pythonruntime.SettlementReport{CleanCompletion: true}, nil
 	}
 
-	return s.publishOverlayFromOutbox(ctx, execID, &intent, outcomes, committedSteps, outboxRootOperand, outboxEntry, overlay, mutations)
+	intent.Decision, intent.RootOutcomes, intent.CommittedSteps = DatabaseOverlayPending, outcomes, committedSteps
+	if err := settlements.Save(ctx, intent); err != nil {
+		overlay.ClearOverlay()
+		return intent.ToDatabaseSettlement(), failedFileReport(err), err
+	}
+	dec, report, err := s.files(overlay).finish(ctx, &intent, newSettlementSteps(mutations))
+	return dec.ToDatabaseSettlement(), report, err
 }
 
 func (s *workspaceSession) preflightDatabaseRoots(
@@ -387,7 +352,7 @@ func (s *workspaceSession) commitPreparedRoots(
 	intent *SettlementDecision,
 	prepared []preparedRootEntry,
 ) ([]DatabaseRootOutcome, []string, DatabaseRootOutcome, error) {
-	receipts := s.access.SettlementStore
+	settlements := s.access.SettlementStore
 	var outcomes []DatabaseRootOutcome
 	var committedSteps []string
 	for _, p := range prepared {
@@ -433,7 +398,7 @@ func (s *workspaceSession) commitPreparedRoots(
 		}
 		intent.RootOutcomes = append([]DatabaseRootOutcome(nil), outcomes...)
 		intent.CommittedSteps = append([]string(nil), committedSteps...)
-		if saveErr := saveIfStore(receipts, *intent); saveErr != nil {
+		if saveErr := settlements.Save(ctx, *intent); saveErr != nil {
 			return outcomes, committedSteps, DatabaseRootOutcome{Root: p.entry.name, Outcome: DatabaseInterrupted, Reason: "receipt_save_failed"}, saveErr
 		}
 		if err := s.runStepHook(ctx, "after_db_save:"+p.entry.name); err != nil {
@@ -489,98 +454,8 @@ func (s *workspaceSession) handleRootCommitFailure(
 		FileReport:          report,
 		CommittedSteps:      committedSteps,
 	}
-	saveErr := saveIfStore(s.access.SettlementStore, dec)
+	saveErr := s.access.SettlementStore.Save(ctx, dec)
 	return dec.ToDatabaseSettlement(), report, errors.Join(firstErr, saveErr)
-}
-
-func (s *workspaceSession) publishOverlayFromOutbox(
-	ctx context.Context,
-	execID string,
-	intent *SettlementDecision,
-	outcomes []DatabaseRootOutcome,
-	committedSteps []string,
-	outboxRootOperand string,
-	outboxEntry *shell.OverlayOutboxEntry,
-	overlay *pythondocuments.OverlayAdapter,
-	mutations []pythondocuments.StagedFileMutation,
-) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
-	receipts := s.access.SettlementStore
-	dec := *intent
-	dec.Decision = DatabaseOverlayPending
-	dec.RootOutcomes = outcomes
-	dec.OverlayPending = true
-	dec.CommittedSteps = committedSteps
-	if saveErr := saveIfStore(receipts, dec); saveErr != nil {
-		if overlay != nil {
-			overlay.ClearOverlay()
-		}
-		report := &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: saveErr, PartialFailureError: saveErr.Error()}
-		return dec.ToDatabaseSettlement(), report, fmt.Errorf("save overlay-pending receipt: %w", saveErr)
-	}
-
-	if err := s.runStepHook(ctx, "overlay_publish"); err != nil {
-		if overlay != nil {
-			overlay.ClearOverlay()
-		}
-		report := &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}
-		return dec.ToDatabaseSettlement(), report, err
-	}
-
-	pubCtx := context.WithoutCancel(ctx)
-	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, &dec, overlay.Store(), overlay, mutations, s.access.StepHook)
-	overlay.ClearOverlay()
-	dec.FileReport = report
-	if pubErr == nil {
-		dec.Decision = DatabasePublished
-		dec.OverlayPending = false
-		dec.OutboxCleanupPending = true
-		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
-		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
-			return dec.ToDatabaseSettlement(), report, fmt.Errorf("save published settlement receipt: %w", saveErr)
-		}
-		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
-			return dec.ToDatabaseSettlement(), report, hookErr
-		}
-		if delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
-			Args:        []string{outboxRootOperand},
-			Broker:      s.access.Broker,
-			Budget:      s.access.Budget,
-			OperationID: execID + ":outbox-del",
-		}, outboxEntry.ID); delErr != nil {
-			return dec.ToDatabaseSettlement(), report, fmt.Errorf("delete settled overlay outbox %q: %w", outboxEntry.ID, delErr)
-		}
-		dec.OutboxCleanupPending = false
-		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
-			return dec.ToDatabaseSettlement(), report, fmt.Errorf("clear outbox cleanup flag: %w", saveErr)
-		}
-		return dec.ToDatabaseSettlement(), report, nil
-	}
-
-	if dec.endFileChanges(pubErr) {
-		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
-			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
-		}
-		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
-			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, hookErr)
-		}
-		delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
-			Args:        []string{outboxRootOperand},
-			Broker:      s.access.Broker,
-			Budget:      s.access.Budget,
-			OperationID: execID + ":outbox-del",
-		}, outboxEntry.ID)
-		if delErr != nil {
-			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, delErr)
-		}
-		dec.OutboxCleanupPending = false
-		saveErr := saveIfStore(receipts, dec)
-		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
-	}
-
-	dec.Decision = DatabaseOverlayPending
-	dec.OverlayPending = true
-	saveErr := saveIfStore(receipts, dec)
-	return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 }
 
 // FileChangeRefusedReason names a settlement that ended because a change to a
@@ -599,15 +474,12 @@ func (d *SettlementDecision) endFileChanges(err error) bool {
 		d.Decision, d.Reason = DatabasePartialSettlement, "file_conflict"
 	case errors.As(err, &refused):
 		d.Decision, d.Reason = DatabasePartialSettlement, FileChangeRefusedReason
-		if len(d.RootOutcomes) == 0 && len(d.AppliedMutations) == 0 {
+		if len(d.RootOutcomes) == 0 && (d.FileReport == nil || len(d.FileReport.Published) == 0) {
 			d.Decision = DatabaseRefused
 		}
 	default:
 		return false
 	}
-	d.OverlayPending = false
-	d.OverlayMutations = nil
-	d.OutboxCleanupPending = d.OutboxID != ""
 	d.RestoreAvailable = restoreOffered(d.RootOutcomes)
 	return true
 }
@@ -671,10 +543,14 @@ func (s *workspaceSession) recordRefusal(
 }
 
 func (s *workspaceSession) files(overlay *pythondocuments.OverlayAdapter) fileSettlement {
-	return fileSettlement{
+	files := fileSettlement{
 		overlay: overlay, execID: s.access.OperationID, scope: s.access.SettlementScope,
-		receipts: s.access.SettlementStore, stepHook: s.access.StepHook, discardedStatements: s.discardedWrites,
+		settlements: s.access.SettlementStore, stepHook: s.access.StepHook, discardedStatements: s.discardedWrites,
 	}
+	if overlay != nil {
+		files.documents = overlay.Store()
+	}
+	return files
 }
 
 func (s *workspaceSession) discardAll(

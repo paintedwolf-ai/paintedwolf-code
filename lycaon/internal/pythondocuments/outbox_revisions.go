@@ -2,16 +2,16 @@ package pythondocuments
 
 import (
 	"context"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 // ExpectedRevisions follows what one settlement's own steps change, so a later
 // step on the same target, or on the folder that holds it, expects that change
-// and still refuses anyone else's. Known is saved with the settlement receipt.
+// and still refuses anyone else's.
 type ExpectedRevisions struct {
-	Known map[string]DocumentRevision
-
+	known       map[string]DocumentRevision
 	store       DocumentStore
 	overlay     *OverlayAdapter
 	directories map[string]StagedFileMutation
@@ -19,10 +19,10 @@ type ExpectedRevisions struct {
 
 // ExpectRevisions prepares the steps in mutations, continuing from known.
 func ExpectRevisions(store DocumentStore, overlay *OverlayAdapter, mutations []StagedFileMutation, known map[string]DocumentRevision) *ExpectedRevisions {
-	if known == nil {
-		known = make(map[string]DocumentRevision)
+	e := &ExpectedRevisions{known: maps.Clone(known), store: store, overlay: overlay, directories: make(map[string]StagedFileMutation)}
+	if e.known == nil {
+		e.known = make(map[string]DocumentRevision)
 	}
-	e := &ExpectedRevisions{Known: known, store: store, overlay: overlay, directories: make(map[string]StagedFileMutation)}
 	for _, m := range mutations {
 		if m.IsDir && m.Operation == opSetTimes {
 			e.directories[e.key(m.Target)] = m
@@ -41,16 +41,23 @@ func (e *ExpectedRevisions) key(target pythonruntime.CanonicalTarget) string {
 }
 
 func (e *ExpectedRevisions) base(target pythonruntime.CanonicalTarget, pinned DocumentRevision) DocumentRevision {
-	if known, ok := e.Known[e.key(target)]; ok {
+	if known, ok := e.known[e.key(target)]; ok {
 		return known
 	}
 	return pinned
 }
 
-// Begin returns m with the revision it must expect, and the function that
-// records its committed revision. A folder's expected time moves only when it
-// was still the expected one immediately before this step.
-func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (StagedFileMutation, func(committed DocumentRevision)) {
+// Landing is one step's effect on what later steps must expect.
+type Landing struct {
+	expected *ExpectedRevisions
+	target   pythonruntime.CanonicalTarget
+	parents  map[string]DocumentRevision
+}
+
+// Begin returns m with the revision it must expect, and its landing. A folder's
+// expected time moves only when it was still the expected one immediately
+// before this step.
+func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (StagedFileMutation, *Landing) {
 	m.BaseRevision = e.base(m.Target, m.BaseRevision)
 	parents := make(map[string]DocumentRevision)
 	if m.Operation != opSetTimes {
@@ -69,15 +76,28 @@ func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (St
 			}
 		}
 	}
-	return m, func(committed DocumentRevision) {
-		e.Known[e.key(m.Target)] = committed
-		for key, want := range parents {
-			if mtime, ok := e.directoryTime(ctx, e.directories[key].Target, want); ok {
-				want.ModTimeUnixNano = mtime
-				e.Known[key] = want
-			}
+	return m, &Landing{expected: e, target: m.Target, parents: parents}
+}
+
+// Folders returns the folders whose time the step has just moved. Call it
+// immediately after an effect, so a later change by anyone else still shows.
+func (l *Landing) Folders(ctx context.Context) map[string]DocumentRevision {
+	moved := make(map[string]DocumentRevision, len(l.parents))
+	for key, want := range l.parents {
+		if mtime, ok := l.expected.directoryTime(ctx, l.expected.directories[key].Target, want); ok {
+			want.ModTimeUnixNano = mtime
+			moved[key] = want
 		}
 	}
+	maps.Copy(l.expected.known, moved)
+	return moved
+}
+
+// Target returns the step's own target at the revision it committed.
+func (l *Landing) Target(committed DocumentRevision) map[string]DocumentRevision {
+	key := l.expected.key(l.target)
+	l.expected.known[key] = committed
+	return map[string]DocumentRevision{key: committed}
 }
 
 func (e *ExpectedRevisions) directoryTime(ctx context.Context, target pythonruntime.CanonicalTarget, want DocumentRevision) (int64, bool) {

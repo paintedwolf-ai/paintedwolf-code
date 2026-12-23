@@ -32,7 +32,7 @@ type Databases struct {
 	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
 	Screen          func(string) (string, int)
 	ScreenKey       []byte
-	SettlementStore *SettlementReceiptStore
+	SettlementStore *SettlementStore
 	SettlementScope SettlementScope
 	StepHook        func(ctx context.Context, step string) error
 }
@@ -113,14 +113,6 @@ func (d Databases) name(public string) string {
 		}
 	}
 	return ""
-}
-
-// validator checks one root, for work that outlives the program's session.
-func (d Databases) validator(root string) func(context.Context) error {
-	if d.Validate == nil {
-		return nil
-	}
-	return func(ctx context.Context) error { return d.Validate(ctx, root) }
 }
 
 func (d Databases) operand(public string) string { return d.Roots[d.name(public)] }

@@ -12,7 +12,7 @@ import (
 
 // PythonDatabaseSettlementStop converts a non-published staged database
 // settlement outcome into a typed OAR rejection. Confirmed database commits,
-// published files, pending outbox entries, discarded staging, and uncertain
+// published files, pending file changes, discarded staging, and uncertain
 // effects are derived strictly from their respective typed facts.
 func PythonDatabaseSettlementStop(ds *portablepython.DatabaseSettlement, fileReport *pythonruntime.SettlementReport) *toolrejection.ToolReject {
 	if ds == nil {

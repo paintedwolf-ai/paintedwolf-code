@@ -164,9 +164,6 @@ type ServiceConfig struct {
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
-	// SettlementReceiptDir is private host storage for settlement receipts. Empty
-	// keeps them in memory, so a restart cannot finish a settlement.
-	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -190,7 +187,7 @@ type Service struct {
 	receiptSink     pythonevidence.ReceiptSink
 	receiptStoreMu  sync.RWMutex
 	receiptStore    pythonevidence.ReceiptStore
-	settlementStore *SettlementReceiptStore
+	settlementStore *SettlementStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
@@ -310,14 +307,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
-	defaultSettlement, err := NewSettlementReceiptStore(cfg.SettlementReceiptDir)
-	if err != nil {
-		if ownedScratch != "" {
-			_ = os.RemoveAll(ownedScratch)
-		}
-		return nil, fmt.Errorf("initialize settlement receipt store: %w", err)
-	}
-
 	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
@@ -331,7 +320,6 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		receiptStore:    cfg.ReceiptStore,
-		settlementStore: defaultSettlement,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -383,6 +371,22 @@ func (s *Service) SetReceiptStore(store pythonevidence.ReceiptStore) {
 	s.receiptStoreMu.Lock()
 	s.receiptStore = store
 	s.receiptStoreMu.Unlock()
+}
+
+// SetSettlementStore sets where settlements are kept. Without one, a program's
+// changes are still made, but a repeated call or a restart cannot finish them.
+func (s *Service) SetSettlementStore(store *SettlementStore) {
+	s.receiptStoreMu.Lock()
+	s.settlementStore = store
+	s.receiptStoreMu.Unlock()
+}
+
+// StopSettlements ends what is left to do for sessions that are being deleted.
+func (s *Service) StopSettlements(ctx context.Context, sessionIDs []string) error {
+	s.receiptStoreMu.RLock()
+	settlements := s.settlementStore
+	s.receiptStoreMu.RUnlock()
+	return settlements.Stop(ctx, sessionIDs)
 }
 
 // SecretScreener returns the active secret screener used by this Service.
@@ -454,7 +458,7 @@ type AdmissionOptions struct {
 // is kept. StepHook runs before each step, and its error stops the settlement.
 type SettlementOptions struct {
 	ProjectID string
-	Store     *SettlementReceiptStore
+	Store     *SettlementStore
 	StepHook  func(context.Context, string) error
 }
 
@@ -673,8 +677,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Apply production default limits whenever any limit field is unset.
 	limits := applyDefaultLimits(req.Limits)
 
-	receiptStore := s.resolveSettlementStore(req)
-	store, rootSpecs := buildDocumentStore(req, receiptStore)
+	settlements := s.resolveSettlementStore(req)
+	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,
 		Store:          store,
@@ -685,7 +689,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       docEvidence,
 		Now:            s.clock.Now,
 	})
-	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, receiptStore, store, overlay, rootSpecs)
+	releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, settlements, store, overlay, rootSpecs)
 	if err != nil {
 		return nil, err
 	}
@@ -791,7 +795,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
-	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
+	workspace, fileOnly, err := s.attachWorkspaceSettlement(execCtx, req, execID, settlements, rootSpecs, overlay, stopLatch, observer, &inv)
 	if err != nil {
 		return nil, err
 	}

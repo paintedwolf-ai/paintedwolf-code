@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -295,7 +296,7 @@ type settlementStopEnv struct {
 	roots    map[string]string
 	writable map[string]bool
 	keys     []string
-	receipts *portablepython.SettlementReceiptStore
+	receipts *portablepython.SettlementStore
 	memStore *pythondocuments.MemoryDocumentStore
 }
 
@@ -366,8 +367,7 @@ func newSettlementStopEnv(t *testing.T) *settlementStopEnv {
 		writableMap[e.Name] = true
 		keys = append(keys, e.Key)
 	}
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
+	receipts := settlementtest.Open(t, t.TempDir())
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	return &settlementStopEnv{
 		svc: svc, block: bp, reach: reach, frame: frame, broker: broker, budget: budget,

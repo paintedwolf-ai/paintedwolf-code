@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -33,8 +34,8 @@ func (d *countingDiskDoor) count(rel string) int {
 
 func (d *countingDiskDoor) SetOperationLedger(ledger pythondocuments.OperationLedger) { d.ops = ledger }
 
-func (d *countingDiskDoor) record(want pythondocuments.OperationRecord, apply func() (pythondocuments.PublishResult, error)) (pythondocuments.PublishResult, error) {
-	return pythondocuments.RunOperation(d.ops, want, func(began func()) (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) record(ctx context.Context, want pythondocuments.OperationRecord, apply func() (pythondocuments.PublishResult, error)) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, want, func(began func()) (pythondocuments.PublishResult, error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		began()
@@ -42,8 +43,8 @@ func (d *countingDiskDoor) record(want pythondocuments.OperationRecord, apply fu
 	})
 }
 
-func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
-	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, error) {
+	return d.record(ctx, req.Operation(), func() (pythondocuments.PublishResult, error) {
 		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
 		var cur pythondocuments.DocumentRevision
 		if existing, err := os.ReadFile(full); err == nil {
@@ -90,8 +91,8 @@ func (d *countingDiskDoor) ApplyFile(_ context.Context, req pythondocuments.Publ
 	})
 }
 
-func (d *countingDiskDoor) RemovePath(_ context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
-	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) RemovePath(ctx context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
+	return d.record(ctx, req.Operation(), func() (pythondocuments.PublishResult, error) {
 		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
 		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return pythondocuments.PublishResult{}, err
@@ -107,8 +108,8 @@ func (d *countingDiskDoor) RemovePath(_ context.Context, req pythondocuments.Pub
 	})
 }
 
-func (d *countingDiskDoor) RenamePath(_ context.Context, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
-	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) RenamePath(ctx context.Context, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
+	return d.record(ctx, req.Operation(), func() (pythondocuments.PublishResult, error) {
 		src := filepath.Join(d.rootDir, filepath.FromSlash(req.Source.RelPath))
 		dst := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
 		if err := os.Rename(src, dst); err != nil {
@@ -124,15 +125,15 @@ func (d *countingDiskDoor) RenamePath(_ context.Context, req pythondocuments.Pub
 	})
 }
 
-func (d *countingDiskDoor) SetTimesPath(_ context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
-	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) SetTimesPath(ctx context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
+	return d.record(ctx, req.Operation(), func() (pythondocuments.PublishResult, error) {
 		d.calls[req.Target.RelPath]++
 		return pythondocuments.PublishResult{CommittedRevision: req.BaseRevision}, nil
 	})
 }
 
-func (d *countingDiskDoor) MkdirPath(_ context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
-	return d.record(req.Operation(), func() (pythondocuments.PublishResult, error) {
+func (d *countingDiskDoor) MkdirPath(ctx context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
+	return d.record(ctx, req.Operation(), func() (pythondocuments.PublishResult, error) {
 		full := filepath.Join(d.rootDir, filepath.FromSlash(req.Target.RelPath))
 		if err := os.MkdirAll(full, 0o755); err != nil {
 			return pythondocuments.PublishResult{}, err
@@ -161,16 +162,15 @@ type resultlessLedger struct {
 	pythondocuments.OperationLedger
 }
 
-func (l resultlessLedger) SaveOperation(rec pythondocuments.OperationRecord) error {
+func (l resultlessLedger) SaveOperation(ctx context.Context, rec pythondocuments.OperationRecord) error {
 	if rec.Status == pythondocuments.OperationCommitted {
 		return errors.New("interrupted before the result was recorded")
 	}
-	return l.OperationLedger.SaveOperation(rec)
+	return l.OperationLedger.SaveOperation(ctx, rec)
 }
 
 // TestOverlayCrashBeforeAppliedSaveRecoversWithoutDuplicateWrites verifies
-// interruption strictly between host document publication and AppliedMutations
-// receipt persistence for both mixed and file-only commits via production
+// interruption strictly between writing a document and recording it for both mixed and file-only commits via production
 // HostDocumentStore construction and fresh Service restart, while preserving
 // real external conflicts and DocumentEvidence.
 func TestOverlayCrashBeforeAppliedSaveRecoversWithoutDuplicateWrites(t *testing.T) {
@@ -221,11 +221,10 @@ open("b.txt", "w").write("beta")
 		if door.count("a.txt") != 1 || door.count("b.txt") != 0 {
 			t.Fatalf("expected a.txt written once and b.txt unwritten, got a=%d b=%d", door.count("a.txt"), door.count("b.txt"))
 		}
-		reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen store", err)
-		dec, ok, err := reopened.Load(execID)
-		if err != nil || !ok || len(dec.AppliedMutations) != 0 {
-			t.Fatalf("expected a.txt absent from AppliedMutations before save, ok=%t err=%v applied=%v", ok, err, dec.AppliedMutations)
+		reopened := settlementtest.Open(t, receiptDir)
+		dec, ok, err := reopened.Load(t.Context(), execID)
+		if err != nil || !ok || dec.FileReport != nil {
+			t.Fatalf("expected a.txt recorded as unwritten, ok=%t err=%v report=%+v", ok, err, dec.FileReport)
 		}
 
 		// Fresh Service restart via production construction recovers without duplicating a.txt!
@@ -242,8 +241,8 @@ open("b.txt", "w").write("beta")
 		if resp2.DocumentEvidence == nil || len(resp2.DocumentEvidence.Publications()) < 2 {
 			t.Fatalf("expected DocumentEvidence publications recorded on replay, got %+v", resp2.DocumentEvidence.Publications())
 		}
-		if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
-			t.Fatalf("outbox not deleted after recovery: count=%d", gotOutbox)
+		if got := settlementtest.Contents(t, receiptDir, execID); got != 0 {
+			t.Fatalf("%d file changes kept their content after recovery", got)
 		}
 	})
 
@@ -268,7 +267,7 @@ open("b.txt", "w").write("beta")
 				ProjectID: "proj-fo",
 				StepHook: func(_ context.Context, step string) error {
 					if step == "overlay_mutation_before_save:workspace/default/a.txt" {
-						return errors.New("simulated crash before file-only AppliedMutations save")
+						return errors.New("simulated crash before the file change was recorded")
 					}
 					return nil
 				},
@@ -340,138 +339,6 @@ func TestExternalConflictPreservedEvenWithEqualBytes(t *testing.T) {
 	}
 	if door.count("a.txt") != 0 {
 		t.Fatalf("expected zero door writes on external conflict, got %d", door.count("a.txt"))
-	}
-}
-
-// The outbox entry outlives a failed receipt save. A stop between the save and
-// the deletion is finished on replay without writing the files again.
-func TestOutboxPreservedOnFailedConflictSaveAndDeletedOnReplay(t *testing.T) {
-	t.Run("conflict_save_failure_preserves_outbox", func(t *testing.T) {
-		receiptDir := t.TempDir()
-		workDir := t.TempDir()
-		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v1"), 0o600))
-		door := newCountingDiskDoor(workDir)
-		s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
-		name := s.databases.Order[0]
-		execID := "conflict-save-fail-preserves-outbox"
-		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-
-		svc1 := newDurablePortablePythonService(t, receiptDir)
-		s.databases.SettlementStore = nil
-		s.databases.StepHook = func(_ context.Context, step string) error {
-			if step == "overlay_mutation:workspace/default/a.txt" {
-				// Cause external file conflict AND make receiptDir read-only so terminal conflict save fails!
-				if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("external-edit"), 0o600); err != nil {
-					return err
-				}
-				return os.Chmod(receiptDir, 0o500)
-			}
-			return nil
-		}
-		t.Cleanup(func() { _ = os.Chmod(receiptDir, 0o700) })
-
-		req := portablepython.ToolRequest{
-			ExecutionID:  execID,
-			CallID:       execID,
-			SessionID:    "sess-outbox-preserve",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "agent",
-			Roots:        roots,
-			MutationDoor: door,
-			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-outbox"},
-			Databases:    portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
-			RawArgs: map[string]any{"code": `
-import os, sqlite3
-db = sqlite3.connect(os.environ['db'] + '/` + name + `')
-db.execute("INSERT INTO notes VALUES(2,'conflict-save-fail')")
-db.commit()
-db.close()
-open("a.txt", "w").write("agent-edit")
-`},
-		}
-		_, err := svc1.ExecuteTool(t.Context(), req)
-		testutil.FailErr(t, "conflict with read-only receipt dir", err)
-		if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 1 {
-			t.Fatalf("outbox was deleted despite failed conflict save: count=%d", gotOutbox)
-		}
-	})
-
-	for _, tc := range []struct {
-		name           string
-		injectConflict bool
-		wantOutcome    portablepython.DatabaseOutcome
-		wantClean      bool
-		wantDoorWrites int
-	}{
-		{name: "success_outbox_cleanup_replay", injectConflict: false, wantOutcome: portablepython.DatabasePublished, wantClean: true, wantDoorWrites: 1},
-		{name: "conflict_outbox_cleanup_replay", injectConflict: true, wantOutcome: portablepython.DatabasePartialSettlement, wantClean: false, wantDoorWrites: 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			receiptDir := t.TempDir()
-			workDir := t.TempDir()
-			testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v1"), 0o600))
-			door := newCountingDiskDoor(workDir)
-			s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
-			name := s.databases.Order[0]
-			execID := "outbox-cleanup-" + tc.name
-			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-
-			svc1 := newDurablePortablePythonService(t, receiptDir)
-			s.databases.SettlementStore = nil
-			s.databases.StepHook = func(_ context.Context, step string) error {
-				if tc.injectConflict && step == "overlay_mutation:workspace/default/a.txt" {
-					return os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("external-edit"), 0o600)
-				}
-				if step == "outbox_delete" {
-					return errors.New("simulated crash before DeleteOverlayOutbox")
-				}
-				return nil
-			}
-			req := portablepython.ToolRequest{
-				ExecutionID:  execID,
-				CallID:       execID,
-				SessionID:    "sess-outbox-del",
-				Actor:        "coordinator",
-				View:         "primary",
-				Surface:      "agent",
-				Roots:        roots,
-				MutationDoor: door,
-				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-outbox-del"},
-				Databases:    portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
-				RawArgs: map[string]any{"code": `
-import os, sqlite3
-db = sqlite3.connect(os.environ['db'] + '/` + name + `')
-db.execute("INSERT INTO notes VALUES(2,'outbox-del')")
-db.commit()
-db.close()
-open("a.txt", "w").write("agent-edit")
-`},
-			}
-			_, err := svc1.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "initial run before outbox delete", err)
-			if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 1 {
-				t.Fatalf("expected outbox row still present after interrupted delete, got %d", gotOutbox)
-			}
-			if door.count("a.txt") != tc.wantDoorWrites {
-				t.Fatalf("initial door writes=%d want %d", door.count("a.txt"), tc.wantDoorWrites)
-			}
-
-			// Fresh Service replay deletes the outbox WITHOUT republishing!
-			s.databases.StepHook = nil
-			svc2 := newDurablePortablePythonService(t, receiptDir)
-			resp2, err := svc2.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "replay outbox cleanup", err)
-			if resp2.CleanCompletion != tc.wantClean || resp2.Databases == nil || resp2.Databases.Outcome != tc.wantOutcome {
-				t.Fatalf("replay got clean=%t db=%+v, want clean=%t outcome=%s", resp2.CleanCompletion, resp2.Databases, tc.wantClean, tc.wantOutcome)
-			}
-			if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
-				t.Fatalf("expected outbox row deleted on replay, got %d", gotOutbox)
-			}
-			if door.count("a.txt") != tc.wantDoorWrites {
-				t.Fatalf("replay republished file mutation: got %d want %d", door.count("a.txt"), tc.wantDoorWrites)
-			}
-		})
 	}
 }
 
@@ -563,9 +430,8 @@ func TestAttachWorkspaceSettlementFailClosed(t *testing.T) {
 		if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
 			t.Fatalf("expected durable file-only published outcome, got clean=%t db=%+v", resp.CleanCompletion, resp.Databases)
 		}
-		reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen receipt store", err)
-		dec, ok, err := reopened.Load(execID)
+		reopened := settlementtest.Open(t, receiptDir)
+		dec, ok, err := reopened.Load(t.Context(), execID)
 		if err != nil || !ok || dec.Kind != portablepython.CommitKindFileOnly || dec.Decision != portablepython.DatabasePublished {
 			t.Fatalf("expected persisted file_only receipt, ok=%t err=%v dec=%+v", ok, err, dec)
 		}

@@ -1,7 +1,6 @@
 package shell_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -627,36 +626,6 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 	}
 	if got := h.queryScalar(t, "SELECT count(*) FROM items").(int64); got != 2 {
 		t.Fatalf("expected 2 rows after restore, got %d", got)
-	}
-}
-
-// A program's file changes are saved with its database change whatever their
-// size, and come back byte for byte until acknowledged.
-func TestOverlayOutboxHoldsAnySize(t *testing.T) {
-	for _, size := range []int{0, 1, shell.OverlayOutboxPart, shell.OverlayOutboxPart + 1, 2*shell.OverlayOutboxPart + 7} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			h := newPublishHarness(t, "CREATE TABLE items(id INTEGER PRIMARY KEY)")
-			st := h.stageAndRun(t, "INSERT INTO items VALUES(1)")
-			payload := make([]byte, size)
-			for i := range payload {
-				payload[i] = byte('a' + i%7)
-			}
-			entry := shell.OverlayOutboxEntry{ID: shell.OverlayOutboxPrefix + "one", Payload: payload}
-			req := h.publishRequest(st, "one", admitAll)
-			req.OverlayOutbox = &entry
-			_, _, err := publishStaged(t.Context(), req)
-			testutil.FailErr(t, "publish", err)
-			in := shell.Invocation{Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "read"}
-			got, err := shell.ReadOverlayOutbox(t.Context(), in)
-			testutil.FailErr(t, "read outbox", err)
-			if len(got) != 1 || got[0].ID != entry.ID || !bytes.Equal(got[0].Payload, payload) {
-				t.Fatalf("outbox returned %d entries that differ from the saved one", len(got))
-			}
-			testutil.FailErr(t, "acknowledge", shell.DeleteOverlayOutbox(t.Context(), in, entry.ID))
-			if left := h.queryScalar(t, "SELECT count(*) FROM howl_outbox"); left != int64(0) {
-				t.Fatalf("%v outbox rows remain after acknowledgement", left)
-			}
-		})
 	}
 }
 

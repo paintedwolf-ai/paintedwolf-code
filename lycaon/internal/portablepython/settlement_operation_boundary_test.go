@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/portablepython/settlementtest"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -228,10 +229,9 @@ func TestUnresolvedPendingOperationPreservedWithoutReapply(t *testing.T) {
 	if door.count("a.txt") != 1 {
 		t.Fatalf("must not repeat mutation when outcome is unresolved: got %d writes", door.count("a.txt"))
 	}
-	reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
-	testutil.FailErr(t, "reopen store", err)
-	dec, ok, err := reopened.Load(execID)
-	if err != nil || !ok || !dec.OverlayPending || dec.Decision != portablepython.DatabaseOverlayPending {
+	reopened := settlementtest.Open(t, receiptDir)
+	dec, ok, err := reopened.Load(t.Context(), execID)
+	if err != nil || !ok || dec.Decision != portablepython.DatabaseOverlayPending {
 		t.Fatalf("unresolved state was lost or misclassified: ok=%t err=%v dec=%+v", ok, err, dec)
 	}
 }

@@ -422,7 +422,7 @@ func (s *HostDocumentStore) resumePriorWrite(
 	want OperationRecord,
 	rel string,
 ) (PublishResult, bool, error) {
-	prior, answered, err := priorOperation(s.operationLedger(), want)
+	prior, answered, err := priorOperation(ctx, s.operationLedger(), want)
 	if answered {
 		return prior.Result, true, err
 	}
@@ -462,23 +462,24 @@ func (s *HostDocumentStore) publishPinnedEditorWrite(
 	want.Owner = OperationOwnerEditor
 	want.DocumentID = stagedDocID
 	if s.editor == nil {
-		return s.rejectEditorUnavailable(want, req, "absent")
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
 	}
 	draft, open, capErr := s.editor.CaptureDraft(ctx, req.Target.RootID, req.Target.Branch, rel)
 	if capErr != nil {
 		return PublishResult{}, capErr
 	}
 	if !open {
-		return s.rejectEditorUnavailable(want, req, "absent")
+		return s.rejectEditorUnavailable(ctx, want, req, "absent")
 	}
 	if draft.DocumentID != stagedDocID {
 		actual := draft.DocumentID + ":" + draft.Revision
-		return s.rejectEditorUnavailable(want, req, actual)
+		return s.rejectEditorUnavailable(ctx, want, req, actual)
 	}
 	return s.dispatchEditorWrite(ctx, want, req, rel, stagedDocID, false)
 }
 
 func (s *HostDocumentStore) rejectEditorUnavailable(
+	ctx context.Context,
 	want OperationRecord,
 	req PublishWriteRequest,
 	actualRev string,
@@ -488,7 +489,7 @@ func (s *HostDocumentStore) rejectEditorUnavailable(
 		ExpectedRevision: req.BaseRevision.Identity(),
 		ActualRevision:   actualRev,
 	}
-	return RunOperation(s.operationLedger(), want, func(func()) (PublishResult, error) {
+	return RunOperation(ctx, s.operationLedger(), want, func(func()) (PublishResult, error) {
 		return PublishResult{Conflict: &c}, &RevisionConflictError{Conflict: c}
 	})
 }
@@ -504,7 +505,7 @@ func (s *HostDocumentStore) dispatchEditorWrite(
 	want.DocumentID = pinnedDocID
 	pinnedBase := req.BaseRevision
 	pinnedBase.DocumentID = pinnedDocID
-	return RunOperation(s.operationLedger(), want, func(markEffectStarted func()) (PublishResult, error) {
+	return RunOperation(ctx, s.operationLedger(), want, func(markEffectStarted func()) (PublishResult, error) {
 		rev, handled, err := s.editor.PublishDraft(ctx, req.OperationID, req.Target.RootID, req.Target.Branch, rel, pinnedBase, req.Bytes, markEffectStarted)
 		if err != nil {
 			var conflictErr *RevisionConflictError

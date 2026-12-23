@@ -14,17 +14,6 @@ import (
 	"modernc.org/sqlite"
 )
 
-// OverlayOutboxPrefix identifies file-overlay outbox entries stored in
-// howl_outbox atomically with a staged database commit.
-const OverlayOutboxPrefix = "overlay:"
-
-// OverlayOutboxEntry records the file changes that belong to a database commit,
-// in the same transaction, so they can be finished after a restart.
-type OverlayOutboxEntry struct {
-	ID      string
-	Payload []byte
-}
-
 // StagedChangeSummary is the computed change set of one staged root against
 // its committed base, used for preflight, approval review, and receipts.
 type StagedChangeSummary struct {
@@ -59,7 +48,6 @@ func (s StagedChangeSummary) AllObjects() []string {
 type PublishStagedRequest struct {
 	Invocation            Invocation
 	Stage                 Staging
-	OverlayOutbox         *OverlayOutboxEntry
 	FileEffects           []StagedFileEffect
 	InvocationBases       map[string]int64
 	InvocationRootDigests map[string]string
@@ -153,9 +141,6 @@ func InspectStagedSummary(ctx context.Context, req PublishStagedRequest) (Staged
 func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedStagedPublish, error) {
 	if req.Stage == nil {
 		return nil, fail(Admission, "missing staged namespace")
-	}
-	if req.OverlayOutbox != nil && !strings.HasPrefix(req.OverlayOutbox.ID, OverlayOutboxPrefix) {
-		return nil, fail(Admission, "invalid overlay outbox identity")
 	}
 	changes, err := req.Stage.Changes()
 	if err != nil {
@@ -290,9 +275,6 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 	if req.Stage == nil {
 		return Result{Status: 1}, prepared.Summary, fail(Admission, "missing staged namespace")
 	}
-	if req.OverlayOutbox != nil && !strings.HasPrefix(req.OverlayOutbox.ID, OverlayOutboxPrefix) {
-		return Result{Status: 1}, prepared.Summary, fail(Admission, "invalid overlay outbox identity")
-	}
 	changes, err := req.Stage.Changes()
 	if err != nil {
 		return Result{Status: 1}, prepared.Summary, err
@@ -341,7 +323,7 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
 			return err
 		}
-		return pub.importStaged(ctx, prepared.Write, req.OverlayOutbox, req.BeforeStep)
+		return pub.importStaged(ctx, prepared.Write, req.BeforeStep)
 	})
 	return res, summary, err
 }
@@ -604,7 +586,6 @@ func buildStagedWrite(summary StagedChangeSummary) Write {
 func (p *stagedPublisher) importStaged(
 	ctx context.Context,
 	w Write,
-	outbox *OverlayOutboxEntry,
 	beforeStep func(context.Context, string) error,
 ) error {
 	s := p.s
@@ -643,11 +624,6 @@ func (p *stagedPublisher) importStaged(
 	}
 	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
 		return err
-	}
-	if outbox != nil {
-		if err := s.store.writeOverlayOutbox(ctx, *outbox); err != nil {
-			return err
-		}
 	}
 	s.store.tx.mark(p.summary.sources)
 	s.result.recordSources(p.summary.sources)
