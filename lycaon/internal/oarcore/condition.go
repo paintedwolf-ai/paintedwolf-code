@@ -36,6 +36,28 @@ func ConditionReferences(source string) ([]string, error) {
 	return out, nil
 }
 
+// RenameConditionReferences rewrites the symbols of a condition and leaves
+// everything else, its literals included, as written.
+func RenameConditionReferences(source string, rename func(string) string) (string, error) {
+	toks, err := tokenize(source)
+	if err != nil {
+		return "", err
+	}
+	runes := []rune(source)
+	var out strings.Builder
+	at := 0
+	for _, tok := range toks {
+		if tok.kind != tokName {
+			continue
+		}
+		out.WriteString(string(runes[at:tok.at]))
+		out.WriteString(rename(tok.text))
+		at = tok.at + len([]rune(tok.text))
+	}
+	out.WriteString(string(runes[at:]))
+	return out.String(), nil
+}
+
 // FactComparison captures a comparison involving a fact and a literal string.
 type FactComparison struct {
 	Fact  string

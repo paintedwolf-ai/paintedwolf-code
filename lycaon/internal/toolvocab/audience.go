@@ -154,10 +154,12 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 	var problems []string
 	for _, rule := range rules.All() {
 		for _, tool := range rule.Tools() {
-			if c.operations[strings.TrimSpace(tool)] {
-				notes = append(notes, fmt.Sprintf(
-					"rule %q: selector.tool names %q, which no longer exists as a tool, so the clause never matches; use the paintedwolf.operation selector",
-					rule.ID, tool))
+			if c.operations[strings.TrimSpace(tool)] || c.retired(tool) {
+				if rule.Anchor != oar.AnchorToolPreInvoke {
+					notes = append(notes, fmt.Sprintf(
+						"rule %q: selector.tool names %q, which no longer exists as a tool, so the clause never matches; use the paintedwolf.operation selector",
+						rule.ID, tool))
+				}
 				continue
 			}
 			if !c.KnownPattern(tool) {
@@ -185,7 +187,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 		}
 		for _, sc := range rule.Scenarios {
 			tool, _ := sc.Vars["tool"].(string)
-			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] {
+			if tool = strings.TrimSpace(tool); tool != "" && !c.KnownName(tool) && !c.operations[tool] && !c.retired(tool) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q scenario %q: vars.tool is %q, which is not a registered tool or operation — the fixture would certify a name the host cannot produce",
 					rule.ID, sc.ID, tool))

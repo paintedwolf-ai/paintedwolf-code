@@ -24,7 +24,7 @@ func SkillAdmissionOf(sk skills.Skill) SkillAdmission {
 		Description:        sk.Description,
 		Body:               sk.Body,
 		HostResources:      strings.TrimSpace(sk.Metadata["host_resources"]) != "",
-		AnyOfTools:         sk.AnyOfTools(),
+		AnyOfTools:         currentTools(sk.AnyOfTools()),
 		AuthoringReference: strings.TrimSpace(sk.Metadata["authoring_reference"]) == "true",
 	}
 }

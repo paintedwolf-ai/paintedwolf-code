@@ -3,6 +3,7 @@ package contract
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -22,8 +23,8 @@ import (
 )
 
 // Every OAR 1.0 candidate rule a post-v1 release shipped is read in the OAR
-// 1.0 shape: none is refused, and each upgraded document satisfies the
-// vendored OAR 1.0 schema.
+// 1.0 shape, or refused by itself for a fact the host stopped publishing. Each
+// upgraded document satisfies the vendored OAR 1.0 schema.
 func TestReleasedCandidateRulesReadAsOAR10(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	schema := compileVendoredOARSchema(t, filepath.Join(root, "schemas"))
@@ -53,6 +54,10 @@ func TestReleasedCandidateRulesReadAsOAR10(t *testing.T) {
 	for _, rule := range rules {
 		data := blobs[rule.sha]
 		upgraded, changed, err := oardraft.Upgrade(data)
+		var refusal *oardraft.Unconvertible
+		if errors.As(err, &refusal) && refusal.RemovedFact != "" {
+			continue
+		}
 		if err != nil {
 			t.Errorf("%s %s: %v", rule.tag, rule.file, err)
 			continue
@@ -71,6 +76,57 @@ func TestReleasedCandidateRulesReadAsOAR10(t *testing.T) {
 	}
 	if read == 0 {
 		t.Fatal("no released candidate rule was read; fetch tags")
+	}
+}
+
+// A candidate rule that reads any fact a post-v1 release published loads now,
+// or is refused by itself.
+func TestReleasedFactsLoadInCandidateRules(t *testing.T) {
+	root := contractcheck.RepoRoot(t)
+	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
+	contractcheck.FailErr(t, "load OAR", err)
+	conditions := map[string]string{
+		"bool": "%s", "int": "%s > 0", "string": `%s == "x"`, "list<string>": "size(%s) > 0", "map": "size(%s) > 0",
+		"(string) -> bool": `%s("x")`, "(string) -> int": `%s("x") > 0`, "(string) -> string": `%s("x") == "y"`,
+	}
+	type member struct{ Name, Type string }
+	loaded := 0
+	for _, tag := range postV1Tags(t, root) {
+		var vocabulary struct {
+			Core     struct{ Facts []member }
+			Profiles []struct{ Facts []member }
+		}
+		contractcheck.FailErr(t, "decode vocabulary", yaml.Unmarshal(gitOutput(t, root, "show", tag+":schemas/oar/vocabulary.yaml"), &vocabulary))
+		facts := vocabulary.Core.Facts
+		for _, profile := range vocabulary.Profiles {
+			facts = append(facts, profile.Facts...)
+		}
+		for _, fact := range facts {
+			condition, ok := conditions[fact.Type]
+			if !ok || fact.Name == "fire_count_of" || fact.Name == "breaker_count_of" {
+				continue
+			}
+			when, err := json.Marshal(fmt.Sprintf(condition, fact.Name))
+			contractcheck.FailErr(t, "encode condition", err)
+			doc := fmt.Sprintf("oar: '1.0'\nid: R\nkind: policy\nanchor: tool.pre_invoke\nwhen: %s\neffect: block\ncopy: {what: w, fix: f}\n", when)
+			upgraded, _, err := oardraft.Upgrade([]byte(doc))
+			var refusal *oardraft.Unconvertible
+			if errors.As(err, &refusal) && refusal.RemovedFact == fact.Name {
+				continue
+			}
+			contractcheck.FailErr(t, "upgrade "+fact.Name, err)
+			var decoded any
+			contractcheck.FailErr(t, "decode upgraded rule", yaml.Unmarshal(upgraded, &decoded))
+			raw, err := json.Marshal(decoded)
+			contractcheck.FailErr(t, "encode upgraded rule", err)
+			if _, err := loader.LoadRuleJSON(raw); err != nil {
+				t.Errorf("%s: rule reading %s: %v", tag, fact.Name, err)
+			}
+			loaded++
+		}
+	}
+	if loaded == 0 {
+		t.Fatal("no released fact was read")
 	}
 }
 

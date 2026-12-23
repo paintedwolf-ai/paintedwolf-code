@@ -17,7 +17,6 @@ type FileSecretWriteRequest struct {
 	TargetAbsPath     string
 	ReferenceIDs      []string
 	LineOriented      bool
-	LegacyDeniedTools []string
 }
 
 // FileSecretWriteResolver resolves approved opaque managed references privately

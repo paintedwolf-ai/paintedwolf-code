@@ -3,12 +3,14 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,6 +32,31 @@ type FileChange struct {
 func (c FileChange) EditsExisting() bool {
 	return c.Preview.Target != FileChangeTargetIndex && c.Preview.Operation == string(api.SourceChangeOpWrite) &&
 		c.Preview.BeforeSHA256 != "" && c.Preview.BeforeSHA256 != c.Preview.AfterSHA256
+}
+
+// ProposedText is a text change before its file is resolved. before is nil when
+// no file exists.
+func ProposedText(path string, before *string, after string) FileChange {
+	preview := api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpCreate), After: after, AfterSHA256: textSHA256(after)}
+	if before != nil {
+		preview.Operation, preview.Before, preview.BeforeSHA256 = string(api.SourceChangeOpWrite), *before, textSHA256(*before)
+	}
+	return FileChange{Path: path, Preview: preview}
+}
+
+func textSHA256(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// RuleNames are the tool names a review rule may use for this change by tool:
+// its own and, for a change of an existing file, the retired editing tools.
+func (c FileChange) RuleNames(tool string) []string {
+	names := []string{tool}
+	if c.EditsExisting() {
+		names = append(names, toolcontract.RetiredEditors()...)
+	}
+	return names
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.

@@ -85,6 +85,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 	}
 	evObs := ActionObservation{
 		Tool:                 action.Invocation.Tool,
+		FormerTools:          action.Invocation.FormerTools(),
 		BoundStages:          toolcontract.CloneExecutionStages(action.Invocation.BoundStages),
 		CommandLine:          rawCommand,
 		Plan:                 plan,

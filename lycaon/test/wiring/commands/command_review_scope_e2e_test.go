@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,14 +24,21 @@ import (
 // scoped to write holds the change and a rule for another tool does not.
 func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 	forms := []struct{ name, tool, other, file, seed, wantAfter, command string }{
+		{"redirect", "write", "content_apply", "a.txt", "old\n", "new\n", "printf 'new\\n' > a.txt"},
 		{"tee", "write", "content_apply", "a.txt", "old\n", "new\n", "printf 'new\\n' | tee a.txt"},
 		{"sed_in_place", "write", "content_apply", "a.txt", "old\n", "new\n", "sed -i 's/old/new/' a.txt"},
 		{"yq_in_place", "write", "content_apply", "a.json", "{\"a\":1}\n", "{\"a\":2}\n", "yq -i '.a = 2' a.json"},
 		{"patch", "write", "content_apply", "a.txt", "old\n", "new\n", "printf -- '--- a.txt\\n+++ a.txt\\n@@ -1 +1 @@\\n-old\\n+new\\n' | patch -p0"},
 	}
-	for _, form := range forms {
+	editors := toolcontract.RetiredEditors()
+	for i, form := range forms {
+		// A stored rule may name write or a retired editor; both hold an edit.
+		rule := editors[i%len(editors)]
+		if form.name == "redirect" {
+			rule = form.tool
+		}
 		t.Run(form.name+"/held", func(t *testing.T) {
-			run := newReviewScopeRun(t, form.tool, form.file, form.seed, form.command)
+			run := newReviewScopeRun(t, rule, form.file, form.seed, form.command)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			done := make(chan error, 1)

@@ -13,15 +13,7 @@ import (
 // operations that do now what that tool did. Rules only deny or ask, so a
 // match never grants anything.
 func retiredRuleMatches(pattern string, action hitl.ProposedAction) bool {
-	return slices.ContainsFunc(toolcontract.RetiredNames(), func(name string) bool {
-		if !matchGlob(pattern, name) {
-			return false
-		}
-		if toolcontract.RetiredEditor(name) {
-			return operationInClass(action, toolClassFileEdit)
-		}
-		return toolcontract.ClassesOf(action.Invocation.Tool)&toolcontract.ClassesOf(name) != 0
-	})
+	return slices.ContainsFunc(action.Invocation.FormerTools(), func(name string) bool { return matchGlob(pattern, name) })
 }
 
 // RetiredRuleError refuses a new rule that names a retired tool.

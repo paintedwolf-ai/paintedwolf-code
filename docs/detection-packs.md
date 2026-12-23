@@ -53,7 +53,7 @@ Their ask rules behave like any other pack's. There is no third floor pack.
 
 ## Event boundary
 
-Rules match two host-created event types: `tool_exec` (an admitted command or structured tool action) and `egress_observed` (a destination the mediated connection boundary sees before dial). Fields are closed: host facts such as containment and effect reach, and model-authored values such as command line, argv, structured arguments, and declared destination.
+Rules match two host-created event types: `tool_exec` (an admitted command or structured tool action) and `egress_observed` (a destination the mediated connection boundary sees before dial). `Tool` names the tool or command operation; a rule written for a retired editing tool matches every change of an existing file. Fields are closed: host facts such as containment and effect reach, and model-authored values such as command line, argv, structured arguments, and declared destination.
 
 **Matches are execution-plane only, never chat text.** Matching a model-authored command is valid because it is what will run; transcript prose is not an event source, because what the model says is not what the host executes. A declared destination stays labeled as declared, and a card must not present it as observed.
 

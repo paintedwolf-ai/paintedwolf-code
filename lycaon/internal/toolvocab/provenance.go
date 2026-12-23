@@ -10,6 +10,7 @@ type Provenance struct {
 	ToolSchema  func(tool string) string
 	ToolProfile func(profileID string) string
 	Rule        func(ruleID string) string
+	Skill       func(name string) string
 }
 
 func (p Provenance) schemaPack(tool string) string {
@@ -31,6 +32,13 @@ func (p Provenance) rulePack(ruleID string) string {
 		return ""
 	}
 	return strings.TrimSpace(p.Rule(ruleID))
+}
+
+func (p Provenance) skillPack(name string) string {
+	if p.Skill == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.Skill(name))
 }
 
 // sameAuthority reports whether one author wrote both the rule and the profile,

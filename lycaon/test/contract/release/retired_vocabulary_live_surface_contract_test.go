@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
 	"path/filepath"
@@ -23,13 +24,18 @@ import (
 // names a retired code by design.
 const lineageField = "existing_rejection_code"
 
+// otherVocabularyFields hold words of their own vocabulary that a retired tool
+// may share, or name a retired tool because that is their subject.
+var otherVocabularyFields = []string{"tags", "keywords", "category", "chunk_strategy_default", "kind", "retired_tool"}
+
 // Nothing the retirement record retires stays live. A retired rejection code
 // has no registry entry, curated observation, pack file keyed by it or pack
 // value naming it. A retired host fact, anchor or workflow term is no pack key
-// or value. A retired tool has no offered schema and no contract outside the
-// command operations, and survives as a command program only when its recorded
-// successor is command. Prompt mentions of retired tools are the render
-// matrices' concern.
+// or value. A retired tool is no pack value, has no offered schema and no
+// contract outside the command operations, and survives as a command program
+// only when its recorded successor is command. A released workflow keeps its
+// published bytes. Prompt mentions of retired tools are the render matrices'
+// concern.
 func TestRetiredVocabularyHasNoLiveSurface(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	var record struct {
@@ -66,6 +72,7 @@ func TestRetiredVocabularyHasNoLiveSurface(t *testing.T) {
 		}
 	}
 
+	tags := postV1Tags(t, root)
 	packs := filepath.Join(root, "lycaon", "config", "packs")
 	contractcheck.FailErr(t, "walk packs", filepath.WalkDir(packs, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -93,6 +100,9 @@ func TestRetiredVocabularyHasNoLiveSurface(t *testing.T) {
 		}
 		for _, hit := range retiredIdentifiers(document, "", identifiers) {
 			t.Errorf("%s names %s", rel, hit)
+		}
+		if used := retiredToolValues(document, "", ""); len(used) > 0 && !releasedWorkflow(t, root, tags, rel) {
+			t.Errorf("%s names retired tools: %v", rel, used)
 		}
 		return nil
 	}))
@@ -142,4 +152,39 @@ func retiredIdentifiers(node any, at string, identifiers map[string]string) []st
 		note(typed, at)
 	}
 	return out
+}
+
+// retiredToolValues lists the string values that name a retired tool. Keys are
+// left out: tables of recorded history are keyed by the names they recorded, and
+// the catalog build refuses a profile grant of a retired tool.
+func retiredToolValues(node any, at, field string) []string {
+	var out []string
+	switch typed := node.(type) {
+	case map[string]any:
+		for key, value := range typed {
+			out = append(out, retiredToolValues(value, at+"."+key, key)...)
+		}
+	case []any:
+		for _, value := range typed {
+			out = append(out, retiredToolValues(value, at+"[]", field)...)
+		}
+	case string:
+		if slices.Contains(toolcontract.RetiredNames(), typed) && !slices.Contains(otherVocabularyFields, field) {
+			out = append(out, typed+" at "+at)
+		}
+	}
+	return out
+}
+
+// releasedWorkflow reports a workflow file whose bytes a release published.
+func releasedWorkflow(t *testing.T, root string, tags []string, rel string) bool {
+	t.Helper()
+	if filepath.Base(rel) != "workflow.yaml" {
+		return false
+	}
+	current := mustReadFile(t, filepath.Join(root, rel))
+	return slices.ContainsFunc(tags, func(tag string) bool {
+		path := filepath.ToSlash(rel)
+		return len(gitOutput(t, root, "ls-tree", tag, "--", path)) > 0 && bytes.Equal(gitOutput(t, root, "show", tag+":"+path), current)
+	})
 }

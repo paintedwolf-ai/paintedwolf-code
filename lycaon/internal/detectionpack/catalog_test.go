@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestLoadBundledCatalog(t *testing.T) {
@@ -310,6 +313,31 @@ detection:
 	hit, ok = NewMatcher(cat).Match(ev)
 	if !ok || hit.Level != LevelCritical || hit.PackID != "zzz-critical" {
 		t.Fatalf("reversed order hit=%+v ok=%v", hit, ok)
+	}
+}
+
+// An installed rule for a retired editor matches each change of an existing file.
+func TestInstalledRuleForARetiredEditorMatchesEdits(t *testing.T) {
+	t.Parallel()
+	for _, name := range toolcontract.RetiredEditors() {
+		source := NewGateSource(NewMatcher(&Catalog{Packs: []Pack{{
+			ID: "installed", Enabled: true, Source: SourceDevice, Rules: []Rule{mustRule(t, `title: Edit
+id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+description: d
+logsource: {product: lycaon, service: tool_exec}
+level: high
+detection:
+  sel: {Tool: `+name+`}
+  condition: sel`)},
+		}}}))
+		for _, edits := range []bool{true, false} {
+			_, matched := source.MatchAction(hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "write", NativePathTargets: []hitl.NativePathTarget{{Path: "a.txt", Write: true, Edits: edits}},
+			}}, gate.PostureBalanced)
+			if matched != edits {
+				t.Errorf("%s, edits=%v: matched=%v", name, edits, matched)
+			}
+		}
 	}
 }
 

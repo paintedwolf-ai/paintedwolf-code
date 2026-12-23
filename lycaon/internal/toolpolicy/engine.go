@@ -193,7 +193,7 @@ func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session,
 	evalCtx := facts.forNativeOperation(sess, bound, args)
 	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
 	if err != nil {
-		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, args) {
+		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationOperation(ctx, e.deps, sess, evalCtx, bound, args) {
 			return nil
 		}
 		return err
@@ -283,7 +283,9 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	}
 	eval := facts.forTool(sess, tool, args)
 	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
-	if err != nil && errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args) {
+	// Which files a program touches is known at each operation it reaches, and
+	// EvaluateNativeOperation judges every one of them.
+	if errors.Is(err, settingsoverlay.ErrFormatInvalid) && (tool == toolcontract.ToolCommand || isOverlayRemediationWrite(ctx, e.deps, sess, eval, tool, args)) {
 		return eval, outcome, nil
 	}
 	return eval, outcome, err

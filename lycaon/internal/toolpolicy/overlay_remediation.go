@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -29,9 +30,31 @@ func isOverlayRemediationWrite(ctx context.Context, deps EngineDeps, sess *api.S
 		return false
 	}
 	targets := declaredPathTargets(ctx, deps, sess, tool, args)
-	if len(targets) == 0 {
+	return len(targets) > 0 && overlayRemediationTargets(ctx, deps, sess, eval, targets)
+}
+
+// isOverlayRemediationOperation admits an operation of a program that touches
+// no file but the format-gated overlay files under a bound overlay root. An
+// operation whose files are unknown, that starts a program or that reaches the
+// network is not admitted.
+func isOverlayRemediationOperation(ctx context.Context, deps EngineDeps, sess *api.Session, eval rules.EvalContext, bound toolcontract.BoundOperation, args map[string]any) bool {
+	if bound.Pure() {
+		return true
+	}
+	classes := bound.Effects().Classes()
+	reads := slices.Equal(classes, []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly})
+	if !reads && !slices.Equal(classes, []toolcontract.CommandEffectClass{toolcontract.CommandMutation}) {
 		return false
 	}
+	paths, known := toolcontract.CommandPathsFrom(args)
+	targets := append(append(paths.Reads, paths.Writes...), declaredPathTargets(ctx, deps, sess, eval.ToolName, args)...)
+	if len(targets) == 0 {
+		return known && reads
+	}
+	return overlayRemediationTargets(ctx, deps, sess, eval, targets)
+}
+
+func overlayRemediationTargets(ctx context.Context, deps EngineDeps, sess *api.Session, eval rules.EvalContext, targets []string) bool {
 	tctx, ok := overlayRemediationToolContext(ctx, deps, sess)
 	if !ok {
 		return false

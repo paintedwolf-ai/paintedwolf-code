@@ -17,7 +17,7 @@ func detectorChoices() []invariants.Exemption {
 			detectorRules+"supply-chain/rules/registry-credential-store.yml#/detection/selection_node_token/Image",
 			detectorRules+"supply-chain/rules/registry-redirect.yml#/detection/selection_node/Image",
 		), Reason: "Publication, package removal and registry configuration inspect different command grammars. The executables supporting each grammar may change independently."},
-		{Key: yamlParticipants([]string{"chmod", "chown", "code_rewrite", "copy", "delete", "edit", "git_restore", "jq_edit", "move", "replace_lines", "write"},
+		{Key: yamlParticipants([]string{"chmod", "chown", "copy", "delete", "git_restore", "move", "write"},
 			detectorRules+"structured-action-outcomes/rules/native-path-binary-shadow.yml#/detection/selection/Tool",
 			detectorRules+"structured-action-outcomes/rules/native-security-config.yml#/detection/selection/Tool",
 			detectorRules+"structured-action-outcomes/rules/native-service-definition.yml#/detection/selection/Tool",

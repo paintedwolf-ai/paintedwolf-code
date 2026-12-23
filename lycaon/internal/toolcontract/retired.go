@@ -47,6 +47,12 @@ func RetiredEditor(name string) bool {
 	return ok && retirement.PriorEffect == nativemanifest.RetiredEditsFiles
 }
 
+// RetiredEditors lists the retired tools that changed the content of existing
+// files, sorted.
+func RetiredEditors() []string {
+	return slices.DeleteFunc(slices.Clone(RetiredNames()), func(name string) bool { return !RetiredEditor(name) })
+}
+
 func retiredWithoutRow(name string) bool {
 	_, live := Lookup(name)
 	return !live && !IsCommandOperation(name)
@@ -67,7 +73,11 @@ type RetiredToolError struct {
 }
 
 func (e *RetiredToolError) Error() string {
-	return fmt.Sprintf("%s names retired tool %q", e.Site, e.Tool)
+	text := fmt.Sprintf("%s names retired tool %q", e.Site, e.Tool)
+	if len(e.Retirement.Successors) > 0 {
+		text += "; use " + strings.Join(e.Retirement.Successors, " or ")
+	}
+	return text
 }
 
 // RetiredUse refuses an authored name that the host retired. A name still live

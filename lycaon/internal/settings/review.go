@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 	"gopkg.in/yaml.v3"
 )
@@ -222,14 +222,13 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	return nil
 }
 
-// MatchesReviewPath reports whether tool/path requires human edit review.
+// MatchesReviewPath reports whether a change of path requires human edit
+// review. names are the tool names a rule may use for the change.
 // A rule paused by DisabledUntil is inert until that instant passes.
-// edits says the change is to a file that exists, which is what a rule naming a
-// retired editing tool covers.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string, edits bool) bool {
+func (cfg ReviewConfig) MatchesReviewPath(names []string, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool && !(edits && toolcontract.RetiredEditor(r.Tool)) {
+		if r.Tool != "" && !slices.Contains(names, r.Tool) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {

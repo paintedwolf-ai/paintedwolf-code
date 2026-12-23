@@ -16,7 +16,7 @@ modified: '2026-09-22'
 logsource: {product: lycaon, service: tool_exec}
 detection:
   selection:
-    Tool: [write, edit, replace_lines, code_rewrite, jq_edit, copy, move, delete, git_restore, git_checkout, git_merge, git_stash]
+    Tool: [write, copy, move, delete, git_restore, git_checkout, git_merge, git_stash]
     TargetFile|re:
       - '^~[/][.]gitconfig$'
       - '^~[/][.]config/git/config$'

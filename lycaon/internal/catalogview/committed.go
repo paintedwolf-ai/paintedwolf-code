@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 )
 
 // ForCommitted omits invalid non-stock packs and records diagnostics; stock failures are fatal.
@@ -15,7 +16,8 @@ func (c *Cache) ForCommitted(ctx context.Context, eff *extpacks.EffectiveCatalog
 	return c.isolate(ctx, eff, nil)
 }
 
-// ForCandidate requires protected packs to compile and isolates other invalid packs.
+// ForCandidate requires protected packs to compile and to name no retired tool,
+// and isolates other invalid packs.
 func (c *Cache) ForCandidate(
 	ctx context.Context,
 	eff *extpacks.EffectiveCatalog,
@@ -27,7 +29,20 @@ func (c *Cache) ForCandidate(
 			keep[id] = true
 		}
 	}
-	return c.isolate(ctx, eff, keep)
+	view, committed, err := c.isolate(ctx, eff, keep)
+	if err != nil {
+		return nil, nil, err
+	}
+	var refused []toolvocab.RetiredUse
+	for _, use := range view.RetiredUses {
+		if keep[use.Pack] {
+			refused = append(refused, use)
+		}
+	}
+	if err := toolvocab.RefuseRetired(refused); err != nil {
+		return nil, nil, fmt.Errorf("catalogview tool vocabulary: %w", err)
+	}
+	return view, committed, nil
 }
 
 func (c *Cache) isolate(
@@ -175,9 +190,13 @@ func (c *Cache) InForce(ctx context.Context, eff *extpacks.EffectiveCatalog) *ex
 	if c == nil || eff == nil {
 		return eff
 	}
-	_, committed, err := c.ForCommitted(ctx, eff)
+	view, committed, err := c.ForCommitted(ctx, eff)
 	if err != nil || committed == nil {
 		return eff
 	}
-	return committed
+	diags := make([]extpacks.Diagnostic, len(view.RetiredUses))
+	for i, use := range view.RetiredUses {
+		diags[i] = extpacks.Diagnostic{Code: extpacks.DiagRetiredToolNamed, PackID: use.Pack, Message: use.Err.Error()}
+	}
+	return committed.WithDiagnostics(diags)
 }

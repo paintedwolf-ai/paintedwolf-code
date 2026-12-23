@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -57,6 +58,11 @@ func loadSchemaUnits(eff *EffectiveCatalog, prefix string) (*toolschema.Config, 
 				PackID:  u.WinnerPackID,
 				Message: fmt.Sprintf("invalid tool schema stem %q", stem),
 			})
+			continue
+		}
+		if retired, ok := toolcontract.Retired(stem); ok && prefix == toolSchemaUnitPrefix && !IsStockPackID(u.WinnerPackID) {
+			use := &toolcontract.RetiredToolError{Site: id, Tool: stem, Retirement: retired}
+			diags = append(diags, Diagnostic{Code: DiagRetiredToolNamed, UnitID: id, PackID: u.WinnerPackID, Message: use.Error()})
 			continue
 		}
 		entry, err := toolschema.ParseEntry(stem, u.Content)
