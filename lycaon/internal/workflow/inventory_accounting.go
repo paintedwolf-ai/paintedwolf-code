@@ -47,9 +47,12 @@ type InventoryAccountRow struct {
 
 // InventoryAccountingResult is the typed result of scan accounting preview.
 type InventoryAccountingResult struct {
+	PassID                 string                  `json:"-"`
+	ScopeComplete          bool                    `json:"-"`
+	IsSubtotal             bool                    `json:"-"`
 	ScanIDs                []string                `json:"scan_ids"`
 	InventoryRevision      string                  `json:"inventory_revision"`
-	WorkflowRevision       string                  `json:"workflow_revision"`
+	WorkflowRevision       int64                   `json:"workflow_revision"`
 	TotalGroups            int                     `json:"total_groups"`
 	CandidateState         string                  `json:"candidate_state"`
 	CandidateGroups        int                     `json:"candidate_groups"`
@@ -67,9 +70,9 @@ type InventoryAccountingResult struct {
 }
 
 // PreviewAccounting computes the pure read-only set-aside preview for the
-// session's active workflow run under the workflow lock and revision check.
-// It records nothing.
-func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID string, selector scanfindings.SetAside, expectedRevision string) (InventoryAccountingResult, error) {
+// session's active workflow run under the workflow lock and revision check,
+// resolving root scope before computing groups and rows. It records nothing.
+func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID, rootCanonicalPath string, selector scanfindings.SetAside, expectedRevision string) (InventoryAccountingResult, error) {
 	if m == nil || m.Runs == nil {
 		return InventoryAccountingResult{}, &toolrejection.ToolReject{
 			Code: ScanAccountingNotInWorkflowCode,
@@ -106,12 +109,39 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 	if !inventory.Settled {
 		return InventoryAccountingResult{}, &toolrejection.ToolReject{Code: workflowreview.SubmitVerdictScansPendingCode}
 	}
-	ids := make([]string, 0, len(inventory.Scans))
-	for _, scan := range inventory.Scans {
-		ids = append(ids, scan.ID)
+	// Resolve root scope BEFORE computing groups and accounting rows.
+	scopedScans := inventory.Scans
+	scopeComplete := true
+	isSubtotal := false
+	if rootCanonicalPath != "" {
+		filtered := make([]api.CodeScan, 0, len(inventory.Scans))
+		for _, sc := range inventory.Scans {
+			if sc.CanonicalPath == rootCanonicalPath {
+				filtered = append(filtered, sc)
+			} else {
+				isSubtotal = true
+			}
+		}
+		scopedScans = filtered
+		if len(scopedScans) == 0 && len(inventory.Scans) > 0 {
+			scopeComplete = false
+			isSubtotal = true
+		}
+	}
+	var passID string
+	ids := make([]string, 0, len(scopedScans))
+	for _, sc := range scopedScans {
+		ids = append(ids, sc.ID)
+		if passID == "" && sc.AssessmentID != "" {
+			passID = sc.AssessmentID
+		}
+		if sc.CoverageStatus != api.ScanCoverageComplete {
+			scopeComplete = false
+			isSubtotal = true
+		}
 	}
 	slices.Sort(ids)
-	revision, err := scanfindings.InventoryRevision(inventory.Scans)
+	revision, err := scanfindings.InventoryRevision(scopedScans)
 	if err != nil {
 		return InventoryAccountingResult{}, err
 	}
@@ -121,6 +151,11 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 			Data: map[string]any{"inventory_revision": revision},
 		}
 	}
+	scopedGroups := inventory.Groups
+	if rootCanonicalPath != "" {
+		scopedFindings := scanfindings.InventoryFindings(scopedScans)
+		scopedGroups = scanfindings.InventoryGroups(scopedFindings)
+	}
 	verdicts, err := workflowpresentation.ReviewVerdicts(ctx, m.Verdicts, run, manifest)
 	if err != nil {
 		return InventoryAccountingResult{}, err
@@ -129,14 +164,17 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 	for _, claim := range workflowpresentation.ReconcileClaims(verdicts) {
 		linked = append(linked, claim.ScanGroupIDs...)
 	}
-	account := scanfindings.AccountInventory(inventory.Groups, linked, workflowpresentation.RunSetAsides(verdicts))
-	candidate, candidateState, err := m.candidateInventory(ctx, run, manifest, inventory)
+	account := scanfindings.AccountInventory(scopedGroups, linked, workflowpresentation.RunSetAsides(verdicts))
+	scopedInventory := inventory
+	scopedInventory.Scans = scopedScans
+	scopedInventory.Groups = scopedGroups
+	candidate, candidateState, err := m.candidateInventory(ctx, run, manifest, scopedInventory)
 	if err != nil {
 		return InventoryAccountingResult{}, err
 	}
-	rows := make([]InventoryAccountRow, 0, len(inventory.Groups))
+	rows := make([]InventoryAccountRow, 0, len(scopedGroups))
 	selected, locationless, mixed := 0, 0, 0
-	for _, g := range inventory.Groups {
+	for _, g := range scopedGroups {
 		status := "unaccounted"
 		if account.Linked[g.ID] {
 			status = "accepted_claim"
@@ -165,6 +203,9 @@ func (m *InventoryAccounting) PreviewAccounting(ctx context.Context, sessionID s
 		})
 	}
 	return InventoryAccountingResult{
+		PassID:                 passID,
+		ScopeComplete:          scopeComplete,
+		IsSubtotal:             isSubtotal,
 		ScanIDs:                ids,
 		InventoryRevision:      revision,
 		WorkflowRevision:       run.Revision,

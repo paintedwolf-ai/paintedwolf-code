@@ -15,6 +15,9 @@ func sortPassesDesc(passes []PassRecord) {
 		if c := cmp.Compare(b.StartedAt, a.StartedAt); c != 0 {
 			return c
 		}
+		if c := cmp.Compare(b.StartOrder, a.StartOrder); c != 0 {
+			return c
+		}
 		return cmp.Compare(b.PassID, a.PassID)
 	})
 }
@@ -23,7 +26,15 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 	if len(roots) == 0 {
 		return "[]"
 	}
-	raw, err := json.Marshal(roots)
+	type logicalRoot struct {
+		RootID      string `json:"root_id"`
+		Incarnation string `json:"incarnation"`
+	}
+	projected := make([]logicalRoot, 0, len(roots))
+	for _, r := range roots {
+		projected = append(projected, logicalRoot{RootID: r.RootID, Incarnation: r.Incarnation})
+	}
+	raw, err := json.Marshal(projected)
 	if err != nil {
 		return "[]"
 	}
@@ -31,104 +42,31 @@ func encodeRequiredRoots(roots []RequiredRoot) string {
 }
 
 func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]PassRecord, error) {
-	if p.Passes != nil {
-		passes, err := p.Passes.ListPassesForRoot(ctx, scope.RootID)
-		if err != nil {
-			return nil, err
-		}
-		out := append([]PassRecord(nil), passes...)
-		sortPassesDesc(out)
-		return out, nil
-	}
-	return p.synthesizePassesFromRuns(ctx, []RootScope{scope})
-}
-
-func (p *Provider) loadAllPasses(ctx context.Context, roots []RootScope) ([]PassRecord, error) {
-	if p.Passes != nil {
-		passes, err := p.Passes.ListAllPasses(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := append([]PassRecord(nil), passes...)
-		sortPassesDesc(out)
-		return out, nil
-	}
-	return p.synthesizePassesFromRuns(ctx, roots)
-}
-
-func (p *Provider) synthesizePassesFromRuns(ctx context.Context, roots []RootScope) ([]PassRecord, error) {
-	if p.Coordinator == nil {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
 	}
-	paths := make([]string, 0, len(roots))
-	rootByPath := map[string]RootScope{}
-	for _, r := range roots {
-		if r.CanonicalPath != "" {
-			paths = append(paths, r.CanonicalPath)
-			rootByPath[r.CanonicalPath] = r
-		}
-	}
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	scans, err := p.Coordinator.List(ctx, paths, 500)
+	passes, err := p.Passes.ListPassesForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation)
 	if err != nil {
 		return nil, err
 	}
-	type acc struct {
-		pass     PassRecord
-		roots    map[string]RequiredRoot
-		allDone  bool
-		allValid bool
-	}
-	byPass := map[string]*acc{}
-	for _, s := range scans {
-		passID := s.AssessmentID
-		if passID == "" {
+	out := make([]PassRecord, 0, len(passes))
+	for _, pass := range passes {
+		if pass.ProjectID != scope.ProjectID {
 			continue
 		}
-		started := s.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
-		if s.StartedAt != nil && !s.StartedAt.IsZero() {
-			started = s.StartedAt.UTC().Format("2006-01-02T15:04:05Z07:00")
-		}
-		entry, ok := byPass[passID]
-		if !ok {
-			entry = &acc{
-				pass:     PassRecord{PassID: passID, StartedAt: started},
-				roots:    map[string]RequiredRoot{},
-				allDone:  true,
-				allValid: true,
+		if scope.RootIncarnation != "" {
+			matchedInc := false
+			for _, rr := range pass.RequiredRoots {
+				if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
+					matchedInc = true
+					break
+				}
 			}
-			byPass[passID] = entry
+			if !matchedInc {
+				continue
+			}
 		}
-		if started < entry.pass.StartedAt {
-			entry.pass.StartedAt = started
-		}
-		if rs, found := rootByPath[s.CanonicalPath]; found && rs.RootID != "" {
-			entry.roots[rs.RootID] = RequiredRoot{RootID: rs.RootID, Incarnation: rs.RootIncarnation}
-		}
-		if s.Status == api.CodeScanStatusPending || s.Status == api.CodeScanStatusRunning {
-			entry.allDone = false
-			entry.allValid = false
-		} else if s.Status != api.CodeScanStatusComplete || s.CoverageStatus != api.ScanCoverageComplete {
-			entry.allValid = false
-		}
-	}
-	out := make([]PassRecord, 0, len(byPass))
-	for _, entry := range byPass {
-		reqRoots := make([]RequiredRoot, 0, len(entry.roots))
-		for _, rr := range entry.roots {
-			reqRoots = append(reqRoots, rr)
-		}
-		slices.SortFunc(reqRoots, func(a, b RequiredRoot) int { return cmp.Compare(a.RootID, b.RootID) })
-		entry.pass.RequiredRoots = reqRoots
-		if entry.allDone {
-			entry.pass.State = "settled"
-		} else {
-			entry.pass.State = "running"
-		}
-		entry.pass.Complete = entry.allValid && len(reqRoots) > 0
-		out = append(out, entry.pass)
+		out = append(out, pass)
 	}
 	sortPassesDesc(out)
 	return out, nil
@@ -153,8 +91,8 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 }
 
 // readScanCurrentAssessment returns the latest pass with complete = 1,
-// ordered started_at DESC, pass_id DESC. It never assembles an assessment from
-// the newest scan_runs row of each root.
+// ordered started_at DESC, start_order DESC, pass_id DESC. It never assembles
+// an assessment from the newest scan_runs row of each root.
 func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
@@ -176,7 +114,7 @@ func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScop
 }
 
 // readScanLatestAttempt returns the newest pass in any state, ordered
-// started_at DESC, pass_id DESC.
+// started_at DESC, start_order DESC, pass_id DESC.
 func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, error) {
 	passes, err := p.loadRootPasses(ctx, scope)
 	if err != nil {
@@ -195,59 +133,64 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 	}}, nil
 }
 
-// readScanStatus returns session-level pass status and open counts by closed
-// severity set (zero counts included), carrying no details, paths, or rules.
-func (p *Provider) readScanStatus(ctx context.Context, roots []RootScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-	passes, err := p.loadAllPasses(ctx, roots)
+// readScanStatus returns session-level pass status and open/reopened counts by
+// closed severity set (zero counts included), authorized by session and project
+// authority independently of root mounting. Counts are computed per pass from
+// the authoritative pass inventory (PassScans) rather than a capped scan page.
+func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, _ recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
+	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
+		return nil, nil
+	}
+	allPasses, err := p.Passes.ListPassesForProject(ctx, scope.ProjectID)
 	if err != nil {
 		return nil, err
+	}
+	sortPassesDesc(allPasses)
+	passes := make([]PassRecord, 0, len(allPasses))
+	for _, pass := range allPasses {
+		if pass.ProjectID == scope.ProjectID && len(pass.RequiredRoots) > 0 {
+			passes = append(passes, pass)
+		}
 	}
 	if len(passes) == 0 {
 		return nil, nil
 	}
-	var currentID, latestID string
-	latestID = passes[0].PassID
+	countsByPass := make(map[string]map[string]int64, len(passes))
+	for _, pass := range passes {
+		passScans, err := p.Passes.PassScans(ctx, pass.PassID)
+		if err != nil {
+			return nil, err
+		}
+		counts := map[string]int64{}
+		for _, s := range passScans {
+			if s.Status != api.CodeScanStatusComplete {
+				continue
+			}
+			if len(s.Findings) > 0 {
+				for _, f := range s.Findings {
+					if f.Properties != nil && f.Properties.Lycaon != nil &&
+						(f.Properties.Lycaon.Disposition == api.FindingDispositionFP ||
+							f.Properties.Lycaon.Disposition == api.FindingDispositionAcceptedRisk) {
+						continue
+					}
+					sev := normalizeSeverity(f.Level)
+					counts[sev]++
+				}
+			} else {
+				for lvl, n := range s.FindingsByLevel {
+					sev := normalizeSeverity(api.FindingLevel(lvl))
+					counts[sev] += int64(n)
+				}
+			}
+		}
+		countsByPass[pass.PassID] = counts
+	}
+	var currentID string
+	latestID := passes[0].PassID
 	for _, pass := range passes {
 		if pass.Complete {
 			currentID = pass.PassID
 			break
-		}
-	}
-	countsByPass := map[string]map[string]int64{}
-	if p.Coordinator != nil {
-		paths := make([]string, 0, len(roots))
-		for _, r := range roots {
-			if r.CanonicalPath != "" {
-				paths = append(paths, r.CanonicalPath)
-			}
-		}
-		if len(paths) > 0 {
-			scans, err := p.Coordinator.List(ctx, paths, 500)
-			if err != nil {
-				return nil, err
-			}
-			for _, s := range scans {
-				if s.AssessmentID == "" || s.Status != api.CodeScanStatusComplete {
-					continue
-				}
-				if countsByPass[s.AssessmentID] == nil {
-					countsByPass[s.AssessmentID] = map[string]int64{}
-				}
-				if len(s.Findings) > 0 {
-					for _, f := range s.Findings {
-						if f.Properties != nil && f.Properties.Lycaon != nil && f.Properties.Lycaon.Disposition != "" && f.Properties.Lycaon.Disposition != api.FindingDispositionOpen {
-							continue
-						}
-						sev := normalizeSeverity(f.Level)
-						countsByPass[s.AssessmentID][sev]++
-					}
-				} else {
-					for lvl, n := range s.FindingsByLevel {
-						sev := normalizeSeverity(api.FindingLevel(lvl))
-						countsByPass[s.AssessmentID][sev] += int64(n)
-					}
-				}
-			}
 		}
 	}
 	rows := make([]recordrelations.ScanStatusRow, 0, len(passes)*len(ClosedSeverities))

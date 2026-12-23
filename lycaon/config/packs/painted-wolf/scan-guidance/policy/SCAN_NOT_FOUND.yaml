@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - command
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_discovery, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
@@ -19,6 +19,7 @@ instead: 'Preserve bound scan_ids; resolve unbound ids from scan_runs before que
 x-paintedwolf-scenarios:
   - id: default
     vars:
+      database_discovery: '"$db/app.db"'
       profile: coordinator
       scan_id: deadbeef
       tool: command

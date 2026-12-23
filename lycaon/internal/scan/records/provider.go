@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -21,6 +22,7 @@ var ClosedSeverities = []string{"critical", "high", "medium", "low", "info", "un
 // RootScope binds a root database's scan readers to one root's identity and
 // visibility state.
 type RootScope struct {
+	ProjectID       string
 	RootID          string
 	RootIncarnation string
 	CanonicalPath   string
@@ -32,11 +34,27 @@ type RootScope struct {
 	Partial bool
 }
 
-// PassStore supplies frozen pass metadata and per-pass completeness.
+// SessionSummaryScope authorizes session-level scan_status summary reads
+// independently of whether project roots are mounted in the session. Summary
+// rows expose only aggregate pass status and open/reopened counts by closed
+// severity, never finding details, paths, or rules, and never serve as
+// recipient workflow gate proofs.
+type SessionSummaryScope struct {
+	ProjectID  string
+	SessionID  string
+	Authorized bool
+}
+
+// PassStore supplies durable frozen pass metadata, owner-scoped pass and scan
+// queries, per-pass scan inventories, and direct scan-to-pass resolution.
+// In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
-	ListPassesForRoot(ctx context.Context, rootID string) ([]PassRecord, error)
-	ListAllPasses(ctx context.Context) ([]PassRecord, error)
-	GetFullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
+	ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
+	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]PassRecord, error)
+	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error)
+	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
+	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
+	FullPass(ctx context.Context, passID string) (*scanbase.FullPass, error)
 }
 
 // AccountingRow is one group's read-only accounting preview row.
@@ -49,17 +67,22 @@ type AccountingRow struct {
 	MixedLocations bool
 }
 
-// AccountingPreview is the pure read-only result of workflow scan accounting.
+// AccountingPreview is the pure read-only result of workflow scan accounting
+// scoped to one root before computing rows.
 type AccountingPreview struct {
+	PassID            string
 	InventoryRevision string
 	WorkflowRevision  string
+	ScopeComplete     bool
+	IsSubtotal        bool
 	Rows              []AccountingRow
 }
 
 // AccountingPreviewer computes the pure read-only set-aside preview for a
-// session's active workflow run without recording any state.
+// session's active workflow run scoped to rootCanonicalPath without recording
+// any state.
 type AccountingPreviewer interface {
-	PreviewAccounting(ctx context.Context, sessionID string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
+	PreviewAccounting(ctx context.Context, sessionID, rootCanonicalPath string, selector scanfindings.SetAside, expectedRevision string) (AccountingPreview, error)
 }
 
 // Provider wires internal/scan and optional workflow accounting into the
@@ -74,36 +97,42 @@ type Provider struct {
 	// ArtifactDigest resolves the current content digest for a (rootID, path)
 	// pair when populating historical correlation metadata on scan_findings.
 	ArtifactDigest func(rootID, path string) string
+	// ScopedScanLimit caps the number of authorized scans returned by one
+	// unfiltered root scan listing before marking incomplete evidence. Zero
+	// defaults to 500.
+	ScopedScanLimit int
 }
 
-// BindRoot attaches all 11 per-root scan relation readers scoped to scope.
+// BindRoot attaches all 11 per-root scan relation readers scoped to scope,
+// sharing bounded pass-membership work across a single statement context.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
 	if readers == nil || p == nil {
 		return
 	}
+	cache := &statementScopeCache{}
 	readers.ScanPasses = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanPassesRow, error) {
 		return p.readScanPasses(ctx, scope, req)
 	}
 	readers.ScanRuns = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanRunsRow, error) {
-		return p.readScanRuns(ctx, scope, req)
+		return p.readScanRuns(ctx, scope, cache, req)
 	}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
-		return p.readScanFindings(ctx, scope, req)
+		return p.readScanFindings(ctx, scope, cache, req)
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, error) {
-		return p.readScanGroups(ctx, scope, req)
+		return p.readScanGroups(ctx, scope, cache, req)
 	}
 	readers.ScanCoverage = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCoverageRow, error) {
-		return p.readScanCoverage(ctx, scope, req)
+		return p.readScanCoverage(ctx, scope, cache, req)
 	}
 	readers.ScanTotals = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsRow, error) {
-		return p.readScanTotals(ctx, scope, req)
+		return p.readScanTotals(ctx, scope, cache, req)
 	}
 	readers.ScanTotalsForPass = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanTotalsForPassRow, error) {
-		return p.readScanTotalsForPass(ctx, scope, req)
+		return p.readScanTotalsForPass(ctx, scope, cache, req)
 	}
 	readers.ScanComparison = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, error) {
-		return p.readScanComparison(ctx, scope, req)
+		return p.readScanComparison(ctx, scope, cache, req)
 	}
 	readers.ScanCurrentAssessment = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
 		return p.readScanCurrentAssessment(ctx, scope, req)
@@ -116,14 +145,30 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 }
 
-// BindSession attaches the session-level scan_status reader for records.db.
-func (p *Provider) BindSession(readers *recordrelations.Readers, projectRoots []RootScope) {
+type resolvedScanPass struct {
+	passID string
+	ok     bool
+}
+
+type statementScopeCache struct {
+	mu            sync.Mutex
+	stmt          *recordrelations.StatementScope
+	passes        []PassRecord
+	allowedPasses map[string]bool
+	passesLoaded  bool
+	scanPass      map[string]resolvedScanPass
+}
+
+// BindSession attaches the session-level scan_status reader for records.db
+// authorized by session and project scope independently of root mounting.
+func (p *Provider) BindSession(readers *recordrelations.Readers, scope SessionSummaryScope) {
 	if readers == nil || p == nil {
 		return
 	}
-	roots := append([]RootScope(nil), projectRoots...)
+	scope.ProjectID = strings.TrimSpace(scope.ProjectID)
+	scope.SessionID = strings.TrimSpace(scope.SessionID)
 	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, error) {
-		return p.readScanStatus(ctx, roots, req)
+		return p.readScanStatus(ctx, scope, req)
 	}
 }
 

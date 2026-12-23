@@ -320,7 +320,7 @@ type InvocationFiles struct {
 type InvocationHost struct {
 	Databases         *workspace.Frame                             `json:"-"`
 	RecordReaders     *recordrelations.Readers                     `json:"-"`
-	RootRecordReaders func(rootID string) *recordrelations.Readers `json:"-"`
+	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
