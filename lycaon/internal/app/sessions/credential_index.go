@@ -74,9 +74,13 @@ type credentialRoot struct {
 	failure        credentialRootFailure
 	full           bool
 	fullReq        credentialFullRequest
-	pending        credentialPendingStream
-	credPending    credentialPendingStream
-	running        bool
+	// evidence is what the last passes read; unconfirmed lists the paths a
+	// waiter found changed on disk and that no step has read again yet.
+	evidence    repochange.Evidence
+	unconfirmed map[string]struct{}
+	pending     credentialPendingStream
+	credPending credentialPendingStream
+	running     bool
 	// applying marks a step taken off the queue but not yet settled.
 	applying         bool
 	cancel           context.CancelFunc
@@ -112,25 +116,28 @@ type credentialStep struct {
 	isCredStream      bool
 	triggerStream     string
 	full              bool
-	paths             []string
-	publication       <-chan struct{}
-	inputEpoch        repochange.Epoch
-	earliestEpoch     uint64
-	openingEpoch      uint64
-	coverage          repochange.CredentialWatchCoverage
-	coverageCause     credentialStepCause
-	producerReason    credentialProducerReason
-	selectedScope     string
-	scopeCount        int
-	scopeMaxDepth     int
-	rootIncluded      bool
-	queueSize         int
-	oldestAgeMS       int64
-	discardedPreCut   int
-	jobSeq            uint64
-	stepNumber        uint64
-	ownerCallID       string
-	ownerRole         string
+	// reread reads the paths a waiter found changed, entering only folders
+	// that were never listed.
+	reread          bool
+	paths           []string
+	publication     <-chan struct{}
+	inputEpoch      repochange.Epoch
+	earliestEpoch   uint64
+	openingEpoch    uint64
+	coverage        repochange.CredentialWatchCoverage
+	coverageCause   credentialStepCause
+	producerReason  credentialProducerReason
+	selectedScope   string
+	scopeCount      int
+	scopeMaxDepth   int
+	rootIncluded    bool
+	queueSize       int
+	oldestAgeMS     int64
+	discardedPreCut int
+	jobSeq          uint64
+	stepNumber      uint64
+	ownerCallID     string
+	ownerRole       string
 }
 
 type credentialIndex struct {
@@ -272,10 +279,16 @@ func (c *credentialFiles) Current(ctx context.Context, projectID string) (bool, 
 		return false, err
 	}
 	defer finish()
-	return c.index.projectCurrent(ctx, projectID)
+	current, err := c.index.projectCurrent(ctx, projectID)
+	if err != nil || !current {
+		return false, err
+	}
+	changed, err := c.index.confirmProject(ctx, projectID, false)
+	return err == nil && !changed, err
 }
 
-// Await returns once every admitted root of the project is current. A waiter
+// Await returns once every admitted root of the project is current on disk, as
+// of the call. A waiter
 // that stops early leaves the builds running. A session's wait on a root is
 // shown once it has lasted credentialWaitShown.
 func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) error {
@@ -289,6 +302,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	defer finish()
 	ctx = observability.WithCallIdentity(ctx, callIdentityForWait(ctx, wait))
 	shownAt := c.index.now().Add(credentialWaitShown)
+	confirmed := false
 	for {
 		roots, err := c.index.admit(ctx, wait.ProjectID)
 		if err != nil {
@@ -304,6 +318,18 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		if replaced {
 			continue
+		}
+		if !confirmed {
+			// One comparison per call is enough: whatever it finds is read after
+			// the call began.
+			changed, err := c.index.confirmProject(ctx, wait.ProjectID, true)
+			if err != nil {
+				return err
+			}
+			confirmed = true
+			if changed {
+				continue
+			}
 		}
 		// Recheck root membership and all relevant epochs together after waiting.
 		current, err := c.index.projectCurrent(ctx, wait.ProjectID)
@@ -629,6 +655,9 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 		if !root.ready || root.full || needsCoverageRepair {
 			return i.nextFullStepLocked(root, cov, now, needsCoverageRepair), true
 		}
+		if len(root.unconfirmed) > 0 {
+			return root.nextRereadLocked(cov), true
+		}
 		if step, ok, retry := i.nextStreamStepLocked(root, &root.credPending, root.credEpoch, cov, true, now); ok || retry {
 			if retry {
 				continue
@@ -661,6 +690,7 @@ func (i *credentialIndex) nextFullStepLocked(root *credentialRoot, cov repochang
 	qSize := root.pending.len() + root.credPending.len()
 	oldestMS := max(root.pending.oldestAgeMS(now), root.credPending.oldestAgeMS(now))
 	root.full, root.fullReq = false, credentialFullRequest{}
+	clear(root.unconfirmed)
 	epoch := repochange.CurrentEpochByKey(root.physicalKey)
 	credEpoch := repochange.CurrentCredentialEpochByKey(root.physicalKey)
 	discarded := root.pending.discardUpTo(epoch) + root.credPending.discardUpTo(credEpoch)
@@ -871,7 +901,11 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	if step.full {
 		paths = []string{"."}
 	}
-	err = i.scanner().refresh(stepCtx, root, paths, stats)
+	if step.reread {
+		err = i.scanner().reread(stepCtx, root, paths, stats)
+	} else {
+		err = i.scanner().refresh(stepCtx, root, paths, stats)
+	}
 	if err == nil {
 		i.reportWorkUnit(root, 1)
 	}

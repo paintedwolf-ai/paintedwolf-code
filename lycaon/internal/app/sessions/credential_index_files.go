@@ -120,6 +120,9 @@ type credentialScanner struct {
 	reportWork  func(*credentialRoot, uint64)
 	leaseParent func() *descriptors.Lease
 	newBatch    func(*credentialRoot, *credentialStepStats) *credentialBatch
+	// listed is set for a reread. It collects the folders that listings name,
+	// and folders with evidence of their own are not entered.
+	listed map[string]bool
 }
 
 func (i *credentialIndex) scanner() credentialScanner {
@@ -196,6 +199,7 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 
 	var seedToken uint64
 	if path == "." {
+		root.evidence.Reset()
 		seedToken = repochange.BeginCredentialSeed(root.path)
 	}
 	seen := map[string]bool{}
@@ -505,6 +509,9 @@ func (s credentialScanner) walkAnchoredDir(
 		}
 		return err
 	}
+	if err := root.evidence.ReadFolder(rel, dir.listing); err != nil {
+		return qualifyAnchoredPathError(rel, err)
+	}
 	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, abs, batch, stats, seen)
 	dir.closeListing()
 	if err != nil {
@@ -640,6 +647,16 @@ func (s credentialScanner) descendAnchoredSubdirs(
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
+	if s.listed != nil {
+		unread := subdirs[:0]
+		for _, child := range subdirs {
+			s.listed[child.rel] = true
+			if !root.evidence.HasFolder(child.rel) {
+				unread = append(unread, child)
+			}
+		}
+		subdirs = unread
+	}
 	if len(subdirs) == 0 || ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -742,17 +759,19 @@ func (s credentialScanner) readAnchoredFile(
 	if lstatInfo.Size() > credentialFileBytes {
 		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: lstatInfo}
 	}
-	raw, info, err := s.fs.readFile(rel, parentDir, name, lstatInfo)
+	read, err := s.fs.readFile(rel, parentDir, name, lstatInfo)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
 	case errors.Is(err, errCredentialFileOversize):
-		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: info}
+		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: read.info}
 	case errors.Is(err, errCredentialIdentityMismatch):
 		return false, err
 	case err != nil:
 		return false, qualifyAnchoredPathError(rel, err)
 	}
+	raw := read.raw
+	root.evidence.ReadFile(rel, read.info, read.floor)
 	if stats != nil {
 		stats.bytes.Add(int64(len(raw)))
 	}

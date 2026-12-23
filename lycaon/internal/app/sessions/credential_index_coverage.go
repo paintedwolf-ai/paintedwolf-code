@@ -57,7 +57,7 @@ func (i *credentialIndex) sampleCoverage(rootPath string) repochange.CredentialW
 // pre-resolved root.physicalKey so zero filesystem canonicalization runs under
 // i.mu. Requires i.mu.
 func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) bool {
-	return root.ready && !root.full && root.err == nil && root.pending.empty() && root.credPending.empty() && !root.applying &&
+	return root.ready && !root.full && root.err == nil && len(root.unconfirmed) == 0 && root.pending.empty() && root.credPending.empty() && !root.applying &&
 		!root.coverageInvalid(cov, i.now()) &&
 		repochange.EpochCurrentByKey(root.physicalKey, root.epoch) &&
 		repochange.CredentialEpochCurrentByKey(root.physicalKey, root.credEpoch)
@@ -80,7 +80,7 @@ type pendingIrrelevantProof struct {
 // affect credential screening. Uses pre-resolved root.physicalKey so zero
 // filesystem canonicalization runs under i.mu or d.mu. Requires i.mu.
 func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) (pendingIrrelevantProof, bool) {
-	if !root.ready || root.full || root.err != nil || !root.pending.empty() || !root.credPending.empty() || root.applying || root.coverageInvalid(cov, i.now()) {
+	if !root.ready || root.full || root.err != nil || len(root.unconfirmed) > 0 || !root.pending.empty() || !root.credPending.empty() || root.applying || root.coverageInvalid(cov, i.now()) {
 		return pendingIrrelevantProof{}, false
 	}
 	if root.physicalKey == "" || !hasValidRootFSIdentity(root.fsIdentity()) {

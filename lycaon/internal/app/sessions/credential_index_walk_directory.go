@@ -106,7 +106,7 @@ type credentialWalkFS struct {
 	readDir func(rel string, listing *os.File, n int) ([]fs.DirEntry, error)
 	// readFile reads the regular file name, at rel, beneath parent. It must
 	// still be the file expect describes, and is read up to credentialFileBytes.
-	readFile func(rel string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error)
+	readFile func(rel string, parent *os.Root, name string, expect fs.FileInfo) (credentialRead, error)
 	// openAnchor pins a root directory for later anchored access.
 	openAnchor func(capacity anchorCapacity, path string) (*pinnedRootAnchor, error)
 	// probe proves that structural changes beneath a pinned root touched no
@@ -120,7 +120,7 @@ func osCredentialWalkFS() credentialWalkFS {
 		lstatPath: os.Lstat,
 		openChild: openCheckedChild,
 		readDir:   func(_ string, listing *os.File, n int) ([]fs.DirEntry, error) { return listing.ReadDir(n) },
-		readFile: func(_ string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
+		readFile: func(_ string, parent *os.Root, name string, expect fs.FileInfo) (credentialRead, error) {
 			return readAnchoredRegularFile(parent, name, expect)
 		},
 		openAnchor: openPinnedRootAnchor,
@@ -137,28 +137,38 @@ func openCheckedChild(parent *os.Root, handle *os.File, name string) (*os.Root, 
 	return nil, listing, err
 }
 
-func readAnchoredRegularFile(parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error) {
+// credentialRead is one file's bytes with what the platform said about the
+// file just before they were read.
+type credentialRead struct {
+	raw   []byte
+	info  fs.FileInfo
+	floor fspath.ChangeFloor
+}
+
+func readAnchoredRegularFile(parent *os.Root, name string, expect fs.FileInfo) (credentialRead, error) {
 	file, err := openAnchoredRegularFile(parent, name)
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
+	read := credentialRead{floor: fspath.FileChangeFloor(file)}
+	read.info, err = file.Stat()
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
-	if !info.Mode().IsRegular() || !os.SameFile(expect, info) {
-		return nil, nil, errCredentialIdentityMismatch
+	if !read.info.Mode().IsRegular() || !os.SameFile(expect, read.info) {
+		return credentialRead{}, errCredentialIdentityMismatch
 	}
-	if info.Size() > credentialFileBytes {
-		return nil, info, errCredentialFileOversize
+	if read.info.Size() > credentialFileBytes {
+		return read, errCredentialFileOversize
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, credentialFileBytes+1))
+	read.raw, err = io.ReadAll(io.LimitReader(file, credentialFileBytes+1))
 	if err != nil {
-		return nil, nil, err
+		return credentialRead{}, err
 	}
-	if len(raw) > credentialFileBytes {
-		return nil, info, errCredentialFileOversize
+	if len(read.raw) > credentialFileBytes {
+		read.raw = nil
+		return read, errCredentialFileOversize
 	}
-	return raw, info, nil
+	return read, nil
 }

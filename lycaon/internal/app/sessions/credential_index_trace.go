@@ -51,9 +51,9 @@ const (
 	reasonWatcherOverflow  credentialProducerReason = "watcher_overflow"
 	reasonWatcherDrop      credentialProducerReason = "watcher_drop"
 	reasonWatcherResync    credentialProducerReason = "watcher_resync"
-	reasonDeliveryAudit    credentialProducerReason = "delivery_audit"
 	reasonDebounceCollapse credentialProducerReason = "debounce_collapse"
 	reasonMixed            credentialProducerReason = "mixed"
+	reasonChangedOnDisk    credentialProducerReason = "changed_on_disk"
 )
 
 // producerReasonFromCause names the repository producer cause in this
@@ -72,8 +72,6 @@ func producerReasonFromCause(cause repochange.ProducerCause) credentialProducerR
 		return reasonWatcherDrop
 	case repochange.CauseWatcherResync:
 		return reasonWatcherResync
-	case repochange.CauseDeliveryAudit:
-		return reasonDeliveryAudit
 	case repochange.CauseDebounceCollapse:
 		return reasonDebounceCollapse
 	case repochange.CauseWatcherEvent:
@@ -113,6 +111,7 @@ const (
 	causeOpeningSuppressed credentialStepCause = "opening_suppressed"
 	causeIrrelevantContent credentialStepCause = "irrelevant_content"
 	causePublicationWait   credentialStepCause = "publication_wait"
+	causeChangedOnDisk     credentialStepCause = "changed_on_disk"
 )
 
 // credentialStepStats holds live counters and timing breakdown for one step.

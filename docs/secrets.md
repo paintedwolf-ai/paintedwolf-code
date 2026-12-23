@@ -86,7 +86,6 @@ Credential files (`.env`, keys, cloud and registry configuration) are indexed pe
 
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.
-- **Unproven delivery.** On macOS, where events can be lost unreported, the first admission after each periodic watcher comparison ([Watching](files-live.md#watching-and-the-change-feed)) validates the root in full.
 - **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.
 - **Lost coverage.** If fresh losses invalidate two repair passes, admission stops with a retryable error. Restore coverage or request a retry.
 - **Watch limits.** Nonrecursive watchers share one registration budget across attached roots ([`MaxWatchDirectories`](../lycaon/internal/descriptors/watch_registrations.go)). Exhaustion reports incomplete coverage. A stable incomplete root needs a full validation on the first admission at or after its coverage expires ([`CoverageRevalidationInterval`](../lycaon/internal/repochange/watcher_registry.go)).

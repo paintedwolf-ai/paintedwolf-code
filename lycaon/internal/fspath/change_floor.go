@@ -1,0 +1,32 @@
+package fspath
+
+import "time"
+
+// measuredFileSystems lists the file systems on which a change floor holds,
+// with what was observed there. An entry on any other file system never
+// settles, so whatever depends on it is read again.
+var measuredFileSystems = map[string]string{
+	"ext4":  "Linux 7.0: the first store through each new mapping moves ctime; a write after ctime passed the coarse clock always moves it",
+	"tmpfs": "Linux 7.0: as ext4",
+	"apfs":  "Darwin 27.2: a write always moves ctime; mapped stores move it when flushed or unmapped",
+}
+
+func measuredFileSystem(name string) bool { return measuredFileSystems[name] != "" }
+
+// ChangeFloor is what the platform promised just before an entry was read: a
+// later change must give it a change time at or after the floor. The zero
+// value promises nothing.
+type ChangeFloor struct {
+	at    int64
+	known bool
+}
+
+// Settles reports whether an unchanged observation proves an unchanged entry.
+// The floor is taken before the observation, and the observation before the
+// read.
+//
+// A change time without a fraction of a second may come from a file system
+// that rounds it, where a later change can round to the same value.
+func (f ChangeFloor) Settles(seen FileObservation) bool {
+	return f.known && seen.Known && seen.Changed > 0 && seen.Changed < f.at && seen.Changed%int64(time.Second) != 0
+}
