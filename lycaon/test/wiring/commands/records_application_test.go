@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -83,7 +84,7 @@ func newRecordsRoots(t *testing.T) *recordsRoots {
 		_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE "+where, label)
 		testutil.FailErr(t, "label "+label, err)
 	}
-	posted, err := run.h.Server.Admin.Boards.Findings.Append(t.Context(), run.session, "coordinator", recordsNote, "tracked.txt", "")
+	posted, err := findings.NewSQLStore(run.h.DB).Append(t.Context(), run.session, "coordinator", recordsNote, "tracked.txt", "")
 	testutil.FailErr(t, "post finding", err)
 	if !posted {
 		t.Fatal("finding not posted")

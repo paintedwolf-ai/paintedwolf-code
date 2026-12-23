@@ -102,7 +102,7 @@ func verdictUserTurn(sess *api.Session, history []api.Message) int {
 }
 
 func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn int, visibleRoots map[string]bool, eval *guidance.VerdictGroundingEval) {
-	if eval == nil || eval.Code != guidance.VerdictCitationUngroundedCode {
+	if eval == nil || eval.Code != policycode.SubmitVerdictCitationUngrounded {
 		return
 	}
 	reach := toolreach.FromContext(ctx)
