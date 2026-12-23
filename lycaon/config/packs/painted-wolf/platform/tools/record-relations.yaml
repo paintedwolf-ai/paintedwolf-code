@@ -316,7 +316,7 @@ relations:
     kind: coordination
     owner: worker_merge
     evidence: { kind: none }
-    untrusted: [worker_id, path, renamed_from]
+    untrusted: [worker_id, path]
     persistable: false
     completeness: delivery_only
     reader: none
@@ -346,7 +346,7 @@ relations:
     persistable: false
     completeness: delivery_only
     fields:
-      - { field: review.reviewSummaryResult.run_id, column: run_id }
+      - { field: review.ReviewSummary.run_id, column: run_id }
   review_assignments:
     database: records
     kind: review
