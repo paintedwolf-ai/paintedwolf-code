@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -78,7 +79,7 @@ func placesOf(t *testing.T, w workspace, snap relation.Snapshot, file string) []
 	for _, row := range snap.Tables["refs"] {
 		if reqString(t, row, cols, "path") == file {
 			name := optString(t, row, cols, "name")
-			spelled[reqString(t, row, cols, "site_id")] = name[strings.LastIndexAny(name, ".:/\\")+1:]
+			spelled[reqString(t, row, cols, "id")] = name[strings.LastIndexAny(name, ".:/\\")+1:]
 		}
 	}
 	word := func(c rune) bool { return c == '_' || unicode.IsLetter(c) || unicode.IsDigit(c) }
@@ -95,16 +96,16 @@ func placesOf(t *testing.T, w workspace, snap relation.Snapshot, file string) []
 		if filekind.LanguageForPath(file) == "dart" {
 			at = strings.LastIndex(text[:start], name)
 		} else {
-			for from := start; from < end; {
+			for from := start; at < 0 && from < end; {
 				i := strings.Index(text[from:end], name)
 				if i < 0 {
 					break
 				}
-				i += from
-				from = i + len(name)
-				if before := strings.TrimRightFunc(text[:i], word); len(before) == i && !strings.HasPrefix(strings.TrimLeftFunc(text[from:], word), "\x00") && len(strings.TrimLeftFunc(text[from:], word)) == len(text)-from {
-					at = i
-					break
+				from += i + len(name)
+				before, _ := utf8.DecodeLastRuneInString(text[:from-len(name)])
+				after, _ := utf8.DecodeRuneInString(text[from:])
+				if !word(before) && !word(after) {
+					at = from - len(name)
 				}
 			}
 		}
@@ -156,7 +157,7 @@ func TestAPlaceAndTheCallsRelationNameOneDeclaration(t *testing.T) {
 					id := reqString(t, row, cols, "id")
 					declared[id] = graph.Declared{Path: reqString(t, row, cols, "path"), Name: optString(t, row, cols, "name"), Kind: kinds[id],
 						Start: int(reqInt64(t, row, cols, "start_byte")), End: int(reqInt64(t, row, cols, "end_byte")),
-						Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "column"))}
+						Line: int(reqInt64(t, row, cols, "line")), Column: int(reqInt64(t, row, cols, "col"))}
 				}
 				want := map[string][]graph.Declared{}
 				cols = schemaCols(t, "calls")
