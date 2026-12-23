@@ -465,6 +465,8 @@ func (b *argvBinding) options(scope string) error {
 		return b.interpreterOptions(scope)
 	case toolcontract.OptionGrammarDashTerminated:
 		return b.dashTerminatedOptions(scope)
+	case toolcontract.OptionGrammarFzf:
+		return b.fzfOptions()
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {

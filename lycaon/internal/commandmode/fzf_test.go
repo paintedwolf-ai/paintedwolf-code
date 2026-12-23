@@ -1,9 +1,12 @@
 package commandmode_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -99,5 +102,45 @@ func TestFzfClassifierUncertaintyPrecedenceAndEffects(t *testing.T) {
 				t.Fatalf("%s: got (%v, %q), want (true, effect)", tc.name, got.Known, got.Mode)
 			}
 		})
+	}
+}
+
+// The dispatcher's binder and the classifier read every recorded fzf argv
+// alike: what one binds the other classifies, and the bound options spell an
+// argv with the same meaning.
+func TestFzfRecordedArgvsBindAsTheyClassify(t *testing.T) {
+	suite, err := programtest.LoadUpstreamOracles()
+	testutil.FailErr(t, "load recorded argvs", err)
+	spec, ok, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value: "fzf"}})
+	if err != nil || !ok {
+		t.Fatalf("fzf is not in the catalog: ok=%v err=%v", ok, err)
+	}
+	seen := 0
+	for _, recorded := range suite.Oracles {
+		if recorded.Command != "fzf" {
+			continue
+		}
+		seen++
+		argv := append([]string{"fzf"}, recorded.Argv...)
+		fields := make(commandprogram.Fields, len(argv))
+		for i, word := range argv {
+			fields[i].Value = word
+		}
+		bound, bindErr := commandprogram.CatalogBinder{}.Bind(spec, fields)
+		want, classifyErr := commandmode.ClassifyFzfInvocation(argv, map[string]string{}, nil, true)
+		if (bindErr == nil) != (classifyErr == nil) {
+			t.Errorf("%q: bind %v, classify %v", argv, bindErr, classifyErr)
+			continue
+		}
+		if bindErr != nil {
+			continue
+		}
+		got, err := commandmode.ClassifyFzfInvocation(commandprogram.FzfWords(bound), map[string]string{}, nil, true)
+		if err != nil || got.Mode != want.Mode || !reflect.DeepEqual(got.Reasons, want.Reasons) || got.Options.Query != want.Options.Query || !reflect.DeepEqual(got.Options.Filter, want.Options.Filter) {
+			t.Errorf("%q bound as %q: got %+v (%v), want %+v", argv, commandprogram.FzfWords(bound), got, err, want)
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no recorded fzf argv")
 	}
 }

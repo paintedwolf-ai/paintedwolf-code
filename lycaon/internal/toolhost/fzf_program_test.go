@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -50,6 +51,50 @@ func TestToolhostFzfFilterAndRedirectedNoMatch(t *testing.T) {
 	testutil.FailErr(t, "read redirected no-match file", readErr)
 	if len(data) != 0 {
 		t.Fatalf("redirected no-match file = %q, want empty", string(data))
+	}
+}
+
+// A command reads fzf's own option grammar, and another fzf on PATH never
+// answers for a form the command cannot run.
+func TestToolhostFzfFormsNeverRunAnInstalledFzf(t *testing.T) {
+	bin := t.TempDir()
+	testutil.FailErr(t, "write installed fzf", os.WriteFile(filepath.Join(bin, "fzf"), []byte("#!/bin/sh\necho installed\n"), 0o700)) //nolint:gosec // The fixture must be executable.
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := newPipeSemanticsEnv(t)
+
+	for _, tc := range []struct {
+		name, program, stdout, refusal, word string
+		status                               int
+	}{
+		{name: "undeclared option", program: `printf 'alpha\nbeta\n' | fzf --print-query -f al`, stdout: "al\nalpha\n"},
+		{name: "undeclared option with a value", program: `printf 'head\nalpha\n' | fzf --header-lines 1 -f a`, stdout: "alpha\n"},
+		{name: "undeclared option before no match", program: `printf 'alpha\n' | fzf --cycle --filter=zzz`, status: 1},
+		{name: "selection", program: `printf 'alpha\n' | fzf --select-1`, refusal: policycode.FzfTerminalRequired.String()},
+		{name: "unknown option", program: `printf 'alpha\n' | fzf -f a --colour`, refusal: policycode.CommandOperandInvalid.String(), word: "--colour"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := env.Call(t, t.Context(), tc.program)
+			if tc.refusal == "" {
+				testutil.FailErr(t, tc.program, err)
+			}
+			res := decodePipeOutcome(t, out)
+			if tc.refusal != "" {
+				if res.Refusal == nil || res.Refusal.Code != tc.refusal || !strings.Contains(out, tc.word) || res.Stdout != "" {
+					t.Fatalf("%s = %s (%v), want refusal %s naming %q", tc.program, out, err, tc.refusal, tc.word)
+				}
+				return
+			}
+			if res.Refusal != nil || res.Status != tc.status || res.Stdout != tc.stdout {
+				t.Fatalf("%s = %+v, want status %d and %q", tc.program, res, tc.status, tc.stdout)
+			}
+		})
+	}
+	for _, static := range []string{"--man", "--bash", "--zsh", "--fish", "--nushell"} {
+		out, err := env.Call(t, t.Context(), "fzf "+static+" | wc -l")
+		testutil.FailErr(t, "fzf "+static, err)
+		if res := decodePipeOutcome(t, out); res.Refusal != nil || res.Status != 0 || strings.TrimSpace(res.Stdout) == "1" {
+			t.Fatalf("fzf %s = %+v", static, res)
+		}
 	}
 }
 

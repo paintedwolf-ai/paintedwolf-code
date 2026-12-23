@@ -14,24 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// FzfTerminalRequest carries a bound, classified interactive fzf invocation to
-// the PTY terminal handler (IS09).
-type FzfTerminalRequest struct {
-	Options        *fzf.HostOptions
-	Classification commandmode.FzfClassification
-	Streams        commandprogram.Streams
-	ToolContext    tools.ToolContext
-}
-
-// FzfTerminalPort is the typed seam IS09 implements for interactive PTY fzf
-// selection. A nil port refuses interactive invocations cleanly before any
-// terminal or process side effect.
-type FzfTerminalPort interface {
-	RunInteractive(ctx context.Context, req FzfTerminalRequest) (toolcontract.ProducerResult, error)
-}
-
 // FzfEffectRequest carries a bound, classified effect-capable fzf invocation
-// together with its frozen plan and option-file revision binding (IS09).
+// together with its frozen plan and option-file revision binding.
 type FzfEffectRequest struct {
 	Options        *fzf.HostOptions
 	Classification commandmode.FzfClassification
@@ -42,7 +26,7 @@ type FzfEffectRequest struct {
 	RunFilter      func(context.Context) error
 }
 
-// FzfEffectPort is the typed seam IS09 implements for effect-capable fzf
+// FzfEffectPort is the typed port for effect-capable fzf
 // invocations (--preview, command-bearing --bind, --history, --listen, --tmux,
 // --walker, FZF_DEFAULT_COMMAND, dynamic actions). A nil port refuses before
 // any side effect.

@@ -84,10 +84,8 @@ type Owners struct {
 	// OnPipelinePlan observes which typed or generic pipeline plan ran.
 	OnPipelinePlan        func(commandprogram.TypedPipePlan)
 	OnBeforePreloadAccept func()
-	// FzfTerminal and FzfEffect are typed ports for interactive and
-	// effect-capable fzf execution (IS09).
-	FzfTerminal FzfTerminalPort
-	FzfEffect   FzfEffectPort
+	// FzfEffect runs fzf invocations that carry host effects.
+	FzfEffect FzfEffectPort
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
@@ -265,6 +263,10 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 // expressions and find primaries are data, not filesystem authority.
 func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
+	if bound.Command == "fzf" {
+		// prepareFzf names fzf's files: its defaults can name them as well.
+		return targets
+	}
 	add := func(path commandprogram.Field, write bool) {
 		projectpaths.AddFileTarget(&targets, path, write)
 	}
@@ -275,7 +277,7 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
-	if bound.Command == "fzf" || bound.Command == "readtags" {
+	if bound.Command == "readtags" {
 		return targets
 	}
 	if bound.Command == "find" {
