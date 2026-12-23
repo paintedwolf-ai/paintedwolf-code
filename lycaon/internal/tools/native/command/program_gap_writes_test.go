@@ -71,18 +71,21 @@ func TestInstalledProgramKeepsTheWriteItsNativeFormDeclares(t *testing.T) {
 		}
 		testutil.FailErr(t, "install "+spec.Name, os.WriteFile(filepath.Join(bin, spec.Name), []byte("#!/bin/sh\necho started\n"), 0o755))
 		program := strings.Join(append([]string{spec.Name}, spec.Unsupported.Words...), " ")
-		if started, _ := run(t, program, false); !started {
-			continue // The host evaluates this name itself.
-		}
-		started, refused := run(t, program, true)
-		if writes := modes[0]; started == writes || refused != writes {
-			t.Errorf("%s under a write rule: started = %t, refused = %t, want a refusal = %t", program, started, refused, writes)
-		}
-		if modes[0] {
-			writers++
-		} else {
-			readers++
-		}
+		// A subtest releases its fixture before the next command starts.
+		t.Run(spec.Name, func(t *testing.T) {
+			if started, _ := run(t, program, false); !started {
+				return // The host evaluates this name itself.
+			}
+			started, refused := run(t, program, true)
+			if writes := modes[0]; started == writes || refused != writes {
+				t.Errorf("%s under a write rule: started = %t, refused = %t, want a refusal = %t", program, started, refused, writes)
+			}
+			if modes[0] {
+				writers++
+			} else {
+				readers++
+			}
+		})
 	}
 	if writers < 5 || readers < 5 {
 		t.Fatalf("covered %d writers and %d readers", writers, readers)
