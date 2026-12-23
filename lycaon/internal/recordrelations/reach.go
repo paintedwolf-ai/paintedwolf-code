@@ -276,7 +276,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 }
 
 // CheckWidening validates a requested hidden scope value on observations.
-// Root sessions may request "project" or "all"; workers are refused.
+// Root sessions may request "subtree", "project" or "all"; workers are refused.
 func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 	if rel != Observations {
 		return nil
@@ -285,7 +285,7 @@ func (r Reach) CheckWidening(rel Name, scopeVal string) *NotAvailableError {
 	if s == "" || s == "session" {
 		return nil
 	}
-	if (s == "project" || s == "all") && !r.Topology.IsWorker {
+	if (s == "subtree" || s == "project" || s == "all") && !r.Topology.IsWorker {
 		return nil
 	}
 	return &NotAvailableError{

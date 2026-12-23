@@ -411,7 +411,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		return err
 	}
 	cols := t.rel.object.Columns
-	req := recordrelations.Request{Equal: map[string]any{}}
+	req := recordrelations.Request{Equal: map[string]any{}, Columns: t.m.readCols[t.rel.object.Name]}
 	if idxStr != "" {
 		for i, field := range strings.Split(idxStr, ",") {
 			col, err := strconv.Atoi(field)

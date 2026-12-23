@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -76,6 +77,14 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Columns are the columns the statement reads, or nil when they are not
+	// known. A reader may skip the work behind a column that is not read.
+	Columns map[string]bool
+}
+
+// Reads reports whether the statement may read any of these columns.
+func (r Request) Reads(columns ...string) bool {
+	return r.Columns == nil || slices.ContainsFunc(columns, func(c string) bool { return r.Columns[c] })
 }
 
 // FilterRequiredError reports a read without a value it requires. Column is a
