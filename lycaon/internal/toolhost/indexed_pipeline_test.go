@@ -28,6 +28,7 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 
 	env := newPipeSemanticsEnv(t)
 	cat := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
 
 	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 	ownerTools.catalog = cat

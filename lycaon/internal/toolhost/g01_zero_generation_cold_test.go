@@ -278,10 +278,7 @@ func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
 			release()
 		}
 	}
-	defer func() {
-		unlock()
-		_ = cat.Drain(context.WithoutCancel(t.Context()))
-	}()
+	defer unlock()
 
 	// Trigger initial discovery while the metadata lane is held so the store
 	// enters and remains in a deterministic known-warming state.
