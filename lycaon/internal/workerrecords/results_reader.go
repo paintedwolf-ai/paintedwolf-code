@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ChangedResult is a job's result that holds changes, landed or not.
@@ -34,8 +36,8 @@ func ReadChangedResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string
 		LEFT JOIN worker_rounds r ON r.job_id = j.id
 		WHERE `+scope+` = ?
 		  AND (COALESCE(j.workspace_overlay_id, '') != '' OR COALESCE(r.checkpoint_id, '') != ''
-		    OR COALESCE(j.merge_status, '') NOT IN ('', 'aborted'))
-		ORDER BY j.created_at, j.id`, actorSessionID)
+		    OR COALESCE(NULLIF(j.merge_status, ''), ?) != ?)
+		ORDER BY j.created_at, j.id`, actorSessionID, api.WorkerMergeStatusAborted, api.WorkerMergeStatusAborted)
 	if err != nil {
 		return nil, fmt.Errorf("read results with changes: %w", err)
 	}

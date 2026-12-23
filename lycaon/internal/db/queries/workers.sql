@@ -573,7 +573,11 @@ JOIN worker_results res ON res.worker_job_id = r.job_id
 JOIN worker_jobs j ON j.id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE w.session_id = ? AND r.settled_at IS NOT NULL
-  AND j.merge_status IN ('pending', 'applying', 'rebasing')
+  AND j.merge_status IN (
+    -- codegen:WorkerMergeStatus.in_flight:start
+    'pending', 'applying', 'rebasing'
+    -- codegen:WorkerMergeStatus.in_flight:end
+  )
 ORDER BY r.worker_id, r.ordinal;
 
 -- name: ListUnlandedJobsByCheckpoint :many
@@ -583,7 +587,11 @@ SELECT j.id
 FROM worker_jobs j
 LEFT JOIN worker_rounds r ON r.job_id = j.id
 WHERE j.parent_session_id = sqlc.arg(parent_session_id)
-  AND j.merge_status IN ('pending', 'rebasing')
+  AND j.merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+  )
   AND (r.checkpoint_id IN (sqlc.slice(checkpoint_ids))
     OR j.workspace_overlay_id IN (sqlc.slice(overlay_ids)))
 ORDER BY j.id;
