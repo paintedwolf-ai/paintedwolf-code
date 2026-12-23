@@ -68,6 +68,7 @@ func webLayouts() map[string]identityFixture {
 		}, "src/Door.vue", []string{"src/store.ts", "src/store.ts"}},
 	})
 	maps.Copy(fixtures, npmLayouts())
+	maps.Copy(fixtures, commonLayouts())
 	return fixtures
 }
 
@@ -138,5 +139,45 @@ func npmLayouts() map[string]identityFixture {
 		"npm tsconfig references": {single(`{"files": [], "references": [{"path": "./tsconfig.app.json"}]}`, "@/lib/price",
 			workspace{"tsconfig.app.json": `{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}`}), main, lib},
 		"npm tsconfig malformed": {single(`{"compilerOptions": {`, "@/lib/price", nil), main, none},
+	}
+}
+
+// commonLayouts are the ways in which a CommonJS module exports the function
+// that another one requires.
+func commonLayouts() map[string]identityFixture {
+	const caller = "src/main.js"
+	project := func(main, store string) workspace {
+		return workspace{
+			caller:          main,
+			"src/store.js":  store,
+			"src/deep.js":   "exports.close = function () {};\nmodule.exports.open = () => 1;\n",
+			"src/other.js":  "exports.close = function () {};\nmodule.exports = function open() {};\n",
+			"src/window.js": "function close() {}\nfunction open() {}\n",
+		}
+	}
+	store := []string{"src/store.js"}
+	deep := []string{"src/deep.js"}
+	none := []string{}
+	const named = "const { close } = require('./store');\nfunction run() { close(); }\n"
+	const whole = "const open = require('./store');\nfunction run() { open(); }\n"
+	return map[string]identityFixture{
+		"common member function":    {project(named, "exports.close = function () {};\n"), caller, store},
+		"common member name":        {project(named, "function shut() {}\nmodule.exports.close = shut;\n"), caller, store},
+		"common object":             {project(named, "const close = () => 1;\nmodule.exports = { close };\n"), caller, store},
+		"common object member":      {project(named, "module.exports = { close: () => 1 };\n"), caller, store},
+		"common object method":      {project(named, "module.exports = { close() {} };\n"), caller, store},
+		"common object spread":      {project(named, "module.exports = { ...require('./deep'), other: 1 };\n"), caller, deep},
+		"common passed on":          {project(named, "module.exports = require('./deep');\n"), caller, deep},
+		"common member passed on":   {project(named, "exports.close = require('./deep').open;\n"), caller, deep},
+		"common not exported":       {project(named, "function close() {}\nexports.open = 1;\n"), caller, none},
+		"common in a function":      {project(named, "function init() { exports.close = function () {}; }\n"), caller, none},
+		"common function":           {project(whole, "module.exports = function () {};\n"), caller, store},
+		"common function by name":   {project(whole, "function open() {}\nmodule.exports = open;\n"), caller, store},
+		"common member of a module": {project("const store = require('./store');\nfunction run() { store.close(); }\n", "exports.close = () => 1;\n"), caller, store},
+		"common member at once":     {project("const shut = require('./store').close;\nfunction run() { shut(); }\n", "exports.close = () => 1;\n"), caller, store},
+		"common renamed":            {project("const { close: shut } = require('./store');\nfunction run() { shut(); }\n", "exports.close = () => 1;\n"), caller, store},
+		"common assigned again":     {project("let open = require('./store');\nopen = 1;\nfunction run() { open(); }\n", "module.exports = () => 1;\n"), caller, none},
+		"common imported":           {project("import open, { close } from './store';\nfunction run() { open(); close(); }\n", "module.exports = () => 1;\nmodule.exports.close = () => 1;\n"), caller, []string{store[0], store[0]}},
+		"common name in its file":   {project("exports.close = () => 1;\nfunction run() { close(); }\n", ""), caller, none},
 	}
 }

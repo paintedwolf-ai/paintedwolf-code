@@ -271,6 +271,10 @@ func declsFor(d *document, list []binding) []decl {
 }
 
 func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, c *callReference) ([]decl, relation.UnresolvedCallReason) {
+	if has(webLanguages, d.unit.file.Lang) && !qualified && imp.name == "" {
+		// Only the value of module.exports can be called by the module's name.
+		imp.name = webDefault
+	}
 	c.through, c.member = imp.node, cmp.Or(imp.name, firstSegment(suffix))
 	if imp.invalid {
 		if has(webLanguages, d.unit.file.Lang) {

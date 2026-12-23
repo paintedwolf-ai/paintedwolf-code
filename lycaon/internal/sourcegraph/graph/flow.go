@@ -91,7 +91,7 @@ func (d *document) slots(i int) {
 			}
 		}
 	}
-	if d.unit.file.Lang != "go" && assignment(n.Kind) {
+	if d.unit.file.Lang != "go" && assignment(n.Kind) && !d.unit.webRequires(i) {
 		j := d.unit.field(i, "left", "name", "pattern")
 		if j < 0 {
 			return

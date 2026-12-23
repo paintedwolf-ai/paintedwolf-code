@@ -142,14 +142,23 @@ func (d *document) finalizeWebExports() {
 }
 
 // webNaming is the node that names the function value i: the declarator of a
-// const, or the statement that exports it as the default. It is -1 for every
+// const, or what exports it, which is a statement, an assignment to
+// module.exports or a member of the object assigned to it. It is -1 for every
 // other function.
 func (u *unit) webNaming(i int) int {
-	if !has(webLanguages, u.file.Lang) || !has("arrow_function function_expression", u.nodes[i].Kind) || u.nodes[i].Field != "value" {
+	if !has(webLanguages, u.file.Lang) || !has("arrow_function function_expression", u.nodes[i].Kind) || !has("value right", u.nodes[i].Field) {
 		return -1
 	}
 	p := u.nodes[i].Parent
 	switch u.nodes[p].Kind {
+	case "assignment_expression":
+		if u.commonExport(p) != "" {
+			return p
+		}
+	case "pair":
+		if u.commonObject(u.nodes[p].Parent) && u.nodes[u.field(p, "key")].Kind != "computed_property_name" {
+			return p
+		}
 	case "export_statement":
 		return p
 	case "variable_declarator":
@@ -182,14 +191,18 @@ func (u *unit) webDefinition(i int, tag Declaration) (Declaration, bool) {
 		case p < 0:
 		case u.nodes[p].Kind == "export_statement":
 			return Declaration{Name: webDefault, Kind: "function"}, true
+		case u.nodes[p].Kind == "assignment_expression":
+			return Declaration{Name: u.commonExport(p), Kind: "function"}, true
+		case u.nodes[p].Kind == "pair":
+			return Declaration{Name: u.name(u.field(p, "key")), Kind: "function"}, true
 		default:
 			return Declaration{Name: u.name(u.field(p, "name")), Kind: "function"}, true
 		}
 	case "variable_declarator":
-		return tag, u.constFunction(u.first[i]) < 0
+		return tag, u.constFunction(u.first[i]) < 0 && !u.webRequires(i)
 	case "lexical_declaration":
 		for c := u.first[i]; c != 0; c = u.next[c] {
-			if name := u.first[c]; name > 0 && u.name(name) == tag.Name && u.constFunction(name) >= 0 {
+			if name := u.first[c]; name > 0 && u.name(name) == tag.Name && (u.constFunction(name) >= 0 || u.webRequires(c)) {
 				return tag, false
 			}
 		}
@@ -203,7 +216,10 @@ func (u *unit) webExported(i int) bool {
 		if p = naming; u.nodes[p].Kind == "variable_declarator" {
 			p = u.nodes[u.nodes[p].Parent].Parent
 		}
-		return u.nodes[p].Kind == "export_statement"
+		return has("export_statement assignment_expression pair", u.nodes[p].Kind)
+	}
+	if u.nodes[i].Kind == "method_definition" && p >= 0 {
+		return u.commonObject(p)
 	}
 	if u.nodes[i].Kind == "variable_declarator" && p >= 0 {
 		p = u.nodes[p].Parent
@@ -229,6 +245,10 @@ func (u *unit) webVisible(i, site int) bool {
 		naming := u.webNaming(i)
 		if naming < 0 {
 			return withinNode(u, site, i)
+		}
+		if has("assignment_expression pair", u.nodes[naming].Kind) {
+			// The name is a member of an object, not a variable.
+			return false
 		}
 		if statement = naming; u.nodes[naming].Kind == "variable_declarator" {
 			statement = u.nodes[naming].Parent

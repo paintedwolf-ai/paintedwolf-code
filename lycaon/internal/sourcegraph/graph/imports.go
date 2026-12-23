@@ -46,6 +46,14 @@ func (d *document) loadImport(i int) {
 		} else if has(webLanguages, d.unit.file.Lang) {
 			d.webImport(i)
 		}
+	case "call_expression", "variable_declarator":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.webLoad(i)
+		}
+	case "assignment_expression":
+		if has(webLanguages, d.unit.file.Lang) {
+			d.commonExports(i)
+		}
 	case "import_spec":
 		d.goImport(i)
 	case "use_declaration":
