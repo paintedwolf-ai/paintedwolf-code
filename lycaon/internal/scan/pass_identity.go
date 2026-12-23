@@ -28,13 +28,15 @@ const PassCompletionAudience = "host:pass_completion"
 // RequiredRoot identifies one logical project root frozen into a scan pass at
 // start time. Physical filesystem paths are never used as root IDs; CanonicalPath
 // and SnapshotID are host-private dispatch/membership bindings omitted from SQL
-// pass views.
+// pass views. Scanners is set when this root is owed other scanners than the
+// pass names.
 type RequiredRoot struct {
-	RootID        string `json:"root_id"`
-	Incarnation   string `json:"incarnation"`
-	ProjectID     string `json:"project_id,omitempty"`
-	CanonicalPath string `json:"canonical_path,omitempty"`
-	SnapshotID    string `json:"snapshot_id,omitempty"`
+	RootID        string   `json:"root_id"`
+	Incarnation   string   `json:"incarnation"`
+	ProjectID     string   `json:"project_id,omitempty"`
+	CanonicalPath string   `json:"canonical_path,omitempty"`
+	SnapshotID    string   `json:"snapshot_id,omitempty"`
+	Scanners      []string `json:"scanners,omitempty"`
 }
 
 // PassRecord is the durable host record of one scan pass and its frozen
@@ -44,6 +46,7 @@ type PassRecord struct {
 	ProjectID      string
 	StartedAt      string
 	StartOrder     int64
+	Scanners       []string
 	RequiredRoots  []RequiredRoot
 	HasFrozenRoots bool
 	State          string // running | settled
@@ -104,6 +107,9 @@ func ValidateRequiredRoots(roots []RequiredRoot) ([]RequiredRoot, error) {
 			if prev.ProjectID == "" {
 				prev.ProjectID = proj
 			}
+			if len(prev.Scanners) == 0 {
+				prev.Scanners = r.Scanners
+			}
 			seen[id] = prev
 			continue
 		}
@@ -113,6 +119,7 @@ func ValidateRequiredRoots(roots []RequiredRoot) ([]RequiredRoot, error) {
 			ProjectID:     proj,
 			CanonicalPath: cp,
 			SnapshotID:    snap,
+			Scanners:      r.Scanners,
 		}
 	}
 	out := make([]RequiredRoot, 0, len(seen))
@@ -530,7 +537,11 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 			started = r.requestedAt
 		}
 		hasFrozen := len(reqRoots) > 0
-		state, complete, err := s.evaluatePassState(ctx, r.id, r.scannersJSON, reqRoots)
+		var scanners []string
+		if err := json.Unmarshal([]byte(r.scannersJSON), &scanners); err != nil {
+			return nil, fmt.Errorf("full pass %s scanners: %w", r.id, err)
+		}
+		state, complete, err := s.evaluatePassState(ctx, r.id, scanners, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -546,6 +557,7 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 			ProjectID:      passProjectID,
 			StartedAt:      started,
 			StartOrder:     r.startOrder,
+			Scanners:       scanners,
 			RequiredRoots:  reqRoots,
 			HasFrozenRoots: hasFrozen,
 			State:          state,
@@ -555,7 +567,7 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 	return out, nil
 }
 
-func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJSON string, reqRoots []RequiredRoot) (string, bool, error) {
+func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, scanners []string, reqRoots []RequiredRoot) (string, bool, error) {
 	proofs, err := s.ListPassRootProofs(ctx, passID)
 	if err != nil {
 		return "", false, err
@@ -603,8 +615,6 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID, scannersJ
 		return "settled", true, nil
 	}
 	if !anyRunning && (len(scans) > 0 || len(proofs) > 0) {
-		var scanners []string
-		_ = json.Unmarshal([]byte(scannersJSON), &scanners)
 		if len(scanners) == 0 || len(scans) >= len(scanners) || len(proofs) >= len(reqRoots) {
 			return "settled", false, nil
 		}
