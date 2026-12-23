@@ -47,17 +47,17 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 			for _, tracked := range []bool{false, true} {
 				for _, wrote := range []bool{false, true} {
 					number++
-					handle, mode := fmt.Sprintf("run-%02d", number), "background"
+					handle, mode, tool := fmt.Sprintf("run-%02d", number), "background", ""
 					if kind == processruns.KindHeldCall {
-						mode = ""
+						mode, tool = "", "fetch_url"
 					}
 					started := at.Add(time.Duration(number) * time.Second)
 					run, err := store.Start(t.Context(), processruns.Start{
-						Handle: handle, SessionID: "session", Kind: kind, Mode: mode, Command: "make " + handle, StartedAt: started, Running: true,
+						Handle: handle, SessionID: "session", Kind: kind, Mode: mode, Tool: tool, Command: "make " + handle, StartedAt: started, Running: true,
 					})
 					testutil.FailErr(t, "record start", err)
 					task := processruns.Task{ID: handle, Kind: kind, State: processruns.TaskRunning, CurrentAttempt: 1}
-					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Command: "make " + handle, StartedAt: started}
+					detail := processruns.Details{ID: handle, Incarnation: "boot-1", Mode: mode, Tool: tool, Command: "make " + handle, StartedAt: started}
 					if tracked {
 						known := processruns.Live{Refusals: 5}
 						if wrote {
@@ -72,11 +72,15 @@ func TestReadersJoinTheRecordWithWhatTheHostKnows(t *testing.T) {
 					if end != nil {
 						final := *end
 						final.At, final.Refusals = started.Add(time.Minute), 2
+						if kind == processruns.KindHeldCall {
+							final.RejectionCodes = []string{"SOME_CODE"}
+						}
 						_, err := store.End(t.Context(), run, final)
 						testutil.FailErr(t, "record end", err)
 						task.State, task.SubState, task.Outcome, task.Reason = processruns.TaskDone, final.SubState, final.Outcome, final.Reason
 						detail.EndedAt, detail.Refusals = new(final.At), new(2)
 						detail.ExitCode, detail.Signal, detail.Reason, detail.Failure = final.ExitCode, final.Signal, final.Reason, final.Failure
+						detail.RejectionCodes = final.RejectionCodes
 					}
 					wantTasks, wantDetails = append(wantTasks, task), append(wantDetails, detail)
 				}
