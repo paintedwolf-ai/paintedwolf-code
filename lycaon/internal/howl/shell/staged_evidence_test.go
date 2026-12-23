@@ -135,18 +135,32 @@ func TestPublishedEvidenceMatchesShell(t *testing.T) {
 	}
 }
 
-// Revoking a contributing root between staging and publication must refuse
-// before anything is saved.
+// Revoking a contributing root at any point before the review must refuse
+// before a person is asked to approve it and before anything is saved.
 func TestPublicationRequiresContributingRoots(t *testing.T) {
-	own, peer := evidencePair(t)
-	st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
-	before := own.generation(t)
-	own.registry.setVisible("root-B", false)
-	if _, _, err := publishStaged(t.Context(), own.publishRequest(st, "revoked", admitAll)); err == nil {
-		t.Fatal("published rows from a revoked root")
-	}
-	if got := own.generation(t); got != before {
-		t.Fatalf("generation %d after refusal, want %d", got, before)
+	for _, revokedAt := range []string{"", "approve"} {
+		t.Run("before "+revokedAt, func(t *testing.T) {
+			own, peer := evidencePair(t)
+			st := stagePeer(t, own, peer, "INSERT INTO own(v) SELECT v FROM peer.facts")
+			before := own.generation(t)
+			asked := false
+			req := own.publishRequest(st, "revoked", func(context.Context, shell.Write) error { asked = true; return nil })
+			if revokedAt == "" {
+				own.registry.setVisible("root-B", false)
+			}
+			req.BeforeStep = func(_ context.Context, step string) error {
+				if step == revokedAt {
+					own.registry.setVisible("root-B", false)
+				}
+				return nil
+			}
+			if _, _, err := publishStaged(t.Context(), req); err == nil || asked {
+				t.Fatalf("published rows from a revoked root: asked=%t err=%v", asked, err)
+			}
+			if got := own.generation(t); got != before {
+				t.Fatalf("generation %d after refusal, want %d", got, before)
+			}
+		})
 	}
 }
 
