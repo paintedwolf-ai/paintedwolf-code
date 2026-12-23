@@ -574,7 +574,7 @@ db2.close()
 			Store:       env.memStore,
 			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
 					Namespace: env.frame.Namespace(),
 					Order:     env.order,
@@ -588,7 +588,7 @@ db2.close()
 					SettlementStore: env.receipts,
 					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.RestoreAvailable {
@@ -636,7 +636,7 @@ for name in (%q, %q):
 			Store:       env.memStore,
 			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
 					Namespace: env.frame.Namespace(),
 					Order:     env.order,
@@ -666,7 +666,7 @@ for name in (%q, %q):
 						return nil
 					},
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 2 {
@@ -711,7 +711,7 @@ with open("/workspace/doc.txt", "w") as f:
 			Store:       env.memStore,
 			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
 					Namespace: env.frame.Namespace(),
 					Order:     env.order,
@@ -735,7 +735,7 @@ with open("/workspace/doc.txt", "w") as f:
 						return nil
 					},
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || len(resp.Databases.RootOutcomes) != 1 {
@@ -771,7 +771,7 @@ db.close()
 			Store:       env.memStore,
 			RootSpecs:   []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement:  portablepython.SettlementOptions{Store: env.receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
 					Namespace: env.frame.Namespace(),
 					Order:     env.order,
@@ -791,7 +791,7 @@ db.close()
 						return nil
 					},
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseInterrupted || len(resp.Databases.RootOutcomes) != 1 {

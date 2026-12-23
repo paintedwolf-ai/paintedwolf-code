@@ -168,7 +168,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		RawArgs:  map[string]any{"code": p.Code},
 		ReadOnly: !p.Writable, CallID: "cartesian", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
-		Databases: func(context.Context, string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 			return portablepython.Databases{
 				Namespace:  p.Namespace,
 				Order:      []string{p.Basename},
@@ -179,7 +179,7 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 				Validate:   validate,
 				AdmitWrite: func(context.Context, string, shell.Write) error { return nil },
 			}, nil
-		},
+		}},
 	})
 	contractcheck.FailErr(t, "execute taught program", err)
 	for _, e := range entries {

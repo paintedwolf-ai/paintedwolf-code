@@ -127,9 +127,9 @@ func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolRespo
 		RawArgs: map[string]any{"code": "import os, sqlite3\nPATHS = [os.environ['db'] + '/' + name for name in " + string(names) + "]\nPATH = PATHS[0]\n" + code}, ReadOnly: true,
 		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: func(context.Context, string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "execute", err)
 	return resp

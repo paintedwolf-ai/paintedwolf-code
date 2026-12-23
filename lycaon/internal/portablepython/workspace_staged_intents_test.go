@@ -425,7 +425,7 @@ raise RuntimeError("unclean exit after committed rename")
 		View:      "primary",
 		Surface:   "agent",
 		Roots:     []pythondocuments.HostRootConfig{{ID: "root-A", Dir: fx.rootDir}},
-		Databases: func(context.Context, string) (portablepython.Databases, error) { return dbs, nil },
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return dbs, nil }},
 	})
 	testutil.FailErr(t, "execute guest program", err)
 	if resp.ExitCode == 0 || !strings.Contains(resp.Stderr, "unclean exit after committed rename") {

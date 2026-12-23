@@ -177,7 +177,7 @@ open("b.txt", "w").write("beta")
 			Roots:        roots,
 			MutationDoor: door,
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mixed"},
-			Databases:    func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+			Databases:    portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 			RawArgs:      map[string]any{"code": code},
 		}
 		resp1, err := svc1.ExecuteTool(t.Context(), req)
@@ -351,7 +351,7 @@ func TestOutboxPreservedOnFailedConflictSaveAndDeletedOnReplay(t *testing.T) {
 			Roots:        roots,
 			MutationDoor: door,
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-outbox"},
-			Databases:    func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+			Databases:    portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 			RawArgs: map[string]any{"code": `
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/` + name + `')
@@ -409,7 +409,7 @@ open("a.txt", "w").write("agent-edit")
 				Roots:        roots,
 				MutationDoor: door,
 				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-outbox-del"},
-				Databases:    func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+				Databases:    portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 				RawArgs: map[string]any{"code": `
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/` + name + `')
@@ -469,9 +469,9 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 			Roots:        []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}},
 			MutationDoor: door,
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-auth"},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{}, errors.New("database authority denied")
-			},
+			}},
 			RawArgs: map[string]any{"code": `open("bypassed.txt", "w").write("nope")`},
 		})
 		if err == nil {
@@ -497,14 +497,14 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 			Roots:        []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}},
 			MutationDoor: door,
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-nil"},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				// Non-empty Order with nil Broker/Validate causes newWorkspaceSession to return nil.
 				return portablepython.Databases{
 					Namespace: "db",
 					Order:     []string{"broken.db"},
 					Roots:     map[string]string{"broken.db": "/nonexistent/broken.db"},
 				}, nil
-			},
+			}},
 			RawArgs: map[string]any{"code": `open("bypassed.txt", "w").write("nope")`},
 		})
 		if err == nil {
@@ -531,9 +531,9 @@ func TestAttachWorkspaceSettlementFailClosedAndCrossServiceAcquire(t *testing.T)
 			Roots:        []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}},
 			MutationDoor: door,
 			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-empty-db"},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{}, nil
-			},
+			}},
 			RawArgs: map[string]any{"code": `open("ok.txt", "w").write("durable")`},
 		})
 		testutil.FailErr(t, "empty databases file-only run", err)

@@ -106,7 +106,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
 		return nil, err
 	}
-	advance, err := r.advanceDatabaseEpoch(ctx, tx, root.ID)
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if root.ID != promotion.RootID || !SamePath(root.Path, promotion.SourcePath) {
 		return nil, nil, ErrDraftRootInvariant
 	}
-	promotedLabel := deriveUniqueRootLabel(r.databaseLabelsLocked(projectID), promotion.DestinationPath)
+	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
 	retired := r.assignmentReservedLocked(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
 		if retired == nil {
@@ -366,14 +366,14 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	if err != nil {
 		return nil, nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, p, after)
+	publish, err := r.databases.record(ctx, q, p, after)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, nil, err
 	}
-	advance, err := r.advanceDatabaseEpoch(ctx, tx, root.ID)
+	advance, err := r.databases.advanceEpoch(ctx, tx, root.ID)
 	if err != nil {
 		return nil, nil, err
 	}

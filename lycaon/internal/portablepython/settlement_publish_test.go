@@ -73,9 +73,9 @@ with open("/workspace/out.txt", "w") as f:
 				Store:      memStore,
 				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 				Settlement: portablepython.SettlementOptions{Store: receipts},
-				Databases: func(context.Context, string) (portablepython.Databases, error) {
+				Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 					return s.databases, nil
-				},
+				}},
 			})
 			testutil.FailErr(t, "execute", err)
 			if resp.CleanCompletion {
@@ -136,9 +136,9 @@ with open("/workspace/out.txt", "w") as f:
 			Store:      memStore,
 			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement: portablepython.SettlementOptions{Store: receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return s.databases, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || !resp.Databases.OverlayPending || resp.Databases.Outcome != portablepython.DatabaseOverlayPending {
@@ -227,9 +227,9 @@ with open("/workspace/doc.txt", "w") as f:
 		Store:      memStore,
 		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
-		Databases: func(context.Context, string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "execute", err)
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
@@ -447,7 +447,7 @@ with open("/workspace/m.txt", "w") as f:
 				Store:      memStore,
 				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 				Settlement: portablepython.SettlementOptions{Store: receipts},
-				Databases: func(context.Context, string) (portablepython.Databases, error) {
+				Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 					return portablepython.Databases{
 						Namespace: frame.Namespace(),
 						Order:     order,
@@ -466,7 +466,7 @@ with open("/workspace/m.txt", "w") as f:
 							return nil
 						},
 					}, nil
-				},
+				}},
 			})
 			testutil.FailErr(t, "execute", err)
 			if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused {
@@ -519,7 +519,7 @@ with open("/workspace/m.txt", "w") as f:
 			Store:      memStore,
 			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement: portablepython.SettlementOptions{Store: receipts},
-			Databases: func(context.Context, string) (portablepython.Databases, error) {
+			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 				return portablepython.Databases{
 					Namespace: frame.Namespace(),
 					Order:     order,
@@ -549,7 +549,7 @@ with open("/workspace/m.txt", "w") as f:
 						return nil
 					},
 				}, nil
-			},
+			}},
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
@@ -753,7 +753,7 @@ open("/workspace/doc.txt", "w").write("python-stale")
 		Store:      memStore,
 		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{Store: receipts},
-		Databases:  func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		Databases:  portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 	})
 	testutil.FailErr(t, "mixed preflight conflict", err)
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.Reason != "file_conflict" {

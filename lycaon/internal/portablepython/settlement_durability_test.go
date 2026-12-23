@@ -192,7 +192,7 @@ func TestLaterProgramFinishesAbandonedSettlement(t *testing.T) {
 			Store:      files,
 			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", GuestPath: "/workspace", Default: true}},
 			Settlement: portablepython.SettlementOptions{ProjectID: "project"},
-			Databases:  func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+			Databases:  portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 			RawArgs:    map[string]any{"code": code},
 		})
 		testutil.FailErr(t, id, err)
@@ -310,7 +310,7 @@ func TestCrashAfterRootCommitBeforeSaveReconciles(t *testing.T) {
 		Store:       memStore,
 		RootSpecs:   specs,
 		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-crash"},
-		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 		RawArgs: map[string]any{"code": `
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/` + name + `')
@@ -346,7 +346,7 @@ open("/workspace/after.txt", "w").write("delivered-on-reconcile")
 		Store:       memStore,
 		RootSpecs:   specs,
 		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-crash"},
-		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 		RawArgs:     map[string]any{"code": `raise RuntimeError("MUST_NOT_RERUN")`},
 	})
 	testutil.FailErr(t, "reconcile on restart", err)
@@ -398,7 +398,7 @@ func TestRetryPendingOverlayFailClosedAndTwoFileProgress(t *testing.T) {
 		Store:       memStore,
 		RootSpecs:   specs,
 		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-2f"},
-		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 		RawArgs: map[string]any{"code": `
 import os, sqlite3
 db = sqlite3.connect(os.environ['db'] + '/` + name + `')
@@ -546,7 +546,7 @@ func TestReplayPreservesPendingOutboxOnTerminalReceiptSaveFailure(t *testing.T) 
 				Surface:     "agent",
 				Store:       memStore,
 				RootSpecs:   specs,
-				Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+				Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-outbox"},
 				RawArgs: map[string]any{"code": `
 import os, sqlite3
@@ -728,7 +728,7 @@ func TestReceiptIsolationOnFailedTerminalTransition(t *testing.T) {
 				Surface:     "agent",
 				Store:       memStore,
 				RootSpecs:   specs,
-				Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+				Databases:   portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil }},
 				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-iso", Store: store},
 				RawArgs: map[string]any{"code": `
 import os, sqlite3

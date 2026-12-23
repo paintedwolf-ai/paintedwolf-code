@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -282,8 +283,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	}
 	origin := stored.Intent.Origin
 	if req.Action == "inspect" || req.Action == "apply" && stored.State == "ready" {
-		runner := s.Sessions.Runner
-		if runner == nil || len(runner.History.DatabaseCommandAnchors(ctx, sess.ID, tc.Identity.Agent, origin)) == 0 {
+		if len(history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, tc.Identity.Agent, origin)) == 0 {
 			return out, workspace.ErrUnavailable
 		}
 	}
@@ -342,7 +342,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 				unlock()
 				return nil, false
 			}
-			anchors := runner.History.DatabaseCommandAnchors(ctx, sess.ID, actor, origin)
+			anchors := history.DatabaseCommandAnchors(ctx, s.TranscriptStore, sess.ID, actor, origin)
 			// Resolving the active checkpoint root may validate a bound Git worktree.
 			store, err := recorder.ForSession(ctx, sess.ID)
 			if err != nil || store == nil || len(anchors) == 0 || f.Guard(ctx, []string{entry.Key}, func() error {

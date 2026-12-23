@@ -25,9 +25,9 @@ func (s stagedDatabase) runWithContext(t *testing.T, ctx context.Context, code s
 		RawArgs:  map[string]any{"code": "import os, sqlite3\nPATH = os.environ['db'] + '/" + name + "'\n" + code},
 		ReadOnly: true, CallID: "staged-surface", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-		Databases: func(context.Context, string) (portablepython.Databases, error) {
+		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
-		},
+		}},
 	})
 	testutil.FailErr(t, "execute", err)
 	return resp

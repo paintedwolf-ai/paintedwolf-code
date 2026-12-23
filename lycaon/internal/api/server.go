@@ -106,8 +106,8 @@ type Server struct {
 	}
 	presence *events.Presence
 	harness  harnessServices
-	// releaseCatalogAttachments withdraws this host's registry from the source catalog.
-	releaseCatalogAttachments func()
+	// releaseWatchAttachments withdraws this host's registry from the watch registry.
+	releaseWatchAttachments func()
 	storagePaths
 	health
 }

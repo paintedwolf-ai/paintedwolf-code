@@ -70,7 +70,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if blockers > 0 {
 		return nil, ErrProjectBusy
 	}
-	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databaseLabelsLocked(id), params, RootKindAttached)
+	added, err := attachRootTx(ctx, q, id, before.Roots, r.assignmentReservedLocked(id), r.databases.labels(id), params, RootKindAttached)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 			}
 		}
 		if current.Label != normalized {
-			if rootLabelInUse(r.databaseLabelsLocked(id), normalized) {
+			if rootLabelInUse(r.databases.labels(id), normalized) {
 				return nil, ErrReservedRootLabel
 			}
 			occupied := make(map[string]struct{}, len(rows))
@@ -377,7 +377,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
-	publish, err := r.recordDatabaseHistory(ctx, tx, before, after)
+	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +386,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	}
 	advance := func() {}
 	if current.Label != afterLabel(after, rootID) {
-		if advance, err = r.advanceDatabaseEpoch(ctx, tx, rootID); err != nil {
+		if advance, err = r.databases.advanceEpoch(ctx, tx, rootID); err != nil {
 			return nil, err
 		}
 	}

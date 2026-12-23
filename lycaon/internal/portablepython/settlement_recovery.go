@@ -492,8 +492,8 @@ func replayOrReconcileSettlement(
 
 	var access *Databases
 	var dbRoots []string
-	if req.Databases != nil {
-		a, accErr := req.Databases(ctx, execID)
+	if req.Databases.Open != nil {
+		a, accErr := req.Databases.Open(ctx, execID)
 		if accErr != nil {
 			if prior.Kind != CommitKindFileOnly || prior.Decision == DatabaseCommitting || prior.OverlayPending || prior.OutboxCleanupPending {
 				return nil, fmt.Errorf("load database authority for settlement replay %q: %w", execID, accErr)
@@ -664,8 +664,8 @@ func (s *Service) attachWorkspaceSettlement(
 	observer *pythonadmission.AdmissionObserver,
 	inv *pythonruntime.Invocation,
 ) (*workspaceDevice, *fileOnlySettlement, error) {
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
-		access, err := req.Databases(execCtx, execID)
+	if req.Databases.Open != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
+		access, err := req.Databases.Open(execCtx, execID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("load database authority: %w", err)
 		}
