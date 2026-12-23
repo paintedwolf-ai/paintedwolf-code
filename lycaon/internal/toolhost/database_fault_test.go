@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -69,27 +70,37 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	rows, err := ledger.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
 	testutil.FailErr(t, "list ledger", err)
 	defer func() { _ = rows.Close() }()
-	var tables []string
+	type fault struct {
+		name       string
+		start, end func()
+	}
+	faults := []fault{{"the database folder", func() {
+		testutil.FailErr(t, "move folder", os.Rename(private, private+"_moved"))
+		testutil.FailErr(t, "replace folder", os.Mkdir(private, 0o700))
+	}, func() {
+		testutil.FailErr(t, "remove replacement", os.RemoveAll(private))
+		testutil.FailErr(t, "return folder", os.Rename(private+"_moved", private))
+	}}}
 	for rows.Next() {
 		var name string
 		testutil.FailErr(t, "scan ledger", rows.Scan(&name))
-		tables = append(tables, name)
+		faults = append(faults, fault{name, func() { rename(name, name+"_moved") }, func() { rename(name+"_moved", name) }})
 	}
 	testutil.FailErr(t, "read ledger", errors.Join(rows.Err(), rows.Close()))
 	reached := map[string]bool{}
-	for _, table := range tables {
-		rename(table, table+"_moved")
+	for _, fault := range faults {
+		fault.start()
 		for route, ask := range routes {
 			got := ask()
 			reached[route] = reached[route] || got.failed
 			if !got.failed && got != healthy[route] {
-				t.Errorf("%s without %s: %+v, want %+v or a failed read", route, table, got, healthy[route])
+				t.Errorf("%s without %s: %+v, want %+v or a failed read", route, fault.name, got, healthy[route])
 			}
 		}
-		rename(table+"_moved", table)
+		fault.end()
 		for route, ask := range routes {
 			if got := ask(); got != healthy[route] {
-				t.Errorf("%s after %s came back: %+v, want %+v", route, table, got, healthy[route])
+				t.Errorf("%s after %s came back: %+v, want %+v", route, fault.name, got, healthy[route])
 			}
 		}
 	}

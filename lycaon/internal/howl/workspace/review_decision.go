@@ -3,12 +3,10 @@ package workspace
 import (
 	"context"
 	"database/sql"
-
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -90,15 +88,6 @@ func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, erro
 		return Review{}, ErrStale
 	}
 	return item, nil
-}
-
-// failedRead reports a read that gave no answer about the source.
-func failedRead(err error) bool {
-	switch shell.Kind(err) {
-	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
-		return true
-	}
-	return false
 }
 
 func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, publish Publish) (Review, error) {
