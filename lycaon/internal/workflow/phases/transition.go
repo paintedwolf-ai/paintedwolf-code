@@ -54,7 +54,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		}
 		return nil, check.refusal
 	}
-	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.Basis.Target
+	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	target, _ := manifest.PhaseByID(next)
 
 	prevPhase := run.CurrentPhase

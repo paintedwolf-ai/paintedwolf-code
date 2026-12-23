@@ -72,3 +72,12 @@ func (FailClosedGateEvaluator) PhaseGateMet(_ context.Context, manifest workflow
 		}, nil
 	}
 }
+
+// GateLeaves reads each gate from the run's recorded gates.
+func (FailClosedGateEvaluator) GateLeaves(_ context.Context, _ workflowdef.PhaseDef, _ *api.WorkflowRun, vars map[string]any, names []string) []GateLeaf {
+	leaves := make([]GateLeaf, 0, len(names))
+	for _, name := range names {
+		leaves = append(leaves, GateLeaf{Name: name, Met: SatisfiedInVars(vars, name)})
+	}
+	return leaves
+}

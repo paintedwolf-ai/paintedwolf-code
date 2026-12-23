@@ -91,7 +91,7 @@ func (m *Approvals) evaluateApproval(ctx context.Context, run *api.WorkflowRun, 
 		return approval, err
 	}
 	approval.Ready = materialized && met
-	if approval.Ready {
+	if approval.Ready || !materialized {
 		return approval, nil
 	}
 	for _, condition := range boolexpr.Required(node) {

@@ -40,31 +40,28 @@ func inAskRound(ctx context.Context) bool {
 	return ask
 }
 
-// askPhaseMode returns the session's effective mode, and an error when that
-// mode or an Ask round may not enter target. An empty target enters no phase.
-func (m *Service) askPhaseMode(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, askRound bool) (api.SessionMode, error) {
+// checkAskPhase refuses a target the session's mode or an Ask round may not
+// enter. An empty target enters no phase.
+func (m *Service) checkAskPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, target string, askRound bool) error {
 	if m.ResolveEffectiveMode == nil {
-		return "", store.ErrSessionModeUnavailable
+		return store.ErrSessionModeUnavailable
 	}
 	authority, err := m.ResolveEffectiveMode(ctx, run.SessionID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	mode, err := authority.WithModeIntent(nil)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if askRound {
-		mode = api.SessionModeAsk
-	}
-	if mode == api.SessionModeAsk && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
-		return mode, &askPhaseBlockedError{
+	if (askRound || mode == api.SessionModeAsk) && (runstate.IsAmbientRun(run) || target != "" && manifest.PhaseRequiresAgent(target)) {
+		return &askPhaseBlockedError{
 			WorkflowID:  run.WorkflowID,
 			Phase:       run.CurrentPhase,
 			TargetPhase: target,
 		}
 	}
-	return mode, nil
+	return nil
 }
 
 func askWorkflowToolError(err error, tool string) error {

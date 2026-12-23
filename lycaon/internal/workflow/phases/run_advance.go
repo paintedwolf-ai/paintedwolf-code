@@ -80,7 +80,7 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 // takeAdvance commits a met default transition: it enters the target phase or
 // completes the run.
 func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func()) (*api.WorkflowRun, error) {
-	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.Basis.Target
+	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	prevPhase := run.CurrentPhase
 	command := runstate.CommandFromContext(ctx, "auto_advance", struct {
 		Phase string `json:"phase"`
@@ -93,7 +93,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		// Persist gate satisfaction before leaving the phase.
 		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
-	if evaluation.completes {
+	if evaluation.way.target == "" {
 		now := time.Now().UTC()
 		run.Status = api.WorkflowRunStatusComplete
 		run.CompletedAt = &now
@@ -221,7 +221,6 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	return run, nil
 }
 
-// runstate.CompleteTerminalPhaseEntry commits terminal entry and completion together.
 
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
 func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) {
@@ -325,15 +324,19 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 // holdAutoAdvance leaves the run where it is. Unsettled work is not an error;
 // a transition that could not be evaluated is.
 func (m *Service) holdAutoAdvance(ctx context.Context, run *api.WorkflowRun, check TransitionCheck) (*api.WorkflowRun, error) {
-	var unmet *runstate.PhaseGateUnmetError
-	switch {
-	case check.ofPhaseGates() && !errors.As(check.refusal, &unmet):
+	switch check.Reason {
+	case ReasonEvaluationFailed:
+		if !check.Kind.IsPhaseGate() {
+			return nil, check.refusal
+		}
 		slog.WarnContext(ctx, "phase gate evaluation failed; auto-advance held",
 			"run_id", run.ID, "phase", run.CurrentPhase, "err", check.refusal)
 		return run, fmt.Errorf("evaluate phase gate for run %s phase %s: %w", run.ID, run.CurrentPhase, check.refusal)
-	case check.Reason == ReasonManifestUnavailable, check.Reason == ReasonScaffoldUnavailable, check.Reason == ReasonEvaluationFailed:
+	case ReasonManifestUnavailable, ReasonScaffoldUnavailable:
 		return nil, check.refusal
-	default:
+	case ReasonNotRunnable, ReasonAskPhaseRestricted, ReasonPendingInput, ReasonGateUnmet, ReasonChildGateUnmet,
+		ReasonTargetEntryUnmet, ReasonObligationHeld, ReasonHumanApprovalPending, ReasonChildRunOpen, ReasonTargetNotFound:
 		return run, nil
 	}
+	return run, nil
 }

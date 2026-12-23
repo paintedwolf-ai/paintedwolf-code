@@ -35,17 +35,49 @@ func (e RegistryGateEvaluator) PhaseGateMet(ctx context.Context, manifest workfl
 	if !ok {
 		return true, workflowgates.GateCheckResult{}, nil
 	}
-	// Review evidence may be prepared before its command commits. Only the
-	// committed host gate can authorize leaving a review phase.
-	if def.ReviewLoop != nil {
-		gate := "evidence_passed:" + def.ReviewLoop.EvidenceKey
-		gates, _ := vars["gates"].(map[string]any)
-		committed, _ := gates[gate].(bool)
-		if !committed {
-			return false, workflowgates.GateCheckResult{Reason: vocabulary.CompleteWhenGatesSatisfied, FailedGate: gate, FailedLeaves: []string{gate}, Leaves: []workflowgates.GateLeaf{{Name: gate}}}, nil
-		}
+	if gate := uncommittedReviewGate(def, vars); gate != "" {
+		return false, workflowgates.GateCheckResult{Reason: vocabulary.CompleteWhenGatesSatisfied, FailedGate: gate, FailedLeaves: []string{gate}, Leaves: []workflowgates.GateLeaf{{Name: gate}}}, nil
 	}
 	return e.evaluatePrimaryGate(ctx, def, run, vars)
+}
+
+// uncommittedReviewGate is the review phase's evidence gate until the host has
+// recorded it. Review evidence may be prepared before its command commits, and
+// only the committed gate can authorize leaving the phase.
+func uncommittedReviewGate(def workflowdef.PhaseDef, vars map[string]any) string {
+	if def.ReviewLoop == nil {
+		return ""
+	}
+	if gate := "evidence_passed:" + def.ReviewLoop.EvidenceKey; !workflowgates.SatisfiedInVars(vars, gate) {
+		return gate
+	}
+	return ""
+}
+
+// GateLeaves evaluates each named gate of def on its own, in order.
+func (e RegistryGateEvaluator) GateLeaves(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any, names []string) []workflowgates.GateLeaf {
+	if e.Registry == nil {
+		return unmetLeaves(names)
+	}
+	ec, err := e.buildEvalContext(ctx, def, run, vars)
+	if err != nil {
+		leaves := unmetLeaves(names)
+		for i := range leaves {
+			leaves[i].Err = err
+		}
+		return leaves
+	}
+	ec.Phase = def.ID
+	uncommitted := uncommittedReviewGate(def, vars)
+	leaves := evaluateLeaves(e.Registry, ec, names)
+	for i := range leaves {
+		if leaves[i].Name == uncommitted {
+			leaves[i].Met, leaves[i].Err = false, nil
+		}
+		applicable, err := e.Registry.Applicable(leaves[i].Name, ec)
+		leaves[i].Dormant = err == nil && !applicable
+	}
+	return leaves
 }
 
 func (e RegistryGateEvaluator) evaluatePrimaryGate(ctx context.Context, def workflowdef.PhaseDef, run *api.WorkflowRun, vars map[string]any) (bool, workflowgates.GateCheckResult, error) {

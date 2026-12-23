@@ -64,7 +64,7 @@ func RegisterAdvanceTool(reg *tools.DefaultRegistry, runs *Service) error {
 		if err != nil {
 			return "", err
 		}
-		if inputPending(vars, workflowdef.TransitionActorCoordinator, false, false) {
+		if inputPending(vars, TransitionRequest{Actor: workflowdef.TransitionActorCoordinator}) {
 			return marshalAdvanceToolResult(tctx.Effects.Out, advanceBlockedPendingInput(vars, active.CurrentPhase))
 		}
 		manifest, err := runs.Resolver.ForRun(ctx, active)
