@@ -1090,16 +1090,16 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	}
 	harness.mu.Unlock()
 
-	// Retry delivery via deliverPendingOutcomes: job 0 now succeeds and wakes parent exactly once.
-	testutil.FailErr(t, "deliverPendingOutcomes retry", poller.deliverPendingOutcomes(t.Context()))
+	// Retry delivery via DeliverPending: job 0 now succeeds and wakes parent exactly once.
+	testutil.FailErr(t, "DeliverPending retry", poller.Outcomes.DeliverPending(t.Context()))
 	pending, err = q.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))
 	}
 
-	// Re-running deliverPendingOutcomes is strictly idempotent (0 extra wakes/projections/proofs).
-	testutil.FailErr(t, "deliverPendingOutcomes idempotent pass", poller.deliverPendingOutcomes(t.Context()))
+	// Re-running DeliverPending is strictly idempotent (0 extra wakes/projections/proofs).
+	testutil.FailErr(t, "DeliverPending idempotent pass", poller.Outcomes.DeliverPending(t.Context()))
 
 	harness.mu.Lock()
 	defer harness.mu.Unlock()

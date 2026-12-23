@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
-	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +40,7 @@ type OutcomeRecorder interface {
 type LocalWorkerPoller struct {
 	Queue               WorkerQueue
 	Executor            WorkerExecutor
-	Outcomes            OutcomeRecorder
+	Outcomes            *OutcomeDelivery
 	InstanceID          string
 	MaintenanceInterval time.Duration
 	// Quiet raises notices for working rounds without recent progress.
@@ -53,7 +52,6 @@ type LocalWorkerPoller struct {
 	sem              chan struct{}
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
-	outcomeLocks     promptstate.MutexRegistry
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -147,7 +145,7 @@ func NewLocalWorkerPoller(queue WorkerQueue, executor WorkerExecutor, cfg Worker
 	poller := &LocalWorkerPoller{
 		Queue:               queue,
 		Executor:            executor,
-		Outcomes:            outcomes,
+		Outcomes:            NewOutcomeDelivery(queue, outcomes),
 		InstanceID:          ResolveInstanceID(cfg),
 		MaintenanceInterval: interval,
 		terminalRetryMin:    workerTerminalRetryMin,
@@ -159,13 +157,21 @@ func NewLocalWorkerPoller(queue WorkerQueue, executor WorkerExecutor, cfg Worker
 	return poller
 }
 
-// Run claims signaled work and repairs missed notifications.
+// Run claims signaled work and delivers committed outcomes. Maintenance recovers
+// what an earlier process or a failed delivery left behind.
 func (p *LocalWorkerPoller) Run(ctx context.Context) error {
-	if p.Queue == nil || p.Executor == nil || p.Outcomes == nil {
+	if p.Queue == nil || p.Executor == nil || p.Outcomes == nil || p.Outcomes.recorder == nil {
 		return errors.New("local worker poller: queue, executor, and outcome recorder required")
 	}
 	if err := p.maintain(ctx); err != nil {
 		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
+	}
+	// Delivery has its own goroutine, so a slow one does not hold back claims.
+	var delivering sync.WaitGroup
+	defer delivering.Wait()
+	if source, ok := p.Queue.(OutcomeWakeSource); ok {
+		deliverCtx, committed := ctx, source.OutcomeWake()
+		delivering.Go(func() { p.Outcomes.deliverCommitted(deliverCtx, committed) })
 	}
 	p.claimAvailable(ctx)
 	interval := p.MaintenanceInterval
@@ -207,7 +213,7 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
 	p.renewActiveClaims(ctx)
-	if err := p.deliverPendingOutcomes(ctx); err != nil {
+	if err := p.Outcomes.DeliverPending(ctx); err != nil {
 		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
 	}
 	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
@@ -682,7 +688,7 @@ func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID s
 		workerPollerLog.Warn("committed worker outcome missing", "job_id", jobID)
 		return
 	}
-	if err := p.deliverOutcome(ctx, *task); err != nil {
+	if err := p.Outcomes.deliver(ctx, *task); err != nil {
 		workerPollerLog.Warn("worker terminal outcome failed", "job_id", jobID, "error", err)
 	}
 }
