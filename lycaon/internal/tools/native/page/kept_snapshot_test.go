@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browser"
-	"github.com/lycaon/lycaon/internal/pagesession"
+	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
