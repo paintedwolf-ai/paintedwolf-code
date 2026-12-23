@@ -19,7 +19,7 @@ import (
 )
 
 func TestExecutionCapturesLearnCompleteLiteralFacts(t *testing.T) {
-	for _, kind := range []string{"stream", "opened", "bytes", "decoded-source"} {
+	for _, kind := range []string{"stream", "bytes", "decoded-source"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newPinnedDiskFixture(t, nil)
 			content := "NeedleToken\n" + strings.Repeat("tail-token\n", sourceBlockBytes)
@@ -35,15 +35,6 @@ func TestExecutionCapturesLearnCompleteLiteralFacts(t *testing.T) {
 				testutil.FailErr(t, "capture stream", err)
 				// Learning is complete before any replay byte is requested.
 				testutil.FailErr(t, "close unread stream", stream.Reader.Close())
-			case "opened":
-				file, err := os.Open(path)
-				testutil.FailErr(t, "open capture descriptor", err)
-				defer file.Close()
-				_, pinned, err := f.revisions.PinOpened(t.Context(), resolved, file)
-				testutil.FailErr(t, "pin opened input", err)
-				if !pinned {
-					t.Fatal("regular input was not pinned")
-				}
 			case "bytes":
 				capture, err := f.revisions.CaptureBytes(t.Context(), f.tctx, path, int64(len(content)))
 				testutil.FailErr(t, "capture bytes", err)

@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a running background process
-         * @description Command endpoint that terminates a background command process, or cancels a held call, started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
+         * @description Command endpoint that terminates a background command process started in the session. RPC-style, not a REST resource — background process lifecycle is a host control action, and generic tool invocation stays on the agent loop rather than the HTTP surface.
          */
         post: operations["stopBackgroundProcess"];
         delete?: never;
@@ -6743,7 +6743,7 @@ export interface components {
             text?: string;
             /**
              * Format: int64
-             * @description Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+             * @description Byte offset just past the process output this event reflects.
              */
             end_offset: number;
             running: boolean;
@@ -13319,9 +13319,9 @@ export interface components {
             /** @description Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission. */
             allowed_tools?: string;
         };
-        /** @description A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
+        /** @description A background command job's handle, returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
         ToolProcessHandle: {
-            /** @description Live background handle, a command job or a held call, to poll, wait on, or stop. */
+            /** @description Live command job handle to poll, wait on, or stop. */
             handle: string;
             /** @description The host's view when the result was written. It never flips on exit; the session process mirror reports that. */
             running: boolean;

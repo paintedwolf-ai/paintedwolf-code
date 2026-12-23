@@ -39,15 +39,7 @@ func NewPeerRejectionFeed() *PeerRejectionFeed {
 	return &PeerRejectionFeed{}
 }
 
-// RecordPeerToolReject stores a shareable structured rejection at root scope.
-func (f *PeerRejectionFeed) RecordPeerToolReject(rootSessionID, agent, code, content string, facts guidance.ToolResultFacts) {
-	f.recordScoped(rootSessionID, "", "", agent, code, content, facts)
-}
-
-func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRootID, agent, code, content string, facts guidance.ToolResultFacts) {
-	if f == nil {
-		return
-	}
+func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRootID, agent, code string, facts guidance.ToolResultFacts) {
 	rootSessionID = strings.TrimSpace(rootSessionID)
 	if rootSessionID == "" {
 		return
@@ -56,7 +48,7 @@ func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRoot
 	if !hintregistry.InFamily(code, hintregistry.FamilyPeerShared) {
 		return
 	}
-	summary := peerRejectSummary(code, facts, content)
+	summary := peerRejectSummary(code, facts)
 	ref := peerRejectRef(code, facts)
 	if summary == "" {
 		return
@@ -87,11 +79,6 @@ func (f *PeerRejectionFeed) recordScoped(rootSessionID, projectID, workspaceRoot
 	f.entries.Store(rootSessionID, list)
 }
 
-// RecentForRoot returns the newest peer rejection notes for a coordinator root session.
-func (f *PeerRejectionFeed) RecentForRoot(rootSessionID string, max int) []inject.SiblingNote {
-	return f.recentMatching(rootSessionID, "", "", false, max)
-}
-
 // RecentForSession returns the newest peer rejection notes authorized for the
 // recipient child session's root, project, and active workspace root scope.
 func (f *PeerRejectionFeed) RecentForSession(ctx context.Context, childSessionID string, max int) []inject.SiblingNote {
@@ -107,13 +94,10 @@ func (f *PeerRejectionFeed) RecentForSession(ctx context.Context, childSessionID
 		return nil
 	}
 	root := sessiontree.RootID(ctx, f.sessions, childSessionID)
-	return f.recentMatching(root, sess.ProjectID, sess.WorkspaceRootID, true, max)
+	return f.recentMatching(root, sess.ProjectID, sess.WorkspaceRootID, max)
 }
 
-func (f *PeerRejectionFeed) recentMatching(rootSessionID, projectID, workspaceRootID string, checkScope bool, max int) []inject.SiblingNote {
-	if f == nil || max <= 0 {
-		return nil
-	}
+func (f *PeerRejectionFeed) recentMatching(rootSessionID, projectID, workspaceRootID string, max int) []inject.SiblingNote {
 	rootSessionID = strings.TrimSpace(rootSessionID)
 	if rootSessionID == "" {
 		return nil
@@ -126,7 +110,7 @@ func (f *PeerRejectionFeed) recentMatching(rootSessionID, projectID, workspaceRo
 	}
 	matched := make([]inject.SiblingNote, 0, len(list))
 	for _, entry := range list {
-		if checkScope && !recipientScopeAllows(entry, projectID, workspaceRootID) {
+		if !recipientScopeAllows(entry, projectID, workspaceRootID) {
 			continue
 		}
 		matched = append(matched, inject.SiblingNote{
@@ -182,7 +166,7 @@ func matchingAuthorizedPath(code string, facts guidance.ToolResultFacts) string 
 
 // peerRejectSummary builds an authorized structured summary without falling back
 // to raw rejection content or leaking denied/outside paths.
-func peerRejectSummary(code string, facts guidance.ToolResultFacts, _ string) string {
+func peerRejectSummary(code string, facts guidance.ToolResultFacts) string {
 	code = strings.TrimSpace(code)
 	props := hintregistry.PropertiesOf(code)
 	switch {
@@ -210,7 +194,8 @@ func peerRejectRef(code string, facts guidance.ToolResultFacts) string {
 	return code
 }
 
-func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, code, content string, facts guidance.ToolResultFacts) {
+// RecordForChild stores a worker's structured rejection for its siblings.
+func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, code string, facts guidance.ToolResultFacts) {
 	if m == nil || m.sessions == nil {
 		return
 	}
@@ -231,7 +216,7 @@ func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, 
 			}
 		}
 	}
-	m.recordScoped(root, sess.ProjectID, sess.WorkspaceRootID, agent, code, content, facts)
+	m.recordScoped(root, sess.ProjectID, sess.WorkspaceRootID, agent, code, facts)
 }
 
 func (m *PeerRejectionFeed) SetSources(sessions interface {

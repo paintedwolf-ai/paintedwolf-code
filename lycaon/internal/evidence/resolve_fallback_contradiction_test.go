@@ -5,18 +5,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/evidence/evidencetest"
 )
 
 func numberedDeliveryLedger(t *testing.T, path string, startLine int, lines []string) evidence.Ledger {
 	t.Helper()
-	obs, err := evidence.ConfirmNumberedWindow(path, hostmarker.FormatNumberedLines(lines, startLine), "resp-1", "deliv-1")
-	if err != nil {
-		t.Fatalf("ConfirmNumberedWindow: %v", err)
-	}
-	rec := obs.Record()
-	rec.Handle = "read#1"
-	return evidence.AssembleLedger([]evidence.Record{rec})
+	return evidence.AssembleLedger([]evidence.Record{evidencetest.NumberedRead(t, "read#1", path, startLine, lines...)})
 }
 
 func TestResolveFallbackContradiction_GB10F1_FabricatedExcerptFailsClosed(t *testing.T) {

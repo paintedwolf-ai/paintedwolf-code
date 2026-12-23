@@ -191,7 +191,7 @@ func TestUnreadReadAndPrivatePathsInPlaceAndAtomicReplacement(t *testing.T) {
 	}
 }
 
-func TestNegativeLookupsSameSizeChangesAndDirectoryListingsCoherence(t *testing.T) {
+func TestCreatesSameSizeChangesAndDirectoryListingsCoherence(t *testing.T) {
 	t.Parallel()
 	facts := VisibilityFacts{AdapterName: "fuse-linux", UntouchedVisibility: VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: CompletenessComplete}
 	fx := newTestFixture(t, facts)
@@ -199,12 +199,10 @@ func TestNegativeLookupsSameSizeChangesAndDirectoryListingsCoherence(t *testing.
 		return layeredfs.QualifiedPath{RootID: "root-a", Rel: rel}
 	}
 
-	// 1. Negative lookup followed by create invalidates negative name cache and parent dir.
-	attr, err := fx.core.Lstat(qp("missing.txt"))
-	if !errors.Is(err, fs.ErrNotExist) {
+	// 1. A create after a failed lookup invalidates the negative name cache and parent dir.
+	if _, err := fx.core.Lstat(qp("missing.txt")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected ENOENT for missing.txt, got %v", err)
 	}
-	fx.tracker.ObserveLookupResult(qp("missing.txt"), attr, err)
 
 	writeTrunkInPlace(t, fx.trunkA, "missing.txt", []byte("now-present"))
 	invs := fx.tracker.RecordTrunkChange(TrunkChangeEvent{Path: qp("missing.txt"), Kind: TrunkCreate})

@@ -274,12 +274,17 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		}
 	}
 
-	// Legacy callable "read" (if explicitly offered in a custom surface) can read output files,
-	// but does not read @scratch files (which require command or python).
-	legacyRead := Offered([]string{"read"})
-	if !legacyRead.CanReadOutputFile() || legacyRead.CanReadScratchFile() {
-		t.Fatalf("legacy read: CanReadOutputFile=%t CanReadScratchFile=%t, want true/false",
-			legacyRead.CanReadOutputFile(), legacyRead.CanReadScratchFile())
+	// The catalog answers for an operation that runs through command; an
+	// extension tool with the same name does not.
+	extension := Offered([]string{"read", "grep", "wait"})
+	if extension.CanReadOutputFile() || extension.CanCall("read") || extension.CanCall("grep") || !extension.CanCall("wait") {
+		t.Fatalf("extension tools answered for command operations: output=%t read=%t grep=%t wait=%t",
+			extension.CanReadOutputFile(), extension.CanCall("read"), extension.CanCall("grep"), extension.CanCall("wait"))
+	}
+	command := Offered([]string{ProgramTool}).WithPrograms(func(n string) bool { return n == "sed" || n == "grep" })
+	if !command.CanCall("read") || !command.CanCall("grep") || command.CanCall("list_dir") {
+		t.Fatalf("command operations: read=%t grep=%t list_dir=%t, want true/true/false",
+			command.CanCall("read"), command.CanCall("grep"), command.CanCall("list_dir"))
 	}
 
 	// Callable python or command with unavailable/restricted session roots MUST NOT

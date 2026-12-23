@@ -182,41 +182,12 @@ func (r *Registry) SetLiveOutputSink(sink LiveOutputSink) {
 	r.jobs.mu.Unlock()
 }
 
-// ReleaseLiveOutputBudget releases aggregate session byte accounting for one
-// handle or, when handle is empty, for an entire closed session.
-func (r *Registry) ReleaseLiveOutputBudget(sessionID, handle string) {
-	if r == nil || r.Output == nil {
-		return
-	}
-	r.Output.releaseLiveBudget(sessionID, handle)
-}
-
-// LiveOutputBudgetBytes returns the currently charged live-output bytes (on-disk
-// leaves plus pending replacement reservations) for sessionID.
-func (r *Registry) LiveOutputBudgetBytes(sessionID string) int64 {
-	if r == nil || r.Output == nil {
-		return 0
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	r.Output.liveBudgetMu.Lock()
-	defer r.Output.liveBudgetMu.Unlock()
-	var total int64
-	for _, hb := range r.Output.liveBudget[sessionID] {
-		total += hb.total()
-	}
-	return total
-}
-
 func (r *Output) releaseLiveBudget(sessionID, handle string) {
 	sessionID = strings.TrimSpace(sessionID)
 	handle = strings.TrimSpace(handle)
 	r.liveBudgetMu.Lock()
 	defer r.liveBudgetMu.Unlock()
 	if r.liveBudget == nil {
-		return
-	}
-	if handle == "" {
-		delete(r.liveBudget, sessionID)
 		return
 	}
 	if handles := r.liveBudget[sessionID]; handles != nil {

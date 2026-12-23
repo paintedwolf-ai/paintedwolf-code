@@ -364,7 +364,6 @@ func publishTurnReaderScalars(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
-	orientTools := orderedEnabledTools([]string{"pack_board", "list_dir"}, offeredSet)
 
 	if err := firstErr(
 		PublishReaderScalar(buildPub, ReaderFactToolProfile, turn.ProfileID),
@@ -381,7 +380,7 @@ func publishTurnReaderScalars(
 		PublishReaderScalar(buildPub, ReaderFactHasFileTools, deps.bool("has_file_tools", host.RootCount > 0 && len(projectFileTools) > 0, projectFileTools...)),
 		PublishReaderScalar(buildPub, ReaderFactMoreToolsLoadable, len(requestable) > 0),
 		PublishReaderScalar(buildPub, ReaderFactRecallMayWiden, isCoordinator),
-		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", len(orientTools) > 0, orientTools...)),
+		PublishReaderScalar(buildPub, ReaderFactCanOrient, deps.bool("can_orient", offeredSet["pack_board"], "pack_board")),
 		PublishReaderScalar(buildPub, ReaderFactCanAskUserSecret, deps.bool("can_ask_user_secret", offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]), "ask_user")),
 		PublishReaderScalar(buildPub, ReaderFactCanNameSecretVariable, deps.bool("can_name_secret_variable", len(canNameSecretVariableContributors) > 0, canNameSecretVariableContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactCanCommandExternalSelector, deps.bool("can_command_external_selector", reachHeld[toolcontract.ReachCommandExternalExecSelector], "command")),

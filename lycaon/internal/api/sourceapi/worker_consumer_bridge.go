@@ -1,7 +1,6 @@
 package sourceapi
 
 import (
-	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -12,7 +11,6 @@ import (
 // appendLayeredWorkerDivergenceChanges augments worker job change listings with O(changed)
 // divergence entries from a registered layered consumer.Engine.
 func appendLayeredWorkerDivergenceChanges(
-	ctx context.Context,
 	branchRoot string,
 	checkpointID string,
 	files []wire.WorkerJobChangedFile,
@@ -24,16 +22,16 @@ func appendLayeredWorkerDivergenceChanges(
 	if !ok || eng == nil {
 		return files
 	}
-	sum, err := eng.ComputeDivergence(ctx, strings.TrimSpace(checkpointID))
-	if err != nil || !sum.HasDivergence {
+	entries, err := eng.Divergence(checkpointID)
+	if err != nil {
 		return files
 	}
 	seen := make(map[layeredfs.QualifiedPath]bool, len(files))
 	for _, f := range files {
 		seen[layeredfs.QualifiedPath{RootID: f.RootID, Rel: f.Path}] = true
 	}
-	for _, entry := range sum.Entries {
-		if seen[entry.Path] || consumer.IsInternalStoragePath(entry.Path.Rel) {
+	for _, entry := range entries {
+		if seen[entry.Path] {
 			continue
 		}
 		seen[entry.Path] = true

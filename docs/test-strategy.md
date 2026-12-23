@@ -223,7 +223,8 @@ are local reports; changed coverage is the gate.
 ### Structural defects
 
 `arch-lint:changes` fails on defects a change adds that compile and pass tests:
-code no shipped program reaches, context keys read but never set, tables no
+functions, methods, constants and variables no shipped program reaches,
+configuration fields only tests read, context keys read but never set, tables no
 reachable query reads, forwarders and aliases, struct copies that drop a shared
 field, and production imports of test support. Findings are keyed by symbol and
 compared with the change base, so deleting a function's last caller fails like

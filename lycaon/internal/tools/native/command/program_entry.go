@@ -126,8 +126,6 @@ type programRun struct {
 	tool string
 	// sessions reads the owning session, for Ask refusals that name its mode.
 	sessions SessionOwners
-	// windows holds source windows its operations returned, until output delivery.
-	windows *tools.ProgramWindows
 	// drafts is the program's view of the person's unsaved documents.
 	drafts          *tools.ProgramDrafts
 	control         programControlDefinition
@@ -940,8 +938,6 @@ func prepareProgramOutputAndObservers(ctx context.Context, tc tools.ToolContext,
 			return ctx, err
 		}
 	}
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
 	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
 		run.observeProvenanceFileRead(ctx, root, path)
 		return nil

@@ -241,7 +241,7 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 	if !out.RejectCode.IsZero() {
 		rejectData := out.RejectData
 		if out.RejectCode.String() == policycode.ToolOutputSpillCapExceeded.String() {
-			rejectData = tooloutput.EnrichSpillCapReject(tool, projection.args, durableContent, maxSpillBytes)
+			rejectData = tooloutput.EnrichSpillCapReject(tool, durableContent, maxSpillBytes)
 		}
 		spillWireLog.Info("tool spill rejected at commit",
 			"code", out.RejectCode,

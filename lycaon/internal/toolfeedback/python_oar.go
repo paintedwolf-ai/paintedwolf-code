@@ -1,52 +1,44 @@
 package toolfeedback
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// publishPythonOARFacts feeds structured PY05 recovery facts into GuardContext
-// BEFORE OAR rule evaluation and pack rendering so the pack itself consumes
-// the facts and renders the single authoritative model-visible advice.
-// Nothing is serialized as a second routing object in refusal details.
+// publishPythonOARFacts adds the stopped operation, revision conflict and held
+// operation of a refused python call to the facts its policy copy renders.
 func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
-	if gc == nil || tr == nil || !needsPythonOARRecovery(gc, tr) {
+	if !needsPythonOARRecovery(gc, tr) {
 		return
 	}
-	admittedRunner := stringFromMap(tr.Data, "admitted_project_runner")
-	surface := pythonevidence.ReachableSurfaceFromRequest(gc.Reach, isReadOnlyPosture(gc, tr), admittedRunner)
-	facts := pythonevidence.BuildOARRecoveryFacts(surface, recoveryStopContextFromGuard(gc, tr))
-
 	if gc.ObservationData == nil {
 		gc.ObservationData = map[string]any{}
 	}
-	if facts.StoppedOperation != "" && stringFromMap(gc.ObservationData, "command") == "" {
-		gc.ObservationData["command"] = facts.StoppedOperation
+	setMissing := func(key, value string) {
+		if value != "" && stringFromMap(gc.ObservationData, key) == "" {
+			gc.ObservationData[key] = value
+		}
 	}
-	if facts.Conflict != nil {
-		if stringFromMap(gc.ObservationData, "path") == "" && facts.Conflict.Target.RelPath != "" {
-			gc.ObservationData["path"] = facts.Conflict.Target.RelPath
-		}
-		if stringFromMap(gc.ObservationData, "expected_revision") == "" && facts.Conflict.ExpectedRevision != "" {
-			gc.ObservationData["expected_revision"] = facts.Conflict.ExpectedRevision
-		}
-		if stringFromMap(gc.ObservationData, "observed_revision") == "" && facts.Conflict.ActualRevision != "" {
-			gc.ObservationData["observed_revision"] = facts.Conflict.ActualRevision
-		}
+	data := tr.Data
+	setMissing("command", cmp.Or(stringFromMap(data, "stopped_operation"), stringFromMap(data, "command")))
+	expected, observed := stringFromMap(data, "expected_revision"), stringFromMap(data, "observed_revision")
+	if expected != "" || observed != "" {
+		setMissing("path", cmp.Or(stringFromMap(data, "path"), stringFromMap(data, "target")))
+		setMissing("expected_revision", expected)
+		setMissing("observed_revision", observed)
 		if _, exists := gc.ObservationData["revision_change_observed"]; !exists {
 			gc.ObservationData["revision_change_observed"] = true
 		}
 	}
-	if facts.PendingHeldOperationID != "" {
-		gc.ObservationData["pending_held_operation_id"] = facts.PendingHeldOperationID
+	if held := stringFromMap(data, "held_operation_id"); held != "" {
+		gc.ObservationData["pending_held_operation_id"] = held
 	}
-	if facts.PolicyCode == policycode.CommandEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
-		gc.ObservationData["expected_form"] = "read_only"
+	if tr.Code == policycode.CommandEffectNotAllowed && isReadOnlyPosture(gc, tr) {
+		setMissing("expected_form", "read_only")
 	}
 }
 
@@ -76,60 +68,10 @@ func isReadOnlyPosture(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool 
 	return false
 }
 
-func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolReject) pythonevidence.RecoveryStopContext {
-	data := tr.Data
-	stoppedOp := stringFromMap(data, "stopped_operation")
-	if stoppedOp == "" {
-		stoppedOp = stringFromMap(data, "command")
-	}
-	target := stringFromMap(data, "path")
-	if target == "" {
-		target = stringFromMap(data, "target")
-	}
-	var conflict *pythonruntime.RevisionConflict
-	if exp, obs := stringFromMap(data, "expected_revision"), stringFromMap(data, "observed_revision"); exp != "" || obs != "" {
-		conflict = &pythonruntime.RevisionConflict{
-			Target:           pythonruntime.CanonicalTarget{RelPath: target},
-			ExpectedRevision: exp,
-			ActualRevision:   obs,
-		}
-	}
-	return pythonevidence.RecoveryStopContext{
-		PolicyCode:            tr.Code,
-		InitiatingTool:        gc.Invocation.Tool,
-		StageName:             stringFromMap(data, "stage_name"),
-		ChildOperation:        stringFromMap(data, "child_operation"),
-		RuntimeKind:           stringFromMap(data, "runtime_kind"),
-		StoppedOperationID:    stringFromMap(data, "stopped_operation_id"),
-		StoppedOperation:      stoppedOp,
-		PriorCompletedEffects: intFromMap(data, "prior_completed_effects"),
-		ExitCode:              intFromMap(data, "exit_code"),
-		HeldOperationID:       stringFromMap(data, "held_operation_id"),
-		Target:                target,
-		Conflict:              conflict,
-	}
-}
-
 func stringFromMap(m map[string]any, key string) string {
 	if m == nil {
 		return ""
 	}
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)
-}
-
-func intFromMap(m map[string]any, key string) int {
-	if m == nil {
-		return 0
-	}
-	switch v := m[key].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	default:
-		return 0
-	}
 }

@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *sourceMappingBuffer {
@@ -230,44 +229,6 @@ func tagDelivery(run *programRun, reference, path string, obs evidence.Delivered
 	run.tc.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{
 		Handle: handle, Coverage: hostmarker.FormatEvidenceCoverage(path, fact.StartLine, fact.EndLine),
 	})
-}
-
-// commitProgramWindows records the windows operations returned, from their own results.
-// A window counts only when its rows reached the delivered output as encoded: one
-// screened or cut from the preview was not delivered and stays uncited.
-func commitProgramWindows(ctx context.Context, observer invocation.ProgramSourceObserver, run *programRun, programID, ref string, parts []deliveredOutputPart) {
-	windows := run.windows.Take()
-	if observer == nil || len(windows) == 0 {
-		return
-	}
-	responseID := run.parentReceipt
-	if responseID == "" {
-		responseID = programID
-	}
-	for i, window := range windows {
-		encoded, err := literaljson.Marshal(window.Body)
-		if err != nil || !outputRangesContain(parts, encoded) {
-			continue
-		}
-		obs, err := evidence.ConfirmNumberedWindow(window.Path, window.Body, responseID, fmt.Sprintf("%s:window:%d", ref, i))
-		if err != nil {
-			continue
-		}
-		reference, err := observer.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
-		if err == nil {
-			tagDelivery(run, reference, window.Path, obs)
-			tools.RememberCommandDocumentWindow(ctx, run.tc, window)
-		}
-	}
-}
-
-func outputRangesContain(parts []deliveredOutputPart, encoded []byte) bool {
-	for _, part := range parts {
-		if bytes.Contains(part.data, encoded) {
-			return true
-		}
-	}
-	return false
 }
 
 // Capturing source for optional read credit never makes a successful output fail.

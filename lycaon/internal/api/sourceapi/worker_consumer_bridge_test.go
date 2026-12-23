@@ -6,12 +6,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -65,36 +63,16 @@ func TestWorkerDivergenceUsesLayeredConsumerEngine(t *testing.T) {
 		t.Fatalf("WriteFile live_only.go: %v", err)
 	}
 
-	now := time.Unix(1710000000, 0).UTC()
-	eng, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID:           "view-sourceapi-wired",
-		Roots:            roots,
-		MountedRootPaths: map[string]string{"code": mountDir},
-		BackingDir:       backingDir,
-		Core:             core,
-		CheckpointStore:  ckptStore,
-		Index: consumertest.IndexFunc(func(_ context.Context, _ consumer.SourceIndexQuery) (consumer.SourceIndexResult, error) {
-			return consumer.SourceIndexResult{
-				Entries: []consumer.SourceIndexEntry{
-					{Path: layeredfs.QualifiedPath{RootID: "code", Rel: "app.go"}, Kind: layeredfs.EntryRegular, Mode: 0o644, Size: 25, ModTime: now, ObservedAt: now},
-					{Path: layeredfs.QualifiedPath{RootID: "code", Rel: "keep.go"}, Kind: layeredfs.EntryRegular, Mode: 0o644, Size: 31, ModTime: now, ObservedAt: now},
-				},
-				Coverage: consumer.CoverageComplete,
-			}, nil
-		}),
-	})
-	if err != nil {
-		t.Fatalf("NewEngine: %v", err)
-	}
+	eng := consumer.NewEngine(consumer.EngineConfig{Core: core, CheckpointStore: ckptStore, ViewPaths: []string{mountDir}})
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 
-	ckptFiles := appendLayeredWorkerDivergenceChanges(ctx, mountDir, "ckpt-1", nil)
+	ckptFiles := appendLayeredWorkerDivergenceChanges(mountDir, "ckpt-1", nil)
 	wantCkpt := []wire.WorkerJobChangedFile{{RootID: "code", Path: "app.go", Op: "modify"}}
 	if !reflect.DeepEqual(ckptFiles, wantCkpt) {
 		t.Fatalf("ckpt-1 files = %+v, want %+v", ckptFiles, wantCkpt)
 	}
 
-	liveFiles := appendLayeredWorkerDivergenceChanges(ctx, mountDir, "", nil)
+	liveFiles := appendLayeredWorkerDivergenceChanges(mountDir, "", nil)
 	wantLive := []wire.WorkerJobChangedFile{
 		{RootID: "code", Path: "app.go", Op: "modify"},
 		{RootID: "code", Path: "live_only.go", Op: "create"},

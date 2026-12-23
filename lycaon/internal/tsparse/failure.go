@@ -107,16 +107,6 @@ func (f *Failure) Facts(phase string) map[string]any {
 	}
 }
 
-// FileFailure associates parser diagnostics with their source snapshot.
-type FileFailure struct {
-	Path    string   `json:"path"`
-	Phase   string   `json:"phase"`
-	Failure *Failure `json:"failure"`
-}
-
-// MaxFailureExamples bounds diagnostic lists without hiding the total count.
-const MaxFailureExamples = 20
-
 // CancellationFailure represents a canceled analysis before a grammar is loaded.
 // It returns nil while the request is active.
 func CancellationFailure(ctx context.Context, language string, sourceBytes int) *Failure {

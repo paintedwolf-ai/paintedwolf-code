@@ -1,13 +1,9 @@
 package consumer
 
 import (
-	"context"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
-
-	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 var branchEngineRegistry sync.Map // map[string]*Engine
@@ -64,64 +60,6 @@ func LookupBranchEngine(branchRoot string) (*Engine, bool) {
 	return matched, matched != nil
 }
 
-// HasIndex reports whether a SourceIndexProvider is attached to the Engine.
-func (e *Engine) HasIndex() bool { return e != nil && e.index != nil }
-
-// PrimaryRootID returns the primary root ID (or first root ID) configured on the Engine.
-func (e *Engine) PrimaryRootID() string {
-	for _, id := range e.rootOrder {
-		if e.rootsByID[id].IsPrimary {
-			return id
-		}
-	}
-	if len(e.rootOrder) > 0 {
-		return e.rootOrder[0]
-	}
-	return ""
-}
-
-// MountedRootSpecs returns the Engine's roots with TrunkPath set to each root's mounted workspace path.
-func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
-	out := make([]layeredfs.RootSpec, 0, len(e.rootOrder))
-	for _, id := range e.rootOrder {
-		spec := e.rootsByID[id]
-		if mnt, ok := e.mountedPaths[id]; ok && mnt != "" {
-			spec.TrunkPath = mnt
-		}
-		out = append(out, spec)
-	}
-	return out
-}
-
-// DivergenceRelativePaths returns sorted relative (or root-prefixed when multi-root) divergence
-// paths for promotion preview and completion checks in O(changed) time.
-func (e *Engine) DivergenceRelativePaths(ctx context.Context, checkpointID string) ([]string, error) {
-	sum, err := e.ComputeDivergence(ctx, checkpointID)
-	if err != nil {
-		return nil, err
-	}
-	multiRoot := len(e.rootOrder) > 1
-	seen := make(map[string]struct{}, len(sum.Entries)*2)
-	out := make([]string, 0, len(sum.Entries))
-	addQP := func(qp layeredfs.QualifiedPath) {
-		if qp.Rel == "" || qp.Rel == "." || IsInternalStoragePath(qp.Rel) {
-			return
-		}
-		p := qp.Rel
-		if multiRoot && qp.RootID != "" {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		if _, exists := seen[p]; !exists {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	for _, d := range sum.Entries {
-		if d.PreviousPath != nil {
-			addQP(*d.PreviousPath)
-		}
-		addQP(d.Path)
-	}
-	sort.Strings(out)
-	return out, nil
+func hasPathPrefix(target, prefix string) bool {
+	return target == prefix || strings.HasPrefix(target, prefix+string(filepath.Separator))
 }

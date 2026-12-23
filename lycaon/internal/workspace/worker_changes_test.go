@@ -140,14 +140,7 @@ func TestComputeWorkerTreeChangesLayeredConsumerBranch(t *testing.T) {
 	testutil.FailErr(t, "new core", err)
 	t.Cleanup(func() { _ = core.ReleaseView() })
 
-	eng, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID:           "view-layered-changes",
-		Roots:            spec,
-		MountedRootPaths: map[string]string{rootID: cleanRoot},
-		BackingDir:       t.TempDir(),
-		Core:             core,
-	})
-	testutil.FailErr(t, "new consumer engine", err)
+	eng := consumer.NewEngine(consumer.EngineConfig{Core: core})
 	consumer.RegisterBranchEngine(cleanRoot, eng)
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 

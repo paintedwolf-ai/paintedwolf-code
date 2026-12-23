@@ -14,6 +14,6 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, branchRoot string) ([]
 	if !ok || eng == nil {
 		return materializedDivergencePaths(ctx, branchRoot)
 	}
-	paths, err := eng.DivergenceRelativePaths(ctx, "")
+	paths, err := eng.DivergenceRelativePaths()
 	return paths, true, err
 }

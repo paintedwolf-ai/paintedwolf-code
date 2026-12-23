@@ -60,11 +60,11 @@ func BranchTreeChanges(ctx context.Context, branchRoot string, roots []projectro
 		return err
 	}
 	if eng, found := consumer.LookupBranchEngine(branchRoot); found && eng != nil {
-		summary, err := eng.ComputeDivergence(ctx, "")
+		entries, err := eng.Divergence("")
 		if err != nil {
 			return nil, true, err
 		}
-		for _, entry := range summary.Entries {
+		for _, entry := range entries {
 			if entry.EntryKind == layeredfs.EntryDirectory {
 				continue
 			}

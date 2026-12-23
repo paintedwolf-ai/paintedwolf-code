@@ -488,7 +488,7 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		ruleReadGrep := compileJSONRule(
 			t, loader, "RECOVERY_READ_GREP_RULE",
 			oar.AnchorToolRejected,
-			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && paintedwolf.can_edit == false && "read" in paintedwolf.offered_tools`,
+			`paintedwolf.can_read == true && paintedwolf.can_grep == true && paintedwolf.can_write == false && paintedwolf.can_edit == false && "command" in paintedwolf.offered_tools`,
 			[]string{
 				"paintedwolf.can_read",
 				"paintedwolf.can_grep",
@@ -500,8 +500,10 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 		pipe := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{ruleReadGrep}), nil, oar.NewCounterStore())
 		pipe.EnableAnchor(oar.AnchorToolRejected)
 
-		// Snapshot A: read + grep offered (write/edit absent) -> fires.
-		ctxA := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"read", "grep"}))
+		// Snapshot A: command runs readers and searches but no writer -> fires.
+		ctxA := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+			return name == "cat" || name == "grep"
+		}))
 		gcA := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxA, gcA)
 		resA, err := pipe.EvaluateBlock(ctxA, oar.AnchorToolRejected, gcA)
@@ -510,8 +512,10 @@ func TestOARRecoveryAndNextStepsProducerToEvaluator(t *testing.T) {
 			t.Fatalf("expected recovery rule to fire for read+grep snapshot, got %+v", resA.Decision)
 		}
 
-		// Snapshot B: write + edit offered (read/grep absent) -> must not fire.
-		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"write", "edit"}))
+		// Snapshot B: command runs only a writer -> must not fire.
+		ctxB := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+			return name == "tee"
+		}))
 		gcB := oar.NewGuardContext()
 		tools.RegisterRecoveryFacts(ctxB, gcB)
 		resB, err := pipe.EvaluateBlock(ctxB, oar.AnchorToolRejected, gcB)

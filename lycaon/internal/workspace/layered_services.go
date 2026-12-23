@@ -155,13 +155,13 @@ func bindViewConsumer(
 	if err := tracker.BindViewCapabilities(observation.ViewCapabilitiesFromPreparedView(prepared)); err != nil {
 		return nil, err
 	}
-	engine, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID: prepared.ViewID, PreparedView: prepared, Adapter: cv.Adapter, Roots: roots,
-		CheckpointStore: store, Tracker: tracker, Index: newCatalogSourceIndex(projectID, prepared.Roots),
-	})
-	if err != nil {
-		return nil, err
+	viewPaths := []string{prepared.PrimaryWorkPath, prepared.RuntimeViewDir}
+	for _, r := range prepared.Roots {
+		viewPaths = append(viewPaths, r.WorkspacePath)
 	}
+	engine := consumer.NewEngine(consumer.EngineConfig{
+		Core: prepared.Core, CheckpointStore: store, ViewPaths: viewPaths, MultiRoot: len(prepared.Roots) > 1,
+	})
 	consumer.RegisterBranchEngine(branchRoot, engine)
 	publisher, err := newViewPublisher(cv, store, services, roots)
 	if err != nil {

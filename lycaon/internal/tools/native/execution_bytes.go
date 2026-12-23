@@ -90,22 +90,6 @@ func (e ExecutionRevisions) recaptureBytes(ctx context.Context, tctx tools.ToolC
 	return stream.Revision, stream.Reader.Close()
 }
 
-// PinOpened identifies the published bytes of a file another owner has just
-// opened, hashing through the held descriptor without moving its offset, so
-// the pin names exactly the object that owner reads.
-func (e ExecutionRevisions) PinOpened(ctx context.Context, resolved projectpaths.Resolved, file *os.File) (toolcontract.ExecutionRevision, bool, error) {
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return toolcontract.ExecutionRevision{}, false, err
-	}
-	captured, err := e.scanFile(ctx, resolved, file, info, false)
-	if err != nil {
-		return toolcontract.ExecutionRevision{}, false, err
-	}
-	defer captured.Close()
-	return captured.revision, true, nil
-}
-
 // OpenStream pins published disk bytes before streaming. Credential inputs
 // use the bounded capture owner; regular and compressed inputs verify captured
 // block hashes before delivering bytes.

@@ -165,7 +165,7 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 		}
 	}
 	if succeeded {
-		if code, data := tooloutput.ClassifyEmitReject(tool, args, content, maxSpillBytes); !code.IsZero() {
+		if code, data := tooloutput.ClassifyEmitReject(tool, content, maxSpillBytes); !code.IsZero() {
 			spillWireLog.Info("tool emit rejected", "code", code, "tool", tool, "bytes", data["bytes"], "cap", data["cap"])
 			return toolResultProjection{reject: &toolrejection.ToolReject{Code: code, Data: data}}
 		}

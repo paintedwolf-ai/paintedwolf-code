@@ -95,7 +95,6 @@ func CloseDebugCaptures() {
 	CloseToolDebug()
 	CloseWebSearchDebug()
 	CloseDenPerfDebug()
-	CloseSummarizeDebug()
 	closePerformance()
 	debugClosersMu.Lock()
 	closers := append(([]func())(nil), debugClosers...)

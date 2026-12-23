@@ -395,9 +395,6 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	for _, part := range output.ranges {
 		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}})
 	}
-	if window.Stream == "stdout" {
-		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
-	}
 	if output.spill != nil {
 		if limit := captureprojection.ScreeningLimit(output.spill.Failure); limit != nil {
 			return limit

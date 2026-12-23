@@ -35,7 +35,6 @@ const (
 	KindTool               Kind = "tool"
 	KindDenPerf            Kind = "den_perf"
 	KindWebSearch          Kind = "web_search"
-	KindSummarize          Kind = "summarize"
 	KindPromptCache        Kind = "prompt_cache"
 	KindPerformance        Kind = "performance"
 	KindCommandDiagnostics Kind = "command_diagnostics"
@@ -96,7 +95,6 @@ var catalog = []File{
 	{Kind: KindTool, Name: "tool-invocations.jsonl", EnableEnv: "LYCAON_TOOL_DEBUG", FileEnv: "LYCAON_TOOL_DEBUG_FILE"},
 	{Kind: KindDenPerf, Name: "den-perf.jsonl", EnableEnv: "LYCAON_DEN_PERF_DEBUG", FileEnv: "LYCAON_DEN_PERF_DEBUG_FILE"},
 	{Kind: KindWebSearch, Name: "web-search.jsonl", EnableEnv: "LYCAON_WEBSEARCH_DEBUG", FileEnv: "LYCAON_WEBSEARCH_DEBUG_FILE"},
-	{Kind: KindSummarize, Name: "summarize-debug.jsonl", EnableEnv: "LYCAON_SUMMARIZE_DEBUG", FileEnv: "LYCAON_SUMMARIZE_DEBUG_FILE"},
 	{Kind: KindPromptCache, Name: "prompt-cache-observability.jsonl", SiblingOf: KindLLM},
 	{Kind: KindPerformance, Name: "performance.jsonl", EnableEnv: "LYCAON_PERF_DEBUG", FileEnv: "LYCAON_PERF_DEBUG_FILE"},
 	{Kind: KindCommandDiagnostics, Name: "command-diagnostics.jsonl", EnableEnv: "LYCAON_DEV_COMMAND_DIAGNOSTICS", FileEnv: "LYCAON_DEV_COMMAND_DIAGNOSTICS_FILE"},

@@ -13,8 +13,6 @@ var (
 		"handoff_release",
 		"handoff_release_all",
 		"handoff_reserve",
-		"held_result",
-		"held_stop",
 		"message_coordinator",
 		"pack_board",
 		"plan_from_blueprint",

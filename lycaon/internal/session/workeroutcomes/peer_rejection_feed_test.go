@@ -15,16 +15,26 @@ func (s stubPeerSessions) Get(_ context.Context, id string) (*api.Session, error
 	return s[id], nil
 }
 
-func TestPeerRejectionFeedRecordsPathNotFoundPreservingExactIdentity(t *testing.T) {
+// siblingFeed serves two workers of one root in the same project scope.
+func siblingFeed() *PeerRejectionFeed {
+	sessions := stubPeerSessions{"root-1": {ID: "root-1", ProjectID: "proj-1", WorkspaceRootID: "wr-a"}}
+	for _, id := range []string{"child-a", "child-b"} {
+		sessions[id] = &api.Session{ID: id, ParentSessionID: "root-1", RootSessionID: "root-1", ProjectID: "proj-1", WorkspaceRootID: "wr-a", AgentType: "path-explorer"}
+	}
 	feed := NewPeerRejectionFeed()
+	feed.SetSources(sessions, nil)
+	return feed
+}
+
+func TestPeerRejectionFeedRecordsPathNotFoundPreservingExactIdentity(t *testing.T) {
+	feed := siblingFeed()
 	exactPath := " @docs/leading space/hooks.go "
-	content := "Rejected: path does not exist.\nCode: READ_PATH_NOT_FOUND"
-	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, guidance.ToolResultFacts{
+	feed.RecordForChild(t.Context(), "child-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": exactPath}},
 		},
 	})
-	notes := feed.RecentForRoot("root-1", 5)
+	notes := feed.RecentForSession(t.Context(), "child-b", 5)
 	if len(notes) != 1 {
 		t.Fatalf("len = %d want 1", len(notes))
 	}
@@ -38,29 +48,29 @@ func TestPeerRejectionFeedRecordsPathNotFoundPreservingExactIdentity(t *testing.
 
 func TestPeerRejectionFeedIgnoresUnrelatedAndWithheldFeedback(t *testing.T) {
 	t.Run("unrelated feedback before READ_PATH_NOT_FOUND", func(t *testing.T) {
-		feed := NewPeerRejectionFeed()
-		feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content ignored", guidance.ToolResultFacts{
+		feed := siblingFeed()
+		feed.RecordForChild(t.Context(), "child-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 			Feedback: []api.ToolFeedback{
 				{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret.txt"}},
 				{Code: "OTHER_ADVISORY", Details: map[string]any{"path": "unrelated/path.go"}},
 				{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "pkg/missing.go"}},
 			},
 		})
-		notes := feed.RecentForRoot("root-1", 5)
+		notes := feed.RecentForSession(t.Context(), "child-b", 5)
 		if len(notes) != 1 || notes[0].Ref != "pkg/missing.go" {
 			t.Fatalf("notes = %+v, want matching READ_PATH_NOT_FOUND path", notes)
 		}
 	})
 
 	t.Run("unrelated feedback when READ_PATH_NOT_FOUND omits path", func(t *testing.T) {
-		feed := NewPeerRejectionFeed()
-		feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content /etc/shadow", guidance.ToolResultFacts{
+		feed := siblingFeed()
+		feed.RecordForChild(t.Context(), "child-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 			Feedback: []api.ToolFeedback{
 				{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret.txt"}},
 				{Code: "READ_PATH_NOT_FOUND"},
 			},
 		})
-		notes := feed.RecentForRoot("root-1", 5)
+		notes := feed.RecentForSession(t.Context(), "child-b", 5)
 		if len(notes) != 1 {
 			t.Fatalf("len = %d want 1", len(notes))
 		}
@@ -101,9 +111,9 @@ func TestPeerRejectionFeedIgnoresUnrelatedAndWithheldFeedback(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				feed := NewPeerRejectionFeed()
-				feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", "raw content", tc.facts)
-				notes := feed.RecentForRoot("root-1", 5)
+				feed := siblingFeed()
+				feed.RecordForChild(t.Context(), "child-a", "READ_PATH_NOT_FOUND", tc.facts)
+				notes := feed.RecentForSession(t.Context(), "child-b", 5)
 				if len(notes) != 1 {
 					t.Fatalf("len = %d want 1", len(notes))
 				}
@@ -127,7 +137,7 @@ func TestPeerRejectionFeedBindsRecipientScope(t *testing.T) {
 	}
 	feed := NewPeerRejectionFeed()
 	feed.SetSources(sessions, nil)
-	feed.RecordForChild(context.Background(), "child-a", "READ_PATH_NOT_FOUND", "raw", guidance.ToolResultFacts{
+	feed.RecordForChild(context.Background(), "child-a", "READ_PATH_NOT_FOUND", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "src/missing.go"}},
 		},
@@ -141,13 +151,13 @@ func TestPeerRejectionFeedBindsRecipientScope(t *testing.T) {
 }
 
 func TestPeerRejectionFeedNeverLeaksEscapePath(t *testing.T) {
-	feed := NewPeerRejectionFeed()
-	feed.RecordPeerToolReject("root-1", "job-a", "SURVEY_PATH_ESCAPE", "Rejected: /private/secret/outside.txt escapes root\nCode: SURVEY_PATH_ESCAPE", guidance.ToolResultFacts{
+	feed := siblingFeed()
+	feed.RecordForChild(t.Context(), "child-a", "SURVEY_PATH_ESCAPE", guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "SURVEY_PATH_ESCAPE", Details: map[string]any{"path": "/private/secret/outside.txt"}},
 		},
 	})
-	notes := feed.RecentForRoot("root-1", 5)
+	notes := feed.RecentForSession(t.Context(), "child-b", 5)
 	if len(notes) != 1 {
 		t.Fatalf("len = %d want 1, got %+v", len(notes), notes)
 	}
@@ -160,45 +170,45 @@ func TestPeerRejectionFeedNeverLeaksEscapePath(t *testing.T) {
 }
 
 func TestPeerRejectionFeedIgnoresRetiredAndNonShareableCodes(t *testing.T) {
-	feed := NewPeerRejectionFeed()
+	feed := siblingFeed()
 	for _, tc := range []struct {
-		code    string
-		content string
-		path    string
+		code string
+		path string
 	}{
-		{"GREP_PATH_NOT_FOUND", "Rejected: retired grep code\nCode: GREP_PATH_NOT_FOUND", "lycaon-den/src/hooks"},
-		{"FIND_PATH_NOT_FOUND", "Rejected: retired find code\nCode: FIND_PATH_NOT_FOUND", "missing"},
-		{"SUMMARIZE_EMPTY", "Rejected: retired summarize code\nCode: SUMMARIZE_EMPTY", ""},
-		{"PATH_OUTSIDE_PROJECT_DENIED", "Rejected: denied root\nCode: PATH_OUTSIDE_PROJECT_DENIED", "/etc/passwd"},
+		{"GREP_PATH_NOT_FOUND", "lycaon-den/src/hooks"},
+		{"FIND_PATH_NOT_FOUND", "missing"},
+		{"SUMMARIZE_EMPTY", ""},
+		{"PATH_OUTSIDE_PROJECT_DENIED", "/etc/passwd"},
 	} {
 		var facts guidance.ToolResultFacts
 		if tc.path != "" {
 			facts.Feedback = []api.ToolFeedback{{Code: tc.code, Details: map[string]any{"path": tc.path}}}
 		}
-		feed.RecordPeerToolReject("root-1", "job-a", tc.code, tc.content, facts)
+		feed.RecordForChild(t.Context(), "child-a", tc.code, facts)
 	}
-	if got := feed.RecentForRoot("root-1", 5); len(got) != 0 {
+	if got := feed.RecentForSession(t.Context(), "child-b", 5); len(got) != 0 {
 		t.Fatalf("expected no peer notes for retired/non-shareable codes, got %+v", got)
 	}
 }
 
 func TestPeerRejectionFeedDedupsAdjacent(t *testing.T) {
-	feed := NewPeerRejectionFeed()
-	content := "Rejected: path missing does not exist.\nCode: READ_PATH_NOT_FOUND"
+	feed := siblingFeed()
 	facts := guidance.ToolResultFacts{
 		Feedback: []api.ToolFeedback{
 			{Code: "READ_PATH_NOT_FOUND", Details: map[string]any{"path": "missing"}},
 		},
 	}
-	feed.RecordPeerToolReject("root-1", "job-a", "READ_PATH_NOT_FOUND", content, facts)
-	feed.RecordPeerToolReject("root-1", "job-b", "READ_PATH_NOT_FOUND", content, facts)
-	if len(feed.RecentForRoot("root-1", 5)) != 1 {
-		t.Fatalf("len = %d want 1 duplicate suppressed", len(feed.RecentForRoot("root-1", 5)))
+	feed.RecordForChild(t.Context(), "child-a", "READ_PATH_NOT_FOUND", facts)
+	feed.RecordForChild(t.Context(), "child-b", "READ_PATH_NOT_FOUND", facts)
+	if len(feed.RecentForSession(t.Context(), "child-b", 5)) != 1 {
+		t.Fatalf("len = %d want 1 duplicate suppressed", len(feed.RecentForSession(t.Context(), "child-b", 5)))
 	}
 }
 
-func TestPeerRejectSummaryDoomLoop(t *testing.T) {
-	if got := peerRejectSummary("DOOM_LOOP_REPEAT", guidance.ToolResultFacts{}, "Rejected: Identical grep call blocked after 8 repeats.\nCode: DOOM_LOOP_REPEAT"); got == "" {
-		t.Fatal("expected doom loop summary")
+func TestPeerRejectionFeedSharesRepeatedCalls(t *testing.T) {
+	feed := siblingFeed()
+	feed.RecordForChild(t.Context(), "child-a", "DOOM_LOOP_REPEAT", guidance.ToolResultFacts{})
+	if notes := feed.RecentForSession(t.Context(), "child-b", 5); len(notes) != 1 || notes[0].Ref != "DOOM_LOOP_REPEAT" {
+		t.Fatalf("notes = %+v, want the repeated call", notes)
 	}
 }

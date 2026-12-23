@@ -76,9 +76,6 @@ func pythonOutsideReadRoute(ctx context.Context) oar.PythonOutsideReadRoute {
 	if reach.Status(toolreach.ProgramTool) == toolreach.Callable && reach.Program(outsideReadProgram) {
 		return oar.PythonOutsideReadRouteCommand
 	}
-	if reach.Status(toolreach.ReadTool) == toolreach.Callable {
-		return oar.PythonOutsideReadRouteRead
-	}
 	return oar.PythonOutsideReadRouteAttach
 }
 

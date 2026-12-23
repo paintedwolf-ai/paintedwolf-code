@@ -23,7 +23,6 @@ type TaskReader interface {
 	Get(string) (*api.WorkerTask, bool)
 }
 type PeerNotes interface {
-	RecentForRoot(string, int) []inject.SiblingNote
 	RecentForSession(context.Context, string, int) []inject.SiblingNote
 }
 
@@ -98,11 +97,7 @@ func (m *Notes) PrepareSiblingNotes(ctx context.Context, child string, limit int
 	}
 	notes = append(retained, notes...)
 	if m.peers != nil {
-		peerNotes := m.peers.RecentForSession(ctx, child, limit-len(notes))
-		if len(peerNotes) == 0 && m.sessionStore == nil {
-			peerNotes = m.peers.RecentForRoot(sessiontree.RootID(ctx, m.sessionStore, child), limit-len(notes))
-		}
-		for _, note := range peerNotes {
+		for _, note := range m.peers.RecentForSession(ctx, child, limit-len(notes)) {
 			size := len(note.Summary) + len(note.Ref) + len(note.Agent) + 128
 			if used+size > 4096 {
 				break

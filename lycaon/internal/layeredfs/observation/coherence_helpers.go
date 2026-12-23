@@ -133,11 +133,9 @@ func buildTrunkInvalidationsLocked(
 		return nil
 	}
 	parentDir, childName := splitParentAndName(qpath)
-	_, wasNegative := t.store.negativeLookups[qpath]
-	delete(t.store.negativeLookups, qpath)
 
 	var events []InvalidationEvent
-	if (wasNegative || ev.Kind == TrunkCreate) && t.facts.SupportsNegativeLookupInvalidation {
+	if ev.Kind == TrunkCreate && t.facts.SupportsNegativeLookupInvalidation {
 		events = append(events, InvalidationEvent{
 			Kind:             InvalidateNegativeName,
 			ViewID:           t.viewID,
