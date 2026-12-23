@@ -219,7 +219,7 @@ func TestStoredSecretIsNotModelAuthoredInEitherStartupOrder(t *testing.T) {
 		for _, step := range steps {
 			testutil.FailErr(t, "start service", step())
 		}
-		_, err = secrets.Capabilities.Put(t.Context(), secretcap.PutRequest{
+		_, err = secrets.Capabilities().Put(t.Context(), secretcap.PutRequest{
 			ProjectID: testdbseed.DefaultProjectID, OperationID: "store", Name: "stored value",
 			Purpose: "startup order", Scope: secretcap.ScopeProject, Origin: secretcap.OriginFileMarked,
 			PersonID: testdbseed.OwnerID(t, database), Value: stored,

@@ -132,40 +132,31 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 	}
 }
 
-// ControlStream gives root's watch, for the rest of the test, a stream that
-// carries no platform events and proves order on every platform: changes
-// reach observers only through the test's own notifications. Call it before
-// the root is watched.
-func ControlStream(t testing.TB, root string) {
-	t.Helper()
-	replaceStream(t, root, controlledRoot{})
-}
-
-// LossyStream gives root's watch, for the rest of the test, a stream that
-// drops every platform event without reporting it, as macOS can. Call it
-// before the root is watched.
-func LossyStream(t testing.TB, root string) {
-	t.Helper()
-	replaceStream(t, root, controlledRoot{lossy: true})
-}
-
-func replaceStream(t testing.TB, root string, stream controlledRoot) {
+// ControlStream replaces kernel events with explicit notifications for this root.
+// Set the barrier result before starting the watch.
+func ControlStream(t testing.TB, root string, barrier repochange.SettleStatus) {
 	t.Helper()
 	key := fspath.CanonicalPath(root)
 	controlledMu.Lock()
 	defer controlledMu.Unlock()
-	stream.holds = controlledRoots[key].holds + 1
-	controlledRoots[key] = stream
+	control := controlledRoots[key]
+	if control.users > 0 && control.barrier != barrier {
+		t.Fatalf("conflicting watcher barriers for %s", root)
+	}
+	control.users++
+	control.barrier = barrier
+	controlledRoots[key] = control
 	factory := controlledWatcher
 	repochange.WatcherFactoryForTest.Store(&factory)
 	t.Cleanup(func() {
 		controlledMu.Lock()
 		defer controlledMu.Unlock()
-		held := controlledRoots[key]
-		held.holds--
-		controlledRoots[key] = held
-		if held.holds == 0 {
+		control := controlledRoots[key]
+		control.users--
+		if control.users == 0 {
 			delete(controlledRoots, key)
+		} else {
+			controlledRoots[key] = control
 		}
 		if len(controlledRoots) == 0 {
 			repochange.WatcherFactoryForTest.Store(nil)
