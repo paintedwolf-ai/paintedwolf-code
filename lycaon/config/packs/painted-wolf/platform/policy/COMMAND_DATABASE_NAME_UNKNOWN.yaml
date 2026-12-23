@@ -1,0 +1,42 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_NAME_UNKNOWN
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.database_namespace, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_DATABASE_NAME_UNKNOWN"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Session database name unknown
+what: >-
+  No session database in this view has that name.
+cause: >-
+  Only the databases listed for this session can be opened.
+why: >-
+  Nothing was read or changed.
+fix: >-
+  {% if paintedwolf.database_visible %}Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% else %}{% if paintedwolf.database_namespace %}No session database is visible in this view.{% endif %}{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: listed
+    vars:
+      tool: command
+      database_visible: ['"$db/app.db"', '"$db/lib.db"']
+    expect_contains:
+      - '"$db/app.db"'
+      - '"$db/lib.db"'
+  - id: capped
+    vars:
+      tool: command
+      database_visible: ['"$db/a.db"', '"$db/b.db"', '"$db/c.db"', '"$db/d.db"', '"$db/e.db"']
+      database_visible_more: 3
+    expect_contains:
+      - '"$db/a.db"'
+      - '"$db/e.db"'
+      - "3"
+  - id: none
+    vars:
+      tool: command
+      database_namespace: '"$db"'

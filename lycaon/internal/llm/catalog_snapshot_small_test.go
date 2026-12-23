@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -157,6 +158,13 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	testutil.FailErr(t, "refresh fixture feed", err)
 	registry.SetModelFeed(t.Context(), feed)
 	testutil.FailErr(t, "assign known model despite failed discovery", service.ValidateModelRef(t.Context(), ref, PolicySlotCoordinator))
+	registry.roleExclusions = RoleExclusions{Rules: []RoleExclusion{{
+		Providers: []string{"openai"}, Models: []string{ref.Model}, Roles: []string{PolicySlotLite}, Reason: "Restricted by catalog.",
+	}}}
+	var excluded *ModelAssignmentError
+	if err := service.ValidateModelRef(t.Context(), ref, PolicySlotLite); !errors.As(err, &excluded) || excluded.Code != "role_excluded" || excluded.Role != PolicySlotLite {
+		t.Fatalf("role exclusion lost: %v", err)
+	}
 	ref.Model = "absent-from-feed"
 	if err = service.ValidateModelRef(t.Context(), ref, PolicySlotCoordinator); !errors.As(err, &unavailable) {
 		t.Fatalf("missing model with failed discovery = %v, want unavailable", err)
@@ -169,6 +177,7 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	testutil.FailErr(t, "seed unavailable summarizer", store.PutGlobal(ModelPolicy{
 		Coordinator: candidate,
 		Lite:        unavailableLite,
+		AgentPool:   AgentPool{Selection: PoolSelectionRandom, Models: []ModelRef{unavailableLite}},
 	}))
 	project := t.TempDir()
 	testutil.FailErr(t, "change a project default while the inherited summarizer is unavailable",
@@ -177,6 +186,17 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	testutil.FailErr(t, "read project assignment", err)
 	if policy.Coordinator != candidate || modelRefSet(policy.Lite) {
 		t.Fatalf("project policy changed unrelated assignments: %+v", policy)
+	}
+	effective := mustPolicy(t, store, SettingsScopeProject, project)
+	if effective.Lite != unavailableLite || effective.AgentPool.Selection != PoolSelectionRandom || len(effective.AgentPool.Models) != 1 || effective.AgentPool.Models[0] != unavailableLite {
+		t.Fatalf("coordinator edit lost device roles: %+v", effective)
+	}
+	projectPool := AgentPool{Selection: PoolSelectionFirst, Models: []ModelRef{candidate}}
+	testutil.FailErr(t, "assign project workers", service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{AgentPool: &projectPool}))
+	testutil.FailErr(t, "restore device workers", service.ApplyModelPolicy(t.Context(), SettingsScopeProject, project, ModelPolicyPatch{AgentPool: &AgentPool{Selection: PoolSelectionRoundRobin}}))
+	restored := mustPolicy(t, store, SettingsScopeProject, project)
+	if restored.Coordinator != candidate || restored.AgentPool.Selection != PoolSelectionRandom || len(restored.AgentPool.Models) != 1 || restored.AgentPool.Models[0] != unavailableLite {
+		t.Fatalf("worker reset changed other roles or lost selection: %+v", restored)
 	}
 	testutil.FailErr(t, "seed unavailable project summarizer", store.PutProject(project, ModelPolicy{Coordinator: candidate, Lite: unavailableLite}))
 	// A full-form save can repeat an unchanged unavailable assignment.
@@ -198,6 +218,34 @@ func TestModelAssignmentDiscoveryFailure(t *testing.T) {
 	}
 }
 
+func TestModelAssignmentRejectionsPreserveIdentityAndPrecedence(t *testing.T) {
+	service := &Service{Refusals: providerretry.NewModelRefusalGate()}
+	ref := ModelRef{ProviderID: "cloud", Model: "candidate"}
+	check := func(err error, want ModelRef, code string) {
+		t.Helper()
+		var rejection *ModelAssignmentError
+		if !errors.As(err, &rejection) || rejection.Role != PolicySlotLite || rejection.Ref != want || rejection.Code != code || rejection.Reason == "" {
+			t.Fatalf("expected %s for %+v, got %v", code, want, err)
+		}
+	}
+	for code, input := range map[string]ModelRef{
+		"missing_provider":     {Model: ref.Model},
+		"missing_model":        {ProviderID: ref.ProviderID},
+		"settings_unavailable": ref,
+	} {
+		check(service.ValidateModelRef(t.Context(), input, PolicySlotLite), input, code)
+	}
+	testutil.FailErr(t, "inherit without registry", service.ValidateModelRef(t.Context(), ModelRef{}, PolicySlotLite))
+	service.Refusals.Note(ref.ProviderID, ref.Model, &providerretry.ModelRefusedError{Evidence: providerretry.RefusalEvidenceModelIdentity, Detail: "private"})
+	outage := mergeResult{DiscoveryError: errors.New("private")}
+	check(service.unassignableModelError("openai", ref, PolicySlotLite, outage), ref, "provider_refused")
+	service.Refusals.Reset()
+	var unavailable *ModelCatalogUnavailableError
+	if err := service.unassignableModelError("openai", ref, PolicySlotLite, outage); !errors.As(err, &unavailable) || unavailable.Role != PolicySlotLite {
+		t.Fatalf("reset did not restore discovery failure: %v", err)
+	}
+}
+
 func TestModelAssignmentDiscoveryFailurePreservesRefusal(t *testing.T) {
 	service := &Service{}
 	ref := ModelRef{ProviderID: "cloud", Model: "candidate"}
@@ -205,7 +253,7 @@ func TestModelAssignmentDiscoveryFailurePreservesRefusal(t *testing.T) {
 		DiscoveryError: errors.New("fixture discovery failure"),
 		Refused:        []modelinfo.Entry{{ID: ref.Model}},
 	}
-	err := service.unassignableModelError("openai", ref, resolved)
+	err := service.unassignableModelError("openai", ref, PolicySlotLite, resolved)
 	var unavailable *ModelCatalogUnavailableError
 	if err == nil || errors.As(err, &unavailable) {
 		t.Fatalf("explicit refusal = %v, want assignment rejection", err)

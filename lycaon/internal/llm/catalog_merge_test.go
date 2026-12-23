@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -461,8 +462,9 @@ func TestMergeCerebrasDistinguishesAccountModelsFromDedicatedCapacity(t *testing
 		t.Fatalf("expected dedicated-capacity catalog models in Refused, got %+v", merged.Refused)
 	}
 	svc := &Service{}
-	err := svc.unassignableModelError("cerebras", ModelRef{ProviderID: "cerebras", Model: "qwen-3-235b-a22b-instruct-2507"}, merged)
-	if err == nil || err.Error() != `provider "cerebras" lists model "qwen-3-235b-a22b-instruct-2507" but does not serve it` {
+	err := svc.unassignableModelError("cerebras", ModelRef{ProviderID: "cerebras", Model: "qwen-3-235b-a22b-instruct-2507"}, PolicySlotAgentPool, merged)
+	var declined *ModelAssignmentError
+	if !errors.As(err, &declined) || declined.Code != "not_served" || declined.Role != PolicySlotAgentPool {
 		t.Fatalf("unexpected unassignable error for dedicated-capacity model: %v", err)
 	}
 }

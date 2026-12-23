@@ -54,7 +54,7 @@ func DeviceOperand(field commandprogram.Field, write bool) bool {
 
 func RequireDevicePath(paths *ProgramPaths, target commandprogram.PathTarget) error {
 	if target.Unresolved || DatabaseAddress(paths, target.Path) {
-		return invalidOperand(target.Path, "database operand is not a device path")
+		return DatabaseRefusal(paths, target.Path, target.Write)
 	}
 	return nil
 }
@@ -81,25 +81,12 @@ func DatabaseDir(tc tools.ToolContext) string {
 // DatabasePath resolves a virtual operand without following the host filesystem.
 // The bool remains set on malformed managed paths to prevent device fallback.
 func DatabasePath(p *ProgramPaths, value string) (string, bool) {
-	tc := p.ToolContext()
-	dir := DatabaseDir(tc)
-	if dir == "" {
+	raw, ok := databaseRaw(p, value)
+	if !ok {
 		return "", false
 	}
-	raw := filepath.FromSlash(value)
-	label := "@" + tc.Host.Databases.Namespace()
-	if strings.EqualFold(raw, label) || len(raw) > len(label) && raw[len(label)] == filepath.Separator && strings.EqualFold(raw[:len(label)], label) {
-		raw = dir + raw[len(label):]
-	}
-	if p.Cwd().Abs == dir && (raw == "." || raw == "") {
-		raw = dir
-	}
-	if strings.HasSuffix(raw, string(filepath.Separator)) && len(raw) > 1 {
-		raw = strings.TrimSuffix(raw, string(filepath.Separator))
-	}
-	if !filepath.IsAbs(raw) {
-		raw = p.Cwd().Abs + string(filepath.Separator) + raw
-	}
+	tc := p.ToolContext()
+	dir := DatabaseDir(tc)
 	if tc.Host.Databases.Protects(raw) {
 		return "", true
 	}
@@ -116,15 +103,21 @@ func DatabasePath(p *ProgramPaths, value string) (string, bool) {
 }
 
 func DatabaseMention(p *ProgramPaths, argv []string) bool {
+	_, ok := DatabaseMentioned(p, argv)
+	return ok
+}
+
+// DatabaseMentioned returns the first argv value that addresses the namespace.
+func DatabaseMentioned(p *ProgramPaths, argv []string) (string, bool) {
 	for _, word := range argv {
 		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") && DatabaseAddress(p, value) {
-			return true
+			return value, true
 		}
 		if DatabaseAddress(p, word) {
-			return true
+			return word, true
 		}
 	}
-	return false
+	return "", false
 }
 
 // DatabaseAddress includes SQLite URI aliases solely for classification.

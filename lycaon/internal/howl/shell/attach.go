@@ -69,7 +69,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		operand, _ = s.bindings[value].(string)
 	}
 	if operand == "" {
-		return fail(Admission, "expected managed attachment path")
+		return fail(AttachRefused, "expected managed attachment path")
 	}
 	l, err := s.store.in.Broker.Open(ctx, operand, true)
 	if err != nil {
@@ -109,7 +109,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	for name, prior := range s.store.leases {
 		if name != alias && prior.RootID == l.RootID {
-			return errors.New("duplicate root")
+			return fail(AttachRefused, "duplicate root")
 		}
 	}
 	uri := ":memory:"

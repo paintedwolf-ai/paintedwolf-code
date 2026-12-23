@@ -15,6 +15,7 @@ import (
 
 // ModelCatalogUnavailableError means discovery could not establish an assignment.
 type ModelCatalogUnavailableError struct {
+	Role       string
 	ProviderID string
 	Model      string
 	Cause      error
