@@ -98,7 +98,8 @@ it.each<[DatabaseReviewAction, string]>([
   ];
   const shown = async (allowed: DatabaseReviewAction[]) => {
     const list = vi.fn(async () => ({ entries: [{ ...row, plans: plans.map((item) => ({ ...item, allowed_actions: allowed })) }], coverage: { gaps: [] } }));
-    render(() => <SessionDatabasesPanel client={stubClient({ listSessionDatabases: list })} projectId={projectId} sessionId={sessionId} revision="1" review />);
+    const client = stubClient({ listSessionDatabases: list });
+    render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
     await click("Database reviews");
     await screen.findByText(row.name);
     const names = screen.queryAllByRole("button").map((node) => node.textContent);
@@ -119,7 +120,8 @@ it("words every value of a proposal", async () => {
     { ...plan, operation: "sql", impacts: Object.values(DATABASE_WRITE_EFFECT).map((effect) => ({ table: "work", effect, existing_rows: 1 })) },
   ];
   const list = vi.fn(async () => ({ entries: [{ ...row, plans: items }], coverage: { gaps: [] } }));
-  render(() => <SessionDatabasesPanel client={stubClient({ listSessionDatabases: list })} projectId={projectId} sessionId={sessionId} revision="1" review />);
+  const client = stubClient({ listSessionDatabases: list });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
   await click("Database reviews");
   await screen.findByText(row.name);
   expect(document.body.textContent).not.toMatch(/[a-z]_[a-z]|undefined/);
