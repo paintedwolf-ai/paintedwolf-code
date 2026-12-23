@@ -267,7 +267,7 @@ func TestManagedSidecarLifecycleAndOwnershipRejection(t *testing.T) {
 	// Exercises positive ownership (start, poll, graceful stop, crash),
 	// structured negative-ACK rejection, and closed-pipe EOF rejection without
 	// matching error prose.
-	script := `import os, sys
+	script := `import os, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from smoke_journey import ControlError, _control_call, start_managed_sidecar
 
@@ -287,8 +287,41 @@ sc2 = start_managed_sidecar(
     env=dict(os.environ),
     log_path=sys.argv[2],
 )
-sc2.crash()
-assert sc2.poll() is not None
+assert sc2.crash() == -9 and sc2.poll() == -9, sc2.returncode
+
+# The managed status is the one subprocess reports for the same program, for a
+# clean exit, a failure and a signal, whether it is polled or stopped.
+def observed(source, end):
+    argv = [sys.executable, "-c", source]
+    managed = start_managed_sidecar(argv, cwd=os.getcwd(), env=dict(os.environ), log_path=sys.argv[2])
+    first = end(managed)
+    assert managed.poll() == first and managed.returncode == first, (managed.returncode, first)
+    return first, subprocess.run(argv).returncode
+
+def polled(sidecar):
+    while sidecar.poll() is None:
+        time.sleep(0.02)
+    return sidecar.returncode
+
+ends = {
+    "clean": "",
+    "failure": "raise SystemExit(7)",
+    "killed": "import os, signal; os.kill(os.getpid(), signal.SIGKILL)",
+}
+for name, source in ends.items():
+    managed, direct = observed(source, polled)
+    assert managed is not None and managed == direct, (name, managed, direct)
+
+handler = ("import signal, sys, time; signal.signal(signal.SIGTERM, lambda *_: sys.exit(%d)); "
+           "open(sys.argv[1], 'w').close(); time.sleep(300)")
+for status in (0, 7):
+    ready = sys.argv[2] + f".{status}"
+    stopped = start_managed_sidecar([sys.executable, "-c", handler % status, ready],
+                                    cwd=os.getcwd(), env=dict(os.environ), log_path=sys.argv[2])
+    while not os.path.exists(ready):
+        assert stopped.poll() is None
+        time.sleep(0.02)
+    assert stopped.stop(timeout=20) == status and stopped.poll() == status, (status, stopped.returncode)
 
 try:
     start_managed_sidecar(
