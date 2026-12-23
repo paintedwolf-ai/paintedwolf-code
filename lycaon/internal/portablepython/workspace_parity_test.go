@@ -28,7 +28,10 @@ type workload struct {
 	differs map[string]string
 }
 
-const eachStatementCommits = "sqlite3 saves each statement; a Python program saves once, when it ends"
+const (
+	eachStatementCommits = "sqlite3 saves each statement; a Python program saves once, when it ends"
+	reviewsTheResult     = "sqlite3 asks before each statement runs; a Python program asks once, about what it would save"
+)
 
 var workloads = []workload{
 	{name: "insert", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v)", statements: []string{"INSERT INTO t VALUES(1,'a')"}},
@@ -37,7 +40,8 @@ var workloads = []workload{
 		differs:    map[string]string{"generation": eachStatementCommits}},
 	{name: "transaction", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v)",
 		statements: []string{"BEGIN", "INSERT INTO t VALUES(1,'a')", "INSERT INTO t VALUES(2,'b')", "COMMIT"}},
-	{name: "rollback", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"BEGIN", "DELETE FROM t", "ROLLBACK"}},
+	{name: "rollback", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"BEGIN", "DELETE FROM t", "ROLLBACK"},
+		differs: map[string]string{"review": reviewsTheResult}},
 	{name: "keyless update", seed: "CREATE TABLE t(v);INSERT INTO t VALUES('same'),('same'),('other')", statements: []string{"UPDATE t SET v='changed' WHERE rowid=2"}},
 	{name: "exact bytes", seed: "CREATE TABLE t(k INTEGER PRIMARY KEY, v);INSERT INTO t VALUES(1,x'80'),(2,CAST(x'80' AS TEXT))",
 		statements: []string{"UPDATE t SET v=CASE k WHEN 1 THEN x'81' ELSE CAST(x'81' AS TEXT) END"}},
@@ -47,7 +51,8 @@ var workloads = []workload{
 	{name: "drop", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"DROP TABLE t"}},
 	{name: "added column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)", statements: []string{"ALTER TABLE t ADD COLUMN w DEFAULT 'd'"}},
 	{name: "added then dropped column", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1)",
-		statements: []string{"BEGIN", "ALTER TABLE t ADD COLUMN w", "INSERT INTO t VALUES(2,3)", "ALTER TABLE t DROP COLUMN w", "COMMIT"}},
+		statements: []string{"BEGIN", "ALTER TABLE t ADD COLUMN w", "INSERT INTO t VALUES(2,3)", "ALTER TABLE t DROP COLUMN w", "COMMIT"},
+		differs:    map[string]string{"review": reviewsTheResult}},
 	{name: "created from a query", seed: "CREATE TABLE t(v);INSERT INTO t VALUES(1),(2)", statements: []string{"CREATE TABLE copy AS SELECT v*2 AS w FROM t"}},
 	{name: "index and view", seed: "CREATE TABLE t(v)", statements: []string{"BEGIN", "CREATE UNIQUE INDEX i ON t(v)", "CREATE VIEW doubled AS SELECT v*2 AS w FROM t", "INSERT INTO t VALUES(4)", "COMMIT"}},
 	{name: "without rowid", seed: "CREATE TABLE t(a,b,PRIMARY KEY(b,a)) WITHOUT ROWID;INSERT INTO t VALUES(1,2)", statements: []string{"UPDATE t SET a=5"}},

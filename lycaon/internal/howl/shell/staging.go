@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 )
 
 // A staged lease is a private copy of a committed root. Review, checkpoints,
@@ -95,6 +96,19 @@ func (s *workspaceStore) agentSchema(ctx context.Context) ([32]byte, error) {
 	return sum, nil
 }
 
+// recordedRows returns the row changes a session recorded. SQLite cannot give
+// them for a table whose columns changed and changed back while it recorded.
+// Publication compares the images themselves, so nothing is lost: those tables
+// are copied from the staged image instead of replayed.
+func recordedRows(session *sqlite.Session) ([]byte, error) {
+	rows, err := session.Changeset()
+	var refused *sqlite.Error
+	if errors.As(err, &refused) && refused.Code()&255 == lib.SQLITE_SCHEMA {
+		return nil, nil
+	}
+	return rows, err
+}
+
 // settleStaged hands the connection's changeset to the stage owner. It runs
 // after any open transaction rolled back, so only committed staged work counts.
 func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) error {
@@ -109,7 +123,7 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 			return fail(Uncertain, "staged transaction did not roll back")
 		}
 		var err error
-		out.Changeset, err = session.Changeset()
+		out.Changeset, err = recordedRows(session)
 		return err
 	})
 	if err != nil {
@@ -227,7 +241,7 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 		s.staged = nil
 		defer session.Delete()
 		var csErr error
-		out.Changeset, csErr = session.Changeset()
+		out.Changeset, csErr = recordedRows(session)
 		if csErr != nil {
 			return csErr
 		}

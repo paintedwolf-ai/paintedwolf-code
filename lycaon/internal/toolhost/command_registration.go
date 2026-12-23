@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -397,7 +399,7 @@ func buildPortablePythonRequest(
 		Settlement:         portablepython.SettlementOptions{ProjectID: tc.Identity.ProjectID},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
-		ExecutionID:        strings.TrimSpace(tc.Identity.ToolCallID),
+		ExecutionID:        pythonExecutionID(tc.Identity),
 		CallID:             tc.Identity.ToolCallID,
 		SessionID:          tc.Identity.SessionID,
 		Actor:              tc.Identity.Agent,
@@ -417,6 +419,16 @@ func buildPortablePythonRequest(
 		Editor:       editorBridge,
 		MutationDoor: mutationDoor,
 	}, layout
+}
+
+// pythonExecutionID identifies one call for as long as its settlement is kept.
+// Providers reuse call IDs in other sessions, so the session is part of it.
+func pythonExecutionID(id tools.InvocationIdentity) string {
+	call := strings.TrimSpace(id.ToolCallID)
+	if call == "" {
+		return ""
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(id.SessionID+"\x00"+call)).String()
 }
 
 func renderWorkspaceHelp(ctx context.Context, namespace, basename string, writable bool) (string, error) {

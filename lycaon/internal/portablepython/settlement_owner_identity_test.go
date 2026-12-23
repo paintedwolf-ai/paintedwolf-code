@@ -365,8 +365,8 @@ func TestPartialMoveDestinationVerificationAndIdempotence(t *testing.T) {
 			if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
 				t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
 			}
-			if resp.Databases.Reason != "file_conflict" || !resp.Databases.RestoreAvailable {
-				t.Fatalf("%s: expected file_conflict with RestoreAvailable, got %+v", label, resp.Databases)
+			if resp.Databases.Reason != "file_conflict" || resp.Databases.RestoreAvailable {
+				t.Fatalf("%s: expected file_conflict without a database restore, got %+v", label, resp.Databases)
 			}
 			if resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
 				t.Fatalf("%s: expected original committed receipt + typed conflict, got %+v", label, resp.Settlement)
@@ -392,8 +392,8 @@ func TestPartialMoveDestinationVerificationAndIdempotence(t *testing.T) {
 			if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
 				t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
 			}
-			if !resp.Databases.RestoreAvailable || resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
-				t.Fatalf("%s: expected RestoreAvailable + original receipt + conflict, got db=%+v settlement=%+v", label, resp.Databases, resp.Settlement)
+			if resp.Databases.RestoreAvailable || resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
+				t.Fatalf("%s: expected the original receipt and conflict without a database restore, got db=%+v settlement=%+v", label, resp.Databases, resp.Settlement)
 			}
 			if resp.Settlement.Conflicts[0].ActualRevision != "absent" {
 				t.Fatalf("%s: expected absent actual revision, got %+v", label, resp.Settlement.Conflicts[0])

@@ -3823,6 +3823,7 @@ func (v DatabaseReviewSampleTable) MarshalJSON() ([]byte, error) {
 
 // DatabaseStagedReview
 type DatabaseStagedReview struct {
+	// The database's key in this session, as used in invocation_bases. It is not the project root's UUID.
 	RootID          string                      `json:"root_id"`
 	BaseGeneration  int64                       `json:"base_generation"`
 	InvocationBases map[string]int64            `json:"invocation_bases,omitempty"`

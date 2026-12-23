@@ -121,8 +121,8 @@ func boundSampleDisplay(v any) (any, bool) {
 	return s[:cut] + suffix, true
 }
 
-// observableRowIDAlias mirrors image.go's storedColumns alias selection so the
-// staged review digest binds the exact observable rowid identity copied at
+// observableRowIDAlias uses the alias storedColumns copies by, so the staged
+// review digest binds the exact observable rowid identity copied at
 // import time, distinguishing genuine WITHOUT ROWID tables from tables whose
 // rowid aliases are all shadowed by user columns.
 func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
@@ -133,12 +133,8 @@ func observableRowIDAlias(ti tableInfo) (alias string, shadowed bool) {
 	for _, col := range ti.Columns {
 		used[schema.Fold(col.Name)] = true
 	}
-	for _, id := range []string{"rowid", "_rowid_", "oid"} {
-		if !used[id] {
-			return id, false
-		}
-	}
-	return "", true
+	alias = rowIDAlias(used)
+	return alias, alias == ""
 }
 
 func writeHashStr(h hash.Hash, tag, s string) {

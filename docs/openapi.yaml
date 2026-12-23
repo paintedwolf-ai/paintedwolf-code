@@ -25671,6 +25671,7 @@ components:
           type: string
         root_id:
           type: string
+          pattern: ^\S+$
           x-go-name: RootID
         path:
           type: string
@@ -25695,7 +25696,9 @@ components:
       properties:
         root_id:
           type: string
+          pattern: ^[a-f0-9]{64}$
           x-go-name: RootID
+          description: The database's key in this session, as used in invocation_bases. It is not the project root's UUID.
         base_generation:
           type: integer
           format: int64

@@ -28,6 +28,9 @@ func structuredFailureReason(err error) string {
 	}
 }
 
+// openReviewStates lists, as JSON, the states of a request with work left.
+const openReviewStates = `["pending","applying"]`
+
 func isTerminalReviewState(state string) bool {
 	switch state {
 	case "applied", "refused", "failed", "partial", "canceled":
@@ -103,8 +106,8 @@ func (r *Reviews) upsertReceiptInTx(ctx context.Context, tx *sql.Tx, rec Review)
 		return ErrUnavailable
 	}
 	res, err := tx.ExecContext(ctx,
-		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN ('pending','applying')",
-		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, targets, rec.State, b)
+		"INSERT INTO reviews VALUES(?,?,?,?,?,?,0) ON CONFLICT(plan) DO UPDATE SET state=excluded.state, payload=excluded.payload WHERE reviews.state IN (SELECT value FROM json_each(?))",
+		rec.Intent.RootID, r.entry.root.Authority, rec.Intent.PlanID, targets, rec.State, b, openReviewStates)
 	if err != nil {
 		return err
 	}
@@ -303,8 +306,8 @@ func (r *Reviews) RecoverPending(ctx context.Context) error {
 	var applies, plans []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
-			"SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? AND state IN ('pending','applying') ORDER BY rowid ASC",
-			r.entry.Key, r.entry.root.Authority)
+			"SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? AND state IN (SELECT value FROM json_each(?)) ORDER BY rowid ASC",
+			r.entry.Key, r.entry.root.Authority, openReviewStates)
 		if err != nil {
 			return ErrUnavailable
 		}

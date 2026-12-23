@@ -9706,6 +9706,7 @@ export interface components {
             screened: boolean;
         };
         DatabaseStagedReview: {
+            /** @description The database's key in this session, as used in invocation_bases. It is not the project root's UUID. */
             root_id: string;
             /** Format: int64 */
             base_generation: number;

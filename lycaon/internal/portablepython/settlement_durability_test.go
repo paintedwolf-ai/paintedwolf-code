@@ -475,8 +475,8 @@ func assertDurablePartialAfterRecovery(t *testing.T, svc *portablepython.Service
 	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
 		t.Fatalf("expected durable partial settlement, got clean=%t db=%+v", resp.CleanCompletion, resp.Databases)
 	}
-	if resp.Databases.Reason != "file_conflict" || !resp.Databases.RestoreAvailable {
-		t.Fatalf("expected file_conflict with RestoreAvailable, got %+v", resp.Databases)
+	if resp.Databases.Reason != "file_conflict" || resp.Databases.RestoreAvailable {
+		t.Fatalf("expected file_conflict without a restore for added rows, got %+v", resp.Databases)
 	}
 	if resp.Settlement == nil || len(resp.Settlement.Conflicts) != 1 {
 		t.Fatalf("expected 1 typed conflict, got %+v", resp.Settlement)
@@ -804,7 +804,7 @@ open("/workspace/b.txt", "w").write("file-2")
 			if !errors.As(recErr, &conflictErr) {
 				t.Fatalf("expected durable RevisionConflictError on recovery, got %v", recErr)
 			}
-			if recovered.Decision != portablepython.DatabasePartialSettlement || recovered.OverlayPending || recovered.OutboxCleanupPending || !recovered.RestoreAvailable || !recovered.RootOutcomes[0].RestoreAvailable {
+			if recovered.Decision != portablepython.DatabasePartialSettlement || recovered.OverlayPending || recovered.OutboxCleanupPending || recovered.RestoreAvailable || recovered.RootOutcomes[0].RestoreAvailable {
 				t.Fatalf("unexpected recovered partial receipt: %+v", recovered)
 			}
 			if got := queryInt64(t, s.committed, "SELECT COUNT(*) FROM main.howl_outbox"); got != 0 {

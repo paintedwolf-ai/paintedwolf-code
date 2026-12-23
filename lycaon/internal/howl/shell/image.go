@@ -207,14 +207,22 @@ func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, 
 		return nil, err
 	}
 	if !withoutRowID {
-		for _, id := range []string{"rowid", "_rowid_", "oid"} {
-			if !used[id] {
-				names = append(names, id)
-				break
-			}
+		if alias := rowIDAlias(used); alias != "" {
+			names = append(names, alias)
 		}
 	}
 	return names, nil
+}
+
+// rowIDAlias is the name that reaches a table's rowid, or empty when the
+// table's own columns take every one.
+func rowIDAlias(columns map[string]bool) string {
+	for _, id := range []string{"rowid", "_rowid_", "oid"} {
+		if !columns[id] {
+			return id
+		}
+	}
+	return ""
 }
 
 type declaration struct{ Kind, SQL string }
