@@ -167,6 +167,14 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 
 var _ relation.PrefixSource = (*Source)(nil)
 
+// dropLive releases every analysis kept for reuse. A file index is built only
+// after it: beside another statement's analysis it would keep fewer files.
+func (s *Source) dropLive() {
+	s.live = nil
+	rollbackSlice(&s.liveReleases, 0)
+	s.dropOtherSubsetsLive(nil)
+}
+
 func (s *Source) dropOtherSubsetsLive(keep *Source) {
 	for _, subset := range s.paths {
 		if subset != keep {
@@ -232,9 +240,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		s.moduleRead = true
 	}
 	if body && prefix == "" && s.canProject(tables) {
-		s.live = nil
-		rollbackSlice(&s.liveReleases, 0)
-		s.dropOtherSubsetsLive(nil)
+		s.dropLive()
 		return s.project(ctx, tables, "")
 	}
 	s.dropOtherSubsetsLive(nil)

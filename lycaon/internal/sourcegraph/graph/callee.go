@@ -168,6 +168,7 @@ func (s *Source) prefixExportIndex(ctx context.Context) (*summaryView, error) {
 	if s.partial {
 		return nil, nil
 	}
+	s.dropLive()
 	if err := s.summaryInventory(ctx, nil); err != nil {
 		if errors.Is(err, ErrLimit) {
 			return nil, nil
@@ -200,9 +201,7 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 		return s.Load(parent, tables)
 	}
 	defer s.mu.Unlock()
-	s.live = nil
-	rollbackSlice(&s.liveReleases, 0)
-	s.dropOtherSubsetsLive(nil)
+	s.dropLive()
 	return s.project(ctx, tables, name)
 }
 
