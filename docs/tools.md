@@ -56,6 +56,16 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 `web_search` and `fetch_url` read documents; downloads are `curl`. Providers, endpoints and enablement live in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml). Results are untrusted content, marked as data before they reach the model; outbound destination and secret policy still apply ([Privacy](privacy.md)).
 
+## Saved results
+
+A tool whose catalog entry declares `save_as` can write its full result to a new file in session scratch. [`internal/scratchexport`](../lycaon/internal/scratchexport/errors.go) owns the write.
+
+- **The reply says what is on disk.** The result is staged, then renamed into place. Until the rename a stop or an error leaves no file; after it the save has happened, and a stop changes neither the file nor the reply.
+- **Permission is asked right before the file appears**, also when a save interrupted by an app stop is finished at the next start.
+- **Room is what the folder holds.** Every file in scratch counts. A result that can be cut is cut to the room that is left, and deleting files makes room again.
+- **Origin stays with the file.** A saved result that came from outside stays marked as such after a restart and after edits.
+- **A repeated call returns the recorded reply** and does not run the tool again.
+
 ## Python
 
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
