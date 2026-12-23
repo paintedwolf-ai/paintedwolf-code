@@ -345,6 +345,8 @@ type overlayDispositionHarness struct {
 	ops       *workerops.Service
 	reg       *tools.DefaultRegistry
 	coord     workerrecords.Actor
+	// leg is the leg status of the results it settles; empty reports none.
+	leg api.CompletionLegStatus
 }
 
 func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *overlayDispositionHarness {
@@ -391,6 +393,10 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 ) (workerID, childID, resultHandle string) {
 	t.Helper()
 	ctx := t.Context()
+	settled := api.WorkerResult{Status: "complete", Summary: "done " + jobID}
+	if h.leg != "" {
+		settled.Status, settled.CompletionReport = string(h.leg), &api.WorkerCompletionReport{LegStatus: h.leg}
+	}
 	scope := &api.TaskScope{Mode: api.TaskScopeMode(scopeMode), Paths: scopePaths}
 	_, err := h.svcs.Queue.Enqueue(ctx, api.WorkerTask{
 		ID: jobID, ParentSessionID: h.parent, ProjectID: testdbseed.DefaultProjectID,
@@ -440,7 +446,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, jobID, settled,
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -448,7 +454,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			t.Fatalf("CompleteJob(%s) did not commit", jobID)
 		}
 	} else {
-		won, err := h.svcs.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done " + jobID})
+		won, err := h.svcs.Queue.Complete(ctx, claimed, settled)
 		testutil.FailErr(t, "Complete "+jobID, err)
 		if !won {
 			t.Fatalf("Complete(%s) did not commit", jobID)
