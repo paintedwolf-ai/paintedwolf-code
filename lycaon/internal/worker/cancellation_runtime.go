@@ -76,21 +76,41 @@ func (b *BranchService) releaseStoppedRuntime(ctx context.Context, task *api.Wor
 	if !ok {
 		return nil, workspace.RefuseMountedBranch(task.WorkspaceRoot)
 	}
-	b.mu.Lock()
-	lanes := b.lanes
-	b.mu.Unlock()
+	held, err := b.holdsLane(ctx, task)
+	if err != nil {
+		return nil, err
+	}
 	branch := workspace.StoppedBranch{
 		JobID: task.ID, Root: task.WorkspaceRoot, BaselinePath: task.WorkspaceBaselinePath,
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 		// A tree about to be deleted is compared even when the view reported no changes.
-		Unpublished: kept.unpublished || (kept.checkpointID == "" && !lanes.Holds(ctx, task)),
+		Unpublished: kept.unpublished || (kept.checkpointID == "" && !held),
 	}
 	var recovered *recovery.InterruptedWorkingRecord
-	err := b.retryOnFullDisk(func() (err error) {
+	err = b.retryOnFullDisk(func() (err error) {
 		recovered, err = releaser.ReleaseStoppedBranch(ctx, branch)
 		return err
 	})
 	return recovered, err
+}
+
+// recoverFailedChanges moves a failed round's changes to the recovery folder when no checkpoint could
+// hold them and its branch goes away, and reports them. A lane stays, and its next round goes on with them.
+func (b *BranchService) recoverFailedChanges(ctx context.Context, task *api.WorkerTask, kept keptChanges) (*api.WorkerChangeReport, error) {
+	if !kept.unpublished {
+		return nil, nil
+	}
+	if held, err := b.holdsLane(ctx, task); err != nil || held {
+		return nil, err
+	}
+	result := &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{}}
+	b.recordStoppedChanges(ctx, task, kept, result)
+	recovered, err := b.releaseStoppedRuntime(ctx, task, kept)
+	if err != nil || recovered == nil {
+		return nil, err
+	}
+	b.recordRecoveredChanges(ctx, task, recovered, result)
+	return result.ChangeReport, nil
 }
 
 func (b *BranchService) stoppedBranchReleaser() (StoppedBranchReleaser, bool) {

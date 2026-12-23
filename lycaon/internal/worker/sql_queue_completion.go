@@ -119,7 +119,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, err
 	}
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
-	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept.checkpointID, criteriaJSON)
+	recovered, err := q.Branches.recoverFailedChanges(ctx, task, kept)
+	if err != nil {
+		return false, err
+	}
+	won, err := q.store.FailJob(ctx, claimed, msg, failure, recovered, kept.checkpointID, criteriaJSON)
 	if err != nil {
 		return false, err
 	}
