@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -277,6 +278,12 @@ func (l *toolInvocations) executeToolCall(
 	if effectRules, ok := l.Context.Deps.Policy.(toolpolicy.ReachedEffectRuleEvaluator); ok {
 		toolCtx.Effects.EvaluateEffectRules = func(evalCtx context.Context, effect toolcontract.ReachedEffect) error {
 			return effectRules.EvaluateReachedEffect(evalCtx, sess, effect)
+		}
+	}
+	if launchRules, ok := l.Context.Deps.Policy.(toolpolicy.LaunchWriteRuler); ok {
+		ruleCtx := context.WithoutCancel(ctx)
+		toolCtx.Effects.ProjectWriteRules = func() confine.WriteRules {
+			return launchRules.LaunchWriteRules(ruleCtx, sess, tc.Name)
 		}
 	}
 	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {

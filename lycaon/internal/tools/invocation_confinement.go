@@ -49,6 +49,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 	return hitl.ActionConfineInputs{
 		ProcessControl: tctx.Execution.ProcessControl, CredentialStore: tctx.Execution.CredentialStore, HostExecution: tctx.Execution.HostExecution,
 		View:                 view,
+		WriteRules:           LaunchWriteRules(tctx),
 		ProjectID:            tctx.Identity.ProjectID,
 		Roots:                ConfineRootsForAction(tctx),
 		ReadOnlyProject:      tctx.Source.ReadOnly,
@@ -70,6 +71,22 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 		LoopbackConnect:      tctx.Local.LoopbackConnectGranted,
 		LoopbackConnectPorts: tctx.Local.LoopbackConnectPorts,
 	}
+}
+
+// LaunchWriteRules is what the current rules keep a program started for this
+// call from changing. A program declared to write nothing is asked about
+// nothing and held to that.
+func LaunchWriteRules(tctx ToolContext) confine.WriteRules {
+	var out confine.WriteRules
+	for _, read := range []func() confine.WriteRules{tctx.Effects.ProjectWriteRules, tctx.Effects.ApprovalWriteRules} {
+		if read != nil {
+			out = out.Merge(read())
+		}
+	}
+	if tctx.Execution.DeclaredReadOnly {
+		return out.Unasked()
+	}
+	return out
 }
 
 type SessionListenGrant func(ctx context.Context, sessionID, parentSessionID string) (bool, []uint16)

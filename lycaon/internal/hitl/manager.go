@@ -203,6 +203,8 @@ func (s ActionScope) HasProjectIdentity() bool {
 
 // ActionExecution captures execution boundaries, process targets, and packages.
 type ActionExecution struct {
+	// WritesUnread marks a program the host starts without knowing what it writes.
+	WritesUnread                    bool `json:"writes_unread,omitempty"`
 	Contained                       Contained
 	ProcessAccess                   gate.ProcessAccess
 	ProcessTargets                  []ApprovalTarget

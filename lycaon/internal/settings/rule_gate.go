@@ -356,6 +356,9 @@ func matchHostResourceRules(rules []ApprovalRule, ids, families []string) (Appro
 func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
+		if r.Pattern == ToolClassWrite && r.Effect == ApprovalEffectAsk && action.Execution.WritesUnread {
+			return true
+		}
 		entry := action.Invocation.EntryTool
 		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
 	case ApprovalCategoryMCP:
@@ -368,7 +371,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		return false
 	case ApprovalCategoryPath:
 		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
+			if pathglob.NamesFile(r.Pattern, f) {
 				return true
 			}
 		}

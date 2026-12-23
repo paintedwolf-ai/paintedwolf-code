@@ -108,6 +108,11 @@ func ConfineRequestForSpawn(ctx context.Context, tctx ToolContext, overlayWriteR
 	if reject := ValidateGrantedRootsForAction(req.GrantedWriteRoots); reject != nil {
 		return confine.Request{}, reject
 	}
+	if rule := req.Unenforceable(); rule != "" {
+		return confine.Request{}, &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{
+			"tool": tctx.Invocation.Contract.Name, "reason": rule, "rule_category": "path", "rule_pattern": rule,
+		}}
+	}
 	grants, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
 	if reject != nil {
 		return confine.Request{}, reject

@@ -166,6 +166,8 @@ type Confinement struct {
 	ReadDenyPaths []string
 	// View is what this command's mounted worker view keeps out of its reach.
 	View ViewBoundary
+	// WriteRules is what the project's rules keep this command from changing.
+	WriteRules WriteRules
 	// EgressOff records the observed deny cause.
 	EgressOff EgressOffCause
 	// SocketGrants are exact AF_UNIX connect literals validated at the choke point.
@@ -279,6 +281,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
 		View:                        prepared.View,
+		WriteRules:                  req.WriteRules.clone(),
 		SocketGrants:                prepared.SocketGrants,
 		HostServicePaths:            prepared.HostServicePaths,
 		DroppedSocketGrants:         prepared.Dropped,
@@ -551,6 +554,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
+	rules.add(denySpecRule(specs, FloorRuleReviewed))
 	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
@@ -559,6 +563,8 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
+	// A refusing rule holds under every grant.
+	rules.add(denySpecRule(specs, FloorRuleRefused))
 	rules.add(denySpecRule(specs, FloorControlPlane))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
@@ -618,7 +624,8 @@ func denySpecRule(specs []HardDenyWriteSpec, layers ...FloorLayer) fsRule {
 		}
 		rule.matches = append(rule.matches, fsMatch{
 			literal: spec.Literal, regex: spec.Regex, subpath: spec.Subpath,
-			except: spec.ExceptSubpaths, layer: spec.Layer,
+			except: spec.ExceptSubpaths, layer: spec.Layer, rule: spec.Rule,
+			glob: spec.Glob, folder: spec.Folder,
 		})
 	}
 	return rule

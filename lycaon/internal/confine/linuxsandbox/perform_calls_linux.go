@@ -414,6 +414,8 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 		return refusal(refusalUnlink, old)
 	case exchange && f.dirHoldsNamedFloor(target):
 		return refusal(refusalCreate, target)
+	case f.dirMovesRuledFile(old, target.path), exchange && f.dirMovesRuledFile(target, old.path):
+		return refusal(refusalUnlink, old)
 	}
 	err = unix.Renameat2(old.fd, old.base, target.fd, target.base, uint(call.Flags))
 	return f.writeResult(err, refusalCreate, target, old)
@@ -422,9 +424,32 @@ func (f creationFloors) rename(olddir, newdir int, call pathCall) pathResult {
 // dirHoldsNamedFloor reports whether p names an existing directory containing
 // any entry whose basename matches a NamedFloor.
 func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
-	if len(f.names) == 0 {
-		return false
+	return len(f.names) > 0 && dirHolds(p, func(path string) bool {
+		return f.isNamedFloorBase(filepath.Base(path)) && !f.exactGrant(path)
+	})
+}
+
+// dirMovesRuledFile reports whether p names a directory whose move to dest
+// takes a file out of a rule's reach or brings one into it.
+func (f creationFloors) dirMovesRuledFile(p parent, dest string) bool {
+	var decided []RuledFiles
+	for _, r := range f.ruled {
+		// A pattern of one name follows its file wherever the rule reaches.
+		name, anywhere := strings.CutPrefix(r.Glob, "**/")
+		if !anywhere || strings.ContainsRune(name, '/') || (r.relative(p.path) == "") != (r.relative(dest) == "") {
+			decided = append(decided, r)
+		}
 	}
+	moved := f
+	moved.ruled = decided
+	return len(decided) > 0 && dirHolds(p, func(path string) bool {
+		return moved.ruledFile(path) != moved.ruledFile(dest+strings.TrimPrefix(path, p.path))
+	})
+}
+
+// dirHolds reports whether p names an existing directory with an entry below
+// it that held accepts. A directory it cannot read in full counts as one.
+func dirHolds(p parent, held func(path string) bool) bool {
 	var st unix.Stat_t
 	if unix.Fstatat(p.fd, p.base, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return false
@@ -463,7 +488,7 @@ func (f creationFloors) dirHoldsNamedFloor(p parent) bool {
 			}
 			name := entry.Name()
 			childPath := joinName(cur.path, name)
-			if f.isNamedFloorBase(name) && !f.exactGrant(childPath) {
+			if held(childPath) {
 				_ = dirFile.Close()
 				closeQueue()
 				return true

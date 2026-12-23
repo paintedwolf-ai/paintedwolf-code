@@ -1,8 +1,10 @@
 package toolpolicy
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -72,6 +74,12 @@ type NativeOperationRuleEvaluator interface {
 // initiating tool, target path, and declared effect classes.
 type ReachedEffectRuleEvaluator interface {
 	EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error
+}
+
+// LaunchWriteRuler answers whether the project's rules refuse a write by a
+// program initiatingTool only starts. It records no rejection.
+type LaunchWriteRuler interface {
+	LaunchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules
 }
 
 type projectRuleEvaluator interface {
@@ -205,19 +213,7 @@ func (e *engine) EvaluateNativeOperation(ctx context.Context, sess *api.Session,
 }
 
 func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) error {
-	if e == nil || sess == nil || e.deps.Rules == nil {
-		return nil
-	}
-	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
-	if !ok {
-		return nil
-	}
-	facts, err := capturePolicyFacts(ctx, e.deps, sess)
-	if err != nil {
-		return err
-	}
-	evalCtx := facts.forReachedEffect(sess, effect)
-	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	evalCtx, outcome, err := e.reachedEffectOutcome(ctx, sess, effect)
 	if err != nil {
 		if errors.Is(err, settingsoverlay.ErrFormatInvalid) && isOverlayRemediationWrite(ctx, e.deps, sess, evalCtx, evalCtx.ToolName, evalCtx.ToolArgs) {
 			return nil
@@ -228,6 +224,40 @@ func (e *engine) EvaluateReachedEffect(ctx context.Context, sess *api.Session, e
 		return e.rejectRuleOutcome(ctx, sess, evalCtx.ToolName, evalCtx.ToolArgs, evalCtx, *outcome)
 	}
 	return nil
+}
+
+func (e *engine) reachedEffectOutcome(ctx context.Context, sess *api.Session, effect toolcontract.ReachedEffect) (rules.EvalContext, *rules.RuleOutcome, error) {
+	if e == nil || sess == nil || e.deps.Rules == nil {
+		return rules.EvalContext{}, nil, nil
+	}
+	projectRules, ok := e.deps.Rules.(projectRuleEvaluator)
+	if !ok {
+		return rules.EvalContext{}, nil, nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return rules.EvalContext{}, nil, err
+	}
+	evalCtx := facts.forReachedEffect(sess, effect)
+	outcome, err := projectRules.EvaluateProjectOverlay(ctx, evalCtx)
+	return evalCtx, outcome, err
+}
+
+func (e *engine) LaunchWriteRules(ctx context.Context, sess *api.Session, initiatingTool string) confine.WriteRules {
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if err != nil {
+		return confine.WriteRules{Folders: err.Error()}
+	}
+	_, outcome, err := e.reachedEffectOutcome(ctx, sess, toolcontract.ReachedEffect{InitiatingTool: initiatingTool, Effects: mutation})
+	switch {
+	case err != nil:
+		// Rules nobody can read refuse the write, as they do for a file tool.
+		return confine.WriteRules{Folders: err.Error()}
+	case outcome != nil && !outcome.Allowed:
+		return confine.WriteRules{Folders: cmp.Or(outcome.Message, outcome.Code.String())}
+	default:
+		return confine.WriteRules{}
+	}
 }
 
 func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {

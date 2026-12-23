@@ -5,6 +5,7 @@ package linuxsandbox
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,6 +80,8 @@ type Filesystem struct {
 	// ReadOnlyNames are basenames protected at any depth below a directory,
 	// including entries created after launch.
 	ReadOnlyNames []NamedFloor `json:"read_only_names,omitempty"`
+	// RuledFiles are files a project or approval rule holds, by pattern.
+	RuledFiles []RuledFiles `json:"ruled_files,omitempty"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
 }
@@ -233,6 +236,11 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "protected name " + named.Name + " below " + named.Below}
 		}
 	}
+	for _, ruled := range p.Filesystem.RuledFiles {
+		if !filepath.IsAbs(ruled.Below) || ruled.Glob == "" {
+			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "ruled files " + ruled.Glob + " below " + ruled.Below}
+		}
+	}
 	for _, path := range p.Filesystem.ControlPlaneWriteFiles {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(p.Filesystem.WriteFiles, path) {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid exact control-plane write"}
@@ -299,6 +307,9 @@ func (f Filesystem) sorted() Filesystem {
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {
 		a, b := f.ReadOnlyNames[i], f.ReadOnlyNames[j]
 		return a.Below < b.Below || (a.Below == b.Below && a.Name < b.Name)
+	})
+	slices.SortFunc(f.RuledFiles, func(a, b RuledFiles) int {
+		return cmp.Or(cmp.Compare(a.Below, b.Below), cmp.Compare(a.Glob, b.Glob))
 	})
 	return f
 }

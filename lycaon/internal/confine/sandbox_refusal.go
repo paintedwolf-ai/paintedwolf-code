@@ -23,6 +23,8 @@ type SandboxRefusal struct {
 	Grant string `json:"grant,omitempty"`
 	// Layer is the filesystem layer that refused a path.
 	Layer FloorLayer `json:"-"`
+	// Rule is the project or approval rule that refused the path.
+	Rule string `json:"rule,omitempty"`
 	// ControlPlaneSubject identifies an exact protected file that may be reviewed.
 	ControlPlaneSubject ControlPlaneSubject `json:"-"`
 	// CreatesDirectory records observed directory creation intent.
@@ -304,7 +306,7 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		// The rendered rules admit the path, so no grant would change the answer.
 		return r
 	}
-	r.Layer = verdict.Layer
+	r.Layer, r.Rule = verdict.Layer, verdict.Rule
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)

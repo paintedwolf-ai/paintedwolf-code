@@ -310,6 +310,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
 		},
 		Execution: hitl.ActionExecution{
+			WritesUnread:                    eval.WritesUnread,
 			Contained:                       hitl.ContainedForRequest(confReq),
 			ExecutionBoundaryDigest:         executionBoundaryDigestForPolicy(confReq),
 			AuthorizedExecutionCapabilities: append([]string(nil), eval.AuthorizedExecutionCapabilities...),

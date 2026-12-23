@@ -20,11 +20,13 @@ type PolicyContext struct {
 	NativeOperation *toolcontract.BoundOperation
 	BoundStages     []toolcontract.ExecutionStage
 	EntryTool       string
-	ProfileID       string
-	ToolAccess      sandbox.ToolAccess
-	ToolName        string
-	ToolArgs        map[string]any
-	PathArguments   []string
+	// WritesUnread marks a program the host starts without knowing what it writes.
+	WritesUnread  bool
+	ProfileID     string
+	ToolAccess    sandbox.ToolAccess
+	ToolName      string
+	ToolArgs      map[string]any
+	PathArguments []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget

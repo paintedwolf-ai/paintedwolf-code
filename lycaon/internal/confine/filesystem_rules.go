@@ -32,6 +32,11 @@ const (
 	// FloorAgentPolicy requires an invocation-specific approval naming the
 	// trust-surface file.
 	FloorAgentPolicy FloorLayer = "agent_policy"
+	// FloorRuleReviewed holds files an approval rule asks about. An approval
+	// naming the file opens it.
+	FloorRuleReviewed FloorLayer = "rule_reviewed"
+	// FloorRuleRefused holds what a rule refuses to have changed.
+	FloorRuleRefused FloorLayer = "rule_refused"
 	// FloorControlPlane protects the launcher, the host state tree, and raw devices.
 	FloorControlPlane FloorLayer = "control_plane"
 	// FloorReadConfigured holds per-action and operator read exclusions.
@@ -66,7 +71,7 @@ func (r FloorRecovery) Terminal() bool { return r.Capability == "" }
 // Recovery returns the route from this layer's deny to an ask.
 func (l FloorLayer) Recovery() FloorRecovery {
 	switch l {
-	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy:
+	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy, FloorRuleReviewed:
 		return FloorRecovery{Capability: "write_root", Grant: GrantExactPath}
 	case FloorReadConfigured, FloorReadKeyMaterial:
 		return FloorRecovery{Capability: "read_path", Grant: GrantExactPath}
@@ -87,6 +92,8 @@ type FloorVerdict struct {
 	Allowed bool
 	// Layer names the deny that decided a refused path.
 	Layer FloorLayer
+	// Rule is the rule behind a rule layer.
+	Rule string
 }
 
 type fsOperation int
@@ -121,6 +128,9 @@ type fsMatch struct {
 	regex   string
 	except  []string
 	layer   FloorLayer
+	rule    string
+	glob    string
+	folder  bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -283,7 +293,9 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
 	case m.regex != "" && m.subpath != "":
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
+		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n")
+		m.renderExceptions(b, indent)
+		b.WriteString(indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
 	case len(m.except) == 0:
@@ -296,14 +308,26 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 			return
 		}
 		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
-		for _, path := range m.except {
-			if strings.TrimSpace(path) == "" {
-				continue
-			}
-			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
-		}
+		m.renderExceptions(b, indent)
 		b.WriteString(indent + ")\n")
 	}
+}
+
+func (m fsMatch) renderExceptions(b *strings.Builder, indent string) {
+	for _, path := range m.except {
+		if strings.TrimSpace(path) != "" {
+			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
+		}
+	}
+}
+
+func coveredByList(list []string, path string) bool {
+	for _, ancestor := range list {
+		if strings.TrimSpace(ancestor) != "" && PathAtOrUnder(path, ancestor) {
+			return true
+		}
+	}
+	return false
 }
 
 // Verdict answers whether the boundary permits access to path, reading the
@@ -340,7 +364,7 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 			if rule.allow {
 				verdict = FloorVerdict{Allowed: true}
 			} else {
-				verdict = FloorVerdict{Layer: m.layer}
+				verdict = FloorVerdict{Layer: m.layer, Rule: m.rule}
 			}
 			break
 		}
@@ -352,18 +376,12 @@ func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	switch {
 	case m.literal != "":
 		return PathEqual(path, m.literal)
-	case m.regex != "":
-		return (m.subpath == "" || PathAtOrUnder(path, m.subpath)) && r.patterns[m.regex].MatchString(path)
-	default:
-		if !PathAtOrUnder(path, m.subpath) {
-			return false
-		}
-		for _, except := range m.except {
-			if PathAtOrUnder(path, except) {
-				return false
-			}
-		}
+	case m.regex != "" && !r.patterns[m.regex].MatchString(path):
+		return false
+	case m.regex != "" && m.subpath == "":
 		return true
+	default:
+		return PathAtOrUnder(path, m.subpath) && !coveredByList(m.except, path)
 	}
 }
 

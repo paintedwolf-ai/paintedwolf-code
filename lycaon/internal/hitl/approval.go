@@ -134,6 +134,12 @@ type PathGrantReader interface {
 	PathGrants(session, project string) []pathgrant.Path
 }
 
+// LaunchWriteRuler answers what the approval rules say about writes by a
+// program the host only starts. It asks nobody.
+type LaunchWriteRuler interface {
+	LaunchWriteRules(ctx context.Context, projectID, projectDir string) confine.WriteRules
+}
+
 // PortGrantReader lists active local-port grants visible to a chat session and project.
 type PortGrantReader interface {
 	PortGrants(session, project string) []LocalPort

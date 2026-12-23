@@ -45,6 +45,13 @@ func withGapWrites(request commandprogram.OperationRequest, native toolcontract.
 	return &mutation
 }
 
+// declaredReadOnly reports a program standing in for a native command whose
+// catalog form declares no writes.
+func declaredReadOnly(request commandprogram.OperationRequest, native toolcontract.CommandEffects) bool {
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	return request.Gap != nil && !native.Allows(mutation)
+}
+
 // unsupportedForm is the native gap a typed unsupported-form refusal names;
 // other refusals (operand errors, policy) are not gaps and never fall back.
 func unsupportedForm(spec toolcontract.CommandSpecification, cause error) *toolcontract.NativeGap {

@@ -129,6 +129,7 @@ type Request struct {
 	// View is a host fact about the live views, not reviewed authority, so a view starting between
 	// review and launch does not change what was reviewed.
 	View         ViewBoundary `json:"-"`
+	WriteRules   WriteRules   `json:"-"`
 	SocketGrants []SocketGrant
 	// HostServices are sockets the host serves to this action.
 	HostServices []HostService
