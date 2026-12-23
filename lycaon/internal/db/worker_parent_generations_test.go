@@ -114,9 +114,12 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	gen = assertGenBumped(t, "worker_decisions DELETE", gen, readParentGen(t, ctx, store, "parent-1"))
 
 	// 10. Accounting & overlay disposition (worker_result_dispositions INSERT / UPDATE).
-	_, err = store.ExecContext(ctx, `INSERT INTO worker_result_dispositions(result_id, worker_id, accounted_operation_id, accounted_at) VALUES('res1', 'w1', 'op-acc', ?)`, now)
+	_, err = store.ExecContext(ctx, `INSERT INTO worker_result_dispositions(result_id, worker_id) VALUES('res1', 'w1')`)
 	testutil.FailErr(t, "insert disposition", err)
 	gen = assertGenBumped(t, "worker_result_dispositions INSERT", gen, readParentGen(t, ctx, store, "parent-1"))
+	_, err = store.ExecContext(ctx, `UPDATE worker_result_dispositions SET accounted_operation_id = 'op-acc', accounted_at = ? WHERE result_id = 'res1'`, now)
+	testutil.FailErr(t, "account for result", err)
+	gen = assertGenBumped(t, "worker_result_dispositions accounted_at", gen, readParentGen(t, ctx, store, "parent-1"))
 	_, err = store.ExecContext(ctx, `UPDATE worker_result_dispositions SET change_state = 'shelved', change_operation_id = 'op-sh', shelve_reason = 'later', changed_at = ? WHERE result_id = 'res1'`, now)
 	testutil.FailErr(t, "update disposition", err)
 	gen = assertGenBumped(t, "worker_result_dispositions UPDATE", gen, readParentGen(t, ctx, store, "parent-1"))
@@ -134,13 +137,12 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	testutil.FailErr(t, "close worker", err)
 	gen = assertGenBumped(t, "workers closed_at", gen, readParentGen(t, ctx, store, "parent-1"))
 
-	// 13. Every column a coordinator reading takes from settlement, stopping and
-	// result accounting makes a held reading stale when it changes.
+	// 13. Every column a coordinator reading takes from stopping and its bounds
+	// makes a held reading stale when it changes.
 	for _, change := range []struct{ label, query string }{
 		{"workers results_ahead", `UPDATE workers SET results_ahead = results_ahead + 1 WHERE id = 'w1'`},
 		{"workers stop_requested_at", `UPDATE workers SET stop_requested_at = '2026-01-02T03:04:05Z' WHERE id = 'w1'`},
 		{"workers stop_requested_seq", `UPDATE workers SET stop_requested_seq = 7 WHERE id = 'w1'`},
-		{"worker_result_dispositions accounted_at", `UPDATE worker_result_dispositions SET accounted_at = '2026-01-02T03:04:05Z' WHERE result_id = 'res1'`},
 	} {
 		_, err = store.ExecContext(ctx, change.query)
 		testutil.FailErr(t, change.label, err)
