@@ -513,7 +513,9 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
 	recordBranchClaimState(branchRoot, cv, cv.State, layered)
-	return nil
+	// Reconstruction records an identity for any adapter. A materialized view has
+	// nothing to settle, and a record left behind refuses its next eviction.
+	return services.recovery.ForgetReleasedView(jobID, view.ViewID)
 }
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left
