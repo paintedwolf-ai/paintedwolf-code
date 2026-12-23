@@ -40,18 +40,31 @@ func TestRenderTranscriptMarkdownQuotesResultsWhole(t *testing.T) {
 				t.Fatalf("result missing: %.200s", md)
 			}
 			fence, block, _ := strings.Cut(block, "\n")
-			quoted, rest, closed := strings.Cut(block, fence+"\n\n")
+			quoted, rest, closed := cutAtClosingFence(block, fence)
 			if len(fence) < 3 || strings.Trim(fence, "`") != "" || !closed {
 				t.Fatalf("result has no closed code block, fence %q", fence)
 			}
 			if strings.TrimSuffix(quoted, "\n") != strings.TrimSuffix(content, "\n") {
-				t.Fatalf("quoted %d bytes, want %d", len(quoted), len(content))
+				t.Fatalf("block holds %d bytes, want %d", len(quoted), len(content))
 			}
-			if rest != "## You\n\nnext\n\n" {
+			if rest != "\n## You\n\nnext\n\n" {
 				t.Fatalf("text after the block = %q", rest)
 			}
 		})
 	}
+}
+
+// cutAtClosingFence ends a block where CommonMark does: at the first line that
+// holds only backticks, at least as many as opened it.
+func cutAtClosingFence(block, fence string) (quoted, rest string, closed bool) {
+	at := 0
+	for line := range strings.Lines(block) {
+		if ticks := strings.TrimSpace(line); len(ticks) >= len(fence) && strings.Trim(ticks, "`") == "" {
+			return block[:at], block[at+len(line):], true
+		}
+		at += len(line)
+	}
+	return "", "", false
 }
 
 func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
