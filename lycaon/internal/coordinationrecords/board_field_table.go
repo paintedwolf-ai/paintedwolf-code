@@ -113,7 +113,7 @@ var packBoardFieldTable = []BoardFieldHome{
 	// Forensic worker reports and paths
 	{Section: "forensic", Field: "forensic_workers.notice", Levels: forensicOnly, NotNeeded: "constant_text"},
 	{Section: "forensic", Field: "forensic_workers.tasks.completion_report", Levels: forensicOnly, Relation: "worker_reports", Column: "leg_status"},
-	{Section: "forensic", Field: "forensic_workers.tasks.change_report.diff_stat", Levels: forensicOnly, Relation: "overlay_paths", Column: "added"},
+	{Section: "forensic", Field: "forensic_workers.tasks.change_report.diff_stat", Levels: forensicOnly, NotNeeded: "never_recorded"},
 	{Section: "forensic", Field: "forensic_workers.tasks.failure", Levels: forensicOnly, Relation: "worker_reports", Column: "failure"},
 	{Section: "forensic", Field: "forensic_workers.tasks.error", Levels: forensicOnly, Relation: "worker_reports", Column: "error"},
 	{Section: "forensic", Field: "forensic_workers.tasks.touched_paths", Levels: forensicOnly, Relation: "worker_paths", Column: "path"},
