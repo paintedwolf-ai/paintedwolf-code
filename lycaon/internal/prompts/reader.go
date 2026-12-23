@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -39,6 +40,8 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
+	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
+	DeniedRecordKinds map[recordrelations.Kind]bool
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -357,6 +360,27 @@ func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
 	return toolcontract.CommandLanguageReachable(name, r.held)
+}
+
+// CanReadRelation reports whether this reader has command reach and effective
+// record-kind authority (profile minus denied kinds) for the named relation.
+func (r Reader) CanReadRelation(name recordrelations.Name) bool {
+	if !slices.Contains(r.offered, "command") {
+		return false
+	}
+	rel, ok := recordrelations.Lookup(string(name))
+	if !ok {
+		return false
+	}
+	if r.host.DeniedRecordKinds[rel.Kind] {
+		return false
+	}
+	for _, p := range r.host.Profiles {
+		if p.ID == r.profileID {
+			return sandbox.ProfileRecordKinds(p)[rel.Kind]
+		}
+	}
+	return false
 }
 
 // Mints returns the evidence-kind reach map for this reader.

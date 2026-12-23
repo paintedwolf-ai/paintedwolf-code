@@ -186,26 +186,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return prepareError(toks, err)
 		}
-		if err := s.bind(p); err != nil {
-			return err
-		}
-		if p.Control != "" {
-			clear(s.store.evaluated)
-			return s.control(ctx, p)
-		}
-		s.module.Begin(ctx)
-		defer s.module.End()
-		s.records.BeginStatement(ctx, s.statements)
-		defer s.records.End()
-		s.records.SetReadColumns(recordReadColumns(p))
-		defer func() { s.store.tracing = nil }()
-		if len(p.Writes) != 0 {
-			// Any write may add temp pages: its own, or the evidence the
-			// host records for it.
-			clear(s.store.evaluated)
-			return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
-		}
-		return s.evaluate(ctx, p)
+		return s.executePlan(ctx, p)
 	})
 	if err == nil {
 		return s.advancePrefix("sql", text, s.result.Evidence[start:])
@@ -214,6 +195,30 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.lookupFailure(toks, err)
 	}
 	return err
+}
+
+// executePlan runs one compiled statement for the command and the guest reader.
+func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
+	if err := s.bind(p); err != nil {
+		return err
+	}
+	if p.Control != "" {
+		clear(s.store.evaluated)
+		return s.control(ctx, p)
+	}
+	s.module.Begin(ctx)
+	defer s.module.End()
+	s.records.BeginStatement(ctx, s.statements)
+	defer s.records.End()
+	s.records.SetReadColumns(recordReadColumns(p))
+	defer func() { s.store.tracing = nil }()
+	if len(p.Writes) != 0 {
+		// Any write may add temp pages: its own, or the evidence the
+		// host records for it.
+		clear(s.store.evaluated)
+		return s.withTemp(ctx, func() error { return s.evaluate(ctx, p) })
+	}
+	return s.evaluate(ctx, p)
 }
 
 // evaluate runs one admitted statement and records what it wrote.

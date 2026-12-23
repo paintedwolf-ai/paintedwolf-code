@@ -51,32 +51,32 @@ func (h creditRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease
 
 func seededRecordReaders() *recordrelations.Readers {
 	return &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first secret-free body"},
 				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second body line"},
-			}, nil
+			}, nil, nil
 		},
-		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
+		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationsRow{
 				{HandleId: "read#3", SessionId: "sess-1", Tool: "read", Kind: "read"},
 				{HandleId: "other#9", SessionId: "sess-1", Tool: "read", Kind: "read"},
-			}, nil
+			}, nil, nil
 		},
-		ObservationLines: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
+		ObservationLines: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationLinesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ObservationLinesRow{
 				{HandleId: "read#3", SessionId: "sess-1", LineNo: 10, Text: "func Alpha() {}"},
-			}, nil
+			}, nil, nil
 		},
-		SourceLines: func(context.Context, recordrelations.Request) ([]recordrelations.SourceLinesRow, error) {
+		SourceLines: func(context.Context, recordrelations.Request) ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.SourceLinesRow{
 				{RootId: "root-1", Path: "src/a.go", StartLine: 1, EndLine: 2, Actor: "coordinator"},
-			}, nil
+			}, nil, nil
 		},
-		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanFindingsRow{
 				{Fingerprint: "fp-1", ScanId: "scan-1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "error", Severity: "high", SeverityRank: 1, State: "open", Summary: "hardcoded check"},
-			}, nil
+			}, nil, nil
 		},
 	}
 }
@@ -300,10 +300,10 @@ func TestRecordCreditSchemaOriginNamesakeAndSingleRefJoin(t *testing.T) {
 
 func TestRecordCreditMultilineModesAndLossyJSONRefusal(t *testing.T) {
 	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	h := creditRecordsHost{testHost: graphHost(t), readers: readers}
@@ -346,10 +346,10 @@ func TestRecordCreditMultilineModesAndLossyJSONRefusal(t *testing.T) {
 
 	// JSON truncates strings at NUL: refuse credit before rowPin and record transformed.
 	nulReaders := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.MessagesRow{
 				{MessageId: "m-nul", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "before\x00after"},
-			}, nil
+			}, nil, nil
 		},
 	}
 	hNul := creditRecordsHost{testHost: graphHost(t), readers: nulReaders}

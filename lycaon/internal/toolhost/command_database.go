@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -321,27 +320,21 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if boundary == nil {
 		return nil, workspace.ErrUnavailable
 	}
+	if tc.Host.BindRecords != nil {
+		if err := tc.Host.BindRecords(parent, &tc); err != nil {
+			return nil, err
+		}
+	}
 	denied, asked, err := evaluateRecordsApprovalRules(parent, tc)
 	if err != nil {
 		return nil, err
 	}
-	top := buildRecordsTopology(tc)
-	reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, top)
+	reach, ok := boundary.RecordsReach(parent, tc.Identity.SessionID, tc.ProfileID(), denied, asked, tc.RecordTopology())
 	if !ok {
 		return nil, workspace.ErrUnavailable
 	}
 	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
-	withReach, ok := base.(interface {
-		WithReach(*recordrelations.Reach) shell.Broker
-	})
-	if !ok {
-		return nil, workspace.ErrUnavailable
-	}
-	wrapped := withReach.WithReach(&reach)
-	if tc.Host.RecordReaders != nil {
-		return &recordReadersBroker{Broker: wrapped, readers: tc.Host.RecordReaders}, nil
-	}
-	return wrapped, nil
+	return workspace.BindRecords(base, &reach, func(workspace.Entry) *recordrelations.Readers { return tc.Host.RecordReaders })
 }
 
 func bindRecordsAuthority(tc *tools.ToolContext, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals) {
@@ -399,71 +392,6 @@ func evaluateRecordsApprovalRules(ctx context.Context, tc tools.ToolContext) (ma
 		}
 	}
 	return denied, asked, nil
-}
-
-func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
-	visibleRoots := make(map[string]bool, len(tc.Source.Roots))
-	for _, r := range tc.Source.Roots {
-		if !r.Outside && r.ID != "" {
-			visibleRoots[r.ID] = true
-		}
-	}
-	isWorker := strings.TrimSpace(tc.Identity.WorkerJobID) != "" ||
-		strings.TrimSpace(tc.Identity.ParentSessionID) != ""
-	workerID := strings.TrimSpace(tc.Identity.WorkerJobID)
-	legID := strings.TrimSpace(tc.Identity.WorkerLegID)
-	sandboxID := strings.TrimSpace(tc.Host.SandboxID)
-	cloneSet := func(in map[string]bool) map[string]bool {
-		if in == nil {
-			return nil
-		}
-		out := make(map[string]bool, len(in))
-		for k, v := range in {
-			if v {
-				out[k] = true
-			}
-		}
-		return out
-	}
-	clonePairs := func(in map[string]string) map[string]string {
-		if in == nil {
-			return nil
-		}
-		out := make(map[string]string, len(in))
-		for k, v := range in {
-			if wk := strings.TrimSpace(k); wk != "" {
-				out[wk] = strings.TrimSpace(v)
-			}
-		}
-		return out
-	}
-	return recordrelations.Topology{
-		SessionID:           tc.Identity.SessionID,
-		RootSessionID:       tc.ChatSessionID(),
-		LegID:               legID,
-		WorkerID:            workerID,
-		SandboxID:           sandboxID,
-		IsWorker:            isWorker,
-		VisibleRoots:        visibleRoots,
-		ReviewAssignments:   cloneSet(tc.Host.ReviewAssignments),
-		ChildWorkerSessions: clonePairs(tc.Host.ChildWorkerSessions),
-	}
-}
-
-type recordReadersBroker struct {
-	shell.Broker
-	readers *recordrelations.Readers
-}
-
-func (b *recordReadersBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
-	lease, err := b.Broker.Open(ctx, operand, readonly)
-	if err != nil {
-		return nil, err
-	}
-	if b.readers != nil && lease.RecordReaders == nil {
-		lease.RecordReaders = b.readers
-	}
-	return lease, nil
 }
 
 // One invocation can acquire the same verified root more than once. Each

@@ -71,6 +71,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
 	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
 	// SandboxID is left empty until an actual isolation-owner binding supplies it;
 	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
