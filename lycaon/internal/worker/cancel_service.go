@@ -249,11 +249,11 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 	}
 	if s.Cancellations != nil && sessionID != "" {
+		// Delivery may write this record first, from the same committed result.
 		if err := s.Cancellations.Append(settleCtx, sessionID, workeroutcomes.CancellationInput{
 			JobID:          jobID,
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
-			Reason:         reason,
 			Report:         report,
 			Result:         result,
 		}); err != nil {

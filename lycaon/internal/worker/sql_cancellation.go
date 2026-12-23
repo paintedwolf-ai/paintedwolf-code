@@ -94,6 +94,10 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := recordCancelOwnership(ctx, q, id, completedAt); err != nil {
 		return false, settlementOutcome{}, err
 	}
+	// The delivery of a round that stopped to ask covers its question, not this outcome.
+	if err := q.ClearWorkerOutcomeDelivery(ctx, id); err != nil {
+		return false, settlementOutcome{}, err
+	}
 	if err := withholdUnadmittedOutcome(ctx, q, job, completedAt); err != nil {
 		return false, settlementOutcome{}, err
 	}
