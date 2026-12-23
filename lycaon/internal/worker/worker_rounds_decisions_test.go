@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"os"
 	"path/filepath"
 	"sync"
