@@ -175,6 +175,13 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 	}
 }
 
+func (f linkedWorktreePromoteFixture) results(t *testing.T) ChatResults {
+	t.Helper()
+	chat, err := f.service.readResults(t.Context(), f.task)
+	testutil.FailErr(t, "read results", err)
+	return chat
+}
+
 func TestPromoteOverlayOnRegisteredLinkedWorktree(t *testing.T) {
 	ctx := t.Context()
 	f := setupLinkedWorktreePromoteFixture(t, true)
