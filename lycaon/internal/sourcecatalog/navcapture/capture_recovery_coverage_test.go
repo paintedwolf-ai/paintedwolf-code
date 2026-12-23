@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -84,6 +83,7 @@ func TestSharedParseLivesUntilItsLastCallerLeaves(t *testing.T) {
 					defer last.cancel()
 					if !lastStays {
 						leave(order[2])
+						synctest.Wait()
 						if shared.Err() == nil {
 							t.Fatal("the parse outlived its last caller")
 						}
@@ -107,63 +107,37 @@ func TestSharedParseLivesUntilItsLastCallerLeaves(t *testing.T) {
 	}
 }
 
-func TestSingleFlightWaiterNeverRetriesAfterScopeRevocation(t *testing.T) {
-	idx := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	root := t.TempDir()
-	src := []byte("package p\nfunc caller() { Target() }\n")
-	if err := os.WriteFile(filepath.Join(root, "a.go"), src, 0o600); err != nil {
-		t.Fatalf("write a.go: %v", err)
-	}
-
-	ownerStarted := make(chan struct{})
-	ownerRelease := make(chan struct{})
-	var parseCalls atomic.Int32
-	analyzer := func(ctx context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
-		parseCalls.Add(1)
-		close(ownerStarted)
-		<-ownerRelease
-		return navcapture.FileCapture{}, context.DeadlineExceeded
-	}
-
-	scope := "scope-revoked-no-retry"
-	manifest := buildSingleGoManifest(t, root, scope, "a.go", src)
-	ownerDone := make(chan navcapture.ReachResult, 1)
-	go func() {
-		ownerDone <- idx.LookupReach(t.Context(), navcapture.ReachRequest{
-			Manifest:    manifest,
-			Language:    "go",
-			TargetNames: []string{"Target"},
-			Analyzer:    analyzer,
+// Whoever joined a parse takes its outcome, a failure too, and does not start
+// another.
+func TestJoinedCallersShareAFailedParse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
+		release := make(chan struct{})
+		parses := 0
+		req := targetReach(overlayManifest("scope", 1), func(context.Context, string, []byte) (navcapture.FileCapture, error) {
+			parses++
+			<-release
+			return navcapture.FileCapture{}, errors.New("syntax tree corrupt")
 		})
-	}()
-
-	<-ownerStarted
-	waiterDone := make(chan navcapture.ReachResult, 1)
-	go func() {
-		waiterDone <- idx.LookupReach(t.Context(), navcapture.ReachRequest{
-			Manifest:    manifest,
-			Language:    "go",
-			TargetNames: []string{"Target"},
-			Analyzer:    analyzer,
-		})
-	}()
-
-	// Wait until waiter joins the active flight, then revoke the scope.
-	deadline := time.Now().Add(2 * time.Second)
-	for idx.Stats().Joins == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	idx.InvalidateScope(scope)
-	close(ownerRelease)
-
-	<-ownerDone
-	waiterRes := <-waiterDone
-	if waiterRes.Coverage.Complete || waiterRes.Coverage.PartialReason != "scope_invalidated" {
-		t.Fatalf("revoked waiter must report scope_invalidated, got %+v", waiterRes.Coverage)
-	}
-	if parseCalls.Load() != 1 {
-		t.Fatalf("revoked waiter must never retry: parseCalls=%d, want 1", parseCalls.Load())
-	}
+		const callers = 2
+		results := make(chan navcapture.ReachResult, callers)
+		for range callers {
+			go func() { results <- idx.LookupReach(t.Context(), req) }()
+			synctest.Wait()
+		}
+		if joined := idx.Stats().Joins; joined != callers-1 {
+			t.Fatalf("%d callers joined the parse, want %d", joined, callers-1)
+		}
+		close(release)
+		for range callers {
+			if got := (<-results).Coverage; got.Complete || got.PartialReason != "parse_failure" {
+				t.Fatalf("a caller of the failed parse got %+v", got)
+			}
+		}
+		if parses != 1 {
+			t.Fatalf("parsed %d times, want once", parses)
+		}
+	})
 }
 
 func TestReachDistinguishesParseDeadlineMissingStaleAndCappedOutcomes(t *testing.T) {

@@ -14,10 +14,10 @@ import (
 func (p *ReachPreparation) applyOutcome(o snapshotFileOutcome) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.unsubscribed || p.catchupInvalidated {
+	if p.unsubscribed {
 		return
 	}
-	if isExcludedFile(o.file.RootID, o.rel, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree) {
+	if isReachFileExcluded(o.file.RootID, o.rel, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree) {
 		return
 	}
 	p.processedEligible++
@@ -64,7 +64,6 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	b := p.build
 	b.mu.Lock()
 	gen := b.generation
-	invalidated := b.invalidated
 	finished := b.finished
 	excludedFam := b.excludedFam
 	partialWhy := b.partialWhy
@@ -72,7 +71,6 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	b.mu.Unlock()
 
 	p.mu.Lock()
-	subInvalidated := p.catchupInvalidated
 	catchingUp := p.catchingUp
 	if p.rowsDirty {
 		sortReachRows(p.rows)
@@ -98,11 +96,11 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	p.mu.Unlock()
 
 	res := ReachResult{
-		Generation:      gen,
-		ScopeGeneration: b.invalidationGen, Finished: finished && !catchingUp,
-		ScopeID:  b.scopeID,
-		ViewID:   b.viewID,
-		Revision: b.revision,
+		Generation: gen,
+		Finished:   finished && !catchingUp,
+		ScopeID:    b.scopeID,
+		ViewID:     b.viewID,
+		Revision:   b.revision,
 		Coverage: ReachCoverage{
 			State:               "partial",
 			ManifestEnumerated:  enumerated,
@@ -116,17 +114,13 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 		},
 	}
 
-	if invalidated || subInvalidated {
-		res.Coverage.PartialReason = "scope_invalidated"
-		return res
-	}
 	if p.req.Role == ReachRoleCall && !filekind.IsCallableLanguage(p.req.Language) {
 		res.Coverage.NonCallableGrammar = true
 		res.Coverage.Complete = enumerated
 		if res.Coverage.Complete {
 			res.Coverage.State = "complete"
 		} else {
-			res.Coverage.PartialReason = defaultPartialReason(partialWhy, "manifest_incomplete")
+			res.Coverage.PartialReason = firstNonEmpty(partialWhy, "manifest_incomplete")
 		}
 		return res
 	}
@@ -157,7 +151,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 		res.Coverage.PartialReason = ""
 	} else {
 		res.Coverage.State = "partial"
-		res.Coverage.PartialReason = defaultPartialReason(skipReason, "indexing")
+		res.Coverage.PartialReason = firstNonEmpty(skipReason, "indexing")
 	}
 	return res
 }
@@ -168,13 +162,12 @@ func (p *ReachPreparation) WaitGeneration(ctx context.Context, afterGen uint64) 
 	b := p.build
 	for {
 		b.mu.Lock()
-		generation, finished, invalidated, ch := b.generation, b.finished, b.invalidated, b.changed
+		generation, finished, ch := b.generation, b.finished, b.changed
 		b.mu.Unlock()
 		p.mu.Lock()
 		subDone := !p.catchingUp
-		subInv := p.catchupInvalidated
 		p.mu.Unlock()
-		if generation > afterGen || (finished && subDone) || invalidated || subInv {
+		if generation > afterGen || (finished && subDone) {
 			return p.Snapshot(), true
 		}
 
@@ -239,19 +232,6 @@ func manifestRetainedBytes(m CaptureManifest) int64 {
 
 func reachRowBytes(row ReachRow) int64 {
 	return int64(128 + len(row.RootID) + len(row.Path) + len(row.Name) + len(row.Language) + len(row.MatchedName))
-}
-
-func isExcludedFile(rootID, rel, excludeRootID, excludePath, excludeSubtree string) bool {
-	if excludeRootID != "" && rootID != excludeRootID {
-		return false
-	}
-	if excludePath != "" && rel == excludePath {
-		return true
-	}
-	if excludeSubtree != "" && (rel == excludeSubtree || strings.HasPrefix(rel, excludeSubtree+"/")) {
-		return true
-	}
-	return false
 }
 
 func snapshotBuildKey(manifest CaptureManifest, family string) string {

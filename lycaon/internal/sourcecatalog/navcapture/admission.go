@@ -63,10 +63,6 @@ func (p *preparationPermit) acquire(ctx context.Context, r backgroundwork.Resour
 		release()
 		return ctx.Err()
 	}
-	if p.build.index.ScopeInvalidationGen(p.build.scopeID) != p.build.invalidationGen {
-		release()
-		return ErrScopeInvalidated
-	}
 	p.release = release
 	return nil
 }

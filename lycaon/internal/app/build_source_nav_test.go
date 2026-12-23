@@ -416,7 +416,6 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	// fresh empty capture index and service against the ready production manifest
 	// so any possible prior background warming cannot leak into step 3.
 	captures := navcapture.NewCaptureIndex(cat.Literals, backgroundwork.Process(), 0, 0)
-	t.Cleanup(func() { captures.InvalidateScope(sess.ProjectID) })
 	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gated.release) })
 	defer release()
@@ -457,8 +456,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v",
 			mixedOK, mixedPending.Note)
 	}
-	if mixedPending.Note.DistinctFiles != 53 {
-		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
+	if mixedPending.Note.DistinctFiles != 61 {
+		t.Fatalf("mixed warm+cold expected all 53 warm files and 8 misses, got %d",
 			mixedPending.Note.DistinctFiles)
 	}
 	readySvc.Settle(mixedPending, true, true)
@@ -466,13 +465,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 
 	checkUnservedReach(t, ctx, provider, publisher, writeIn)
 	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
-	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
 	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
 		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
-	}
-	captures.InvalidateScope(sess.ProjectID)
-	if captures.Stats().Entries != 0 {
-		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
 	}
 	readySvc.ClearSession(sess.ID)
 	checkRecoveredReach(t, f, tc, provider, dataDir, registry, rootID, rootDir, ptr, final)
@@ -514,8 +508,8 @@ func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContex
 		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v",
 			readyColdOK, readyColdPending.Note)
 	}
-	if readyColdPending.Note.DistinctFiles != 0 || captures.Stats().Parses != 0 {
-		t.Fatalf("cold batch did not defer: note=%+v stats=%+v", readyColdPending.Note, captures.Stats())
+	if readyColdPending.Note.DistinctFiles != 8 || captures.Stats().Parses != 8 {
+		t.Fatalf("a cold call parses its bounded share: note=%+v stats=%+v", readyColdPending.Note, captures.Stats())
 	}
 	ptr := readyColdPending.Note.Pointer
 	if ptr == "" {

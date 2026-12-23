@@ -122,10 +122,10 @@ func (f reachPublisherFunc) PublishReach(ctx context.Context, req sourcenav.Reac
 	return f(ctx, req)
 }
 
-// What ends a staged list is a recorded event: its note is not delivered, its
-// session closes or its project is invalidated. Each of them ends it once.
-func TestStagedListEndsWithItsNoteSessionOrScope(t *testing.T) {
-	for _, mode := range []string{"suppressed", "cleared_before_settlement", "cleared_while_waiting", "invalidated_before_settlement"} {
+// What ends a staged list is a recorded event: its note is not delivered or its
+// session closes. Each of them ends it once.
+func TestStagedListEndsWithItsNoteOrSession(t *testing.T) {
+	for _, mode := range []string{"suppressed", "cleared_before_settlement", "cleared_while_waiting"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { checkStagedListEnd(t, mode) })
 		})
@@ -138,7 +138,7 @@ func checkStagedListEnd(t *testing.T, mode string) {
 	withdrawn := make(chan struct{})
 	publisher := reachPublisherFunc(func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 		return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
-			Advance:  func(context.Context, string) bool { t.Error("unsettled or revoked generation advanced"); return false },
+			Advance:  func(context.Context, string) bool { t.Error("a list that ended was advanced"); return false },
 			Withdraw: func() { close(withdrawn) }}
 	})
 	provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", IncompleteReason: "indexing",
@@ -148,8 +148,7 @@ func checkStagedListEnd(t *testing.T, mode string) {
 			close(canceled)
 			return navcapture.CaptureManifest{}, false
 		}}}
-	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	svc := sourcenav.NewService(captures, provider, publisher)
+	svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, publisher)
 	svc.BeginTurn("session", "turn")
 	defer svc.ClearSession("session")
 	pending, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", Observation: guidance.SourceNavObservation{
@@ -158,11 +157,8 @@ func checkStagedListEnd(t *testing.T, mode string) {
 	if !pending.HasNote() || pending.Note.Pointer == "" {
 		t.Fatalf("no authorized staged pointer: %+v", pending.Note)
 	}
-	switch mode {
-	case "cleared_before_settlement":
+	if mode == "cleared_before_settlement" {
 		svc.ClearSession("session")
-	case "invalidated_before_settlement":
-		captures.InvalidateScope("scope")
 	}
 	svc.Settle(pending, true, mode != "suppressed")
 	if mode == "cleared_while_waiting" {

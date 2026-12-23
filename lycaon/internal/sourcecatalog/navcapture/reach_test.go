@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -246,7 +245,7 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	}
 
 	// Bounded MaxParseFiles on cold captures cannot establish complete coverage (splits pending vs skipped).
-	cat.Captures.InvalidateScope(manifest.ScopeID)
+	cat.Captures.InvalidateRoot(root)
 	partialRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "go",
@@ -440,74 +439,6 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	}
 }
 
-func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) {
-	rootRevoked := t.TempDir()
-	rootAlive := t.TempDir()
-	writeTestFile(t, rootRevoked, "rev.go", "package p\nfunc F() { SecretCall() }\n")
-	writeTestFile(t, rootAlive, "ok.go", "package p\nfunc G() { AliveCall() }\n")
-
-	cat := sourcecatalog.New()
-	enteredBlocked := make(chan struct{})
-	releaseBlocked := make(chan struct{})
-
-	// Analyzer that ignores ctx on rev.go to simulate an in-flight parse that
-	// finishes *after* InvalidateScope has already returned.
-	blockingAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-		if path == "rev.go" {
-			close(enteredBlocked)
-			<-releaseBlocked
-			return outlineCaptureAnalyzer(context.Background(), path, src)
-		}
-		return outlineCaptureAnalyzer(ctx, path, src)
-	}
-
-	revManifest := navcapture.CaptureManifest{
-		ScopeID: "scope-revoked", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-rev", rootRevoked, "rev.go")},
-	}
-	aliveManifest := navcapture.CaptureManifest{
-		ScopeID: "scope-alive", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
-	}
-
-	revPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: revManifest, Language: "go", TargetNames: []string{"SecretCall"}, Analyzer: blockingAnalyzer,
-	})
-	defer revPrep.Unsubscribe()
-
-	alivePrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: aliveManifest, Language: "go", TargetNames: []string{"AliveCall"}, Analyzer: blockingAnalyzer,
-	})
-	defer alivePrep.Unsubscribe()
-
-	// Wait until rev.go is blocked inside the analyzer.
-	testutil.AwaitClosed(t, "rev.go enters analyzer", enteredBlocked)
-
-	// Revoke scope-revoked while its parse is blocked.
-	cat.Captures.InvalidateScope("scope-revoked")
-
-	// Release the blocked parse; it MUST NOT repopulate the cache or deliver rows.
-	close(releaseBlocked)
-	<-revPrep.Done()
-	<-alivePrep.Done()
-
-	revSnap := revPrep.Snapshot()
-	if revSnap.Coverage.Complete || revSnap.Coverage.PartialReason != "scope_invalidated" || len(revSnap.Rows) != 0 {
-		t.Fatalf("revoked scope leaked data after invalidation: %+v", revSnap)
-	}
-
-	// Unaffected scope-alive must complete normally.
-	aliveSnap := alivePrep.Snapshot()
-	if !aliveSnap.Coverage.Complete || aliveSnap.DistinctSites != 1 || aliveSnap.Rows[0].Name != "AliveCall" {
-		t.Fatalf("unaffected scope-alive failed: %+v", aliveSnap)
-	}
-
-	// Cache must contain ONLY scope-alive's entry (revoked parse did not repopulate).
-	if got := cat.Captures.Stats().Entries; got != 1 {
-		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
-	}
-}
-
 func TestActiveBuildRetentionBudgetAndRelease(t *testing.T) {
 	root := t.TempDir()
 	const fileCount = 50
@@ -578,7 +509,7 @@ doneWait:
 	}
 }
 
-func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
+func TestLateSubscriberCatchesUpOnEvictedCaptures(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { TargetLate() }\n")
 	writeTestFile(t, root, "b.go", "package p\nfunc CallB() { TargetOther() }\n")
@@ -600,133 +531,102 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 		testutil.FailErr(t, "analyze fixture", err)
 		captures[f.Path] = fc
 	}
-	for _, scenario := range []string{"complete", "revoke"} {
-		t.Run(scenario, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				idx := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
-				var parses atomic.Int64
-				entered, gate := make(chan struct{}), make(chan struct{})
-				release := sync.OnceFunc(func() { close(gate) })
-				start := func(target string) *navcapture.ReachPreparation {
-					return idx.StartPreparation(t.Context(), navcapture.ReachRequest{
-						Manifest: manifest, Language: "go", TargetNames: []string{target},
-						Analyzer: func(_ context.Context, path string, _ []byte) (navcapture.FileCapture, error) {
-							if path == "a.go" && parses.Add(1) == 2 {
-								close(entered)
-								// Ignore cancellation to exercise publication after revocation.
-								<-gate
-							}
-							return captures[path], nil
-						},
-					})
-				}
-				first := start("TargetOther")
-				defer first.Unsubscribe()
-				<-first.Done()
-				if snap := first.Snapshot(); !snap.Coverage.Complete || idx.Stats().Evictions == 0 {
-					t.Fatalf("expected completed build with eviction: %+v stats=%+v", snap.Coverage, idx.Stats())
-				}
-
-				// Quiescence proves the foreground call returned while analysis
-				// remained blocked. A synchronous implementation cannot satisfy both.
-				returned := make(chan *navcapture.ReachPreparation, 1)
-				go func() { returned <- start("TargetLate") }()
-				defer release()
-				synctest.Wait()
-				var late *navcapture.ReachPreparation
-				select {
-				case late = <-returned:
-				default:
-					release()
-					(<-returned).Unsubscribe()
-					t.Fatal("foreground waited for evicted capture")
-				}
-				defer late.Unsubscribe()
-				select {
-				case <-entered:
-				default:
-					t.Fatal("late subscriber did not reanalyze evicted capture")
-				}
-				select {
-				case <-late.Done():
-					t.Fatal("late subscriber finished before analysis")
-				default:
-				}
-				partial := late.Snapshot()
-				if partial.Coverage.Complete || partial.Coverage.State != "partial" || partial.Coverage.PendingFiles == 0 {
-					t.Fatalf("missing pending capture: %+v", partial.Coverage)
-				}
-				if scenario == "revoke" {
-					idx.InvalidateScope(manifest.ScopeID)
-				}
-				release()
-				<-late.Done()
-				final := late.Snapshot()
-				if scenario == "revoke" {
-					if final.Coverage.Complete || final.Coverage.PartialReason != "scope_invalidated" || len(final.Rows) != 0 {
-						t.Fatalf("revoked late catch-up leaked data: %+v", final)
+	synctest.Test(t, func(t *testing.T) {
+		idx := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
+		var parses atomic.Int64
+		entered, gate := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(gate) })
+		start := func(target string) *navcapture.ReachPreparation {
+			return idx.StartPreparation(t.Context(), navcapture.ReachRequest{
+				Manifest: manifest, Language: "go", TargetNames: []string{target},
+				Analyzer: func(_ context.Context, path string, _ []byte) (navcapture.FileCapture, error) {
+					if path == "a.go" && parses.Add(1) == 2 {
+						close(entered)
+						<-gate
 					}
-				} else if !final.Coverage.Complete || final.DistinctSites != 1 || len(final.Rows) != 1 || final.Rows[0].Path != "a.go" {
-					t.Fatalf("expected completed a.go match: %+v", final)
-				}
+					return captures[path], nil
+				},
 			})
-		})
-	}
+		}
+		first := start("TargetOther")
+		defer first.Unsubscribe()
+		<-first.Done()
+		if snap := first.Snapshot(); !snap.Coverage.Complete || idx.Stats().Evictions == 0 {
+			t.Fatalf("expected completed build with eviction: %+v stats=%+v", snap.Coverage, idx.Stats())
+		}
+
+		// Quiescence proves the foreground call returned while analysis
+		// remained blocked. A synchronous implementation cannot satisfy both.
+		returned := make(chan *navcapture.ReachPreparation, 1)
+		go func() { returned <- start("TargetLate") }()
+		defer release()
+		synctest.Wait()
+		var late *navcapture.ReachPreparation
+		select {
+		case late = <-returned:
+		default:
+			release()
+			(<-returned).Unsubscribe()
+			t.Fatal("foreground waited for evicted capture")
+		}
+		defer late.Unsubscribe()
+		select {
+		case <-entered:
+		default:
+			t.Fatal("late subscriber did not reanalyze evicted capture")
+		}
+		select {
+		case <-late.Done():
+			t.Fatal("late subscriber finished before analysis")
+		default:
+		}
+		partial := late.Snapshot()
+		if partial.Coverage.Complete || partial.Coverage.State != "partial" || partial.Coverage.PendingFiles == 0 {
+			t.Fatalf("missing pending capture: %+v", partial.Coverage)
+		}
+		release()
+		<-late.Done()
+		final := late.Snapshot()
+		if !final.Coverage.Complete || final.DistinctSites != 1 || len(final.Rows) != 1 || final.Rows[0].Path != "a.go" {
+			t.Fatalf("expected completed a.go match: %+v", final)
+		}
+	})
 }
 
-func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
+// A finished preparation keeps its parses for the next lookup and nothing else.
+func TestFinishedPreparationIsReusedAndHoldsNothing(t *testing.T) {
 	root := t.TempDir()
-	const fileCount = 240
+	const fileCount, matches = 240, 12
 	files := make([]navcapture.PinnedFile, 0, fileCount)
-	for i := 0; i < fileCount; i++ {
+	for i := range fileCount {
 		rel := fmt.Sprintf("pkg%02d/file_%03d.go", i%12, i)
-		var content string
-		if i%20 == 0 {
-			content = fmt.Sprintf("package pkg%02d\n\nfunc Caller%d() {\n\tTargetDispatch(%d)\n}\n", i%12, i, i)
-		} else {
-			content = fmt.Sprintf("package pkg%02d\n\nfunc Helper%d(v int) int {\n\treturn v + %d\n}\n", i%12, i, i)
+		call := "Other"
+		if i%(fileCount/matches) == 0 {
+			call = "TargetDispatch"
 		}
-		writeTestFile(t, root, rel, content)
+		writeTestFile(t, root, rel, fmt.Sprintf("package p\n\nfunc Caller%d() {\n\t%s(%d)\n}\n", i, call, i))
 		files = append(files, pinDiskFile(t, "r1", root, rel))
 	}
-
-	cat := sourcecatalog.New()
-	manifest := navcapture.CaptureManifest{
-		ScopeID: "bench-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
+	idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
+	req := navcapture.ReachRequest{
+		Manifest: navcapture.CaptureManifest{ScopeID: "scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files},
+		Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
 	}
-
-	// Cold shared preparation (measures active-build + cache retention).
-	prepStart := time.Now()
-	prep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
-	})
+	prep := idx.StartPreparation(t.Context(), req)
 	<-prep.Done()
-	coldPrepDur := time.Since(prepStart)
-	coldPrepRes := prep.Snapshot()
-	peakPrepStats := cat.Captures.Stats()
+	cold := prep.Snapshot()
 	prep.Unsubscribe()
-	postReleaseStats := cat.Captures.Stats()
-
-	// Warm lookup hitting capture cache (0 extra parses).
-	warmStart := time.Now()
-	warmRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	warmDur := time.Since(warmStart)
-	warmStats := cat.Captures.Stats()
-
-	if !coldPrepRes.Coverage.Complete || !warmRes.Coverage.Complete || coldPrepRes.DistinctFiles != 12 || warmRes.DistinctFiles != 12 {
-		t.Fatalf("unexpected large repo result: cold=%+v warm=%+v", coldPrepRes.Coverage, warmRes.Coverage)
+	if held := idx.Stats().ActiveBuildBytes; held != 0 {
+		t.Fatalf("a finished preparation still holds %d bytes", held)
 	}
-	if warmStats.Parses != peakPrepStats.Parses {
-		t.Fatalf("warm run triggered extra parses: cold=%d warm=%d", peakPrepStats.Parses, warmStats.Parses)
+	parses := idx.Stats().Parses
+	warm := idx.LookupReach(t.Context(), req)
+	if !cold.Coverage.Complete || !warm.Coverage.Complete || cold.DistinctFiles != matches || !slices.Equal(cold.Rows, warm.Rows) {
+		t.Fatalf("prepared %+v, looked up %+v", cold.Coverage, warm.Coverage)
 	}
-	if postReleaseStats.ActiveBuildBytes != 0 {
-		t.Fatalf("expected 0 active build bytes after unsubscribe, got %d", postReleaseStats.ActiveBuildBytes)
+	if again := idx.Stats().Parses - parses; again != 0 {
+		t.Fatalf("the lookup parsed %d prepared files again", again)
 	}
-	t.Logf("CT03_BENCH_SYNTHETIC files=%d cold_prep=%s warm_lookup=%s parses=%d cache_entries=%d high_water_bytes=%d completion_total_bytes=%d completion_cache_bytes=%d completion_active_build_bytes=%d post_release_bytes=%d hits=%d",
-		fileCount, coldPrepDur, warmDur, warmStats.Parses, warmStats.Entries,
-		warmStats.PeakBytes, peakPrepStats.Bytes, peakPrepStats.CacheBytes, peakPrepStats.ActiveBuildBytes, postReleaseStats.Bytes, warmStats.Hits)
 }
 
 func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
@@ -878,145 +778,6 @@ func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
 	}
 }
 
-type hookErrContext struct {
-	context.Context
-	onErr func()
-}
-
-func (c *hookErrContext) Err() error {
-	if c.onErr != nil {
-		c.onErr()
-	}
-	return c.Context.Err()
-}
-
-func TestLookupReachBetweenFileInvalidationFencesStaleRequest(t *testing.T) {
-	rootRev := t.TempDir()
-	rootAlive := t.TempDir()
-	writeTestFile(t, rootRev, "a.go", "package p\nfunc F() { TargetA() }\n")
-	writeTestFile(t, rootRev, "b.go", "package p\nfunc G() { TargetA() }\n")
-	writeTestFile(t, rootAlive, "ok.go", "package p\nfunc H() { AliveCall() }\n")
-
-	cat := sourcecatalog.New()
-	var (
-		analyzedA   atomic.Bool
-		analyzedB   atomic.Bool
-		invalidated atomic.Bool
-	)
-	analyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-		capRes, err := outlineCaptureAnalyzer(ctx, path, src)
-		if path == "a.go" {
-			analyzedA.Store(true)
-		}
-		if path == "b.go" {
-			analyzedB.Store(true)
-		}
-		return capRes, err
-	}
-
-	// Trigger InvalidateScope strictly between file 1 (a.go, already cached
-	// with zero active flights) and file 2 (b.go).
-	ctxBetween := &hookErrContext{
-		Context: t.Context(),
-		onErr: func() {
-			if analyzedA.Load() && cat.Captures.Stats().Entries == 1 && !invalidated.Swap(true) {
-				cat.Captures.InvalidateScope("scope-revoked")
-			}
-		},
-	}
-
-	revManifest := navcapture.CaptureManifest{
-		ScopeID: "scope-revoked", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			pinDiskFile(t, "r-rev", rootRev, "a.go"),
-			pinDiskFile(t, "r-rev", rootRev, "b.go"),
-		},
-	}
-	revRes := cat.Captures.LookupReach(ctxBetween, navcapture.ReachRequest{
-		Manifest: revManifest, Language: "go", TargetNames: []string{"TargetA"}, Analyzer: analyzer,
-	})
-	if !invalidated.Load() {
-		t.Fatal("expected deterministic between-file invalidation hook to fire")
-	}
-	if revRes.Coverage.Complete || revRes.Coverage.PartialReason != "scope_invalidated" || len(revRes.Rows) != 0 || revRes.DistinctSites != 0 {
-		t.Fatalf("stale LookupReach leaked rows or claimed complete after between-file invalidation: %+v", revRes)
-	}
-	if analyzedB.Load() {
-		t.Fatal("stale LookupReach must not parse file 2 after scope invalidation")
-	}
-	if got := cat.Captures.Stats().Entries; got != 0 {
-		t.Fatalf("stale LookupReach must not repopulate fresh cache after invalidation, got %d entries", got)
-	}
-
-	// Prefilter-only scan must also honor between-file scope invalidation.
-	rootPre := t.TempDir()
-	writeTestFile(t, rootPre, "p1.go", "package p\nfunc P1() {}\n")
-	writeTestFile(t, rootPre, "p2.go", "package p\nfunc P2() {}\n")
-	preFiles := []navcapture.PinnedFile{
-		pinDiskFile(t, "r-pre", rootPre, "p1.go"),
-		pinDiskFile(t, "r-pre", rootPre, "p2.go"),
-	}
-	for _, f := range preFiles {
-		read := cat.Literals.BeginRead(rootPre, sourcecatalog.Entry{RootID: f.RootID, Path: f.Path, Size: f.Size}, f.Version)
-		if read != nil {
-			src, err := os.ReadFile(filepath.Join(rootPre, f.Path))
-			testutil.FailErr(t, "read for bloom", err)
-			r := read.Wrap(t.Context(), strings.NewReader(string(src)))
-			buf := make([]byte, len(src)+16)
-			for {
-				_, rerr := r.Read(buf)
-				if rerr != nil {
-					break
-				}
-			}
-			read.Commit()
-			read.Close()
-		}
-	}
-	var preErrCalls atomic.Int32
-	var preInvalidated atomic.Bool
-	ctxPre := &hookErrContext{
-		Context: t.Context(),
-		onErr: func() {
-			if preErrCalls.Add(1) == 2 && !preInvalidated.Swap(true) {
-				cat.Captures.InvalidateScope("scope-prefilter")
-			}
-		},
-	}
-	preManifest := navcapture.CaptureManifest{
-		ScopeID: "scope-prefilter", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: preFiles,
-	}
-	preRes := cat.Captures.LookupReach(ctxPre, navcapture.ReachRequest{
-		Manifest:       preManifest,
-		Language:       "go",
-		TargetNames:    []string{"AbsentTargetSymbol"},
-		AllowPrefilter: true,
-		Analyzer:       outlineCaptureAnalyzer,
-	})
-	if !preInvalidated.Load() {
-		t.Fatal("expected prefilter between-file invalidation hook to fire")
-	}
-	if preRes.Coverage.Complete || preRes.Coverage.PartialReason != "scope_invalidated" {
-		t.Fatalf("prefilter-only LookupReach missed scope invalidation fence: %+v", preRes.Coverage)
-	}
-
-	// Independent scope must remain unaffected and complete normally.
-	aliveManifest := navcapture.CaptureManifest{
-		ScopeID: "scope-alive", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{pinDiskFile(t, "r-ok", rootAlive, "ok.go")},
-	}
-	aliveRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: aliveManifest, Language: "go", TargetNames: []string{"AliveCall"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	if !aliveRes.Coverage.Complete || aliveRes.DistinctSites != 1 || aliveRes.Rows[0].Name != "AliveCall" {
-		t.Fatalf("independent scope-alive failed after scope-revoked invalidation: %+v", aliveRes)
-	}
-	if got := cat.Captures.Stats().Entries; got != 1 {
-		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
-	}
-}
-
 func seedMixedWarmColdFixture(t *testing.T, scopeID string) (*navcapture.CaptureIndex, string, []string, []string) {
 	t.Helper()
 	root := t.TempDir()
@@ -1144,25 +905,6 @@ func TestLookupReachWarmFirstNoOverflowCancelAndIncompletePrecedence(t *testing.
 	}
 }
 
-func TestLookupReachWarmFirstPhase2InvalidationDiscardsResult(t *testing.T) {
-	scope := "scope-phase2-inval"
-	idx, root, _, warmNames := seedMixedWarmColdFixture(t, scope)
-	names := append([]string{"a01.go"}, warmNames...)
-	res := idx.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest:      buildMixedManifest(t, root, scope, true, "", names),
-		Language:      "go",
-		TargetNames:   []string{"TargetFn"},
-		MaxParseFiles: 4,
-		Analyzer: func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-			idx.InvalidateScope(scope)
-			return outlineCaptureAnalyzer(c, path, src)
-		},
-	})
-	if res.Coverage.Complete || res.Coverage.PartialReason != "scope_invalidated" || len(res.Rows) != 0 {
-		t.Fatalf("expected invalidated result after Phase 2 scope invalidation, got rows=%d cov=%+v", len(res.Rows), res.Coverage)
-	}
-}
-
 // A capped lookup parses a bounded amount of source in all. What is already
 // parsed costs nothing, and what does not fit stays pending.
 func TestLookupReachParsesABoundedAmountInAll(t *testing.T) {
@@ -1260,8 +1002,8 @@ func checkBlockedTail(t *testing.T, read bool) {
 	}
 }
 
-func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
-	for _, mode := range []string{"cancel", "invalidate", "changed_pin"} {
+func TestPreparationGivesBackReadBytesItCannotUse(t *testing.T) {
+	for _, mode := range []string{"cancel", "changed_pin"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			writeTestFile(t, root, "tail.go", "package p\nfunc F(){ A() }\n")
@@ -1281,7 +1023,7 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 					return read(ctx)
 				}
 			}
-			prep := idx.StartPreparation(ctx, navcapture.ReachRequest{Manifest: navcapture.CaptureManifest{ScopeID: "fence", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{file}}, Language: "go", TargetNames: []string{"A"}, Analyzer: outlineCaptureAnalyzer})
+			prep := idx.StartPreparation(ctx, navcapture.ReachRequest{Manifest: navcapture.CaptureManifest{ScopeID: "scope", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{file}}, Language: "go", TargetNames: []string{"A"}, Analyzer: outlineCaptureAnalyzer})
 			defer prep.Unsubscribe()
 			select {
 			case <-ctx.Done():
@@ -1302,15 +1044,13 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			switch mode {
 			case "cancel":
 				prep.Unsubscribe()
-			case "invalidate":
-				idx.InvalidateScope("fence")
 			case "changed_pin":
 				writeTestFile(t, root, "tail.go", "package p\n")
 				release()
 			}
 			select {
 			case <-ctx.Done():
-				t.Fatal("worker still active after fence")
+				t.Fatal("worker still active")
 			case <-prep.Done():
 			}
 			if snap := prep.Snapshot(); snap.DistinctSites != 0 || mode == "changed_pin" && snap.Coverage.SkippedFiles != 1 {

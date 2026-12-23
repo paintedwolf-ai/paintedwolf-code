@@ -25,13 +25,10 @@ type LiteralPruner interface {
 	CanPrunePath(rootPath string, req litprefilter.Requirement, relPath string, version fspath.FileObservation) bool
 }
 
-// ErrScopeInvalidated reports that a capture lookup was fenced by scope
-// invalidation before its result could be cached or delivered.
 var (
-	ErrScopeInvalidated = errors.New("sourcecatalog: scope invalidated")
-	ErrStalePin         = errors.New("sourcecatalog: pinned content changed")
-	ErrSizeCapExceeded  = errors.New("sourcecatalog: file exceeds size cap")
-	ErrParseFailed      = errors.New("sourcecatalog: parse failed")
+	ErrStalePin        = errors.New("sourcecatalog: pinned content changed")
+	ErrSizeCapExceeded = errors.New("sourcecatalog: file exceeds size cap")
+	ErrParseFailed     = errors.New("sourcecatalog: parse failed")
 )
 
 const (
@@ -105,37 +102,29 @@ type captureCacheEntry struct {
 	bytes   int64
 }
 
-// captureFlight is one shared read and parse. CaptureIndex.mu guards invalidated.
+// captureFlight is one shared read and parse.
 type captureFlight struct {
-	background      bool
-	invalidationGen uint64
-	invalidated     bool
-	parse           *sharedcall.Call[FileCapture]
+	background bool
+	parse      *sharedcall.Call[FileCapture]
 }
 
 // CaptureIndex owns the bounded per-scope/per-revision capture cache and shared
 // background preparation flights for source navigation.
 type CaptureIndex struct {
-	mu      sync.Mutex
-	entries map[captureCacheKey]*list.Element
-	order   *list.List
-	flights map[captureCacheKey]*captureFlight
-	// scopeInvalidationGens tracks a local scope invalidation generation per
-	// scopeID that advances only on explicit InvalidateScope calls. It is
-	// distinct from repochange filesystem freshness: snapshot/content pins
-	// establish file identity, and generation equality never proves filesystem
-	// freshness.
-	scopeInvalidationGens map[string]uint64
-	builds                map[string]*snapshotBuild
-	maxEntries            int
-	maxBytes              int64
-	bytes                 int64
-	activeBytes           int64
-	peakBytes             int64
-	hits                  int64
-	misses                int64
-	joins                 int64
-	evictions             int64
+	mu          sync.Mutex
+	entries     map[captureCacheKey]*list.Element
+	order       *list.List
+	flights     map[captureCacheKey]*captureFlight
+	builds      map[string]*snapshotBuild
+	maxEntries  int
+	maxBytes    int64
+	bytes       int64
+	activeBytes int64
+	peakBytes   int64
+	hits        int64
+	misses      int64
+	joins       int64
+	evictions   int64
 
 	parses           atomic.Int64
 	prefilterChecked atomic.Int64
@@ -159,15 +148,14 @@ func NewCaptureIndex(literals LiteralPruner, broker *backgroundwork.Broker, maxE
 		broker = backgroundwork.Process()
 	}
 	return &CaptureIndex{
-		entries:               make(map[captureCacheKey]*list.Element),
-		order:                 list.New(),
-		flights:               make(map[captureCacheKey]*captureFlight),
-		scopeInvalidationGens: make(map[string]uint64),
-		builds:                make(map[string]*snapshotBuild),
-		maxEntries:            maxEntries,
-		maxBytes:              maxBytes,
-		literals:              literals,
-		broker:                broker,
+		entries:    make(map[captureCacheKey]*list.Element),
+		order:      list.New(),
+		flights:    make(map[captureCacheKey]*captureFlight),
+		builds:     make(map[string]*snapshotBuild),
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+		literals:   literals,
+		broker:     broker,
 	}
 }
 
@@ -231,86 +219,27 @@ func (idx *CaptureIndex) InvalidateRoot(rootPath string, paths ...string) {
 	}
 }
 
-// InvalidateScope atomically fences scopeID by advancing its local scope
-// invalidation generation, dropping cached entries, marking in-flight parses
-// invalidated so they cannot repopulate the cache or satisfy waiters, and
-// canceling active snapshot builds for scopeID while leaving unaffected scopes
-// untouched. This generation is local to CaptureIndex and distinct from
-// repochange filesystem freshness.
-func (idx *CaptureIndex) InvalidateScope(scopeID string) {
-	if idx == nil || strings.TrimSpace(scopeID) == "" {
-		return
-	}
-	idx.mu.Lock()
-	idx.scopeInvalidationGens[scopeID]++
-	for k, elem := range idx.entries {
-		if k.scopeID != scopeID {
-			continue
-		}
-		idx.dropEntryLocked(elem)
-	}
-	for k, fl := range idx.flights {
-		if k.scopeID == scopeID {
-			fl.invalidated = true
-			delete(idx.flights, k)
-		}
-	}
-	var toCancel []*snapshotBuild
-	for key, b := range idx.builds {
-		if b.scopeID == scopeID {
-			toCancel = append(toCancel, b)
-			delete(idx.builds, key)
-		}
-	}
-	idx.mu.Unlock()
-	for _, b := range toCancel {
-		b.invalidate()
-	}
-}
-
-// ScopeInvalidationGen returns the current local invalidation generation for
-// scopeID. Snapshot/content pins establish file identity; generation equality
-// only proves InvalidateScope has not revoked scopeID and never proves
-// filesystem freshness.
-func (idx *CaptureIndex) ScopeInvalidationGen(scopeID string) uint64 {
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-	return idx.scopeInvalidationGens[scopeID]
-}
-
-func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool {
-	if idx == nil {
-		return false
-	}
-	return idx.ScopeInvalidationGen(scopeID) != expectedGen
-}
-
 // lookupCached returns an already-cached capture for key without counting
-// against foreground parse budgets, fenced against concurrent InvalidateScope.
-func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (FileCapture, bool, error) {
+// against foreground parse budgets.
+func (idx *CaptureIndex) lookupCached(key captureCacheKey) (FileCapture, bool) {
 	if idx == nil {
-		return FileCapture{}, false, nil
+		return FileCapture{}, false
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
-		return FileCapture{}, false, ErrScopeInvalidated
-	}
 	if elem := idx.entries[key]; elem != nil {
 		idx.hits++
 		idx.order.MoveToFront(elem)
-		return cloneFileCapture(elem.Value.(*captureCacheEntry).capture), true, nil
+		return cloneFileCapture(elem.Value.(*captureCacheEntry).capture), true
 	}
-	return FileCapture{}, false, nil
+	return FileCapture{}, false
 }
 
 // lookupOrParse returns cached captures for key or joins the one flight that
-// reads and parses it, fenced against concurrent InvalidateScope calls relative
-// to expectedGen. It holds no permit while it waits.
+// reads and parses it. It holds no permit while it waits.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
 	permit *preparationPermit,
-	expectedGen uint64,
 	key captureCacheKey,
 	readBytes pinnedReader,
 	analyzer CaptureAnalyzer,
@@ -319,10 +248,6 @@ func (idx *CaptureIndex) lookupOrParse(
 		return FileCapture{}, ctx.Err()
 	}
 	idx.mu.Lock()
-	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
-		idx.mu.Unlock()
-		return FileCapture{}, ErrScopeInvalidated
-	}
 	if elem := idx.entries[key]; elem != nil {
 		idx.hits++
 		idx.order.MoveToFront(elem)
@@ -331,13 +256,13 @@ func (idx *CaptureIndex) lookupOrParse(
 		return capCopy, nil
 	}
 	flight := idx.flights[key]
-	if flight != nil && (permit != nil || !flight.background) && flight.invalidationGen == expectedGen && !flight.invalidated && flight.parse.Join() {
+	if flight != nil && (permit != nil || !flight.background) && flight.parse.Join() {
 		idx.joins++
 		idx.mu.Unlock()
 		permit.drop()
 	} else {
 		// A tool's call never waits for the admission of background work.
-		flight = &captureFlight{invalidationGen: expectedGen, background: permit != nil}
+		flight = &captureFlight{background: permit != nil}
 		idx.flights[key] = flight
 		idx.misses++
 		granted := permit.handOff()
@@ -358,9 +283,6 @@ func (idx *CaptureIndex) lookupOrParse(
 	}
 	if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
 		return FileCapture{}, err
-	}
-	if idx.isScopeFenced(key.scopeID, expectedGen) {
-		return FileCapture{}, ErrScopeInvalidated
 	}
 	return cloneFileCapture(captured), parseErr
 }
@@ -402,9 +324,6 @@ func (idx *CaptureIndex) runFlight(ctx context.Context, flight *captureFlight, k
 
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if idx.scopeInvalidationGens[key.scopeID] != flight.invalidationGen || flight.invalidated {
-		return FileCapture{}, ErrScopeInvalidated
-	}
 	if err == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
 		idx.storeLocked(key, retained, weight)
 	}
@@ -534,7 +453,6 @@ func cloneFileCapture(c FileCapture) FileCapture {
 func isNonParseCaptureError(err error) bool {
 	return errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, ErrScopeInvalidated) ||
 		errors.Is(err, ErrStalePin) ||
 		errors.Is(err, ErrSizeCapExceeded) ||
 		errors.Is(err, errReadQuota)

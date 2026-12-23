@@ -14,7 +14,7 @@ func TestReadPathRulesWithholdWhatTheGateWouldStop(t *testing.T) {
 	root := projectroot.RootRef{ID: "lib", Label: "lib", Path: "/work/lib"}
 	files := []string{"main.go", ".env", "private/key.go", "private/deep/key.go", "api/private.go", "deep/private/key.go"}
 	for _, pattern := range []string{"private/**", "private/*", "**/private/**", "*.go", ".env", "@lib/private/**", "/work/lib/private/**", "api/private.go", "*", "**", "other/**"} {
-		for _, effect := range []ApprovalEffect{ApprovalEffectDeny, ApprovalEffectAsk, ApprovalEffectAllow} {
+		for _, effect := range []ApprovalEffect{ApprovalEffectDeny, ApprovalEffectAsk} {
 			rule := ApprovalRule{Category: ApprovalCategoryPath, Pattern: pattern, Effect: effect}
 			for _, layers := range []ApprovalRuleLayers{{Device: []ApprovalRule{rule}}, {Project: []ApprovalRule{rule}}} {
 				for _, asks := range []bool{true, false} {

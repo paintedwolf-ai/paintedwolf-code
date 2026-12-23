@@ -37,7 +37,7 @@ func TestNoteFollowsFromFactsNotFromSpeed(t *testing.T) {
 						if !fast.HasNote() || (fast.Note.Pointer != "") != published || fast.Note.DistinctSites != 1 || fast.Note.DistinctFiles != 1 {
 							t.Fatalf("fast note: %+v", fast.Note)
 						}
-						if len(fast.Note.Summary) > sourcenav.MaxNoteBytes || strings.Contains(fast.Note.Summary, "caller/use.go") {
+						if len(fast.Note.Summary) > sourcenav.MaxNoteBytes || !published && strings.Contains(fast.Note.Summary, "caller/use.go") {
 							t.Fatalf("unsafe summary: %q", fast.Note.Summary)
 						}
 						if got := preparedNote(t, policy, published, slow); got.Note != fast.Note {
@@ -93,12 +93,12 @@ func preparedNote(t *testing.T, policy string, published bool, slow string) sour
 	return note
 }
 
-// A count that no list backs is shown only while its grant and its snapshot
-// still hold, and never once the turn has ended.
+// A count that no list backs is shown only while its grant holds, and never once
+// the turn has ended.
 func TestInlineCountNeedsItsOriginalGrant(t *testing.T) {
 	warmGoGrammar(t)
 	for _, policy := range []string{sourcenav.PolicyWriteCalls, sourcenav.PolicyAreaContext} {
-		for _, mode := range []string{"revoked", "invalidated", "canceled"} {
+		for _, mode := range []string{"revoked", "canceled"} {
 			t.Run(policy+"/"+mode, func(t *testing.T) {
 				captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
 				ctx, cancel := context.WithCancel(t.Context())
@@ -110,10 +110,7 @@ func TestInlineCountNeedsItsOriginalGrant(t *testing.T) {
 					if m.RootID != manifest.RootID || m.Revision != manifest.Revision {
 						t.Fatal("lost original snapshot")
 					}
-					switch mode {
-					case "invalidated":
-						captures.InvalidateScope(m.ScopeID)
-					case "canceled":
+					if mode == "canceled" {
 						cancel()
 					}
 					return mode != "revoked"

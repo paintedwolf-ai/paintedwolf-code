@@ -65,18 +65,19 @@ func TestListNeverCountsWhatItDoesNotShow(t *testing.T) {
 	}
 }
 
-// Closing a project races with the lists being made for it.
-func TestEveryByteComesBackWhenAScopeEndsAsListsStart(t *testing.T) {
+// Lists of one snapshot end, finished or not, while others start.
+func TestEveryByteComesBackWhenListsEndAsOthersStart(t *testing.T) {
 	idx := navcapture.NewCaptureIndex(nil, nil, 0, 1<<20)
 	manifest := overlayManifest("scope", 8)
 	var wg sync.WaitGroup
-	for range 200 {
+	for i := range 400 {
 		wg.Go(func() {
 			prep := idx.StartPreparation(t.Context(), targetReach(manifest, threeCalls))
-			<-prep.Done()
+			if i%2 == 0 {
+				<-prep.Done()
+			}
 			prep.Unsubscribe()
 		})
-		wg.Go(func() { idx.InvalidateScope("scope") })
 	}
 	wg.Wait()
 	if held := idx.Stats().ActiveBuildBytes; held != 0 {

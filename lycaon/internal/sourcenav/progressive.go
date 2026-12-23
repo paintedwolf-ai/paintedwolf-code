@@ -19,14 +19,14 @@ type summaryAuthority interface {
 	AllowReachSummary(context.Context, navcapture.CaptureManifest) bool
 }
 
-func currentSummary(ctx context.Context, provider ManifestProvider, index *navcapture.CaptureIndex, manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
-	if result.Coverage.PartialReason == "scope_invalidated" || ctx.Err() != nil {
+func currentSummary(ctx context.Context, provider ManifestProvider, manifest navcapture.CaptureManifest) bool {
+	if ctx.Err() != nil {
 		return false
 	}
 	if checker, ok := provider.(summaryAuthority); ok && !checker.AllowReachSummary(ctx, manifest) {
 		return false
 	}
-	return ctx.Err() == nil && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
+	return ctx.Err() == nil
 }
 
 func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
@@ -58,7 +58,7 @@ func (d *reachDelivery) withdraw() {
 // stageReach publishes the first generation of a list and reserves its place
 // among the followed lists. It returns nil when the list cannot be shown.
 func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
-	if s.publisher == nil || ctx.Err() != nil || list.Result.Coverage.PartialReason == "scope_invalidated" {
+	if s.publisher == nil || ctx.Err() != nil {
 		return nil
 	}
 	view := s.publisher.PublishReach(ctx, ReachPublishRequest{
@@ -68,7 +68,7 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	})
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view}
 	s.mu.Lock()
-	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || ctx.Err() != nil || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || ctx.Err() != nil || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil
@@ -79,10 +79,6 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	s.activePreps[d] = struct{}{}
 	s.mu.Unlock()
 	return d
-}
-
-func (d *reachDelivery) current(index *navcapture.CaptureIndex) bool {
-	return index.ScopeInvalidationGen(d.request.Manifest.ScopeID) == d.list.Result.ScopeGeneration
 }
 
 // A staged zero can only describe indexing when it has reserved capacity.
@@ -114,7 +110,6 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		return
 	}
 	cov := d.list.Result.Coverage
-	delivered = delivered && d.current(s.captures)
 	needsProgress := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
 	follow := needsProgress && (d.indexing() || s.subscriptionAvailableLocked(d.sessionID))
 	d.settled = true
@@ -148,18 +143,12 @@ func (s *Service) followReach(d *reachDelivery) {
 	if await := d.request.Manifest.AwaitFirst; await != nil {
 		ready, ok := await(d.ctx)
 		if !ok {
-			if d.current(s.captures) {
+			if d.ctx.Err() == nil {
 				d.closePartial("manifest_changed")
-			} else {
-				d.withdraw()
 			}
 			return
 		}
 		d.request.Manifest = ready
-	}
-	if !d.current(s.captures) {
-		d.withdraw()
-		return
 	}
 	d.request.MaxParseFiles = 0
 	d.request.MaxForegroundBytes = 0
@@ -180,10 +169,6 @@ func (s *Service) followReach(d *reachDelivery) {
 			return
 		}
 		generation = result.Generation
-		if !d.current(s.captures) || result.Coverage.PartialReason == "scope_invalidated" {
-			d.withdraw()
-			return
-		}
 		// A late subscriber may still be catching up to its foreground evidence.
 		extends := extendsSelection(d.list.Result, result)
 		if extends {

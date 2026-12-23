@@ -777,14 +777,15 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 
 func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T) {
 	warmGoGrammar(t)
+	root := t.TempDir()
 	before := "package pkg\nfunc Compute(x int) int { return x + 1 }\n"
 	after := "package pkg\nfunc Compute(x int) int { return x + 2 }\n"
 
 	files := make([]navcapture.PinnedFile, 0, 12)
-	files = append(files, navcapture.PinnedFile{RootID: "r1", Path: "pkg/compute.go", OverlayBytes: []byte(after)})
+	files = append(files, navcapture.PinnedFile{RootID: "r1", RootPath: root, Path: "pkg/compute.go", OverlayBytes: []byte(after)})
 	for i := 1; i <= 11; i++ {
 		src := fmt.Sprintf("package c%d\nfunc U%d() int { return Compute(%d) }\n", i, i, i)
-		files = append(files, navcapture.PinnedFile{RootID: "r1", Path: fmt.Sprintf("callers/f%02d.go", i), OverlayBytes: []byte(src)})
+		files = append(files, navcapture.PinnedFile{RootID: "r1", RootPath: root, Path: fmt.Sprintf("callers/f%02d.go", i), OverlayBytes: []byte(src)})
 	}
 
 	entered := make(chan struct{})
@@ -794,7 +795,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	var releasedBeforeTimeout atomic.Bool
 	manifests := stubManifests{
 		manifest: navcapture.CaptureManifest{
-			ScopeID: "scope-bg", RootID: "r1", ViewID: "primary", Revision: 1, Enumerated: true, Files: files,
+			ScopeID: "scope-bg", RootID: "r1", RootPath: root, ViewID: "primary", Revision: 1, Enumerated: true, Files: files,
 		},
 		ok: true,
 		onCall: func(ctx context.Context) {
@@ -876,10 +877,10 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		t.Fatalf("stale lookup after ClearSession+reopen installed background build: stats=%+v", st)
 	}
 
-	// Positive admission control: clear the test capture cache so the scope is
+	// Positive admission control: clear the test capture cache so the project is
 	// demonstrably cold (>8 misses), assert the foreground lookup is partial,
 	// and verify background preparation is admitted and completes.
-	captures.InvalidateScope("scope-bg")
+	captures.InvalidateRoot(manifests.manifest.Files[0].RootPath)
 	writeIn.TurnID = "t-active"
 	svc.BeginTurn("s-bg", "t-active")
 	if ap, aok := svc.Prepare(t.Context(), writeIn); !aok || !ap.HasNote() {
@@ -1032,7 +1033,6 @@ func TestReachPublicationKeepsOnlyCommittedPointers(t *testing.T) {
 			checkCommittedReachPointer(t, manifest, pol)
 			checkDeclinedReachHasNoPointer(t, manifest, pol)
 			checkCanceledTurnWithdrawsReach(t, manifest, pol)
-			checkInvalidatedScopeWithdrawsReach(t, manifest, pol)
 		})
 	}
 }
@@ -1130,37 +1130,6 @@ func checkCanceledTurnWithdrawsReach(t *testing.T, manifest navcapture.CaptureMa
 		synctest.Wait()
 		if got := withdraws.Load(); got != 1 {
 			t.Fatalf("canceled publication withdrew %d times, want exactly 1", got)
-		}
-	})
-}
-
-// checkInvalidatedScopeWithdrawsReach: Scope invalidated during PublishReach: note is suppressed cleanly and
-// view is withdrawn exactly once.
-func checkInvalidatedScopeWithdrawsReach(t *testing.T, manifest navcapture.CaptureManifest, pol reachPolicy) {
-	t.Helper()
-	synctest.Test(t, func(t *testing.T) {
-		manifests := stubManifests{manifest: manifest, ok: true}
-		var withdraws atomic.Int32
-		captures := navcapture.NewCaptureIndex(nil, nil, 16, 1<<20)
-		invPub := hookReachPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-			captures.InvalidateScope("proj-exp")
-			return sourcenav.PublishedReach{
-				Path:     "@output/reach/invalidated.txt",
-				Withdraw: func() { withdraws.Add(1) },
-			}
-		}}
-		svcInv := sourcenav.NewService(captures, manifests, invPub)
-		svcInv.BeginTurn("s4", "t1")
-		pInv, okInv := svcInv.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s4", ProjectID: "proj-exp", SessionOutputDir: "/out",
-			TurnID: "t1", CallerID: "c1", Observation: pol.obs,
-		})
-		if okInv && pInv.HasNote() {
-			t.Fatalf("invalidated scope must suppress note, got %+v", pInv.Note)
-		}
-		synctest.Wait()
-		if got := withdraws.Load(); got != 1 {
-			t.Fatalf("invalidated publication withdrew %d times, want exactly 1", got)
 		}
 	})
 }

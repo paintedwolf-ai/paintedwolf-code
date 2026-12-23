@@ -2,7 +2,6 @@ package navcapture
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,30 +36,28 @@ type completedBuildFile struct {
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
-	mu              sync.Mutex
-	key             string
-	scopeID         string
-	viewID          string
-	revision        uint64
-	family          string
-	invalidationGen uint64
-	manifest        CaptureManifest
-	index           *CaptureIndex
-	analyzer        CaptureAnalyzer
-	maxFileBytes    int64
-	subscribers     map[*ReachPreparation]struct{}
-	generation      uint64
-	completed       []completedBuildFile
-	retained        *retention
-	excludedFam     int
-	eligibleTot     int
-	finished        bool
-	invalidated     bool
-	partialWhy      string
-	changed         chan struct{}
-	done            chan struct{}
-	cancel          context.CancelFunc
-	closed          bool
+	mu           sync.Mutex
+	key          string
+	scopeID      string
+	viewID       string
+	revision     uint64
+	family       string
+	manifest     CaptureManifest
+	index        *CaptureIndex
+	analyzer     CaptureAnalyzer
+	maxFileBytes int64
+	subscribers  map[*ReachPreparation]struct{}
+	generation   uint64
+	completed    []completedBuildFile
+	retained     *retention
+	excludedFam  int
+	eligibleTot  int
+	finished     bool
+	partialWhy   string
+	changed      chan struct{}
+	done         chan struct{}
+	cancel       context.CancelFunc
+	closed       bool
 }
 
 func (b *snapshotBuild) notifyLocked() {
@@ -69,48 +66,27 @@ func (b *snapshotBuild) notifyLocked() {
 	b.changed = make(chan struct{})
 }
 
-func (b *snapshotBuild) invalidate() {
-	b.mu.Lock()
-	b.invalidated = true
-	b.closed = true
-	b.partialWhy = "scope_invalidated"
-	b.completed = nil
-	subs := make([]*ReachPreparation, 0, len(b.subscribers))
-	for sub := range b.subscribers {
-		subs = append(subs, sub)
-	}
-	b.notifyLocked()
-	b.mu.Unlock()
-
-	b.retained.release()
-	for _, sub := range subs {
-		sub.invalidateCatchup()
-	}
-	b.cancel()
-}
-
 // ReachPreparation is one incremental selection view (target names, role,
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
 	reachSelection
-	eligible           func() int
-	mu                 sync.Mutex
-	build              *snapshotBuild
-	req                ReachRequest
-	excludePath        string
-	excludeSubtree     string
-	rowsDirty          bool
-	analyzedFiles      int
-	skippedFiles       int
-	processedEligible  int
-	skipReason         string
-	quotaExceeded      bool
-	retained           *retention
-	catchingUp         bool
-	catchupInvalidated bool
-	catchupCancel      context.CancelFunc
-	done               chan struct{}
-	unsubscribed       bool
+	eligible          func() int
+	mu                sync.Mutex
+	build             *snapshotBuild
+	req               ReachRequest
+	excludePath       string
+	excludeSubtree    string
+	rowsDirty         bool
+	analyzedFiles     int
+	skippedFiles      int
+	processedEligible int
+	skipReason        string
+	quotaExceeded     bool
+	retained          *retention
+	catchingUp        bool
+	catchupCancel     context.CancelFunc
+	done              chan struct{}
+	unsubscribed      bool
 }
 
 // StartPreparation attaches an incremental selection view to one shared bounded
@@ -148,11 +124,10 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	sub.req.ExcludedDeclarations = nil
 
 	idx.mu.Lock()
-	invalidationGen := idx.scopeInvalidationGens[req.Manifest.ScopeID]
 	build := idx.builds[key]
 	if build != nil {
 		build.mu.Lock()
-		if !build.closed && !build.invalidated && build.invalidationGen == invalidationGen {
+		if !build.closed {
 			sub.build = build
 			prior := append([]completedBuildFile(nil), build.completed...)
 			if len(prior) > 0 {
@@ -178,21 +153,20 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
-		key:             key,
-		scopeID:         manifestCopy.ScopeID,
-		viewID:          manifestCopy.ViewID,
-		revision:        manifestCopy.Revision,
-		family:          family,
-		invalidationGen: invalidationGen,
-		manifest:        manifestCopy,
-		index:           idx,
-		retained:        idx.newRetention(),
-		analyzer:        req.Analyzer,
-		maxFileBytes:    maxFileBytes,
-		subscribers:     map[*ReachPreparation]struct{}{sub: {}},
-		changed:         make(chan struct{}),
-		done:            make(chan struct{}),
-		cancel:          cancel,
+		key:          key,
+		scopeID:      manifestCopy.ScopeID,
+		viewID:       manifestCopy.ViewID,
+		revision:     manifestCopy.Revision,
+		family:       family,
+		manifest:     manifestCopy,
+		index:        idx,
+		retained:     idx.newRetention(),
+		analyzer:     req.Analyzer,
+		maxFileBytes: maxFileBytes,
+		subscribers:  map[*ReachPreparation]struct{}{sub: {}},
+		changed:      make(chan struct{}),
+		done:         make(chan struct{}),
+		cancel:       cancel,
 	}
 	sub.build = build
 	// Charge the manifest before anyone can find the build, so whoever ends it
@@ -228,12 +202,12 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 	if len(prior) > 0 {
 		// The active build may hold the only I/O slot while waiting for a
 		// later file. Replay warm captures independently under CPU admission.
-		missing, fenced, canceled := idx.replayCaptures(ctx, build, sub, prior, false)
-		if !fenced && !canceled && len(missing) > 0 {
-			_, fenced, canceled = idx.replayCaptures(ctx, build, sub, missing, true)
+		missing, canceled := idx.replayCaptures(ctx, build, sub, prior, false)
+		if !canceled && len(missing) > 0 {
+			_, canceled = idx.replayCaptures(ctx, build, sub, missing, true)
 		}
-		sub.finishCatchup(fenced, canceled)
-		if fenced || canceled {
+		sub.finishCatchup(canceled)
+		if canceled {
 			return
 		}
 	}
@@ -245,30 +219,26 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 
 // prior is a private copy of the metadata taken when the subscriber joined.
 // Reuse it for evicted files instead of retaining another list or file bytes.
-func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuild, sub *ReachPreparation, prior []completedBuildFile, allowIO bool) (missing []completedBuildFile, fenced, canceled bool) {
+func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuild, sub *ReachPreparation, prior []completedBuildFile, allowIO bool) (missing []completedBuildFile, canceled bool) {
 	permit, err := build.admit(ctx, "nav-catchup:")
 	if err != nil {
-		return nil, false, true
+		return nil, true
 	}
 	defer permit.drop()
 	missing = prior[:0]
 	for _, cf := range prior {
-		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
-		if ctx.Err() != nil || fenced {
-			return nil, fenced, ctx.Err() != nil
+		if ctx.Err() != nil {
+			return nil, true
 		}
 		outcome := snapshotFileOutcome{file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID, skipped: cf.skipped, skipWhy: cf.skipWhy}
 		if allowIO {
-			outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
-			if fenced || canceled {
-				return nil, fenced, canceled
+			outcome, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+			if canceled {
+				return nil, true
 			}
 		} else if !cf.skipped {
 			key := captureCacheKey{scopeID: build.scopeID, rootPath: cleanAbs(cf.file.RootPath), relPath: cf.rel, contentID: cf.contentID}
-			cached, hit, err := idx.lookupCached(build.invalidationGen, key)
-			if err != nil {
-				return nil, true, false
-			}
+			cached, hit := idx.lookupCached(key)
 			if !hit {
 				missing = append(missing, cf)
 				continue
@@ -280,17 +250,13 @@ func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuil
 		build.notifyLocked()
 		build.mu.Unlock()
 	}
-	return missing, false, false
+	return missing, false
 }
 
-func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
+func (p *ReachPreparation) finishCatchup(canceled bool) {
 	p.mu.Lock()
 	p.catchingUp = false
-	if fenced {
-		p.catchupInvalidated = true
-		p.skipReason = "scope_invalidated"
-		p.dropRowsLocked()
-	} else if canceled && p.skipReason == "" {
+	if canceled && p.skipReason == "" {
 		p.skipReason = "canceled"
 	}
 	p.mu.Unlock()
@@ -308,26 +274,13 @@ func (p *ReachPreparation) dropRowsLocked() {
 	p.retained.release()
 }
 
-func (p *ReachPreparation) invalidateCatchup() {
-	p.mu.Lock()
-	p.catchupInvalidated = true
-	p.catchingUp = false
-	p.skipReason = "scope_invalidated"
-	cancel := p.catchupCancel
-	p.dropRowsLocked()
-	p.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
 func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBuild) {
 	defer close(build.done)
 	defer build.cancel()
 
 	permit, err := build.admit(ctx, "nav:")
 	if err != nil {
-		finishBuildCanceled(build, false)
+		finishBuildCanceled(build)
 		return
 	}
 	defer permit.drop()
@@ -356,18 +309,18 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	build.excludedFam = excludedFam
 	build.eligibleTot = len(items)
 	if !build.manifest.Enumerated && build.partialWhy == "" {
-		build.partialWhy = defaultPartialReason(build.manifest.IncompleteReason, "manifest_incomplete")
+		build.partialWhy = firstNonEmpty(build.manifest.IncompleteReason, "manifest_incomplete")
 	}
 	build.mu.Unlock()
 
 	for _, item := range items {
-		if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
-			finishBuildCanceled(build, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen)
+		if ctx.Err() != nil {
+			finishBuildCanceled(build)
 			return
 		}
-		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
-		if fenced || canceled {
-			finishBuildCanceled(build, fenced)
+		outcome, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
+		if canceled {
+			finishBuildCanceled(build)
 			return
 		}
 
@@ -391,12 +344,6 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 			return
 		}
 
-		// Do not acquire the index mutex under build.mu. A new subscriber
-		// takes those locks in the opposite order.
-		if idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
-			finishBuildCanceled(build, true)
-			return
-		}
 		build.mu.Lock()
 		if build.closed {
 			build.finished = true
@@ -426,21 +373,14 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	build.mu.Unlock()
 }
 
-func finishBuildCanceled(build *snapshotBuild, fenced bool) {
+func finishBuildCanceled(build *snapshotBuild) {
 	build.mu.Lock()
-	if fenced {
-		build.invalidated = true
-		build.completed = nil
-		build.partialWhy = "scope_invalidated"
-	} else if build.partialWhy == "" {
+	if build.partialWhy == "" {
 		build.partialWhy = "canceled"
 	}
 	build.finished = true
 	build.notifyLocked()
 	build.mu.Unlock()
-	if fenced {
-		build.retained.release()
-	}
 }
 
 func (idx *CaptureIndex) analyzeSnapshotItem(
@@ -451,7 +391,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	rel, lang string,
 	maxFileBytes int64,
 	analyzer CaptureAnalyzer,
-) (outcome snapshotFileOutcome, fenced, canceled bool) {
+) (outcome snapshotFileOutcome, canceled bool) {
 	outcome = snapshotFileOutcome{
 		file: file,
 		rel:  rel,
@@ -460,7 +400,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	if file.Withheld {
 		outcome.skipped = true
 		outcome.skipWhy = reasonPathRule
-		return outcome, false, false
+		return outcome, false
 	}
 	size := file.Size
 	if file.OverlayBytes != nil {
@@ -469,25 +409,25 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	if size > maxFileBytes {
 		outcome.skipped = true
 		outcome.skipWhy = "size_cap"
-		return outcome, false, false
+		return outcome, false
 	}
 	contentID, pinErr := pinnedContentIdentity(file)
 	if pinErr != "" {
 		outcome.skipped = true
 		outcome.skipWhy = pinErr
-		return outcome, false, false
+		return outcome, false
 	}
 	outcome.contentID = contentID
 	if analyzer == nil {
 		outcome.skipped = true
 		outcome.skipWhy = "analyzer_unavailable"
-		return outcome, false, false
+		return outcome, false
 	}
 	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
 	if !ok {
 		outcome.skipped = true
 		outcome.skipWhy = "missing_pin"
-		return outcome, false, false
+		return outcome, false
 	}
 	key := captureCacheKey{
 		scopeID:   build.scopeID,
@@ -495,23 +435,20 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, permit, build.invalidationGen, key, reader, analyzer)
+	captured, parseErr := idx.lookupOrParse(ctx, permit, key, reader, analyzer)
 	if parseErr != nil {
-		if errors.Is(parseErr, ErrScopeInvalidated) || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
-			return outcome, true, false
-		}
 		if ctx.Err() != nil || permit.release == nil {
-			return outcome, false, true
+			return outcome, true
 		}
 		outcome.skipped = true
 		outcome.skipWhy = classifyCaptureError(parseErr)
-		return outcome, false, false
+		return outcome, false
 	}
 	if captured.ParseIncomplete || captured.ParseFailed {
 		outcome.skipped = true
 		outcome.skipWhy = "parse_failure"
-		return outcome, false, false
+		return outcome, false
 	}
 	outcome.capture = captured
-	return outcome, false, false
+	return outcome, false
 }

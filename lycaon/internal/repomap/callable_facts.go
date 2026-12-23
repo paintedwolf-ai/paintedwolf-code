@@ -657,15 +657,12 @@ func hashTokensInRange(lang *gotreesitter.Language, src []byte, declNode *gotree
 
 func enclosingLexicalScope(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {
 	var parts []string
-	// A Go method names its type in the receiver and not by enclosing syntax.
-	if receiver := node.ChildByFieldName("receiver", lang); receiver != nil {
-		if name := firstNodeText(lang, receiver, src, "type_identifier"); name != "" {
-			parts = append(parts, name)
-		}
+	if name := writtenScope(lang, node, src); name != "" {
+		parts = append(parts, name)
 	}
 	for curr := node.Parent(); curr != nil; curr = curr.Parent() {
 		kind := curr.Type(lang)
-		if !scopeContainerKinds[kind] {
+		if !scopeContainerKinds[kind] && kind != "call" {
 			continue
 		}
 		if name := containerNodeName(lang, curr, src); name != "" {
@@ -676,6 +673,50 @@ func enclosingLexicalScope(lang *gotreesitter.Language, node *gotreesitter.Node,
 		parts[i], parts[j] = parts[j], parts[i]
 	}
 	return strings.Join(parts, ".")
+}
+
+// writtenScope is the scope a declaration names itself, where its enclosing
+// syntax does not: a Go receiver, C++ A::Run, Lua A.Run and A:Run.
+func writtenScope(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {
+	if receiver := node.ChildByFieldName("receiver", lang); receiver != nil {
+		return firstNodeText(lang, receiver, src, "type_identifier")
+	}
+	for node.Type(lang) == "template_declaration" && node.NamedChildCount() > 0 {
+		node = node.NamedChild(int(node.NamedChildCount()) - 1)
+	}
+	name := node.ChildByFieldName("name", lang)
+	if name == nil {
+		name = node.ChildByFieldName("declarator", lang)
+	}
+	name = qualifiedName(lang, name)
+	if name == nil {
+		return ""
+	}
+	last := name
+	for last != nil && last.Type(lang) == name.Type(lang) && last.NamedChildCount() > 0 {
+		last = last.NamedChild(int(last.NamedChildCount()) - 1)
+	}
+	qualifier := string(src[name.StartByte():last.StartByte()])
+	return strings.ReplaceAll(strings.TrimRight(qualifier, ":. \t\r\n"), "::", ".")
+}
+
+// qualifiedName finds the qualified name in a declarator, which may wrap it for
+// pointers, references and parameters.
+func qualifiedName(lang *gotreesitter.Language, node *gotreesitter.Node) *gotreesitter.Node {
+	if node == nil {
+		return nil
+	}
+	switch node.Type(lang) {
+	case "qualified_identifier", "dot_index_expression", "method_index_expression":
+		return node
+	case "function_declarator":
+		return qualifiedName(lang, node.ChildByFieldName("declarator", lang))
+	case "pointer_declarator", "reference_declarator":
+		if node.NamedChildCount() > 0 {
+			return qualifiedName(lang, node.NamedChild(int(node.NamedChildCount())-1))
+		}
+	}
+	return nil
 }
 
 func firstNodeText(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte, kind string) string {
@@ -691,6 +732,9 @@ func firstNodeText(lang *gotreesitter.Language, node *gotreesitter.Node, src []b
 }
 
 func containerNodeName(lang *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {
+	if node.Type(lang) == "call" {
+		return elixirModuleName(lang, node, src)
+	}
 	for _, field := range []string{"name", "type"} {
 		if c := node.ChildByFieldName(field, lang); c != nil {
 			if name := strings.TrimSpace(c.Text(src)); name != "" && !strings.ContainsAny(name, "\r\n") {
@@ -706,6 +750,20 @@ func containerNodeName(lang *gotreesitter.Language, node *gotreesitter.Node, src
 				return name
 			}
 		}
+	}
+	return ""
+}
+
+// elixirModuleName names the module that a call defines. Elixir has no syntax of
+// its own for modules, and any other call is no scope.
+func elixirModuleName(lang *gotreesitter.Language, call *gotreesitter.Node, src []byte) string {
+	target := call.ChildByFieldName("target", lang)
+	if target == nil {
+		return ""
+	}
+	switch target.Text(src) {
+	case "defmodule", "defprotocol", "defimpl":
+		return firstNodeText(lang, call, src, "alias")
 	}
 	return ""
 }

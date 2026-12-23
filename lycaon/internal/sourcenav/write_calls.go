@@ -304,7 +304,7 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 	summary := formatWriteCallsSummary(ctx, cand, multiFile, res, view, available)
-	if summary == "" || (view.Path == "" && !currentSummary(ctx, manifests, captures, manifest, res)) {
+	if summary == "" || (view.Path == "" && !currentSummary(ctx, manifests, manifest)) {
 		return Note{}, false
 	}
 	return Note{
