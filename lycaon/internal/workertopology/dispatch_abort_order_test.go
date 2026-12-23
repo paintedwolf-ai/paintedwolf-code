@@ -1197,7 +1197,7 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 func TestRuntimeAbortCancelsNothingUntilItsIntentIsRecorded(t *testing.T) {
 	const sessionID = "coord-unrecorded-abort"
 	sqlDB := testdbfixture.Open(t, "unrecorded-abort.db")
-	records, _, _, iq, rt := newProductionTopologyFixtureOn(t, sqlDB, sessionID, "")
+	records, _, tasks, iq, rt := newProductionTopologyFixtureOn(t, sqlDB, sessionID, "")
 	ctx := t.Context()
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), Pattern: orchestration.TopologyPack,
@@ -1227,7 +1227,7 @@ func TestRuntimeAbortCancelsNothingUntilItsIntentIsRecorded(t *testing.T) {
 	if abortErr == nil {
 		t.Fatal("AbortBatch succeeded without recording its intent")
 	}
-	if task, ok := iq.Get(heldJobID); !ok || task.Status == api.WorkerStatusCanceled {
+	if task, ok := tasks.Get(heldJobID); !ok || task.Status == api.WorkerStatusCanceled {
 		t.Fatalf("job after an unrecorded abort = %+v, want still queued", task)
 	}
 
