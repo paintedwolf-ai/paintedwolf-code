@@ -7,7 +7,8 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { createSessionsClient } from "../../api/http-capabilities/sessions.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { InvestigationTransfer } from "../../api/types.ts";
-import { InvestigationActions, InvestigationReceipts } from "./InvestigationActions.tsx";
+import { InvestigationActions } from "./InvestigationActions.tsx";
+import { PendingRequests } from "./pending-requests.ts";
 
 afterEach(cleanup);
 
@@ -125,7 +126,7 @@ describe("worker investigations", () => {
 
   function mount(transfer: (request: InvestigationTransfer) => Promise<{ generation: number; partial: boolean }>) {
     Element.prototype.scrollIntoView = vi.fn();
-    const pending = new InvestigationReceipts();
+    const pending = new PendingRequests<InvestigationTransfer>();
     const client = stubClient({
       listSessionInvestigations: async () => ({ offers: [{
         adopt: true, owner: "a".repeat(64), digest: "d".repeat(64), table: "tasks", worker: "Worker", partial: false,
