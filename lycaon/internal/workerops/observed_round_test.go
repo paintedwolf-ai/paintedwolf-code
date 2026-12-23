@@ -34,10 +34,19 @@ func newObservedChain(t *testing.T) *observedChain {
 	return c
 }
 
-func (c *observedChain) enqueue(t *testing.T, jobID string) {
+// hold queues the job of a round that is still to be admitted, as every caller
+// of the service does.
+func (c *observedChain) hold(t *testing.T, jobID string) (string, string, error) {
+	t.Helper()
+	c.enqueue(t, jobID, api.WorkerStatusHeld)
+	return jobID, string(api.ExecutionTargetLocal), nil
+}
+
+func (c *observedChain) enqueue(t *testing.T, jobID string, status api.WorkerStatus) {
 	t.Helper()
 	_, err := c.queue.Enqueue(t.Context(), api.WorkerTask{
-		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		Status: status,
+		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 		Prompt: "work", Brief: "initial brief", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -47,7 +56,7 @@ func (c *observedChain) enqueue(t *testing.T, jobID string) {
 // admit starts a round outside the service, as another instruction would.
 func (c *observedChain) admit(t *testing.T, jobID string) {
 	t.Helper()
-	c.enqueue(t, jobID)
+	c.enqueue(t, jobID, api.WorkerStatusPending)
 	_, err := c.records.AdmitRound(t.Context(), c.coord, workerrecords.Op{ID: "admit-" + jobID}, c.worker, workerrecords.RoundSpec{
 		JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "start " + jobID,
 	})
@@ -161,8 +170,7 @@ func TestInstructionFollowsOnlyRoundsSettlementAdmitted(t *testing.T) {
 				if !tc.starts {
 					return "", "", errors.New("no new round is expected")
 				}
-				c.enqueue(t, "next")
-				return "next", "local", nil
+				return c.hold(t, "next")
 			})
 			stored := c.stored(t)
 			if tc.admits {
@@ -246,8 +254,7 @@ func TestRefusedRoundEndsItsQueuedJob(t *testing.T) {
 				Worker: "surveyor", Instructions: tc.body, RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, func(context.Context, workerops.RoundJob) (string, string, error) {
 				tc.meantime(t, c)
-				c.enqueue(t, "queued")
-				return "queued", "local", nil
+				return c.hold(t, "queued")
 			})
 			job, ok := c.queue.Get("queued")
 			if !ok {
