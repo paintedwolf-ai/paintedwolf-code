@@ -166,8 +166,8 @@ type TransitionRequest struct {
 	Automatic bool
 }
 
-// TransitionBasis is everything an evaluation read that can change its answer.
-// Two evaluations with different bases are different evaluations.
+// TransitionBasis is the run, route, authority and variables an evaluation
+// used. Evidence it read elsewhere shows in its checks.
 type TransitionBasis struct {
 	RunID           string
 	WorkflowID      string

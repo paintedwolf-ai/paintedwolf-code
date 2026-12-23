@@ -564,6 +564,69 @@ func visibleReasons(faults ...transitionFault) []workflowphases.TransitionReason
 	return out
 }
 
+// Taking a transition evaluates it again, so an earlier met answer never moves
+// a run whose evidence, variables or mode have changed since.
+func TestEarlierEvaluationNeverAuthorizesTransition(t *testing.T) {
+	changes := map[string]func(*testing.T, *transitionHarness, transitionRoute, *api.WorkflowRun) bool{
+		"evidence": func(t *testing.T, h *transitionHarness, route transitionRoute, _ *api.WorkflowRun) bool {
+			leaves := gateLeaves(t, route.phase)
+			for _, leaf := range leaves {
+				h.leaves.unmet[leaf] = true
+			}
+			return len(leaves) > 0
+		},
+		"variables": func(t *testing.T, h *transitionHarness, _ transitionRoute, run *api.WorkflowRun) bool {
+			_, vars := h.stored(t, run.ID)
+			vars[runstate.WorkflowRequestFeedbackID] = map[string]any{"cadence": "each_turn", "status": runstate.RequestStatusPending}
+			testutil.FailErr(t, "open a request", h.mgr.Store.State.UpdateVars(t.Context(), run, h.dir, vars))
+			return true
+		},
+		"mode": func(t *testing.T, h *transitionHarness, route transitionRoute, run *api.WorkflowRun) bool {
+			if route.entered() == "" || !route.manifest.PhaseRequiresAgent(route.entered()) {
+				return false
+			}
+			_, err := h.sessions.Sessions.SetMode(t.Context(), run.SessionID, api.SessionModeAsk)
+			testutil.FailErr(t, "switch to Ask", err)
+			return true
+		},
+	}
+	applied := map[string]bool{}
+	for key, manifest := range shippedTransitionManifests(t) {
+		t.Run(key, func(t *testing.T) {
+			h := newTransitionHarness(t, manifest)
+			for _, route := range routesOf(manifest) {
+				if route.edge != nil || route.auto {
+					continue
+				}
+				for name, change := range changes {
+					run := h.start(t, route)
+					earlier := h.mgr.Phases.EvaluateTransition(t.Context(), run, route.request())
+					if !earlier.Met() {
+						t.Fatalf("%s is %s/%s before the change", route.name(), earlier.State, earlier.Reason)
+					}
+					if !change(t, h, route, run) {
+						continue
+					}
+					applied[name] = true
+					now, _ := h.stored(t, run.ID)
+					later := h.mgr.Phases.EvaluateTransition(t.Context(), now, route.request())
+					if later.Met() || reflect.DeepEqual(earlier.Basis, later.Basis) && reflect.DeepEqual(earlier.Checks, later.Checks) {
+						t.Errorf("%s: evaluation did not follow the %s change", route.name(), name)
+					}
+					if err := h.take(t.Context(), route, run.ID); err == nil {
+						t.Errorf("%s moved on an answer from before its %s changed", route.name(), name)
+					}
+				}
+			}
+		})
+	}
+	for name := range changes {
+		if !applied[name] {
+			t.Errorf("no shipped workflow exercises a %s change", name)
+		}
+	}
+}
+
 // Naming a target answers for that target alone, and only a real next step
 // completes the run. An edge is no route for an actor it never admits, except
 // that a person's edge waits for that person.
