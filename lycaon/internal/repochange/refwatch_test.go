@@ -68,12 +68,15 @@ func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
 	// A commit made in an outside terminal appends the HEAD reflog and moves
 	// the loose branch ref. Both also belong to the root metadata namespace.
 	gitDir := filepath.Join(root, ".git")
+	scheduled := repochange.RefMovesScheduledForTest(root)
 	testutil.FailErr(t, "append reflog", os.WriteFile(filepath.Join(gitDir, "logs", "HEAD"),
 		[]byte("aaa bbb author <a@b> 0 +0000\tcommit: outside\n"), 0o644))
 	testutil.FailErr(t, "move branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"),
 		[]byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
 
-	testutil.WaitFor(t, "the outside commit is reported as HeadMoved", func() bool { return headMoved.Load() > 0 })
+	awaitWatchDelivery(t, root, "the outside commit is reported as HeadMoved",
+		func() bool { return headMoved.Load() > 0 },
+		func() bool { return repochange.RefMovesScheduledForTest(root) > scheduled })
 	repochange.ResetDebouncerForTest(t.Context())
 	mu.Lock()
 	defer mu.Unlock()
@@ -104,7 +107,7 @@ func TestRefWatchReportsIndexChanges(t *testing.T) {
 	testutil.FailErr(t, "write index lock", os.WriteFile(filepath.Join(gitDir, "index.lock"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write fetch head", os.WriteFile(filepath.Join(gitDir, "FETCH_HEAD"), []byte("x"), 0o644))
-	testutil.WaitFor(t, "the index change invalidates status", func() bool { return indexChanged.Load() > 0 })
+	awaitWatchDelivery(t, root, "the index change invalidates status", func() bool { return indexChanged.Load() > 0 }, nil)
 }
 
 func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
@@ -131,6 +134,9 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 		}
 	}))
 	ensureLiveRoot(t, root)
+	scheduled := repochange.RefMovesScheduledForTest(canonical)
 	testutil.FailErr(t, "move shared branch", os.WriteFile(branch, []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
-	testutil.WaitFor(t, "the head move is reported", func() bool { return headMoved.Load() > 0 })
+	awaitWatchDelivery(t, canonical, "the head move is reported",
+		func() bool { return headMoved.Load() > 0 },
+		func() bool { return repochange.RefMovesScheduledForTest(canonical) > scheduled })
 }

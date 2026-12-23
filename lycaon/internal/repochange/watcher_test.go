@@ -2,12 +2,14 @@ package repochange_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -40,10 +42,38 @@ func ensureLiveRoot(t *testing.T, dir string) {
 	defer unbind()
 	repochange.EnsureRoot(t.Context(), dir)
 	testutil.FailErr(t, "write the watch barrier", os.WriteFile(filepath.Join(dir, watchBarrier), nil, 0o644))
-	testutil.WaitFor(t, "the watch reports its barrier write", func() bool {
+	awaitWatchDelivery(t, root, "the watch reports its barrier write", func() bool {
 		repochange.ResetDebouncerForTest(t.Context())
 		return seen.Load()
-	})
+	}, nil)
+}
+
+// awaitWatchDelivery waits until delivered holds for changes already made under
+// root. A quiet settle proves the watcher handled all of them, so a missing
+// delivery fails at once unless pending reports one still scheduled. When the
+// platform cannot prove delivery, the test deadline bounds the wait; under
+// -timeout=0 the runner's backstop reports it.
+func awaitWatchDelivery(t *testing.T, root, step string, delivered, pending func() bool) {
+	t.Helper()
+	wait := time.Duration(math.MaxInt64)
+	if deadline, ok := t.Deadline(); ok {
+		wait = time.Until(deadline)
+	}
+	status := repochange.SettleRootStatus(t.Context(), root, wait)
+	if delivered() {
+		return
+	}
+	switch status {
+	case repochange.SettleQuiet:
+		if pending == nil || !pending() {
+			t.Fatalf("%s: the watcher handled every change without delivering it (coverage=%+v)", step, repochange.Coverage(root))
+		}
+	case repochange.SettleUnwatched, repochange.SettleUnsettled:
+		t.Fatalf("%s: settling the watcher returned status %d (coverage=%+v)", step, status, repochange.Coverage(root))
+	case repochange.SettleUnproven:
+		// The platform cannot prove delivery; the test deadline bounds the wait.
+	}
+	testutil.WaitFor(t, step, delivered)
 }
 
 func TestWatcher_EmitsWorktreeChanged(t *testing.T) {
