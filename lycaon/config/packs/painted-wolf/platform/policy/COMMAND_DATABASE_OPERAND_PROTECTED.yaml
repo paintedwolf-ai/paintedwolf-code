@@ -12,7 +12,7 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: Session database used as a file
 what: >-
-  {% if paintedwolf.database_write %}Session databases cannot be written, moved or removed as files.{% else %}{% if paintedwolf.database_copy %}Session databases cannot be copied or archived as files.{% else %}{% if paintedwolf.database_metadata %}Session databases have no file metadata to show.{% else %}{% if paintedwolf.database_resolve %}Session database addresses do not resolve to host paths.{% else %}{% if paintedwolf.database_launch %}Only sqlite3 opens session databases; other programs cannot receive them.{% else %}Session databases cannot be read as files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+  {% if paintedwolf.database_write %}Session databases cannot be written, moved or removed as files.{% else %}{% if paintedwolf.database_copy %}Session databases cannot be copied or archived as files.{% else %}{% if paintedwolf.database_metadata %}Session databases have no file metadata to show.{% else %}{% if paintedwolf.database_resolve %}Session database addresses do not resolve to host paths.{% else %}{% if paintedwolf.database_launch %}Only sqlite3 opens session databases; other programs cannot receive them or start in their folder.{% else %}Session databases cannot be read as files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 cause: >-
   The session database folder is an address that sqlite3{% if paintedwolf.database_python %} and Python's sqlite3 module{% endif %} open; it holds no ordinary files.
 why: >-

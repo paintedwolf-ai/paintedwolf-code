@@ -79,7 +79,7 @@ x-paintedwolf-scenarios:
   - id: lost-after-commits
     vars:
       tool: command
-      database_reason: missing
+      database_reason: stale
       database_line: 2
       database_text: '`INSERT INTO notes VALUES(2)`'
       database_commits: 1

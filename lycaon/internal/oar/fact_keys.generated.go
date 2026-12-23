@@ -469,6 +469,7 @@ var (
 	KeyOldStringChars                           = NewFactKey[string]("paintedwolf.old_string_chars", oarcore.TypeString)
 	KeyOpaqueOperation                          = NewFactKey[string]("paintedwolf.opaque_operation", oarcore.TypeString)
 	KeyOpaqueOverflow                           = NewFactKey[bool]("paintedwolf.opaque_overflow", oarcore.TypeBool)
+	KeyOperandReason                            = NewFactKey[string]("paintedwolf.operand_reason", oarcore.TypeString)
 	KeyOperation                                = NewFactKey[string]("paintedwolf.operation", oarcore.TypeString)
 	KeyOperator                                 = NewFactKey[string]("paintedwolf.operator", oarcore.TypeString)
 	KeyOptionalReadPaths                        = NewFactKey[[]string]("paintedwolf.optional_read_paths", oarcore.TypeListString)

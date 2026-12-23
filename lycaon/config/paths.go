@@ -32,6 +32,7 @@ const (
 	PlatformFlows       = Platform + "/workflows"
 	PlatformApprovals   = Platform + "/approvals"
 	EvidenceKinds       = PlatformGuidance + "/evidence-kinds.yaml"
+	WorkspacePythonText = PlatformGuidance + "/enrich/workspace-python-errors.yaml"
 	GateFeedbackDir     = PlatformGuidance + "/gate-feedback"
 	GateFeedbackTmplDir = Platform + "/guidance/gate-feedback-templates"
 	SharedIntake        = PlatformShared + "/intake"
@@ -198,6 +199,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 
 	CredentialStoreRead: {},
 	EvidenceKinds:       {},
+	WorkspacePythonText: {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},
 	Providers:                {},
 	ProviderKinds:            {},

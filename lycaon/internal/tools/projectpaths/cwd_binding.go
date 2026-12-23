@@ -22,7 +22,7 @@ func (p *ProgramPaths) directoryBinding(ctx context.Context, bound BoundPath) (B
 		return BoundPath{}, nil, err
 	}
 	if !info.IsDir() {
-		return BoundPath{}, nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: bound.Resolved.DisplayPath, Cause: errNotDirectory}
+		return BoundPath{}, nil, invalidOperand(bound.Resolved.DisplayPath, OperandNotAFolder)
 	}
 	authority, err := authorityAddress(bound.Resolved.Root.Path, file.Name())
 	if err != nil {
@@ -43,8 +43,11 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if p.cwd.Resolved.Abs == "" || p.cwd.Resolved.Abs == DatabaseDir(p.context) {
-		return nil, invalidOperand("", "invocation cwd is not bound")
+	if p.cwd.Resolved.Abs == "" {
+		return nil, errors.New("invocation directory is not bound")
+	}
+	if p.cwd.Resolved.Abs == DatabaseDir(p.context) {
+		return nil, databaseRefusal(p, p.cwd.Resolved.Abs, DatabaseLaunch)
 	}
 	file, err := p.bindAuthority(ctx, p.cwd, false).OpenLaunchMetadata(true)
 	if err != nil {
@@ -52,7 +55,7 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && !os.SameFile(info, p.cwdInfo) {
-		err = invalidOperand(p.cwd.Resolved.DisplayPath, "invocation directory identity changed")
+		err = invalidOperand(p.cwd.Resolved.DisplayPath, OperandFolderChanged)
 	}
 	if err != nil {
 		_ = file.Close()

@@ -38,7 +38,7 @@ func destinationFailure(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, errReadOnlyDestination):
+	case projectpaths.RefusedFor(err, projectpaths.OperandReadOnlyFile):
 		return &workspace.SourceError{Reason: relation.ReasonDestinationReadOnly}
 	case errors.Is(err, fs.ErrNotExist), conflictsWithPin(err) && (rejected == nil || rejected.Data["text_base_changed"] == true):
 		return workspace.ErrSourceChanged

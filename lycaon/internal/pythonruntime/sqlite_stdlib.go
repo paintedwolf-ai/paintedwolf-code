@@ -5,13 +5,17 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/config"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -27,7 +31,25 @@ var sqliteWorkspace []byte
 const sqliteModulePath = "python3.12/sqlite3/dbapi2.py"
 const sqliteModuleDigest = "7c5c8d98df1f2c50c4062a3be2c0f0499190c179fa4fc281507a1ef763a98f28"
 
-func assembleSQLite(image *verifiedImage, pin *BundledImageSpec) []byte {
+// sqliteWords is the pack's text for the module's exceptions as one Python
+// assignment. A JSON object of strings is also a Python literal.
+func sqliteWords() ([]byte, error) {
+	data, err := config.Read(config.WorkspacePythonText)
+	if err != nil {
+		return nil, err
+	}
+	var words map[string]string
+	if err := config.DecodeYAML(data, &words); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", config.WorkspacePythonText, err)
+	}
+	literal, err := json.Marshal(words)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat([]byte("\n_words = "), literal, []byte("\n")), nil
+}
+
+func assembleSQLite(image *verifiedImage, pin *BundledImageSpec, words []byte) []byte {
 	if image == nil || image.manifest == nil || pin == nil || pin.ImageID != image.manifest.ImageID {
 		return nil
 	}
@@ -47,7 +69,7 @@ func assembleSQLite(image *verifiedImage, pin *BundledImageSpec) []byte {
 	if err != nil || hex.EncodeToString(sum[:]) != sqliteModuleDigest {
 		return nil
 	}
-	return append(append(src, '\n'), sqliteWorkspace...)
+	return slices.Concat(src, words, sqliteWorkspace)
 }
 
 type sqliteStdlib struct {
