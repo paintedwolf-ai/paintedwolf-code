@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,6 +31,29 @@ func RunMatch(run RunSource, surface, phase string) MatchContext {
 	}
 }
 
+// BindingTier is a Binding's authorship tier, declared by the anchor-binding
+// schema's tier enum.
+type BindingTier string
+
+const (
+	// BindingTierBuiltin is a host catalog Binding, the schema's default.
+	BindingTierBuiltin BindingTier = "builtin"
+	// BindingTierWorkflow is a Binding authored in a workflow manifest.
+	BindingTierWorkflow BindingTier = "workflow"
+)
+
+// ParseBindingTier accepts a declared tier; empty is the schema default.
+func ParseBindingTier(raw string) (BindingTier, error) {
+	switch tier := BindingTier(strings.TrimSpace(raw)); tier {
+	case "":
+		return BindingTierBuiltin, nil
+	case BindingTierBuiltin, BindingTierWorkflow:
+		return tier, nil
+	default:
+		return "", fmt.Errorf("unknown tier %q", raw)
+	}
+}
+
 // Binding is one declarative inform/block/transform attachment on an Anchor.
 type Binding struct {
 	On       ID
@@ -38,7 +62,9 @@ type Binding struct {
 	When     string
 	Render   string
 	HintCode string
-	Tier     string
+	Tier     BindingTier
+	// Parts is how the rendered inform divides into instruction and data.
+	Parts kick.PartLayout
 	// Invariants define template guarantees.
 	Invariants BindingInvariants
 
@@ -55,7 +81,7 @@ func (b *Binding) WorkflowVersion() string {
 
 // IsWorkflowTier reports whether b is a workflow-tier binding.
 func (b *Binding) IsWorkflowTier() bool {
-	return b != nil && strings.EqualFold(strings.TrimSpace(b.Tier), "workflow")
+	return b != nil && b.Tier == BindingTierWorkflow
 }
 
 // Matches reports whether b matches ctx, enforcing exact workflow version equality for workflow-tier bindings.
@@ -170,4 +196,23 @@ func matchesOne(wants []string, actual string) bool {
 // IsInform reports effect:inform.
 func (b *Binding) IsInform() bool {
 	return b != nil && strings.EqualFold(strings.TrimSpace(b.Effect), "inform")
+}
+
+// setLayout checks the binding's inform shape and records its part layout.
+func (b *Binding) setLayout(parts string) error {
+	if b.IsInform() && b.Render == "" {
+		return errors.New("inform requires render")
+	}
+	if !b.IsInform() && b.HintCode != "" {
+		return errors.New("hint_code requires effect: inform")
+	}
+	layout, err := kick.ParsePartLayout(parts)
+	if err != nil {
+		return err
+	}
+	if layout != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
+		return errors.New("parts requires a template inform")
+	}
+	b.Parts = layout
+	return nil
 }

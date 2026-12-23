@@ -30,6 +30,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 	session := CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 
 	workerID, err := h.Workers.Queue.Enqueue(t.Context(), wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       project.ID,
@@ -137,7 +138,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 // Overlay reads must retain the claimed branch and its attached root identities.
 func assertWorkerSourceOverlay(t *testing.T, h *wiring.Harness, projectID, workerID, expectedRoot, file string) {
 	t.Helper()
-	task, ok := h.Workers.Queue.Get(workerID)
+	task, ok := h.Workers.Tasks.Get(workerID)
 	if !ok || task == nil || filepath.Clean(task.WorkspaceRoot) != filepath.Clean(expectedRoot) {
 		t.Fatalf("claimed worker branch lookup lost its root: found=%t task=%+v want=%q", ok, task, expectedRoot)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -142,7 +143,11 @@ func normalizeRecord(rec ArtifactRecord) ArtifactRecord {
 	return rec
 }
 
-func upsertParams(rec ArtifactRecord) db.UpsertArtifactParams {
+func upsertParams(rec ArtifactRecord) (db.UpsertArtifactParams, error) {
+	retentionClass, err := artifactRetentionClass(rec.RetentionClass)
+	if err != nil {
+		return db.UpsertArtifactParams{}, err
+	}
 	return db.UpsertArtifactParams{
 		ID:              rec.ID,
 		ProjectID:       rec.ProjectID,
@@ -154,7 +159,7 @@ func upsertParams(rec ArtifactRecord) db.UpsertArtifactParams {
 		OperationID:     nullString(rec.OperationID),
 		NaturalKey:      nullString(rec.NaturalKey),
 		ContentHash:     rec.ContentHash,
-		RetentionClass:  artifactRetentionClass(rec.RetentionClass),
+		RetentionClass:  retentionClass,
 		ByteSize:        rec.ByteSize,
 		StoredSize:      rec.StoredSize,
 		Mime:            rec.Mime,
@@ -169,7 +174,7 @@ func upsertParams(rec ArtifactRecord) db.UpsertArtifactParams {
 		UpdatedAt:       rec.UpdatedAt,
 		Width:           int64(rec.Width),
 		Height:          int64(rec.Height),
-	}
+	}, nil
 }
 
 func recordFrom(row db.Artifacts) ArtifactRecord {
@@ -235,9 +240,13 @@ func boolToInt64(b bool) int64 {
 	return 0
 }
 
-func artifactRetentionClass(class string) string {
-	if class == "recording" {
-		return class
+func artifactRetentionClass(class string) (string, error) {
+	switch class {
+	case "", "artifact":
+		return "artifact", nil
+	case "recording":
+		return "recording", nil
+	default:
+		return "", fmt.Errorf("visual: unknown artifact retention class %q", class)
 	}
-	return "artifact"
 }

@@ -46,7 +46,7 @@ func (s *Roots) releaseUnattachedSourceRoot(ctx context.Context, path string) er
 	// Releasing the stores first waits out any catalog call that opened the
 	// watch while the root was attached; closing the watch then covers it.
 	releaseErr := sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path)
-	repochange.CloseRoot(path)
+	repochange.ReleaseRoot(path)
 	if releaseErr != nil {
 		return releaseErr
 	}
@@ -90,8 +90,13 @@ func rootPathsOf(p *project.Project) []string {
 	return out
 }
 
+// RootCheckpoints drops the checkpoint references a detached root owned.
+type RootCheckpoints interface {
+	DropRootCheckpoints(ctx context.Context, projectID, root string) error
+}
+
 func (s *Roots) removeRootCheckpoints(ctx context.Context, projectID, root string) error {
-	if err := s.RewindStore.DropRootCheckpoints(ctx, projectID, enginepaths.ProjectKey(root)); err != nil {
+	if err := s.Checkpoints.DropRootCheckpoints(ctx, projectID, enginepaths.ProjectKey(root)); err != nil {
 		return err
 	}
 	unlock, err := project.LockAttachmentPaths(ctx, root)

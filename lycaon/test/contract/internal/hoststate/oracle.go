@@ -35,6 +35,7 @@ import (
 // program reach, and prompt Reader for one coordinator or worker turn.
 // Schema trees can be shared across turns. Treat them as read-only.
 type TurnAuthority struct {
+	PythonRuntime   bool
 	Metas           []tools.ToolMeta
 	Schemas         map[string]map[string]any
 	PostLoadSchemas map[string]map[string]any
@@ -593,6 +594,7 @@ func FreezeTurnAuthorityWithResources(
 	reader = reader.WithVision(state.Vision)
 
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled.PythonRuntime = host.PythonServices.Runtime
 	if fullKey != "" {
 		store.frozenMu.Lock()
 		if len(store.frozenTurns) < 2048 {
@@ -649,14 +651,15 @@ func buildCoordinatorTurnInputs(
 
 func coordinatorFixtureSession(state CoordinatorState) *api.Session {
 	sess := &api.Session{
-		ID:        "coord-fixture",
-		ProjectID: state.PythonHost.ProjectID,
-		Mode:      state.SessionMode,
-		Posture:   state.Posture,
-		AgentType: prompts.CoordinatorProfileID,
+		ID:              "coord-fixture",
+		ProjectID:       state.PythonHost.ProjectID,
+		Mode:            state.SessionMode,
+		Posture:         state.Posture,
+		AgentType:       prompts.CoordinatorProfileID,
+		WorkspaceRootID: state.ActiveRootID,
 	}
-	if len(state.Roots) > 0 {
-		sess.WorkspacePath = state.Roots[0].Ref.Path
+	if activePath := activeRootPath(state.Roots, state.ActiveRootID); activePath != "" {
+		sess.WorkspacePath = activePath
 	}
 	return sess
 }

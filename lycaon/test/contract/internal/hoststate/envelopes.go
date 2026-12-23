@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -266,6 +267,12 @@ func sampleStringForVar(name string) string {
 		return "work"
 	case "scope_mode":
 		return "write"
+	case "leg_status", "prior_leg_status":
+		return string(api.CompletionLegStatusBlocked)
+	case "next_refused":
+		return string(api.WorkerRoundNextRefusedResultsWaiting)
+	case "started_by":
+		return string(api.WorkerRoundStartedByInstruction)
 	default:
 		return "sample-" + strings.ReplaceAll(name, "_", "-")
 	}
@@ -323,16 +330,21 @@ func sampleObjectForVar(name string, index int) map[string]any {
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
 	case "worker_result":
 		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
+		legOutcomes := api.WorkerLegOutcomes()
 		obj := map[string]any{
 			"id":            "worker_result-" + suffix,
 			"worker":        "impl-" + suffix,
-			"leg_status":    "complete",
+			"leg_status":    legOutcomes[index%len(legOutcomes)],
 			"result_handle": "res-" + suffix,
 			"disposition":   pair.disposition,
 			"acknowledged":  pair.acknowledged,
+			"next_round":    int64(0),
+			"next_refused":  "",
 		}
-		// Today's coordinator-worker-task-finished template reads worker_result.changed
-		// as a path list; BR01 replaces it with the bounded changed summary object.
+		if obj["leg_status"] == string(api.CompletionLegStatusPartial) {
+			refusals := api.AllWorkerRoundNextRefusedValues()
+			obj["next_refused"] = string(refusals[index%len(refusals)])
+		}
 		if pair.disposition != "none" {
 			obj["changed"] = []string{"src/file" + suffix + ".go"}
 		}

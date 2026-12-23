@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -76,6 +77,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
 	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
+	sourcecatalog.Process().Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
 	r.deps.Workers.SetRepoProvider(r.RepoProvider)
 
@@ -86,7 +88,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	})
 
 	r.Snapshot = &board.SnapshotBuilder{
-		Workers:                r.deps.Workers.Queue,
+		Tasks:                  r.deps.Workers.Tasks,
 		Workflow:               &board.WorkflowRunSource{Runs: r.deps.Workflows.Manager.Store.Runs, Presentation: r.deps.Workflows.Manager.Presentation},
 		Repo:                   r.RepoProvider,
 		Git:                    r.deps.GitMgr,
@@ -104,6 +106,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		},
 		Worktree: r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
 	}
+	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
 	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter(), r.deps.Sessions.Manager.Promotion)
 	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Digests.ChangedSummary)
@@ -129,6 +132,10 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
 		return fmt.Errorf("read_review tool: %w", err)
 	}
+	if r.deps.Sessions != nil && r.deps.Sessions.Manager != nil && r.deps.Sessions.Manager.Workers != nil && r.deps.Sessions.Manager.Workers.Workspaces != nil &&
+		r.deps.Workflows != nil && r.deps.Workflows.Manager != nil && r.deps.Workflows.Manager.Store != nil {
+		r.deps.Sessions.Manager.Workers.Workspaces.SetReviewAssignments(r.deps.Workflows.Manager.Store.Assignments)
+	}
 
 	r.deps.Sessions.Manager.Coordinator.Loading.SetLedger(r.deps.Execution.TurnLoads)
 	r.deps.Sessions.Manager.Coordinator.Nudges.SetLedger(r.deps.Execution.TurnLoads)
@@ -153,6 +160,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		r.WebWarmer.Cost = r.deps.Providers.Costs
 		if r.deps.Providers.Service != nil {
 			r.WebWarmer.Plane = r.deps.Providers.Service.Utility
+			r.WebWarmer.UtilityCallsEnabled = r.deps.Providers.Service.UtilityCallsEnabled
 		}
 		r.deps.Sessions.Manager.Chats.Research.SetWarmer(r.WebWarmer)
 		r.WarmRunner = &webresearch.WarmRunner{

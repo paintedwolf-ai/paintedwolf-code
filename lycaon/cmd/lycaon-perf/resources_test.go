@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -22,19 +24,6 @@ func TestResourceGrowthUsesSteadyStateWindows(t *testing.T) {
 	}
 	if result.PeakRSSBytes != 140 || result.PeakFDs != 24 {
 		t.Fatalf("peaks = RSS %d FDs %d", result.PeakRSSBytes, result.PeakFDs)
-	}
-}
-
-func TestIsDecimalFD(t *testing.T) {
-	for _, value := range []string{"0", "42", "999"} {
-		if !isDecimal(value) {
-			t.Errorf("isDecimal(%q) = false", value)
-		}
-	}
-	for _, value := range []string{"", "txt", "12u"} {
-		if isDecimal(value) {
-			t.Errorf("isDecimal(%q) = true", value)
-		}
 	}
 }
 
@@ -98,12 +87,38 @@ func TestResourceSamplerPreservesMeasurementFailure(t *testing.T) {
 }
 
 func TestFDMeasurementRequiresNumericDescriptors(t *testing.T) {
-	for _, output := range []string{"", "p123\nn/tmp/file\n", "p123\nfcwd\nn/tmp\n", "unavailable"} {
-		if count, err := parseFDCount(output); err == nil || count != 0 {
-			t.Fatalf("parseFDCount(%q) = %d, %v; want missing measurement", output, count, err)
-		}
+	if count, err := parseFDCount("f7\n", context.Canceled); count != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted descriptor measurement = %d, %v", count, err)
 	}
-	if count, err := parseFDCount("p123\nfcwd\nf0\nn/dev/null\nf42\nn/tmp/file\n"); err != nil || count != 2 {
-		t.Fatalf("numeric descriptor count = %d, %v", count, err)
+	for _, test := range []struct {
+		name   string
+		output string
+		want   int
+	}{
+		{"empty", "", 0},
+		{"metadata only", "p123\nfcwd\nftxt\nn/tmp/file\n", 0},
+		{"invalid fields", "f\nf-1\nf+1\nf12u\nf 3\nf2147483648\n", 0},
+		{"mixed", "p123\nfcwd\nf0\nn/dev/null\nf12u\nf42\nftxt\nf999", 3},
+		{"truncated measurement", "f7\n" + strings.Repeat("x", 1<<17), 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count, err := parseFDCount(test.output, nil)
+			if count != test.want || (err != nil) != (test.want == 0) {
+				t.Fatalf("descriptor count = %d, %v, want %d and an error only for missing measurements", count, err, test.want)
+			}
+		})
+	}
+}
+
+func TestCurrentFDCountMatchesPlatformSupport(t *testing.T) {
+	count, err := currentFDCount(t.Context(), os.Getpid())
+	if runtime.GOOS == "darwin" {
+		if err != nil || count <= 0 {
+			t.Fatalf("currentFDCount on darwin = %d, %v; want positive count", count, err)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("currentFDCount on %s = %d, nil; want unsupported error", runtime.GOOS, count)
 	}
 }

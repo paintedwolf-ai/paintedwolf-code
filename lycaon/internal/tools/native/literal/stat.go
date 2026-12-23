@@ -83,9 +83,9 @@ func groupName(id uint32) string {
 // quotedName is GNU's %N: the name, shell-quoted when it needs quoting, with
 // a link's target.
 func quotedName(e statEntry) string {
-	name := shellQuote(e.name)
+	name := statQuote(e.name)
 	if typeLetter(e.st.Mode) == 'l' {
-		name += " -> " + shellQuote(e.target)
+		name += " -> " + statQuote(e.target)
 	}
 	return name
 }
@@ -280,7 +280,9 @@ func runStat(inv *invocation) error {
 func (inv *invocation) entry(operand string, follow bool) (fseffect.EntryStat, bool, error) {
 	var st fseffect.EntryStat
 	var err error
-	if !follow && inv.name() == "stat" {
+	if _, managed := inv.listings[operand]; managed {
+		_, st, err = inv.databaseEntry(operand, true)
+	} else if !follow && inv.name() == "stat" {
 		_, st, err = inv.paths.BindEntry(inv.ctx, operand)
 	} else {
 		var bound projectpaths.BoundPath

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -50,7 +51,7 @@ func (a LedgerRecorder) AppendToolDenied(ctx context.Context, rec authzledger.To
 	}
 	rejectCode := rec.RejectCode
 	if rejectCode == "" {
-		rejectCode = "approval_denied"
+		rejectCode = policycode.ApprovalDenied.String()
 	}
 	tier := rec.Tier
 	if tier == "" {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -76,7 +76,7 @@ func TestPublishReadsNoTreeWhenNothingChanged(t *testing.T) {
 	testutil.FailErr(t, "publish first generation", err)
 
 	captured := captureCount(t, store)
-	repochange.Advance(root)
+	repochangetest.Touch(t, root)
 	second, err := store.Ensure(t.Context(), request)
 	testutil.FailErr(t, "publish second generation", err)
 	if second.ID != first.ID {

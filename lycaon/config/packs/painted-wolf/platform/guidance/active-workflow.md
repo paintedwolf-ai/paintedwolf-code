@@ -1,7 +1,7 @@
 <!-- lycaon-workflow-runtime:v1 -->
 ## Workflow
 
-User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}. `topology` defines the shape; each **gate leaf** must pass.
+User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting action{% else %}stop before conflicting action{% endif %}.{% if topology %} `topology` defines the shape.{% endif %} A phase that lists gates needs each of them to pass; the phase-exit section below says how the current phase ends.
 
 {% if workflow_id %}- **workflow**: `{{ workflow_id }}`{% if workflow_version %}@{{ workflow_version }}{% endif %}
 {% endif %}{% if run_id %}- **run_id**: `{{ run_id }}`
@@ -10,7 +10,7 @@ User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting ac
 {% endif %}{% if topology %}- **topology**: `{{ topology }}`
 {% endif %}{% if topology_phase_id %}- **topology_phase_id**: {{ topology_phase_id }}
 {% endif %}{% if allowed_agents %}- **allowed_agents**: {% for agent in allowed_agents %}`{{ agent }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
-{% endif %}{% if excluded_agents %}- **unavailable this turn**: {% for agent in excluded_agents %}`{{ agent.name }}` ({{ agent.code }}){% if not forloop.Last %}, {% endif %}{% endfor %} — do not dispatch these
+{% endif %}{% if excluded_agents %}- **unavailable this turn**: {% for agent in excluded_agents %}`{{ agent.name }}` ({% if agent.code == "NOT_A_WORKER" %}not a worker agent{% elif agent.code == "AGENT_LANE_MISMATCH" %}this turn starts only {{ agent.surface_lane }} agents; this one does {{ agent.declared_lanes|join:", "|default:"no matching" }} work{% elif agent.code == "NO_WORKSPACE_ROOTS" %}no workspace root is open and the agent reads or writes the project tree{% elif agent.code == "REPO_EMPTY_READ_ONLY_WORKER" %}the workspace is empty and the agent only surveys the tree{% else %}web search is off and the agent works from external sources{% endif %}){% if not forloop.Last %}, {% endif %}{% endfor %} — do not dispatch these
 {% endif %}{% if requires_isolation %}- **requires_isolation**: true — every write worker runs in its own isolated workspace{% if profile_has_promote_overlay %} and lands through `promote_overlay`{% endif %}; do not edit product paths inline on this run
 {% endif %}{% if failed_leaves %}- **failed_leaves**: {% for leaf in failed_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — these gate leaves were evaluated and did not pass. Produce the evidence each one names; {% if phase_exit.coordinator_advances %}do not call `workflow_advance` until they do, and {% endif %}do not claim the phase is done in chat
 {% endif %}{% if unsatisfied_gate_leaves and not failed_leaves %}- **unsatisfied_gate_leaves**: {% for leaf in unsatisfied_gate_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — not yet satisfied, and not yet failed. The phase work below is what satisfies them
@@ -65,12 +65,12 @@ Wait for the child workflow `{{ phase_exit.invoke_workflow_id }}` to finish (`ch
 {% elif phase_exit.open_gates or phase_exit.dormant_gates %}{% if phase_exit.open_gates %}
 Satisfy {% if phase_exit.open_gates|length > 1 %}these gate leaves — none has passed yet{% else %}this gate leaf — it has not passed yet{% endif %}: {% for g in phase_exit.open_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
 {% endif %}{% if phase_exit.dormant_gates %}
-{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}are event-scoped and dormant — not failing, just not activated yet{% else %}is event-scoped and dormant — not failing, just not activated yet{% endif %}. Doing the phase work is what activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
+{% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}have not been activated yet and are not failing{% else %}has not been activated yet and is not failing{% endif %}. Doing the phase work activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
 {% endif %}{% elif phase_exit.complete_when %}
 This phase completes on `{{ phase_exit.complete_when }}`.
 {% else %}
 Every gate for this phase is satisfied.
-{% endif %}{% if phase_exit.kind != "terminal" and phase_exit.kind != "human_approval" %}{% if phase_exit.coordinator_advances %}
+{% endif %}{% if phase_exit.advances_on_gates %}{% if phase_exit.coordinator_advances %}
 Advancing is your call: when the gates pass, call `workflow_advance`.
 {% else %}
 The host advances on its own once the gates pass.

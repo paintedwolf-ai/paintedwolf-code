@@ -23,7 +23,7 @@ You are a worker: apply decomposition, dependency, and verification within your 
 7. **Keep dependent stages sequential.**{% if profile_has_record_finding %} `record_finding` shares short grounded findings; it is not a prerequisite channel.{% endif %}
 8. **Wait for every worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, and verify the combined result once no worker is running.**
 
-Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker. Send a partial result back to its worker{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; a second failure is a decomposition problem.
+Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker. Send back a worker that stopped with work left{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; a second failure is a decomposition problem.
 
 ## Procedures
 

@@ -13,13 +13,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // treeTouchInterval bounds how often an open stamps last use on the file.
 const treeTouchInterval = 24 * time.Hour
-
-// Journal companions count toward the generation's disk budget.
-var treeSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
 
 // Structural scratch is unlinked as it is created, so one still visible this
 // long after its last write was left behind by an interrupted engine.
@@ -147,7 +146,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 func treeStoreBytes(file string) int64 {
 	holds.filesystemCall()
 	var total int64
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if info, err := os.Stat(candidate); err == nil {
 			total += info.Size()
 		}
@@ -192,6 +191,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -217,6 +217,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	c.releaseDeclarationRoot(ctx, rootPath)
 	return retirement.finish(ctx)
 }
 
@@ -350,7 +351,7 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 func lastTreeUse(file string) time.Time {
 	holds.filesystemCall()
 	var newest time.Time
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
@@ -358,18 +359,10 @@ func lastTreeUse(file string) time.Time {
 	return newest
 }
 
-func treeSidecarPaths(file string) []string {
-	out := make([]string, 0, len(treeSidecarSuffixes))
-	for _, suffix := range treeSidecarSuffixes {
-		out = append(out, file+suffix)
-	}
-	return out
-}
-
 func removeTreeStore(file string) error {
 	holds.filesystemCall()
 	var errs []error
-	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
+	for _, candidate := range enginepaths.SQLiteFiles(file) {
 		if err := os.Remove(candidate); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -403,6 +396,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	}
 	var closes deferredCloses
 	defer func() { closes.run() }()
+	c.suspendProjectDeclarations(projectID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, s := range c.trees {
@@ -471,7 +465,7 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	for _, rec := range c.records {
 		if rec.building {
 			rec.cancel()
-			pending = append(pending, rec.done)
+			pending = append(pending, rec.attempt.done)
 		}
 	}
 
@@ -537,6 +531,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
+	if err := c.drainDeclarations(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -547,6 +544,7 @@ type TreeStores struct {
 	limit         int
 	treeDir       string
 	treeLifecycle treeRWMutex
+	fencedMu      sync.Mutex
 	fenced        map[rootBinding]int
 	// gates hold new stores back while lifecycle work does its file I/O
 	// outside the tree locks. Guarded by treeLifecycle.
@@ -554,8 +552,6 @@ type TreeStores struct {
 	broker *backgroundwork.Broker
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string)
-	attachmentsMu   sync.Mutex
-	attachments     []*attachmentRegistration
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
@@ -564,4 +560,6 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
+	declOnce        sync.Once
+	decl            *declindex.Manager
 }

@@ -14,6 +14,7 @@ func TestProgramObservationTagsOutcomeAlongsideDeliveredSource(t *testing.T) {
 	for _, content := range []string{"tests passed", "tests failed", "program running"} {
 		calls := 0
 		loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			CommitProgramObservation: func(_ context.Context, session, tool string, receipt *api.CommandProgramReceipt, body string) (string, error) {
 				calls++
 				if session != "session" || tool != "command" || receipt.ID != "program" || body != content {
@@ -38,7 +39,7 @@ func TestProgramObservationTagsOutcomeAlongsideDeliveredSource(t *testing.T) {
 
 func TestProgramObservationCommitErrorPreventsDelivery(t *testing.T) {
 	failed := errors.New("evidence unavailable")
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{CommitProgramObservation: func(context.Context, string, string, *api.CommandProgramReceipt, string) (string, error) {
+	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitProgramObservation: func(context.Context, string, string, *api.CommandProgramReceipt, string) (string, error) {
 		return "", failed
 	}}})
 	msg := api.Message{ToolResult: &api.ToolResult{CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "parent"}}}

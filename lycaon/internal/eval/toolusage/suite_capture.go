@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/logview"
 )
 
@@ -29,7 +30,7 @@ func awaitSuiteCoordinatorCapture(ctx context.Context, directory, sessionID stri
 
 func hasCoordinatorCapture(rows []logview.LLMRecord, sessionID string) bool {
 	for _, row := range rows {
-		if sessionID != "" && row.SessionID == sessionID && row.AgentType == "coordinator" &&
+		if sessionID != "" && row.SessionID == sessionID && agentdef.IsCoordinator(row.AgentType) &&
 			row.Surface != "" && row.Model != "" && (row.Call == "stream" || row.Call == "complete") {
 			return true
 		}

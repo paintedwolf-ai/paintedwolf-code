@@ -144,9 +144,10 @@ func applyTreeCommandForTest(t *testing.T, srv *hostapi.Server, projectID, viewI
 
 func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) {
 	database := testdbfixture.Open(t, "worker_tree_http.db")
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	projects := project.NewSQLRegistry(database)
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = projects
@@ -172,7 +173,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 		SnapshotComplete: true,
 	}))
 	job1, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "w1", Brief: "w1", WorkerName: "alpha", ProjectID: p.ID, ParentSessionID: chat1.ID,
+		AgentType: "implementer",
+		Prompt:    "w1", Brief: "w1", WorkerName: "alpha", ProjectID: p.ID, ParentSessionID: chat1.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch1,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -187,7 +189,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 		SnapshotComplete: true,
 	}))
 	job2, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "w2", Brief: "w2", WorkerName: "beta", ProjectID: p.ID, ParentSessionID: chat2.ID,
+		AgentType: "implementer",
+		Prompt:    "w2", Brief: "w2", WorkerName: "beta", ProjectID: p.ID, ParentSessionID: chat2.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch2,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

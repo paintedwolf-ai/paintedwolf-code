@@ -21,13 +21,13 @@ import (
 
 const (
 	// MaxOverlayResultBytes is the hard JSON byte ceiling for model-facing
-	// preview_overlay and promote_overlay tool outputs (I1).
+	// preview_overlay and promote_overlay tool outputs.
 	MaxOverlayResultBytes = 16 << 10
 	// MaxOverlayHandleList caps handle lists in priority 1 of overlay tool results.
 	MaxOverlayHandleList = 24
-	// MaxRejectPathList caps offending path lists in promote rejections (I11).
+	// MaxRejectPathList caps offending path lists in promote rejections.
 	MaxRejectPathList = 24
-	// MaxRejectPathListBytes caps the byte length of offending path lists in promote rejections (I11).
+	// MaxRejectPathListBytes caps the byte length of offending path lists in promote rejections.
 	MaxRejectPathListBytes = 2048
 )
 
@@ -48,12 +48,14 @@ type OverlayToolResult struct {
 	BlockedByOmitted          int                                  `json:"blocked_by_omitted,omitempty"`
 	OverlapOverlayIDs         []string                             `json:"overlap_overlay_ids,omitempty"`
 	OverlapOverlayIDsOmitted  int                                  `json:"overlap_overlay_ids_omitted,omitempty"`
+	CarriedResults            []string                             `json:"carried_results,omitempty"`
+	CarriedResultsOmitted     int                                  `json:"carried_results_omitted,omitempty"`
 	SourceEvidence            *api.WorkerSourceEvidence            `json:"source_evidence,omitempty"`
 	SourceEvidenceRefsOmitted int                                  `json:"source_evidence_refs_omitted,omitempty"`
 	SpillPath                 string                               `json:"spill_path,omitempty"`
 	Error                     string                               `json:"error,omitempty"`
 
-	Changed *workercompletion.ChangedPathSummary `json:"changed,omitempty"`
+	Changed *api.ChangedPathSummary `json:"changed,omitempty"`
 
 	NotClean        []api.WorkerPromotePathStatus `json:"not_clean,omitempty"`
 	NotCleanOmitted int                           `json:"not_clean_omitted,omitempty"`
@@ -63,6 +65,11 @@ type OverlayToolResult struct {
 
 	ReadyResolutions        []api.WorkerReadyResolution `json:"ready_resolutions,omitempty"`
 	ReadyResolutionsOmitted int                         `json:"ready_resolutions_omitted,omitempty"`
+
+	// Worker and WorkerStoppedWithWorkLeft report when the worker whose result
+	// was landed is stopped with work left.
+	Worker                    string `json:"worker,omitempty"`
+	WorkerStoppedWithWorkLeft bool   `json:"worker_stopped_with_work_left,omitempty"`
 }
 
 // PromotePathManifestRow is one physical line in promote-spills/<id>.paths.
@@ -112,9 +119,15 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	}
 
 	pathStatuses := effectivePathStatuses(out)
-	changedEntries := effectiveChangedEntries(out, pathStatuses)
+	changedEntries, err := effectiveChangedEntries(out, pathStatuses)
+	if err != nil {
+		return OverlayToolResult{}, err
+	}
 	statusCounts, fileStatusCounts, dirStatusCounts := buildStatusCountsByKind(pathStatuses, changedEntries)
-	changedSummary := workercompletion.SummarizeChangedEntriesUnder(changedEntries, out.SuggestedPaths, out.FilterFolder)
+	changedSummary, err := workercompletion.SummarizeChangedEntriesUnder(changedEntries, out.SuggestedPaths, out.FilterFolder)
+	if err != nil {
+		return OverlayToolResult{}, err
+	}
 	notCleanCandidates := buildNotCleanCandidates(pathStatuses)
 	digestCandidates := out.ConflictDigest
 	readyCandidates := buildNonCleanReadyCandidates(out.ReadyResolutions)
@@ -122,6 +135,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 	promoteAfter, promoteAfterOmitted := capHandleList(out.PromoteAfter)
 	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy)
 	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs)
+	carriedResults, carriedOmitted := capHandleList(out.CarriedResults)
 
 	proj := OverlayToolResult{
 		ResultHandle:             out.ResultHandle,
@@ -137,6 +151,8 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		BlockedByOmitted:         blockedByOmitted,
 		OverlapOverlayIDs:        overlapIDs,
 		OverlapOverlayIDsOmitted: overlapOmitted,
+		CarriedResults:           carriedResults,
+		CarriedResultsOmitted:    carriedOmitted,
 		SourceEvidence:           cloneSourceEvidence(out.SourceEvidence),
 		SpillPath:                out.SpillPath,
 		Error:                    out.Error,
@@ -156,7 +172,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 			cand.SpillPath = spillRel
 		}
 		if cand.Changed != nil && pathsRel != "" {
-			fitted := cand.Changed.WithPathsRef(pathsRel)
+			fitted := workercompletion.WithPathsRef(*cand.Changed, pathsRel)
 			cand.Changed = &fitted
 		}
 		return cand
@@ -288,7 +304,7 @@ func persistOverlayResultSpill(
 			if err != nil {
 				pathsErr = err
 			} else if rel != "" && proj.Changed != nil {
-				fitted := proj.Changed.WithPathsRef(rel)
+				fitted := workercompletion.WithPathsRef(*proj.Changed, rel)
 				proj.Changed = &fitted
 			}
 		}
@@ -393,6 +409,10 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
 		proj.PromoteAfterOmitted++
 	}
+	for len(proj.CarriedResults) > 0 && !fits(proj) {
+		proj.CarriedResults = proj.CarriedResults[:len(proj.CarriedResults)-1]
+		proj.CarriedResultsOmitted++
+	}
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
@@ -406,7 +426,7 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 }
 
 func hasOverlayOmission(p OverlayToolResult) bool {
-	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
+	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.CarriedResultsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
 		return true
 	}
 	if p.Changed != nil && (p.Changed.Omitted > 0 || p.Changed.GroupsOmitted > 0 || p.Changed.GroupsOmittedFiles > 0) {
@@ -434,6 +454,10 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	for len(proj.PromoteAfter) > 0 && !fits(proj) {
 		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
 		proj.PromoteAfterOmitted++
+	}
+	for len(proj.CarriedResults) > 0 && !fits(proj) {
+		proj.CarriedResults = proj.CarriedResults[:len(proj.CarriedResults)-1]
+		proj.CarriedResultsOmitted++
 	}
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
@@ -511,11 +535,7 @@ func buildStatusCountsByKind(
 	}
 	kindByPath := make(map[string]workercompletion.ChangedEntryKind, len(entries))
 	for _, e := range entries {
-		kind := e.Kind
-		if kind == "" {
-			kind = workercompletion.ChangedEntryKindFile
-		}
-		kindByPath[e.Path] = kind
+		kindByPath[e.Path] = e.Kind
 	}
 	all = make(map[api.WorkerPromotePathOutcome]int)
 	for _, row := range statuses {
@@ -570,13 +590,13 @@ func buildNonCleanReadyCandidates(resolutions []api.WorkerReadyResolution) []api
 	return out
 }
 
-func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPromotePathStatus) []workercompletion.ChangedEntry {
+func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPromotePathStatus) ([]workercompletion.ChangedEntry, error) {
 	if len(out.ChangedEntries) > 0 {
 		entries := make([]workercompletion.ChangedEntry, 0, len(out.ChangedEntries))
 		for _, e := range out.ChangedEntries {
-			kind := workercompletion.ChangedEntryKind(e.Kind)
-			if kind == "" {
-				kind = workercompletion.ChangedEntryKindFile
+			kind, err := workercompletion.ParseChangedEntryKind(e.Kind)
+			if err != nil {
+				return nil, fmt.Errorf("overlay changed path %q: %w", e.Path, err)
 			}
 			entries = append(entries, workercompletion.ChangedEntry{
 				Path:    e.Path,
@@ -584,7 +604,7 @@ func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPro
 				Deleted: e.Deleted,
 			})
 		}
-		return entries
+		return entries, nil
 	}
 	if len(statuses) > 0 {
 		entries := make([]workercompletion.ChangedEntry, 0, len(statuses))
@@ -594,9 +614,13 @@ func effectiveChangedEntries(out api.WorkerMergeResult, statuses []api.WorkerPro
 				Kind: workercompletion.ChangedEntryKindFile,
 			})
 		}
-		return entries
+		return entries, nil
 	}
-	return workercompletion.ChangedEntriesFromPaths(out.Paths)
+	entries := make([]workercompletion.ChangedEntry, 0, len(out.Paths))
+	for _, p := range out.Paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	return entries, nil
 }
 
 func buildPromotePathManifestRows(
@@ -606,11 +630,7 @@ func buildPromotePathManifestRows(
 ) []PromotePathManifestRow {
 	kindByPath := make(map[string]workercompletion.ChangedEntryKind, len(entries))
 	for _, e := range entries {
-		kind := e.Kind
-		if kind == "" {
-			kind = workercompletion.ChangedEntryKindFile
-		}
-		kindByPath[e.Path] = kind
+		kindByPath[e.Path] = e.Kind
 	}
 	if len(statuses) > 0 {
 		rows := make([]PromotePathManifestRow, 0, len(statuses))
@@ -633,13 +653,9 @@ func buildPromotePathManifestRows(
 	}
 	rows := make([]PromotePathManifestRow, 0, len(entries))
 	for _, e := range entries {
-		kind := e.Kind
-		if kind == "" {
-			kind = workercompletion.ChangedEntryKindFile
-		}
 		rows = append(rows, PromotePathManifestRow{
 			Outcome: api.WorkerPromotePathOutcomeClean,
-			Kind:    kind,
+			Kind:    e.Kind,
 			InScope: workercompletion.MatchesSuggestedPath(e.Path, suggested),
 			Path:    e.Path,
 		})
@@ -679,13 +695,9 @@ func FormatPromotePathsManifest(rows []PromotePathManifestRow) string {
 		if r.InScope {
 			inScope = "1"
 		}
-		kind := r.Kind
-		if kind == "" {
-			kind = workercompletion.ChangedEntryKindFile
-		}
 		b.WriteString(string(r.Outcome))
 		b.WriteByte('\t')
-		b.WriteString(string(kind))
+		b.WriteString(string(r.Kind))
 		b.WriteByte('\t')
 		b.WriteString(inScope)
 		b.WriteByte('\t')
@@ -723,7 +735,7 @@ func WritePromoteSpillPathsWithCap(hostDataDir, overlayID string, rows []Promote
 }
 
 // BoundRejectPathList bounds a promote rejection path list to at most
-// MaxRejectPathList (24) paths and MaxRejectPathListBytes (2,048 bytes) (I11).
+// MaxRejectPathList (24) paths and MaxRejectPathListBytes (2,048 bytes).
 func BoundRejectPathList(paths []string) (sample []string, omitted int) {
 	if len(paths) == 0 {
 		return nil, 0

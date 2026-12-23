@@ -134,7 +134,7 @@ func (h *harness) run(source string) run {
 		testutil.FailErr(h.t, "expand", err)
 		argv = append(argv, fields...)
 	}
-	entries, release, err := frame.Environment(h.t.Context(), nil)
+	entries, unresolved, release, err := frame.Environment(h.t.Context(), nil)
 	testutil.FailErr(h.t, "environment", err)
 	defer release()
 	environment := entries
@@ -144,7 +144,7 @@ func (h *harness) run(source string) run {
 			ActorID: "actor", SessionID: "session", Scope: toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "project", Directory: h.cwd},
 			SourceUnitID: "inline", Span: statement.Span, CatalogDigest: toolcontract.LanguageCatalogDigest(),
 		},
-		OperationID: argv[0].Value, Statement: statement, Argv: argv, Environment: environment,
+		OperationID: argv[0].Value, Statement: statement, Argv: argv, Environment: environment, UnresolvedEnvironment: unresolved,
 	}
 	builtins := h.owners.Builtins(h.tc, h.nested, catalogBindings{})
 	var stdout, stderr bytes.Buffer
@@ -173,7 +173,7 @@ func (r run) expectOutput(t *testing.T, source, stdout, stderr string, status in
 func (r run) expectRefusal(t *testing.T, source, code string) *toolrejection.ToolReject {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code || r.stdout != "" {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code || r.stdout != "" {
 		t.Fatalf("%s: result=%+v err=%v stdout=%q; want refusal %s", source, r.result, r.err, r.stdout, code)
 	}
 	return reject

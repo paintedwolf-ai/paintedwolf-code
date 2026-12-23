@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 )
 
 type roundFixture struct {
@@ -32,7 +33,7 @@ func newRoundFixture(t *testing.T) *roundFixture {
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "child"})
 	testutil.FailErr(t, "create worker", err)
@@ -53,7 +54,7 @@ func (f *roundFixture) round(t *testing.T, jobID, resultID, checkpoint string) {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, 'coord', 'child', 'implementer', 'complete', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now)
+		VALUES (?, ?, 'coord', 'child', 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now)
 	testutil.FailErr(t, "insert job", err)
 	_, err = f.records.AdmitRound(t.Context(), f.actor, workerrecords.Op{ID: "round-" + jobID}, f.workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round", err)
@@ -67,7 +68,9 @@ func (f *roundFixture) round(t *testing.T, jobID, resultID, checkpoint string) {
 func (f *roundFixture) settleRound(t *testing.T, jobID, resultID, checkpoint string) {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
-	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, jobID)
+	testutil.FailErr(t, "finish job", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: checkpoint, JobID: jobID})
 	testutil.FailErr(t, "settle round", err)

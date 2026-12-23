@@ -1,0 +1,13 @@
+# ActivityLocalPhase — closed local preparation phase active or stalled before provider transport.
+name: ActivityLocalPhase
+go_const_prefix: ActivityLocalPhase
+description: Closed local preparation phase active or stalled before provider transport.
+values:
+  - id: turn_preparation
+  - id: message_assembly
+  - id: tool_projection
+  - id: policy_binding
+  - id: history_read
+  - id: history_fit
+  - id: outbound_gate
+  - id: credential_wait

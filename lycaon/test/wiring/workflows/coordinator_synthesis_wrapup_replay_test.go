@@ -10,10 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
+	coordinatorbatch "github.com/lycaon/lycaon/test/wiring/fixtures/coordinator_batch"
 	dealfinder "github.com/lycaon/lycaon/test/wiring/fixtures/synthesis_wrapup_deal_finder"
 )
 
@@ -38,12 +40,13 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 
 	for _, tc := range fix.Surface {
 		t.Run("surface/"+tc.Name, func(t *testing.T) {
-			state := wrapupStateFromSnapshot(tc.State, tc.History, tc.Progress, tc.WantVerifyPassed, tc.WantVerifyFailed)
-			if got := workeroutcomes.BatchReadyForSynthesis(state, tc.History, tc.Progress, true, tc.WantVerifyPassed); got != tc.WantBatchReady {
+			reading := coordinatorbatch.ReadingFromHistory(tc.History)
+			state := wrapupStateFromSnapshot(tc.State, reading, tc.Progress, tc.WantVerifyPassed, tc.WantVerifyFailed)
+			if got := workeroutcomes.BatchReadyForSynthesis(state, reading, tc.Progress, true, tc.WantVerifyPassed); got != tc.WantBatchReady {
 				t.Fatalf("BatchReadyForSynthesis = %v want %v", got, tc.WantBatchReady)
 			}
-			if got := workeroutcomes.OpenRepairSinceUserIntent(tc.History, tc.WantVerifyFailed); got != tc.WantOpenRepair {
-				t.Fatalf("OpenRepairSinceUserIntent = %v want %v", got, tc.WantOpenRepair)
+			if got := workeroutcomes.OpenRepair(reading, tc.WantVerifyFailed); got != tc.WantOpenRepair {
+				t.Fatalf("OpenRepair = %v want %v", got, tc.WantOpenRepair)
 			}
 
 			profile := surface.ResolveTurnProfile(
@@ -74,7 +77,7 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 			if !observed {
 				t.Fatalf("guard did not stamp reject data for %q; forbidden=%v", tc.WantCode, gc.Workflow.SynthesisWrapupToolForbidden)
 			}
-			if tc.WantCode == guard.CoordinatorSynthesisWrapupOnlyCode && !gc.Workflow.SynthesisWrapupToolForbidden {
+			if tc.WantCode == policycode.CoordinatorSynthesisWrapupOnly.String() && !gc.Workflow.SynthesisWrapupToolForbidden {
 				t.Fatal("synthesis_wrapup_tool_forbidden fact is unset")
 			}
 			formatted, err := rejectFmt.Format(tc.WantCode, data)
@@ -88,15 +91,15 @@ func TestCoordinatorSynthesisWrapupReplay(t *testing.T) {
 	}
 }
 
-func wrapupStateFromSnapshot(snap dealfinder.SnapshotState, history []api.Message, progressSnap progress.Snapshot, verifyPassed, verifyFailed bool) surface.ImplementSessionState {
+func wrapupStateFromSnapshot(snap dealfinder.SnapshotState, reading workeroutcomes.ParentReading, progressSnap progress.Snapshot, verifyPassed, verifyFailed bool) surface.ImplementSessionState {
 	state := surface.ImplementSessionState{
 		WorkersInFlight:   snap.WorkersInFlight,
 		PendingOverlayIDs: snap.PendingOverlayIDs,
 		BatchPhase:        snap.BatchPhase,
 		WrapupGatesLoaded: true,
 	}
-	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, history, progressSnap, true, verifyPassed)
-	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepairSinceUserIntent(history, verifyFailed)
+	state.BatchReadyForSynthesis = workeroutcomes.BatchReadyForSynthesis(state, reading, progressSnap, true, verifyPassed)
+	state.OpenRepairSinceUserIntent = workeroutcomes.OpenRepair(reading, verifyFailed)
 	return state
 }
 

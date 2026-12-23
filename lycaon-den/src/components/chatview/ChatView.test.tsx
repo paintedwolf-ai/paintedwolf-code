@@ -326,7 +326,7 @@ describe("ChatView composer", () => {
   it("answers a pending workflow question from the composer", async () => {
     const resolveWorkflowFeedback = vi.fn(async () => ({}));
     const { onSend, composer, setWorkflows } = mountChat({ client: { resolveWorkflowFeedback } });
-    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?" }) });
+    setWorkflows({ active: workflowRun({ phase_id: "ask-phase", prompt: "Which branch?", response_type: "text" }) });
     expect((await screen.findByTestId("workflow-feedback-prompt")).textContent).toContain("Which branch?");
 
     await sendDraft(composer(), "main");
@@ -497,26 +497,26 @@ describe("ChatView recovery", () => {
 
 describe("ChatView surface", () => {
   it("publishes rail bindings only while the surface is active", () => {
-    const cancelWorker = vi.fn(async () => undefined);
-    const { setSurfaceActive } = mountChat({ client: { cancelWorker } });
+    const stopWorker = vi.fn(async () => ({ worker_id: "rec-1", worker_name: "scout" }));
+    const { setSurfaceActive } = mountChat({ client: { stopWorker } });
     const bindings = chatTabRailBindings();
     expect(bindings).not.toBeNull();
-    bindings?.onCancelWorker("worker-1");
-    expect(cancelWorker).toHaveBeenCalledWith("worker-1");
-    expect(bindings?.cancellingWorkerId()).toBe("worker-1");
+    bindings?.onStopWorker("rec-1");
+    expect(stopWorker).toHaveBeenCalledWith("rec-1");
+    expect(bindings?.stoppingWorkerId()).toBe("rec-1");
     setSurfaceActive(false);
     flush();
     expect(chatTabRailBindings()).toBeNull();
   });
 
   it("keeps serving its session's tab actions from a hidden surface the stage title bar relies on", () => {
-    const cancelWorker = vi.fn(async () => undefined);
-    const { setSurfaceActive } = mountChat({ client: { cancelWorker }, servesSessionTabs: true });
+    const stopWorker = vi.fn(async () => ({ worker_id: "rec-1", worker_name: "scout" }));
+    const { setSurfaceActive } = mountChat({ client: { stopWorker }, servesSessionTabs: true });
     setSurfaceActive(false);
     flush();
     expect(chatTabRailSessionId()).toBe(SESSION);
-    chatTabRailBindings()?.onCancelWorker("worker-1");
-    expect(cancelWorker).toHaveBeenCalledWith("worker-1");
+    chatTabRailBindings()?.onStopWorker("rec-1");
+    expect(stopWorker).toHaveBeenCalledWith("rec-1");
   });
 
   it("attaches dropped files and in-app references to the composer", async () => {

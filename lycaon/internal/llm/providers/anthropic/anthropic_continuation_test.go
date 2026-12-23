@@ -1,12 +1,14 @@
 package anthropic
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -16,7 +18,7 @@ func TestAnthropicAdaptiveThinkingUsesEffortWithoutBudget(t *testing.T) {
 		ID: "claude-opus-4-8", ThinkStyle: string(modelinfo.ThinkStyleAdaptive),
 	}})
 	req := p.Prepare(modelcall.CompletionRequest{Model: "claude-opus-4-8", Think: modelcall.ThinkMedium}, false)
-	if req.Thinking == nil || req.Thinking.Type != "adaptive" || req.Thinking.Display != "omitted" {
+	if req.Thinking == nil || req.Thinking.Type != "adaptive" || req.Thinking.Display != "summarized" {
 		t.Fatalf("thinking = %+v", req.Thinking)
 	}
 	if req.Thinking.BudgetTokens != 0 {
@@ -29,7 +31,7 @@ func TestAnthropicAdaptiveThinkingUsesEffortWithoutBudget(t *testing.T) {
 
 func TestAnthropicAdaptiveDefaultOnEmitsExplicitDisable(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match: []string{"claude-sonnet-5"}, Style: string(modelinfo.ThinkStyleAdaptive), DefaultOn: true,
+		Prefixes: []string{"claude-sonnet-5"}, Style: string(modelinfo.ThinkStyleAdaptive), DefaultOn: true,
 	}})
 	p := New("anthropic", "https://api.anthropic.com/v1", "k", []modelinfo.Entry{{ID: "claude-sonnet-5"}})
 	req := p.Prepare(modelcall.CompletionRequest{Model: "claude-sonnet-5", Think: modelcall.ThinkOff}, false)
@@ -43,7 +45,7 @@ func TestAnthropicAdaptiveDefaultOnEmitsExplicitDisable(t *testing.T) {
 
 func TestAnthropicAdaptiveAlwaysOnOmitsDisable(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match: []string{"claude-fable"}, Style: string(modelinfo.ThinkStyleAdaptive), AlwaysOn: true, DefaultOn: true,
+		Prefixes: []string{"claude-fable"}, Style: string(modelinfo.ThinkStyleAdaptive), AlwaysOn: true, DefaultOn: true,
 	}})
 	p := New("anthropic", "https://api.anthropic.com/v1", "k", []modelinfo.Entry{{ID: "claude-fable-5"}})
 	req := p.Prepare(modelcall.CompletionRequest{Model: "claude-fable-5", Think: modelcall.ThinkOff}, false)
@@ -85,11 +87,11 @@ func TestAnthropicReplayRequiresMatchingProviderAndModel(t *testing.T) {
 	message := api.Message{Role: api.MessageRoleAssistant, Content: "answer", ModelReasoning: &api.ModelReasoning{
 		ProviderID: "anthropic", Model: "claude-opus-4-8", Details: details,
 	}}
-	_, matched := ProjectMessages([]api.Message{message}, nil, false, "", "anthropic", "claude-opus-4-8")
+	_, matched := ProjectMessagesWith(nil, []api.Message{message}, nil, false, "", "anthropic", "claude-opus-4-8")
 	if len(matched) != 1 || len(matched[0].Content) != 3 || matched[0].Content[0].Signature != "sig" || matched[0].Content[1].Data != "secret" {
 		t.Fatalf("matched replay = %+v", matched)
 	}
-	_, switched := ProjectMessages([]api.Message{message}, nil, false, "", "anthropic", "claude-sonnet-5")
+	_, switched := ProjectMessagesWith(nil, []api.Message{message}, nil, false, "", "anthropic", "claude-sonnet-5")
 	if len(switched) != 1 || len(switched[0].Content) != 1 || switched[0].Content[0].Type != "text" {
 		t.Fatalf("model-switched replay = %+v", switched)
 	}
@@ -97,7 +99,7 @@ func TestAnthropicReplayRequiresMatchingProviderAndModel(t *testing.T) {
 
 func TestAnthropicOmittedThinkingContinuationPreservesWireField(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{{
-		Match:              []string{"claude-opus-4-8"},
+		Prefixes:           []string{"claude-opus-4-8"},
 		Style:              string(modelinfo.ThinkStyleAdaptive),
 		ContinuationPolicy: string(modelinfo.ContinuationPolicyRequireFields),
 	}})
@@ -142,5 +144,100 @@ func TestAnthropicOmittedThinkingContinuationPreservesWireField(t *testing.T) {
 	}
 	if strings.Count(string(wire), `"type":"thinking"`) != 1 {
 		t.Fatalf("unsigned thinking block was not dropped: %s", wire)
+	}
+}
+
+func TestAnthropicStreamSignedThinkingRoundTripsByteForByte(t *testing.T) {
+	const (
+		model = "claude-opus-5-5"
+		part1 = "Inspecting project layout before "
+		part2 = "running the unit suite."
+		sig   = "sig-fixture-abc123"
+	)
+	supplied := part1 + part2
+	server := anthropicSSEServer(t, []string{
+		`event: message_start
+data: {"type":"message_start","message":{"id":"msg_01","type":"message","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}`,
+		`event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		`event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"` + part1 + `"}}`,
+		`event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"` + part2 + `"}}`,
+		`event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"` + sig + `"}}`,
+		`event: content_block_stop
+data: {"type":"content_block_stop","index":0}`,
+		`event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_01","name":"read","input":{}}}`,
+		`event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"go.mod\"}"}}`,
+		`event: content_block_stop
+data: {"type":"content_block_stop","index":1}`,
+		`event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":14}}`,
+		`event: message_stop
+data: {"type":"message_stop"}`,
+	})
+	defer server.Close()
+
+	p := New("anthropic", server.URL, "test-key", []modelinfo.Entry{{
+		ID: model, ThinkStyle: string(modelinfo.ThinkStyleAdaptive),
+	}})
+	t.Cleanup(p.CloseIdleConnections)
+
+	ch, err := p.Stream(t.Context(), modelcall.CompletionRequest{
+		Model:    model,
+		Think:    modelcall.ThinkMedium,
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "check tests"}},
+	})
+	testutil.FailErr(t, "open stream", err)
+	completion, _, err := modelcall.CollectStream(ch)
+	testutil.FailErr(t, "collect stream", err)
+
+	if completion.Reasoning != supplied {
+		t.Fatalf("reasoning = %q, want %q", completion.Reasoning, supplied)
+	}
+	if completion.Content != "" {
+		t.Fatalf("assistant content = %q, want empty", completion.Content)
+	}
+	if len(completion.ReasoningDetails) != 1 {
+		t.Fatalf("reasoning details count = %d, want 1", len(completion.ReasoningDetails))
+	}
+
+	replayed := p.Prepare(modelcall.CompletionRequest{
+		Model: model,
+		Think: modelcall.ThinkMedium,
+		Messages: []api.Message{
+			{Role: api.MessageRoleUser, Content: "check tests"},
+			{
+				Role:      api.MessageRoleAssistant,
+				Content:   completion.Content,
+				ToolCalls: completion.ToolCalls,
+				ModelReasoning: &api.ModelReasoning{
+					ProviderID: "anthropic",
+					Model:      model,
+					Text:       completion.Reasoning,
+					Details:    completion.ReasoningDetails,
+				},
+			},
+			{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: completion.ToolCalls[0].ID, Content: "module example"}},
+		},
+	}, false)
+
+	wire, err := literaljson.Marshal(replayed)
+	testutil.FailErr(t, "marshal replayed request", err)
+	var decoded struct {
+		Messages []struct {
+			Role    string            `json:"role"`
+			Content []json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "decode replayed request", json.Unmarshal(wire, &decoded))
+	if len(decoded.Messages) < 2 || decoded.Messages[1].Role != "assistant" || len(decoded.Messages[1].Content) < 1 {
+		t.Fatalf("unexpected replayed messages: %s", wire)
+	}
+	if !bytes.Equal(decoded.Messages[1].Content[0], completion.ReasoningDetails[0]) {
+		t.Fatalf("replayed thinking block = %s, want byte-identical %s", decoded.Messages[1].Content[0], completion.ReasoningDetails[0])
 	}
 }

@@ -9,9 +9,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
+
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,13 +108,13 @@ func TestWorkerReportRefusesAResultThatIsNotTheWorkersEarlier(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-report-cited-results.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	runtime.Records = workerrecords.New(database)
+	runtime.Records = recordstest.New(t, database)
 	id, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Inspect source", Brief: "Inspect source", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue citing worker", err)
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: "child"}}
 	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result", "cited_results": []any{"res-9"}}, invocation, nil)
 	var reject *toolrejection.ToolReject
-	if record != nil || !errors.As(err, &reject) || reject.Code != workercompletion.ResultNotEarlierCode {
+	if record != nil || !errors.As(err, &reject) || reject.Code != policycode.CompleteLegResultNotEarlier {
 		t.Fatalf("foreign result citation accepted: %+v, %v", record, err)
 	}
 }
@@ -121,7 +123,7 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	database := testdbfixture.Open(t, "worker-review-subject-names.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	runtime := New(database, nil, worker.WorkersConfig{})
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 
 	if w, r, ok, err := reviewSubjectNames(t.Context(), records, "missing-job"); err != nil || ok || w != "" || r != "" {
@@ -175,7 +177,7 @@ func TestWorkerBaseRevisionLookup(t *testing.T) {
 	testdbseed.InsertChildSession(t, database, "child-self", "parent")
 	testdbseed.InsertChildSession(t, database, "child-round", "parent")
 	runtime := New(database, nil, worker.WorkersConfig{})
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	runtime.Records = records
 	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
 

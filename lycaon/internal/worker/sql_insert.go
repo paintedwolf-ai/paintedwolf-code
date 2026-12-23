@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,11 +26,11 @@ func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 		task.ID = uuid.NewString()
 	}
 	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
+		return insertTask(ctx, q, task, false)
 	})
 }
 
-func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
@@ -42,14 +43,20 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	if err := normalizeWorkerInstructions(&task); err != nil {
+	if err := normalizeWorkerInstructions(&task, allowEmptyPrompt); err != nil {
 		return err
 	}
 	if task.CreatedAt.IsZero() {
 		task.CreatedAt = time.Now().UTC()
 	}
-	if task.Status == "" {
+	switch task.Status {
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting,
+		api.WorkerStatusHeld, api.WorkerStatusComplete, api.WorkerStatusFailed,
+		api.WorkerStatusCanceled:
+	case "":
 		task.Status = api.WorkerStatusPending
+	default:
+		return fmt.Errorf("worker task: unknown status %q", task.Status)
 	}
 	filesJSON, err := db.MarshalJSON(task.Files)
 	if err != nil {
@@ -107,6 +114,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 		ToolCallsUsed:    workerJobCount(task.ToolCallsUsed),
 	})
 	if err != nil {
+		return err
+	}
+	if err := queries.BindWatchWorker(ctx, task.ID, task.ParentSessionID, task.SourceToolCallID); err != nil {
 		return err
 	}
 	for _, id := range task.AfterWorkers {

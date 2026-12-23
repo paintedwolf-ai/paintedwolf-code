@@ -54,9 +54,6 @@ const (
 	appStateDirName = "app-state-v1"
 )
 
-// sqliteJournalSuffixes name the files SQLite keeps beside a database.
-var sqliteJournalSuffixes = []string{"-wal", "-shm", "-journal"}
-
 var configRootRegistry = []ConfigRootEntry{
 	// Durable files
 	{Name: storeFileName + db.IntegrityFailureSuffix, IsDir: false, Class: ClassArchiveExcluded, StoreCoupled: true, IncludeInDiagnostics: true, Reason: "confirmed corruption bound to the physical store; excluded from restored history, included in diagnostics because it holds only the host-written diagnosis and a file identity"},
@@ -120,6 +117,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: enginepaths.WorkerRecoveryDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, IncludeInBackup: true, Reason: "worker lifecycle journals, retained checkpoints and quarantined interrupted work; never cleared as a cache"},
 	{Name: retiredWorkerSeedsDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "an ephemeral cache this engine no longer writes, cleared at startup"},
 	{Name: enginepaths.SessionWorktreesDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Reason: "session worktrees outside project roots"},
+	{Name: enginepaths.SessionDatabaseDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "private saved session investigations and previews"},
 	{Name: enginepaths.ScratchDirName, IsDir: true, Class: ClassStoreCoupled, StoreCoupled: true, Bucket: BucketSessionScratch, Reason: "per-session scratch folders keyed by session id; clearable chat working data that nothing rebuilds"},
 
 	// Rebuildable caches cleared through local-data buckets
@@ -171,7 +169,7 @@ func entryNames(match func(ConfigRootEntry) bool) []string {
 // isStoreFile reports the database, journals, and quarantine that db.RemoveStore owns.
 func isStoreFile(name string) bool {
 	rest, ok := strings.CutPrefix(name, storeFileName)
-	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(sqliteJournalSuffixes, rest))
+	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(enginepaths.SQLiteSidecarSuffixes(), rest))
 }
 
 // IsDiagnosticsAllowed reports whether a config-root file may enter a diagnostics bundle.

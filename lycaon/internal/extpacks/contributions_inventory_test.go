@@ -133,9 +133,9 @@ func TestContributionKindsMatchInventoryRoots(t *testing.T) {
 	t.Parallel()
 
 	var roots []string
-	for _, root := range inventoryKindRoots {
-		if strings.HasPrefix(root, ContributionRootPrefix) {
-			roots = append(roots, root)
+	for _, spec := range kindRoots {
+		if _, ok := contribution.KindForUnitRoot(spec.Root); ok {
+			roots = append(roots, spec.Root)
 		}
 	}
 	kinds := contribution.Kinds()

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { managedSecretId } from "../src/api/managed-secret-reference.ts";
-import type { ApprovalGrantsResponse, CheckpointEvent, CheckpointListResponse, ManagedSecret, ManagedSecretUseList } from "../src/api/types.ts";
+import type { ApprovalGrantsResponse, ApprovalSecretDestinationKind, ApprovalSecretSurface, CheckpointEvent, CheckpointListResponse, ManagedSecret, ManagedSecretUseList } from "../src/api/types.ts";
+import { APPROVAL_SECRET_DESTINATION_KIND, APPROVAL_SECRET_SURFACE } from "../src/api/vocab.generated.ts";
 import {
   activateProject, apiConfig, apiFindHarnessProject, apiPostPrompt, fillSolidControl,
   liveChatStage, openNewChatSession,
@@ -41,11 +42,21 @@ webE2e("managed service approval shows recipients and a stable chat primary", as
     data: {
       session_id: sessionId, command: "configure-service --password <protected>",
       secret: {
-        surface: "command", destination: "Processes in this chat with mediated network access",
+        surface: APPROVAL_SECRET_SURFACE.COMMAND satisfies ApprovalSecretSurface, destination: "Processes in this chat with mediated network access",
         managed: true, names: ["Service password"],
         recipients: [
-          { id: "process", label: "Processes in this chat with mediated network access", surface: "command", kind: "process" },
-          { id: "service", label: "http://127.0.0.1:8080", surface: "http_request", kind: "service" },
+          {
+            id: "process",
+            label: "Processes in this chat with mediated network access",
+            surface: APPROVAL_SECRET_SURFACE.COMMAND satisfies ApprovalSecretSurface,
+            kind: APPROVAL_SECRET_DESTINATION_KIND.PROCESS satisfies ApprovalSecretDestinationKind,
+          },
+          {
+            id: "service",
+            label: "http://127.0.0.1:8080",
+            surface: APPROVAL_SECRET_SURFACE.HTTP_REQUEST satisfies ApprovalSecretSurface,
+            kind: APPROVAL_SECRET_DESTINATION_KIND.SERVICE satisfies ApprovalSecretDestinationKind,
+          },
         ],
       },
     },

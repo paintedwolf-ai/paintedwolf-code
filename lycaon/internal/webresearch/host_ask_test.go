@@ -3,7 +3,6 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/http"
 	"net/url"
 	"sync"
@@ -15,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestEgressGateRetainsAttribution(t *testing.T) {
@@ -224,7 +225,7 @@ func TestEgressGateDenialRecordsAndRejects(t *testing.T) {
 		t.Fatalf("denied host = %q %v", host, ok)
 	}
 	rej := hostDeniedReject(host)
-	if rej.Code != "WEB_SEARCH_HOST_DENIED" {
+	if rej.Code != policycode.WebSearchHostDenied {
 		t.Fatalf("code = %s", rej.Code)
 	}
 }
@@ -233,7 +234,7 @@ func TestMapFetchToolErrHostDenied(t *testing.T) {
 	err := mapFetchToolErr(&egressgate.HostDeniedError{Host: "docs.example.test"})
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "WEB_SEARCH_HOST_DENIED" {
+	if !ok || rej.Code != policycode.WebSearchHostDenied {
 		t.Fatalf("want WEB_SEARCH_HOST_DENIED, got %T %v", err, err)
 	}
 }

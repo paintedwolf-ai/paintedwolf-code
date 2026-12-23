@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
@@ -21,7 +22,8 @@ import (
 )
 
 type fixedEffectsPolicy struct {
-	effects toolcontract.CommandEffects
+	effects        toolcontract.CommandEffects
+	deniedCommands map[string]bool
 }
 
 func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
@@ -30,6 +32,10 @@ func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*
 
 func (p fixedEffectsPolicy) CommandEffects(context.Context, string) (toolcontract.CommandEffects, error) {
 	return p.effects, nil
+}
+
+func (p fixedEffectsPolicy) CommandOperationAllowed(_ context.Context, _, _, command string) (bool, error) {
+	return !p.deniedCommands[command], nil
 }
 
 var prunedCommandArgs = []string{
@@ -133,6 +139,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		effects        toolcontract.CommandEffects
 		surfaceID      string
 		externalHidden bool
+		deniedCommands map[string]bool
 		wantParts      []string
 		wantArgs       bool
 	}{
@@ -157,14 +164,21 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		{
 			name:      "external_exec_only",
 			effects:   effectsOf(t, toolcontract.CommandExternalExec),
-			wantParts: []string{"base", "external_exec", "external_exec_selector"},
+			wantParts: []string{"base", "external_exec", "external_exec_read", "external_exec_selector"},
 			wantArgs:  true,
+		},
+		{
+			name:           "external_exec_cat_denied",
+			effects:        effectsOf(t, toolcontract.CommandExternalExec),
+			deniedCommands: map[string]bool{"cat": true},
+			wantParts:      []string{"base", "external_exec", "external_exec_selector"},
+			wantArgs:       true,
 		},
 		{
 			name:           "external_exec_selector_hidden",
 			effects:        effectsOf(t, toolcontract.CommandExternalExec),
 			externalHidden: true,
-			wantParts:      []string{"base", "external_exec"},
+			wantParts:      []string{"base", "external_exec", "external_exec_read"},
 			wantArgs:       true,
 		},
 		{
@@ -180,6 +194,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"external_exec_selector",
 				"network_egress",
 			},
@@ -193,6 +208,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"network_egress",
 			},
 			wantArgs: true,
@@ -224,7 +240,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects}, reg, "implement")
+			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects, deniedCommands: tc.deniedCommands}, reg, "implement")
 			exec.Metadata.SetCommandExternalHidden(tc.externalHidden)
 			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{
 				ProfileID: "implement",
@@ -256,7 +272,7 @@ type parkProjectionPolicy struct {
 
 func (p parkProjectionPolicy) Evaluate(_ context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if eval.ToolName == "wait" && !p.allowWait {
-		return &platform.PolicyDecision{Blocked: true}, nil
+		return &platform.PolicyDecision{Blocked: true, RejectCode: policycode.ToolProfileDenied}, nil
 	}
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
@@ -343,7 +359,7 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 				ran = 0
 				_, err := newExec(blockedPolicy, asEntry).Invoke(t.Context(), "command", map[string]any{"command": "echo hi", "until_complete": flagVal}, tc)
 				tr := toolrejection.AsToolReject(err)
-				if tr == nil || tr.Code != "TOOL_ARGS_INVALID" {
+				if tr == nil || tr.Code != policycode.ToolArgsInvalid {
 					t.Fatalf("expected TOOL_ARGS_INVALID when profile cannot park (entry=%v, val=%v), got err=%v", asEntry, flagVal, err)
 				}
 				if ran != 0 {
@@ -361,10 +377,14 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 	testutil.FailErr(t, "create registry", err)
 	err = registry.Register("python", func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil })
 	testutil.FailErr(t, "register Python", err)
-	const secrets = "In os.environ, secret references resolve in requests calls."
-	base := schemas.Tools["python"].Description
-	if strings.Contains(base, secrets) {
-		t.Fatal("base Python schema exposes managed secret guidance")
+	raw, ok := registry.Definition(toolcontract.ToolPython)
+	if !ok {
+		t.Fatal("missing Python definition")
+	}
+	for _, clause := range raw.Meta.DescriptionEffects {
+		if strings.Contains(raw.Meta.Description, strings.TrimSpace(clause)) {
+			t.Fatal("base Python description includes conditional guidance")
+		}
 	}
 	for _, missing := range []string{"none", "offer", "runtime", "resolver", "project", "ask", "mutation", "network", "read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
 		t.Run(missing, func(t *testing.T) {
@@ -398,12 +418,15 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			if len(metas) != 1 || metas[0].Name != "python" {
 				t.Fatal("expected Python schema")
 			}
-			wantDescription := base
-			if missing == "none" || missing == "write-worker" {
-				wantDescription += " " + secrets
+			granted, valid := tools.PythonDescriptionOption(raw.Meta, metas[0])
+			want := missing == "none" || missing == "write-worker"
+			if !valid || granted != want || (metas[0].Description != raw.Meta.Description) != want {
+				t.Fatalf("Python grant=%v valid=%v, expected grant=%v", granted, valid, want)
 			}
-			if metas[0].Description != wantDescription {
-				t.Fatalf("Python description = %q, want %q", metas[0].Description, wantDescription)
+			drifted := metas[0]
+			drifted.Description += " unrelated"
+			if _, valid := tools.PythonDescriptionOption(raw.Meta, drifted); valid {
+				t.Fatal("unrelated Python description drift gained authority")
 			}
 		})
 	}

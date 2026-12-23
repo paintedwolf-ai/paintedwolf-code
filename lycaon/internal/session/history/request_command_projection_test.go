@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,6 +54,16 @@ func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
 	if got := projectCompletedCommands(t.Context(), true, rows, 100000); len(got) != 3 {
 		t.Fatal("fitting exchange projected needlessly")
 	}
+	newest := largeRecordedCommand()[1:]
+	newest[0].ID, newest[0].Ord = "next-call", 5
+	newest[1].ID, newest[1].Ord = "next-output", 6
+	newest[1].Content = strings.Repeat("output ", 500)
+	newest[1].ToolResult.Content = newest[1].Content
+	overflow := projectOlderToolBodies(recallReachCtx(t), true, append(rows, newest...))
+	if len(overflow) != 4 || overflow[1].ToolResult != nil || len(overflow[2].ToolCalls) != 1 ||
+		overflow[3].ToolResult == nil || overflow[3].Content != newest[1].Content {
+		t.Fatalf("overflow lost active exchange or retained superseded command: %d messages", len(overflow))
+	}
 	rows[2].ToolResult.CommandProgram.SettledAt = nil
 	if got := projectCompletedCommands(t.Context(), true, rows); len(got) != 3 {
 		t.Fatal("live program was projected as settled")
@@ -82,8 +93,7 @@ func TestFittingLargeCompletedSourceLeavesRoomForContinuation(t *testing.T) {
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
 	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 8192
-	cfg.HardCeilingTokens = 6000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 73})
 	svc.Compactor = compaction.NewSimpleCompactor(cfg, nil)
 	req := modelcall.CompletionRequest{
 		Messages: append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 100)}}, rows...),

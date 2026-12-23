@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -23,8 +24,9 @@ func canFastResolveCopyTree(ctx context.Context, b *sandbox.Boundary, tc tools.T
 	if _, pinned := sandbox.TurnWritePinFromContext(ctx); pinned {
 		return false
 	}
-	if b != nil && len(b.WriteGlobsForProfile(ctx, tc.ProfileID())) > 0 {
-		return false
+	if b != nil {
+		_, restricted := b.WriteScopeForProfile(ctx, tc.ProfileID())
+		return !restricted
 	}
 	return true
 }
@@ -82,7 +84,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 		if _, err := assertCopyWritePath(ctx, t.Boundary, tc, filepath.Join(pair.To, rel), tc.ProfileID()); err != nil {
 			return err
 		}
-		from, err := assertMutationFileSource(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID(), "copy", "COPY_NOT_FOUND", "COPY_IS_DIRECTORY", "COPY_SYMLINK_ESCAPE", assertCopyWritePath)
+		from, err := assertMutationFileSource(ctx, t.Boundary, tc, filepath.Join(pair.From, rel), tc.ProfileID(), "copy", policycode.CopyNotFound, policycode.CopyIsDirectory, policycode.CopySymlinkEscape, assertCopyWritePath)
 		if err != nil {
 			return err
 		}

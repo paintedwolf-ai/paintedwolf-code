@@ -1,0 +1,24 @@
+name: SearchHitKind
+go_const_prefix: SearchHitKind
+description: Kind of indexed or live hit returned by global and project search.
+groups:
+  code_leg: Served by the live code, file, or symbol search leg rather than the evidence index store.
+values:
+  - id: evidence
+  - id: message
+  - id: claim
+  - id: finding
+  - id: web
+  - id: code
+    groups: [code_leg]
+  - id: file
+    comment: A file whose path matched — a navigation target, not a content match.
+    groups: [code_leg]
+  - id: symbol
+    comment: A declaration whose name matched — a navigation target.
+    groups: [code_leg]
+  - id: tool
+  - id: network
+    comment: A host a confined command reached (egress observation).
+  - id: artifact
+  - id: outcome

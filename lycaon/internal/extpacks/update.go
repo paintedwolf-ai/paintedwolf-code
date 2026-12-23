@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PackageChange is one exact lock transition in an update plan.
@@ -15,7 +17,7 @@ type PackageChange struct {
 	CandidateVersion  string
 	CurrentRevision   string
 	CandidateRevision string
-	Kind              string
+	Kind              api.ExtensionPackageChangeKind
 }
 
 // UpdateCheck is the complete candidate graph comparison for one root package.
@@ -76,7 +78,7 @@ func CheckUpdate(ctx context.Context, packID string) (UpdateCheck, error) {
 	rootCandidate := graph[packID]
 	available := false
 	for _, change := range changes {
-		if change.Kind != "unchanged" {
+		if change.Kind != api.ExtensionPackageChangeKindUnchanged {
 			available = true
 			break
 		}
@@ -165,22 +167,22 @@ func LockChanges(current, candidate LockFile) []PackageChange {
 	for id := range ids {
 		before, hadBefore := currentByID[id]
 		after, hasAfter := candidateByID[id]
-		kind := "unchanged"
+		kind := api.ExtensionPackageChangeKindUnchanged
 		switch {
 		case !hadBefore:
-			kind = "added"
+			kind = api.ExtensionPackageChangeKindAdded
 		case !hasAfter:
-			kind = "removed"
+			kind = api.ExtensionPackageChangeKindRemoved
 		case before.Version != after.Version:
 			left, _ := parseCanonicalVersion(before.Version)
 			right, _ := parseCanonicalVersion(after.Version)
 			if right.LessThan(left) {
-				kind = "downgraded"
+				kind = api.ExtensionPackageChangeKindDowngraded
 			} else {
-				kind = "upgraded"
+				kind = api.ExtensionPackageChangeKindUpgraded
 			}
 		case before.Revision != after.Revision || before.Integrity != after.Integrity:
-			kind = "revised"
+			kind = api.ExtensionPackageChangeKindRevised
 		}
 		changes = append(changes, PackageChange{
 			PackID: id, CurrentVersion: before.Version, CandidateVersion: after.Version,
@@ -194,7 +196,7 @@ func LockChanges(current, candidate LockFile) []PackageChange {
 func countChanged(changes []PackageChange) int {
 	count := 0
 	for _, change := range changes {
-		if change.Kind != "unchanged" {
+		if change.Kind != api.ExtensionPackageChangeKindUnchanged {
 			count++
 		}
 	}

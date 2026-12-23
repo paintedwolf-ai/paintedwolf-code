@@ -27,10 +27,11 @@ flowchart LR
     D[Start worker or instruct round] --> W[Run round in worker workspace]
     W --> F[Worker delivers or pauses]
     F --> V[Host validates report and proof]
-    V -->|delivered| T[Commit immutable result handle]
+    V -->|delivered| T[Commit immutable result handle and what follows it]
+    T -->|next round| W
     T --> P[Project onto the round-starting row]
     V -->|asking| H[Hold round with decision request]
-    P --> S[Promote, reject, shelve, review, or instruct next round]
+    P --> S[Promote, reject, shelve, review, or instruct]
 ```
 
 Worker identity is committed before the first round. The worker's messages and tool calls stay in the child session.
@@ -41,9 +42,11 @@ Every coordinator worker call is an ordinary parent activity row at its call pos
 
 The **Workers** tab lists the whole session family, nested workers included, from host records, and the [worker drawer](den.md#worker-drawer) takes rounds from the host's list of rounds, with their summary, evidence and disposition. Inside the child's Activity, the accepted call is the round's answer, with the round's evidence joined by job ID; refused attempts stay tool rows.
 
-After the row is rewritten, a separate event wakes the coordinator. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
+After the row is rewritten, a separate event wakes the coordinator, unless the worker carries on into another round or was stopped. The wake is a scheduling signal; the committed result is the record. Whether a completion still wakes or kicks, and what the kick says, is decided at delivery, not when the worker finished ([Coordination](coordination.md#progress-and-waves)).
 
 `request_decision` is not a terminal result. It holds the round in `asking` and delivers a parent checkpoint; the answer resumes the same round. Only settlement (`complete_leg`, failure or cancellation) mints a result handle.
+
+Settlement is one transaction. It commits the result, the round's end, and what follows: the next round, recorded as `next_round`, or the reason a due round did not start, recorded as `next_refused`. [Coordination](coordination.md#worker-model-and-rounds) states when a round is due and why one is refused.
 
 ## Cancellation and retry
 
@@ -53,7 +56,7 @@ A stop records durable cancellation intent before interrupting execution, and th
 
 The worker supplies judgment: summary, findings with their evidence, open questions, next work and its own leg status. The host supplies what it can observe: changed files, receipts, source revision and digest, artifacts and overlay state. Worker-supplied copies of host-observed fields are discarded, so each fact has one authority.
 
-The worker's leg status and the host's execution status (`api.WorkerSummaryStatus`) are separate vocabularies. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure. A result must declare a status from the settlement vocabulary. The queue records a missing or unknown status as `failed` with `WORKER_RESULT_STATUS_MISSING`, retaining only host-observed changes.
+The worker's leg status ([`CompletionLegStatus.yaml`](openapi/vocab/CompletionLegStatus.yaml)) and the host's execution status ([`WorkerSummaryStatus.yaml`](openapi/vocab/WorkerSummaryStatus.yaml), with its declared groups) are separate vocabularies. The leg status is `complete` when the brief is done, `partial` for a part the worker carries on from, and `blocked` when it needs something before it can go on. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure. A result must declare a status from the settlement vocabulary. The queue records a missing or unknown status as `failed` with `WORKER_RESULT_STATUS_MISSING`, retaining only host-observed changes.
 
 ## Changed paths
 

@@ -1,20 +1,10 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeModeUpgradeRefusal } from "../../api/vocab-groups.generated.ts";
 import { beginSessionSnapshotRead, refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { confirmSessionModeAdmission, sessionModeView, setSessionModeUpgrade } from "./session-mode-state.ts";
-
-const MODE_UPGRADE_REFUSALS = [
-  "body_too_large",
-  "forbidden",
-  "invalid_json",
-  "invalid_request",
-  "rate_limited",
-  "session_mode_locked",
-  "session_not_found",
-  "unauthorized",
-  "unsupported_media_type",
-] as const;
+import { SESSION_MODE } from "../../api/vocab.generated.ts";
 
 async function requestSessionModeUpgrade(appStore: AppStore, client: LycaonClient, sessionId: string): Promise<boolean> {
   const view = sessionModeView(appStore, sessionId);
@@ -26,7 +16,7 @@ async function requestSessionModeUpgrade(appStore: AppStore, client: LycaonClien
   try {
     const session = await client.updateSession(sessionId, { mode: "agent" });
     if (!connection.isSameBackend()) return false;
-    if (session.id === sessionId && session.started && session.mode === "agent") {
+    if (session.id === sessionId && session.started && session.mode === SESSION_MODE.AGENT) {
       // A successful upgrade remains authoritative across later revisions.
       confirmSessionModeAdmission(appStore, sessionId, session.mode);
       return true;
@@ -34,7 +24,7 @@ async function requestSessionModeUpgrade(appStore: AppStore, client: LycaonClien
   } catch (error) {
     if (!connection.isSameBackend()) return false;
     if (sessionModeView(appStore, sessionId).mode === "agent") return true;
-    if (isApiErrorCode(error, MODE_UPGRADE_REFUSALS)) {
+    if (error instanceof LycaonApiError && isApiErrorCodeModeUpgradeRefusal(error.code)) {
       setSessionModeUpgrade(appStore, sessionId, undefined);
       throw error;
     }

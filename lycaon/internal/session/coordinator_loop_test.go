@@ -39,7 +39,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workflow.RunManager, q session.WorkerCycleLister) {
+func wireImplementConvergenceHooks(t *testing.T, mgr *session.Host, wfMgr *workflow.RunManager, q session.WorkerCycleTasks) {
 	t.Helper()
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
 		WorkerCycleIdle: func(projectID, sessionID, completingJobID string) (bool, error) {
@@ -331,9 +331,10 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	manifestRegistry, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
-	q := worker.NewSQLServices(sqlDB, 4).Queue
-	mgr.SetWorkerQueue(q, q.Branches)
-	wireImplementConvergenceHooks(t, mgr, wfMgr, q)
+	services := worker.NewSQLServices(sqlDB, 4)
+	q, qReads := services.Queue, services.Tasks
+	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
@@ -353,7 +354,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -361,12 +362,6 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 		Prompt:    "find files",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Found linux_cli_adventure.html",
@@ -378,7 +373,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	}); err != nil {
 		testutil.FailErr(t, "append worker summary", err)
 	}
-	simulateWorkerJobComplete(t, mgr, q, jobID)
+	simulateWorkerJobComplete(t, mgr, q, qReads, jobID)
 
 	testutil.WaitFor(t, "the loop wake message is stored", func() bool {
 		msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -412,9 +407,10 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	manifestRegistry, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
-	q := worker.NewSQLServices(sqlDB, 4).Queue
-	mgr.SetWorkerQueue(q, q.Branches)
-	wireImplementConvergenceHooks(t, mgr, wfMgr, q)
+	services := worker.NewSQLServices(sqlDB, 4)
+	q, qReads := services.Queue, services.Tasks
+	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
@@ -434,7 +430,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -442,12 +438,6 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 		Prompt:    "find files",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Found linux_cli_adventure.html",
@@ -459,7 +449,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "append research summary", err)
 	}
-	simulateWorkerJobComplete(t, mgr, q, jobID)
+	simulateWorkerJobComplete(t, mgr, q, qReads, jobID)
 
 	testutil.WaitFor(t, "one loop wake message is stored", func() bool {
 		msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -515,9 +505,10 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	manifestRegistry, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
-	q := worker.NewSQLServices(sqlDB, 4).Queue
-	mgr.SetWorkerQueue(q, q.Branches)
-	wireImplementConvergenceHooks(t, mgr, wfMgr, q)
+	services := worker.NewSQLServices(sqlDB, 4)
+	q, qReads := services.Queue, services.Tasks
+	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 
@@ -548,7 +539,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
 
-	jobID, err := q.Enqueue(ctx, wire.WorkerTask{
+	jobID := claimLoopWorker(t, q, wire.WorkerTask{
 		ParentSessionID: sess.ID,
 		ChildSessionID:  child.ID,
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
@@ -556,12 +547,6 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 		Prompt:    "build game.py",
 		Brief:     "fixture",
 	})
-	testutil.FailErr(t, "Enqueue", err)
-	claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
-	testutil.FailErr(t, "ClaimNext", err)
-	if claimed.ID != jobID {
-		t.Fatalf("claimed = %s want %s", claimed.ID, jobID)
-	}
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Summary:        "Created game.py",
@@ -573,7 +558,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	}); err != nil {
 		testutil.FailErr(t, "append implementer summary", err)
 	}
-	simulateWorkerJobComplete(t, mgr, q, jobID)
+	simulateWorkerJobComplete(t, mgr, q, qReads, jobID)
 
 	testutil.WaitFor(t, "the coordinator answers the loop wake", func() bool {
 		msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -599,12 +584,24 @@ func autoContinuePtrTime(t time.Time) *time.Time {
 	return &u
 }
 
+func claimLoopWorker(t *testing.T, q worker.WorkerQueue, task wire.WorkerTask) string {
+	t.Helper()
+	jobID, err := q.Enqueue(t.Context(), task)
+	testutil.FailErr(t, "enqueue loop worker", err)
+	claimed, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim loop worker", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("expected to claim worker job %s, got %v", jobID, claimed)
+	}
+	return jobID
+}
+
 // simulateWorkerJobComplete applies the queue and session terminal hooks.
-func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQueue, jobID string) {
+func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQueue, tasks worker.WorkerTasks, jobID string) {
 	t.Helper()
 	ctx := context.Background()
 	result := wire.WorkerResult{Status: "complete"}
-	claimed, ok := q.Get(jobID)
+	claimed, ok := tasks.Get(jobID)
 	if !ok {
 		t.Fatalf("worker job %s missing", jobID)
 	}
@@ -635,8 +632,9 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	wfMgr := workflow.NewManager(wfStore, store, nil, nil)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
-	queue := worker.NewSQLServices(sqlDB, 4).Queue
-	mgr.SetWorkerQueue(queue, queue.Branches)
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue, queueReads := services.Queue, services.Tasks
+	mgr.SetWorkerQueue(queueReads, queue, services.Investigations, queue.Branches)
 
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -647,14 +645,24 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	child, err := store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "touch game.py"})
 	testutil.FailErr(t, "store.CreateChild failed", err)
+	jobID := claimLoopWorker(t, queue, wire.WorkerTask{
+		ParentSessionID: sess.ID,
+		ChildSessionID:  child.ID,
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		AgentType:       orchestration.ProfileImplementer,
+		Prompt:          "touch game.py",
+		Brief:           "fixture",
+	})
 	if err := store.Transcript.AppendMessages(ctx, child.ID,
 		wire.Message{
-			Role: wire.MessageRoleAssistant,
+			Role:     wire.MessageRoleAssistant,
+			WorkerID: jobID,
 			ToolCalls: []wire.ToolCall{
 				{ID: "tc1", Name: "command", Args: map[string]any{"command": "echo hi > game.py"}},
 			},
 		},
-		wire.Message{Role: wire.MessageRoleTool, Content: "ok"},
+		wire.Message{Role: wire.MessageRoleTool, WorkerID: jobID, Content: "ok"},
 	); err != nil {
 		testutil.FailErr(t, "store.AppendMessages failed", err)
 	}
@@ -662,7 +670,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	status, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		Status:         string(wire.WorkerSummaryStatusComplete),
 		Summary:        "Created game.py",
-		JobID:          "job-command-only",
+		JobID:          jobID,
 		AgentType:      orchestration.ProfileImplementer,
 		ChildSessionID: child.ID,
 		CompletedAt:    autoContinuePtrTime(time.Now().UTC()),

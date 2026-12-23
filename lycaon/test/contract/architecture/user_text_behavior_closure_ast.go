@@ -39,16 +39,24 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"agent_skills":             true,
 	"rating_questions":         true,
 	"agent_host_resources":     true,
-	// Kick counts of results awaiting landing and of partial workers.
-	"pending_overlays": true,
-	"partial_workers":  true,
+	// Kick counts of results awaiting landing and of workers that need the coordinator.
+	"pending_overlays":            true,
+	"workers_needing_coordinator": true,
 	// The worker name a notice reports, empty for a round with no worker.
 	"worker": true,
 	// The settled round's notice, built from worker records and the job's report.
-	"worker_result":          true,
-	"decision_pending":       true,
-	"leg_id":                 true,
+	"worker_result":    true,
+	"decision_pending": true,
+	"leg_id":           true,
+	// What followed a result, from the settled round.
+	"leg_status":             true,
+	"result_handle":          true,
+	"next_round":             true,
+	"next_refused":           true,
 	"progress_closure_armed": true,
+	// Worker-finished kick render facts supplied by kick/render.go.
+	"can_resume_wait":       true,
+	"suppress_group_action": true,
 	// Coordinating mode transition/standing facts supplied by turn orientation and prompt assembly.
 	"direct_work_returns":    true,
 	"product_writes_allowed": true,

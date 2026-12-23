@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -189,7 +190,7 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 	if statErr == nil && info.IsDir() && directories {
 		return entry, nil
 	}
-	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", "MOVE_NOT_FOUND", "MOVE_IS_DIRECTORY", "MOVE_SYMLINK_ESCAPE", assertMoveWritePath)
+	resolved, err := assertMutationFileSource(ctx, t.Boundary, tctx, from, prof, "move", policycode.MoveNotFound, policycode.MoveIsDirectory, policycode.MoveSymlinkEscape, assertMoveWritePath)
 	if err != nil {
 		return projectpaths.Resolved{}, err
 	}
@@ -201,8 +202,8 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 
 // Only a rename on one physical history branch can keep the original file ID.
 func canRenameOutsideFile(tc tools.ToolContext, from, to string) bool {
-	srcRoot, _, srcOK := tc.RecordedLocation(from)
-	dstRoot, _, dstOK := tc.RecordedLocation(to)
+	srcRoot, _, srcOK := tc.RecordedWriteLocation(from)
+	dstRoot, _, dstOK := tc.RecordedWriteLocation(to)
 	if !srcOK || !dstOK || (!srcRoot.Outside && !dstRoot.Outside) {
 		return false
 	}

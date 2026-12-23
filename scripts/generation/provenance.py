@@ -7,6 +7,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parent
+REFERENCE_BACKEND_DIRS = {
+    "reference-swift": "swift-reference",
+    "reference-llama": "llama-reference",
+}
+MLX_SYS_INPUT_SUFFIXES = frozenset({".rs", ".c", ".cpp", ".h", ".hpp", ".cmake"})
+MLX_SYS_INPUT_NAMES = frozenset({"Cargo.toml", "CMakeLists.txt"})
+REFERENCE_INPUT_SUFFIXES = frozenset({".swift", ".cpp", ".h", ".resolved", ".patch"})
+REFERENCE_INPUT_NAMES = frozenset({"CMakeLists.txt"})
+
+
+def _is_build_input(path, *, suffixes, names):
+    return path.is_file() and (path.suffix in suffixes or path.name in names)
 
 
 def file_digest(path):
@@ -29,7 +41,7 @@ def source_identity(backend):
             sources["mlx-patch/" + path.name] = file_digest(path)
         vendor = ROOT.parents[1] / "lycaon/internal/decide/native/vendor/mlx-sys"
         for path in sorted(vendor.rglob("*")):
-            if path.is_file() and (path.suffix in {".rs", ".c", ".cpp", ".h", ".hpp", ".cmake"} or path.name in {"Cargo.toml", "CMakeLists.txt"}):
+            if _is_build_input(path, suffixes=MLX_SYS_INPUT_SUFFIXES, names=MLX_SYS_INPUT_NAMES):
                 sources["mlx-sys/" + str(path.relative_to(vendor))] = file_digest(path)
         sources["mlx-offline.cmake"] = file_digest(ROOT.parent / "toolchain/mlx-offline.cmake")
         sources["runtime.py"] = file_digest(ROOT / "runtime.py")
@@ -40,9 +52,14 @@ def source_identity(backend):
             sources[str(path.relative_to(ROOT))] = file_digest(path)
         sources["llama-reference/CMakeLists.txt"] = file_digest(ROOT / "llama-reference/CMakeLists.txt")
         return hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
-    directory = ROOT / ("swift-reference" if backend == "reference-swift" else "llama-reference")
-    paths = sorted(p for p in directory.rglob("*") if p.is_file() and (
-        p.suffix in {".swift", ".cpp", ".h", ".resolved", ".patch"} or p.name == "CMakeLists.txt"))
+    ref_dir_name = REFERENCE_BACKEND_DIRS.get(backend)
+    if not ref_dir_name:
+        raise ValueError(f"unsupported reference backend for source identity: {backend!r}")
+    directory = ROOT / ref_dir_name
+    paths = sorted(
+        p for p in directory.rglob("*")
+        if _is_build_input(p, suffixes=REFERENCE_INPUT_SUFFIXES, names=REFERENCE_INPUT_NAMES)
+    )
     sources = {str(path.relative_to(ROOT)): file_digest(path) for path in paths}
     sources["sources.json"] = file_digest(ROOT / "sources.json")
     return hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()

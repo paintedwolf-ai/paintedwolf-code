@@ -31,6 +31,7 @@ func TestAgentCommandLaunchDropsTheEngineEnvironment(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "ambient-credential")
 	t.Setenv("XDG_CACHE_HOME", "/xdg/cache")
 	t.Setenv("USER", "person")
+	t.Setenv("JAVA_TOOL_OPTIONS", "-Dambient=untrusted")
 	scratch := t.TempDir()
 	plan := AgentLaunch(LaunchAgentCommand, "fixture", &confine.Confinement{Workspaces: confine.WorkspaceRoots{SessionScratch: scratch}, Network: confine.NetworkDeny})
 	for name, opts := range map[string]ExecOpts{
@@ -50,10 +51,21 @@ func TestAgentCommandLaunchDropsTheEngineEnvironment(t *testing.T) {
 			if env["XDG_CACHE_HOME"] != "/xdg/cache" || env["USER"] != "person" || env["TMPDIR"] != enginepaths.ProgramTempUnder(scratch) || env["PATH"] == "" || env["PW_STAGE"] != "stage" {
 				t.Fatalf("agent launch lost plumbing, boundary or stage entries: %v", cmd.Env)
 			}
+			if option := env["JAVA_TOOL_OPTIONS"]; !strings.Contains(option, env["TMPDIR"]) || strings.Contains(option, "ambient") {
+				t.Fatalf("JVM temp does not use private scratch: %q", option)
+			}
 			if opts.InlineEnv != nil && env["PW_INLINE"] != "inline" {
 				t.Fatalf("agent launch lost the call's export: %v", cmd.Env)
 			}
 		})
+	}
+	for _, c := range []*confine.Confinement{nil, {}, {HostExecution: true, Workspaces: confine.WorkspaceRoots{SessionScratch: scratch}}} {
+		opts := ExecOpts{Launch: AgentLaunch(LaunchAgentCommand, "fixture", c)}
+		env, err := FinalProcessEnvironment(opts, nil)
+		testutil.FailErr(t, "configure unconfined or scratchless command", err)
+		if _, set := environmentOf(env)["JAVA_TOOL_OPTIONS"]; set {
+			t.Fatalf("installed VM options without confined scratch: %v", env)
+		}
 	}
 	host := &exec.Cmd{}
 	testutil.FailErr(t, "configure host environment", configureStageCmdEnv(host, ExecOpts{Launch: HostLaunch("maintenance")}, nil))
@@ -137,5 +149,22 @@ func TestServiceEnvYieldsToTheProgramsExport(t *testing.T) {
 	testutil.FailErr(t, "exported environment", err)
 	if got := environmentOf(env); got["ENGINE_HOST"] != "unix:///chosen.sock" || got["OTHER_HOST"] != "unix:///other.sock" {
 		t.Fatalf("program export did not win: %v", got)
+	}
+}
+
+// A service's client variable replaces a launch default of the same name, so
+// a program reading the first match sees the service's value.
+func TestServiceEnvReplacesTheLaunchDefault(t *testing.T) {
+	opts := ExecOpts{Launch: LaunchPlan{}.WithReducedEnvironment().WithExtraEnv("GOCACHE=/cache/go-build"), ServiceEnv: []string{"GOCACHE=/scratch/go-build"}}
+	env, err := FinalProcessEnvironment(opts, nil)
+	testutil.FailErr(t, "service environment", err)
+	var values []string
+	for _, entry := range env {
+		if value, ok := strings.CutPrefix(entry, "GOCACHE="); ok {
+			values = append(values, value)
+		}
+	}
+	if !slices.Equal(values, []string{"/scratch/go-build"}) {
+		t.Fatalf("GOCACHE entries %q, want only the service value", values)
 	}
 }

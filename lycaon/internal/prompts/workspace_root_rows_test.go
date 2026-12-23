@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestWorkspaceRootRowsMarkActiveRootByID(t *testing.T) {
@@ -78,6 +80,61 @@ func TestWorkspaceRootRowsCapsAtCollectionLimit(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRootRowsReservesSlotForActiveRootBeyondCap(t *testing.T) {
+	roots := make([]projectroot.RootRef, pongoplain.MaxCollectionItems+3)
+	for i := range roots {
+		roots[i] = projectroot.RootRef{
+			ID:       fmt.Sprintf("r%03d", i),
+			Label:    fmt.Sprintf("root-%03d", i),
+			Variable: fmt.Sprintf("root_%03d", i),
+			Path:     fmt.Sprintf("/abs/root-%03d", i),
+		}
+	}
+	roots[0].IsPrimary = true
+	activeIdx := pongoplain.MaxCollectionItems + 1
+
+	rows, omitted := prompts.WorkspaceRootRows(roots, roots[activeIdx].ID)
+	if len(rows) != pongoplain.MaxCollectionItems {
+		t.Fatalf("rows=%d want %d", len(rows), pongoplain.MaxCollectionItems)
+	}
+	if omitted != 3 {
+		t.Fatalf("omitted=%d want 3", omitted)
+	}
+	for i := range pongoplain.MaxCollectionItems - 1 {
+		if rows[i]["label"] != roots[i].Label || rows[i]["is_active"] != false {
+			t.Fatalf("row %d = %+v want %s inactive", i, rows[i], roots[i].Label)
+		}
+	}
+	last := rows[len(rows)-1]
+	if last["label"] != roots[activeIdx].Label || last["is_active"] != true {
+		t.Fatalf("last row = %+v want %s active", last, roots[activeIdx].Label)
+	}
+	if got := prompts.SiblingRootVariable(rows); got != "root_000" {
+		t.Fatalf("SiblingRootVariable = %q want root_000", got)
+	}
+}
+
+func TestSiblingRootVariableSelection(t *testing.T) {
+	primary := projectroot.RootRef{ID: "r1", Label: "app", Variable: "app", Path: "/abs/app", IsPrimary: true}
+	secondary := projectroot.RootRef{ID: "r2", Label: "web", Variable: "web", Path: "/abs/web"}
+
+	if got := prompts.SiblingRootVariable(nil); got != "" {
+		t.Fatalf("empty sibling = %q", got)
+	}
+	oneRows, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{primary}, "r1")
+	if got := prompts.SiblingRootVariable(oneRows); got != "" {
+		t.Fatalf("single root sibling = %q", got)
+	}
+	firstActive, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{primary, secondary}, "r1")
+	if got := prompts.SiblingRootVariable(firstActive); got != "web" {
+		t.Fatalf("first active sibling = %q want web", got)
+	}
+	secondActive, _ := prompts.WorkspaceRootRows([]projectroot.RootRef{primary, secondary}, "r2")
+	if got := prompts.SiblingRootVariable(secondActive); got != "app" {
+		t.Fatalf("second active sibling = %q want app", got)
+	}
+}
+
 func TestWorkspaceRootRowsEmptyRoots(t *testing.T) {
 	rows, omitted := prompts.WorkspaceRootRows(nil, "")
 	if rows == nil || len(rows) != 0 || omitted != 0 {
@@ -109,5 +166,35 @@ func TestMergeWorkspaceRootsVarsDelegatesToBuilder(t *testing.T) {
 	}
 	if _, ok := empty["project_dir"]; ok {
 		t.Fatalf("empty roots must not set project_dir: %+v", empty)
+	}
+}
+
+// The cross-root example names the first listed folder that is neither the
+// session folder nor readable only with exact approval.
+func TestSiblingRootVariableSkipsSessionAndApprovalFolders(t *testing.T) {
+	restricted, err := configdir.Root()
+	testutil.FailErr(t, "configdir.Root", err)
+	app := projectroot.RootRef{ID: "a", Label: "app", Variable: "app", Path: "/abs/app", IsPrimary: true}
+	web := projectroot.RootRef{ID: "w", Label: "web", Variable: "web", Path: "/abs/web"}
+	keys := projectroot.RootRef{ID: "k", Label: "keys", Variable: "keys", Path: restricted}
+	for _, c := range []struct {
+		name   string
+		roots  []projectroot.RootRef
+		active string
+		want   string
+	}{
+		{"single root", []projectroot.RootRef{app}, "a", ""},
+		{"sibling after session folder", []projectroot.RootRef{app, web}, "a", "web"},
+		{"session folder listed second", []projectroot.RootRef{app, web}, "w", "app"},
+		{"approval sibling skipped", []projectroot.RootRef{app, keys, web}, "a", "web"},
+		{"only approval siblings", []projectroot.RootRef{app, keys}, "a", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			vars := map[string]any{}
+			prompts.MergeWorkspaceRootsVars(vars, c.roots, c.active)
+			if got := vars["sibling_root_variable"]; got != c.want {
+				t.Fatalf("sibling_root_variable = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

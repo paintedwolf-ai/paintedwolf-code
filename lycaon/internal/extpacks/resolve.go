@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResolveInput is the pure Resolve argument set. Pack list order is ignored.
@@ -63,6 +64,8 @@ func Resolve(ctx context.Context, in ResolveInput) *EffectiveCatalog {
 	contributing := contributingFixpoint(packs, gates)
 	summaries, diags := summarizePacks(packs, desired, gates, contributing)
 	contributions, kindByID := collectContributions(packs, contributing)
+	contributions, platformDiags := refusePlatformCatalogs(contributions)
+	diags = append(diags, platformDiags...)
 	desired, ownDiags := refuseUnownable(desired, kindByID)
 	diags = append(diags, ownDiags...)
 	desired, contributions, floorDiags := applyProjectFloor(desired, in.Provenance, contributions, kindByID)
@@ -323,13 +326,13 @@ func summarizePacks(
 		switch pc.Kind {
 		case PackKindStock:
 			sum.InstallationState = "stock"
-			sum.InstallationScope = "stock"
+			sum.InstallationScope = wire.ExtensionInstallationScopeStock
 		case PackKindPath:
 			sum.InstallationState = "development"
-			sum.InstallationScope = "transitive"
+			sum.InstallationScope = wire.ExtensionInstallationScopeTransitive
 		default:
 			sum.InstallationState = "release"
-			sum.InstallationScope = "transitive"
+			sum.InstallationScope = wire.ExtensionInstallationScopeTransitive
 		}
 		if pc.Locked != nil {
 			sum.ResolvedRevision = pc.Locked.Revision
@@ -353,7 +356,7 @@ func summarizePacks(
 				sum.InstallationState = "pinned"
 			}
 			if strings.TrimSpace(row.Source) != "" && pc.Kind != PackKindStock {
-				sum.InstallationScope = "device"
+				sum.InstallationScope = wire.ExtensionInstallationScopeDevice
 				sum.Removable = true
 			}
 		}

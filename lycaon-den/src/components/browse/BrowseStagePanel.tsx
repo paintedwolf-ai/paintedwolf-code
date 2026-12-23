@@ -37,6 +37,7 @@ export type BrowseStagePanelProps = {
   contentReady?: () => boolean;
   /** Selects the vertical scroll host. */
   scrollHost: "main" | "content";
+  onBandChange?: (tokens: string) => void;
   testId?: string;
   /** Persisted detail-pane surface id. */
   detailSurface?: string;
@@ -54,7 +55,7 @@ export function BrowseStagePanel(props: BrowseStagePanelProps) {
     name: "browse-stage",
   });
   const bootAttrs = () => surfaceRevealDom(boot);
-  const bandRef = createLayoutBandRef(LAYOUT_BAND_SCALES.browseStage);
+  const bandRef = createLayoutBandRef(LAYOUT_BAND_SCALES.browseStage, tokens => props.onBandChange?.(tokens));
 
   const showBody = () => {
     if (!requireClient()) return true;

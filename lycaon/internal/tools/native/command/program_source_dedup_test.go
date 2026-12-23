@@ -28,16 +28,16 @@ func (m memorySourceCapture) OpenInput(context.Context, commandprogram.InputDest
 }
 
 func (m memorySourceCapture) Capture(_ context.Context, _ toolcontract.OperationInvocation, req commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
-	body, ok := m.files[req.Path]
+	body, ok := m.files[req.Path.Value]
 	if !ok {
-		return commandprogram.CapturedSource{}, fmt.Errorf("source %q not found", req.Path)
+		return commandprogram.CapturedSource{}, fmt.Errorf("source %q not found", req.Path.Value)
 	}
 	raw := []byte(body)
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
 	return commandprogram.CapturedSource{
 		Pin: toolcontract.SourcePin{
-			SourceID:       req.Path,
+			SourceID:       req.Path.Value,
 			Revision:       digest,
 			Representation: toolcontract.UTF8SourceBytes,
 			SHA256:         digest,
@@ -62,9 +62,9 @@ func echoTextOperation(name string) command.NativeOperation {
 				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					_, err := io.WriteString(streams.Output, text)
 					if err != nil {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 					}
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 				},
 			}, nil
 		},

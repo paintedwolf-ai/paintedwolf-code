@@ -1,20 +1,50 @@
 """Seal app-managed files, directories, links, resources and libraries together."""
+from __future__ import annotations
+
 import hashlib
 import os
 import posixpath
 from pathlib import Path, PurePosixPath
 import re
 import stat
+from typing import TypedDict
 
 FORMAT_VERSION = 2
 HEX_DIGEST = re.compile(r"^[0-9a-f]{64}$")
-PAYLOAD_KEYS = {"path", "kind", "mode", "sha256", "size", "target"}
+
+
+class PayloadEntry(TypedDict):
+    path: str
+    kind: str
+    mode: int
+    sha256: str | None
+    size: int | None
+    target: str | None
+
+
+class Executable(TypedDict):
+    path: str
+    sha256: str
+    size: int
+
+
+class PackageManifest(TypedDict):
+    format_version: int
+    package: str
+    version: str
+    architecture: str
+    install_root: str
+    executables: list[Executable]
+    payload: list[PayloadEntry]
+
+
+PAYLOAD_KEYS = PayloadEntry.__required_keys__
 
 
 def record(name: str, source: Path, canonical_modes: bool) -> dict:
     before = source.lstat()
-    row = {"path": name, "kind": None, "mode": stat.S_IMODE(before.st_mode),
-           "sha256": None, "size": None, "target": None}
+    row = PayloadEntry(path=name, kind="", mode=stat.S_IMODE(before.st_mode),
+                       sha256=None, size=None, target=None)
     if stat.S_ISLNK(before.st_mode):
         row.update(kind="symlink", mode=0o777, target=os.readlink(source))
     elif stat.S_ISDIR(before.st_mode):
@@ -58,8 +88,8 @@ def collect(sources: dict[str, Path], *, canonical_modes=False) -> list[dict]:
     for name in list(rows):
         for parent in PurePosixPath(name).parents:
             if str(parent) != ".":
-                rows.setdefault(str(parent), {"path": str(parent), "kind": "directory", "mode": 0o755,
-                                              "sha256": None, "size": None, "target": None})
+                rows.setdefault(str(parent), PayloadEntry(path=str(parent), kind="directory", mode=0o755,
+                                                          sha256=None, size=None, target=None))
     for name, row in rows.items():
         for parent in PurePosixPath(name).parents:
             if str(parent) != "." and rows[str(parent)]["kind"] != "directory":

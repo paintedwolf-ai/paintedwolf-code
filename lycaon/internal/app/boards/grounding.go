@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -66,7 +67,7 @@ func (r *Runtime) wireGroundingCoordinators() error {
 	}
 	ambientGate := coordgrounding.NewSimpleAmbientGroundingGate(groundingCfg)
 	ambientState := grounding.NewStateStore()
-	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Queue, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
+	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Tasks, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
 	ambientCoord.Events = r.deps.Events.Publisher
 	ambientCoord.Pipeline = r.deps.Sessions.Manager.ToolPolicy.Pipeline
 	ambientCoord.Names = r.WorkerRecords.NameByJob
@@ -83,12 +84,16 @@ func (r *Runtime) wireGroundingCoordinators() error {
 
 func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Findings = findings.NewSQLStore(r.deps.Storage.Database)
+	if r.deps.Events != nil && r.deps.Events.Outbox != nil {
+		r.Findings.SetEventOutbox(r.deps.Events.Outbox)
+	}
 	r.deps.Sessions.Manager.Workers.Notes.SetFindings(r.Findings)
 	r.deps.Sessions.Manager.SetPeerRejectionFeed(workeroutcomes.NewPeerRejectionFeed())
 	if r.deps.Workers.Cancel != nil {
 		r.deps.Workers.Cancel.Names = r.WorkerRecords
 	}
-	r.deps.Sessions.Manager.SetWorkerMessages(&workermessaging.Delivery{Records: r.WorkerRecords})
+	r.WorkerMessages = &workermessaging.Delivery{Records: r.WorkerRecords}
+	r.deps.Sessions.Manager.SetWorkerMessages(r.WorkerMessages)
 	r.deps.Sessions.Manager.SetWorkerNames(r.WorkerRecords.NameByJob)
 	if workers := r.deps.Sessions.Manager.Coordinator.Workers; workers != nil {
 		workers.RoundProvenance = func(ctx context.Context, jobID string) (string, int64, string, int64, bool, error) {
@@ -111,6 +116,7 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
+	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
 	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress, r.rootSessionKey)
 	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
 		return fmt.Errorf("update_progress tool: %w", err)
@@ -231,6 +237,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	shown := workerroster.NewShownQuestions()
 	r.AnswerDecision = &worker.AnswerDecisionService{
 		Queue:     r.deps.Workers.Queue,
+		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
 		Reject:    r.deps.Execution.Rejections,
@@ -259,7 +266,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
 	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries
 
-	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Queue, r.deps.Workers.Queue.Branches)
+	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Tasks, r.deps.Workers.Queue, r.deps.Workers.Investigations, r.deps.Workers.Queue.Branches)
 	r.deps.Sessions.Manager.SetWorkerRounds(r.deps.WorkersCfg.RoundPolicy())
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
@@ -300,12 +307,42 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		}
 		return ref.JobID, err == nil, err
 	})
+	reader := r.WorkerReader()
+	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
+		Records:      reader.Records,
+		Decisions:    reader.Decisions,
+		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		ApprovalWait: reader.ApprovalWait,
+	})
+	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {
+		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Tasks.ParentReads)
+	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{
+			ActiveIntentSince:  scope.ActiveIntentSince,
+			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
+			HasPlan:            scope.HasPlan,
+			HasPendingPlan:     scope.HasPendingPlan,
+			ResumedAssignment:  scope.ResumedAssignment,
+		})
+		if err != nil {
+			return workeroutcomes.AffordanceSnapshot{}, err
+		}
+		return workeroutcomes.AffordanceSnapshot{
+			Tools:          aff.ToolNames(),
+			ObservedKnown:  true,
+			ObservedRounds: aff.ObservedRounds,
+		}, nil
+	})
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
+	}
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)
@@ -325,7 +362,7 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 	}
 	attacher := toolhost.NewApprovalRationaleAttacher(toolhost.ApprovalRationaleDeps{
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
-		Workers:     r.deps.Workers.Queue,
+		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
 		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,

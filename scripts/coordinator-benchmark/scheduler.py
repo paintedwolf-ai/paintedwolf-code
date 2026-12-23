@@ -1,9 +1,16 @@
 """Admit episodes only when every shared execution resource has capacity."""
 import math
+import pathlib
+import sys
 import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
 
 
 def positive(value):
@@ -16,6 +23,7 @@ def execution_policy(models, providers, max_active=5, cloud_concurrency=2, overr
     positive(max_active)
     positive(cloud_concurrency)
     overrides = overrides or {}
+    local_kinds = vocab_catalog.provider_kinds_in_group("local")
     by_id = {p['id']: p for p in providers}
     used = {}
     requirements = {}
@@ -30,7 +38,7 @@ def execution_policy(models, providers, max_active=5, cloud_concurrency=2, overr
                 raise ValueError('provider requires an absolute endpoint')
             # Aliases on one server share capacity, including different API paths.
             key = (url.scheme.lower(), url.hostname.lower(), url.port or (443 if url.scheme == 'https' else 80))
-            used[provider['id']] = (key, provider['kind'] == 'ollama')
+            used[provider['id']] = (key, provider['kind'] in local_kinds)
     if set(overrides) - set(used):
         raise ValueError('provider limit names an unused provider')
     for value in overrides.values():
@@ -47,9 +55,9 @@ def execution_policy(models, providers, max_active=5, cloud_concurrency=2, overr
             raise ValueError('aliases for one endpoint have conflicting provider limits')
         limit = next(iter(limits), 1 if group['local'] else max_active)
         if group['local'] and limit != 1:
-            raise ValueError('Ollama endpoints require one episode at a time')
+            raise ValueError('Local endpoints require one episode at a time')
         resource = {'id': 'provider-' + str(len(resources)), 'providers': group['providers'],
-                    'kind': 'ollama' if group['local'] else 'cloud', 'max_active': limit,
+                    'kind': 'local' if group['local'] else 'cloud', 'max_active': limit,
                     'max_coordinators': 1 if group['local'] else min(cloud_concurrency, limit)}
         resources.append(resource)
         mapping.update({p: resource['id'] for p in group['providers']})

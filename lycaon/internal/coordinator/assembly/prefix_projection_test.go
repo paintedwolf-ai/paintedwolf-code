@@ -72,28 +72,20 @@ func TestKnownPrefixMatchesCompletionWithRootPolicyEnabled(t *testing.T) {
 	nestedPolicy := testPolicyMsg("r1", "sub/AGENTS.md", "Nested policy: sub/.")
 	overlayPolicy := testPolicyMsg("r1", ".paintedwolf/AGENTS.md", "Overlay policy.")
 	deps.AgentsMD = AgentsMD{
-		Index: func(context.Context, *api.Session) (api.Message, bool) {
-			return api.Message{
+		Index: func(context.Context, *api.Session, bool) AgentsMDIndex {
+			return AgentsMDIndex{Message: api.Message{
 				Role:      api.MessageRoleSystem,
 				Content:   "Available AGENTS.md files:\n- AGENTS.md\n- sub/AGENTS.md",
 				Origin:    api.MessageOriginProject,
 				Authority: api.ContentAuthorityDeveloper,
 				TrustTier: api.ContentTrustTierTrusted,
-			}, true
+			}}
 		},
 		RootPolicies: func(context.Context, *api.Session) AgentsMDPolicyDelivery {
-			return AgentsMDPolicyDelivery{
-				Messages:            []api.Message{rootPolicy, overlayPolicy},
-				ActiveRootID:        "r1",
-				ActiveRootHasNested: true,
-			}
+			return AgentsMDPolicyDelivery{Messages: []api.Message{rootPolicy, overlayPolicy}, ActiveRootID: "r1"}
 		},
 		Policies: func(context.Context, *api.Session, []api.Message) (AgentsMDPolicyDelivery, error) {
-			return AgentsMDPolicyDelivery{
-				Messages:            []api.Message{rootPolicy, nestedPolicy, overlayPolicy},
-				ActiveRootID:        "r1",
-				ActiveRootHasNested: true,
-			}, nil
+			return AgentsMDPolicyDelivery{Messages: []api.Message{rootPolicy, nestedPolicy, overlayPolicy}, ActiveRootID: "r1"}, nil
 		},
 	}
 	engine.SetDeps(deps)

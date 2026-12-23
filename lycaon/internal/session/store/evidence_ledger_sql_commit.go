@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func nextEvidenceOrdinal(ctx context.Context, q *db.Queries, sessionID, kind string) (int, error) {
@@ -44,7 +45,7 @@ func supersedePathsForRecord(ctx context.Context, q *db.Queries, sessionID, newH
 }
 
 // recordCanAffectExternalCustody reports whether a row with (kind, sourceTool, path)
-// can establish or replace external file custody in ExternalCustodyURLs.
+// can establish or replace external file custody in ExternalCustody.
 func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
@@ -53,12 +54,7 @@ func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 	case "delete", "http_response", "web":
 		return true
 	case "write":
-		switch strings.ToLower(strings.TrimSpace(sourceTool)) {
-		case "edit", "replace_lines", "jq_edit", "code_rewrite":
-			return false
-		default:
-			return true
-		}
+		return !toolcontract.IsClass(sourceTool, toolcontract.ClassPartialFileChange)
 	default:
 		return false
 	}
@@ -285,9 +281,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	}
 	metaLoaded := needCustody
 	if needCustody {
-		if urls := evidence.ExternalCustodyURLs(metaLedger, contentPaths); len(urls) > 0 {
-			evidence.ApplyExternalCustody(&rec, urls)
-		}
+		evidence.ApplyExternalCustody(&rec, evidence.ExternalCustody(metaLedger, contentPaths))
 	}
 	ordinal, err := nextEvidenceOrdinal(ctx, qtx, sessionID, rec.Kind)
 	if err != nil {
@@ -297,14 +291,14 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	patched := content
 	var highlightRecs []evidence.Record
 	var handle string
-	if strings.EqualFold(toolName, "summarize") {
+	tool := strings.ToLower(strings.TrimSpace(toolName))
+	if tool == toolcontract.ToolSummarize {
 		handle, patched, highlightRecs = evidenceSummarizeCommit(roots, content, rec, ordinal)
-	} else if strings.EqualFold(toolName, "capture_page") && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
+	} else if tool == toolcontract.ToolCapturePage && len(evidence.CaptureFrameHighlightRecords(content)) > 0 {
 		handle, patched, highlightRecs = evidenceCaptureFilmstripCommit(content, rec, ordinal)
 	} else {
 		handle = evidence.FormatHandle(rec.Kind, ordinal)
-		if strings.EqualFold(toolName, "read") || strings.EqualFold(toolName, "list_dir") ||
-			strings.EqualFold(toolName, "grep") || strings.EqualFold(toolName, "find") {
+		if _, mints := highlightMinters[tool]; mints {
 			ordinalCursor := map[string]int{rec.Kind: ordinal}
 			nextOrdinal := func(kind string) int {
 				ordinalCursor[kind]++
@@ -327,9 +321,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			if len(hPaths) == 0 && highlightRecs[i].Path != "" {
 				hPaths = evidence.DisplayPathsForRecord(highlightRecs[i])
 			}
-			if urls := evidence.ExternalCustodyURLs(metaLedger, hPaths); len(urls) > 0 {
-				evidence.ApplyExternalCustody(&highlightRecs[i], urls)
-			}
+			evidence.ApplyExternalCustody(&highlightRecs[i], evidence.ExternalCustody(metaLedger, hPaths))
 		}
 	}
 
@@ -355,7 +347,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			bumpSecretExposure(s, sessionID, hrec)
 		}
 	}
-	if strings.EqualFold(toolName, "read") {
+	if tool == toolcontract.ToolRead {
 		if marker, ok := secretExposureReadRecord(evidencePathArg(args)); ok {
 			inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, marker)
 			if err != nil {

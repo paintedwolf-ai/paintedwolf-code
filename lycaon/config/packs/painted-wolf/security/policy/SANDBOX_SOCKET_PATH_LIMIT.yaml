@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_LIMIT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: socket path count exceeds limit
 what: socket_paths supplied {{ paintedwolf.count }} entries; the request limit is {{ paintedwolf.limit }}.
 cause: The parser bounds the supplied list before deduplication. This count is not the number of distinct active grants.

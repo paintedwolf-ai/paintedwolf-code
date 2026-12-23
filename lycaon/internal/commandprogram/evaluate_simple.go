@@ -9,22 +9,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
-
-// EvaluatorBuiltin reports names the evaluator runs itself, before any
-// dispatch: control, status, test, variable and source built-ins.
-func EvaluatorBuiltin(name string) bool {
-	switch name {
-	case "true", "false", ":", "test", "[", "unset", "set", "source", "export", "read", "eval", "ulimit":
-		return true
-	}
-	return controlBuiltins[name]
-}
-
-// controlBuiltins change evaluator state rather than invoking an owner. They are
-// reserved: a function cannot shadow them.
-var controlBuiltins = map[string]bool{"exit": true, "return": true, "break": true, "continue": true}
 
 type catalogCommandEntry struct {
 	spec  toolcontract.CommandSpecification
@@ -87,7 +74,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f, word)
+		fields, err := f.e.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -166,14 +153,6 @@ func (f *frame) simple(ctx context.Context, s commandsurface.Statement, c comman
 	return signal{}, f.dispatch(ctx, s, fields, assigns)
 }
 
-func isCredentialOptionValueRole(role string) bool {
-	switch role {
-	case "credentials", "header", "body", "data", "part", "cookie":
-		return true
-	}
-	return false
-}
-
 func prefixAssignmentNames(assigns []assignment) map[string]bool {
 	if len(assigns) == 0 {
 		return nil
@@ -193,7 +172,7 @@ func refuseUnsetCredential(f *frame, s commandsurface.Statement, u UnsetExpansio
 		expected = "a bound variable (prefix assignments do not apply to this command's own words)"
 	}
 	return f.expansionRefusal(s.SyntaxLocation, &ExpansionError{
-		Code:                   codeSecretVariableUnset,
+		Code:                   policycode.SecretVariableUnset,
 		Span:                   u.Span,
 		Expected:               expected,
 		UnsetVariable:          u.Name,
@@ -220,7 +199,7 @@ func checkUnsetNativeCredentialSlots(f *frame, s commandsurface.Statement, bound
 		return err
 	}
 	for _, item := range bound.Items {
-		if item.Option == nil || !isCredentialOptionValueRole(item.Option.ValueRole) {
+		if item.Option == nil || !toolcontract.CommandValueRole(item.Option.ValueRole).Credential {
 			continue
 		}
 		for _, val := range item.Option.Values {
@@ -241,7 +220,7 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 		return nil
 	}
 	args := fields[1:]
-	if len(fields) >= 2 && fields[0].Value == "external" && fields[1].Value == "--" {
+	if len(fields) >= 2 && toolcontract.IsExternalLaunchForm(fields[0].Value) && fields[1].Value == "--" {
 		args = fields[2:]
 		if len(args) > 0 {
 			args = args[1:]
@@ -289,7 +268,7 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 
 func (f *frame) predicates() PredicateRuntime {
 	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f
+	runtime.Expansion, runtime.Scope = f.e.expander, f.scope()
 	if frame, ok := f.state.dispatch.(FramePredicates); ok {
 		runtime.Files = frame.PredicateFiles()
 	}
@@ -342,7 +321,14 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if err != nil {
 		return err
 	}
-	operation := "external"
+	if native {
+		if owner, ok := f.state.dispatch.(OperandRouting); ok && owner.DeviceOperand(spec, fields) {
+			spec = toolcontract.CommandSpecification{}
+			native = false
+		}
+	}
+	operation := toolcontract.ExternalLaunchForm()
+	launches := !native || spec.ProgramSelector
 	if native {
 		operation = spec.Name
 	}
@@ -350,13 +336,13 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	var bindErr error
 	if native {
 		bound, bindErr = f.e.ports.Binder.Bind(spec, fields)
-		if bindErr == nil && spec.Name != "external" {
+		if bindErr == nil && !launches {
 			if unsetErr := checkUnsetNativeCredentialSlots(f, s, bound, assigns); unsetErr != nil {
 				return unsetErr
 			}
 		}
 	}
-	if !native || spec.Name == "external" {
+	if launches {
 		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
 			return unsetErr
 		}
@@ -378,7 +364,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		gap = f.nativeGap(ctx, spec, argv, fields, assigns)
 		if gap == nil {
 			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
-			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.NoEffect}, bindErr)
+			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.EffectNone}, bindErr)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, bindErr)
 			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
 			return refusal
@@ -388,16 +374,16 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			return unsetErr
 		}
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		child.close(ctx)
 		return f.expansionRefusal(s.SyntaxLocation, err)
 	}
 	defer releaseEnvironment()
-	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
+	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var result toolcontract.ProducerResult
-	if native && spec.Name != "external" && gap == nil {
+	if !launches && gap == nil {
 		result, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
 		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && result.Status == 0); syncErr != nil {
 			child.settle(ctx, result, errors.Join(err, syncErr))
@@ -431,7 +417,7 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}
 		refusal := f.refuseLimit(loc, streamLimit.Limit, streamLimit.Observed)
-		child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: limitExceeded, EffectCertainty: result.EffectCertainty}, refusal)
+		child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: policycode.CommandLimitExceeded, EffectCertainty: result.EffectCertainty}, refusal)
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
@@ -534,12 +520,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 			return err
 		}
 		for _, word := range c.Words {
-			value, err := f.e.expander.ExpandScalar(ctx, g, word)
+			field, err := f.e.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
-			if name, val, hasValue := strings.Cut(value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val})
+			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.e.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}
@@ -596,12 +582,12 @@ func (f *frame) call(ctx context.Context, s commandsurface.Statement, fn declare
 		g.unit = fn.unit
 	}
 	if len(assigns) > 0 {
-		g.prefix = make(map[string]string, len(f.prefix)+len(assigns))
+		g.prefix = make(map[string]scalarAssignment, len(f.prefix)+len(assigns))
 		for name, value := range f.prefix {
 			g.prefix[name] = value
 		}
 		for _, a := range assigns {
-			g.prefix[a.name] = a.value
+			g.prefix[a.name] = a.scalar()
 		}
 	}
 	_, err = g.statement(ctx, decl.Body)
@@ -661,27 +647,27 @@ func (f *frame) setOptions(s commandsurface.Statement, fields Fields) error {
 // nativeGap is the gap an unsupported native form becomes when dispatch can
 // run the installed program instead; nil keeps the refusal.
 func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecification, argv *ArgvError, fields Fields, assigns []assignment) *toolcontract.NativeGap {
-	if argv.Code != argvOptionUnsupported && argv.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" {
+	if argv.Code.String() != policycode.CommandOptionUnsupported.String() && argv.Code != policycode.CommandNativeFormUnsupported {
 		return nil
 	}
 	gaps, ok := f.state.dispatch.(NativeGaps)
 	if !ok {
 		return nil
 	}
-	environment, releaseEnvironment, err := f.environment(ctx, assigns)
+	environment, unresolved, releaseEnvironment, err := f.environment(ctx, assigns)
 	if err != nil {
 		return nil
 	}
 	defer releaseEnvironment()
-	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code, Form: argv.Word}
-	if !gaps.GapLaunchable(OperationRequest{OperationID: "external", Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
+	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code.String(), Form: argv.Word}
+	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Gap: gap, StreamPreparation: f.io}) {
 		return nil
 	}
 	return gap
 }
 
 // hostRefusal writes a host refusal to the statement's stderr in shell voice.
-func (f *frame) hostRefusal(command, form, expected, code string) {
+func (f *frame) hostRefusal(command string, form string, expected string, code policycode.Code) {
 	if report := f.e.ports.Refusals; report != nil {
 		report(f.io.streams.Error, RefusalReport{Operation: command, Operand: form, Code: code, Expected: expected})
 	}

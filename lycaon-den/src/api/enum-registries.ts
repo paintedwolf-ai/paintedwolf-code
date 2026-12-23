@@ -6,12 +6,19 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AttachmentKind,
+  BriefingTextForm,
   CheckpointStatus,
+  CommandActivityPhase,
   MessageKind,
   ApprovalGrantCategory,
-  WorkerInstructionStatus,
+  PackageIdentityStatus,
+  WorkerMessageBlockReason,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
+  WorkerReplyState,
   WorkerResultDisposition,
+  WorkerRoundNextRefused,
   WorkerState,
   WorkerStateReason,
   WorkerStatus,
@@ -85,9 +92,24 @@ export function allWorkerResultDispositions(): readonly WorkerResultDisposition[
   return wireEnumValues<WorkerResultDisposition>("WorkerResultDisposition");
 }
 
-/** Every WorkerInstructionStatus on the wire. */
-export function allWorkerInstructionStatuses(): readonly WorkerInstructionStatus[] {
-  return wireEnumValues<WorkerInstructionStatus>("WorkerInstructionStatus");
+/** Every WorkerMessageReadState on the wire. */
+export function allWorkerMessageReadStates(): readonly WorkerMessageReadState[] {
+  return wireEnumValues<WorkerMessageReadState>("WorkerMessageReadState");
+}
+
+/** Every WorkerMessageBlockReason on the wire. */
+export function allWorkerMessageBlockReasons(): readonly WorkerMessageBlockReason[] {
+  return wireEnumValues<WorkerMessageBlockReason>("WorkerMessageBlockReason");
+}
+
+/** Every WorkerReplyState on the wire. */
+export function allWorkerReplyStates(): readonly WorkerReplyState[] {
+  return wireEnumValues<WorkerReplyState>("WorkerReplyState");
+}
+
+/** Every WorkerRoundNextRefused on the wire. */
+export function allWorkerRoundNextRefusals(): readonly WorkerRoundNextRefused[] {
+  return wireEnumValues<WorkerRoundNextRefused>("WorkerRoundNextRefused");
 }
 
 /** Every WorkerMessageSenderRole on the wire. */
@@ -115,6 +137,26 @@ export function allApprovalGrantCategories(): readonly ApprovalGrantCategory[] {
   return wireEnumValues<ApprovalGrantCategory>("ApprovalGrantCategory");
 }
 
+/** Every PackageIdentityStatus on the wire. */
+export function allPackageIdentityStatuses(): readonly PackageIdentityStatus[] {
+  return wireEnumValues<PackageIdentityStatus>("PackageIdentityStatus");
+}
+
+/** Every AttachmentKind on the wire. */
+export function allAttachmentKinds(): readonly AttachmentKind[] {
+  return wireEnumValues<AttachmentKind>("AttachmentKind");
+}
+
+/** Every BriefingTextForm on the wire. */
+export function allBriefingTextForms(): readonly BriefingTextForm[] {
+  return wireEnumValues<BriefingTextForm>("BriefingTextForm");
+}
+
+/** Every CommandActivityPhase on the wire. */
+export function allCommandActivityPhases(): readonly CommandActivityPhase[] {
+  return wireEnumValues<CommandActivityPhase>("CommandActivityPhase");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -124,9 +166,16 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerState",
   "WorkerStateReason",
   "WorkerResultDisposition",
-  "WorkerInstructionStatus",
+  "WorkerMessageReadState",
+  "WorkerMessageBlockReason",
+  "WorkerReplyState",
+  "WorkerRoundNextRefused",
   "WorkerMessageSenderRole",
   "WorkerSummaryStatus",
   "WorkflowRunStatus",
   "WorkflowBoundaryKind",
+  "PackageIdentityStatus",
+  "AttachmentKind",
+  "BriefingTextForm",
+  "CommandActivityPhase",
 ] as const;

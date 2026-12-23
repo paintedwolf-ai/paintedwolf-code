@@ -28,7 +28,7 @@ type OverlayToolDeps struct {
 func overlayJob(ctx context.Context, deps OverlayToolDeps, tool string, tctx tools.ToolContext, handle string, op workerstate.Operation) (jobID, resultHandle string, unlock func(), err error) {
 	ref, unlock, err := deps.Results.Result(ctx, coordinatorActor(tctx), handle, op)
 	if err != nil {
-		return "", "", nil, workerToolReject(tool, "", "", err, handle)
+		return "", "", nil, ToolRejectFromError(tool, "", "", err, handle)
 	}
 	return ref.JobID, handle, unlock, nil
 }
@@ -73,6 +73,11 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if !toolreach.FromContext(ctx).Known() && (len(tctx.Turn.TurnOfferedToolNames) > 0 || len(tctx.Turn.TurnOfferedToolSchemas) > 0) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 		}
+		// Landing changes nothing about how the worker stopped, so a failed read refuses before it.
+		stoppedWorker, stoppedWithWorkLeft, err := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
+		if err != nil {
+			return "", err
+		}
 		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
 		out.ResultHandle = resultHandle
 		if err == nil {
@@ -83,7 +88,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 			tctx.Effects.Out.Completion = overlayCompletion("overlay_promotion", out, "promoted")
 			tctx.Effects.Out.OverlayPromotion = out.OverlayPromotion
 		}
-		return formatOverlayPromoteHostContent(ctx, handle, out, err)
+		return formatOverlayPromoteHostContent(ctx, handle, out, stoppedWorker, stoppedWithWorkLeft && err == nil, err)
 	}); err != nil {
 		return err
 	}
@@ -99,6 +104,10 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		defer unlock()
 		captureWorkerSubject(tctx, deps.Merge.Queue, overlayID)
 		reason := strings.TrimSpace(stringArg(args["reason"]))
+		stoppedWorker, stoppedWithWorkLeft, err := deps.Results.Reader.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), handle)
+		if err != nil {
+			return "", err
+		}
 		out, err := deps.Merge.RejectOverlay(ctx, tctx.Identity.SessionID, overlayID, reason)
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.OwnerRef = strings.TrimSpace(out.OverlayID)
@@ -112,6 +121,9 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		}
 		out.Later = overlayHandles(ctx, deps.Merge.Names, out.Later)
 		out.Orphaned = overlayHandles(ctx, deps.Merge.Names, out.Orphaned)
+		if err == nil && stoppedWithWorkLeft {
+			out.Worker, out.WorkerStoppedWithWorkLeft = stoppedWorker, true
+		}
 		return formatOverlayRejectHostContent(ctx, handle, out, err)
 	}); err != nil {
 		return err
@@ -272,7 +284,7 @@ func intArg(raw any) int {
 	}
 }
 
-func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out api.WorkerMergeResult, runErr error) (string, error) {
+func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out api.WorkerMergeResult, stoppedWorker string, stoppedWithWorkLeft bool, runErr error) (string, error) {
 	reach := toolreach.FromContext(ctx)
 	if !reach.Known() {
 		reach = toolreach.Offered(nil)
@@ -287,6 +299,11 @@ func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out 
 			return "", runErr
 		}
 		return "", projErr
+	}
+	if stoppedWithWorkLeft {
+		projected.Worker = stoppedWorker
+		projected.WorkerStoppedWithWorkLeft = true
+		banners += "\n" + guidance.WorkersStoppedWithWorkLeft(ctx, stoppedWorker)
 	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayPromoteEventPrefix, projected, banners)
 	if err != nil {
@@ -305,6 +322,9 @@ func formatOverlayRejectHostContent(ctx context.Context, overlayID string, out a
 	banners, err := guidance.RenderOverlayParentRejectedBanners(ctx, overlayID, out.Orphaned)
 	if err != nil {
 		return "", err
+	}
+	if out.WorkerStoppedWithWorkLeft {
+		banners += "\n" + guidance.WorkersStoppedWithWorkLeft(ctx, out.Worker)
 	}
 	content, err := projectcontrol.FormatOverlayHostToolContent(hostmarker.OverlayRejectEventPrefix, out, banners)
 	if err != nil {

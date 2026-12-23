@@ -81,6 +81,7 @@ type Workers struct {
 	sessions   sessionstore.SessionRepository
 	transcript sessionstore.TranscriptRepository
 	queue      worker.WorkerQueue
+	tasks      worker.WorkerTasks
 	branches   *worker.BranchService
 	verify     VerifyWorker
 	read       ReadWorker
@@ -89,15 +90,15 @@ type Workers struct {
 	locks      sync.Map
 }
 
-func NewWorkers(root string, sessions *sessionstore.Repositories, queue worker.WorkerQueue, branches *worker.BranchService, verify VerifyWorker, read ReadWorker, decisions sessiondecisions.Store, fallback worker.WorkerExecutor) (*Workers, error) {
-	if !configdir.IsHarnessChannel() || sessions == nil || queue == nil || branches == nil || verify == nil || read == nil || decisions == nil || fallback == nil {
+func NewWorkers(root string, sessions *sessionstore.Repositories, queue worker.WorkerQueue, tasks worker.WorkerTasks, branches *worker.BranchService, verify VerifyWorker, read ReadWorker, decisions sessiondecisions.Store, fallback worker.WorkerExecutor) (*Workers, error) {
+	if !configdir.IsHarnessChannel() || sessions == nil || queue == nil || tasks == nil || branches == nil || verify == nil || read == nil || decisions == nil || fallback == nil {
 		return nil, fmt.Errorf("scripted workers require an isolated harness and worker services")
 	}
 	root = filepath.Join(root, "worker-scripts")
 	if err := os.MkdirAll(filepath.Join(root, "outcomes"), 0o700); err != nil {
 		return nil, err
 	}
-	return &Workers{root: root, sessions: sessions.Sessions, transcript: sessions.Transcript, queue: queue, branches: branches, verify: verify, read: read, decisions: decisions, fallback: fallback}, nil
+	return &Workers{root: root, sessions: sessions.Sessions, transcript: sessions.Transcript, queue: queue, tasks: tasks, branches: branches, verify: verify, read: read, decisions: decisions, fallback: fallback}, nil
 }
 
 // Install binds the fixture's scripts to the prepared children and the parent.
@@ -149,7 +150,7 @@ func (w *Workers) Execute(ctx context.Context, task api.WorkerTask, run worker.W
 		return api.WorkerResult{}, err
 	}
 	if task.ChildSessionID == "" {
-		if current, ok := w.queue.Get(task.ID); ok && current != nil && current.ParentSessionID == task.ParentSessionID {
+		if current, ok := w.tasks.Get(task.ID); ok && current != nil && current.ParentSessionID == task.ParentSessionID {
 			task.ChildSessionID = current.ChildSessionID
 		}
 	}
@@ -364,7 +365,7 @@ func (w *Workers) executeStage(ctx context.Context, child *api.Session, task api
 			return api.WorkerResult{}, err
 		}
 		return api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: stage.Question,
-			CompletionReport: &api.WorkerCompletionReport{LegStatus: "blocked", RemainingRisk: []string{"A decision is required before the change can be finished."}}}, nil
+			CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked, RemainingRisk: []string{"A decision is required before the change can be finished."}}}, nil
 	case StageFailed:
 		return api.WorkerResult{}, &worker.PermanentExecutionError{Err: ScriptedFailure{Code: stage.Code}}
 	}
@@ -405,12 +406,12 @@ func (w *Workers) deliverWrite(ctx context.Context, child *api.Session, task api
 	if proof == nil || proof.Verdict != api.SourceVerdictPassed {
 		return api.WorkerResult{}, fmt.Errorf("scripted delivery verification did not pass")
 	}
-	return api.WorkerResult{Status: "complete", Summary: "The requested change is complete and the supplied tests pass.",
-		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", FilesModified: sortedPaths(delivery.Files), RemainingRisk: []string{"Changes have not been integrated."}}}, nil
+	return api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "The requested change is complete and the supplied tests pass.",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, FilesModified: sortedPaths(delivery.Files), RemainingRisk: []string{"Changes have not been integrated."}}}, nil
 }
 
 func (w *Workers) deliverRead(ctx context.Context, child *api.Session, task api.WorkerTask, run worker.WorkerRunContext, findings []Finding) (api.WorkerResult, error) {
-	report := &api.WorkerCompletionReport{LegStatus: "complete"}
+	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete}
 	for _, finding := range findings {
 		_, content, err := w.read(ctx, child, &task, finding.Path)
 		if err != nil {
@@ -422,7 +423,7 @@ func (w *Workers) deliverRead(ctx context.Context, child *api.Session, task api.
 		}
 		report.Findings = append(report.Findings, api.WorkerCompletionFinding{Path: finding.Path, Line: finding.Line, Excerpt: excerpt, Note: finding.Note})
 	}
-	return api.WorkerResult{Status: "complete", Summary: "The survey is complete; findings cite the observed lines.", CompletionReport: report}, nil
+	return api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "The survey is complete; findings cite the observed lines.", CompletionReport: report}, nil
 }
 
 // excerptLine reads the cited line from file bytes, not the JSON tool envelope.

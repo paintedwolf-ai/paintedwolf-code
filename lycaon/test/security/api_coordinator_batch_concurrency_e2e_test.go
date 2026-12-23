@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -57,7 +58,7 @@ func TestHTTPCoordinatorBatchThreeTasksAndFollowUpE2E(t *testing.T) {
 		t.Fatalf("coordinator requests = %d want 2 (batch and follow-up)", len(recording.AllRequests()))
 	}
 
-	inFlight, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
+	inFlight, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	if len(inFlight) != 3 {
 		t.Fatalf("in-flight jobs = %d want 3", len(inFlight))
@@ -101,8 +102,8 @@ func TestHTTPCoordinatorBatchCapRejectE2E(t *testing.T) {
 	if enqueued != wantCap {
 		t.Fatalf("enqueued = %d want %d before cap reject", enqueued, wantCap)
 	}
-	if !strings.Contains(flattenMessages(msgs), workeradmission.CoordinatorWorkerInFlightCode) {
-		t.Fatalf("expected %s over HTTP on cap exceed, transcript:\n%s", workeradmission.CoordinatorWorkerInFlightCode, flattenMessages(msgs))
+	if !strings.Contains(flattenMessages(msgs), policycode.CoordinatorWorkerInFlight.String()) {
+		t.Fatalf("expected %s over HTTP on cap exceed, transcript:\n%s", policycode.CoordinatorWorkerInFlight, flattenMessages(msgs))
 	}
 }
 
@@ -124,7 +125,7 @@ func TestHTTPCoordinatorBatchWorkersOnPackBoardE2E(t *testing.T) {
 	acceptPromptHTTP(t, h.Server, sess.ID, "HTTP_ROSTER")
 	waitTaskEnqueueCountHTTP(t, h.Server, sess.ID, 2)
 
-	jobs, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	wantJobs := map[string]string{}
 	for _, job := range jobs {

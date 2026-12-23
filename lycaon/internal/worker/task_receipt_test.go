@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -101,7 +103,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	bpContent := "# Plan\n<!-- lycaon:tasks [{\"id\":\"leg-1\",\"title\":\"Build API\",\"agent_type\":\"repo-researcher\",\"scope\":\"read\",\"files\":[\"internal/api.go\"]}] -->\n"
 	plans := readyBlueprintApproval{doc: &api.Blueprint{Path: "plan.md", Content: bpContent}}
 
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	planDeps := plantest.Deps(records)
 	planDeps.Plans, planDeps.Approvals, planDeps.WorkflowReady = plans, plans, plans
 	planSvc := plantest.New(t, planDeps)
@@ -134,7 +136,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": strings.Repeat("x", 65), "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected invalid name reject, got %v", err)
 	}
 
@@ -142,7 +144,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": "wrong-name", "brief": taskBrief("inspect"), "workflow_work_id": "leg-1", "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected planned name mismatch reject, got %v", err)
 	}
 
@@ -169,13 +171,15 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		t.Fatalf("explicit files mismatch: %v", enqueued.Files)
 	}
 
-	q := worker.NewSQLServices(sqlDB, 1).Queue
+	services := worker.NewSQLServices(sqlDB, 1)
+	q := services.Queue
 	q.SetWorkflowDomains(&worker.WorkflowDomains{Runs: receiptWorkflowChecker{}, Tasks: receiptWorkflowChecker{}})
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: q},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    q.ReleaseAdmitted,
+		Cancel:     q.Cancel,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
@@ -199,19 +203,80 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(wReg, worker.WorkerToolDeps{
 		Ops:   ops,
 		Queue: q,
+		Tasks: services.Tasks,
 		Plan:  planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+			if task != nil && task.Prompt != "" {
+				return task.Prompt, nil
+			}
+			return brief.Goal, nil
+		},
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"
 			return nil
 		},
 	}))
+	aff, err := ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe planned worker roster", err)
 	tctx.Identity.ToolCallID = "instruct-planned-1"
+	tctx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	_, err = wReg.Run(t.Context(), worker.InstructWorkerTool, map[string]any{
 		"worker": plannedName, "instructions": "re-check internal/api.go",
 	}, tctx)
 	testutil.FailErr(t, "instruct planned worker", err)
 	if !boundInstruct {
 		t.Fatal("expected BindWorkflowTask on planned worker instruction")
+	}
+}
+
+// closeWhenQueued closes the session's one worker once its job is queued.
+type closeWhenQueued struct {
+	worker.WorkerQueue
+	queued func(jobID string)
+}
+
+func (q closeWhenQueued) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+	id, err := q.WorkerQueue.Enqueue(ctx, task)
+	if err == nil {
+		q.queued(id)
+	}
+	return id, err
+}
+
+// A worker closed while its first job is being queued leaves no job behind and
+// reports no outcome beyond the task call's own refusal.
+func TestTaskRefusedItsFirstRoundEndsTheQueuedJob(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := taskStore(t, dir, "parent-1")
+	records := workerrecords.New(sqlDB)
+	actor := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
+	tasks := worker.NewSQLServices(sqlDB, 4).Tasks
+	var queued string
+	reg := taskTool(t, sqlDB, func(q worker.WorkerQueue) worker.WorkerQueue {
+		return closeWhenQueued{q, func(jobID string) {
+			queued = jobID
+			w, err := records.Resolve(t.Context(), actor, "surveyor")
+			testutil.FailErr(t, "resolve worker", err)
+			_, err = records.Close(t.Context(), actor, workerrecords.Op{ID: "close"}, w.ID, "no longer needed")
+			testutil.FailErr(t, "close worker", err)
+		}}
+	}, worker.TaskToolDeps{})
+	tctx := toolContext("parent-1", dir)
+	tctx.Identity.ToolCallID = "call-1"
+	_, err := reg.Run(t.Context(), "task", map[string]any{
+		"agent_type": "repo-researcher", "name": "surveyor", "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
+	}, tctx)
+	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
+		t.Fatalf("task err = %v, want the closed worker's refusal", err)
+	}
+	job, ok := tasks.Get(queued)
+	if !ok || job.Status != api.WorkerStatusCanceled {
+		t.Fatalf("queued job = %+v, want it ended", job)
+	}
+	pending, err := tasks.ListPendingOutcomes(t.Context())
+	testutil.FailErr(t, "pending outcomes", err)
+	if len(pending) != 0 {
+		t.Fatalf("pending outcomes = %+v, want none", pending)
 	}
 }

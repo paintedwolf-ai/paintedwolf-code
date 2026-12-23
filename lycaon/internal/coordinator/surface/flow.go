@@ -8,7 +8,12 @@ const (
 	FlowCmpGt0
 	FlowCmpPresent
 	FlowCmpAbsent
+	flowCmpCount
 )
+
+func (c FlowComparator) valid() bool {
+	return c >= 0 && c < flowCmpCount
+}
 
 // FlowCondition is one ANDed predicate in a rule when block.
 type FlowCondition struct {

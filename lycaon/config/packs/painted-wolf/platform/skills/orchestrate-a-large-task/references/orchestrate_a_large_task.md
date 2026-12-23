@@ -24,7 +24,7 @@ Dispatch steps are coordinator-only: workers apply decomposition, dependency, an
 8. Add a recommended worker procedure to `brief.constraints` when one listed skill clearly fits: `Recommended procedure: use the <name> skill.` This does not replace a complete brief. Do not prescribe a skill because its name is adjacent to the topic, and do not invent a task argument for skills.{% else %}7. Report likely starting paths, focus hints, and any producer this work must follow to the parent.
 8. Name a fitting skill in your report when the parent should recommend one.{% endif %}
 9. Keep dependent stages sequential{% if profile_has_task %}; when a consumer must start only after a producer's changes land, name the producer workers in `after_workers`{% endif %}.{% if profile_has_record_finding %} Workers may exchange short grounded findings via `record_finding`, but a message arriving after a design choice is not a prerequisite.{% endif %}
-10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, send partial work back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, and verify the combined result once no worker is running.
+10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, send back a worker that stopped with work left{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, and verify the combined result once no worker is running.
 
 ## Sizing by shape
 
@@ -43,13 +43,13 @@ Use these shapes to identify useful assignments. Group small related outputs whe
 | Deep single thread — sequential diagnosis or one assigned deep edit path that materially benefits from isolation, a worker-only capability, or extra context | 1 |
 | Throwaway / bounded — smoke, verify, single-path check | 1 per check |
 
-Useful independent workers can overlap within the host cap; duration and shared resources still determine latency. The host wakes you per envelope. Start independent outcomes together; sequence workers for dependencies you can name. Reuse an idle worker when follow-on work touches paths it already knows; start a new worker for unrelated work.
+Useful independent workers can overlap within the host cap; duration and shared resources still determine latency. The host wakes you when a worker finishes or needs you. Start independent outcomes together; sequence workers for dependencies you can name. Reuse an idle worker when follow-on work touches paths it already knows; start a new worker for unrelated work.
 
-A long round is not a failed one. A worker that cannot finish reports what remains in its result; direct that worker to continue{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, or re-scope the work.
+A long round is not a failed one. A worker that cannot go on reports what it needs in its result; direct that worker to continue{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}, or re-scope the work.
 
 ## Stopping rule
 
-Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send a partial worker back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
+Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send back a worker that stopped with work left at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
 
 ## Dispatch shape
 

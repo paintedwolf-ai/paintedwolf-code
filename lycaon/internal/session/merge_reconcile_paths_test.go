@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -31,8 +34,9 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(src, []byte("package main\n"), 0o644))
 
 	profiles := []sandbox.ToolProfile{{
-		ID:         "coordinator",
-		WriteGlobs: []string{settingsoverlay.Rel("blueprints/**")},
+		ID:                   "coordinator",
+		WriteGlobs:           []string{settingsoverlay.Rel("blueprints/**")},
+		MergeReconcileWrites: true,
 	}}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 
@@ -67,7 +71,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 	testutil.FailErr(t, "evaluate stock catalog", err)
 	got := ""
 	if result != nil && result.Decision != nil && result.Decision.Effect == oarcore.EffectBlock {
-		got = result.Decision.Code
+		got = result.Decision.Code.String()
 	}
 	if got != code {
 		t.Fatalf("catalog block = %q, want %q", got, code)
@@ -76,7 +80,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 
 func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
 	sess := &api.Session{ID: "catalog-stacked-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	job, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 	testutil.FailErr(t, "enqueue base", err)
@@ -84,12 +88,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	testutil.FailErr(t, "enqueue running base", err)
 	for _, tc := range []struct{ name, base, agent, mode, code string }{
 		{"valid", job, "implementer", "write", ""},
-		{"running", running, "implementer", "write", workeradmission.OverlayBaseNotPendingCode},
-		{"missing", "absent", "implementer", "write", workeradmission.OverlayBaseMissingCode},
-		{"scope rejected before base lookup", "absent", "path-explorer", "write", workeradmission.TaskScopeProfileReadOnlyCode},
+		{"running", running, "implementer", "write", policycode.OverlayBaseNotPending.String()},
+		{"missing", "absent", "implementer", "write", policycode.OverlayBaseMissing.String()},
+		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
+			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{qReads, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
 			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code)
 		})
 	}
@@ -97,12 +101,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 
 // finishedBase reports one queued worker as finished and awaiting promotion.
 type finishedBase struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	id string
 }
 
 func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := f.SQLQueue.Get(id)
+	task, ok := f.TaskReads.Get(id)
 	if ok && task != nil && id == f.id {
 		finished := *task
 		finished.MergeStatus = api.WorkerMergeStatusPending
@@ -113,18 +117,18 @@ func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
 
 func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
 	sess := &api.Session{ID: "catalog-cap-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	_, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "path-explorer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	testutil.FailErr(t, "enqueue read worker", err)
 	for _, cap := range []int{1, 2} {
-		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: q, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
+		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: qReads, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
 		if gc.Workers.WorkersIdle || gc.Workers.ActiveReadCount != 1 || gc.Workers.ActiveWriteCount != 0 {
 			t.Fatalf("roster facts: idle=%v read=%d write=%d", gc.Workers.WorkersIdle, gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount)
 		}
 		code := ""
 		if cap == 1 {
-			code = workeradmission.CoordinatorWorkerInFlightCode
+			code = policycode.CoordinatorWorkerInFlight.String()
 		}
 		requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, code)
 	}
@@ -139,7 +143,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 		gc.PutRejectData(code, map[string]any{"grounding_verdict": code, "leg_id": "fixture-leg", "worker": worker, gapFact: true})
 		result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
 		testutil.FailErr(t, "evaluate grounding refusal", err)
-		if result.Decision == nil || result.Decision.Code != code || result.Decision.Effect != oarcore.EffectBlock || result.Decision.Copy == nil {
+		if result.Decision == nil || result.Decision.Code.String() != code || result.Decision.Effect != oarcore.EffectBlock || result.Decision.Copy == nil {
 			t.Fatalf("closeout decision = %+v", result.Decision)
 		}
 		return result.Decision.Copy["cause"]
@@ -152,7 +156,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 				grounding.ObserveVerdict(gc, grounding.GroundingVerdict{Code: code, LegID: "fixture-leg"})
 				result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gc)
 				testutil.FailErr(t, "evaluate escalation notice", err)
-				if result.Decision == nil || result.Decision.Effect != oarcore.EffectNudge || result.Decision.Code != code {
+				if result.Decision == nil || result.Decision.Effect != oarcore.EffectNudge || result.Decision.Code.String() != code {
 					t.Fatalf("post-turn advisory = %+v", result.Decision)
 				}
 			} else {
@@ -184,6 +188,9 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	cancel()
 	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
 		t.Fatalf("canceled inspection continued: %v", paths)
+	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled inspection error = %v", err)
 	}
 	if !session.OverlayAwaitingPromote(ctx, task) {
 		t.Fatal("canceled inspection treated unresolved work as clean")
@@ -317,6 +324,11 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote without changes")
 	}
+	proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{})
+	testutil.FailErr(t, "inspect unchanged overlay", err)
+	if status, _, refs := workercompletion.SourceEvidenceView(proof); proof.Changed != nil || proof.WorkspaceDirty || status != workercompletion.EvidenceStatusSatisfied || len(refs) != 0 {
+		t.Fatalf("unchanged overlay has unexpected evidence: %+v %s %v", proof, status, refs)
+	}
 }
 
 func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
@@ -332,6 +344,9 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected false when branch directory is missing")
+	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{}); err == nil {
+		t.Fatal("missing overlay was treated as unchanged")
 	}
 }
 

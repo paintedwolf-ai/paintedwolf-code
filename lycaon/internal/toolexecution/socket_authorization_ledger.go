@@ -18,7 +18,7 @@ func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.T
 		sockets = append(sockets, authzledger.CapabilitySocket{
 			ApprovedPath: g.ApprovedPath,
 			ResolvedPath: g.ResolvedPath,
-			Scope:        "current_action",
+			Scope:        confine.SocketScopeCurrentAction.LedgerValue(),
 		})
 	}
 	_ = e.Approvals.authzRecorder.AppendCapabilityRecord(ctx, authzledger.CapabilityRecord{
@@ -34,10 +34,11 @@ func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.T
 // call's one card reviewed, as the socket's own card records it.
 func (e *Capabilities) recordComposedSocketDecisions(ctx context.Context, tc tools.ToolContext, tool string, reviews []*hitl.PreparedApproval, allowed bool) {
 	for _, review := range reviews {
-		if review.Request.SocketCapability == nil {
+		sock := hitl.PayloadAs[*hitl.SocketCapability](review.Request.Payload)
+		if sock == nil {
 			continue
 		}
-		for _, target := range review.Request.SocketCapability.Targets {
+		for _, target := range sock.Targets {
 			grant := confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}
 			e.recordCapabilityDecision(ctx, tc, tool, grant, allowed, authzledger.AuthorizationSourceHuman)
 		}
@@ -68,7 +69,7 @@ func (e *Capabilities) recordCapabilityDecision(ctx context.Context, tc tools.To
 		Sockets: []authzledger.CapabilitySocket{{
 			ApprovedPath: grant.ApprovedPath,
 			ResolvedPath: grant.ResolvedPath,
-			Scope:        "current_action",
+			Scope:        confine.SocketScopeCurrentAction.LedgerValue(),
 		}},
 	})
 }

@@ -19,21 +19,20 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 // silentMutators write an event-carrying table outside any announcing
 // transaction, each with the reason the write needs no event of its own.
 var silentMutators = []invariants.Exemption{
-	// Worker rounds settle inside job completion and cancellation, which
-	// announce the job; no event payload carries a round.
-	{Key: "internal/workerrecords/rounds.go:AdmitRound", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
-	{Key: "internal/workerrecords/rounds.go:StartRound", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
 	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
+	{Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
+	{Key: "internal/workerrecords/workers.go:RequestStop", Reason: "records the stop that keeps a worker from starting another round; the round's job announces its own cancellation"},
 	{Key: "internal/workerrecords/workers.go:Close", Reason: "closes a worker; the roster drops it on the next request"},
 	{Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
+	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
 
 	// Path reservations.
 	{Key: "internal/call/sql_store.go:InsertReservation", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},
@@ -87,13 +86,24 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/rewind.go:PrepareRewind", Reason: "opens a rewind operation row"},
 	{Key: "internal/session/store/rewind.go:SetRewindPhase", Reason: "advances a rewind operation's phase"},
 	{Key: "internal/session/store/rewind.go:DeleteRewindOperation", Reason: "removes a committed rewind's internal recovery receipt after retention"},
+	// Pending compaction enrichments are private internal staging rows until
+	// PromotePendingCompactionEnrichment atomically publishes them and enqueues the transition.
+	{Key: "internal/session/store/compaction_view.go:stagePendingCompactionEnrichment", Reason: "stages a private pending compaction enrichment off the active view and wire; PromotePendingCompactionEnrichment announces atomically on promotion"},
+	{Key: "internal/session/store/compaction_view.go:discardPendingCompactionEnrichment", Reason: "clears a private unstaged or superseded pending compaction enrichment without mutating active session state or emitting a wire transition"},
+	{Key: "internal/session/store/spill_refs.go:writePendingCompactionSpillRefs", Reason: "pins private spill-artifact references for a staged pending compaction enrichment until promotion or discard"},
 	{Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
 	{Key: "internal/session/decisions/sql.go:Clear", Reason: "removes a decision after the worker resumes"},
+
+	// Mid-turn note repair targets are internal coordinator state with no wire
+	// event of their own; PublishMidTurnNoteRepairTx announces only the
+	// appended agent_note transcript message.
+	{Key: "internal/session/store/mid_turn_note_repairs.go:CreatePendingMidTurnNoteRepair", Reason: "records an internal pending mid-turn note repair target; no wire event carries repair targets"},
+	{Key: "internal/session/store/mid_turn_note_repairs.go:RetirePendingMidTurnNoteRepair", Reason: "retires an internal pending mid-turn note repair target; no wire event carries repair targets"},
+	{Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
 	{Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
-	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "records that a worker outcome reached its parent; the parent's transcript append announces the delivery"},
 	{Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},
 	{Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},
 	{Key: "internal/workflow/persistence/verdicts.go:MarkVerdictEvidencePublished", Reason: "marks the internal accepted receipt's evidence delivery; the verdict commit already announced the run projection"},

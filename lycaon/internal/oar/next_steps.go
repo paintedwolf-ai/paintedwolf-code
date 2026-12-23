@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -51,6 +52,10 @@ type NextStep struct {
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
+	// Operands are Program word positions whose rendered value is a command
+	// word the host already quoted, such as a database operand; it is shown
+	// verbatim so its variable expands.
+	Operands []int `yaml:"operands,omitempty"`
 	// Pick maps dotted argument paths to list facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
@@ -143,6 +148,11 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 			return fmt.Errorf("%s: %q is not a native program", where, step.Program[0])
 		}
 	}
+	for _, i := range step.Operands {
+		if i < 1 || i >= len(step.Program) {
+			return fmt.Errorf("%s: operand %d is not an argument of the program", where, i)
+		}
+	}
 	if len(step.Probe) > 0 && (len(step.Program) == 0 || step.Probe[0] != step.Program[0]) {
 		return fmt.Errorf("%s: probe must check the step's own program", where)
 	}
@@ -152,7 +162,7 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 	if err := l.checkWhen(step.When); err != nil {
 		return fmt.Errorf("%s: when: %w", where, err)
 	}
-	names, err := nextStepRefs(step)
+	names, err := step.FactReferences()
 	if err != nil {
 		return fmt.Errorf("%s: %w", where, err)
 	}
@@ -280,7 +290,9 @@ func nativeProgramKnown(name string) bool {
 	return false
 }
 
-func nextStepRefs(step NextStep) ([]string, error) {
+// FactReferences returns the facts used by this step's condition,
+// messages, commands, and arguments.
+func (step NextStep) FactReferences() ([]string, error) {
 	var refs []string
 	if when := strings.TrimSpace(step.When); when != "" {
 		names, err := oarcore.ConditionReferences(when)
@@ -288,7 +300,7 @@ func nextStepRefs(step NextStep) ([]string, error) {
 			return nil, err
 		}
 		for _, name := range names {
-			if _, fact := publishedFacts[name]; fact {
+			if _, fact := catalogueFacts[name]; fact {
 				refs = append(refs, name)
 			}
 		}
@@ -374,7 +386,7 @@ type ResolvedSteps struct {
 func assembleNextStepFacts(prefix string, steps []NextStep, gc *GuardContext, failed map[string]error) {
 	for i, step := range steps {
 		branch := fmt.Sprintf("%s[%d]", prefix, i)
-		refs, err := nextStepRefs(step)
+		refs, err := step.FactReferences()
 		if err == nil {
 			err = AssembleFacts(gc, refs)
 		}
@@ -402,7 +414,11 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	}
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
-	facts := activation(gc)
+	facts, actErr := ProjectActivation(gc)
+	if actErr != nil {
+		out.Err = actErr
+		return out
+	}
 	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
 	var sentences []string
 	for i, step := range r.NextSteps.Steps {
@@ -482,12 +498,11 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		return "", nil
 	}
 	hasGuard := strings.TrimSpace(step.When) != ""
-	holder := newEvalHolder(gc, nil, nil)
-	applies, guardFacts, err := evalCondition(holder, step.When, gc)
+	applies, inputs, err := evalCondition(newEvalHolder(gc, nil, nil), step.When, gc, nil, false)
 	switch {
 	case hasGuard && err == nil:
 		recordRuleBranch(sr.recorder, ruleID, branchPrefix+".when", stepIndex, gc, applies)
-		observeRuleCondition(sr.recorder, ruleID, branchPrefix+".when", step.When, nil, holder, gc, guardFacts, applies)
+		observeRuleCondition(sr.recorder, ruleID, branchPrefix+".when", step.When, inputs, gc, applies)
 	case hasGuard:
 		observeRuleError(sr.recorder, ruleID, branchPrefix+".when", step.When, false, gc, err)
 	}
@@ -588,7 +603,10 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call := toolreach.ProgramCall(words...)
+		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
+		if !ok {
+			return toolreach.Call{}, false
+		}
 		if len(step.Probe) > 0 {
 			probe, ok := renderProgramWords(step.Probe, facts)
 			if !ok {
@@ -768,14 +786,7 @@ func PolicyDecisionDetails(anchor, rule string, details, decisionData map[string
 	return merged
 }
 
-// CanCallFacts lists the declared can_<tool> facts, which the frozen request answers.
+// CanCallFacts lists the generated can_<tool> facts, which the frozen request answers.
 func CanCallFacts() []string {
-	var out []string
-	for name := range bareFactTiers {
-		if strings.HasPrefix(name, "can_") {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(generatedCanCallFactKeys))
 }

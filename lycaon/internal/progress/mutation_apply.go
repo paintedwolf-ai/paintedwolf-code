@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,12 +17,6 @@ type rowEditOutcome struct {
 func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) (rowEditOutcome, error) {
 	seq := before.NextItemSeq()
 	if !m.HasRowEdits() {
-		if basis.HasBasis && basis.CheckDocumentVersion && before.DocumentVersion() != basis.ExpectedDocumentVersion {
-			return rowEditOutcome{}, &MutationRejection{
-				Code: "PROGRESS_STALE_BASIS",
-				Data: map[string]any{"changed_ids": []string{}},
-			}
-		}
 		return rowEditOutcome{
 			rows:       slices.Clone(before.Rows),
 			nextSeq:    seq,
@@ -120,19 +115,19 @@ func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) 
 
 	if len(after) > MaxAuthorProgressRows {
 		return rowEditOutcome{}, &MutationRejection{
-			Code: "PROGRESS_TOO_MANY_ROWS",
+			Code: policycode.ProgressTooManyRows,
 			Data: map[string]any{"row_count": len(after), "max_rows": MaxAuthorProgressRows},
 		}
 	}
 	if len(before.Rows) == 0 && len(after) > 0 && OpenStepCount(after) == 0 {
 		return rowEditOutcome{}, &MutationRejection{
-			Code: "PROGRESS_NO_OPEN_STEP",
+			Code: policycode.ProgressNoOpenStep,
 			Data: map[string]any{},
 		}
 	}
 	if label, found := FirstPendingAfterOptional(after); found {
 		return rowEditOutcome{}, &MutationRejection{
-			Code: "PROGRESS_PENDING_AFTER_OPTIONAL",
+			Code: policycode.ProgressPendingAfterOptional,
 			Data: map[string]any{"label": PreviewLabel(label)},
 		}
 	}
@@ -158,7 +153,7 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if len(unknown) > 0 {
 		return &MutationRejection{
-			Code: "PROGRESS_ITEM_NOT_FOUND",
+			Code: policycode.ProgressItemNotFound,
 			Data: map[string]any{"unknown_ids": unknown},
 		}
 	}
@@ -167,7 +162,7 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if basis.CheckDocumentVersion && before.DocumentVersion() != basis.ExpectedDocumentVersion {
 		return &MutationRejection{
-			Code: "PROGRESS_STALE_BASIS",
+			Code: policycode.ProgressStaleBasis,
 			Data: map[string]any{"changed_ids": []string{}},
 		}
 	}
@@ -179,7 +174,7 @@ func checkTargetsAndBasis(before Snapshot, m Mutation, basis PreparedProgressBas
 	}
 	if len(changed) > 0 {
 		return &MutationRejection{
-			Code: "PROGRESS_STALE_BASIS",
+			Code: policycode.ProgressStaleBasis,
 			Data: map[string]any{"changed_ids": changed},
 		}
 	}

@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
+	"os"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -36,10 +39,16 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	if maximum <= 0 {
 		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
-	file, err := fseffect.OpenRead(resolved.EffectLocation())
+	file, err := projectpaths.OpenSessionFile(ctx, tc, resolved, nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
+}
+
+// readOpenedBytes takes ownership of the checked descriptor, including
+// close failures, budget reservation and the content observation.
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, release func(), finalErr error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
 		return nil, nil, err
 	}
@@ -66,7 +75,7 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 		return nil, nil, err
 	}
 	if info.IsDir() {
-		return nil, nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+		return nil, nil, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
@@ -167,7 +176,11 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 	}
 	defer release()
 	var chunk [32 << 10]byte
-	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, maximum+1), chunk[:])
+	readLimit := maximum
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, readLimit), chunk[:])
 	if err != nil {
 		buffer.Close()
 		return nil, err
@@ -178,7 +191,7 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 func (e ExecutionRevisions) readWholeInput(ctx context.Context, reader io.Reader, maximum int64, displayPath string) ([]byte, func(), error) {
 	buffer, err := e.readBufferedBytes(ctx, reader, maximum)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "COMMAND_LIMIT_EXCEEDED" {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CommandLimitExceeded {
 			reject.Data["path"] = displayPath
 		}
 		return nil, nil, err
@@ -195,14 +208,27 @@ type captureBuffer struct {
 }
 
 func (b *captureBuffer) Append(p []byte) error {
-	wanted := len(b.bytes) + len(p)
-	if wanted > cap(b.bytes) {
+	if len(p) == 0 {
+		return nil
+	}
+	limit := min(b.maximum, int64(math.MaxInt))
+	if limit <= 0 || int64(len(p)) > limit-int64(len(b.bytes)) {
+		return fmt.Errorf("capture buffer exceeds %d-byte limit", b.maximum)
+	}
+	wanted := int64(len(b.bytes)) + int64(len(p))
+	if wanted > int64(cap(b.bytes)) {
+		doubled := int64(cap(b.bytes))
+		if doubled <= limit/2 {
+			doubled *= 2
+		} else {
+			doubled = limit
+		}
 		floor := int64(64)
 		if cap(b.bytes) > 0 {
-			floor = max(64<<10, 2*int64(cap(b.bytes)))
+			floor = max(int64(64<<10), doubled)
 		}
-		capacity := min(b.maximum, max(int64(wanted), floor))
-		reserved := min(b.maximum, max(int64(wanted), max(64<<10, 2*int64(cap(b.bytes)))))
+		capacity := min(limit, max(wanted, floor))
+		reserved := min(limit, max(wanted, max(int64(64<<10), doubled)))
 		release, err := b.revisions.reserveCapture(b.ctx, reserved)
 		if err != nil {
 			return err
@@ -223,4 +249,41 @@ func (b *captureBuffer) Close() {
 		b.release = nil
 	}
 	b.bytes = nil
+}
+
+// InventorySources binds a held read session to exactly one root. The survey
+// owner has pinned its draft inventory separately. Rechecking editor state
+// here would mix a later generation into the published disk snapshot.
+func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string) (func(context.Context, string) (string, func(), error), func()) {
+	reads := projectpaths.NewReadSession(e.Boundary, tc)
+	return func(ctx context.Context, path string) (string, func(), error) {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+		resolved, err := reads.ResolveChecked(ctx, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if resolved.External || rootID == "" || resolved.Root.ID != rootID || resolved.Abs != path {
+			return "", nil, fs.ErrPermission
+		}
+		file, err := reads.Open(ctx, resolved)
+		if err != nil {
+			return "", nil, err
+		}
+		raw, release, err := e.readOpenedBytes(ctx, tc, resolved, file, sourceview.AccessCommand.MaxBytes())
+		if err != nil {
+			return "", nil, err
+		}
+		revision, err := publishedSourceRevision(resolved, raw)
+		if err != nil {
+			release()
+			return "", nil, err
+		}
+		source, err := e.decodeSource(ctx, tc, resolved, raw, revision, release)
+		if err != nil {
+			return "", nil, err
+		}
+		return source.Content, source.Close, nil
+	}, reads.Close
 }

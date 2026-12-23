@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -98,7 +98,7 @@ func TestRewindToFirstAskDropsSuffixCheckpoints(t *testing.T) {
 		t.Fatalf("visible user messages = %d, want 2", len(anchors))
 	}
 	for _, anchorID := range anchors {
-		readCheckpointManifest(t, h.testDir, projectDir, sess.ID, anchorID, h.Store.Rewind)
+		readCheckpointManifest(t, h.testDir, projectDir, sess.ID, anchorID, h.Store.Checkpoints)
 	}
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
@@ -112,10 +112,10 @@ func TestRewindToFirstAskDropsSuffixCheckpoints(t *testing.T) {
 		t.Fatalf("visible asks remain after rewinding to the first one: %d", len(visibleUserMessageIDs(t, after)))
 	}
 
-	checkpoints := sessioncheckpoint.New(h.testDir, projectDir, h.Store.Rewind)
+	checkpoints := sessioncheckpoint.New(h.testDir, projectDir, h.Store.Checkpoints)
 	for _, anchorID := range anchors {
-		if _, err := checkpoints.Load(ctx, sess.ID, anchorID); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
-			t.Fatalf("checkpoint for rewound anchor %s: err = %v, want ErrCheckpointMissing", anchorID, err)
+		if _, err := checkpoints.Load(ctx, sess.ID, anchorID); !errors.Is(err, checkpointrefs.ErrMissing) {
+			t.Fatalf("checkpoint for rewound anchor %s: err = %v, want ErrMissing", anchorID, err)
 		}
 	}
 }

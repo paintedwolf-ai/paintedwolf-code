@@ -5,9 +5,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
 )
+
+// sandboxConfinementPartial is the partial an agent's own system prompt
+// template includes when it carries sandbox-confinement guidance.
+const sandboxConfinementPartial = "partials/sandbox-confinement.md"
 
 // CommandGuidanceFactKeys lists every structured fact branched on by the
 // command schema and prompt guidance templates.
@@ -18,6 +25,7 @@ func CommandGuidanceFactKeys() []string {
 		"command_on_floor",
 		"is_coordinator",
 		"platform_os",
+		"private_tmp_programs",
 		"profile_command_external_exec",
 		"profile_command_mutation",
 		"profile_command_network_egress",
@@ -25,6 +33,7 @@ func CommandGuidanceFactKeys() []string {
 		"profile_has_command",
 		"profile_has_command_output",
 		"profile_has_command_stop",
+		"profile_has_python",
 		"profile_has_terminal_open",
 		"profile_has_terminal_send",
 		"profile_has_verify",
@@ -105,8 +114,8 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 		}
 		templates = append(templates, "partials/temporary-storage.md")
 	}
-	if strings.TrimSpace(in.AgentType) == "implementer" {
-		templates = append(templates, "partials/sandbox-confinement.md")
+	if agentTemplateIncludes(in.AgentType, sandboxConfinementPartial) {
+		templates = append(templates, sandboxConfinementPartial)
 	}
 	if isCoordinator && (cmdMutation || hasVerify || hasTerminal) {
 		templates = append(templates, "units/coordinator-host-runner.md")
@@ -118,4 +127,44 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 		templates = append(templates, "units/runner-operating-procedure.md", "partials/capability-request-grammar.md")
 	}
 	return templates, ExtractCommandGuidanceFacts(vars)
+}
+
+// agentTemplateIncludes reports whether agentType's system prompt template
+// includes ref in any branch. An agent the catalog does not know, or one with
+// no template, includes nothing.
+func agentTemplateIncludes(agentType, ref string) bool {
+	profile, ok := agentdef.ProfileFor(strings.TrimSpace(agentType))
+	if !ok || strings.TrimSpace(profile.SystemPromptTemplate) == "" {
+		return false
+	}
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		return false
+	}
+	_, unit, ok := ResolveCatalogTemplateUnit(eff, profile.SystemPromptTemplate)
+	if !ok {
+		return false
+	}
+	tree, err := pongoplain.ParseTemplateTree(string(unit.Content))
+	if err != nil {
+		return false
+	}
+	return templateNodesInclude(tree.Nodes, ref)
+}
+
+func templateNodesInclude(nodes []*pongoplain.TemplateNode, ref string) bool {
+	for _, n := range nodes {
+		if n.Kind == pongoplain.NodeInclude && n.IncludeRef == ref {
+			return true
+		}
+		for _, br := range n.Branches {
+			if templateNodesInclude(br.Body, ref) {
+				return true
+			}
+		}
+		if templateNodesInclude(n.Body, ref) || templateNodesInclude(n.EmptyBody, ref) {
+			return true
+		}
+	}
+	return false
 }

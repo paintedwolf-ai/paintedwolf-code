@@ -3,6 +3,7 @@ package prompts_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
 		want          []string
 	}{
 		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, api}, []string{"Folders changed: added $api.", "  • $api"}},
-		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"Folders changed: removed $web.", "variables no longer resolve"}},
+		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, []string{"Folders changed: removed $web."}},
 		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamed}, []string{"Folders changed: renamed $web → $site."}},
 		{"moved and renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, renamedMoved}, []string{"Folders changed: renamed $web → $site."}},
 		{"several", []projectroot.RootRef{docs, web}, []projectroot.RootRef{moved, api}, []string{"added $api; removed $web."}},
@@ -59,6 +60,45 @@ func TestRootsChangedNoticeNamesEachChange(t *testing.T) {
 			}
 			if strings.Contains(out, "@") {
 				t.Fatalf("notice must not contain @:\n%s", out)
+			}
+		})
+	}
+}
+
+// A retired spelling is reported as unbound exactly when no current folder
+// holds it, and only that host value closes the notice.
+func TestRootsChangedNoticeMarksOnlyUnboundSpellings(t *testing.T) {
+	docs := projectroot.RootRef{ID: "d", Label: "docs", Variable: "docs", Path: "/abs/docs", IsPrimary: true}
+	web := projectroot.RootRef{ID: "w", Label: "web", Variable: "web", Path: "/abs/web"}
+	site := web
+	site.Label, site.Variable = "site", "site"
+	reuse := projectroot.RootRef{ID: "n", Label: "web", Variable: "web", Path: "/abs/new-web"}
+	for _, c := range []struct {
+		name          string
+		before, after []projectroot.RootRef
+		unbound       string
+	}{
+		{"removed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs}, "web"},
+		{"renamed", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, site}, "web"},
+		{"renamed with spelling reused", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, site, reuse}, ""},
+		{"removed with spelling reused", []projectroot.RootRef{docs, web}, []projectroot.RootRef{docs, reuse}, ""},
+		{"added", []projectroot.RootRef{docs}, []projectroot.RootRef{docs, web}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			data := prompts.RootsChangedKickData(projectroot.DiffRoots(c.before, c.after), c.after, "")
+			var got []string
+			for _, row := range data["changes"].([]map[string]any) {
+				if v, _ := row["unbound_variable"].(string); v != "" {
+					got = append(got, v)
+				}
+			}
+			if want := []string{c.unbound}; (c.unbound == "" && len(got) != 0) || (c.unbound != "" && !slices.Equal(got, want)) {
+				t.Fatalf("unbound spellings = %v, want %q", got, c.unbound)
+			}
+			out := strings.TrimSpace(renderRootsChanged(t, c.before, c.after, ""))
+			closing := out[strings.LastIndex(out, "\n")+1:]
+			if strings.Contains(closing, "$web ") != (c.unbound != "") {
+				t.Fatalf("closing line %q disagrees with unbound %q", closing, c.unbound)
 			}
 		})
 	}
@@ -108,5 +148,41 @@ func TestRootsChangedKickData_BoundsRows(t *testing.T) {
 	}
 	if got := data["after_omitted_count"].(int); got != 1 {
 		t.Fatalf("after_omitted_count = %d", got)
+	}
+	// The bounded rows must also render within the template composition limits.
+	renderRootsChanged(t, nil, roots, "")
+}
+
+func TestRootsChangedKickData_ReservesActiveRootBeyondCap(t *testing.T) {
+	roots := make([]projectroot.RootRef, pongoplain.MaxCollectionItems+2)
+	for i := range roots {
+		roots[i] = projectroot.RootRef{
+			ID:        fmt.Sprintf("root-%d", i),
+			Label:     fmt.Sprintf("root-%d", i),
+			Variable:  fmt.Sprintf("root_%d", i),
+			Path:      fmt.Sprintf("/tmp/root-%d", i),
+			IsPrimary: i == 0,
+		}
+	}
+	active := roots[len(roots)-1]
+	data := prompts.RootsChangedKickData(projectroot.DiffRoots(roots[:1], roots), roots, active.ID)
+	after := data["after"].([]map[string]any)
+	if len(after) != pongoplain.MaxCollectionItems {
+		t.Fatalf("after count = %d want %d", len(after), pongoplain.MaxCollectionItems)
+	}
+	if got := data["after_omitted_count"].(int); got != 2 {
+		t.Fatalf("after_omitted_count = %d want 2", got)
+	}
+	last := after[len(after)-1]
+	if last["id"] != active.ID || last["is_active"] != true {
+		t.Fatalf("last row = %+v want %s active", last, active.ID)
+	}
+	for i := range pongoplain.MaxCollectionItems - 1 {
+		if after[i]["id"] != roots[i].ID || after[i]["is_active"] != false {
+			t.Fatalf("after[%d] = %+v want %s inactive", i, after[i], roots[i].ID)
+		}
+	}
+	if activeRoot, _ := data["active_root"].(map[string]any); activeRoot["id"] != active.ID {
+		t.Fatalf("active_root = %+v want id %s", activeRoot, active.ID)
 	}
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -65,7 +66,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	page, err := s.workers.ListSessionPage(r.Context(), worker.SessionPageQuery{
+	page, err := s.tasks.ListSessionPage(r.Context(), worker.SessionPageQuery{
 		ProjectID: projectID, SessionID: sessionID, Status: wire.WorkerStatus(status),
 		Family: scope == "family", Cursor: query.Cursor, Limit: query.Limit,
 	})
@@ -108,7 +109,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	resolved, err := s.resolveHistoryWorker(r.Context(), actor, target)
+	resolved, err := s.workerOps.Reader.Records.ResolveHistoryIdentity(r.Context(), actor, target)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -117,7 +118,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	page, err := s.workerOps.HistoryPaged(r.Context(), actor, resolved.Name, hq)
+	page, err := s.workerOps.ReadHistoryPage(r.Context(), actor, resolved, hq)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -210,26 +211,6 @@ func (s *Workers) readPositiveIntQuery(w http.ResponseWriter, r *http.Request, k
 	return v, true
 }
 
-func (s *Workers) resolveHistoryWorker(ctx context.Context, actor workerrecords.Actor, target string) (workerrecords.Worker, error) {
-	records := s.workerOps.Reader.Records
-	w, err := records.Resolve(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	w, err = records.Worker(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	round, found, rErr := records.RoundByJob(ctx, target)
-	if rErr != nil {
-		return workerrecords.Worker{}, rErr
-	}
-	if !found {
-		return workerrecords.Worker{}, workerrecords.ErrWorkerNotFound
-	}
-	return records.Worker(ctx, actor, round.WorkerID)
-}
-
 func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.Actor, page workerops.HistoryPage) (wire.WorkerHistoryResponse, error) {
 	records := s.workerOps.Reader.Records
 	disps, err := records.Dispositions(ctx, actor, page.Worker.ID)
@@ -240,29 +221,40 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	for _, d := range disps {
 		dispMap[d.ResultID] = d
 	}
-	coordDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, actor.SessionID)
+	coordReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, actor.SessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	workerDelivered, err := records.DeliveredThrough(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	workerReads, err := records.Messages.Reads(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
 	if err != nil {
 		return wire.WorkerHistoryResponse{}, err
 	}
-	roundsByOrd := make(map[int64]workerrecords.Round, len(page.Rounds))
+	coordBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, actor.SessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
+	workerBlocks, err := records.Messages.Blocks(ctx, actor, page.Worker.ID, page.Worker.ChildSessionID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
+	roundOpenings, err := records.Messages.LatestRoundOpenings(ctx, actor, page.Worker.ID)
+	if err != nil {
+		return wire.WorkerHistoryResponse{}, err
+	}
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
-		roundsByOrd[r.Ordinal] = r
-		rounds = append(rounds, s.projectHistoryRound(ctx, actor, r, dispMap))
+		projected, pErr := s.projectHistoryRound(ctx, actor, r, dispMap)
+		if pErr != nil {
+			return wire.WorkerHistoryResponse{}, pErr
+		}
+		rounds = append(rounds, projected)
 	}
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
 		m := page.Messages[i]
-		round, hasRound, rErr := lookupHistoryRound(ctx, records, actor, page.Worker.ID, m.RoundOrdinal, roundsByOrd)
-		if rErr != nil {
-			return wire.WorkerHistoryResponse{}, rErr
-		}
-		messages = append(messages, projectHistoryMessage(m, round, hasRound, coordDelivered, workerDelivered))
+		messages = append(messages, projectHistoryMessage(m, coordReads, workerReads, coordBlocks, workerBlocks, roundOpenings))
 	}
+	resultsAhead := int(page.Worker.ResultsAhead)
 	return wire.WorkerHistoryResponse{
 		WorkerID:       page.Worker.ID,
 		Name:           page.Worker.Name,
@@ -271,6 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 		ChildSessionID: page.Worker.ChildSessionID,
 		State:          wire.WorkerState(page.State.State),
 		Reason:         wire.WorkerStateReason(page.State.Reason),
+		ResultsAhead:   &resultsAhead,
 		Rounds:         rounds,
 		Messages:       messages,
 		Before:         int(page.Before),
@@ -278,7 +271,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	}, nil
 }
 
-func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) wire.WorkerHistoryRound {
+func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) (wire.WorkerHistoryRound, error) {
 	out := wire.WorkerHistoryRound{
 		Ordinal:             int(r.Ordinal),
 		WorkerID:            r.JobID,
@@ -286,6 +279,9 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		InstructionLastSeq:  int(r.InstructionLastSeq),
 		CheckpointID:        r.CheckpointID,
 		Brief:               r.Brief,
+		StartedBy:           r.StartedBy,
+		NextRound:           int(r.NextRound),
+		NextRefused:         r.NextRefused,
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
@@ -309,8 +305,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""
-	if s.workers != nil {
-		if task, ok := s.workers.Get(r.JobID); ok && task != nil {
+	if s.tasks != nil {
+		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
 			out.Result = task.Result
 			out.Failure = task.Failure
@@ -320,13 +316,24 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			sourceCallID = task.SourceToolCallID
 		}
 	}
-	out.WorkerSummary = s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
-	return out
+	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
+	if err != nil {
+		return wire.WorkerHistoryRound{}, err
+	}
+	out.WorkerSummary = summary
+	return out, nil
 }
 
-func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) *wire.WorkerSummaryMeta {
+func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) (*wire.WorkerSummaryMeta, error) {
 	if s.database == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
-		return nil
+		return nil, nil
+	}
+	proj, ok, err := store.LatestWorkerSummary(ctx, s.database, parentSessionID, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if ok && proj.Summary != nil {
+		return proj.Summary, nil
 	}
 	q := db.New(s.database)
 	candidates := make([]string, 0, 2)
@@ -342,36 +349,37 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 			SessionID:  parentSessionID,
 			ToolCallID: db.NullString(callID),
 		})
-		if err != nil || strings.TrimSpace(raw) == "" {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return nil, err
+		}
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
 		var meta wire.WorkerSummaryMeta
-		if json.Unmarshal([]byte(raw), &meta) == nil {
-			return &meta
+		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+			return nil, err
+		}
+		return &meta, nil
+	}
+	return nil, nil
+}
+
+func projectHistoryMessage(
+	m workerrecords.Message,
+	coordReads, workerReads map[int64]workerrecords.MessageRead,
+	coordBlocks, workerBlocks map[int64]workerrecords.MessageBlock,
+	roundOpenings map[int64]int64,
+) wire.WorkerHistoryMessage {
+	var replyTo []int
+	if len(m.ReplyTo) > 0 {
+		replyTo = make([]int, len(m.ReplyTo))
+		for i, seq := range m.ReplyTo {
+			replyTo[i] = int(seq)
 		}
 	}
-	return nil
-}
-
-func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, workerID string, ordinal int64, cache map[int64]workerrecords.Round) (workerrecords.Round, bool, error) {
-	if ordinal <= 0 {
-		return workerrecords.Round{}, false, nil
-	}
-	if r, ok := cache[ordinal]; ok {
-		return r, true, nil
-	}
-	rows, err := records.RoundsBefore(ctx, actor, workerID, ordinal+1, 1)
-	if err != nil {
-		return workerrecords.Round{}, false, err
-	}
-	if len(rows) == 0 || rows[0].Ordinal != ordinal {
-		return workerrecords.Round{}, false, nil
-	}
-	cache[ordinal] = rows[0]
-	return rows[0], true, nil
-}
-
-func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, hasRound bool, coordDelivered, workerDelivered int64) wire.WorkerHistoryMessage {
 	out := wire.WorkerHistoryMessage{
 		Seq:          int(m.Seq),
 		SenderRole:   wire.WorkerMessageSenderRole(m.SenderRole),
@@ -379,27 +387,32 @@ func projectHistoryMessage(m workerrecords.Message, round workerrecords.Round, h
 		Body:         m.Body,
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
-		ReplyToSeq:   int(m.ReplyToSeq),
+		ReplyTo:      replyTo,
+		ReplyState:   wire.WorkerReplyState(m.ReplyState),
 		CreatedAt:    m.CreatedAt,
 	}
-	if m.SenderRole == workerrecords.RoleCoordinator {
-		appliedThrough := workerDelivered
-		if hasRound && round.InstructionLastSeq > appliedThrough {
-			appliedThrough = round.InstructionLastSeq
-		}
-		switch {
-		case m.Seq <= appliedThrough:
-			out.Delivered = true
-			out.InstructionStatus = wire.WorkerInstructionStatusApplied
-		case hasRound && round.SettledAt == "":
-			out.Delivered = false
-			out.InstructionStatus = wire.WorkerInstructionStatusQueued
-		default:
-			out.Delivered = false
-			out.InstructionStatus = wire.WorkerInstructionStatusNotApplied
-		}
-		return out
+	reads := coordReads
+	blocks := coordBlocks
+	if m.RecipientRole == workerrecords.RoleWorker {
+		reads = workerReads
+		blocks = workerBlocks
 	}
-	out.Delivered = m.Seq <= coordDelivered
+	if read, ok := reads[m.Seq]; ok && read.ReadAt != "" {
+		out.Read = true
+		out.ReadState = wire.WorkerMessageReadStateRead
+		out.ReadAt = read.ReadAt
+	} else if block, ok := blocks[m.Seq]; ok {
+		out.Read = false
+		out.ReadState = wire.WorkerMessageReadStateBlocked
+		out.BlockedReason = wire.WorkerMessageBlockReason(block.Reason)
+	} else {
+		out.Read = false
+		out.ReadState = wire.WorkerMessageReadStateUnread
+	}
+	if m.SenderRole == workerrecords.RoleCoordinator {
+		if opened := roundOpenings[m.Seq]; opened > 0 && opened != m.RoundOrdinal {
+			out.OpenedRound = int(opened)
+		}
+	}
 	return out
 }

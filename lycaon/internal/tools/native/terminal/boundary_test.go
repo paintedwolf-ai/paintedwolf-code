@@ -5,7 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -31,7 +32,7 @@ func TestTerminalObservationsCarryBrokerDenials(t *testing.T) {
 			if report.BoundaryRefusal != string(confine.AttributionSubject) {
 				t.Fatalf("boundary refusal = %q", report.BoundaryRefusal)
 			}
-			if !out.Facts.HasCode(isolation.CodeBoundaryRefused) {
+			if !out.Facts.HasCode(policycode.SandboxBoundaryRefused) {
 				t.Fatalf("codes = %v", out.Facts.Codes)
 			}
 			if out.Facts.Confine.Port != 8765 || out.Facts.Confine.Destination != "blocked.test:8765" {
@@ -105,7 +106,7 @@ func TestTerminalObservationStatesRemotePackageDestinationRecovery(t *testing.T)
 	if got.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", got.BoundaryRefusal)
 	}
-	if out.Facts.PrimaryCode() != isolation.CodeRemotePackageDestinationDenied {
+	if out.Facts.PrimaryCode().String() != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("codes = %v", out.Facts.Codes)
 	}
 	if out.Facts.Confine.Destination != "gitea.example.com" {

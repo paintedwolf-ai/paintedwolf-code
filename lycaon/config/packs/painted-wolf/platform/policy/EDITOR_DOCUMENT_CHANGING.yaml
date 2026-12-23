@@ -3,8 +3,8 @@ id: EDITOR_DOCUMENT_CHANGING
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version"] && paintedwolf.rejection_code == "EDITOR_DOCUMENT_CHANGING"
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "EDITOR_DOCUMENT_CHANGING"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:editor_document

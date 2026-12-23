@@ -13,26 +13,16 @@ max_wait_visibility_repairs: 4
 `
 
 func TestParseCompactionLimitsReadsEachLimit(t *testing.T) {
-	doc, err := parseCompactionLimits([]byte(compactionLimitsFixture + "max_worker_summary_chars: 1200\n"))
-	if err != nil {
-		t.Fatalf("parse limits: %v", err)
-	}
-	want := bundledCompactionLimitsYAML{
-		MaxWorkerSummaryChars: 1200, MaxCitationGroundingRetries: 7, MaxGroundingRejectsPerTurn: 3,
-		MaxGroundingRejectsPerCycle: 9, MaxReportDocumentRetries: 2, MaxWaitVisibilityRepairs: 4,
-	}
-	if doc != want {
-		t.Fatalf("limits = %+v, want %+v", doc, want)
-	}
-}
-
-func TestParseCompactionLimitsDefaultsTheWorkerSummaryCap(t *testing.T) {
 	doc, err := parseCompactionLimits([]byte(compactionLimitsFixture))
 	if err != nil {
 		t.Fatalf("parse limits: %v", err)
 	}
-	if doc.MaxWorkerSummaryChars != baseWorkerSummaryMaxChars {
-		t.Fatalf("worker summary cap = %d, want %d", doc.MaxWorkerSummaryChars, baseWorkerSummaryMaxChars)
+	want := bundledCompactionLimitsYAML{
+		MaxCitationGroundingRetries: 7, MaxGroundingRejectsPerTurn: 3,
+		MaxGroundingRejectsPerCycle: 9, MaxReportDocumentRetries: 2, MaxWaitVisibilityRepairs: 4,
+	}
+	if doc != want {
+		t.Fatalf("limits = %+v, want %+v", doc, want)
 	}
 }
 

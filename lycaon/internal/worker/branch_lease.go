@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -321,7 +322,7 @@ func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (*merg
 		return nil, nil, err
 	}
 	if !claimed {
-		return nil, nil, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{"job_id": jobID})
+		return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
 	}
 	claimCtx, cancel := context.WithCancelCause(ctx)
 	claim := &mergeApplyClaim{jobID: jobID, token: token, cancel: cancel}
@@ -402,25 +403,25 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 }
 
 // holdBranch leases the overlay's branch tree for a merge read, rebuilding a
-// reclaimed tree. A tree that cannot be rebuilt rejects as not pending.
+// reclaimed tree for legacy baseline-backed overlays. Checkpoint-backed results
+// are read directly from the immutable checkpoint store without writing to or
+// rebuilding the worker's workspace.
 func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLease, error) {
 	if s.Branches == nil {
 		return nil, fmt.Errorf("worker branch access unavailable")
 	}
 	task, exists := s.Queue.Get(jobID)
-	checkpointed := exists && task != nil && session.CheckpointStoreDirForTask(task) != ""
-	if checkpointed {
-		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
-			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
+	if exists && task != nil && session.CheckpointStoreDirForTask(task) != "" {
+		if _, _, hasCP, err := session.OpenTaskCheckpointStore(task, ""); err != nil {
+			return nil, fmt.Errorf("open sealed checkpoint: %w", err)
+		} else if hasCP {
+			return &BranchLease{}, nil
 		}
 	}
 	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, jobID)
 	if err != nil {
 		if errors.Is(err, ErrWorkerBranchUnavailable) {
-			if checkpointed {
-				return LeaseExistingBranch(ctx, task, BranchLeaseOptions{Touch: true})
-			}
-			return nil, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+			return nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 				"job_id": jobID, "reason": "overlay workspace unavailable",
 			})
 		}

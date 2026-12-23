@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type testSubject struct {
@@ -35,15 +36,15 @@ func TestBrokerVerifiesTheSignedSubjectForThePersonWhoBegan(t *testing.T) {
 	broker, privateKey := configuredBroker(t)
 	challenge, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "one", Subject: testSubject{Item: "card"}})
 	testutil.FailErr(t, "begin", err)
-	verified, err := broker.Complete(sign(privateKey, challenge, AuthenticatorMacOS), PurposeUnlock, "owner")
+	verified, err := broker.Complete(sign(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)), PurposeUnlock, "owner")
 	testutil.FailErr(t, "complete", err)
 	var subject testSubject
 	testutil.FailErr(t, "decode subject", json.Unmarshal(verified.Subject, &subject))
 	if subject.Item != "card" || verified.PersonID != "owner" || verified.WindowLabel != "main" ||
-		verified.Authenticator != AuthenticatorMacOS || verified.ChallengeID != challenge.ID {
+		verified.Authenticator != string(api.PresenceAuthenticatorMacOS) || verified.ChallengeID != challenge.ID {
 		t.Fatalf("verified = %+v subject = %+v", verified, subject)
 	}
-	if _, err := broker.Complete(sign(privateKey, challenge, AuthenticatorMacOS), PurposeUnlock, "owner"); !errors.Is(err, ErrChallengeNotFound) {
+	if _, err := broker.Complete(sign(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)), PurposeUnlock, "owner"); !errors.Is(err, ErrChallengeNotFound) {
 		t.Fatalf("replayed proof error = %v", err)
 	}
 }
@@ -53,17 +54,17 @@ func TestBrokerRefusesAProofForAnotherPurposeOrPerson(t *testing.T) {
 	broker, privateKey := configuredBroker(t)
 	reveal, err := broker.Begin(Claim{Purpose: PurposeReveal, PersonID: "owner", WindowLabel: "main", Key: "secret"})
 	testutil.FailErr(t, "begin reveal", err)
-	if _, err := broker.Complete(sign(privateKey, reveal, AuthenticatorMacOS), PurposeUnlock, "owner"); !errors.Is(err, ErrDenied) {
+	if _, err := broker.Complete(sign(privateKey, reveal, string(api.PresenceAuthenticatorMacOS)), PurposeUnlock, "owner"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("reveal proof answered a release: %v", err)
 	}
 	unlock, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "unlock"})
 	testutil.FailErr(t, "begin unlock", err)
-	if _, err := broker.Complete(sign(privateKey, unlock, AuthenticatorMacOS), PurposeReveal, "owner"); !errors.Is(err, ErrDenied) {
+	if _, err := broker.Complete(sign(privateKey, unlock, string(api.PresenceAuthenticatorMacOS)), PurposeReveal, "owner"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("unlock proof answered a reveal: %v", err)
 	}
 	release, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "card"})
 	testutil.FailErr(t, "begin release", err)
-	if _, err := broker.Complete(sign(privateKey, release, AuthenticatorMacOS), PurposeUnlock, "someone-else"); !errors.Is(err, ErrDenied) {
+	if _, err := broker.Complete(sign(privateKey, release, string(api.PresenceAuthenticatorMacOS)), PurposeUnlock, "someone-else"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("another person completed a release: %v", err)
 	}
 }
@@ -74,7 +75,7 @@ func TestBrokerRefusesAForgedSignature(t *testing.T) {
 	testutil.FailErr(t, "generate other key", err)
 	challenge, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "card"})
 	testutil.FailErr(t, "begin", err)
-	if _, err := broker.Complete(sign(otherKey, challenge, AuthenticatorMacOS), PurposeUnlock, "owner"); !errors.Is(err, ErrDenied) {
+	if _, err := broker.Complete(sign(otherKey, challenge, string(api.PresenceAuthenticatorMacOS)), PurposeUnlock, "owner"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("forged signature error = %v", err)
 	}
 }
@@ -103,7 +104,7 @@ func TestBrokerChallengeOutlivesTheNativePrompt(t *testing.T) {
 	challenge, err := broker.Begin(Claim{Purpose: PurposeReveal, PersonID: "owner", WindowLabel: "main", Key: "secret"})
 	testutil.FailErr(t, "begin", err)
 	broker.SetClock(func() time.Time { return started.Add(PromptTimeout) })
-	_, err = broker.Complete(sign(privateKey, challenge, AuthenticatorMacOS), PurposeReveal, "owner")
+	_, err = broker.Complete(sign(privateKey, challenge, string(api.PresenceAuthenticatorMacOS)), PurposeReveal, "owner")
 	testutil.FailErr(t, "complete after a slow prompt", err)
 }
 
@@ -118,7 +119,7 @@ func TestBrokerValidProofExpiresAtTheChallengeDeadline(t *testing.T) {
 				testutil.FailErr(t, "begin challenge", err)
 				deadline, err := time.Parse(time.RFC3339Nano, challenge.ExpiresAt)
 				testutil.FailErr(t, "parse challenge deadline", err)
-				proof := sign(key, challenge, AuthenticatorLinux)
+				proof := sign(key, challenge, string(api.PresenceAuthenticatorLinux))
 				broker.SetClock(func() time.Time { return deadline.Add(offset) })
 				verified, err := broker.Complete(proof, purpose, "owner")
 				if offset < 0 {
@@ -151,7 +152,7 @@ func TestBrokerPoolNeverDisplacesAnIssuedChallenge(t *testing.T) {
 	if _, err := broker.Begin(Claim{Purpose: PurposeReveal, PersonID: "owner", WindowLabel: "filler-1", Key: "secret"}); err != nil {
 		testutil.FailErr(t, "re-begin from a window already in the pool", err)
 	}
-	_, err = broker.Complete(sign(privateKey, pending, AuthenticatorMacOS), PurposeReveal, "owner")
+	_, err = broker.Complete(sign(privateKey, pending, string(api.PresenceAuthenticatorMacOS)), PurposeReveal, "owner")
 	testutil.FailErr(t, "complete the challenge that was pending throughout", err)
 }
 
@@ -175,7 +176,7 @@ func TestBrokerRefusesAppPasswordEvenWithATrustedSignature(t *testing.T) {
 	if _, err := broker.Complete(sign(privateKey, challenge, "linux_app_password"), PurposeReveal, "owner"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("app password authorized disclosure: %v", err)
 	}
-	_, err = broker.Complete(sign(privateKey, challenge, AuthenticatorLinux), PurposeReveal, "owner")
+	_, err = broker.Complete(sign(privateKey, challenge, string(api.PresenceAuthenticatorLinux)), PurposeReveal, "owner")
 	testutil.FailErr(t, "complete with native system authentication", err)
 }
 

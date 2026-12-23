@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_LOCAL_LISTEN_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_local_listen
+x-paintedwolf-families: [isolation]
 message: local listener authority declined
 what: '{{ tool }} was not granted the requested local listener authority.'
 cause: Listener authority is not on this invocation.

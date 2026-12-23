@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -215,13 +216,14 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, ts, ts, ts)
 	contractcheck.FailErr(t, "insert child session", err)
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	jobs := admissionJobMap{}
 	decs := admissionDecisionMap{}
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	svc := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
 		Release:    func(context.Context, string) error { return nil },
+		Cancel:     func(context.Context, string, *api.WorkerResult) error { return nil },
 		WakeParked: func(context.Context, string) error { return nil },
 		Agents: func(agent string) (bool, bool) {
 			switch agent {

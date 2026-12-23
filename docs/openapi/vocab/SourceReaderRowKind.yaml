@@ -1,0 +1,12 @@
+# SourceReaderRowKind — what one source reader row shows.
+name: SourceReaderRowKind
+go_const_prefix: SourceReaderRowKind
+values:
+  - id: equal
+    comment: A line both sides share.
+  - id: insert
+    comment: A line only the after side has.
+  - id: delete
+    comment: A line only the before side has.
+  - id: gap
+    comment: A folded run of unchanged lines.

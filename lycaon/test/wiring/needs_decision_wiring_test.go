@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,7 +38,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, wire.SpawnChildRequest{AgentType: "implementer", Prompt: "Wire the parser"})
 	testutil.FailErr(t, "create child", err)
 	testutil.FailErr(t, "set child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
-	records := workerrecords.New(h.DB)
+	records := recordstest.New(t, h.DB)
 	coord := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	w, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "create-parser"}, workerrecords.WorkerSpec{
 		Name: "parser", AgentType: "implementer", ScopeMode: "write", Charter: wire.WorkerTaskCharter{Goal: "fixture"}, ChildSessionID: child.ID,
@@ -61,6 +62,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 
 	status, err := h.Sessions.Manager.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		JobID:          jobID,
+		Attempt:        claimed.Attempt,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
 		Status:         "complete",
@@ -73,9 +75,6 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "complete worker", err)
 	if !completed {
 		t.Fatal("worker completion claim lost")
-	}
-	if !wire.WorkerResultStatusReactable(status) {
-		t.Fatal("needs_decision must wake the coordinator (reactable)")
 	}
 	parentMsgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "parent messages", err)
@@ -120,7 +119,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 		t.Fatal("decision stash not cleared after answer")
 	}
 
-	pending, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+	pending, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 	testutil.FailErr(t, "list pending", err)
 	resume := false
 	for _, p := range pending {

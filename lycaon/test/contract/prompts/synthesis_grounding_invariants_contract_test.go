@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -38,7 +39,8 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	_, _, err = sessions.Evidence.CommitEvidenceToolResult(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "retention"}, grepJSON)
 	testutil.FailErr(t, "commit leg evidence", err)
 
-	queue := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue := services.Queue
 	_, err = queue.Enqueue(ctx, api.WorkerTask{
 		ID: "leg-1", Prompt: "survey", Brief: "survey", ParentSessionID: parent.ID, ChildSessionID: child.ID,
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: orchestration.ProfileRepoResearcher,
@@ -46,7 +48,7 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	})
 	testutil.FailErr(t, "enqueue leg", err)
 	ledger := closeoutevidence.New(sessions.Sessions, sessions.Evidence)
-	ledger.SetWorkers(queue)
+	ledger.SetWorkers(services.Tasks)
 
 	audit := func(markdown string) guard.CloseoutGroundingVerdict {
 		t.Helper()
@@ -58,8 +60,8 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	if v := audit(`Retention surveyed [internal/retention.go:1 "package retention"].`); v.Code != "" || v.Grounding == nil || !v.Grounding.Traced {
 		t.Fatalf("leg-observed citation verdict = %+v, want traced", v)
 	}
-	if v := audit(`A phantom path [phantom.go:1 "package phantom"].`); v.Code != guidance.SynthHandleNotInLegsCode {
-		t.Fatalf("unobserved citation code = %q, want %q", v.Code, guidance.SynthHandleNotInLegsCode)
+	if v := audit(`A phantom path [phantom.go:1 "package phantom"].`); v.Code != policycode.SynthHandleNotInLegs.String() {
+		t.Fatalf("unobserved citation code = %q, want %q", v.Code, policycode.SynthHandleNotInLegs)
 	}
 }
 

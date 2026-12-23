@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -90,7 +91,7 @@ func TestBriefRowSupportsNoFileCoordinateOrContent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			verdict := briefOnlyTurn(t, markdownDraft(markdown))
-			if verdict.Code != guidance.InvestCitationUnverifiableCode || !verdict.CitationUnverifiable {
+			if verdict.Code != policycode.InvestCitationUnverifiable.String() || !verdict.CitationUnverifiable {
 				t.Fatalf("verdict = %+v, want unverifiable", verdict)
 			}
 			if verdict.Grounding == nil || verdict.Grounding.Traced {

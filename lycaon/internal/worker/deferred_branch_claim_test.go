@@ -32,8 +32,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 
-	id, err := q.Enqueue(context.Background(), api.WorkerTask{
-		ProjectID:       testdbseed.DefaultProjectID,
+	id, err := q.Enqueue(context.Background(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
 		WorkspaceRootID: "root-id",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
@@ -84,7 +83,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	}
 	again, err := q.Branches.ClaimWorkerBranch(context.Background(), id)
 	testutil.FailErr(t, "ClaimWorkerBranch idempotent", err)
-	persisted, ok := q.Get(id)
+	persisted, ok := q.reads.Get(id)
 	if !ok || persisted.WorkspaceRoot != claimed.WorkspaceRoot || persisted.WorkspaceBaselinePath != "" {
 		t.Fatalf("checkpoint workspace binding did not survive SQL read: %+v", persisted)
 	}
@@ -119,8 +118,7 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(wsMgr)
 
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{
-		ProjectID:       testdbseed.DefaultProjectID,
+	id, err := q.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath:   dir,
 		WorkspaceRootID: "root-id",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"pkg/a/file.go"}},

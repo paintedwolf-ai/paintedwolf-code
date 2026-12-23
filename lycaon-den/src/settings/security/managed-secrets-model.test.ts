@@ -1,4 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
+import { MANAGED_SECRET_DELIVERY, MANAGED_SECRET_USE_OUTCOME } from "../../api/vocab.generated.ts";
+import { useOutcomeLabel } from "./managed-secrets-copy.ts";
 import type { ManagedSecret } from "../../api/types.ts";
 import {
   DEFAULT_SECRET_FILTER,
@@ -181,4 +183,20 @@ describe("agent-use deadline choices", () => {
       local.getHours(), local.getMinutes(), local.getSeconds(), local.getMilliseconds(),
     ]).toEqual([2026, 9, 30, 23, 59, 59, 0]);
   });
+});
+
+it("distinguishes delivery only after resolution and never hides a refusal", () => {
+  const labels = new Set<string>();
+  for (const outcome of Object.values(MANAGED_SECRET_USE_OUTCOME)) {
+    const deliveries = Object.values(MANAGED_SECRET_DELIVERY);
+    const observed = new Set(deliveries.map((delivery) => useOutcomeLabel({
+      outcome, delivery, tool_name: "transport", used_at: "2026-09-01T11:00:00Z",
+    })));
+    expect(observed.size).toBe(outcome === MANAGED_SECRET_USE_OUTCOME.RESOLVED ? deliveries.length : 1);
+    for (const label of observed) {
+      expect(label.trim()).not.toBe("");
+      expect(labels.has(label)).toBe(false);
+      labels.add(label);
+    }
+  }
 });

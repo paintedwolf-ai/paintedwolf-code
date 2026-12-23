@@ -138,7 +138,7 @@ func TestSourceRewindChecksUnrecordedChangesAcrossTheWholeSuffix(t *testing.T) {
 	mgr, id, root, repositories := newCheckpointTestSession(t)
 	first := appendRewindAsk(t, mgr, repositories, id)
 	second := appendRewindAsk(t, mgr, repositories, id)
-	cp := sessioncheckpoint.New(mgr.Workspace.DataDir, root, repositories.Rewind)
+	cp := sessioncheckpoint.New(mgr.Workspace.DataDir, root, repositories.Checkpoints)
 	_, err := cp.Open(t.Context(), id, second)
 	testutil.FailErr(t, "open later checkpoint", err)
 	testutil.FailErr(t, "capture unversioned path", cp.CapturePreImage(t.Context(), id, second, "blueprint.md", ""))
@@ -155,7 +155,7 @@ func TestSourceRewindRestoresDeletedExecutableMode(t *testing.T) {
 	anchor := appendRewindAsk(t, mgr, repositories, id)
 	path := filepath.Join(root, "run.sh")
 	testutil.FailErr(t, "create executable", os.WriteFile(path, []byte("exit 0\n"), 0o751))
-	cp := sessioncheckpoint.New(mgr.Workspace.DataDir, root, repositories.Rewind)
+	cp := sessioncheckpoint.New(mgr.Workspace.DataDir, root, repositories.Checkpoints)
 	_, err := cp.Open(t.Context(), id, anchor)
 	testutil.FailErr(t, "open checkpoint", err)
 	testutil.FailErr(t, "capture executable", cp.CapturePreImage(t.Context(), id, anchor, "run.sh", ""))
@@ -207,6 +207,7 @@ func TestSourceRewindResolvesEachRootAndRenamedFile(t *testing.T) {
 }
 
 type stubProjectWorkerLister struct {
+	unboundWorkerTasks
 	tasks []api.WorkerTask
 }
 
@@ -285,7 +286,7 @@ func TestRootDependentsInFlightWorkerAndBusySession(t *testing.T) {
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusRunning,
-	}}}, nil)
+	}}}, nil, nil, nil)
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -39,7 +40,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	if err := workerGitPrecondition(tc, managed); err != nil {
 		return git.OperationResult{}, err
 	}
-	root, err := projectpaths.ResolveGitStage(ctx, m.Boundary, tc, ".")
+	root, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, ".")
 	if err != nil {
 		return git.OperationResult{}, err
 	}
@@ -48,7 +49,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		if filepath.Clean(path) == "." {
 			continue
 		}
-		if _, err := projectpaths.ResolveGitStage(ctx, m.Boundary, tc, path); err != nil {
+		if _, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, path); err != nil {
 			return git.OperationResult{}, err
 		}
 		if err := assertGitCommitPath(ctx, m.Boundary, tc, path, tc.ProfileID()); err != nil {
@@ -79,7 +80,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	for _, path := range result.Paths {
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
 	}
-	if err == nil && result.Status != "failed" && result.Status != "conflicts" {
+	if err == nil && result.Status.Succeeded() {
 		if finErr := finish(); finErr != nil {
 			return result, finErr
 		}
@@ -93,12 +94,12 @@ func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
 	if tc.Identity.WorkerJobID == "" || managed {
 		return nil
 	}
-	return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
+	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }
 
 func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
 	_, err := assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
-		return &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
+		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
 	return err
 }

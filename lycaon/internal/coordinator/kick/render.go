@@ -10,7 +10,26 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
+// Only the current worker attempt may contribute cached proof.
+func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
+	obs := live.ObservedWorker
+	if obs == nil {
+		return m
+	}
+	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
+		m.workerDigest = ""
+		m.completedAt = nil
+	}
+	m.workerDecisionRequest = nil
+	if live.DecisionPending {
+		worker, _ := live.CompletedResult["worker"].(string)
+		WithWorkerDecisionRequest(obs.Decision, worker)(&m)
+	}
+	return m
+}
+
 func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
 		data["workflow_id"] = live.WorkflowID
@@ -56,8 +75,11 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.PendingOverlays > 0 {
 		data["pending_overlays"] = live.PendingOverlays
 	}
-	if live.PartialWorkers > 0 {
-		data["partial_workers"] = live.PartialWorkers
+	if live.WorkersNeedingCoordinator > 0 {
+		data["workers_needing_coordinator"] = live.WorkersNeedingCoordinator
+	}
+	if len(live.WorkersNeedingCoordinatorNames) > 0 {
+		data["workers_needing_coordinator_names"] = append([]string(nil), live.WorkersNeedingCoordinatorNames...)
 	}
 	if len(meta.promotedPaths) > 0 {
 		data["promoted_paths"] = append([]string(nil), meta.promotedPaths...)
@@ -73,17 +95,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 		data["failed_leaves"] = append([]string(nil), live.FailedLeaves...)
 	}
 	if len(live.GateObligations) > 0 {
-		rows := make([]map[string]any, len(live.GateObligations))
-		for i, o := range live.GateObligations {
-			rows[i] = map[string]any{
-				"id":       o.ID,
-				"purpose":  o.Purpose,
-				"satisfy":  append([]string(nil), o.Satisfy...),
-				"missing":  append([]string(nil), o.Missing...),
-				"required": append([]string(nil), o.Required...),
-			}
-		}
-		data["gate_obligations"] = rows
+		data["gate_obligations"] = prompts.GateObligationRows(live.GateObligations)
 	}
 	if meta.scanID != "" {
 		data["scan_id"] = meta.scanID
@@ -100,6 +112,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if len(live.CompletedResult) > 0 {
 		data["worker_result"] = live.CompletedResult
 	}
+	publishResultFollowUp(data)
 	data["siblings_in_flight"] = live.WorkersInFlight
 	data["results_pending"] = live.PendingOverlays
 	if live.DecisionPending || len(meta.workerDecisionRequest) > 0 {
@@ -108,7 +121,28 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
 	}
+	if live.CanResumeWait {
+		data["can_resume_wait"] = true
+	}
+	if live.SuppressGroupAction {
+		data["suppress_group_action"] = true
+	}
+	if live.splitPartsDelim != "" {
+		data["split_parts"] = live.splitPartsDelim
+	}
 	return data
+}
+
+// publishResultFollowUp gives a worker's result notice the names a leg's
+// notice uses, so both read one account of what followed the result.
+func publishResultFollowUp(data map[string]any) {
+	result, ok := data["worker_result"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, fact := range []string{"leg_status", "next_round", "next_refused"} {
+		data[fact] = result[fact]
+	}
 }
 
 func (k *KickEngine) resolveHintTarget(ctx context.Context, sessionID, kickID string, target kickRenderTarget) (string, bool, error) {
@@ -157,6 +191,7 @@ func (k *KickEngine) renderCoordinatorKick(ctx context.Context, sessionID, kickI
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, live.Reader); err != nil {
 		return "", fmt.Errorf("kick policy vars: %w", err)
 	}
+	k.refreshRootRows(ctx, sessionID, strings.TrimSpace(kickID), live.Reader, data)
 	return cfg.engine.RenderKick(ctx, live.Reader, strings.TrimSpace(kickID), data)
 }
 

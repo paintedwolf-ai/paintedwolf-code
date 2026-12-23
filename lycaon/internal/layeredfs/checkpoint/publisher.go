@@ -62,6 +62,8 @@ type PublishRequest struct {
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
 	CandidateBases     map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
+	ParentCheckpointID string
+	CommitRetention    func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
 	FaultInjector      func(stage FaultStage) error
 }
 
@@ -229,7 +231,7 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 	}
 
 	// Step 5: Atomically publish retention references and the checkpoint manifest.
-	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, inject); err != nil {
+	if err := p.commitRetentionAndPublish(ctx, manifest, retainedBlobs, merged.CommitRetention, inject); err != nil {
 		return PublishResult{}, err
 	}
 
@@ -266,6 +268,7 @@ func (p *Publisher) commitRetentionAndPublish(
 	ctx context.Context,
 	m Manifest,
 	blobs []string,
+	reqCommitRetention func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error,
 	inject func(FaultStage) error,
 ) error {
 	if err := inject(FaultOnRetentionCommit); err != nil {
@@ -280,8 +283,12 @@ func (p *Publisher) commitRetentionAndPublish(
 	if err := p.cfg.Store.writeRetentionRecord(rec); err != nil {
 		return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 	}
-	if p.cfg.Callbacks.CommitRetention != nil {
-		if err := p.cfg.Callbacks.CommitRetention(ctx, m.CheckpointID, blobs, rec.GitObjects); err != nil {
+	commitFn := reqCommitRetention
+	if commitFn == nil {
+		commitFn = p.cfg.Callbacks.CommitRetention
+	}
+	if commitFn != nil {
+		if err := commitFn(ctx, m.CheckpointID, blobs, rec.GitObjects); err != nil {
 			return fmt.Errorf("%w: %w", ErrRetentionFailed, err)
 		}
 	}

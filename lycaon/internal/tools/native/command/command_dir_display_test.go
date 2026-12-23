@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -93,7 +94,7 @@ func TestRejectPwdEnvMismatchNamesBothDirectoriesInDisplayForm(t *testing.T) {
 
 	wantLibPkg := filepath.Join(lib, "pkg")
 	reject := rejectPwdEnvMismatch(tctx, map[string]any{"env": map[string]any{"PWD": wantLibPkg}}, "make", cwd, "src")
-	if reject == nil || reject.Code != "COMMAND_PWD_NOT_CWD" {
+	if reject == nil || reject.Code != policycode.CommandPwdNotCwd {
 		t.Fatalf("mismatched PWD = %+v, want COMMAND_PWD_NOT_CWD", reject)
 	}
 	if reject.Data["cwd"] != "src" || reject.Data["pwd"] != wantLibPkg || reject.Data["command"] != "make" {

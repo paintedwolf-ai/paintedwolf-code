@@ -102,8 +102,7 @@ func newLayeredWorkerFixture(t *testing.T, selector *adapter.Selector) *layeredW
 // claim runs the ordinary production path: enqueue, ClaimNext, ClaimWorkerBranch.
 func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		AgentType: "implementer", Prompt: "Update main.go", Brief: "Update main.go",
 	})
@@ -207,7 +206,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
@@ -381,7 +380,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
@@ -559,7 +558,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	coordinator := openFixtureRecovery(t, fixture.branches)
 	for task, want := range map[*api.WorkerTask]string{first: "first.go", second: "second.go"} {
-		completed, ok := fixture.queue.Get(task.ID)
+		completed, ok := fixture.queue.reads.Get(task.ID)
 		if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("worker %s is not pending review: %+v", task.ID, completed)
 		}
@@ -714,7 +713,7 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, _ := fixture.queue.Get(task.ID)
+	completed, _ := fixture.queue.reads.Get(task.ID)
 	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	captured := map[string]bool{}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/db"
@@ -53,6 +54,10 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
+	// settleRoot, ensureRoot, and coverageComplete override repochange calls in white-box tests.
+	settleRoot       func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
+	ensureRoot       func(ctx context.Context, root string)
+	coverageComplete func(root string) bool
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob
@@ -227,7 +232,7 @@ admit:
 			if existing.err != nil {
 				return existing.snapshot, existing.err
 			}
-			if alreadyReading && (req.Verify == VerifyContent || req.Settle) {
+			if alreadyReading && (!existing.exact || req.Verify == VerifyContent || req.Settle) {
 				goto admit
 			}
 			if !jobResultFresh(ctx, s, req, scopeKey, existing) {
@@ -270,7 +275,7 @@ func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey
 		return true
 	}
 	for _, root := range req.Roots {
-		if finished.exact && !repochange.Coverage(root.Path).Complete {
+		if finished.exact && !storeCoverageComplete(s, root.Path) {
 			return false
 		}
 		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {
@@ -308,8 +313,11 @@ func (s *Store) SourceSnapshotID(ctx context.Context, projectDir string) (string
 	return snapshot.ID, err
 }
 
-// ChangeTokenTrusted reports whether every root has complete watcher coverage.
-func ChangeTokenTrusted(roots []Root) bool {
+// WatcherCoverageComplete reports whether every root has complete watcher
+// coverage. This is a scheduling hint (for example, whether close may defer
+// its final pass to a background settle period), not a freshness proof on
+// platforms without an ordered watcher barrier.
+func WatcherCoverageComplete(roots []Root) bool {
 	cleaned := normalizeRoots(roots)
 	for _, root := range cleaned {
 		if !repochange.Coverage(root.Path).Complete {
@@ -317,6 +325,17 @@ func ChangeTokenTrusted(roots []Root) bool {
 		}
 	}
 	return len(cleaned) > 0
+}
+
+// ChangeTokenTrusted reports whether every root has complete watcher coverage
+// on a platform with an ordered watcher barrier. On platforms without an
+// ordered barrier, watcher coverage is only a scheduling hint, not a freshness
+// proof.
+func ChangeTokenTrusted(roots []Root) bool {
+	if !repochange.PlatformBarrierOrdered {
+		return false
+	}
+	return WatcherCoverageComplete(roots)
 }
 
 // ChangeToken is a scheduling hint, not a freshness proof.

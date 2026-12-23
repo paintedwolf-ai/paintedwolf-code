@@ -29,13 +29,13 @@ func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 			parent, closeParent, err := evaluation.rootFrame(t.Context())
 			testutil.FailErr(t, "create parent frame", err)
 			defer closeParent()
-			parent.prefix = map[string]string{"NAME": "value"}
+			parent.prefix = map[string]scalarAssignment{"NAME": {value: "value"}}
 			child, release, err := parent.isolate(t.Context(), nil)
 			if release != nil {
 				defer release()
 			}
 			var refusal *toolcontract.ProgramMemoryLimitError
-			if !errors.As(err, &refusal) || refusal.Account != "state" || child != nil || release != nil {
+			if !errors.As(err, &refusal) || refusal.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) || child != nil || release != nil {
 				t.Fatalf("prefix %s admitted a frame: child=%v release=%t err=%v", tc.name, child, release != nil, err)
 			}
 			if fixture.log.forks != 0 || memory.InUse().State != 0 {

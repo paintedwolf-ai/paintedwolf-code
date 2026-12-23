@@ -3,8 +3,8 @@ id: HTTP_REQUEST_FAILED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.http_last_status, paintedwolf.http_method, paintedwolf.http_requests_started, paintedwolf.http_responses_received, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.python_guest, paintedwolf.redirect_secret_references, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.retryable]
-when: paintedwolf.rejection_code == "HTTP_REQUEST_FAILED" && (paintedwolf.operation == "http_request" || paintedwolf.python_guest || size(paintedwolf.redirect_secret_references) > 0)
+requires_facts: [paintedwolf.http_last_status, paintedwolf.http_method, paintedwolf.http_requests_started, paintedwolf.http_responses_received, paintedwolf.next_steps, paintedwolf.python_guest, paintedwolf.redirect_secret_references, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.retryable]
+when: paintedwolf.rejection_code == "HTTP_REQUEST_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request

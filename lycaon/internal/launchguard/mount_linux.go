@@ -10,6 +10,8 @@ import (
 	"strconv"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/launchverify"
 )
 
 // bindGeneration runs in the privileged stage, as uid 0 of the initial user
@@ -73,7 +75,7 @@ func bindGeneration(policy GenerationPolicy, generation, desktop *os.File) (*os.
 	if err := unix.Fstat(int(desktop.Fd()), &previous); err != nil {
 		return nil, err
 	}
-	mounted, err := os.Open(filepath.Join(policy.LogicalInstallRoot, "bin/painted-wolf-code"))
+	mounted, err := os.Open(filepath.Join(policy.LogicalInstallRoot, launchverify.RoleRelativePath(launchverify.RoleDesktopApp)))
 	if err != nil {
 		return nil, err
 	}

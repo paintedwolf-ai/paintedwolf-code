@@ -1,10 +1,7 @@
 components:
   schemas:
     ExecutionTarget:
-      type: string
-      enum:
-      - local
-      - runner
+      $ref: execution-target.generated.yaml#/components/schemas/ExecutionTarget
     SpawnReason:
       type: string
       enum:
@@ -34,9 +31,22 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          $ref: worker.yaml#/components/schemas/WorkerResultProvenance
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -97,12 +107,10 @@ components:
           x-go-pointer: true
           $ref: session/worker-reports.yaml#/components/schemas/CitationVerification
         declared_leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Leg status the worker declared; leg_status is the host-graded status."
         leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Host-graded leg status."
         files_modified:
           type: array
@@ -164,8 +172,8 @@ components:
       properties:
         id: { type: string, pattern: '^[a-zA-Z0-9_.-]+$' }
         disposition:
-          type: string
-          enum: [satisfied, covered, immaterial, material_open, essential_open]
+          x-go-type: "string"
+          $ref: coverage-disposition.generated.yaml#/components/schemas/CoverageDisposition
         reason: { type: string }
         obligations:
           type: array
@@ -204,6 +212,46 @@ components:
           type: array
           items: { type: string }
         reason: { type: string }
+    ChangedPathGroup:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [segment, files, in_scope]
+      properties:
+        segment:
+          type: string
+        files:
+          type: integer
+        in_scope:
+          type: integer
+    ChangedPathSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [files, deleted, directories]
+      properties:
+        files:
+          type: integer
+        deleted:
+          type: integer
+        directories:
+          type: integer
+        groups:
+          type: array
+          items:
+            $ref: worker.yaml#/components/schemas/ChangedPathGroup
+        groups_omitted:
+          type: integer
+        groups_omitted_files:
+          type: integer
+        sample:
+          type: array
+          items:
+            type: string
+        omitted:
+          type: integer
+        paths_ref:
+          type: string
     WorkerChangeReport:
       x-go-generate: true
       type: object
@@ -211,8 +259,12 @@ components:
       properties:
         changed_paths:
           type: array
+          description: On a settled round's result, the files changed since the worker's previous result.
           items:
             type: string
+        changed:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
         mutation_tools:
@@ -281,18 +333,7 @@ components:
       - rejected
       - shelved
     WorkerMergeStatus:
-      type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
-      enum:
-      - pending
-      - applying
-      - merged
-      - rebasing
-      - orphaned
-      - rejected
-      - aborted
+      $ref: worker-merge-status.generated.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       type: string
       description: |
@@ -376,10 +417,7 @@ components:
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
-      type: string
-      enum:
-      - read
-      - write
+      $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
       x-go-generate: true
       type: object
@@ -448,6 +486,9 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Policy refusal that prevented a settlement-admitted round from claiming.
     WorkerContextUsage:
       x-go-generate: true
       type: object
@@ -530,8 +571,7 @@ components:
           type: string
           format: uuid
         state:
-          type: string
-          enum: [ready, waiting, blocked]
+          $ref: worker-dependency-state.generated.yaml#/components/schemas/WorkerDependencyState
     WorkerTask:
       type: object
       required:
@@ -722,12 +762,42 @@ components:
       - worker
       - person
       - host
-    WorkerInstructionStatus:
+    WorkerMessageReadState:
+      type: string
+      description: Whether a message's complete body reached its recipient's model.
+      enum:
+      - read
+      - unread
+      - blocked
+    WorkerMessageBlockReason:
+      type: string
+      description: Why a message could not be shown whole to its recipient.
+      enum:
+      - screened
+    WorkerReplyState:
+      type: string
+      description: Lifecycle state of a message's reply request.
+      enum:
+      - waiting
+      - answered
+      - ended
+    WorkerRoundStartedBy:
       type: string
       enum:
-      - applied
-      - queued
-      - not_applied
+      - dispatch
+      - instruction
+      - continuation
+    WorkerRoundNextRefused:
+      $ref: worker-round-next-refused.generated.yaml#/components/schemas/WorkerRoundNextRefused
+    WorkerResultProvenance:
+      type: string
+      enum:
+      - complete_leg
+      - cancel_complete_leg
+      - decision_pending
+      - stopped
+      - report_missing
+      - spend_limit
     WorkerHistoryRound:
       x-go-generate: true
       type: object
@@ -768,6 +838,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: worker.yaml#/components/schemas/WorkerRoundStartedBy
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult
@@ -792,7 +871,8 @@ components:
       - seq
       - sender_role
       - body
-      - delivered
+      - read
+      - read_state
       - created_at
       additionalProperties: false
       properties:
@@ -804,19 +884,38 @@ components:
         round_ordinal:
           type: integer
           minimum: 1
+        opened_round:
+          type: integer
+          minimum: 1
+          description: Latest later round whose opening set carried this instruction.
         body:
           type: string
         artifact_ref:
           type: string
         needs_reply:
           type: boolean
-        reply_to_seq:
-          type: integer
-          minimum: 1
-        delivered:
+        reply_to:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Earlier message numbers this message answers.
+        reply_state:
+          $ref: worker.yaml#/components/schemas/WorkerReplyState
+          description: Reply request state when needs_reply is true.
+        read:
           type: boolean
-        instruction_status:
-          $ref: worker.yaml#/components/schemas/WorkerInstructionStatus
+          description: True exactly when read_at is present.
+        read_state:
+          $ref: worker.yaml#/components/schemas/WorkerMessageReadState
+        read_at:
+          x-go-type: "string"
+          type: string
+          format: date-time
+          description: When the recipient's model read the complete body; absent until read.
+        blocked_reason:
+          $ref: worker.yaml#/components/schemas/WorkerMessageBlockReason
+          description: Why the message could not be shown whole when read_state is blocked.
         created_at:
           x-go-type: "string"
           type: string
@@ -849,6 +948,11 @@ components:
           $ref: worker.yaml#/components/schemas/WorkerState
         reason:
           $ref: worker.yaml#/components/schemas/WorkerStateReason
+        results_ahead:
+          x-go-pointer: true
+          type: integer
+          minimum: 0
+          description: How many results may wait for the coordinator while the worker still starts its next round by itself.
         rounds:
           type: array
           items:
@@ -863,6 +967,24 @@ components:
         before_round:
           type: integer
           minimum: 0
+    WorkerStopResponse:
+      x-go-generate: true
+      type: object
+      required:
+      - worker_id
+      - worker_name
+      additionalProperties: false
+      properties:
+        worker_id:
+          type: string
+          format: uuid
+          description: Durable worker record identity.
+        worker_name:
+          type: string
+          description: Canonical worker name on the session roster.
+        withdrawn:
+          type: boolean
+          description: True when a planned or waiting worker was withdrawn and closed.
     WorkerPromoteResolutionAction:
       type: string
       description: |
@@ -916,8 +1038,6 @@ components:
             $ref: worker.yaml#/components/schemas/WorkerPromoteHunkResolution
         needs_review:
           type: boolean
-        advisory:
-          type: string
     WorkerMergeHunk:
       type: object
       required:
@@ -1072,6 +1192,11 @@ components:
             type: string
         blocked_by:
           description: Handles of results these changes must land before.
+          type: array
+          items:
+            type: string
+        carried_results:
+          description: Handles of the same worker's earlier results that landed with this one.
           type: array
           items:
             type: string

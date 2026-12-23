@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -19,7 +20,8 @@ var _ Substitution = (*evaluation)(nil)
 // retained for the containing command; host stops latch the shared program.
 // ctx carries the substitution depth and reaches nested expansion unchanged.
 func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest, stdout io.Writer) (toolcontract.ProducerResult, error) {
-	f, ok := scope.(*frame)
+	view, ok := scope.(frameScope)
+	f := view.frame
 	if !ok || f.e != e {
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}
@@ -85,7 +87,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 			sources = sc
 		}
 	}
-	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0].Value, f.e.ports.Memory)
+	parsed, captured, err := LoadSourceUnit(ctx, sources, run.inv, operands[0], f.e.ports.Memory)
 	if captured.Pin.SourceID != "" {
 		f.e.recordSource(run.inv.Identity.ExecutionID, captured.Pin)
 	}
@@ -100,7 +102,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_SYNTAX_UNSUPPORTED", EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)
 		rejected := f.refuse(refusal.Node, refusal.Code, refusal.Expected, nil)
@@ -136,14 +138,14 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 	var integrity *SourceIntegrityError
 	switch {
 	case errors.As(err, &diagnostic):
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: diagnostic.Code, EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: diagnostic.Code, EffectCertainty: toolcontract.EffectNone}, err)
 		if report := f.e.ports.Refusals; report != nil {
 			report(f.io.streams.Error, RefusalReport{Operation: command, Operand: fmt.Sprintf("line %d", diagnostic.Span.Line), Code: diagnostic.Code, Expected: diagnostic.Expected, Span: diagnostic.Span, Cause: err})
 		}
 		return f.refuse(s.SyntaxLocation, diagnostic.Code, diagnostic.Expected, err)
 	case errors.As(err, &integrity):
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPERAND_INVALID", EffectCertainty: toolcontract.NoEffect}, err)
-		return f.refuse(s.SyntaxLocation, "COMMAND_OPERAND_INVALID", "an exact captured source unit", err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.EffectNone}, err)
+		return f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "an exact captured source unit", err)
 	default:
 		return f.settle(ctx, run, ownerResult(err), err)
 	}
@@ -160,7 +162,7 @@ func (e *evaluation) recordSource(executionID string, pin toolcontract.SourcePin
 // and host-stop latch, and the streams the supervisor owns for it. The parent
 // continues at once with status 0 and $! naming the job's numeric ID.
 func (f *frame) background(ctx context.Context, s commandsurface.Statement) error {
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, "&")
+	run, err := f.beginRecorded(ctx, s.SyntaxLocation, toolcontract.ConstructBackground)
 	if err != nil {
 		return err
 	}

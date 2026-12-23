@@ -7,9 +7,10 @@ import (
 
 type streamLifetimes struct {
 	sync.Mutex
-	leases  int
-	retired bool
-	current *watcherRegistry
+	leases      int
+	retired     bool
+	current     *watcherRegistry
+	attachments attachmentRegistry
 }
 
 var watcherLifetimes streamLifetimes
@@ -24,7 +25,7 @@ func (l *streamLifetimes) registry() *watcherRegistry {
 
 func (l *streamLifetimes) registryLocked() *watcherRegistry {
 	if l.current == nil {
-		l.current = newWatcherRegistry()
+		l.current = newWatcherRegistryWithAttachments(&l.attachments)
 	}
 	return l.current
 }
@@ -35,7 +36,7 @@ func AcquireWatcherLifetime() func(context.Context) error { return watcherLifeti
 func (l *streamLifetimes) acquire() func(context.Context) error {
 	l.Lock()
 	if l.retired {
-		l.current = newWatcherRegistry()
+		l.current = newWatcherRegistryWithAttachments(&l.attachments)
 		l.retired = false
 	}
 	l.registryLocked()
@@ -62,6 +63,12 @@ func (l *streamLifetimes) acquire() func(context.Context) error {
 		if err := retired.work.Wait(ctx); err != nil {
 			return err
 		}
-		return retired.debounce.retire(ctx)
+		if err := retired.debounce.retire(ctx); err != nil {
+			return err
+		}
+		if retired.credDebounce != nil {
+			return retired.credDebounce.retire(ctx)
+		}
+		return nil
 	}
 }

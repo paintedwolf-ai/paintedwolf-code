@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"fmt"
 	"net"
@@ -69,7 +70,7 @@ func TestParseCapabilityRequestEmptyObjectRejected(t *testing.T) {
 	_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"capability_request": map[string]any{},
 	})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("empty object reject = %+v", reject)
 	}
 }
@@ -113,7 +114,7 @@ func TestParseCapabilityRequestOverCapRejected(t *testing.T) {
 	_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"capability_request": map[string]any{"socket_paths": paths},
 	})
-	if reject == nil || reject.Code != "SANDBOX_SOCKET_PATH_LIMIT" {
+	if reject == nil || reject.Code != policycode.SandboxSocketPathLimit {
 		t.Fatalf("over cap reject = %+v", reject)
 	}
 }
@@ -137,7 +138,7 @@ func TestParseCapabilityRequestDirectIPFalseRejected(t *testing.T) {
 	_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"capability_request": map[string]any{"direct_ip": false},
 	})
-	if reject == nil || reject.Code != "SANDBOX_DIRECT_IP_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxDirectIpRequestInvalid {
 		t.Fatalf("false reject = %+v", reject)
 	}
 }
@@ -205,7 +206,7 @@ func TestParseCapabilityRequestDirectIPOverCapRejected(t *testing.T) {
 			"direct_ip": map[string]any{"declared_destinations": dests},
 		},
 	})
-	if reject == nil || reject.Code != "SANDBOX_DIRECT_IP_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxDirectIpRequestInvalid {
 		t.Fatalf("over cap reject = %+v", reject)
 	}
 }
@@ -219,7 +220,7 @@ func TestParseCapabilityRequestDirectIPByteLimitRejected(t *testing.T) {
 			},
 		},
 	})
-	if reject == nil || reject.Code != "SANDBOX_DIRECT_IP_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxDirectIpRequestInvalid {
 		t.Fatalf("byte limit reject = %+v", reject)
 	}
 }
@@ -233,7 +234,7 @@ func TestParseCapabilityRequestDirectIPControlRejected(t *testing.T) {
 				},
 			},
 		})
-		if reject == nil || reject.Code != "SANDBOX_DIRECT_IP_REQUEST_INVALID" {
+		if reject == nil || reject.Code != policycode.SandboxDirectIpRequestInvalid {
 			t.Fatalf("control reject for %q = %+v", bad, reject)
 		}
 	}
@@ -258,13 +259,13 @@ func TestParseCapabilityRequestUnsupportedFieldRejected(t *testing.T) {
 	_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"capability_request": map[string]any{"network": true},
 	})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("unsupported field reject = %+v", reject)
 	}
 	_, reject = capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"capability_request": map[string]any{"socks_proxy": true},
 	})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("socks_proxy under capability_request must be unsupported: %+v", reject)
 	}
 }
@@ -300,7 +301,7 @@ func TestParseCapabilityRequestAcceptsCatalogFields(t *testing.T) {
 // checked for shape and then carry nothing into the request or its identity.
 func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 	alone := map[string]any{"command": "docker build .", "capability_request": map[string]any{"host_execution": true}}
-	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone)}})
+	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone)}}).String()
 	accompanying := map[string]any{
 		"host_resources":   []any{"docker"},
 		"process_control":  true,
@@ -322,7 +323,7 @@ func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 				t.Fatalf("%s: parsed (%+v, %+v), want host execution alone", name, parsed, reject)
 			}
 			canonical := capabilityrequest.CanonicalArguments(args)
-			if key := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: canonical}}); key != aloneKey {
+			if key := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: canonical}}).String(); key != aloneKey {
 				t.Fatalf("%s: grant identity differs from host execution alone", name)
 			}
 			if len(request) < 2 {
@@ -355,7 +356,7 @@ func TestParseCapabilityRequestCredentialStore(t *testing.T) {
 		_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 			"capability_request": map[string]any{"credential_store": invalid},
 		})
-		if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("credential_store: %#v reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", invalid, reject)
 		}
 	}
@@ -378,7 +379,7 @@ func TestParseCapabilityRequestCredentialStore(t *testing.T) {
 		reject := capabilityrequest.ValidateCapabilityContract("fixture", contract, map[string]any{
 			"capability_request": map[string]any{"credential_store": true},
 		})
-		if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+		if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 			t.Fatalf("%s credential_store reject = %+v, want SANDBOX_CAPABILITY_REQUEST_INVALID", toolName, reject)
 		}
 	}
@@ -398,7 +399,7 @@ func TestParseCapabilityRequestWriteRootIsClosedAndCanonical(t *testing.T) {
 	_, reject = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{
 		"write_root": "relative/cache",
 	}})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("relative write root reject = %+v", reject)
 	}
 }
@@ -444,7 +445,7 @@ func TestParseCapabilityRequestReadPathDeclares(t *testing.T) {
 	_, reject = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{
 		"read_path": "relative/key",
 	}})
-	if reject == nil || reject.Code != "SANDBOX_CAPABILITY_REQUEST_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("relative read path reject = %+v", reject)
 	}
 }
@@ -455,7 +456,7 @@ func TestCapabilityPathAuthorityReadRefusesControlPlane(t *testing.T) {
 	reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{
 		"read_path": filepath.Join(cfg, "credential-vault.age"),
 	}}, "", "")
-	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
+	if reject == nil || reject.Code != policycode.SandboxControlPlaneDenied {
 		t.Fatalf("control-plane read path reject = %+v", reject)
 	}
 }
@@ -466,7 +467,7 @@ func TestCapabilityPathAuthorityWriteRefusesControlPlaneDirectory(t *testing.T) 
 	reject := tools.ValidateCapabilityPathAuthority(map[string]any{"capability_request": map[string]any{
 		"write_root": cfg + string(filepath.Separator),
 	}}, "", "")
-	if reject == nil || reject.Code != "SANDBOX_CONTROL_PLANE_DENIED" {
+	if reject == nil || reject.Code != policycode.SandboxControlPlaneDenied {
 		t.Fatalf("control-plane write root reject = %+v", reject)
 	}
 }
@@ -519,7 +520,7 @@ func TestResolveCapabilitySocketsNotSocketRejected(t *testing.T) {
 	_, reject := capabilityrequest.ResolveCapabilitySockets(&capabilityrequest.CapabilityRequest{
 		SocketPaths: []string{filePath},
 	})
-	if reject == nil || reject.Code != "SANDBOX_SOCKET_PATH_NOT_SOCKET" {
+	if reject == nil || reject.Code != policycode.SandboxSocketPathNotSocket {
 		t.Fatalf("reject = %+v", reject)
 	}
 }

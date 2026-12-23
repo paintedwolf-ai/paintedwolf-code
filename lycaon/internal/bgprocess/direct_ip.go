@@ -5,13 +5,14 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ActiveDirectIPJob is one exceptional background/promoted pipeline under NetworkDirectIP.
 type ActiveDirectIPJob struct {
 	Handle     string
 	ToolCallID string
-	Status     JobLiveness
+	Status     api.JobLiveness
 }
 
 // ActiveDirectIPJobs includes running and liveness-unknown direct-IP jobs without an observed exit.
@@ -37,7 +38,7 @@ func (r *Registry) ActiveDirectIPJobs(sessionID string) []ActiveDirectIPJob {
 	return out
 }
 
-func (proc *Process) directIPProtectionStatusLocked() (JobLiveness, bool) {
+func (proc *Process) directIPProtectionStatusLocked() (api.JobLiveness, bool) {
 	if proc == nil || proc.boundary.HostExecution || proc.boundary.Network != confine.NetworkDirectIP || proc.kind != processKindPipeline {
 		return "", false
 	}
@@ -45,9 +46,9 @@ func (proc *Process) directIPProtectionStatusLocked() (JobLiveness, bool) {
 		return "", false
 	}
 	if proc.livenessUnknown || !proc.running {
-		return JobLivenessUnknown, true
+		return api.JobLivenessUnknown, true
 	}
-	return JobLivenessActive, true
+	return api.JobLivenessActive, true
 }
 
 // MarkDirectIPLivenessUnknown records uncertain liveness without assigning an exit state.

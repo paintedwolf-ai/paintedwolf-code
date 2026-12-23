@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -77,7 +78,7 @@ func evaluateHasCode(t *testing.T, gc *oar.GuardContext, code string, anchors ..
 		if res.Decision == nil {
 			continue
 		}
-		if res.Decision.Code == code {
+		if res.Decision.Code.String() == code {
 			return true
 		}
 	}
@@ -298,8 +299,17 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		history := []api.Message{{Role: api.MessageRoleUser, Content: "do work"}, msg}
 		since := api.UserIntentBoundary(history)
 
-		blocks := workeroutcomes.OpenWorkerEnvelopeSince(history, since)
-		finishedLeg := surface.TerminalWorkerCompletionMessage(msg)
+		job := &api.WorkerTask{Status: api.WorkerStatusComplete, Result: &api.WorkerResult{Status: state}}
+		switch state {
+		case "needs_decision", "held":
+			job.Status = api.WorkerStatusHeld
+		case "failed", "canceled":
+			job.Status = api.WorkerStatus(state)
+		}
+		need := workeroutcomes.NeedOf(false, workerrecords.Round{JobID: "job", SettledAt: "2026-12-21T12:01:00Z"}, job, workerrecords.Disposition{})
+		// An open round holds wrap-up, and so do changes waiting to land.
+		blocks := need == (workeroutcomes.CoordinatorNeed{}) || state == "open"
+		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

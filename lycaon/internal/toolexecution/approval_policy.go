@@ -3,8 +3,10 @@ package toolexecution
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,9 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ApprovalPolicyEngine evaluates sandbox profiles then user approval rules.
@@ -50,6 +54,19 @@ func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID str
 	return p.profile.CommandEffects(ctx, profileID)
 }
 
+// ProfileRecordsReach delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) ProfileRecordsReach(
+	ctx context.Context,
+	sessionID string,
+	profileID string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if p == nil || p.profile == nil {
+		return recordrelations.Reach{}, false
+	}
+	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+}
+
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
 func (p *ApprovalPolicyEngine) EvaluateForList(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if p == nil || p.profile == nil {
@@ -77,7 +94,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		return nil, err
 	}
 	if approval.Denied {
-		return ruleDenyDecision(eval, approval), nil
+		return ruleDenyDecision(eval, approval)
 	}
 	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
 		return &platform.PolicyDecision{
@@ -91,14 +108,18 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 }
 
 // ruleDenyDecision is the policy decision for an action a deny rule refuses.
-func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) *platform.PolicyDecision {
+func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) (*platform.PolicyDecision, error) {
+	if approval == nil || approval.DenyCode.IsZero() {
+		return nil, &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
 	return &platform.PolicyDecision{
 		Blocked:     true,
 		RejectCode:  approval.DenyCode,
 		RejectData:  denyRejectData(eval, approval),
-		BlockReason: approval.DenyCode,
+		BlockReason: approval.DenyCode.String(),
 		Approval:    approval,
-	}
+	}, nil
+
 }
 
 // stageDenyRule refuses a program stage that a deny rule names, before the
@@ -115,9 +136,11 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if err != nil || !approval.Denied {
 		return err
 	}
-	decision := ruleDenyDecision(eval, approval)
-	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
+	}
+	return e.Approvals.rejectBlockedDecision(ctx, eval, decision, approval)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
@@ -142,85 +165,63 @@ func normalizedPolicyConfineRequestFromParts(
 	return confReq
 }
 
-// pathArgKeys are the scalar/list argument names that name a file a tool will touch.
-var pathArgKeys = []string{"path", "paths", "dest"}
-
-// pairArgKeys identify batch file-operation arguments.
-var pairArgKeys = []string{"copies", "moves"}
-
-// pairPathKeys are the canonical endpoints inside a pair.
-var pairPathKeys = []string{"from", "to"}
-
-// commandStreamTools bind stream files through a command plan.
-var commandStreamTools = map[string]bool{"command": true, "verify": true, "terminal_open": true}
-
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
-func filesFromArgs(tool string, args map[string]any) []string {
+func filesFromArgs(tool string, args map[string]any, declared []string, native *toolcontract.BoundOperation) []string {
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
+	if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
 		files := make([]string, 0, len(targets))
 		for _, target := range targets {
 			files = append(files, target.Path)
 		}
 		return files
 	}
-	if commandStreamTools[tool] {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return commandStreamFiles(args)
 	}
-	switch tool {
-	case "page_open", "measure_page":
+	if toolcontract.IsClass(tool, toolcontract.ClassStaticPageTarget) {
 		return staticPageFiles(args)
 	}
-	var files []string
-	appendString := func(v any) {
-		if s, ok := v.(string); ok && s != "" {
-			files = append(files, s)
-		}
-	}
-	for _, key := range pathArgKeys {
-		v, ok := args[key]
-		if !ok {
-			continue
-		}
-		switch t := v.(type) {
-		case string:
-			appendString(t)
-		case []any:
-			for _, item := range t {
-				appendString(item)
-			}
-		case []string:
-			files = append(files, t...)
-		}
-	}
-	files = append(files, pairFilesFromArgs(args)...)
-	return files
+	return toolschema.PathArgumentValues(declared, args)
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
 // guesses file operands from an argv word or a command's help prose.
-func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePathTarget {
-	if tool == "capture_page" {
+func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcontract.BoundOperation) []hitl.NativePathTarget {
+	if tool == toolcontract.ToolCapturePage {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
+	if !ownerBoundPaths(tool, native) {
+		return nil
+	}
+	paths, present := toolcontract.CommandPathsFrom(args)
 	if !present {
 		return nil
 	}
 	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
-			}
+	for _, path := range paths.Reads {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path})
+		}
+	}
+	for _, path := range paths.Writes {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
 	}
 	return targets
+}
+
+// ownerBoundPaths reports whether a native owner wrote the path projection in
+// args: the command surface, a command-only operation, or the operation the
+// host bound for this call. Any other caller's arguments never name targets.
+func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) || toolcontract.IsCommandOperation(tool) {
+		return true
+	}
+	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
 // commandStreamFiles reads redirection and stream-field paths from the plan.
@@ -234,29 +235,6 @@ func commandStreamFiles(args map[string]any) []string {
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			files = append(files, strings.TrimSpace(s))
-		}
-	}
-	return files
-}
-
-// pairFilesFromArgs pulls both endpoints out of a batch-of-pairs argument.
-func pairFilesFromArgs(args map[string]any) []string {
-	var files []string
-	for _, key := range pairArgKeys {
-		items, ok := args[key].([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range items {
-			pair, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, field := range pairPathKeys {
-				if s, ok := pair[field].(string); ok && s != "" {
-					files = append(files, s)
-				}
-			}
 		}
 	}
 	return files
@@ -276,9 +254,9 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			EntryTool:           eval.EntryTool,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
+			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
@@ -306,8 +284,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), eval.SocketGrants...),
-			SocketScopes:            append([]string(nil), eval.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), eval.SocketGrantStates...),
+			SocketScopes:            maps.Clone(eval.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{

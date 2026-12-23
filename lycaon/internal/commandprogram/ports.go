@@ -6,8 +6,16 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+// ProcessSubstitutionWriter ends a stream with either EOF or the error that
+// interrupted delivery. A failed external relay must not publish a prefix.
+type ProcessSubstitutionWriter interface {
+	io.WriteCloser
+	CloseWithError(error) error
+}
 
 // ProcessSubstitution is a typed handle to a concurrent <(list) or >(list)
 // stream created during word expansion. Its Path is the virtual descriptor
@@ -17,11 +25,11 @@ type ProcessSubstitution struct {
 	path   string
 	op     string
 	reader func() (io.ReadCloser, bool)
-	writer func() (io.WriteCloser, bool)
+	writer func() (ProcessSubstitutionWriter, bool)
 }
 
 // NewProcessSubstitution constructs a typed process-substitution handle.
-func NewProcessSubstitution(path, operator string, reader func() (io.ReadCloser, bool), writer func() (io.WriteCloser, bool)) *ProcessSubstitution {
+func NewProcessSubstitution(path, operator string, reader func() (io.ReadCloser, bool), writer func() (ProcessSubstitutionWriter, bool)) *ProcessSubstitution {
 	return &ProcessSubstitution{
 		path:   path,
 		op:     operator,
@@ -65,7 +73,7 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 }
 
 // OpenWriter returns the producer end of an active >(list) stream.
-func (p *ProcessSubstitution) OpenWriter() (io.WriteCloser, bool) {
+func (p *ProcessSubstitution) OpenWriter() (ProcessSubstitutionWriter, bool) {
 	if p == nil || p.writer == nil {
 		return nil, false
 	}
@@ -175,10 +183,12 @@ func (s Streams) hasWriter(fd int) bool {
 // RefusalReport carries owner facts to the host's existing rejection renderer.
 // Diagnostic text is never a permission or effect discriminator.
 type RefusalReport struct {
-	Operation, Operand, Code string
-	Expected                 string
-	Span                     toolcontract.SourceSpan
-	Cause                    error
+	Operation string
+	Operand   string
+	Code      policycode.Code
+	Expected  string
+	Span      toolcontract.SourceSpan
+	Cause     error
 }
 
 type RefusalWriter func(io.Writer, RefusalReport)
@@ -204,7 +214,10 @@ type OperationRequest struct {
 	Statement   commandsurface.Statement
 	Argv        Fields
 	Environment []string
-	EffectMode  string
+	// UnresolvedEnvironment names exported scalars whose expansion lost a
+	// reserved folder. Only consumers of a path-valued slot consult it.
+	UnresolvedEnvironment []string
+	EffectMode            string
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
@@ -243,6 +256,10 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// MissingFolder returns a lost reserved folder name for the indexed
+	// value. ElementFolders is its ordered projection for array expansion.
+	MissingFolder(name string, index int64) string
+	ElementFolders(name string) []string
 	// ProgramName is $0, the program or sourced unit identity.
 	ProgramName() string
 	// Positional borrows immutable values from the invocation frame.
@@ -350,7 +367,7 @@ type CapturedSource struct {
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.
 // The source implementation must enforce MaximumBytes before reading the full unit.
 type SourceCaptureRequest struct {
-	Path           string
+	Path           Field
 	MaximumBytes   int64
 	Representation toolcontract.SourceRepresentation
 }
@@ -404,6 +421,12 @@ type Dispatch interface {
 	ExternalLauncher
 	Fork(context.Context) (Dispatch, func(), error)
 	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
+}
+
+// OperandRouting resolves commands whose implementation depends on an
+// expanded operand before native binding and launch resource admission.
+type OperandRouting interface {
+	DeviceOperand(toolcontract.CommandSpecification, Fields) bool
 }
 
 // NativeGaps is implemented by a Dispatch that can run a native name's

@@ -1,18 +1,24 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,11 +41,11 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := s.workerCancel.CancelJob(r.Context(), id, ""); err != nil {
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && reject.Code == worker.WorkerCancelNotFoundCode {
+		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelNotFound {
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 			return
 		}
-		if errors.As(err, &reject) && reject.Code == worker.WorkerCancelTerminalCode {
+		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
 			return
 		}
@@ -47,12 +53,55 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Graceful cancellation stays running until the worker publishes its terminal event.
-	task, ok := s.workers.Get(id)
+	task, ok := s.tasks.Get(id)
 	if !ok {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
 	}
 	httpio.WriteJSON(w, http.StatusAccepted, task)
+}
+
+// handleWorkerStop is a person's stop of a worker, whichever round it is in by then.
+func (s *Workers) handleWorkerStop(w http.ResponseWriter, r *http.Request) {
+	if s.workerOps == nil {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+		return
+	}
+	row, err := db.New(s.database).GetWorker(r.Context(), strings.TrimSpace(chi.URLParam(r, "id")))
+	if db.IsNoRows(err) {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+		return
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	caller, _ := people.Caller(r.Context())
+	person := workerrecords.Actor{SessionID: row.SessionID, Role: workerrecords.RolePerson, PrincipalID: caller.ID}
+	stop, err := s.workerOps.Stop(r.Context(), person, workerrecords.Op{ID: uuid.NewString()}, row.Name, "", s.stopRoundAtOnce)
+	var refusal *workerops.Refusal
+	if errors.As(err, &refusal) || errors.Is(err, workerrecords.ErrWorkerClosed) {
+		// Nothing of the worker is running, which is what the person asked for.
+		stop, err = workerops.Stop{Worker: row.Name}, nil
+	}
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusAccepted, wire.WorkerStopResponse{
+		WorkerID: row.ID, WorkerName: stop.Worker, Withdrawn: stop.Withdrawn,
+	})
+}
+
+// stopRoundAtOnce cancels the round's job without a closing report. A round that
+// finished first needs no cancel: the recorded stop lets no further round start.
+func (s *Workers) stopRoundAtOnce(ctx context.Context, jobID string) error {
+	_, err := s.workerCancel.CancelJob(ctx, jobID, "")
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
+		return nil
+	}
+	return err
 }
 
 func (s *Workers) handleGetBoard(w http.ResponseWriter, r *http.Request) {

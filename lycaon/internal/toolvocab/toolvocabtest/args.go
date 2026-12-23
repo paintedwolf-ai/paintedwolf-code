@@ -33,9 +33,22 @@ type CallExample struct {
 	HasPlaceholder bool
 }
 
+// AttributedClaimIssueKind classifies why a call or tool.path claim was rejected.
+type AttributedClaimIssueKind string
+
+const (
+	ClaimIssueToolNotOffered AttributedClaimIssueKind = "tool_not_offered"
+	ClaimIssueSchemaPath     AttributedClaimIssueKind = "schema_path"
+	ClaimIssueBareIdent      AttributedClaimIssueKind = "bare_ident"
+	ClaimIssueTypeMismatch   AttributedClaimIssueKind = "type_mismatch"
+	ClaimIssueEnumRejected   AttributedClaimIssueKind = "enum_rejected"
+	ClaimIssueSchemaValidate AttributedClaimIssueKind = "schema_validate"
+)
+
 // AttributedClaimIssue reports a call or tool.path claim rejected by its
 // tool's projected schema or turn offer set.
 type AttributedClaimIssue struct {
+	Kind            AttributedClaimIssueKind
 	Tool            string
 	AttributedTools []string
 	Path            string
@@ -83,7 +96,7 @@ func UnacceptedArgs(c *toolvocab.Catalog, text string, schema func(tool string) 
 		}
 		for _, issue := range validateCallAgainstSchema(ex, s) {
 			arg := issue.Path
-			if issue.Value != "" && strings.Contains(issue.Reason, "enum") {
+			if issue.Kind == ClaimIssueEnumRejected && issue.Value != "" {
 				arg = issue.Path + "=" + issue.Value
 			}
 			seen[ArgClaim{Tool: ex.Tool, Arg: arg}] = true
@@ -125,7 +138,7 @@ func ValidateAttributedClaims(
 	for _, ex := range ParseCallExamples(c, text) {
 		if offered != nil && !offered[ex.Tool] {
 			issues = append(issues, AttributedClaimIssue{
-				Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Span: ex.Raw, Line: ex.Line,
+				Kind: ClaimIssueToolNotOffered, Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Span: ex.Raw, Line: ex.Line,
 				Reason: fmt.Sprintf("tool %q is not offered", ex.Tool),
 			})
 			continue
@@ -140,7 +153,7 @@ func ValidateAttributedClaims(
 			continue
 		}
 		if offered != nil && !offered[head] {
-			issues = append(issues, AttributedClaimIssue{Tool: head, AttributedTools: []string{head}, Span: bs.Span, Line: bs.Line, Reason: fmt.Sprintf("tool %q is not offered", head)})
+			issues = append(issues, AttributedClaimIssue{Kind: ClaimIssueToolNotOffered, Tool: head, AttributedTools: []string{head}, Span: bs.Span, Line: bs.Line, Reason: fmt.Sprintf("tool %q is not offered", head)})
 			continue
 		}
 		if s, ok := schema(head); ok {
@@ -167,7 +180,7 @@ func validateToolPath(tool string, s map[string]any, rest, span string, line int
 	p, val, hasVal, ell := splitPathAndOptionalValue(rest)
 	if !schemaAcceptsPath(s, p) {
 		rep := missingPathHead(s, p)
-		return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: rep, Span: span, Line: line, Reason: fmt.Sprintf("%s projected schema lacks %q", tool, rep)}}
+		return []AttributedClaimIssue{{Kind: ClaimIssueSchemaPath, Tool: tool, AttributedTools: []string{tool}, Path: rep, Span: span, Line: line, Reason: fmt.Sprintf("%s projected schema lacks %q", tool, rep)}}
 	}
 	if !hasVal || ell {
 		return nil
@@ -187,7 +200,7 @@ func ValidateCallExample(ex CallExample, projSchema map[string]any) []Attributed
 	if !ex.HasEllipsis && !ex.HasPlaceholder && len(ex.BareIdents) == 0 && len(ex.Args) == 0 {
 		if err := tools.ValidateToolArgs(projSchema, map[string]any{}); err != nil {
 			return []AttributedClaimIssue{{
-				Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Span: ex.Raw, Line: ex.Line,
+				Kind: ClaimIssueSchemaValidate, Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Span: ex.Raw, Line: ex.Line,
 				Reason: fmt.Sprintf("complete call fails %s schema: %v", ex.Tool, err),
 			}}
 		}
@@ -203,7 +216,7 @@ func validateCallAgainstSchema(ex CallExample, projSchema map[string]any) []Attr
 	for _, bare := range ex.BareIdents {
 		if !schemaAcceptsBareIdent(ex.Tool, projSchema, bare) {
 			issues = append(issues, AttributedClaimIssue{
-				Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Path: bare, Span: ex.Raw, Line: ex.Line,
+				Kind: ClaimIssueBareIdent, Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Path: bare, Span: ex.Raw, Line: ex.Line,
 				Reason: fmt.Sprintf("%s projected schema does not declare %q", ex.Tool, bare),
 			})
 		}
@@ -221,7 +234,7 @@ func validateCallAgainstSchema(ex CallExample, projSchema map[string]any) []Attr
 		materialized := materializeCallArgs(projSchema, ex.Args)
 		if err := tools.ValidateToolArgs(projSchema, materialized); err != nil {
 			issues = append(issues, AttributedClaimIssue{
-				Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Path: firstSortedKey(ex.Args), Span: ex.Raw, Line: ex.Line,
+				Kind: ClaimIssueSchemaValidate, Tool: ex.Tool, AttributedTools: []string{ex.Tool}, Path: firstSortedKey(ex.Args), Span: ex.Raw, Line: ex.Line,
 				Reason: fmt.Sprintf("complete call fails %s schema: %v", ex.Tool, err),
 			})
 		}
@@ -252,7 +265,7 @@ func validateValueAtPath(tool string, rootSchema map[string]any, path string, va
 	normPath := normalizeSchemaPath(path)
 	if !schemaAcceptsPath(rootSchema, normPath) {
 		rep := missingPathHead(rootSchema, normPath)
-		return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: rep, Line: line, Reason: fmt.Sprintf("%s projected schema lacks %q", tool, rep)}}
+		return []AttributedClaimIssue{{Kind: ClaimIssueSchemaPath, Tool: tool, AttributedTools: []string{tool}, Path: rep, Line: line, Reason: fmt.Sprintf("%s projected schema lacks %q", tool, rep)}}
 	}
 	nodes := schemaNodesAtPath(rootSchema, normPath)
 	switch typed := val.(type) {
@@ -260,7 +273,7 @@ func validateValueAtPath(tool string, rootSchema map[string]any, path string, va
 		return nil
 	case map[string]any:
 		if !nodesAcceptKind(nodes, "object") {
-			return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects object value", tool, normPath)}}
+			return []AttributedClaimIssue{{Kind: ClaimIssueTypeMismatch, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects object value", tool, normPath)}}
 		}
 		var out []AttributedClaimIssue
 		for k, child := range typed {
@@ -269,7 +282,7 @@ func validateValueAtPath(tool string, rootSchema map[string]any, path string, va
 		return out
 	case []any:
 		if !nodesAcceptKind(nodes, "array") {
-			return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects array value", tool, normPath)}}
+			return []AttributedClaimIssue{{Kind: ClaimIssueTypeMismatch, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects array value", tool, normPath)}}
 		}
 		var out []AttributedClaimIssue
 		for _, elem := range typed {
@@ -286,15 +299,15 @@ func validateValueAtPath(tool string, rootSchema map[string]any, path string, va
 		return out
 	case bool:
 		if !nodesAcceptBool(nodes, typed) {
-			return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: strconv.FormatBool(typed), Line: line, Reason: fmt.Sprintf("%s.%s rejects boolean %t", tool, normPath, typed)}}
+			return []AttributedClaimIssue{{Kind: ClaimIssueTypeMismatch, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: strconv.FormatBool(typed), Line: line, Reason: fmt.Sprintf("%s.%s rejects boolean %t", tool, normPath, typed)}}
 		}
 	case int64, float64:
 		if !nodesAcceptKind(nodes, "integer") && !nodesAcceptKind(nodes, "number") {
-			return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects numeric value", tool, normPath)}}
+			return []AttributedClaimIssue{{Kind: ClaimIssueTypeMismatch, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Line: line, Reason: fmt.Sprintf("%s.%s rejects numeric value", tool, normPath)}}
 		}
 	case string:
 		if !nodesAcceptKind(nodes, "string") {
-			return []AttributedClaimIssue{{Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: typed, Line: line, Reason: fmt.Sprintf("%s.%s rejects string value", tool, normPath)}}
+			return []AttributedClaimIssue{{Kind: ClaimIssueTypeMismatch, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: typed, Line: line, Reason: fmt.Sprintf("%s.%s rejects string value", tool, normPath)}}
 		}
 		if !isPlaceholderText(typed) {
 			if issue := checkEnumAtNodes(tool, normPath, typed, nodes, line); issue != nil {
@@ -352,7 +365,7 @@ func checkEnumAtNodes(tool, normPath, lit string, nodes []map[string]any, line i
 		return nil
 	}
 	return &AttributedClaimIssue{
-		Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: lit, Line: line,
+		Kind: ClaimIssueEnumRejected, Tool: tool, AttributedTools: []string{tool}, Path: normPath, Value: lit, Line: line,
 		Reason: fmt.Sprintf("%s.%s enum %v rejects %q", tool, normPath, enums, lit),
 	}
 }

@@ -4,6 +4,8 @@ import fcntl
 import io
 import os
 from pathlib import Path
+import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -11,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from artifact_paths import run_root
 from verification_lifecycle import run_lease
 
 
@@ -32,6 +35,7 @@ class OperationTempExecution(unittest.TestCase):
 
     def test_a_killed_descendant_releases_its_temp_to_the_next_collection(self):
         with run_lease.operation_temp("stage", self.root) as (temp, lease):
+            run = temp.resolve().parent
             holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(lease,))
             self.addCleanup(holder.kill)
             (temp / "go-build1").mkdir()
@@ -41,6 +45,27 @@ class OperationTempExecution(unittest.TestCase):
         holder.kill()
         holder.wait()
         run_lease.prune(self.root)
+        self.assertFalse(run.exists())
+        self.assertFalse(temp.exists() or temp.is_symlink())
+
+    def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
+        # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
+        # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
+        base = Path(tempfile.mkdtemp(dir="/tmp", prefix="pw-vol-")).resolve()
+        self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
+        configured = base / "configured-tmp"
+        configured.mkdir()
+        configured_root = run_root({"TMPDIR": str(configured)})
+        with run_lease.operation_temp("stage", configured_root) as (temp, _):
+            self.assertEqual(temp.resolve(strict=True), temp)
+            self.assertEqual(temp.parent.parent, configured_root.resolve())
+            sock_dir = temp / "pw-chooser-bus-12345678"
+            sock_dir.mkdir()
+            sock_path = sock_dir / "bus"
+            self.assertLess(len(str(sock_path)), 104)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(sock_path))
+                self.assertTrue(sock_path.is_socket())
         self.assertFalse(temp.parent.exists())
 
     def test_operation_environment_points_go_and_temp_into_the_run_and_keeps_the_host_temp(self):
@@ -50,6 +75,8 @@ class OperationTempExecution(unittest.TestCase):
                          (str(run), str(run), "/host"))
         nested = run_lease.temp_environment(environment, Path("/runs/run.lease.y/tmp"))
         self.assertEqual(nested["PW_HOST_TMPDIR"], "/host")
+        for env in ({"TMPDIR": "/host"}, environment, nested):
+            self.assertEqual(run_root(env).parent, Path("/host").resolve())
 
 
 class TestRunPruneExecution(unittest.TestCase):

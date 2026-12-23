@@ -1,6 +1,7 @@
 id: coordinator
 description: Coordinator tools — orchestration, scoped inline work, and worker integration
 command_effects: [read_only, mutation, external_exec, network_egress]
+merge_reconcile_writes: true
 tools:
   code_rewrite: true
   survey_repo: sticky

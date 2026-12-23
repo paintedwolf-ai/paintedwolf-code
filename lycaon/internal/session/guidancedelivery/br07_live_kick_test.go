@@ -94,12 +94,11 @@ func br07CoordinatorReader(t *testing.T) prompts.Reader {
 	return reader
 }
 
-// TestBR07InvariantI7LiveKickStagingAndRender proves systemic invariant I7:
-// across every combination of disposition x acknowledged x decision_pending x
+// TestLiveKickFollowsStateAtDelivery: across every combination of disposition x acknowledged x decision_pending x
 // siblings (0, 1) x results_pending (0, 1), mutating state between scheduling
 // and delivery stages the kick iff CompletionOwed is true at delivery, and
 // every rendered variable equals the state at delivery, not at scheduling.
-func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
+func TestLiveKickFollowsStateAtDelivery(t *testing.T) {
 	const sessionID = "coord-session"
 	const jobID = "job-worker-1"
 
@@ -125,9 +124,9 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 							Digests:   workeroutcomes.NewDigests(),
 							Decisions: decisions,
 						})
-						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
 							if askedJob != jobID {
-								return nil, false, nil
+								return nil, 0, nil
 							}
 							return map[string]any{
 								"worker":        "builder",
@@ -136,8 +135,7 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 								"disposition":   liveDisp,
 								"acknowledged":  liveAck,
 								"changed":       liveChanged,
-								"not_applied":   []string(nil),
-							}, true, nil
+							}, 1, nil
 						})
 
 						capture := &capturingKickEngine{inner: baseEngine}
@@ -248,9 +246,9 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 		Decisions: decisions,
 	})
 	noticeReads := 0
-	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
 		if askedJob != jobID {
-			return nil, false, nil
+			return nil, 0, nil
 		}
 		noticeReads++
 		return map[string]any{
@@ -260,8 +258,7 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 			"disposition":   "landed",
 			"acknowledged":  true,
 			"changed":       []string{"src/app.go"},
-			"not_applied":   []string(nil),
-		}, true, nil
+		}, 1, nil
 	})
 
 	capture := &capturingKickEngine{inner: baseEngine}

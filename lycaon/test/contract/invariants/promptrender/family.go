@@ -116,7 +116,6 @@ func KickFixture() map[string]any {
 		"evidence_digest":      "## Evidence digest (curated)\n[grep#1] main.go:1 — package main\nselected/total: 1/1",
 		"options_criterion":    "Prefer minimal long-term surface area.",
 		"pending_overlay_jobs": []string{"job-a", "job-b"},
-		"partial_worker_jobs":  []string{"job-partial"},
 		"promoted_paths":       []string{"lycaon/internal/x.go", "lycaon/internal/y.go"},
 		"completed_ago":        "2m ago",
 		"scan_id":              "scan-1234",

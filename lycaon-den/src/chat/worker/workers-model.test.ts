@@ -4,7 +4,7 @@ import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { sessionWorkers } from "../actions/chat-actions.ts";
 import {
-  canCancelWorker,
+  stoppableWorkerId,
   reconcileWorkerFromListRefresh,
   reconcileSessionWorkersFromList,
   dedupeWorkersById,
@@ -16,6 +16,7 @@ import {
   workerRowTitle,
   workerRowTitleDisambiguated,
   workersForSession,
+  summaryRowStatus,
   workerRowStatus,
   workerDependencyLabel,
   workerRowAgentHeading,
@@ -23,6 +24,7 @@ import {
   workerTasksSliceEqual,
   sessionWorkerRows,
 } from "./workers-model.ts";
+import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
 
 function worker(
   id: string,
@@ -49,8 +51,8 @@ describe("workers-model", () => {
   it.each([
     ["pending", true], ["running", true], ["waiting", true], ["held", true],
     ["complete", false], ["failed", false], ["canceled", false],
-  ] as const)("offers cancellation for %s exactly while the job is active", (status, expected) => {
-    expect(canCancelWorker(worker("job", status))).toBe(expected);
+  ] as const)("offers a stop of the worker for %s exactly while the job is active", (status, expected) => {
+    expect(stoppableWorkerId({ ...worker("job", status), worker_record_id: "rec-1" })).toBe(expected ? "rec-1" : undefined);
   });
 
   it("dedupes workers by job id", () => {
@@ -228,6 +230,26 @@ describe("workers-model", () => {
     ).toBe("open");
   });
 
+  it("names a row status for every declared status and keeps an unknown one unknown", () => {
+    for (const status of allWorkerSummaryStatuses()) {
+      expect(summaryRowStatus(status)).not.toBe("unknown");
+    }
+    expect(summaryRowStatus(undefined)).toBeUndefined();
+    expect(summaryRowStatus("future_status")).toBe("unknown");
+    for (const status of allWorkerStatuses()) {
+      expect(workerRowStatus(worker(`job-${status}`, status))).not.toBe("unknown");
+    }
+    expect(workerRowStatus(worker("job-future", "future_status" as WorkerTask["status"]))).toBe("unknown");
+  });
+
+  it("lets a completed job's declared result outrank the overlay", () => {
+    for (const status of allWorkerSummaryStatuses()) {
+      const declared = summaryRowStatus(status);
+      const row = workerRowStatus({ ...worker(`job-${status}`, "complete"), merge_status: "pending", result: { status, summary: "s" } });
+      expect(row).toBe(declared === "done" ? "open" : declared);
+    }
+  });
+
   it("sorts running workers before completed", () => {
     const sorted = sortWorkerTasks([
       worker("done", "complete"),
@@ -294,7 +316,7 @@ describe("workers-model", () => {
           tool_result: {
             content:
               '{"job_id":"job-1","child_session_id":"child-1","agent_type":"path-explorer","status":"enqueued"}',
-            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
+            dispatch: { worker_id: "job-1", worker_record_id: "rec-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
             tool: "task",
             tool_call_id: "tc1",
             assistant_message_id: "a1",
@@ -312,6 +334,7 @@ describe("workers-model", () => {
     syncWorkerFromTaskToolMessage(store, "sess-1", store.state.messages[1]!);
     expect(store.state.workers[0]).toMatchObject({
       id: "job-1",
+      worker_record_id: "rec-1",
       parent_session_id: "sess-1",
       child_session_id: "child-1",
       brief: "Map src/ layout",

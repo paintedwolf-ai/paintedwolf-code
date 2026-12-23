@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "roster.db")
 	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
-	f := &fixture{db: sqlDB, records: workerrecords.New(sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
+	f := &fixture{db: sqlDB, records: recordstest.New(t, sqlDB), jobs: jobs{}, dec: decisions{}, touches: touches{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.source = workerroster.Source{Reader: workerops.Reader{Records: f.records, Jobs: f.jobs, Decisions: f.dec}, Touches: f.touches, Shown: workerroster.NewShownQuestions()}
 	return f
@@ -89,9 +91,19 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
 	}
 	testutil.FailErr(t, "settle", err)
+	var summary *api.ChangedPathSummary
+	if len(changed) > 0 {
+		entries := make([]workercompletion.ChangedEntry, 0, len(changed))
+		for _, p := range changed {
+			entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		}
+		s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+		testutil.FailErr(t, "summarize", err)
+		summary = &s
+	}
 	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed},
+		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed, Changed: summary},
 	}}
 }
 
@@ -191,25 +203,23 @@ func TestRosterIsBounded(t *testing.T) {
 }
 
 // A settled round's notice names its worker, result handle, report status,
-// changed paths, and the instructions that missed the round.
+// and changed paths.
 func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 	f := newFixture(t)
 	fixer := f.worker(t, "fixer", "implementer")
 	f.admit(t, fixer, "job-f1", api.WorkerStatusRunning)
-	_, err := f.records.AppendMessage(t.Context(), f.coord, workerrecords.Op{ID: "late"}, fixer, workerrecords.MessageSpec{Body: "check the encoder too"})
-	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, fixer, "job-f1", "checkpoint-f1", []string{"src/enc.go"})
 
-	notice, ok, err := f.source.ResultNotice(t.Context(), "job-f1")
+	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if !ok || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
-	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) || !slices.Equal(notice["not_applied"].([]string), []string{"check the encoder too"}) {
-		t.Fatalf("notice paths/instructions = %+v", notice)
+	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) {
+		t.Fatalf("notice paths = %+v", notice)
 	}
-	if _, ok, err := f.source.ResultNotice(t.Context(), "job-unknown"); ok || err != nil {
-		t.Fatalf("job without a round: ok=%v err=%v", ok, err)
+	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
+		t.Fatalf("job without a round: notice=%v err=%v", got, err)
 	}
 }
 
@@ -306,8 +316,8 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 				VALUES (?, ?, 'coord', 'child-long-history', 'implementer', 'running', 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, now())
 			testutil.FailErr(t, "insert lh job", jErr)
 			f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusRunning}
-			_, sErr := f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundStart{
-				JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
+			_, sErr := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("start-lh-%02d", i)}, longW, workerrecords.RoundSpec{
+				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("lh %d", i),
 			})
 			testutil.FailErr(t, "start lh round", sErr)
 			if i == 45 {

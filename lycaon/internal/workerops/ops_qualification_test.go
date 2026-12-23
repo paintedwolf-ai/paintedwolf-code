@@ -54,7 +54,7 @@ func stateMatrixCells() []stateCell {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusRunning, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				return f, "result-job-0"
 			},
@@ -96,7 +96,7 @@ func stateMatrixCells() []stateCell {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusHeld, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-1", Question: "which encoding?"}
 				return f, "result-job-0"
@@ -170,7 +170,10 @@ func stateMatrixCells() []stateCell {
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
+				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+				testutil.FailErr(t, "observe roster before close", err)
+				f.observedRounds = aff.ObservedRounds
+				_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
 				testutil.FailErr(t, "clear child session", err)
 				return f, "result-job-1"
 			},
@@ -197,7 +200,7 @@ func TestStateOperationAdmissionMatrix(t *testing.T) {
 			}
 
 			verifyAskingCell(t, cell, snap.View)
-			verifyChangeCells(t, cell, snap.View, handle)
+			verifyChangeCells(t, cell, snap, handle)
 			verifyStopCell(t, cell, snap.View)
 			verifyInstructCell(t, cell, snap.View)
 		})
@@ -221,15 +224,19 @@ func verifyAskingCell(t *testing.T, cell stateCell, view workerstate.View) {
 	assertRefusalMatchesView(t, err, view, workerstate.OpAnswer)
 }
 
-func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, handle string) {
+func verifyChangeCells(t *testing.T, cell stateCell, snap workerops.Snapshot, handle string) {
 	t.Helper()
 	if handle == "" {
 		return
 	}
+	view := snap.View
+	fOps, hOps := cell.setup(t)
+	resultOps, err := fOps.svc.Reader.ResultOps(t.Context(), snap, hOps)
+	testutil.FailErr(t, "result ops", err)
 	for _, opKind := range []workerstate.Operation{workerstate.OpPreview, workerstate.OpPromote, workerstate.OpReject} {
 		f, h := cell.setup(t)
 		ref, unlock, err := f.svc.Result(t.Context(), f.coord, h, opKind)
-		if view.Admits(opKind) {
+		if slices.Contains(resultOps, opKind) {
 			testutil.FailErr(t, string(opKind)+" admitted", err)
 			unlock()
 			if ref.ResultID != h {
@@ -237,22 +244,32 @@ func verifyChangeCells(t *testing.T, cell stateCell, view workerstate.View, hand
 			}
 			continue
 		}
-		assertRefusalMatchesView(t, err, view, opKind)
+		assertResultRefusalMatches(t, err, view, resultOps, opKind)
 	}
 	f, h := cell.setup(t)
 	d, err := f.svc.Shelve(t.Context(), f.coord, op("shelve-matrix"), h, "defer landing")
-	if view.Admits(workerstate.OpShelve) {
+	if slices.Contains(resultOps, workerstate.OpShelve) {
 		testutil.FailErr(t, "shelve admitted", err)
 		if d.ChangeState != workerrecords.ChangeShelved {
 			t.Fatalf("shelve disposition = %+v", d)
 		}
 		return
 	}
-	if cell.name == "failed_without_changes" || cell.name == "idle_no_changes" {
-		assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
-		return
+	assertResultRefusalMatches(t, err, view, resultOps, workerstate.OpShelve)
+}
+
+func assertResultRefusalMatches(t *testing.T, err error, view workerstate.View, wantOps []workerstate.Operation, wantOp workerstate.Operation) {
+	t.Helper()
+	var refusal *workerops.Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err = %v, want *workerops.Refusal for %s in %+v", err, wantOp, view)
 	}
-	assertRefusalMatchesView(t, err, view, workerstate.OpShelve)
+	if refusal.Op != wantOp || refusal.View.State != view.State || refusal.View.Reason != view.Reason || !refusal.ResultScoped {
+		t.Fatalf("refusal = %+v, want op=%s view=%+v resultScoped=true", refusal, wantOp, view)
+	}
+	if !slices.Equal(refusal.ResultOps, wantOps) {
+		t.Fatalf("refusal result ops = %v, want %v", refusal.ResultOps, wantOps)
+	}
 }
 
 func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
@@ -284,14 +301,14 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	f, _ := cell.setup(t)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct-matrix"), workerops.Instruction{
+	receipt, err := f.instruct(t, "instruct-matrix", workerops.Instruction{
 		Worker: w.Name, Instructions: "inspect caller",
 	}, f.enqueue("job-next"))
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
-		wantOutcome := workerops.OutcomeStarted
+		wantOutcome := api.WorkerInstructOutcomeStarted
 		if view.State == workerstate.Working {
-			wantOutcome = workerops.OutcomeQueued
+			wantOutcome = api.WorkerInstructOutcomeQueued
 		}
 		if receipt.Outcome != wantOutcome {
 			t.Fatalf("receipt = %+v, want outcome %s", receipt, wantOutcome)
@@ -320,7 +337,7 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	f.round(t, "job-1", "complete", "cp-1")
 
 	// Reusing an operation ID already committed to worker creation conflicts.
-	_, err := f.svc.Instruct(t.Context(), f.coord, op("create"), workerops.Instruction{
+	_, err := f.instruct(t, "create", workerops.Instruction{
 		Worker: "surveyor", Instructions: "conflict op",
 	}, f.enqueue("unused"))
 	if !errors.Is(err, workerrecords.ErrOperationConflict) {
@@ -335,7 +352,7 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	if !reflect.DeepEqual(replayShelve, firstShelve) {
 		t.Fatalf("shelve replay = %+v, want %+v", replayShelve, firstShelve)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("op-shelve"), workerops.Instruction{
+	_, err = f.instruct(t, "op-shelve", workerops.Instruction{
 		Worker: "surveyor", Instructions: "reuse shelve op",
 	}, f.enqueue("unused"))
 	if !errors.Is(err, workerrecords.ErrOperationConflict) {
@@ -344,13 +361,13 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 
 	// Start round 2, queue an instruction, then settle round 2 before replaying
 	// both lost receipts: neither replay admits a round or appends a message.
-	started, err := f.svc.Instruct(t.Context(), f.coord, op("op-start-2"), workerops.Instruction{
+	started, err := f.instruct(t, "op-start-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "round two",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "start round 2", err)
 	f.jobs["job-2"].Status = api.WorkerStatusRunning
 
-	queued, err := f.svc.Instruct(t.Context(), f.coord, op("op-queue-2"), workerops.Instruction{
+	queued, err := f.instruct(t, "op-queue-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "queued follow-up",
 	}, f.enqueue("unused"))
 	testutil.FailErr(t, "queue on round 2", err)
@@ -359,11 +376,11 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	roundsBefore, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds before replay", err)
 
-	startedReplay, err := f.svc.Instruct(t.Context(), f.coord, op("op-start-2"), workerops.Instruction{
+	startedReplay, err := f.instruct(t, "op-start-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "round two",
 	}, f.enqueue("job-3"))
 	testutil.FailErr(t, "replay start after settle", err)
-	queuedReplay, err := f.svc.Instruct(t.Context(), f.coord, op("op-queue-2"), workerops.Instruction{
+	queuedReplay, err := f.instruct(t, "op-queue-2", workerops.Instruction{
 		Worker: "surveyor", Instructions: "queued follow-up",
 	}, f.enqueue("job-4"))
 	testutil.FailErr(t, "replay queue after settle", err)
@@ -383,7 +400,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 	// then admits write-to-read once changes are rejected.
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	_, err := f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{
+	_, err := f.instruct(t, "to-write", workerops.Instruction{
 		Worker: "surveyor", Instructions: "implement fix", AgentType: "implementer", Goal: "Implement parser fix",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "to write", err)
@@ -392,7 +409,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 	if v := f.state(t); v.State != workerstate.Failed || !v.Admits(workerstate.OpPromote) || !v.Admits(workerstate.OpReject) {
 		t.Fatalf("failed write state = %+v", v)
 	}
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("refuse-read"), workerops.Instruction{
+	_, err = f.instruct(t, "refuse-read", workerops.Instruction{
 		Worker: "surveyor", Instructions: "back to read", AgentType: "repo-researcher",
 	}, f.enqueue("unused"))
 	var refusal *workerops.Refusal
@@ -402,11 +419,11 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 
 	_, err = f.records.SetChange(t.Context(), f.coord, op("reject-failed"), "result-job-2", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject failed changes", err)
-	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("admit-read"), workerops.Instruction{
+	receipt, err := f.instruct(t, "admit-read", workerops.Instruction{
 		Worker: "surveyor", Instructions: "verify clean tree", AgentType: "repo-researcher",
 	}, f.enqueue("job-3"))
 	testutil.FailErr(t, "to read after reject", err)
-	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 3 {
+	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 3 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 
@@ -435,7 +452,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 	testutil.FailErr(t, "settle bound", err)
 	f.jobs["bound-job-1"] = &api.WorkerTask{ID: "bound-job-1", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}}
 
-	_, err = f.svc.Instruct(t.Context(), f.coord, op("change-bound"), workerops.Instruction{
+	_, err = f.instruct(t, "change-bound", workerops.Instruction{
 		Worker: "bound-leg", Instructions: "edit instead", AgentType: "implementer",
 	}, func(_ context.Context, _ workerops.RoundJob) (string, string, error) {
 		return "bound-job-" + strconv.Itoa(len(f.enqueued)+1), "local", nil

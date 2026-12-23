@@ -3,10 +3,13 @@ package kick
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // stubEngine captures kick renders without reading template files.
@@ -295,10 +298,10 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 		t.Fatalf("TakePendingKickIDUnless = %q want %s", id, "coordinator-scan-finished")
 	}
 	live := CoordinatorKickRenderContext{
-		Reader:          kickTestReader(t),
-		PendingOverlays: 1,
-		PartialWorkers:  2,
-		PromotedPaths:   []string{"x.go"},
+		Reader:                    kickTestReader(t),
+		PendingOverlays:           1,
+		WorkersNeedingCoordinator: 2,
+		PromotedPaths:             []string{"x.go"},
 	}
 	n, _, ok, _ := k.RenderPendingNudge(t.Context(), "s1", live)
 	if !ok || n != "rendered:coordinator-scan-finished" {
@@ -307,13 +310,13 @@ func TestQueueCoordinatorKickRendersAtTake(t *testing.T) {
 	if eng.lastName != "coordinator-scan-finished" {
 		t.Errorf("RenderKick name = %q want coordinator-scan-finished", eng.lastName)
 	}
-	for _, key := range []string{"completed_ago", "worker_digest", "topology_output", "pending_overlays", "partial_workers", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
+	for _, key := range []string{"completed_ago", "worker_digest", "topology_output", "pending_overlays", "workers_needing_coordinator", "promoted_paths", "scan_id", "scan_status", "scan_categories", "scan_findings_count"} {
 		if _, ok := eng.lastData[key]; !ok {
 			t.Errorf("render data missing %q: %+v", key, eng.lastData)
 		}
 	}
-	if eng.lastData["pending_overlays"] != 1 || eng.lastData["partial_workers"] != 2 {
-		t.Errorf("counts = %v, %v want the live 1 and 2", eng.lastData["pending_overlays"], eng.lastData["partial_workers"])
+	if eng.lastData["pending_overlays"] != 1 || eng.lastData["workers_needing_coordinator"] != 2 {
+		t.Errorf("counts = %v, %v want the live 1 and 2", eng.lastData["pending_overlays"], eng.lastData["workers_needing_coordinator"])
 	}
 }
 
@@ -541,5 +544,46 @@ func TestForgetSessionReleasesTheQueueEntryNotJustItsContents(t *testing.T) {
 	k.ClearPending("s1")
 	if _, ok := k.kickQueues.Load("s1"); !ok {
 		t.Fatal("ClearPending should leave the (now empty) queue entry resident, for contrast with ForgetSession")
+	}
+}
+
+func TestWorkerDecisionsProjectOnceForCaptureAndDelivery(t *testing.T) {
+	for _, class := range []api.WorkerBlockerClass{"", api.WorkerBlockerCheckpoint, api.WorkerBlockerSandbox} {
+		req := api.WorkerDecisionRequest{
+			WorkerID: " job ", ChildSessionID: " child ", Question: " choice ", BlockerClass: class,
+			Options: []string{" a ", "", "b"}, ArtifactIDs: []string{" left ", " ", "right"},
+		}
+		captured := WorkerDecisionFacts(req, " worker ")
+		engine := &stubEngine{}
+		kicks := &KickEngine{}
+		kicks.SetPromptEngine(engine)
+		kicks.QueueDeferred("session", "coordinator-worker-task-finished", WithWorkerDecisionRequest(req, " worker "))
+		req.Options[0], req.ArtifactIDs[0] = "other", "replaced"
+		if id := kicks.TakePendingKickIDUnless("session", nil); id == "" {
+			t.Fatal("decision not staged")
+		}
+		_, _, ok, err := kicks.RenderPendingNudge(t.Context(), "session", CoordinatorKickRenderContext{Reader: kickTestReader(t)})
+		if !ok || err != nil {
+			t.Fatalf("decision delivery: ok=%v err=%v", ok, err)
+		}
+		delivered, _ := engine.lastData["last_worker_decision_request"].(map[string]any)
+		if delivered["job_id"] != "job" || delivered["worker"] != "worker" || delivered["child_session_id"] != "child" || delivered["question"] != "choice" {
+			t.Fatalf("lost decision identity: %+v", delivered)
+		}
+		want := class
+		if want == "" {
+			want = api.WorkerBlockerDecision
+		}
+		if delivered["blocker_class"] != string(want) || captured["blocker_class"] != string(want) {
+			t.Fatalf("unexpected blocker class for %q", class)
+		}
+		for key, raw := range map[string][]string{"options": {" a ", "", "b"}, "artifact_ids": {" left ", " ", "right"}} {
+			before, _ := captured[key].([]string)
+			after, _ := delivered[key].([]string)
+			normalized := []string{strings.TrimSpace(raw[0]), raw[2]}
+			if !slices.Equal(before, normalized) || !slices.Equal(after, normalized) {
+				t.Fatalf("%s: captured %q delivered %q", key, before, after)
+			}
+		}
 	}
 }

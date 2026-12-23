@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,7 @@ func TestEvaluateCloseoutCitations_excerptFromOtherRecordStillBlocks(t *testing.
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_synthesis", report, ev)
-	if eval.Code != guidance.SynthCitationUnverifiableCode {
-		t.Fatalf("code=%q want %q (excerpt-from-other-record atom must still block)", eval.Code, guidance.SynthCitationUnverifiableCode)
+	if eval.Code != policycode.SynthCitationUnverifiable.String() {
+		t.Fatalf("code=%q want %q (excerpt-from-other-record atom must still block)", eval.Code, policycode.SynthCitationUnverifiable)
 	}
 }

@@ -1,0 +1,1 @@
+{% for worker in workers %}`{{ worker }}`{% if not forloop.Last %}, {% endif %}{% endfor %} stopped with work left. An instruction from you starts {% if several %}each of them{% else %}it{% endif %} again.

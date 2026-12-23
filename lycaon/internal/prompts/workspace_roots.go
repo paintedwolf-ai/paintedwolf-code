@@ -1,6 +1,8 @@
 package prompts
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -9,17 +11,16 @@ import (
 
 // WorkspaceRootRows builds the prompt rows shared by live assembly and
 // prompt_dump: one row per root with label, path, is_primary, and is_active
-// matched by the active root ID, capped at the prompt collection limit. The
+// matched by the active root ID, capped at the prompt collection limit while
+// preserving project order and reserving a slot for the active root. The
 // second return is the number of rows omitted by the cap.
 func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[string]any, int) {
 	active, _ := activeWorkspaceRoot(roots, activeRootID)
-	limit := len(roots)
-	if limit > pongoplain.MaxCollectionItems {
-		limit = pongoplain.MaxCollectionItems
-	}
-	rows := make([]map[string]any, 0, limit)
-	for _, r := range roots[:limit] {
+	selected := selectCappedRoots(roots, active.ID, pongoplain.MaxCollectionItems)
+	rows := make([]map[string]any, 0, len(selected))
+	for _, r := range selected {
 		row := map[string]any{
+			"id":         r.ID,
 			"label":      r.Label,
 			"variable":   r.Variable,
 			"path":       r.Path,
@@ -34,6 +35,47 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	return rows, len(roots) - len(rows)
 }
 
+// selectCappedRoots preserves project order within limit, reserving the final
+// displayed slot for the active root if it would otherwise be omitted.
+func selectCappedRoots(roots []projectroot.RootRef, activeID string, limit int) []projectroot.RootRef {
+	if limit <= 0 || len(roots) == 0 {
+		return nil
+	}
+	if len(roots) <= limit {
+		return roots
+	}
+	if activeID != "" {
+		for i := limit; i < len(roots); i++ {
+			if roots[i].ID == activeID {
+				selected := make([]projectroot.RootRef, 0, limit)
+				selected = append(selected, roots[:limit-1]...)
+				selected = append(selected, roots[i])
+				return selected
+			}
+		}
+	}
+	return roots[:limit]
+}
+
+// SiblingRootVariable returns the shell variable of the first displayed
+// workspace root row a cross-root example can read without approval: not the
+// session folder and not exact-approval only. It is "" when no such row is
+// displayed.
+func SiblingRootVariable(rows []map[string]any) string {
+	if len(rows) <= 1 {
+		return ""
+	}
+	for _, row := range rows {
+		if row["is_active"] == true || row["requires_exact_approval"] == true {
+			continue
+		}
+		if v, _ := row["variable"].(string); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // activeWorkspaceRoot resolves the session's active root by ID, falling back
 // to the primary root when the ID is empty or unknown.
 func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (projectroot.RootRef, bool) {
@@ -46,15 +88,22 @@ func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (proj
 	return projectroot.RootRef{}, false
 }
 
-// MergeWorkspaceRootsVars adds workspace_roots, project_dir, and
-// workspace_roots_omitted_count for workspace-roots.md.
+// SetWorkspaceRootRows adds the prompt rows and the facts derived from them
+// for workspace-roots.md.
+func SetWorkspaceRootRows(vars map[string]any, rows []map[string]any, omitted int) {
+	vars["workspace_roots"] = rows
+	vars["workspace_roots_omitted_count"] = omitted
+	vars["sibling_root_variable"] = SiblingRootVariable(rows)
+}
+
+// MergeWorkspaceRootsVars adds the workspace root rows, their derived facts,
+// and project_dir for workspace-roots.md.
 func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, activeRootID string) {
 	if vars == nil {
 		return
 	}
 	rows, omitted := WorkspaceRootRows(roots, activeRootID)
-	vars["workspace_roots"] = rows
-	vars["workspace_roots_omitted_count"] = omitted
+	SetWorkspaceRootRows(vars, rows, omitted)
 	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" && !confine.PathObservationRestricted(active.Path) {
 		vars["project_dir"] = active.Path
 	}
@@ -67,22 +116,34 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 // names a host path.
 func RootsChangedKickData(change projectroot.RootChange, after []projectroot.RootRef, activeRootID string) map[string]any {
 	rows := make([]map[string]any, 0, len(change.Added)+len(change.Retired)+len(change.Renamed))
+	bound := make(map[string]bool, len(after))
+	for _, r := range after {
+		bound[r.Variable] = true
+	}
+	// A retired spelling stays usable when another current folder holds it.
+	unbound := func(variable string) string {
+		if variable == "" || bound[variable] {
+			return ""
+		}
+		return variable
+	}
 	for _, r := range change.Added {
-		rows = append(rows, map[string]any{"kind": "added", "label": r.Label, "variable": r.Variable})
+		rows = append(rows, map[string]any{"id": r.ID, "kind": "added", "label": r.Label, "variable": r.Variable})
 	}
 	for _, r := range change.Retired {
 		if r.Reason != projectroot.RootDetached {
 			continue
 		}
-		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label, "variable": r.Root.Variable})
+		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label, "variable": r.Root.Variable, "unbound_variable": unbound(r.Root.Variable)})
 	}
 	for _, r := range change.Renamed {
 		rows = append(rows, map[string]any{
-			"kind":         "renamed",
-			"label":        r.NewLabel,
-			"old_label":    r.OldLabel,
-			"variable":     r.NewVariable,
-			"old_variable": r.OldVariable,
+			"id": r.ID, "kind": "renamed",
+			"label":            r.NewLabel,
+			"old_label":        r.OldLabel,
+			"variable":         r.NewVariable,
+			"old_variable":     r.OldVariable,
+			"unbound_variable": unbound(r.OldVariable),
 		})
 	}
 	omitted := 0
@@ -92,6 +153,7 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 	}
 	activeID := ""
 	data := map[string]any{
+		"root_notice":     true,
 		"changes":         rows,
 		"changes_omitted": omitted,
 		"generation":      change.Generation,
@@ -115,17 +177,15 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 }
 
 func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]any {
-	limit := len(roots)
-	if limit > pongoplain.MaxCollectionItems {
-		limit = pongoplain.MaxCollectionItems
-	}
-	out := make([]map[string]any, 0, limit)
-	for _, r := range roots[:limit] {
+	selected := selectCappedRoots(roots, activeID, pongoplain.MaxCollectionItems)
+	out := make([]map[string]any, 0, len(selected))
+	for _, r := range selected {
 		row := map[string]any{
-			"id":        r.ID,
-			"label":     r.Label,
-			"variable":  r.Variable,
-			"is_active": activeID != "" && r.ID == activeID,
+			"id":                r.ID,
+			"database_location": databaseLocation(r.Path),
+			"label":             r.Label,
+			"variable":          r.Variable,
+			"is_active":         activeID != "" && r.ID == activeID,
 		}
 		if confine.PathObservationRestricted(r.Path) {
 			row["requires_exact_approval"] = true

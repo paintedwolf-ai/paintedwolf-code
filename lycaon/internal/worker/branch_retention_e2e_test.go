@@ -61,8 +61,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
 
-	id, err := q.Enqueue(ctx, api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
+	id, err := q.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "Change main.go", Brief: "Change main.go",
 	})
@@ -86,7 +85,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.Get(id)
+	task, ok := q.reads.Get(id)
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending || task.WorkspaceOverlayPath == "" {
 		t.Fatalf("task after completion = %+v", task)
 	}
@@ -101,7 +100,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if relocate {
 		qServices, mgr = relocateWorkerInstallation(t, sqlDB, id)
 		q = qServices.Queue
-		task, ok = q.Get(id)
+		task, ok = q.reads.Get(id)
 		if !ok {
 			t.Fatal("restored worker missing")
 		}
@@ -145,7 +144,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	lease.Release()
 	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
 
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after eviction", err)
 	if out.Status != api.WorkerMergeStatusMerged {
@@ -215,7 +214,7 @@ func TestUnsealedWorkerEditsSurviveRelocatedArchive(t *testing.T) {
 	testutil.FailErr(t, "write unsettled branch edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package unfinished\n"), 0o600))
 	restoredServices, _ := relocateWorkerInstallation(t, database, id)
 	restored := restoredServices.Queue
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok || task.WorkspaceOverlayPath != "" {
 		t.Fatal("unsealed worker state changed")
 	}
@@ -403,7 +402,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery", err)
 
-	task, ok = restored.Get(id)
+	task, ok = restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored worker missing")
 	}
@@ -434,7 +433,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	}
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
-	svc := &MergeService{Queue: restored, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
+	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
@@ -531,7 +530,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery with original host and trunk absent", err)
 
-	task, ok := restored.Get(id)
+	task, ok := restored.reads.Get(id)
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
@@ -557,6 +556,60 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 		t.Fatalf("checkpoint lost commit history: %v", manifest.PrivateGit.RetainedObjects)
 	}
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
+}
+
+// A round that only commits in private Git without modifying working-tree
+// files still counts as changed and seals its checkpoint for the sealed-result rule.
+func TestCommitOnlyRoundCountsAsChangedForSealedResult(t *testing.T) {
+	ctx := t.Context()
+	project := t.TempDir()
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package before\n"), 0o644))
+	gittest.InitCommit(t, project, "initial")
+
+	database := testdbfixture.Open(t, "commit-only.db")
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", project)
+	dataDir := testbaseline.DataDir(t, database)
+	branches := filepath.Join(dataDir, "worker-branches")
+	privGit, err := workspace.OpenPrivateGit(branches)
+	testutil.FailErr(t, "open private Git", err)
+	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithPrivateGit(privGit)
+	manager.WithRecovery(openFixtureRecovery(t, branches))
+
+	queue := NewSQLServices(database, 1).Queue
+	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	queue.Branches.SetWorkerWorkspaceManager(manager)
+
+	id, err := queue.Enqueue(ctx, api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType: "implementer", Prompt: "commit only", Brief: "commit only",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim next", err)
+	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
+	testutil.FailErr(t, "claim branch", err)
+	claimed.WorkspaceRoot = task.WorkspaceRoot
+
+	// Worker makes an empty commit without editing any file.
+	gittest.Run(t, task.WorkspaceRoot, "commit", "--allow-empty", "-m", "commit only round")
+
+	prepared, err := queue.Branches.prepareCompletion(ctx, claimed, api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		Provenance:       api.WorkerResultProvenanceCompleteLeg,
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+	})
+	testutil.FailErr(t, "prepareCompletion", err)
+	if prepared.mergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("commit-only round mergeStatus = %q, want %q", prepared.mergeStatus, api.WorkerMergeStatusPending)
+	}
+	if prepared.teardown {
+		t.Fatal("commit-only round requested workspace teardown")
+	}
+	if prepared.checkpointID == "" {
+		t.Fatal("commit-only round was not sealed with a checkpoint")
+	}
+	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
 
 // openEngineRecovery opens the recovery coordinator where the engine keeps it under stateRoot.

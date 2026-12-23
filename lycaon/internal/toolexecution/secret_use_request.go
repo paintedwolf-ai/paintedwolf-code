@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -405,7 +406,7 @@ func parseSecretUseWithBindings(tool string, contract toolcontract.Contract, arg
 		return nil, nil
 	}
 	invalid := func(reason string) error {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"tool": tool, "reason": reason})
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"tool": tool, "reason": reason})
 	}
 	if !contract.AcceptsSecretUse() {
 		return nil, invalid("secret_use is only available on command and terminal tools")
@@ -420,7 +421,7 @@ func parseSecretUseWithBindings(tool string, contract toolcontract.Contract, arg
 	}
 	hasSecret := secretcap.ReferenceUseInSlots(argsWithoutSecretUse(args), nil).Complete || commandUsesBoundSecretVariable(args, bindings)
 	if !hasSecret {
-		return nil, toolrejection.RejectInvalidArguments("SECRET_USE_WITHOUT_REFERENCE", map[string]any{"field": "secret_use"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.SecretUseWithoutReference, map[string]any{"field": "secret_use"})
 	}
 	var recipients []secretmatch.Recipient
 	var connectPorts []uint16
@@ -436,7 +437,7 @@ func parseSecretUseWithBindings(tool string, contract toolcontract.Contract, arg
 			if example := uniqueHTTPOriginExample(args); example != "" {
 				data["secret_use_origin_example"] = example
 			}
-			return nil, toolrejection.RejectInvalidArguments("SECRET_USE_SERVICE_INVALID", data)
+			return nil, toolrejection.RejectInvalidArguments(policycode.SecretUseServiceInvalid, data)
 		}
 		id, label := secretmatch.HTTPDestination(target)
 		recipients = append(recipients, secretmatch.Recipient{

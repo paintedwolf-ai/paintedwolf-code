@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -22,7 +23,8 @@ import (
 
 func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write bool) (string, int, error) {
 	dir := p.paths.Cwd().Abs
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {
@@ -49,7 +51,8 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 // command binds it before it runs anything there.
 func (p Prepared) commandDir() string {
 	dir := p.paths.Cwd().Abs
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {
@@ -98,14 +101,13 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 			out = append(out, ".")
 			continue
 		}
-		_, write := mutateForms[p.command.spec.Name]
-		bound, err := p.paths.Bind(ctx, target, write)
+		bound, err := p.paths.Bind(ctx, target, p.writes)
 		if err != nil {
 			return nil, err
 		}
 		rel, err := filepath.Rel(cleanRepo, bound.Resolved.Abs)
 		if err != nil || sandbox.HasParentTraversal(rel) {
-			return nil, &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}

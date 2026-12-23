@@ -58,8 +58,8 @@ function makeBindings(sessionId = "s1"): ChatTabRailBindings {
       }),
       onUnbindWorktree: async () => {},
     },
-    onCancelWorker: () => {},
-    cancellingWorkerId: () => null,
+    onStopWorker: () => {},
+    stoppingWorkerId: () => null,
   };
 }
 

@@ -77,7 +77,7 @@ paths:
       - name: worker
         in: query
         required: true
-        description: Worker name or round job id on the session roster.
+        description: Round job ID, worker record ID, or child session ID on the session roster, in lookup order.
         schema:
           type: string
           minLength: 1
@@ -146,6 +146,35 @@ paths:
           $ref: ../components/responses.yaml#/components/responses/NotFound
         '409':
           $ref: ../components/responses.yaml#/components/responses/Conflict
+  /v1/workers/{id}/stop:
+    post:
+      tags:
+      - workers
+      operationId: stopWorker
+      x-person-action: record
+      summary: Stop a worker
+      description: >-
+        Stops the worker's open round at once, whichever round that is by then,
+        and starts no further round until the coordinator instructs the worker.
+        A worker that never started is withdrawn. Stopping a worker with
+        nothing left to run succeeds and changes nothing.
+      parameters:
+      - $ref: ../components/parameters.yaml#/components/parameters/WorkerId
+      responses:
+        '202':
+          description: Worker stopped
+          content:
+            application/json:
+              schema:
+                $ref: ../components/schemas/worker.yaml#/components/schemas/WorkerStopResponse
+        default:
+          $ref: ../components/responses.yaml#/components/responses/Error
+        '401':
+          $ref: ../components/responses.yaml#/components/responses/Unauthorized
+        '429':
+          $ref: ../components/responses.yaml#/components/responses/TooManyRequests
+        '404':
+          $ref: ../components/responses.yaml#/components/responses/NotFound
   /v1/workers/{id}/changes:
     get:
       tags:

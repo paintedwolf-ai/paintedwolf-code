@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -141,23 +140,128 @@ func TestWorkerAssignmentPagesLargeSubjects(t *testing.T) {
 	}
 }
 
-func TestRenderWorkerTaskAssignmentLinkedCheckoutOrientation(t *testing.T) {
-	projectDir := t.TempDir()
-	wtDir := filepath.Join(projectDir, "worktree")
-	testutil.FailErr(t, "mkdir worktree", os.MkdirAll(wtDir, 0o755))
-	testutil.FailErr(t, "write worktree .git", os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: /real/repo/.git/worktrees/wt\n"), 0o644))
+func TestWorkerCharterValuesReachEveryReaderWholeAndOnce(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	charter := api.WorkerTaskCharter{
+		Goal:          "primary-goal-token",
+		KnownFacts:    []string{"primary-fact-token"},
+		Constraints:   []string{"primary-constraint-token"},
+		DoneWhen:      []string{"primary-done-token"},
+		ContextRefs:   []string{"primary-ref-token"},
+		SharedContext: "primary-shared-token",
+		Supplement: &api.WorkerTaskCharter{
+			Goal:          "supplement-goal-token",
+			KnownFacts:    []string{"supplement-fact-token"},
+			Constraints:   []string{"supplement-constraint-token"},
+			DoneWhen:      []string{"supplement-done-token"},
+			ContextRefs:   []string{"supplement-ref-token"},
+			SharedContext: "supplement-shared-token",
+		},
+	}
+	values := []string{
+		"primary-goal-token", "primary-fact-token", "primary-constraint-token",
+		"primary-done-token", "primary-ref-token", "primary-shared-token",
+		"supplement-goal-token", "supplement-fact-token", "supplement-constraint-token",
+		"supplement-done-token", "supplement-ref-token", "supplement-shared-token",
+	}
 
-	out, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
-		Reader:      testWorkerReader(t),
-		SessionID:   "sess-linked",
-		ProjectDir:  projectDir,
-		Charter:     testWorkerCharter("Update worktree/main.go"),
-		AgentType:   "implementer",
-		WorkerJobID: "job-linked",
-		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"worktree/main.go"}},
+	assignment, err := RenderWorkerTaskAssignment(t.Context(), renderer, WorkerTaskAssignmentInput{
+		Reader: testWorkerReader(t), SessionID: "sess-charter", ProjectDir: t.TempDir(),
+		Charter: charter, AgentType: "implementer", WorkerJobID: "job-charter",
+		Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
-	if !strings.Contains(out, "without VCS access in this workspace") || !strings.Contains(out, "read-scoped leg or the coordinator") {
-		t.Fatalf("missing linked checkout orientation in assignment:\n%s", out)
+
+	round, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-charter", WorkerRoundFrame{
+		Ordinal: 1, Charter: charter,
+	})
+	testutil.FailErr(t, "RenderWorkerRoundBlock", err)
+	if round.Messages == "" {
+		t.Fatal("RenderWorkerRoundBlock produced empty messages")
+	}
+
+	for name, rendered := range map[string]string{"assignment": assignment, "round": round.Messages} {
+		for _, v := range values {
+			if count := strings.Count(rendered, v); count != 1 {
+				t.Fatalf("%s: value %q appeared %d times, want 1\n%s", name, v, count, rendered)
+			}
+		}
+	}
+
+	empty, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-charter", WorkerRoundFrame{Ordinal: 1})
+	testutil.FailErr(t, "RenderWorkerRoundBlock empty", err)
+	if empty != (WorkerMessagesBlock{}) {
+		t.Fatalf("empty charter rendered %+v", empty)
+	}
+}
+
+func TestCutListsCarryCountsThroughRealProducers(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	paths := make([]string, MaxScopePaths+3)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("pkg/f%03d.go", i)
+	}
+	out, err := RenderWorkerTaskAssignment(t.Context(), renderer, WorkerTaskAssignmentInput{
+		Reader: testWorkerReader(t), SessionID: "sess-cut", ProjectDir: t.TempDir(),
+		Charter:   api.WorkerTaskCharter{Goal: "g", DoneWhen: []string{"d"}},
+		AgentType: "implementer", WorkerJobID: "job-cut",
+		Scope: api.TaskScope{Mode: api.TaskScopeModeRead, Paths: paths},
+	})
+	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
+	for _, want := range []string{fmt.Sprintf("%d", MaxScopePaths), fmt.Sprintf("%d", MaxScopePaths+3), "3"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("assignment missing cut-list count %q:\n%s", want, out)
+		}
+	}
+
+	over := 65
+	checklist := make([]string, over)
+	for i := range checklist {
+		checklist[i] = fmt.Sprintf("step-%03d", i)
+	}
+	legOut, err := RenderWorkerLegInject(t.Context(), renderer, testWorkerReader(t), "sess-leg-cut", WorkerLegContext{
+		LegID: "leg-1", AgentType: "implementer", WorkflowID: "implement", PhaseID: "execute",
+		Checklist: checklist,
+	})
+	testutil.FailErr(t, "RenderWorkerLegInject", err)
+	if !strings.Contains(legOut, "64") || !strings.Contains(legOut, "1") {
+		t.Fatalf("worker-leg missing cut-list counts:\n%s", legOut)
+	}
+}
+
+func TestRenderWorkerRoundBlockShowsAcceptedCharterWholeAndReturnsRenderErrors(t *testing.T) {
+	renderer := testInjectRenderer(t)
+	facts := make([]string, spawn.MaxTaskCharterItems)
+	for i := range facts {
+		facts[i] = fmt.Sprintf("f%d", i)
+	}
+	block, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-max-list", WorkerRoundFrame{
+		Ordinal: 1,
+		Charter: api.WorkerTaskCharter{
+			Goal:       "keep the brief",
+			KnownFacts: facts,
+			DoneWhen:   []string{"done"},
+		},
+		Instructions: []WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "keep the instructions"}},
+	})
+	testutil.FailErr(t, "RenderWorkerRoundBlock at limit", err)
+	if block.Header == "" || !strings.Contains(block.Messages, "keep the brief") || !strings.Contains(block.Messages, fmt.Sprintf("f%d", spawn.MaxTaskCharterItems-1)) || !strings.Contains(block.Messages, "keep the instructions") {
+		t.Fatalf("round block did not render full charter: header=%q messages=%q", block.Header, block.Messages)
+	}
+
+	tooMany := append(append([]string(nil), facts...), "overflow")
+	if _, err := RenderWorkerRoundBlock(t.Context(), renderer, "sess-overflow", WorkerRoundFrame{
+		Ordinal: 1,
+		Charter: api.WorkerTaskCharter{Goal: "overflow", KnownFacts: tooMany, DoneWhen: []string{"done"}},
+	}); err == nil {
+		t.Fatal("expected error when charter list exceeds template collection limit")
+	}
+	if _, err := RenderWorkerRoundBlock(t.Context(), nil, "sess-nil", WorkerRoundFrame{
+		Ordinal: 1, Charter: api.WorkerTaskCharter{Goal: "needs renderer"},
+	}); err == nil {
+		t.Fatal("expected error when rendering non-empty round block without renderer")
+	}
+	if _, err := RenderWorkerMessagesBlock(t.Context(), nil, "sess-nil", RecipientWorker, []WorkerMessageLine{{Seq: 1, Body: "needs renderer"}}, false); err == nil {
+		t.Fatal("expected error when rendering messages without renderer")
 	}
 }

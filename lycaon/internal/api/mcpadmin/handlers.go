@@ -69,7 +69,7 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := s.administration.CreateProvider(r.Context(), scope, req, scope.ProjectDir)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusCreated, s.decorateMCPProvider(row))
@@ -98,7 +98,7 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := s.administration.UpdateProvider(r.Context(), scope, id, req, scope.ProjectDir)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.decorateMCPProvider(row))
@@ -111,7 +111,7 @@ func (s *Handler) DeleteProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.administration.DeleteOverlay(r.Context(), id, scope.ProjectDir); err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -125,7 +125,7 @@ func (s *Handler) ListProviderTools(w http.ResponseWriter, r *http.Request) {
 	}
 	tools, err := s.administration.ListDiscoveredTools(r.Context(), scope, id)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	if tools == nil {
@@ -142,7 +142,7 @@ func (s *Handler) RefreshProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := s.administration.ResyncProvider(r.Context(), scope, id)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.decorateMCPProvider(row))
@@ -168,7 +168,7 @@ func (s *Handler) StartOAuth(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "provider_id")
 	row, err := s.credentials.StartOAuth(r.Context(), scope, id)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, row)
@@ -191,7 +191,7 @@ func (s *Handler) CompleteOAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	row, err := s.credentials.CompleteOAuth(r.Context(), scope, id, req)
 	if err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.decorateMCPProvider(row))
@@ -213,7 +213,7 @@ func (s *Handler) CancelOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.credentials.CancelOAuth(r.Context(), scope, id, req.State); err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -226,7 +226,7 @@ func (s *Handler) RevokeOAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.credentials.RevokeOAuth(r.Context(), scope, id); err != nil {
-		s.writeMCPAdminError(w, err)
+		s.writeMCPAdminError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

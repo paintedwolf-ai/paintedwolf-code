@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -27,14 +28,14 @@ func TestCoordinatorParallelTaskCapMixedAgents(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	q := h.Workers.Queue
-	deps := workeradmission.WorkerCycleGuardDeps{Workers: q}
+	deps := workeradmission.WorkerCycleGuardDeps{Workers: h.Workers.Tasks}
 	agents := []string{"repo-researcher", "path-explorer", "implementer", "code-reviewer", "web-researcher"}
 	cap := spawn.MaxInFlightTaskWorkers
 
 	for i := 0; i < cap; i++ {
 		agentType := agents[i%len(agents)]
 		gc := observeReadScoutSpawn(t, ctx, deps, sess, []any{"internal/**"})
-		if _, rejected := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; rejected || gc.Workers.WorkerSpawnBlocked {
+		if _, rejected := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; rejected || gc.Workers.WorkerSpawnBlocked {
 			t.Fatalf("expected allow before enqueuing %s at %d in flight", agentType, i)
 		}
 		_, err = q.Enqueue(ctx, api.WorkerTask{
@@ -52,7 +53,7 @@ func TestCoordinatorParallelTaskCapMixedAgents(t *testing.T) {
 	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.ActiveWorkerCount != int64(cap) {
 		t.Fatalf("expected spawn blocked with %d mixed agents in flight; blocked=%v active=%d", cap, gc.Workers.WorkerSpawnBlocked, gc.Workers.ActiveWorkerCount)
 	}
-	if _, observed := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; !observed {
+	if _, observed := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; !observed {
 		t.Fatalf("guard did not stamp reject data at cap; reject data = %v", gc.RejectData)
 	}
 }

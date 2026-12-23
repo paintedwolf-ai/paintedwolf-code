@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_NOT_SOCKET"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: path is not an AF_UNIX socket
 what: '{{ paintedwolf.path }} resolves to an object that is not an AF_UNIX socket.'
 cause: The path names a regular file, directory, or other non-socket inode.

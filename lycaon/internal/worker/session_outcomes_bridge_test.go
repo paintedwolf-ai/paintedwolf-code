@@ -3,12 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -63,7 +64,8 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (s *proofCountSessions) NudgeLegFinished(context.Context, string, anchor.LegFinishedFacts) {
+}
 
 func (s *proofCountSessions) ShouldNudge(context.Context, string, string, string) bool {
 	return s.shouldNudge
@@ -272,4 +274,248 @@ func (s *legSessions) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
 		LegID:           s.legID,
 		DelegationID:    "dep-1",
 	}, true
+}
+
+type partWakeBridgeMock struct {
+	mu           sync.Mutex
+	tasks        map[string]workeroutcomes.SummaryInput
+	shouldNudge  bool
+	legWakes     []anchor.LegFinishedFacts
+	afterWakes   []string
+	watchWakes   []string
+	projectedJob []string
+}
+
+func (m *partWakeBridgeMock) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+	task, ok := m.tasks[jobID]
+	return task, ok
+}
+func (m *partWakeBridgeMock) ProjectResult(_ context.Context, task workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
+	m.mu.Lock()
+	m.projectedJob = append(m.projectedJob, task.JobID)
+	m.mu.Unlock()
+	return res.Status, nil
+}
+func (m *partWakeBridgeMock) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+	return nil
+}
+func (m *partWakeBridgeMock) RecordTerminalProof(context.Context, string, string, string) error {
+	return nil
+}
+func (m *partWakeBridgeMock) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+	return anchor.Envelope{}
+}
+func (m *partWakeBridgeMock) Terminal(context.Context, string, string) {}
+func (m *partWakeBridgeMock) AfterTerminal(_ context.Context, _, jobID string, _ anchor.Envelope) {
+	m.mu.Lock()
+	m.afterWakes = append(m.afterWakes, jobID)
+	m.mu.Unlock()
+}
+func (m *partWakeBridgeMock) NudgeLegFinished(_ context.Context, _ string, facts anchor.LegFinishedFacts) {
+	m.mu.Lock()
+	m.legWakes = append(m.legWakes, facts)
+	m.mu.Unlock()
+}
+func (m *partWakeBridgeMock) ShouldNudge(context.Context, string, string, string) bool {
+	return m.shouldNudge
+}
+func (m *partWakeBridgeMock) Arm(context.Context, string, string) {}
+
+func TestOnWorkerCompletePartCausesZeroTurnsAcrossWorkerKinds(t *testing.T) {
+	ctx := context.Background()
+	mock := &partWakeBridgeMock{
+		shouldNudge: true,
+		tasks: map[string]workeroutcomes.SummaryInput{
+			"read-part": {
+				ParentSessionID: "parent-1",
+				JobID:           "read-part",
+				WorkerRecordID:  "w-read",
+				Round:           1,
+				NextRound:       2,
+				ResultHandle:    "res-read-1",
+			},
+			"write-part": {
+				ParentSessionID: "parent-1",
+				JobID:           "write-part",
+				WorkerRecordID:  "w-write",
+				Round:           1,
+				NextRound:       2,
+				ResultHandle:    "res-write-1",
+			},
+			"leg-part": {
+				ParentSessionID: "parent-1",
+				JobID:           "leg-part",
+				LegID:           "leg-1",
+				WorkerRecordID:  "w-leg",
+				Round:           1,
+				NextRound:       2,
+				ResultHandle:    "res-leg-1",
+			},
+			"leg-refused": {
+				ParentSessionID: "parent-1",
+				JobID:           "leg-refused",
+				LegID:           "leg-1",
+				WorkerRecordID:  "w-leg",
+				Round:           2,
+				NextRefused:     api.WorkerRoundNextRefusedResultsWaiting,
+				ResultHandle:    "res-leg-2",
+			},
+			"leg-complete": {
+				ParentSessionID: "parent-1",
+				JobID:           "leg-complete",
+				LegID:           "leg-1",
+				WorkerRecordID:  "w-leg",
+				Round:           3,
+				ResultHandle:    "res-leg-3",
+			},
+		},
+	}
+	bridge := &SessionOutcomeBridge{
+		Workers: mock,
+		Loop:    mock,
+		Results: mock,
+		State:   mock,
+		Closure: mock,
+		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) bool {
+			mock.mu.Lock()
+			mock.watchWakes = append(mock.watchWakes, jobID)
+			mock.mu.Unlock()
+			return false
+		},
+	}
+
+	partResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusPartial),
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
+	}
+	for _, jobID := range []string{"read-part", "write-part", "leg-part"} {
+		if err := bridge.OnWorkerComplete(ctx, jobID, partResult); err != nil {
+			t.Fatalf("OnWorkerComplete(%s): %v", jobID, err)
+		}
+	}
+	if len(mock.projectedJob) != 3 {
+		t.Fatalf("projected notices = %d, want 3", len(mock.projectedJob))
+	}
+	if len(mock.afterWakes) != 0 || len(mock.legWakes) != 0 || len(mock.watchWakes) != 0 {
+		t.Fatalf("continuing parts caused wakes: after=%v leg=%v watch=%v", mock.afterWakes, mock.legWakes, mock.watchWakes)
+	}
+
+	if err := bridge.OnWorkerComplete(ctx, "leg-refused", partResult); err != nil {
+		t.Fatalf("OnWorkerComplete(leg-refused): %v", err)
+	}
+	completeResult := api.WorkerResult{
+		Status:           string(api.WorkerSummaryStatusComplete),
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+	}
+	if err := bridge.OnWorkerComplete(ctx, "leg-complete", completeResult); err != nil {
+		t.Fatalf("OnWorkerComplete(leg-complete): %v", err)
+	}
+	if len(mock.legWakes) != 2 {
+		t.Fatalf("leg wakes = %+v, want 2", mock.legWakes)
+	}
+	for i, want := range []anchor.LegFinishedFacts{
+		{LegID: "leg-1", JobID: "leg-refused", Round: 2, ResultHandle: "res-leg-2", LegStatus: "partial", NextRefused: api.WorkerRoundNextRefusedResultsWaiting},
+		{LegID: "leg-1", JobID: "leg-complete", Round: 3, ResultHandle: "res-leg-3", LegStatus: "complete", Finished: true},
+	} {
+		got := mock.legWakes[i]
+		if got.CompletedAt.IsZero() {
+			t.Fatalf("leg wake %d has no completion time", i)
+		}
+		got.CompletedAt = want.CompletedAt
+		if got != want {
+			t.Fatalf("leg wake %d = %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+type stubWorkerWatchResultProjection struct {
+	task workeroutcomes.SummaryInput
+}
+
+func (s stubWorkerWatchResultProjection) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
+	return s.task, true
+}
+
+func (s stubWorkerWatchResultProjection) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
+	return r.Status, nil
+}
+
+func (s stubWorkerWatchResultProjection) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+	return nil
+}
+
+func (s stubWorkerWatchResultProjection) RecordTerminalProof(context.Context, string, string, string) error {
+	return nil
+}
+
+func (s stubWorkerWatchResultProjection) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+	return anchor.Envelope{}
+}
+
+// A job's watches are settled on every outcome except a parked one, and a
+// failure to settle them fails the delivery so it is retried.
+func TestSessionOutcomeBridgeSettlesWatchesOfEveryEndedJob(t *testing.T) {
+	outcomes := map[string]struct {
+		deliver     func(*SessionOutcomeBridge) error
+		wantSettled bool
+	}{
+		"failed": {func(b *SessionOutcomeBridge) error { return b.OnWorkerFailed(t.Context(), "job-1", errors.New("boom")) }, true},
+	}
+	for _, status := range []api.WorkerSummaryStatus{
+		api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusNeedsDecision,
+	} {
+		outcomes[string(status)] = struct {
+			deliver     func(*SessionOutcomeBridge) error
+			wantSettled bool
+		}{func(b *SessionOutcomeBridge) error {
+			return b.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: string(status)})
+		}, status != api.WorkerSummaryStatusNeedsDecision}
+	}
+	settleErr := errors.New("watch store unavailable")
+	for name, tc := range outcomes {
+		t.Run(name, func(t *testing.T) {
+			var fault error
+			var settled []string
+			bridge := &SessionOutcomeBridge{
+				Results: stubWorkerWatchResultProjection{task: workeroutcomes.SummaryInput{
+					JobID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+				}},
+				OnJobSettled: func(_ context.Context, childSessionID, jobID string) error {
+					settled = append(settled, childSessionID+"/"+jobID)
+					return fault
+				},
+			}
+			testutil.FailErr(t, "deliver", tc.deliver(bridge))
+			if got := len(settled) == 1 && settled[0] == "child-1/job-1"; got != tc.wantSettled {
+				t.Fatalf("settled = %v, want settled=%v", settled, tc.wantSettled)
+			}
+			fault = settleErr
+			if err := tc.deliver(bridge); tc.wantSettled && !errors.Is(err, settleErr) {
+				t.Fatalf("delivery error = %v, want %v", err, settleErr)
+			}
+		})
+	}
+}
+
+// A leg is finished only by a result that finished its assignment, not by one the host ended.
+func TestLegNoticeReportsOnlyAFinishedAssignment(t *testing.T) {
+	for _, tc := range []struct {
+		provenance api.WorkerResultProvenance
+		finished   bool
+	}{
+		{api.WorkerResultProvenanceCompleteLeg, true},
+		{api.WorkerResultProvenanceSpendLimit, false},
+		{api.WorkerResultProvenanceReportMissing, false},
+	} {
+		mock := &partWakeBridgeMock{shouldNudge: true, tasks: map[string]workeroutcomes.SummaryInput{
+			"job": {ParentSessionID: "parent-1", JobID: "job", LegID: "leg-1", Round: 1, ResultHandle: "result"},
+		}}
+		bridge := &SessionOutcomeBridge{Workers: mock, Loop: mock, Results: mock, State: mock, Closure: mock}
+		testutil.FailErr(t, "deliver", bridge.OnWorkerComplete(t.Context(), "job", api.WorkerResult{
+			Status: string(api.WorkerSummaryStatusComplete), Provenance: tc.provenance,
+		}))
+		if len(mock.legWakes) != 1 || mock.legWakes[0].Finished != tc.finished || mock.legWakes[0].LegStatus != api.WorkerLegUnreported {
+			t.Fatalf("%s: leg notices = %+v, want one unreported with finished=%v", tc.provenance, mock.legWakes, tc.finished)
+		}
+	}
 }

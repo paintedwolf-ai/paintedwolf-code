@@ -112,7 +112,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 			id:   anchor.GateBlocked,
 			live: kick.CoordinatorKickRenderContext{
 				FailedLeaves: []string{"gate.evidence"},
-				GateObligations: []kick.GateObligation{{
+				GateObligations: []prompts.GateObligation{{
 					ID: "gate.evidence", Purpose: "prove", Satisfy: []string{"x"}, Missing: []string{"x"},
 				}},
 			},
@@ -190,7 +190,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"completed_ago": true, "worker_digest": true, "last_worker_decision_request": true,
 		"evidence_digest": true, "command_completion": true, "command_refusal": true, "topology_output": true, "options_criterion": true,
 		"fanout_plan": true, "max_fanout_legs": true, "batch_phase": true,
-		"pending_overlays": true, "partial_workers": true, "promoted_paths": true,
+		"pending_overlays": true, "workers_needing_coordinator": true, "promoted_paths": true,
 		"advance_when_gate_met": true, "failed_leaves": true, "gate_obligations": true,
 		"progress_open_items": true, "progress_closure_armed": true,
 		"batches": true, "tools": true,
@@ -216,7 +216,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"rejection_reason": true, "offenders_omitted": true, "retained_document": true, "run_report": true, "document_issues": true,
 		"offending_keys": true, "allowed_top_level_keys": true, "pinned_body_chars": true,
 		// QueueWorkerKick supplies these worker fields.
-		"agent_type": true, "leg_id": true, "phase_id": true, "cancel_reason": true,
+		"agent_type": true, "leg_id": true, "leg_status": true, "result_handle": true, "phase_id": true, "cancel_reason": true,
 		"actual_chars": true, "max_chars": true,
 		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
 		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
@@ -224,9 +224,11 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		// The worker message page counts the messages it carries.
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a
-		// later round, its starting point and earlier results.
-		"round": true, "has_brief": true, "instruction_count": true,
+		// later round, its starting point, bounds, earlier results and running subscriptions.
+		"round": true, "started_by": true, "has_brief": true, "instruction_count": true,
 		"workspace": true, "prior_change": true, "earlier_results": true,
+		"results_ahead": true, "unhandled_results": true, "next_result_reaches_limit": true, "carried_subscriptions": true, "handle": true,
+		"delivered_result": true,
 	}
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)

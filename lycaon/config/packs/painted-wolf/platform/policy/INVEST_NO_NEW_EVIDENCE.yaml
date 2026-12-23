@@ -5,8 +5,8 @@ id: INVEST_NO_NEW_EVIDENCE
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation, paintedwolf.surface]
-when: paintedwolf.surface == "implement_investigate" && paintedwolf.reject_observation == "closeout_no_new_evidence"
+requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation, paintedwolf.surface_execution_mode]
+when: paintedwolf.surface_execution_mode == "investigate" && paintedwolf.reject_observation == "closeout_no_new_evidence"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate

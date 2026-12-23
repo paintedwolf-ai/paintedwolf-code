@@ -1,9 +1,13 @@
 package inject_test
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -104,5 +108,104 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 		if len(unit.Attaches) > 0 || !unit.HostsFor(promptunit.HostWorker) {
 			t.Fatalf("worker render with no tools included %q", unit.ID)
 		}
+	}
+}
+
+func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelatedTools(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress"})
+	baseInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, baseReader)
+	testutil.FailErr(t, "base ToolProcedureInputs", err)
+	if slices.Contains(baseInputs, "task") {
+		t.Fatalf("base inputs unexpectedly contain unoffered task: %v", baseInputs)
+	}
+
+	// Offering task participates in coordinator-progress-procedure via progress_gated_tools / profile_has_task.
+	withTaskReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
+	withTaskInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withTaskReader)
+	testutil.FailErr(t, "with-task ToolProcedureInputs", err)
+	if !slices.Contains(withTaskInputs, "task") {
+		t.Fatalf("with-task inputs = %v, want task included", withTaskInputs)
+	}
+
+	// Offering an unrelated tool (web_search) does not participate in any rendered procedures unit.
+	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "web_search"})
+	withUnrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withUnrelatedReader)
+	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
+	if slices.Contains(withUnrelatedInputs, "web_search") {
+		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
+	}
+}
+
+func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing.T) {
+	mod := configlayout.FindModuleRoot()
+	newRendererWithUnit := func(tmpl string) *prompts.InjectRenderer {
+		t.Helper()
+		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: mod})
+		testutil.FailErr(t, "register procedure unit", engine.Register("units/coordinator-progress-procedure", tmpl))
+		return prompts.NewInjectRenderer(engine)
+	}
+	makeReader := func(sessionMode string, readGlobs []string, offered []string) prompts.Reader {
+		t.Helper()
+		profiles, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "load profiles", err)
+		for i := range profiles {
+			if profiles[i].ID == prompts.CoordinatorProfileID && readGlobs != nil {
+				profiles[i].ReadGlobs = readGlobs
+			}
+		}
+		loaded := make(map[string]bool, len(offered))
+		for _, name := range offered {
+			loaded[name] = true
+		}
+		plan := readerLoadedPlan(toolsurface.Compile(offered, nil), loaded)
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			SessionMode: sessionMode,
+			Profiles:    profiles,
+			RootCount:   1,
+			WebSearch:   true,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Plan:      plan,
+			Offered:   readerLoadedOffer(plan, offered, loaded),
+		})
+		testutil.FailErr(t, "new reader", err)
+		return reader
+	}
+
+	// (a) Unrelated []string fact containing an offered tool name must stay excluded.
+	unrelatedListRenderer := newRendererWithUnit(`{% for g in read_globs %}{{ g }}{% endfor %}`)
+	unrelatedListReader := makeReader("agent", []string{"web_search"}, []string{"update_progress", "web_search"})
+	unrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), unrelatedListRenderer, unrelatedListReader)
+	testutil.FailErr(t, "unrelated list ToolProcedureInputs", err)
+	if slices.Contains(unrelatedInputs, "web_search") {
+		t.Fatalf("tool name appearing in unrelated list read_globs must stay excluded: %v", unrelatedInputs)
+	}
+
+	// (b) Inactive template branch referencing a tool fact must stay excluded, while the active branch includes it.
+	branchRenderer := newRendererWithUnit(`{% if session_mode == "ask" %}{% if profile_has_web_search %}ask-only web search{% endif %}{% endif %}`)
+	inactiveReader := makeReader("agent", nil, []string{"update_progress", "web_search"})
+	inactiveInputs, err := inject.ToolProcedureInputs(t.Context(), branchRenderer, inactiveReader)
+	testutil.FailErr(t, "inactive branch ToolProcedureInputs", err)
+	if slices.Contains(inactiveInputs, "web_search") {
+		t.Fatalf("inactive branch reference to profile_has_web_search must stay excluded: %v", inactiveInputs)
+	}
+	activeReader := makeReader("ask", nil, []string{"update_progress", "web_search"})
+	activeInputs, err := inject.ToolProcedureInputs(t.Context(), branchRenderer, activeReader)
+	testutil.FailErr(t, "active branch ToolProcedureInputs", err)
+	if !slices.Contains(activeInputs, "web_search") {
+		t.Fatalf("active branch reference to profile_has_web_search must include web_search: %v", activeInputs)
+	}
+}
+
+func TestToolProcedureInputsHonorsContextCancellation(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	reader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	got, err := inject.ToolProcedureInputs(canceled, renderer, reader)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ToolProcedureInputs with canceled context err = %v, want context.Canceled (got=%v)", err, got)
 	}
 }

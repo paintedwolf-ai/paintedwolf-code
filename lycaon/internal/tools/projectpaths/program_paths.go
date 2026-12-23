@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -22,7 +23,7 @@ import (
 
 // PathError carries a catalog diagnostic without deriving control from its text.
 type PathError struct {
-	Code         string
+	Code         policycode.Code
 	Operand      string
 	Cause        error
 	LimitID      string
@@ -48,6 +49,7 @@ type BoundPath struct {
 	admitRead     func(string) error
 	admitEntry    func(string) error
 	admitMutation func(string) (Resolved, error)
+	protectLink   func(func(os.FileInfo) bool) error
 	// attached refuses once the bound root is removed or moved.
 	attached func() error
 }
@@ -68,7 +70,7 @@ func (p BoundPath) Validate() error {
 		return err
 	}
 	if identity != p.rootIdentity {
-		return &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
+		return &PathError{Code: policycode.CommandOperandInvalid, Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
 	}
 	return nil
 }
@@ -135,22 +137,36 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	tc.Source.Roots = append([]projectroot.RootRef(nil), tc.Source.Roots...)
 	p := &ProgramPaths{boundary: boundary, context: tc, specs: facts.specs, argumentLimit: facts.argumentLimit, outputLimit: facts.outputLimit, rootParents: rootParentChains(actionRootPaths(tc))}
 	if cwd == "" {
-		cwd = "."
+		if len(tc.Source.Roots) == 0 && tc.Host.Databases != nil {
+			cwd = DatabaseDir(tc)
+		} else {
+			cwd = "."
+		}
+	}
+	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
+		cwd = DatabaseDir(tc)
+	}
+	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
+		if err != nil {
+			return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, err)
+		}
+		p.cwd, p.initial = dir, dir
+		return p, nil
 	}
 	bindCwd := cwd
 	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
 		if expandErr != nil {
-			return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, expandErr)
+			return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, expandErr)
 		}
 		bindCwd = expanded
 	}
 	bound, err := p.bind(ctx, bindCwd, false, nil, false)
 	if err != nil {
-		return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, err)
+		return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, err)
 	}
 	bound, info, err := p.directoryBinding(ctx, bound)
 	if err != nil {
-		return nil, callCwdReject(ctx, "CWD_NOT_DIRECTORY", cwd, err)
+		return nil, callCwdReject(ctx, policycode.CwdNotDirectory, cwd, err)
 	}
 	p.cwdInfo = info
 	p.cwd = bound
@@ -205,6 +221,9 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if int64(len(operand)) > p.argumentLimit {
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
+	if _, managed := DatabasePath(p, operand); managed {
+		return BoundPath{}, DatabaseRefusal(p, operand, write)
+	}
 	if err := ValidateNativeOperand(operand); err != nil {
 		return BoundPath{}, err
 	}
@@ -215,7 +234,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 		operand = spill
 	}
 	addressed := operand
-	if p.cwd.Resolved.Abs != "" {
+	if p.cwd.Resolved.Abs != "" && p.cwd.Resolved.Abs != DatabaseDir(p.context) {
 		held, err := p.OpenCwd(ctx)
 		if err != nil {
 			return BoundPath{}, err
@@ -283,6 +302,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
+	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
 	}
@@ -293,6 +313,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		authority, err := authorityAddressWithCanonical(resolved.Root.Path, canonicalRoot, actual)
 		if err != nil {
 			return err
+		}
+		if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+			return DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
 		}
 		_, err = ResolveRead(ctx, p.boundary, p.context, authority)
 		return err
@@ -331,6 +354,9 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 			if err != nil {
 				return Resolved{}, err
 			}
+			if frame := p.context.Host.Databases; frame != nil && frame.Protects(actual) {
+				return Resolved{}, DatabasePrivateRefusal(p.context, p.boundary, resolved.DisplayPath)
+			}
 			return resolveMutationScope(ctx, p.boundary, p.context, authority)
 		}
 	}
@@ -342,7 +368,7 @@ func (p *ProgramPaths) Cwd() Resolved { return p.cwd.Resolved }
 
 // HasReadScope reports whether this invocation has profile read globs.
 func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
-	return len(p.boundary.ReadGlobsForProfile(ctx, p.context.ProfileID())) != 0
+	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
 }
 
 func directoryInfo(path BoundPath) (os.FileInfo, error) {
@@ -356,7 +382,7 @@ func directoryInfo(path BoundPath) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
+		return nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
 	}
 	return info, nil
 }
@@ -443,7 +469,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 }
 
 func pathLimit(id, unit string, maximum, observed int64) error {
-	return &PathError{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
+	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
 }
 
 // OpenReader exposes a typed null input as EOF, retaining ordinary file opens.

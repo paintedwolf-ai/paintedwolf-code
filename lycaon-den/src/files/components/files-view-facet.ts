@@ -1,6 +1,7 @@
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { Accessor } from "solid-js";
 import type { ViewSelection } from "../../api/types.ts";
+import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { mountedFilesEditorView } from "../editor/files-editor-host.ts";
 import { editorSelectionRange } from "../editor/files-selection-to-chat.ts";
@@ -89,7 +90,7 @@ export function offerFilesViewFacet(deps: {
         : undefined;
     const previewStale = Boolean(
       previewDescriptor &&
-        (previewDescriptor.state !== "ready" ||
+        (previewDescriptor.state !== WORKER_WORKSPACE_STATE.READY ||
           (previewDescriptor.incarnation &&
             buffer?.incarnation &&
             previewDescriptor.incarnation !== buffer.incarnation)),

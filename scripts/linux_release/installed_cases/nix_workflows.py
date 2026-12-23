@@ -122,6 +122,11 @@ def witness(turn, nonce: str) -> dict:
     return row
 
 
+def phase_observation(approved, observed, turn, provider):
+    return {'approved': approved, 'native': observed,
+            'turn': turn.observations, 'provider': provider.observations}
+
+
 def daemon_facts(ordinary: dict, approved: dict, namespace: int) -> bool:
     try:
         ping = json.loads(approved['stdout'])
@@ -176,8 +181,7 @@ def exercise(binding: dict, mode: str) -> tuple[str, dict, dict]:
                             raise CaseUnavailable('selected installed Nix command did not complete its invocation')
                         observed = witness(turn, nonce)
                         wait_settled(app, turn.session_id)
-                        observations['phases'].append({'approved': approved, 'native': observed,
-                                                       'turn': turn.observations, 'provider': provider.observations})
+                        observations['phases'].append(phase_observation(approved, observed, turn, provider))
             first, second = [row['native'] for row in observations['phases']]
             if mode == 'daemon':
                 passed = daemon_facts(first, second, namespace)

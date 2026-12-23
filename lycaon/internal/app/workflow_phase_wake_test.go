@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
@@ -121,7 +122,7 @@ func TestTerminalCompletionSettlesWithoutAmbientWake(t *testing.T) {
 	now := time.Now().UTC()
 	run := &api.WorkflowRun{
 		ID: "options-run", SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkflowID: "options", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusComplete,
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Status: api.WorkflowRunStatusComplete,
 		CurrentPhase: "done", CreatedAt: now, UpdatedAt: now, CompletedAt: &now,
 	}
 	testutil.FailErr(t, "create workflow state", wfStore.State.CreateState(ctx, run, projectDir, nil))
@@ -345,7 +346,7 @@ func TestComposeWorkerAssignmentRendersNamedFollowUpAndWorkflowContext(t *testin
 	childSess, err := sessionStore.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: "skeptic"})
 	testutil.FailErr(t, "create child session", err)
 
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	_, err = records.CreateWorker(ctx, actor, workerrecords.Op{ID: "op-create"}, workerrecords.WorkerSpec{
 		Name: "challenger", AgentType: "skeptic", ScopeMode: "read", ChildSessionID: childSess.ID,

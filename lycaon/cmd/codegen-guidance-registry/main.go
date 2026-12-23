@@ -11,12 +11,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hostfactsdoc"
 	"github.com/lycaon/lycaon/internal/oar"
 )
 
 func main() {
 	root := flag.String("root", ".", "lycaon module root (contains config/) or repo root")
-	check := flag.Bool("check", false, "exit 1 if guidance_registry.json or reader_facts.generated.go is stale")
+	check := flag.Bool("check", false, "exit 1 if generated guidance registry, fact bindings, or host-facts reference is stale")
 	flag.Parse()
 
 	abs, err := filepath.Abs(*root)
@@ -27,13 +28,22 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	readerFactsPath := filepath.Join(moduleRoot, "internal", "prompts", "reader_facts.generated.go")
+	hostFactsDocPath := filepath.Join(filepath.Dir(moduleRoot), "docs", "generated", "host-facts.md")
 
-	if err := validateStockPolicy(moduleRoot); err != nil {
+	catalog, err := validateStockPolicy(moduleRoot)
+	if err != nil {
 		fatal(err)
 	}
 
-	if err := syncReaderFacts(moduleRoot, readerFactsPath, *check); err != nil {
+	if err := syncReviewFacts(moduleRoot, *check); err != nil {
+		fatal(err)
+	}
+
+	if err := syncOARFactKeys(moduleRoot, *check); err != nil {
+		fatal(err)
+	}
+
+	if err := syncHostFactsDoc(context.Background(), moduleRoot, hostFactsDocPath, catalog, *check); err != nil {
 		fatal(err)
 	}
 
@@ -86,15 +96,23 @@ func fatal(err error) {
 }
 
 // Validate the same captured stock catalog that will supply registry metadata.
-func validateStockPolicy(moduleRoot string) error {
+func validateStockPolicy(moduleRoot string) (*extpacks.EffectiveCatalog, error) {
 	ctx := context.Background()
 	catalog, err := extpacks.ResolveStockCatalog(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("resolve stock policy: %w", err)
+		return nil, fmt.Errorf("resolve stock policy: %w", err)
 	}
 	extpacks.SetActive(catalog)
 	if _, err := catalogview.Build(ctx, moduleRoot, catalog); err != nil {
-		return fmt.Errorf("validate stock catalog before registry generation: %w", err)
+		return nil, fmt.Errorf("validate stock catalog before registry generation: %w", err)
 	}
-	return nil
+	return catalog, nil
+}
+
+func syncHostFactsDoc(ctx context.Context, moduleRoot, target string, catalog *extpacks.EffectiveCatalog, check bool) error {
+	want, err := hostfactsdoc.Generate(ctx, moduleRoot, catalog)
+	if err != nil {
+		return fmt.Errorf("generate host-facts reference: %w", err)
+	}
+	return syncGeneratedFile(target, want, check)
 }

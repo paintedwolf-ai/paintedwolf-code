@@ -1,13 +1,7 @@
 components:
   schemas:
     LandedChangeScope:
-      type: string
-      description: >
-        Landed-change scan width. path_scoped scans the changed paths; full_root
-        scans the project root.
-      enum:
-      - path_scoped
-      - full_root
+      $ref: ../landed-change-scope.generated.yaml#/components/schemas/LandedChangeScope
     SourceVerify:
       type: string
       description: >

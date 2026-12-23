@@ -1,29 +1,28 @@
 package inject
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 )
 
 // Roster exclusion codes match dispatch rejection codes.
 const (
-	RosterExcludeNotAWorker   = "NOT_A_WORKER"
-	RosterExcludeLane         = "AGENT_LANE_MISMATCH"
-	RosterExcludeNoWorkspace  = "NO_WORKSPACE_ROOTS"
-	RosterExcludeRepoEmpty    = "REPO_EMPTY_READ_ONLY_WORKER"
-	RosterExcludeWebSearchOff = "WEB_SEARCH_DISABLED"
+	RosterExcludeNotAWorker  = "NOT_A_WORKER"
+	RosterExcludeLane        = "AGENT_LANE_MISMATCH"
+	RosterExcludeNoWorkspace = "NO_WORKSPACE_ROOTS"
 )
 
-// ExcludedAgent records one unavailable declared agent and why. The roster
-// renders the reason beside the code.
+// ExcludedAgent records one unavailable declared agent and the structured
+// facts explaining why it cannot be dispatched this turn.
 type ExcludedAgent struct {
-	Name   string
-	Code   string
-	Reason string
+	Name          string
+	Code          string
+	SurfaceLane   string
+	DeclaredLanes []string
 }
 
 // AgentRoster is one turn's agent availability.
@@ -70,40 +69,27 @@ func ResolveAgentRoster(surfaceID string, declared []string, rootCount int, repo
 
 // excludeAgent returns the first reason one agent is not dispatchable this turn.
 func excludeAgent(name string, facts RosterFacts) (ExcludedAgent, bool) {
-	exclude := func(code, reason string) (ExcludedAgent, bool) {
-		return ExcludedAgent{Name: name, Code: code, Reason: reason}, true
-	}
 	if !agentdef.IsWorker(name) {
-		return exclude(RosterExcludeNotAWorker,
-			"declares no `worker` topology role, so it is not a task() target")
+		return ExcludedAgent{Name: name, Code: RosterExcludeNotAWorker}, true
 	}
 	if lane, gated := spawn.LaneForSurface(facts.SurfaceID); gated && !agentdef.ServesLane(name, lane) {
-		return exclude(RosterExcludeLane, fmt.Sprintf(
-			"this turn dispatches the %s lane; the agent declares %s",
-			lane, describeLanes(name)))
+		return ExcludedAgent{
+			Name:          name,
+			Code:          RosterExcludeLane,
+			SurfaceLane:   lane,
+			DeclaredLanes: agentdef.LanesFor(name),
+		}, true
 	}
 	if facts.RootCount == 0 && !prompts.AgentRunsWithoutWorkspace(name) {
-		return exclude(RosterExcludeNoWorkspace,
-			"no workspace root is open and the agent reads or writes the project tree")
+		return ExcludedAgent{Name: name, Code: RosterExcludeNoWorkspace}, true
 	}
 	if facts.RepoKnownEmpty && !prompts.KeepSpawnAgentOnEmptyRepo(name) {
-		return exclude(RosterExcludeRepoEmpty,
-			"the workspace is measured empty and the agent only surveys the tree")
+		return ExcludedAgent{Name: name, Code: policycode.RepoEmptyReadOnlyWorker.String()}, true
 	}
 	if !facts.WebSearchEnabled && agentdef.DeclaresAny(name, agentdef.CapabilityExternal) {
-		return exclude(RosterExcludeWebSearchOff,
-			"web search is off and the agent works from external sources")
+		return ExcludedAgent{Name: name, Code: policycode.WebSearchDisabled.String()}, true
 	}
 	return ExcludedAgent{}, false
-}
-
-// describeLanes renders an agent's declared lanes for an exclusion reason.
-func describeLanes(name string) string {
-	lanes := agentdef.LanesFor(name)
-	if len(lanes) == 0 {
-		return "none"
-	}
-	return strings.Join(lanes, ", ")
 }
 
 // ExcludedAgentRows maps exclusions to template rows.
@@ -113,7 +99,12 @@ func ExcludedAgentRows(excluded []ExcludedAgent) []map[string]any {
 	}
 	rows := make([]map[string]any, len(excluded))
 	for i, ex := range excluded {
-		rows[i] = map[string]any{"name": ex.Name, "code": ex.Code, "reason": ex.Reason}
+		rows[i] = map[string]any{
+			"name":           ex.Name,
+			"code":           ex.Code,
+			"surface_lane":   ex.SurfaceLane,
+			"declared_lanes": ex.DeclaredLanes,
+		}
 	}
 	return rows
 }

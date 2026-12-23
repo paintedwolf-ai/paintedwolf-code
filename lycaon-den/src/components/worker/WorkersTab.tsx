@@ -3,10 +3,10 @@ import type { Accessor } from "solid-js";
 import type { BoardView, WorkerTask } from "../../api/types.ts";
 import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import {
-  canCancelWorker,
   findSessionWorker,
   workerJobRef,
   sessionWorkerRows,
+  stoppableWorkerId,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerRowTitleDisambiguated,
@@ -22,16 +22,17 @@ import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerTurnsChip } from "./WorkerTurnsChip.tsx";
 import { WorkerToolCallsChip } from "./WorkerToolCallsChip.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
+import { WORKER_STATE_REASON } from "../../api/vocab.generated.ts";
 
 type Props = {
   workers: WorkerTask[];
   board?: BoardView;
   selectedId: string | null;
   onSelect: (id: string) => void;
-  onCancel: (id: string) => void;
+  onStop: (workerRecordId: string) => void;
   pendingCheckpoints?: readonly PendingCheckpoint[];
-  /** Worker with an in-flight cancel request. */
-  busyWorkerId?: Accessor<string | null>;
+  /** Record of the worker with an in-flight stop request. */
+  stoppingWorkerId?: Accessor<string | null>;
 };
 
 const ACK_MS = 280;
@@ -40,7 +41,7 @@ export function WorkersTab(props: Props) {
   const rows = () => sessionWorkerRows(props.workers);
   const pendingApprovals = () =>
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
-  const busyWorkerId = () => props.busyWorkerId?.() ?? null;
+  const stoppingWorkerId = () => props.stoppingWorkerId?.() ?? null;
   const resolvedSelectedId = () =>
     findSessionWorker(props.workers, workerJobRef(props.selectedId))?.id ?? props.selectedId;
   const [ackId, setAckId] = createSignal<string | null>(null);
@@ -60,15 +61,25 @@ export function WorkersTab(props: Props) {
     if (ackTimer) clearTimeout(ackTimer);
   });
 
+  const BOARD_STATE_SHOWS_DETAIL = {
+    planned: false,
+    waiting: false,
+    working: false,
+    asking: true,
+    delivered: false,
+    idle: false,
+    failed: true,
+    recovering: true,
+    closed: false,
+  } as const satisfies Record<NonNullable<ReturnType<typeof boardWorkerForTask>>["state"], boolean>;
+
   const rowStateDetail = (live: WorkerTask) => {
     const bw = boardWorkerForTask(props.board, live);
     if (!bw && !live.parked_reason) return undefined;
     if (
-      bw?.state === "asking" ||
-      bw?.reason === "parked" ||
-      Boolean(live.parked_reason) ||
-      bw?.state === "recovering" ||
-      bw?.state === "failed"
+      (bw && BOARD_STATE_SHOWS_DETAIL[bw.state]) ||
+      bw?.reason === WORKER_STATE_REASON.PARKED ||
+      Boolean(live.parked_reason)
     ) {
       return workerFactActivityLine(live, bw) ?? workerStateBadgeLabel(live, bw);
     }
@@ -158,19 +169,19 @@ export function WorkersTab(props: Props) {
                     <WorkerTurnsChip worker={live} />
                     <WorkerToolCallsChip worker={live} />
                   </button>
-                  <Show when={canCancelWorker(live())}>
-                    <button
+                  <Show when={stoppableWorkerId(live())}>
+                    {(recordId) => <button
                       type="button"
-                      class={["den-workers-tab-cancel", {
-                        "den-workers-tab-cancel--busy": busyWorkerId() === live().id,
+                      class={["den-workers-tab-stop", {
+                        "den-workers-tab-stop--busy": stoppingWorkerId() === recordId(),
                       }]}
-                      disabled={busyWorkerId() === live().id}
-                      aria-label={`Cancel ${live().label} worker`}
-                      data-testid={`workers-tab-cancel-${live().id}`}
-                      onClick={() => props.onCancel(live().id)}
+                      disabled={stoppingWorkerId() === recordId()}
+                      aria-label={`Stop ${live().label} worker`}
+                      data-testid={`workers-tab-stop-${live().id}`}
+                      onClick={() => props.onStop(recordId())}
                     >
-                      {busyWorkerId() === live().id ? "Cancelling…" : "Cancel"}
-                    </button>
+                      {stoppingWorkerId() === recordId() ? "Stopping…" : "Stop"}
+                    </button>}
                   </Show>
                 </li>
               );

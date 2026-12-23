@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // Symbol is one structural entry with a 1-based line number.
@@ -27,6 +29,8 @@ type Symbol struct {
 
 // Result is one file's structural outline and parse health.
 type Result struct {
+	// Kind is the outline form; readers branch on it alone.
+	Kind         api.OutlineKind      `json:"kind"`
 	Path         string               `json:"path"`
 	TotalLines   int                  `json:"total_lines"`
 	SizeBytes    int64                `json:"size_bytes"`
@@ -38,16 +42,12 @@ type Result struct {
 	Errors       []SyntaxDiagnostic   `json:"errors,omitempty"`
 	ParseFailure *tsparse.Failure     `json:"parse_failure,omitempty"`
 	Diagnostics  *repomap.Diagnostics `json:"diagnostics,omitempty"`
-	// Definitions retain source spans for internal consumers.
+	// Definitions, Calls, Units, and Callables retain internal source facts for
+	// navigation consumers and never appear on published wire or briefing payloads.
 	Definitions []repomap.DefinitionSpan `json:"-"`
-}
-
-// embeddedScriptLanguages require a regex pass for inline definitions.
-var embeddedScriptLanguages = map[string]bool{
-	"html":   true,
-	"vue":    true,
-	"svelte": true,
-	"astro":  true,
+	Calls       []repomap.CallReference  `json:"-"`
+	Units       []repomap.StructuralUnit `json:"-"`
+	Callables   []repomap.CallableFact   `json:"-"`
 }
 
 var markupStructureKinds = map[string]bool{
@@ -127,6 +127,7 @@ func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	text := string(src)
 	res := Result{
+		Kind:       api.OutlineKindSymbols,
 		TotalLines: toolkit.CountLines(text),
 		SizeBytes:  int64(len(src)),
 		Symbols:    []Symbol{},
@@ -147,6 +148,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	}
 	if detectRes.Log != logoutline.FormatNone {
 		if digest, err := logoutline.BuildDigest(detectRes.Log, src); err == nil {
+			res.Kind = api.OutlineKindLogDigest
 			res.Source = "log"
 			res.LogDigest = digest
 			return res
@@ -156,11 +158,17 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags := repomap.TagsFromBytes(ctx, hint, src)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, repomap.NavigationFacts)
+	if tree != nil {
+		defer tree.Release()
+	}
 	// Direct document analysis exceeds the repository-map size cap.
 	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
 		var err error
-		tags.Definitions, tags.Language, _, err = repomap.DefinitionSpans(ctx, detectRes.Grammar.Name, hint, src)
+		tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
+		if tree != nil {
+			defer tree.Release()
+		}
 		if errors.Is(err, repomap.ErrDefinitionIncomplete) {
 			tags.Skip.ParseIncomplete++
 		} else if err != nil {
@@ -168,7 +176,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 		}
 		errors.As(err, &tags.Failure)
 	}
-	fillFromTags(ctx, &res, text, src, tags)
+	fillFromTags(ctx, &res, text, src, tags, tree)
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}
@@ -176,10 +184,13 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 }
 
 // fillFromTags projects parse health and symbols.
-func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome) {
+func fillFromTags(ctx context.Context, res *Result, text string, src []byte, outcome repomap.FileTagOutcome, tree *gotreesitter.Tree) {
 	res.Language = outcome.Language
 	res.ParseFailure = outcome.Failure
 	res.Definitions = append([]repomap.DefinitionSpan(nil), outcome.Definitions...)
+	res.Calls = append([]repomap.CallReference(nil), outcome.Calls...)
+	res.Units = append([]repomap.StructuralUnit(nil), outcome.Units...)
+	res.Callables = append([]repomap.CallableFact(nil), outcome.Callables...)
 	if outcome.Language == "markdown" {
 		res.Source = "markdown"
 		for _, definition := range outcome.Definitions {
@@ -190,7 +201,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 	}
 	// Empty language means parse health is unknown.
 	if outcome.Language != "" && outcome.Failure == nil {
-		report := syntaxhealth.Analyze(ctx, outcome.Language, "", src, tsparse.Analysis)
+		report := syntaxhealth.AnalyzeWithTree(ctx, outcome.Language, "", src, tsparse.Analysis, tree)
 		if report.Failure != nil {
 			res.ParseFailure = report.Failure
 		}
@@ -209,7 +220,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 				Line: tag.Line,
 			})
 		}
-		if embeddedScriptLanguages[outcome.Language] && markupOnly(res.Symbols) {
+		if filekind.EmbedsScripts(outcome.Language) && markupOnly(res.Symbols) {
 			res.Symbols = mergeSymbols(res.Symbols, regexSymbols(text))
 			res.Source = "tree_sitter+regex"
 		}

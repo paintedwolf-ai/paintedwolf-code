@@ -168,6 +168,11 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 		beforeAdmit()
 	}
 	w.store.scheduleDiagnostic(ctx, status)
+	if status.Complete && !w.store.root.OnDemand &&
+		w.store.stores.defaultDeclarationExtractor() != nil &&
+		repochange.RootAttached(ctx, w.store.root.watchRoot()) {
+		w.store.stores.WarmDeclarations(ctx, w.store.projectID, w.store.root, FileScope{Audience: HumanAudience, IncludeHidden: true}, nil)
+	}
 	return nil
 }
 
@@ -434,7 +439,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 			return err
 		}
 	}
-	for _, table := range []string{"frontier", "faults", "charges"} {
+	for _, table := range walkBookkeepingTables {
 		for {
 			if err := nextMetadataEntry(ctx); err != nil {
 				return err

@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,6 +45,7 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 
 	svc := &CancelService{
 		Queue:         queue,
+		Tasks:         queue.reads,
 		Events:        mgr.Coordinator.Workers,
 		Graceful:      mgr.Workers.Cancel,
 		Cancellations: mgr.Workers.Cancellations,
@@ -58,31 +61,42 @@ func TestCancelServiceReturnsChangeReportAndEnvelope(t *testing.T) {
 
 	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "GetMessages", err)
-	if len(msgs) != 2 {
-		t.Fatalf("messages = %d want canonical assistant-call/result pair", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("messages = %d want immutable dispatch pair + single append-only completion row", len(msgs))
 	}
 	if msgs[0].Role != api.MessageRoleAssistant || len(msgs[0].ToolCalls) != 1 || msgs[0].ToolCalls[0].Name != "task" {
 		t.Fatalf("messages = %+v want assistant task call first", msgs)
 	}
-	result := msgs[1]
-	if result.Role != api.MessageRoleTool || result.WorkerSummary == nil || result.ToolResult == nil {
-		t.Fatalf("messages = %+v want projected task result with worker_summary", msgs)
+	dispatch := msgs[1]
+	if dispatch.Role != api.MessageRoleTool || dispatch.ToolResult == nil || dispatch.WorkerSummary != nil {
+		t.Fatalf("persisted dispatch row mutated: %+v", dispatch)
 	}
-	if result.ToolResult.AssistantMessageID != msgs[0].ID || result.ToolResult.ToolCallID != msgs[0].ToolCalls[0].ID {
-		t.Fatalf("canonical pair is not linked: call=%+v result=%+v", msgs[0], result)
+	if dispatch.ToolResult.AssistantMessageID != msgs[0].ID || dispatch.ToolResult.ToolCallID != msgs[0].ToolCalls[0].ID {
+		t.Fatalf("canonical pair is not linked: call=%+v dispatch=%+v", msgs[0], dispatch)
 	}
-	if result.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
-		t.Fatalf("worker_summary.status = %q", result.WorkerSummary.Status)
+	completion := msgs[2]
+	if !api.IsWorkerCompletionRecordMessage(completion) || completion.WorkerID != jobID || completion.WorkerSummary == nil {
+		t.Fatalf("append-only completion row malformed: %+v", completion)
 	}
-	if !strings.Contains(result.WorkerSummary.Envelope, "state=\"canceled\"") || strings.Contains(result.WorkerSummary.Envelope, jobID) {
-		t.Fatalf("tool envelope = %q", result.WorkerSummary.Envelope)
+	if completion.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
+		t.Fatalf("worker_summary.status = %q", completion.WorkerSummary.Status)
+	}
+	if !strings.Contains(completion.WorkerSummary.Envelope, "state=\"canceled\"") || strings.Contains(completion.WorkerSummary.Envelope, jobID) {
+		t.Fatalf("tool envelope = %q", completion.WorkerSummary.Envelope)
+	}
+	page, err := mgr.Runner.Transcript.GetTranscriptPage(ctx, parent.ID, api.TranscriptPageQuery{Limit: 10})
+	testutil.FailErr(t, "GetTranscriptPage", err)
+	if len(page.Messages) != 3 || page.Messages[1].ID != dispatch.ID ||
+		page.Messages[1].WorkerSummary == nil || page.Messages[1].WorkerSummary.Status != api.WorkerSummaryStatusCanceled ||
+		!strings.Contains(page.Messages[1].WorkerSummary.Envelope, "state=\"canceled\"") {
+		t.Fatalf("projected client card missing canceled summary: %+v", page.Messages)
 	}
 }
 
 func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	ctx := context.Background()
 	_, queue, _, _ := newExecutionStack(t)
-	testdbseed.InsertSession(t, queue.db, "other-session", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, "other-session", testdbseed.DefaultProjectID)
 	dir := t.TempDir()
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "other-session",
@@ -95,9 +109,15 @@ func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	})
 	testutil.FailErr(t, "Enqueue", err)
 
-	svc := &CancelService{Queue: queue}
-	if _, err := svc.CancelForSession(ctx, "sess-a", jobID, ""); err == nil {
-		t.Fatal("expected session mismatch error")
+	svc := &CancelService{Queue: queue, Tasks: queue.reads}
+	for id, want := range map[string]policycode.Code{
+		jobID:         policycode.WorkerCancelSessionMismatch,
+		"missing-job": policycode.WorkerCancelNotFound,
+	} {
+		_, err := svc.CancelForSession(ctx, "sess-a", id, "")
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != want {
+			t.Fatalf("cancel %s = %v, want %s", id, err, want)
+		}
 	}
 }
 
@@ -156,14 +176,14 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	outcomes := &recordingOutcomeRecorder{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), outcomes)
 	expireRuntimeRelease(q, poller)
 
 	id := enqueueCancellationWorker(t, q)
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	svc := &CancelService{Queue: q}
+	svc := &CancelService{Queue: q, Tasks: q.reads}
 	testutil.FailErr(t, "AbortAllWorkers with release timeout", svc.AbortAllWorkers(t.Context(), "parent", testdbseed.DefaultProjectID, "user stopped"))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
@@ -171,8 +191,8 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.
-	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	during, ok := q.reads.Get(id)
+	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
 		t.Fatalf("worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 	expireCancellationClaim(t, q, id)
@@ -184,7 +204,7 @@ func TestAbortAllWorkersBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
 	close(exec.release)
 	poller.inflight.Wait()
 
-	after, ok := q.Get(id)
+	after, ok := q.reads.Get(id)
 	if !ok || after.Status != api.WorkerStatusCanceled {
 		t.Fatalf("worker after late exit = %+v, want canceled", after)
 	}
@@ -208,7 +228,7 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 		release: make(chan struct{}),
 	}
 	outcomes := &recordingOutcomeRecorder{}
-	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), outcomes)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, DefaultWorkersConfig(), outcomes)
 	expireRuntimeRelease(q, poller)
 
 	id, err := q.Enqueue(t.Context(), api.WorkerTask{
@@ -224,19 +244,19 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	poller.claimAvailable(t.Context())
 	<-exec.started
 
-	svc := &RunStopService{Queue: q}
+	svc := &RunStopService{Queue: q, Tasks: q.reads}
 	testutil.FailErr(t, "CancelWorkersByRunID with release timeout", svc.CancelWorkersByRunID(t.Context(), "run-slow", "workflow stopped"))
 	testutil.FailErr(t, "SettleWorkerCancellationsByRunID after timeout", svc.SettleWorkerCancellationsByRunID(t.Context(), "run-slow", "workflow stopped"))
 
-	during, ok := q.Get(id)
-	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, id) {
+	during, ok := q.reads.Get(id)
+	if !ok || during.Status != api.WorkerStatusRunning || !isJobCancellationRequested(t.Context(), q, q.reads, id) {
 		t.Fatalf("workflow worker during slow unwind = %+v, want running with cancellation requested", during)
 	}
 
 	close(exec.release)
 	poller.inflight.Wait()
 
-	after, ok := q.Get(id)
+	after, ok := q.reads.Get(id)
 	if !ok || after.Status != api.WorkerStatusCanceled {
 		t.Fatalf("workflow worker after late exit = %+v, want canceled", after)
 	}

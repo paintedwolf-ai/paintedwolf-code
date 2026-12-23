@@ -6,8 +6,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -17,7 +19,7 @@ import (
 // allowlisted -c overrides, and the subcommand argv Git receives.
 type command struct {
 	spec                  toolcontract.CommandSpecification
-	dirs                  []string
+	dirs                  commandprogram.Fields
 	config                []string
 	args                  []string
 	beforeDash, afterDash []string
@@ -74,10 +76,10 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 			if i+1 >= len(argv) {
 				return nil, operandInvalid(spec, word, "a value for "+word)
 			}
-			c.addGlobal(word, argv[i+1].Value)
+			c.addGlobal(word, argv[i+1])
 			i += 2
 		case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c"):
-			c.addGlobal(word[:2], word[2:])
+			c.addGlobal(word[:2], argv[i].SliceFrom(2))
 			i++
 		case word == "--no-pager":
 			i++
@@ -97,6 +99,8 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 	rule := readForms[spec.Name]
 	if rule == nil {
 		rule = mutateForms[spec.Name]
+	} else if !spec.SelectsReadOnlyForm(commandmode.Facts(bound)) {
+		return nil, operandInvalid(spec, spec.Name, spec.Argv)
 	}
 	if err := rule(spec, bound); err != nil {
 		return nil, err
@@ -112,12 +116,12 @@ func parseCommand(spec toolcontract.CommandSpecification, argv commandprogram.Fi
 	return c, nil
 }
 
-func (c *command) addGlobal(flag, value string) {
+func (c *command) addGlobal(flag string, value commandprogram.Field) {
 	if flag == "-C" {
 		c.dirs = append(c.dirs, value)
 		return
 	}
-	c.config = append(c.config, value)
+	c.config = append(c.config, value.Value)
 }
 
 func normalizeAttachedGitOptions(name string, args []string) []string {
@@ -171,18 +175,9 @@ func blameOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 	return nil
 }
 
-// branchOperands: names are patterns only with --list; otherwise Git
-// would create a branch.
-func branchOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
-	if operands := bound.Operands(); len(operands) > 0 && !has(bound, "--list") {
-		return operandInvalid(spec, operands[0].Value, "--list before a branch PATTERN")
-	}
-	return nil
-}
-
 // tagOperands: tag lists only with -l/--list.
 func tagOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
-	if !has(bound, "-l") {
+	if len(bound.Operands()) == 0 && !has(bound, "-l") {
 		return operandInvalid(spec, spec.Name, "-l or --list")
 	}
 	return nil
@@ -286,7 +281,7 @@ func has(bound commandprogram.BoundArgv, key string) bool {
 }
 
 func operandInvalid(spec toolcontract.CommandSpecification, word, expected string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": spec.Name, "word": word, "expected": expected, "reason": expected, "expected_form": spec.Argv}}
 }
 
@@ -314,7 +309,7 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 		return 0, out.err
 	}
 	if err != nil {
-		var coded interface{ Code() string }
+		var coded interface{ Code() policycode.Code }
 		if errors.As(err, &coded) {
 			return 0, errors.Join(err, &toolrejection.ToolReject{Code: coded.Code(), Data: map[string]any{"command": p.command.spec.Name}})
 		}
@@ -347,7 +342,7 @@ func (o *meteredOutput) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	if o.maximum > 0 && o.written+int64(len(p)) > o.maximum {
-		o.err = &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": o.maximum, "observed": o.written + int64(len(p))}}
+		o.err = &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": o.maximum, "observed": o.written + int64(len(p))}}
 		return 0, o.err
 	}
 	n, err := o.w.Write(p)

@@ -1,5 +1,15 @@
 package workerrecords
 
+import "time"
+
+// SetClock replaces the store's clock in tests.
+func (s *Store) SetClock(fn func() time.Time) {
+	if s != nil && fn != nil {
+		s.now = fn
+		s.Messages.now = fn
+	}
+}
+
 // CachedRoundFrameCount reports how many worker round frames reside in cache.
 func (s *Store) CachedRoundFrameCount() int {
 	if s == nil || s.frameCache == nil {

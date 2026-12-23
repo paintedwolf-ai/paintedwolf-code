@@ -1,0 +1,10 @@
+# Inform Binding — assembly-only brief and instructions of a worker round.
+'on': inject.worker_round_content
+effect: inform
+render: worker-round-content
+tier: builtin
+when: 'true'
+invariants:
+  trigger_class: assembly_inject
+  fires_in:
+  - worker assembly while its round runs

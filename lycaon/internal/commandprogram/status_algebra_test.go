@@ -221,11 +221,11 @@ func printfS(format string, args []string) string {
 
 func settled(status int) toolcontract.ProducerResult {
 	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true,
-		PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+		PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
 func failed(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 }
 
 // runningJobs runs each started job at once with its own discarded streams,
@@ -357,3 +357,5 @@ func (noGlobFiles) Entry(context.Context, string) (commandsurface.GlobEntry, boo
 }
 
 func (noGlobFiles) Admit(context.Context, string) (bool, error) { return false, nil }
+
+func (noGlobFiles) ReservedFolder(string) bool { return false }

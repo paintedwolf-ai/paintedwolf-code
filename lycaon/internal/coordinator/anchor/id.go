@@ -64,7 +64,10 @@ const (
 	InjectTurnState               ID = "inject.turn_state"
 	InjectCommandJobs             ID = "inject.command_jobs"
 	InjectWorkerMessages          ID = "inject.worker_messages"
+	InjectWorkerMessageContent    ID = "inject.worker_message_content"
 	InjectWorkerRound             ID = "inject.worker_round"
+	InjectWorkerRoundContent      ID = "inject.worker_round_content"
+	InjectWorkerContinuation      ID = "inject.worker_continuation"
 	InjectToolProcedures          ID = "inject.tool_procedures"
 	InjectSkillProcedure          ID = "inject.skill_procedure"
 	InjectSkillPointer            ID = "inject.skill_pointer"
@@ -124,5 +127,5 @@ func (id ID) String() string { return string(id) }
 // running: it is actionable before the job settles and resumes a wait on
 // that job without satisfying it.
 func AboutRunningWorker(id ID) bool {
-	return id == WorkerRoundNotice || id == WorkerMessageReceived
+	return anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeRunningWorker)
 }

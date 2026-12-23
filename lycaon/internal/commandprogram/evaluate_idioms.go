@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const procSubstPrefix = "/dev/fd/"
@@ -28,7 +30,11 @@ func (w procSubstPipeWriter) WithActivity(activity *ExecutionWait) io.Writer {
 }
 
 func (w procSubstPipeWriter) Close() error {
-	return w.pipe.CloseProducer(nil)
+	return w.CloseWithError(nil)
+}
+
+func (w procSubstPipeWriter) CloseWithError(err error) error {
+	return w.pipe.CloseProducer(err)
 }
 
 type procSubstStagedOutput struct {
@@ -104,9 +110,11 @@ func (s *procSubstScope) add(entry *procSubstEntry) {
 // in an isolated frame connected by a bounded BytePipe, returning the typed
 // ProcessSubstitution handle bound into the expanded Field.
 func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest) (*ProcessSubstitution, error) {
-	f, ok := scope.(*frame)
-	if !ok || f.e != e {
-		return nil, errors.New("process substitution scope is not a frame of this evaluation")
+	view, ok := scope.(frameScope)
+	f := view.frame
+	// Every statement owns a scope that settles its substitutions.
+	if !ok || f.e != e || f.procSubst == nil {
+		return nil, errors.New("process substitution scope is not a statement frame of this evaluation")
 	}
 	part := request.Unit
 	op := part.Operator
@@ -131,7 +139,11 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		run.close(ctx)
 		return nil, err
 	}
-	g, release, err := f.isolate(subCtx, nil)
+	latch := f.state.latch
+	if op == "<(" {
+		latch = latch.Stream()
+	}
+	g, release, err := f.isolate(subCtx, latch)
 	if err != nil {
 		cancel()
 		activity.finish()
@@ -157,7 +169,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	} else {
 		g.io.setReader(0, pipe.ConsumerEnd())
 		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
-		subst = NewProcessSubstitution(path, op, nil, func() (io.WriteCloser, bool) {
+		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true
 		})
 	}
@@ -171,9 +183,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
-	if f.procSubst != nil {
-		f.procSubst.add(entry)
-	}
+	f.procSubst.add(entry)
 	go func() {
 		defer g.wait.finish()
 		defer entry.complete()
@@ -203,16 +213,6 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		}
 		entry.err = runErr
 	}()
-	if f.procSubst == nil {
-		_ = pipe.CloseConsumer()
-		_ = pipe.CloseProducer(nil)
-		waitErr := entry.wait(ctx, f.wait)
-		e.releaseProcSubstFD(fd)
-		if waitErr != nil {
-			return nil, waitErr
-		}
-		return subst, entry.settle(ctx, f)
-	}
 	return subst, nil
 }
 
@@ -236,6 +236,7 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
 		} else {
+			entry.frame.state.latch.Abandon()
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
@@ -269,6 +270,11 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 	}
 	entry.run.settle(ctx, result, err)
 	f.publish.mark(result.PublicationEligible)
+	if g.state.latch.Contained() {
+		// The consumer closed the stream; the producer's receipt keeps the
+		// interruption and the consuming program continues.
+		err = nil
+	}
 	if stop, ok := f.state.latch.Stop(); ok {
 		if err != nil {
 			return err
@@ -284,7 +290,7 @@ func (entry *procSubstEntry) isExpectedConsumerClosure() bool {
 			return true
 		}
 	}
-	if last := entry.frame.state.last; last != nil && last.Command == "external" {
+	if last := entry.frame.state.last; last != nil && toolcontract.IsExternalLaunchForm(last.Command) {
 		var executor ExecutorClosure
 		if errors.As(last.Diagnostic, &executor) && executor.ExpectedConsumerClosure() {
 			return true
@@ -320,7 +326,7 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 	var value int64
 	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
-		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g, c)
+		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr
 	})
 	if prevented || err != nil {
@@ -369,26 +375,30 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			if err != nil {
 				return nil, err
 			}
-			a.array, a.items = true, fields.Values()
+			a.array, a.items = true, make([]scalarAssignment, len(fields))
+			for i, field := range fields {
+				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.e.expander.missingFolder(field)}
+			}
 			out = append(out, a)
 			continue
 		}
 		if item.Index != nil {
-			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
+			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
-				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
 					expErr.OpaqueOperation = "subscript"
 				}
 				return nil, err
 			}
 			a.index, a.hasIndex = index, true
 		}
-		field, err := f.e.expander.ExpandScalarField(ctx, f, item.Value)
+		field, err := f.e.expander.ExpandScalarField(ctx, f.scope(), item.Value)
 		if err != nil {
 			return nil, err
 		}
 		a.value, a.unset = field.Value, field.UnsetExpansions()
+		a.missingFolder = f.e.expander.missingFolder(field)
 		out = append(out, a)
 	}
 	return out, nil
@@ -397,11 +407,11 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 func (a assignment) apply(ctx context.Context, vars *Variables) error {
 	switch {
 	case a.array:
-		return vars.AssignArray(ctx, a.name, a.items, a.appendMode)
+		return vars.assignArray(ctx, a.name, a.items, a.appendMode)
 	case a.hasIndex:
-		return vars.AssignIndex(ctx, a.name, a.index, a.value, a.appendMode)
+		return vars.assignIndex(ctx, a.name, a.index, a.scalar(), a.appendMode)
 	default:
-		return vars.AssignScalar(ctx, a.name, a.value, a.appendMode)
+		return a.scalar().apply(ctx, vars, a.name, a.appendMode)
 	}
 }
 

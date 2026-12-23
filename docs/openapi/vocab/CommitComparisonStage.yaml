@@ -1,0 +1,8 @@
+# CommitComparisonStage — which sides of a commit path comparison are read.
+name: CommitComparisonStage
+description: Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
+go_const_prefix: CommitComparisonStage
+values:
+  - id: working
+  - id: staged
+  - id: unstaged

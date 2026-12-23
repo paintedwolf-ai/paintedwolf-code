@@ -75,7 +75,7 @@ func TestBuildPostureDisallowedAgentAfterImplementPhase(t *testing.T) {
 	testutil.WaitFor(t, "the posture prompt settles", func() bool {
 		submission, err := store.Submissions.GetPromptSubmission(ctx, accepted.OperationID)
 		testutil.FailErr(t, "read posture prompt receipt", err)
-		if !submission.Status.Terminal() {
+		if !submission.Status.IsTerminal() {
 			return false
 		}
 		if submission.Status != sessionstore.PromptSubmissionComplete {
@@ -129,7 +129,7 @@ func TestBuildPostureAllowsDelegationWithPlanManifestRules(t *testing.T) {
 	h.SeedProgress(t, ctx, sess.ID)
 	acceptPromptHTTP(t, srv, sess.ID, "spawn delegate")
 	testutil.WaitFor(t, "one worker task is pending", func() bool {
-		tasks, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+		tasks, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 		return err == nil && len(tasks) == 1
 	})
 

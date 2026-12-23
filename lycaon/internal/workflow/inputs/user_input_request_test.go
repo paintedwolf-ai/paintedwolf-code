@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
@@ -42,7 +43,7 @@ func TestRequestUserInputPendingVarsAndAnnounce(t *testing.T) {
 
 	request := workflowinputs.UserInputRequest{
 		Prompt:       "Which API?",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 		ToolCallID:   "ask-call-1",
 	}
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", request)
@@ -121,7 +122,7 @@ func TestRequestUserInputOnePendingGuard(t *testing.T) {
 		Prompt: "second"})
 	reject := &workflowinputs.AskUserReject{}
 	ok := errors.As(err, &reject)
-	if !ok || reject.Code != "ASK_USER_ALREADY_PENDING" {
+	if !ok || reject.Code != policycode.AskUserAlreadyPending {
 		t.Fatalf("err = %v want ASK_USER_ALREADY_PENDING", err)
 	}
 	if reject.Data["pending_input_id"] != first.PhaseID {
@@ -168,7 +169,7 @@ func TestRequestUserInputParallelOnePending(t *testing.T) {
 			defer wg.Done()
 			h, e := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 				Prompt:       fmt.Sprintf("parallel-%d", i),
-				ResponseType: workflowdef.FeedbackResponseSingleChoice,
+				ResponseType: api.FeedbackResponseSingleChoice,
 				Options:      []string{"a", "b"},
 			})
 			results[i] = result{handle: h, err: e}
@@ -187,7 +188,7 @@ func TestRequestUserInputParallelOnePending(t *testing.T) {
 		}
 		reject := &workflowinputs.AskUserReject{}
 		isReject := errors.As(r.err, &reject)
-		if isReject && reject.Code == "ASK_USER_ALREADY_PENDING" {
+		if isReject && reject.Code == policycode.AskUserAlreadyPending {
 			alreadyPending++
 			continue
 		}
@@ -224,14 +225,14 @@ func TestRequestUserInputChoicePending(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Pick one",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      []string{"REST", "GraphQL"},
 	})
 	testutil.FailErr(t, "RequestUserInput choice", err)
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	ask, ok := runstate.CoordinatorAskPendingFromVars(vars)
-	if !ok || ask.ID != handle.PhaseID || ask.ResponseType != workflowdef.FeedbackResponseSingleChoice {
+	if !ok || ask.ID != handle.PhaseID || ask.ResponseType != api.FeedbackResponseSingleChoice {
 		t.Fatalf("pending choice ask = %+v ok=%v", ask, ok)
 	}
 }

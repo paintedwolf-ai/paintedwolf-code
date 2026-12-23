@@ -19,7 +19,9 @@ import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
 if os.name != "nt":
     import fcntl
+    from artifact_paths import run_root
     from verification_lifecycle import run_lease
+    from verification_tests.scheduler.high_fd import dup_high_fd
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
 import verification_execute
@@ -177,7 +179,7 @@ class TerminalProcessTests(TerminalFixture):
         self.assertEqual(code, 0, log.read_text())
         temp, go_temp = json.loads(log.read_text())
         self.assertEqual(go_temp, temp)
-        self.assertEqual(Path(temp).parent.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(Path(temp).parent.parent.resolve(), run_root(os.environ).resolve())
         self.assertFalse(Path(temp).parent.exists())
 
     def test_exception_cleanup_cannot_manufacture_stage_terminal_authority(self):
@@ -678,7 +680,7 @@ class TerminalProcessTests(TerminalFixture):
         (directory / "plan.json").write_text(json.dumps(plan))
         # The environment names a descriptor this process never received; another thread's file holds the number.
         with (self.root / "transient").open("w") as transient:
-            foreign = fcntl.fcntl(transient.fileno(), fcntl.F_DUPFD, 300)
+            foreign = dup_high_fd(transient.fileno(), preferred=300)
         open_foreign = [foreign]
         self.addCleanup(lambda: [os.close(fd) for fd in open_foreign])
         spawn = subprocess.Popen

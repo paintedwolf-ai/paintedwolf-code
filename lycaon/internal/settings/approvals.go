@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"gopkg.in/yaml.v3"
 )
@@ -33,29 +35,31 @@ const (
 type ApprovalCategory string
 
 const (
-	ApprovalCategoryTool    ApprovalCategory = "tool"
-	ApprovalCategoryCommand ApprovalCategory = "command"
-	ApprovalCategoryMCP     ApprovalCategory = "mcp"
-	ApprovalCategoryPath    ApprovalCategory = "path"
+	ApprovalCategoryTool    = ApprovalCategory(hitl.ApprovalGrantCategoryTool)
+	ApprovalCategoryCommand = ApprovalCategory(hitl.ApprovalGrantCategoryCommand)
+	ApprovalCategoryMCP     = ApprovalCategory(hitl.ApprovalGrantCategoryMCP)
+	ApprovalCategoryPath    = ApprovalCategory(hitl.ApprovalGrantCategoryPath)
 	// ApprovalCategoryHostResource gates process host resources.
-	ApprovalCategoryHostResource ApprovalCategory = "host_resource"
+	ApprovalCategoryHostResource = ApprovalCategory(hitl.ApprovalGrantCategoryHostResource)
 	// ApprovalCategoryHost gates outbound hostnames.
-	ApprovalCategoryHost ApprovalCategory = "host"
+	ApprovalCategoryHost = ApprovalCategory(hitl.ApprovalGrantCategoryHost)
+	// ApprovalCategoryRecords gates host record kinds (session, sandbox, root, coordination, review).
+	ApprovalCategoryRecords ApprovalCategory = recordrelations.ApprovalCategory
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
-	ApprovalCategorySocketPath ApprovalCategory = hitl.ApprovalGrantCategorySocketPath
+	ApprovalCategorySocketPath = ApprovalCategory(hitl.ApprovalGrantCategorySocketPath)
 	// ApprovalCategorySecret grants exact secret identities.
-	ApprovalCategorySecret ApprovalCategory = hitl.ApprovalGrantCategorySecret
+	ApprovalCategorySecret = ApprovalCategory(hitl.ApprovalGrantCategorySecret)
 	// ApprovalCategorySecretRedact withholds exact secret identities.
-	ApprovalCategorySecretRedact ApprovalCategory = hitl.ApprovalGrantCategorySecretRedact
+	ApprovalCategorySecretRedact = ApprovalCategory(hitl.ApprovalGrantCategorySecretRedact)
 
 	// ApprovalCategoryActionSet is host-minted exact-action authority. Pattern is
 	// a digest of the enumerated GrantKeys; ExactActionSet carries the keys.
-	ApprovalCategoryActionSet ApprovalCategory = hitl.ApprovalGrantCategoryActionSet
+	ApprovalCategoryActionSet = ApprovalCategory(hitl.ApprovalGrantCategoryActionSet)
 
 	// ApprovalCategoryPackageCoordinate authorizes execution of verified package coordinates.
-	ApprovalCategoryPackageCoordinate ApprovalCategory = hitl.ApprovalGrantCategoryPackageCoordinate
+	ApprovalCategoryPackageCoordinate = ApprovalCategory(hitl.ApprovalGrantCategoryPackageCoordinate)
 	// ApprovalCategoryLocalPort authorizes local-network port listen and/or connect access.
-	ApprovalCategoryLocalPort ApprovalCategory = hitl.ApprovalGrantCategoryLocalPort
+	ApprovalCategoryLocalPort = ApprovalCategory(hitl.ApprovalGrantCategoryLocalPort)
 )
 
 // ApprovalRule is one deny/ask policy rule.
@@ -117,7 +121,9 @@ type ApprovalGrant struct {
 	LocalPort *hitl.LocalPort `yaml:"local_port,omitempty" json:"local_port,omitempty"`
 	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
 	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
-	// ApprovedPath and ResolvedPath are first-class socket_path fields.
+	// ApprovedPath preserves the user-approved path spelling for display on path
+	// and socket_path grants; ResolvedPath stores the canonical target for
+	// socket_path grants.
 	ApprovedPath     string            `yaml:"approved_path,omitempty" json:"approved_path,omitempty"`
 	ResolvedPath     string            `yaml:"resolved_path,omitempty" json:"resolved_path,omitempty"`
 	Unavailable      bool              `json:"-" yaml:"-"`
@@ -209,25 +215,38 @@ func mergeApprovalRules(base, overlay []ApprovalRule) []ApprovalRule {
 	})
 }
 
-// mergeProjectApprovalRules preserves the stricter effect on key collisions.
+// mergeProjectApprovalRules preserves the stricter effect on key collisions
+// and refuses invalid project rule effects before selection.
 func mergeProjectApprovalRules(base, projectRules []ApprovalRule) []ApprovalRule {
-	return mergeRulesWith(base, projectRules, func(existing, incoming ApprovalRule) ApprovalRule {
-		if approvalEffectRank(incoming.Effect) > approvalEffectRank(existing.Effect) {
+	valid := make([]ApprovalRule, 0, len(projectRules))
+	for _, r := range projectRules {
+		if _, ok := approvalEffectRank(r.Effect); !ok {
+			continue
+		}
+		valid = append(valid, r)
+	}
+	return mergeRulesWith(base, valid, func(existing, incoming ApprovalRule) ApprovalRule {
+		inRank, inOK := approvalEffectRank(incoming.Effect)
+		if !inOK {
+			return existing
+		}
+		exRank, exOK := approvalEffectRank(existing.Effect)
+		if !exOK || inRank > exRank {
 			return incoming
 		}
 		return existing
 	})
 }
 
-// approvalEffectRank orders policy effects from less to more restrictive.
-func approvalEffectRank(e ApprovalEffect) int {
+// approvalEffectRank orders declared policy effects from less to more restrictive.
+func approvalEffectRank(e ApprovalEffect) (int, bool) {
 	switch e {
 	case ApprovalEffectDeny:
-		return 2
+		return 2, true
 	case ApprovalEffectAsk:
-		return 1
+		return 1, true
 	default:
-		return 0
+		return 0, false
 	}
 }
 
@@ -468,8 +487,7 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 	defer s.mu.RUnlock()
 
 	layers := []string{"bundled"}
-	if s.global != nil && (len(s.global.Rules) > 0 || len(s.global.Grants) > 0 || s.global.Posture != "" ||
-		s.global.AIRationale != nil || s.global.NeverAsk != nil) {
+	if s.global != nil && approvalConfigHasContent(*s.global, true) {
 		layers = append(layers, "global")
 	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
@@ -482,7 +500,28 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 }
 
 func projectOverlayActive(cfg ApprovalConfig) bool {
-	return len(cfg.Rules) > 0 || cfg.Posture != "" || cfg.AIRationale != nil || cfg.NeverAsk != nil
+	return approvalConfigHasContent(cfg, false)
+}
+
+func approvalConfigHasContent(cfg ApprovalConfig, includeGrants bool) bool {
+	if !includeGrants {
+		cfg.Grants = nil
+	}
+	v := reflect.ValueOf(cfg)
+	for i := range v.NumField() {
+		f := v.Field(i)
+		switch f.Kind() {
+		case reflect.Slice, reflect.Map:
+			if f.Len() > 0 {
+				return true
+			}
+		default:
+			if !f.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // UpsertGlobalGrant stores a host-minted project or device lease.
@@ -832,6 +871,7 @@ var allowedPolicyCategories = map[ApprovalCategory]bool{
 	ApprovalCategoryPath:         true,
 	ApprovalCategoryHost:         true,
 	ApprovalCategoryHostResource: true,
+	ApprovalCategoryRecords:      true,
 }
 
 var allowedDurableGrantCategories = map[ApprovalCategory]bool{
@@ -874,6 +914,11 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 		}
 		if r.Pattern == "" {
 			return fmt.Errorf("approval pattern is required")
+		}
+		if r.Category == ApprovalCategoryRecords {
+			if _, ok := recordrelations.ParseKind(r.Pattern); !ok {
+				return fmt.Errorf("invalid records approval kind %q", r.Pattern)
+			}
 		}
 	}
 	for _, grant := range cfg.Grants {

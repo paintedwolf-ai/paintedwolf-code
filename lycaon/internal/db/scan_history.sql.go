@@ -88,7 +88,11 @@ func (q *Queries) InsertScanFindingEvent(ctx context.Context, arg InsertScanFind
 
 const listPresentScanFindings = `-- name: ListPresentScanFindings :many
 SELECT fingerprint, finding_json FROM scan_finding_ledger
-WHERE canonical_path = ? AND scanner_id = ? AND state IN ('open', 'reopened')
+WHERE canonical_path = ? AND scanner_id = ? AND state IN (
+    -- codegen:FindingLedgerState.present:start
+    'open', 'reopened'
+    -- codegen:FindingLedgerState.present:end
+)
 ORDER BY fingerprint
 LIMIT ? OFFSET ?
 `

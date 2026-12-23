@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -20,7 +20,7 @@ func TestCaptureKeepsCompleteCoordinatesWhileNewMembershipIsUnresolved(t *testin
 	view.mu.Unlock()
 	testutil.FailErr(t, "create new directory", os.Mkdir(filepath.Join(root.Path, "new"), 0700))
 	testutil.FailErr(t, "write new descendant", os.WriteFile(filepath.Join(root.Path, "new", "child.txt"), []byte("new"), 0600))
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	_, err = view.catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "publish foreground membership with unknown child", err)
 	presentation, err := view.Capture(t.Context())
@@ -50,7 +50,7 @@ func TestExplicitNewDirectoryUsesCurrentIncompleteMembership(t *testing.T) {
 	_, err := view.catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "publish complete initial structure", err)
 	testutil.FailErr(t, "create new directory", os.Mkdir(filepath.Join(root.Path, "new"), 0700))
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	_, err = view.catalog.Directories.ObserveDirectory(t.Context(), "project", root, ".", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "publish new incomplete membership", err)
 	view.mu.Lock()

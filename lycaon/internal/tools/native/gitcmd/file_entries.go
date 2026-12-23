@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -64,7 +65,7 @@ func trackedEntries(ctx context.Context, p Prepared, root string, paths []string
 }
 
 func unsupportedFileForm(p Prepared, word, expected string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": p.command.spec.Name, "word": word, "expected": expected, "expected_form": p.command.spec.Argv}}
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": p.command.spec.Name, "word": word, "expected": expected, "expected_form": p.command.spec.Argv}}
 }
 
 func fileOperands(ctx context.Context, p Prepared, dir, root string) ([]string, error) {
@@ -91,7 +92,7 @@ func entryContent(ctx context.Context, p Prepared, root string, entry trackedEnt
 		if observed <= maximum {
 			return nil, fmt.Errorf("git blob %s unavailable after bounded read", entry.oid)
 		}
-		return nil, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": entry.path}}
+		return nil, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": observed, "path": entry.path}}
 	}
 	return content, nil
 }

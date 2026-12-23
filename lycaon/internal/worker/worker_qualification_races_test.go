@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -37,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -152,15 +154,15 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	mgr.WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
-	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue)}
+	records := recordstest.New(t, sqlDB)
+	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
 	decisions := sessiondecisions.NewSQL(sqlDB)
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
-			Records: records, Jobs: queue, Decisions: decisions,
+			Records: records, Jobs: queue.reads, Decisions: decisions,
 			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
@@ -173,6 +175,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    queue.ReleaseAdmitted,
+		Cancel:     queue.Cancel,
 	}
 
 	cfg, err := guidance.LoadHintConfigStock()
@@ -181,13 +184,13 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	rejectFmt := guidance.NewStaticRejectFormatter(cfg)
 
 	merge := &MergeService{
-		Queue: queue, Branches: queue.Branches,
+		Queue: queue.reads, Branches: queue.Branches,
 		Store:        queueServices.Promotions,
 		Projects:     projects,
 		Workspace:    mgr,
 		Reject:       rejectFmt,
 		Names:        records,
-		Sessions:     queue,
+		Sessions:     queue.reads,
 		SourceLedger: ledger,
 		DataDir:      dataDir,
 		Lanes:        lanes,
@@ -197,18 +200,18 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	msgStore.SetEventOutbox(outbox, &events.Publisher{})
 	shown := &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}
 	answer := &AnswerDecisionService{
-		Queue: queue, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
+		Queue: queue, Tasks: queue.reads, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
 		Reject: rejectFmt, Shown: shown,
 	}
-	cancel := &CancelService{Queue: queue, Reject: rejectFmt, Names: records}
+	cancel := &CancelService{Queue: queue, Tasks: queue.reads, Reject: rejectFmt, Names: records}
 
 	reg := tools.NewDefaultRegistry()
 	agents := orchestrationtest.Registry(t)
 	plan := plantest.New(t, plantest.Deps(records))
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
-		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
+		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan, ComposePrompt: testComposePrompt,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Workers: DefaultWorkersConfig(), Plan: plan}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -235,10 +238,22 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 
 func (e *raceQualificationEnv) invoke(t *testing.T, tool, callID string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
+	var roster tools.TurnWorkerRoster
+	if tool == InstructWorkerTool && e.ops != nil {
+		aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "observe worker roster", err)
+		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+	}
+	return e.invokeWithRoster(t, tool, callID, args, roster)
+}
+
+func (e *raceQualificationEnv) invokeWithRoster(t *testing.T, tool, callID string, args map[string]any, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
 	effects := &tools.ToolInvocationOut{}
 	out, err := e.reg.Run(t.Context(), tool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: e.roots},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects:  tools.InvocationEffects{Out: effects},
 	})
 	return out, effects, err
@@ -313,6 +328,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	if !ok || names1.Handle == "" {
 		t.Fatalf("missing result handle for job 1: %+v", names1)
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// promote_overlay enters first and pauses inside idle lane refresh;
 	// concurrent instruct_worker waits on the worker lock and runs on generation 2.
@@ -359,7 +375,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 
 	var receipt2 map[string]any
 	testutil.FailErr(t, "decode r2", json.Unmarshal([]byte(instructOut), &receipt2))
-	if receipt2["outcome"] != string(workerops.OutcomeStarted) || receipt2["round"] != float64(2) {
+	if receipt2["outcome"] != string(api.WorkerInstructOutcomeStarted) || receipt2["round"] != float64(2) {
 		t.Fatalf("round 2 receipt = %s", instructOut)
 	}
 	job2 := e.claimAndBranch(t, instructEffects.Dispatch.WorkerID, "")
@@ -393,14 +409,20 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	})
 	testutil.FailErr(t, "instruct r3", err)
 
-	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
-	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	// While R3 is unsettled, rejecting or shelving R2 is refused, while previewing and promoting R2 are admitted.
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, OverlayPromoteNotPendingCode)
+	_, _, err = e.invoke(t, ShelveOverlayTool, "shelve-while-working", map[string]any{"overlay_id": names2.Handle, "reason": "defer"})
+	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
-	wantReject(t, err, OverlayRejectWorkerWorkingCode)
+	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
+	_, _, err = e.invoke(t, "preview_overlay", "preview-while-working", map[string]any{"overlay_id": names2.Handle})
+	testutil.FailErr(t, "preview sealed earlier result while later round is admitted", err)
+	_, _, err = e.invoke(t, "promote_overlay", "promote-while-working", map[string]any{"overlay_id": names2.Handle})
+	testutil.FailErr(t, "promote sealed earlier result while later round is admitted", err)
+	if task2, ok := e.queue.reads.Get(job2.ID); !ok || task2.MergeStatus != api.WorkerMergeStatusMerged {
+		t.Fatalf("promote r2 status = %+v, want merged", task2)
+	}
 }
 
 func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
@@ -425,6 +447,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 1 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 	names1, _, err := e.records.NamesByJob(t.Context(), job1.ID)
 	testutil.FailErr(t, "names job 1", err)
 	_, _, err = e.invoke(t, "promote_overlay", "promote-r1", map[string]any{"overlay_id": names1.Handle})
@@ -447,6 +470,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 2 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 2 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job2.ID))
 
 	_, effects3, err := e.invoke(t, InstructWorkerTool, "instruct-r3", map[string]any{
 		"worker": "fixer", "instructions": "also add extra.go",
@@ -465,28 +489,46 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	if !won {
 		t.Fatal("job 3 completion lost claim")
 	}
+	testutil.FailErr(t, "mark job 3 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job3.ID))
 	names3, _, err := e.records.NamesByJob(t.Context(), job3.ID)
 	testutil.FailErr(t, "names job 3", err)
 
 	_, _, err = e.invoke(t, "reject_overlay", "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
 	testutil.FailErr(t, "reject r3", err)
 
+	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe roster before dual instruct", err)
+	dualRoster := tools.TurnWorkerRoster{Known: true, Rounds: affBeforeDual.ObservedRounds}
+
 	var wg sync.WaitGroup
-	outcomes := make([]string, 2)
+	startedCount := 0
+	staleCount := 0
 	var r4Dispatch *api.WorkerDispatch
 	var mu sync.Mutex
 	for i, text := range []string{"fresh approach part A", "fresh approach part B"} {
 		wg.Add(1)
 		go func(idx int, body string) {
 			defer wg.Done()
-			raw, eff, callErr := e.invoke(t, InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
+			raw, eff, callErr := e.invokeWithRoster(t, InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
 				"worker": "fixer", "instructions": body,
-			})
-			testutil.FailErr(t, "dual instruct", callErr)
+			}, dualRoster)
+			if callErr != nil {
+				var staleErr *toolrejection.ToolReject
+				if !errors.As(callErr, &staleErr) || staleErr.Code != policycode.InstructWorkerStaleRound || !staleErr.BeforeEffect || staleErr.Data["reason"] != string(workerops.StaleRoundChanged) {
+					t.Errorf("dual instruct %d unexpected err: %v", idx, callErr)
+					return
+				}
+				mu.Lock()
+				staleCount++
+				mu.Unlock()
+				return
+			}
 			var parsed map[string]any
 			testutil.FailErr(t, "decode dual", json.Unmarshal([]byte(raw), &parsed))
 			mu.Lock()
-			outcomes[idx], _ = parsed["outcome"].(string)
+			if parsed["outcome"] == string(api.WorkerInstructOutcomeStarted) {
+				startedCount++
+			}
 			if eff.Dispatch != nil {
 				r4Dispatch = eff.Dispatch
 			}
@@ -494,9 +536,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		}(i, text)
 	}
 	wg.Wait()
-	if !((outcomes[0] == string(workerops.OutcomeStarted) && outcomes[1] == string(workerops.OutcomeQueued)) ||
-		(outcomes[1] == string(workerops.OutcomeStarted) && outcomes[0] == string(workerops.OutcomeQueued))) {
-		t.Fatalf("concurrent idle instructions outcomes = %v, want one started and one queued", outcomes)
+	if startedCount != 1 || staleCount != 1 || r4Dispatch == nil {
+		t.Fatalf("concurrent idle instructions started=%d stale=%d dispatch=%v, want 1/1/non-nil", startedCount, staleCount, r4Dispatch)
 	}
 
 	job4 := e.claimAndBranch(t, r4Dispatch.WorkerID, "")
@@ -538,6 +579,7 @@ func TestPromotionRefreshFailureHoldAndClosedWorkerCallback(t *testing.T) {
 	if !won {
 		t.Fatal("complete lost claim")
 	}
+	testutil.FailErr(t, "mark job 1 delivered", e.queue.MarkOutcomeDelivered(t.Context(), job1.ID))
 
 	// Inject workspace preparation failure during promote_overlay's idle refresh:
 	// promotion still commits landed files, surfaces Error, and next round retries preparation only.
@@ -664,7 +706,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Unshown question is refused with DECISION_NOT_SHOWN; instruct_worker while asking is refused.
 	e.shown.hidden[askJob.ID] = true
 	_, _, err = e.invoke(t, "answer_decision", "ans-hidden", map[string]any{"worker": "asker", "answer": "UTF-8"})
-	wantReject(t, err, DecisionNotShownCode)
+	wantReject(t, err, policycode.DecisionNotShown.String())
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 
@@ -673,9 +715,9 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	_, _, err = e.invoke(t, "answer_decision", "ans-ok", map[string]any{"worker": "asker", "answer": "Use UTF-8 everywhere"})
 	testutil.FailErr(t, "answer asking worker", err)
 	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
-	wantReject(t, err, DecisionNotFoundCode)
+	wantReject(t, err, policycode.DecisionNotFound.String())
 
-	resumed, ok := e.queue.Get(askJob.ID)
+	resumed, ok := e.queue.reads.Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {
 		t.Fatalf("resumed job = %+v, want same job pending again", resumed)
 	}
@@ -686,7 +728,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Stopping asker cancels only asker's lineage; sibling's running job and lane stay untouched.
 	_, _, err = e.invoke(t, "worker_cancel", "stop-asker", map[string]any{"worker": "asker", "reason": "no longer needed"})
 	testutil.FailErr(t, "cancel asker", err)
-	sibAfter, ok := e.queue.Get(sibJob.ID)
+	sibAfter, ok := e.queue.reads.Get(sibJob.ID)
 	if !ok || sibAfter.Status != api.WorkerStatusRunning {
 		t.Fatalf("sibling disturbed by cancelling asker: %+v", sibAfter)
 	}

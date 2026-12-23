@@ -177,7 +177,7 @@ func claimName(c workflowpresentation.RunClaim) string {
 // workAccount accounts for the run's worker legs: every planned leg is a
 // check, and legs and helpers that stopped short are gaps.
 func (s *Reports) workAccount(ctx context.Context, a *runAccount, run *wire.WorkflowRun, manifest workflowdef.Manifest) error {
-	if s.Workers == nil {
+	if s.Tasks == nil {
 		a.coverage = append(a.coverage, report.ReportCoverageItem{Subject: "Workers", Status: "Unavailable", Detail: "Worker accounting is unavailable."})
 		return nil
 	}
@@ -185,7 +185,7 @@ func (s *Reports) workAccount(ctx context.Context, a *runAccount, run *wire.Work
 	if err != nil {
 		return err
 	}
-	tasks, err := s.Workers.ListByWorkflowRunID(ctx, run.ID)
+	tasks, err := s.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	if err != nil {
 		return err
 	}
@@ -225,13 +225,15 @@ func (a *runAccount) accountWorkers(manifest workflowdef.Manifest, vars map[stri
 			check := report.ReportCheck{Kind: report.CheckArea, Subject: leg.Subject}
 			unfinished.Of++
 			partial.Of++
-			switch leg.Status {
-			case "complete":
+			switch wire.CompletionLegStatus(leg.Status) {
+			case wire.CompletionLegStatusComplete:
 				check.State = report.CheckDone
-			case "partial":
+			case wire.CompletionLegStatusPartial:
 				check.State = report.CheckPartial
 				partial.Count++
 				partial.Names = append(partial.Names, leg.Subject)
+			case wire.CompletionLegStatusBlocked:
+				fallthrough
 			default:
 				check.State = report.CheckUnchecked
 				unfinished.Count++
@@ -259,7 +261,7 @@ func (a *runAccount) accountWorkers(manifest workflowdef.Manifest, vars map[stri
 			continue
 		}
 		helpers.Of++
-		complete := wire.WorkerTaskLegStatus(task) == "complete"
+		complete := wire.WorkerTaskLegStatus(task) == string(wire.CompletionLegStatusComplete)
 		if !complete {
 			helpers.Count++
 			helpers.Names = append(helpers.Names, task.AgentType)
