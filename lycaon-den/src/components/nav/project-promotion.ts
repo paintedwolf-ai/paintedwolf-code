@@ -14,8 +14,8 @@ const PROMOTION_STOP_COPY = {
 export const PROMOTION_COPY = {
   saving: "Saving to folder…",
   saved: "This project is saved.",
-  leftover: "The old draft folder still has files in it.",
-  openLeftover: (fileManager: string) => `Show in ${fileManager}`,
+  leftover: (path: string) => `The old draft folder still has files in it: ${path}`,
+  openLeftover: (fileManager: string) => `Reveal in ${fileManager}`,
 } as const;
 
 /** The project still works in its draft folder; the chosen folder is not in use yet. */

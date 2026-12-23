@@ -57,8 +57,8 @@ function PromotionStatus(props: Props) {
       <Show when={props.leftoverDraftPath}>
         {(path) => (
           <>
-            <p class="project-folders__hint" data-testid="project-folder-leftover" data-tip={path()}>
-              {PROMOTION_COPY.leftover}
+            <p class="project-folders__hint project-folders__hint--path" data-testid="project-folder-leftover">
+              {PROMOTION_COPY.leftover(path())}
             </p>
             <Show when={props.onShowLeftover}>
               {(show) => (

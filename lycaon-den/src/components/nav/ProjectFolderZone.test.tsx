@@ -215,7 +215,7 @@ describe("ProjectFolderZone", () => {
       <ProjectFolderZone roots={roots} projectId="proj-1" onAddFolder={vi.fn()} onDetach={vi.fn()}
         leftoverDraftPath={path()} onShowLeftover={show} />
     ));
-    expect(screen.getByTestId("project-folder-leftover").getAttribute("data-tip")).toBe("/Users/me/drafts/proj-1");
+    expect(screen.getByTestId("project-folder-leftover").textContent).toContain("/Users/me/drafts/proj-1");
     fireEvent.click(assertNamedControl(screen.getByTestId("show-leftover"), "button"));
     expect(show).toHaveBeenCalledWith("/Users/me/drafts/proj-1");
     setPath(undefined);
@@ -226,7 +226,7 @@ describe("ProjectFolderZone", () => {
 
   it("names a leftover draft folder without a control where it cannot be shown", () => {
     zone({ leftoverDraftPath: "/srv/drafts/proj-1" });
-    expect(screen.getByTestId("project-folder-leftover")).toBeTruthy();
+    expect(screen.getByTestId("project-folder-leftover").textContent).toContain("/srv/drafts/proj-1");
     expect(screen.queryByTestId("show-leftover")).toBeNull();
   });
 });
