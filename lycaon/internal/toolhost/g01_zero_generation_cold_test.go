@@ -3,7 +3,6 @@
 package toolhost
 
 import (
-	"context"
 	"encoding/json"
 	"maps"
 	"os"
