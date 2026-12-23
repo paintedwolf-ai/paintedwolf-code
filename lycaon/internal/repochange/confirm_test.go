@@ -3,6 +3,8 @@
 package repochange
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 // readTree records every folder and file under root, as an answer built from
@@ -93,5 +96,64 @@ func TestConfirmFindsEveryChangeOnDisk(t *testing.T) {
 				t.Fatalf("changed = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A change in the same clock tick as the read leaves every file fact as the read
+// saw it, so evidence that young must not confirm the answer.
+func TestConfirmFindsChangesInTheClockTickOfTheRead(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "file")
+	for n := range 200 {
+		testutil.FailErr(t, "write file", os.WriteFile(path, fmt.Appendf(nil, "a%03d", n), 0o600))
+		evidence := readTree(t, root)
+		testutil.FailErr(t, "write the same size again", os.WriteFile(path, fmt.Appendf(nil, "b%03d", n), 0o600))
+		changed, err := evidence.Confirm(t.Context(), root)
+		testutil.FailErr(t, "confirm", err)
+		if !slices.Contains(changed, "file") {
+			t.Fatalf("round %d: the changed file was taken as unchanged", n)
+		}
+	}
+}
+
+// A program that mapped the file before the read can change it without a write.
+func TestConfirmFindsStoresThroughAnEarlierMapping(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "file")
+	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	testutil.FailErr(t, "open file", err)
+	mapped, err := unix.Mmap(int(file.Fd()), 0, 3, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	testutil.FailErr(t, "map file", errors.Join(err, file.Close()))
+	mapped[0] = 'x'
+	evidence := readTree(t, root)
+	mapped[0] = 'y'
+	testutil.FailErr(t, "close the mapping", unix.Munmap(mapped))
+	changed, err := evidence.Confirm(t.Context(), root)
+	testutil.FailErr(t, "confirm", err)
+	if !slices.Contains(changed, "file") {
+		t.Fatal("the changed file was taken as unchanged")
+	}
+}
+
+// Where the platform promises nothing about change times, equal facts prove
+// nothing.
+func TestConfirmTrustsOnlyMeasuredFileSystems(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "file")
+	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
+	info, err := os.Stat(path)
+	testutil.FailErr(t, "stat file", err)
+	evidence := &Evidence{}
+	evidence.ReadFile("file", info, fspath.ChangeFloor{})
+	changed, err := evidence.Confirm(t.Context(), root)
+	testutil.FailErr(t, "confirm", err)
+	if !slices.Equal(changed, []string{"file"}) {
+		t.Fatalf("changed = %v, want the file", changed)
+	}
+	moved, err := evidence.Moved(t.Context(), root)
+	testutil.FailErr(t, "compare", err)
+	if len(moved) != 0 {
+		t.Fatalf("moved = %v although nothing differs", moved)
 	}
 }

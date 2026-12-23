@@ -59,7 +59,7 @@ func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 				return readDir(rel, dir, n)
 			}
 			stats := new(credentialStepStats)
-			err = scanner.refresh(ctx, root, []string{"."}, stats)
+			err = scanner.readAll(ctx, root, stats)
 			if got := descriptors.Process().Snapshot().ByClass[descriptors.Scan]; got != before {
 				t.Fatalf("scan lease leak: %d to %d", before, got)
 			}
