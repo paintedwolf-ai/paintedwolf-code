@@ -238,7 +238,7 @@ func TestRebuiltWorkspacePreservesChainedRoundsAndSealsSavedWork(t *testing.T) {
 			})
 			testutil.FailErr(t, "new promoter", err)
 			testutil.FailErr(t, "promote cp3", promoteStackedAndCommit(t, fx.coord, recovery.StackedPromotionRequest{
-				ChildCheckpointID: "cp3", TargetRoots: map[string]string{"primary": target}, Promoter: promoter,
+				ChildCheckpointID: "cp3", Unlanded: []string{"cp2", "cp1"}, TargetRoots: map[string]string{"primary": target}, Promoter: promoter,
 			}))
 			for _, want := range []struct{ name, body string }{
 				{"a.txt", "from-r1\n"},

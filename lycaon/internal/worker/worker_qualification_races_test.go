@@ -114,6 +114,10 @@ func (s *mutableLaneState) Origin(ctx context.Context, root string) (workspace.B
 	return s.inner.Origin(ctx, root)
 }
 
+func (s *mutableLaneState) Holds(ctx context.Context, root string, settled workspace.SettledCheckpoint) ([]string, error) {
+	return s.inner.Holds(ctx, root, settled)
+}
+
 type raceQualificationEnv struct {
 	sqlDB      *db.Store
 	primary    string

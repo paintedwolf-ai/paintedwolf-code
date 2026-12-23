@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -49,6 +50,29 @@ func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string
 		results = append(results, result)
 	}
 	return resultlineage.New(results, b.readCheckpoint), nil
+}
+
+// LandingUnsettled reports an unsettled landing that shares changes with a job's
+// result. A result whose lineage cannot be read may share any that is under way.
+func (b *BranchService) LandingUnsettled(ctx context.Context, jobID string) (bool, error) {
+	applying, err := b.store.ListMergeApplying(ctx)
+	if err != nil || len(applying) == 0 {
+		return false, err
+	}
+	task, ok, err := b.store.readTask(ctx, jobID)
+	if err != nil || !ok {
+		return false, err
+	}
+	lineage, err := b.Lineage(ctx, task.ProjectID, task.ParentSessionID)
+	if err != nil {
+		return false, err
+	}
+	landings, err := lineage.Landings(jobID)
+	if err != nil {
+		slog.WarnContext(ctx, "read which landings share a result's changes", "job_id", jobID, "error", err)
+		return true, nil
+	}
+	return len(landings) > 0, nil
 }
 
 // readBranchResult fills in what only a job's branch records.

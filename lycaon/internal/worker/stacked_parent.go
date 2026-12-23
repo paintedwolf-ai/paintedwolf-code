@@ -42,6 +42,9 @@ func (b *BranchService) stackedParentCheckpoint(ctx context.Context, task *api.W
 		return "", err
 	}
 	result, _ := lineage.Result(baseID)
+	if result.Status == "" {
+		return "", fmt.Errorf("base overlay %q has no result yet", baseID)
+	}
 	if !result.Status.IsInFlight() || result.CheckpointID != "" {
 		return lineage.BuildOn(baseID)
 	}
