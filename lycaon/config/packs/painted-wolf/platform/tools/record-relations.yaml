@@ -7,6 +7,8 @@
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# execution_capability
+#               optional producer-starting capability: command_execution | loopback_probe
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
@@ -533,6 +535,26 @@ relations:
     owner: processes
     evidence: { kind: none }
     untrusted: []
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  command_results:
+    database: records
+    kind: session
+    owner: processes
+    execution_capability: command_execution
+    evidence: { kind: none }
+    untrusted: [command]
+    persistable: false
+    completeness: delivery_only
+    reader: none
+  endpoint_readiness:
+    database: records
+    kind: sandbox
+    owner: processes
+    execution_capability: loopback_probe
+    evidence: { kind: none }
+    untrusted: [target]
     persistable: false
     completeness: delivery_only
     reader: none

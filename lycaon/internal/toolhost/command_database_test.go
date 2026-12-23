@@ -20,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -297,15 +299,17 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},
 		{ID: "peer", Label: "peer", Path: peer},
 	}
+	approvalGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: "p", SessionID: f.Session},
 		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "root", SourceWorkspaceKind: api.SourceWorkspaceKindProject},
-		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
+		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: approvalGate, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
 	}
 	f.Configure = func(c *tools.ToolContext) {
 		c.Source.Roots = roots
 		c.Source.ActiveRootID = "root"
 		c.Host.Databases = frame
+		c.Host.RecordsApprovalGate = approvalGate
 	}
 	seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE saved(i INTEGER); INSERT INTO saved VALUES (1),(2);"`)
 	if seed.Status != 0 {

@@ -289,7 +289,7 @@ func wireRecordsRecovery(t *testing.T, f *programtest.Fixture) *[]oar.ResolvedSt
 	var observed []oar.ResolvedSteps
 	key := t.Name()
 	oar.ActiveNextStepObservers.Store(key, oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == "COMMAND_DATABASE_STOPPED" {
+		if r.ID == "COMMAND_DATABASE_STOPPED" || r.ID == "COMMAND_RECORDS_READ_ONLY" {
 			observed = append(observed, steps)
 		}
 	}))
