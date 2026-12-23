@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/pkg/api"
