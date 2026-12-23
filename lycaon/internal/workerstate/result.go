@@ -76,6 +76,7 @@ func DeriveResult(w Facts, r ResultFacts) []Operation {
 				ops = append(ops, OpReject)
 			}
 			ops = append(ops, OpReview)
+		case ResultChangeNone, ResultChangeLanded, ResultChangeRejected:
 		}
 	}
 	if !r.Accounted {
