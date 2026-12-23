@@ -5,8 +5,8 @@ import "strings"
 // ScriptAttributes consumes complete CST attributes from a single script
 // start tag. A data attribute containing language-like text is not a selector.
 type ScriptAttributes struct {
-	language, mime     string
-	setup, unsupported bool
+	language, mime string
+	unsupported    bool
 }
 
 // Add accepts the source slice for one attribute or directive_attribute.
@@ -15,7 +15,6 @@ func (a *ScriptAttributes) Add(raw string) {
 	key = strings.ToLower(strings.TrimSpace(key))
 	switch key {
 	case "setup":
-		a.setup = true
 		return
 	case ":lang", "v-bind:lang", ":type", "v-bind:type", "v-bind":
 		a.unsupported = true
@@ -45,8 +44,6 @@ func (a *ScriptAttributes) Add(raw string) {
 		a.language = value
 	}
 }
-
-func (a ScriptAttributes) Setup() bool { return a.setup }
 
 // Language returns the registered grammar name. Empty means the script
 // has an unsupported, dynamic or conflicting language declaration.
