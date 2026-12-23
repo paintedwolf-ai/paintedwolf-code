@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
+import type { CompletionLegStatus, WorkerCompletionReport, WorkerStatus } from "../../api/types.ts";
 import {
   allWorkerMessageReadStates,
   allWorkerMessageSenderRoles,
   allWorkerReplyStates,
   allWorkerRoundNextRefusals,
+  allWorkerStatuses,
 } from "../../api/enum-registries.ts";
+import { COMPLETION_LEG_STATUS, WORKER_STATUS } from "../../api/vocab.generated.ts";
+import { isCompletionLegStatusUnfinished } from "../../api/vocab-groups.generated.ts";
 import {
   mergeWorkerHistoryMessages,
   mergeWorkerHistoryRounds,
@@ -14,6 +18,7 @@ import {
   workerReplyStateLabel,
   workerRoundDisposition,
   workerRoundNextLabel,
+  workerRoundStatusLabel,
 } from "./worker-history-model.ts";
 
 describe("worker-history-model", () => {
@@ -73,6 +78,17 @@ describe("worker-history-model", () => {
     expect(new Set([...labels, unknown]).size).toBe(refusals.length + 1);
     for (const label of labels) expect(label?.startsWith(unknown!)).toBe(true);
     expect(workerRoundNextLabel({})).toBeUndefined();
+  });
+
+  it("reads a finished round as complete only when its report is, and any other round as its job", () => {
+    const label = (status: WorkerStatus, leg_status?: CompletionLegStatus) =>
+      workerRoundStatusLabel({ status, result: leg_status ? { completion_report: { leg_status } as WorkerCompletionReport } : undefined });
+    for (const leg of Object.values(COMPLETION_LEG_STATUS)) {
+      for (const status of allWorkerStatuses()) {
+        const readsAsItsJob = status !== WORKER_STATUS.COMPLETE || !isCompletionLegStatusUnfinished(leg);
+        expect(label(status, leg) === label(status), `${status}/${leg}`).toBe(readsAsItsJob);
+      }
+    }
   });
 
   it("merges paged messages and rounds in ascending order without duplicates", () => {

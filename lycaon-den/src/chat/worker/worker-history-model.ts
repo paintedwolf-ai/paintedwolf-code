@@ -18,7 +18,9 @@ import {
   WORKER_REPLY_STATE,
   WORKER_ROUND_STARTED_BY,
   WORKER_STATE,
+  WORKER_STATUS,
 } from "../../api/vocab.generated.ts";
+import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 
 export const WORKER_HISTORY_PAGE_LIMIT = 20;
 
@@ -100,6 +102,13 @@ export function workerResultsAheadLabel(
   return ahead === 1
     ? "Can continue on its own while up to 1 result waits for the coordinator"
     : `Can continue on its own while up to ${ahead} results wait for the coordinator`;
+}
+
+/** How a round ended: what its report covers once it finished, else the state of its job. */
+export function workerRoundStatusLabel(round: Pick<WorkerHistoryRound, "status" | "result">): string | undefined {
+  const reported = round.status === WORKER_STATUS.COMPLETE ? round.result?.completion_report?.leg_status : undefined;
+  const status = reported ?? round.status;
+  return status && formatSentenceCase(status);
 }
 
 /** Names a round the worker started by itself; the coordinator's own rounds carry no label. */
