@@ -48,7 +48,7 @@ func TestLaneKeepsWorkAcrossRoundsOnARealBranch(t *testing.T) {
 		return b
 	}
 	// The fixture's lane came from the fake service; this lane starts real.
-	first := admit("real-1", workerlane.Facts{Write: true})
+	first := admit("real-1", workerlane.Facts{Write: true, Generation: 1})
 	notes := filepath.Join(primaryPath(t, first.Root), "notes.txt")
 	testutil.FailErr(t, "write in lane", os.WriteFile(notes, []byte("investigation\n"), 0o644))
 
