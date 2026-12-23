@@ -144,7 +144,7 @@ func TestReplyRequestLifecycle(t *testing.T) {
 }
 
 // TestReplyReferenceValidationRefusesWithoutStoring verifies every invalid
-// reference is refused in both AppendMessage and StartRound without mutating
+// reference is refused in both AppendMessage and AdmitRound without mutating
 // any worker state.
 func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 	f := newFixture(t)
@@ -394,7 +394,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 					testutil.FailErr(t, "worker msg", err)
 					workerSeqs = append(workerSeqs, rec.Seq)
 					model.recordMessage(rec.Seq, needsReply, true, targets)
-				case 2: // Coordinator message (running -> AppendMessage, stopped -> AdmitRound/StartRound)
+				case 2: // Coordinator message (running -> AppendMessage, stopped -> AdmitRound)
 					if running {
 						targets := pickTargets(workerSeqs)
 						needsReply := rng.Intn(3) == 0

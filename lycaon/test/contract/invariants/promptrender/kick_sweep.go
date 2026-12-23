@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -544,7 +545,9 @@ func prerequisiteBlockedKickEnvelopes() []map[string]any {
 						},
 						IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 						Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-						WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+						ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+							return workeroutcomes.ParentReading{Known: true}, nil
+						},
 						QueueInform: func(_ context.Context, _ string, _ anchor.ID, env anchor.Envelope) {
 							captured = env
 						},

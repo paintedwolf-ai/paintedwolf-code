@@ -1126,7 +1126,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 			Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			Prompt:          "b2", Brief: "b2",
 		}))
-		_, err = f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: "start-b2"}, wb.WorkerID, workerrecords.RoundStart{JobID: "job-b2", ExecutionTarget: "local", Instruction: "continue"})
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-b2"}, wb.WorkerID, workerrecords.RoundSpec{JobID: "job-b2", ExecutionTarget: "local", Instruction: "continue"})
 		testutil.FailErr(t, "start b2", err)
 		claimedB2, err := f.queue.store.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal}, 0, nil)
 		testutil.FailErr(t, "claim b2", err)

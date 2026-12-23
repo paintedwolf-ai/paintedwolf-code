@@ -185,7 +185,7 @@ func TestOpenRepair_partialWithNoNextRound(t *testing.T) {
 	}
 }
 
-func TestFinishedWorkerLegGatesRepairAndSynthesisUntilNextIntent(t *testing.T) {
+func TestFinishedWorkerLegGatesRepairAndSynthesis(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		leg           string
@@ -196,18 +196,17 @@ func TestFinishedWorkerLegGatesRepairAndSynthesisUntilNextIntent(t *testing.T) {
 		{"blocked", true, false},
 		{"", false, true},
 	} {
-		history := []api.Message{
-			{Role: api.MessageRoleUser, Content: "add feature"},
-			{Role: api.MessageRoleAssistant, WorkerSummary: batchWorkerSummary("j-impl", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: tc.leg, Brief: "worker finished"})},
-		}
-		repair := workeroutcomes.OpenRepairSinceUserIntent(history, false)
-		ready := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), history, allTerminalProgress(), false, false)
+		rounds := []workeroutcomes.WorkerRoundFact{{
+			WorkerRecordID: "w-impl", JobID: "j-impl", Round: 1, Settled: true, JobStatus: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{
+				Status:           string(api.WorkerSummaryStatusComplete),
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(tc.leg), Brief: "worker finished"},
+			},
+		}}
+		repair := workeroutcomes.OpenRepair(rounds, false)
+		ready := workeroutcomes.BatchReadyForSynthesis(idleBatchReadyState(), rounds, allTerminalProgress(), false, false)
 		if repair != tc.repair || ready != tc.ready {
 			t.Fatalf("finished worker leg %q: repair=%t ready=%t; want repair=%t ready=%t", tc.leg, repair, ready, tc.repair, tc.ready)
-		}
-		history = append(history, api.Message{Role: api.MessageRoleUser, Content: "start another feature"})
-		if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-			t.Fatalf("prior leg %q carried repair across user intent", tc.leg)
 		}
 	}
 }

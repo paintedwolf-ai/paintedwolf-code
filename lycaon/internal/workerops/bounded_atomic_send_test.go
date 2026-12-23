@@ -35,7 +35,7 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 		t.Fatalf("oversized instruct stored messages: %+v", msgs)
 	}
 
-	// Stopped worker also refuses oversized body in StartRound and stores no round or message.
+	// Stopped worker also refuses oversized body in AdmitRound and stores no round or message.
 	f.settle(t, "job-1", "complete", "")
 	_, err = f.instruct(t, "over-stopped", workerops.Instruction{
 		Worker: "surveyor", Instructions: oversized, Goal: "Should not start",
