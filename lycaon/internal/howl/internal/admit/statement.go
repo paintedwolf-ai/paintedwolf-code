@@ -278,7 +278,6 @@ func (a Policy) record(p *Plan, v Action) bool {
 				}
 				p.read(Object{alias, x}, y)
 			}
-			return true
 		}
 		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
 			return false
@@ -468,7 +467,11 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 			continue
 		}
 		isRootDB := !a.Sourceless[alias]
-		if !isRootDB && a.Object(alias, target).Kind != schema.Record {
+		obj := a.Object(alias, target)
+		if obj.Kind == schema.Record && obj.Records == isRootDB {
+			continue
+		}
+		if !isRootDB && obj.Kind != schema.Record {
 			continue
 		}
 		if allowed, err := a.Reach.CanReadObject(target, isRootDB); !allowed {

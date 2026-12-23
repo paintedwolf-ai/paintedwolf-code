@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -105,14 +107,26 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal, RefusalCode: databaseGuestRefusalCode}, nil
 	}
+}
+
+func databaseGuestRefusalCode(err error) string {
+	return databaseGuestStop(err).Code
+}
+
+func databaseGuestStop(err error) *toolrejection.ToolReject {
+	kind := shell.Kind(err)
+	if errors.Is(err, workspace.ErrUnavailable) || errors.Is(err, workspace.ErrStale) {
+		kind = shell.Stale
+	}
+	return DatabaseStop(kind, err, shell.Result{})
 }
 
 // databaseGuestRefusal is the token a guest exception carries: the database
 // stop's code and its classification facts, never a bare kind word.
 func databaseGuestRefusal(err error) string {
-	stop := DatabaseStop(shell.Kind(err), err, shell.Result{})
+	stop := databaseGuestStop(err)
 	var flags []string
 	for key, value := range stop.Data {
 		if value == true {
@@ -124,4 +138,20 @@ func databaseGuestRefusal(err error) string {
 	}
 	slices.Sort(flags)
 	return stop.Code + ": " + strings.Join(flags, " ")
+}
+
+// pythonRecordsStop builds the same DatabaseStop and live DatabaseRecovery
+// payload for a Portable Python records refusal as the sqlite3 command route.
+func pythonRecordsStop(tc tools.ToolContext, boundary *sandbox.Boundary, reason shell.ErrorKind, err error) *toolrejection.ToolReject {
+	stop := DatabaseStop(reason, err, shell.Result{Status: 1})
+	if relation, ok := shell.RecoveryTarget(reason, err); ok {
+		var entry *workspace.Entry
+		if tc.Host.Databases != nil {
+			if rec, lookupErr := tc.Host.Databases.Lookup(workspace.RecordsName); lookupErr == nil {
+				entry = &rec
+			}
+		}
+		stop.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, entry, relation)
+	}
+	return stop
 }

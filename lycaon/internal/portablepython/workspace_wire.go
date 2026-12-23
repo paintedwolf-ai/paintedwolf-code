@@ -34,6 +34,7 @@ type workspaceRequestFrame struct {
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
+	Code       string        `json:"code,omitempty"`
 	Connection string        `json:"connection,omitempty"`
 	Cursor     string        `json:"cursor,omitempty"`
 	Columns    []string      `json:"columns,omitempty"`
