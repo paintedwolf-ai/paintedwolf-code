@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -229,7 +230,7 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 		Argv: argvFields("wait", "$db/records.db", "SELECT finding_id FROM scan_findings WHERE state = datetime('now')"),
 	}, commandprogram.Streams{})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "WATCH_QUERY_UNWATCHABLE" || reject.Data["reason"] != string(sqlshape.RefusalClockDependent) {
+	if reject == nil || reject.Code != policycode.WatchQueryUnwatchable || reject.Data["reason"] != string(sqlshape.RefusalClockDependent) {
 		t.Fatalf("expected WATCH_QUERY_UNWATCHABLE(clock_dependent), got res=%+v err=%v", res, err)
 	}
 

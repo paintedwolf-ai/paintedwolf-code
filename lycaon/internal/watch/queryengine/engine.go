@@ -298,7 +298,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 			return PreviewResult{
 				Admitted: false,
 				Refusal: &sqlshape.Refusal{
-					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalBudget,
 				},
 			}, nil
@@ -306,7 +305,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		return PreviewResult{
 			Admitted: false,
 			Refusal: &sqlshape.Refusal{
-				Code:   "WATCH_QUERY_UNWATCHABLE",
 				Reason: sqlshape.RefusalInvalidSQL,
 			},
 		}, nil

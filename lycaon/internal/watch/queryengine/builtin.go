@@ -189,7 +189,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 		case "--param":
 			if i+1 >= len(args) {
 				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalParameters,
 				}, nil
 			}
@@ -197,7 +196,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 			pv, err := sqlshape.ParseSQLLiteral(args[i])
 			if err != nil {
 				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Code:   "WATCH_QUERY_UNWATCHABLE",
 					Reason: sqlshape.RefusalParameters,
 				}, nil
 			}
@@ -215,7 +213,6 @@ func parseQueryBuiltin(kind BuiltinKind, args []string, allowDefaultRecords bool
 			}
 			if _, dup := out.Attached[alias]; dup {
 				return ParsedBuiltin{}, &sqlshape.Refusal{
-					Code:     "WATCH_QUERY_UNWATCHABLE",
 					Reason:   sqlshape.RefusalCrossDatabase,
 					Relation: alias,
 				}, nil

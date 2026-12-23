@@ -5,14 +5,11 @@ import (
 	"strings"
 )
 
-const refusalCodeUnwatchable = "WATCH_QUERY_UNWATCHABLE"
-
 type refusalCollector struct {
 	best *Refusal
 }
 
 func (c *refusalCollector) add(r Refusal) {
-	r.Code = refusalCodeUnwatchable
 	if c.best == nil {
 		cp := r
 		c.best = &cp
@@ -38,7 +35,6 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	// Judgment 1a: SQLite compilation must succeed first.
 	if !auth.Compiled {
 		return nil, &Refusal{
-			Code:   refusalCodeUnwatchable,
 			Reason: RefusalInvalidSQL,
 		}
 	}
@@ -46,7 +42,6 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	tokens, lexErr := Lex(req.SQL)
 	if lexErr != nil {
 		return nil, &Refusal{
-			Code:   refusalCodeUnwatchable,
 			Reason: RefusalInvalidSQL,
 		}
 	}

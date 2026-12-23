@@ -197,7 +197,6 @@ func RefusalRank(r RefusalReason) int {
 // Refusal is a structured admission refusal carrying WATCH_QUERY_UNWATCHABLE.
 // It carries typed facts only; packs own all user- and model-facing prose.
 type Refusal struct {
-	Code           string             `json:"code"`
 	Reason         RefusalReason      `json:"reason"`
 	Relation       string             `json:"relation,omitempty"`
 	CatalogReason  NonWatchableReason `json:"catalog_reason,omitempty"`
@@ -215,9 +214,9 @@ func (r *Refusal) Error() string {
 		return ""
 	}
 	if r.Relation != "" {
-		return fmt.Sprintf("%s (%s: %s)", r.Code, r.Reason, r.Relation)
+		return fmt.Sprintf("query cannot be watched (%s: %s)", r.Reason, r.Relation)
 	}
-	return fmt.Sprintf("%s (%s)", r.Code, r.Reason)
+	return fmt.Sprintf("query cannot be watched (%s)", r.Reason)
 }
 
 // RevisionInput declares one store or table backing a watchable relation.

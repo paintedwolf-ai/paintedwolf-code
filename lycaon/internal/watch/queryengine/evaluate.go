@@ -36,9 +36,9 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 			}
 			var ee *EvalError
 			if errors.As(err, &ee) && ee.Code == EvalErrBudget {
-				return nil, nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalBudget}, nil
+				return nil, nil, &sqlshape.Refusal{Reason: sqlshape.RefusalBudget}, nil
 			}
-			return nil, nil, &sqlshape.Refusal{Code: "WATCH_QUERY_UNWATCHABLE", Reason: sqlshape.RefusalInvalidSQL}, nil
+			return nil, nil, &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}, nil
 		}
 		e.mu.Lock()
 		sub.EvaluationCount++

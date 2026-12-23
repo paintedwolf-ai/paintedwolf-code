@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -133,7 +134,7 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 	}
 	// Fail closed: handle MUST exist, belong to caller, and pass renewed authority.
 	if _, err := p.Engine.AuthorizeHandle(ctx, route, handle); err != nil {
-		return WatchWaitResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+		return WatchWaitResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 			"command": "wait",
 			"handle":  handle,
 			"reason":  "subscription handle not found or not authorized",
@@ -145,7 +146,7 @@ func (p *EngineWatchPort) WaitHandle(ctx context.Context, handle string, execWai
 	defer unreg()
 
 	if env, ok, err := p.Arbiter.ClaimNextForHandle(ctx, handle, route); err != nil {
-		return WatchWaitResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+		return WatchWaitResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 			"command": "wait",
 			"handle":  handle,
 			"reason":  "subscription authority changed",
@@ -220,7 +221,7 @@ func (p *EngineWatchPort) awaitDelivery(
 					return WatchWaitResult{}, nil, rErr
 				}
 				if _, aErr := p.Engine.AuthorizeHandle(ctx, route, claimHandle); aErr != nil {
-					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 						"command": "wait",
 						"handle":  claimHandle,
 						"reason":  "subscription authority revoked",
@@ -228,7 +229,7 @@ func (p *EngineWatchPort) awaitDelivery(
 				}
 				claimed, ok, cErr := p.Arbiter.ClaimNextForHandle(ctx, claimHandle, route)
 				if cErr != nil {
-					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+					return WatchWaitResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 						"command": "wait",
 						"handle":  claimHandle,
 						"reason":  "subscription authority changed",
@@ -284,7 +285,7 @@ func (p *EngineWatchPort) Subscribe(ctx context.Context, parsed queryengine.Pars
 		} else if t, err := time.Parse(time.RFC3339, parsed.Expires); err == nil {
 			expiresAt = t.UTC()
 		} else {
-			return WatchSubscribeResult{}, nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			return WatchSubscribeResult{}, nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"expires": parsed.Expires,
 				"reason":  "malformed --expires duration or RFC3339 timestamp",
@@ -324,7 +325,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 	switch parsed.ControlOp {
 	case "stop":
 		if err := p.Engine.CancelForRoute(ctx, route, parsed.Handle); err != nil {
-			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"handle":  parsed.Handle,
 				"reason":  "subscription handle not found or not owned by session",
@@ -333,7 +334,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 		return WatchControlResult{Handle: parsed.Handle, Op: "stop", State: string(queryengine.StateTerminal)}, nil
 	case "pause":
 		if err := p.Engine.PauseForRoute(ctx, route, parsed.Handle); err != nil {
-			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"handle":  parsed.Handle,
 				"reason":  "cannot pause subscription handle",
@@ -342,7 +343,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 		return WatchControlResult{Handle: parsed.Handle, Op: "pause", State: string(queryengine.StatePaused)}, nil
 	case "resume":
 		if err := p.Engine.ResumeForRoute(ctx, route, parsed.Handle); err != nil {
-			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"handle":  parsed.Handle,
 				"reason":  "cannot resume subscription handle",
@@ -351,7 +352,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 		return WatchControlResult{Handle: parsed.Handle, Op: "resume", State: string(queryengine.StateArmed)}, nil
 	case "deliver":
 		if err := p.Engine.SetDeliveryModeForRoute(ctx, route, parsed.Handle, parsed.Deliver); err != nil {
-			return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 				"command": "subscribe",
 				"handle":  parsed.Handle,
 				"reason":  "cannot update delivery mode for subscription handle",
@@ -359,7 +360,7 @@ func (p *EngineWatchPort) SubscribeControl(ctx context.Context, parsed queryengi
 		}
 		return WatchControlResult{Handle: parsed.Handle, Op: "deliver", State: parsed.Deliver}, nil
 	default:
-		return WatchControlResult{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+		return WatchControlResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 			"command": "subscribe",
 			"op":      parsed.ControlOp,
 			"reason":  "unsupported subscribe control operation",
@@ -410,7 +411,7 @@ func watchRefusalRejection(cmd string, ref *sqlshape.Refusal) error {
 	if ref.CatalogReason != "" {
 		data["catalog_reason"] = ref.CatalogReason
 	}
-	return toolrejection.RejectInvalidArguments(ref.Code, data)
+	return toolrejection.RejectInvalidArguments(policycode.WatchQueryUnwatchable, data)
 }
 
 func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context.Context) time.Duration) commandprogram.OperationDispatcher {
@@ -419,7 +420,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 		hasRecords := port != nil && port.HasRecordsDB(ctx)
 		parsed, ref, parseErr := queryengine.ParseWaitArgs(args, hasRecords)
 		if ref != nil {
-			return refusedResult(ref.Code), watchRefusalRejection("wait", ref)
+			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", ref)
 		}
 		if parseErr != nil {
 			// Fall back to bash job wait ONLY for non-flag operands (e.g. a custom
@@ -427,7 +428,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 				return runBashJobWait(ctx, jobs, request, args, false)
 			}
-			return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": parseErr.Error()})
+			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": parseErr.Error()})
 		}
 
 		var capDuration time.Duration
@@ -438,7 +439,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 		switch parsed.Kind {
 		case queryengine.BuiltinBashJobWait:
 			if parsed.WaitVar != "" {
-				return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+				return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 					"command": "wait",
 					"option":  "-p",
 					"reason":  "wait -p variable assignment is not supported in host command programs",
@@ -448,7 +449,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 
 		case queryengine.BuiltinHandleWait:
 			if port == nil {
-				return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": "watch runtime unavailable"})
+				return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": "watch runtime unavailable"})
 			}
 			res, err := port.WaitHandle(ctx, parsed.Handle, request.Wait, capDuration)
 			if err != nil {
@@ -473,7 +474,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 
 		case queryengine.BuiltinQueryWait:
 			if port == nil {
-				return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": "watch runtime unavailable"})
+				return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": "watch runtime unavailable"})
 			}
 			if parsed.Preview {
 				prev, err := port.Preview(ctx, parsed)
@@ -481,7 +482,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 					return ownerFailure(err), err
 				}
 				if !prev.Admitted && prev.Refusal != nil {
-					return refusedResult(prev.Refusal.Code), watchRefusalRejection("wait", prev.Refusal)
+					return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", prev.Refusal)
 				}
 				b, err := literaljson.Marshal(prev)
 				if err != nil {
@@ -523,7 +524,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 
 func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogram.OperationRequest, handles []string, waitNext bool) (toolcontract.ProducerResult, error) {
 	if jobs == nil {
-		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "wait", "reason": "session jobs unavailable"})
+		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "wait", "reason": "session jobs unavailable"})
 	}
 	named := len(handles) > 0
 	if !named {
@@ -599,15 +600,15 @@ func runBashJobWait(ctx context.Context, jobs *SessionJobs, request commandprogr
 func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		if port == nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "subscribe", "reason": "watch runtime unavailable"})
+			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "subscribe", "reason": "watch runtime unavailable"})
 		}
 		args := request.Argv.Values()[1:]
 		parsed, ref, parseErr := queryengine.ParseSubscribeArgs(args)
 		if ref != nil {
-			return refusedResult(ref.Code), watchRefusalRejection("subscribe", ref)
+			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", ref)
 		}
 		if parseErr != nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "subscribe", "reason": parseErr.Error()})
+			return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "subscribe", "reason": parseErr.Error()})
 		}
 		if parsed.Kind == queryengine.BuiltinSubscribeCtl {
 			res, err := port.SubscribeControl(ctx, parsed)
@@ -628,7 +629,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 				return ownerFailure(err), err
 			}
 			if !prev.Admitted && prev.Refusal != nil {
-				return refusedResult(prev.Refusal.Code), watchRefusalRejection("subscribe", prev.Refusal)
+				return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", prev.Refusal)
 			}
 			b, err := literaljson.Marshal(prev)
 			if err != nil {
