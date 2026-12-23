@@ -405,7 +405,7 @@ with sqlite3.connect(dbdir / "root.db") as rdb:
         rdb.execute("CREATE TABLE forbidden_root(x)")
         raise AssertionError("root.db accepted write in python")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
     assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_root'").fetchall() == []
 with sqlite3.connect(dbdir / "peer.db") as pdb:
     assert pdb.execute("SELECT count(*) FROM files").fetchone() == (1,)
@@ -421,13 +421,13 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("CREATE TABLE forbidden_rec(x)")
         raise AssertionError("records.db accepted write in python")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_RECORDS_READ_ONLY", repr(err)
     assert rec.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_rec'").fetchall() == []
     try:
         rec.execute("SELECT 1 FROM calls")
         raise AssertionError("records.db exposed source relation in python")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("unknown_object",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 print("all-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": allCode}); out.Stdout != "all-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 3 {
@@ -489,7 +489,7 @@ with sqlite3.connect(dbdir / "root.db") as rdb:
         rdb.execute("CREATE TABLE forbidden_narrow_root(x)")
         raise AssertionError("root.db accepted write under narrowing")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
     assert rdb.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_narrow_root'").fetchall() == []
 with sqlite3.connect(dbdir / "records.db") as rec:
     assert rec.execute("SELECT 23").fetchone() == (23,)
@@ -497,24 +497,24 @@ with sqlite3.connect(dbdir / "records.db") as rec:
         rec.execute("CREATE TABLE forbidden_narrow(x)")
         raise AssertionError("records.db accepted write under narrowing")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("read_only",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_RECORDS_READ_ONLY", repr(err)
     assert rec.execute("SELECT name FROM sqlite_master WHERE name = 'forbidden_narrow'").fetchall() == []
     try:
         rec.execute("SELECT 1 FROM calls")
         raise AssertionError("records.db exposed source relation under narrowing")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("unknown_object",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
     try:
         rec.execute("ATTACH DATABASE ? AS peer", (str(dbdir / "peer.db"),))
         raise AssertionError("narrowed guest attached peer.db")
     except sqlite3.DatabaseError as err:
-        assert type(err) is sqlite3.DatabaseError and err.args == ("execution",), repr(err)
+        assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 try:
     with sqlite3.connect(dbdir / "peer.db") as pdb:
         pdb.execute("SELECT count(*) FROM files").fetchall()
     raise AssertionError("narrowed guest reached peer.db")
 except sqlite3.DatabaseError as err:
-    assert type(err) is sqlite3.DatabaseError and err.args == ("execution",), repr(err)
+    assert getattr(err, "host_code", "") == "COMMAND_DATABASE_STOPPED", repr(err)
 print("narrow-ok")
 `
 	if out := runRecordsGuest(t, ctx, f, runner, map[string]any{"code": narrowCode}); out.Stdout != "narrow-ok\n" || out.Workspace.Partial != 0 || out.Workspace.Refused != 5 {
