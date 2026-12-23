@@ -30,7 +30,9 @@ type Workers struct {
 	// RoundProvenance resolves a job's worker name, round ordinal, workflow
 	// work ID, and latest sent message seq in one lookup when set.
 	RoundProvenance func(ctx context.Context, jobID string) (worker string, ordinal int64, workID string, latestSent int64, ok bool, err error)
-	EventsDB        interface{ BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) }
+	EventsDB        interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	}
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
 	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string)
 }
@@ -50,41 +52,49 @@ func (m *Workers) Terminal(ctx context.Context, parentID, completingJobID string
 	}
 }
 
-// RoundNotice tells a worker's coordinator about its running round.
-func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) {
+// RoundNotice records a notice about a worker's running round and tells its
+// coordinator. The event is the notice's only record, so one that cannot be
+// written is not told either, and the caller raises it again.
+func (m *Workers) RoundNotice(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(facts.JobID) == "" {
-		return
+		return nil
 	}
 	facts = m.addressed(ctx, facts)
-	m.recordNoticeEvent(ctx, facts)
+	if err := m.recordNoticeEvent(ctx, facts); err != nil {
+		return err
+	}
 	if m.OnWatchRunning != nil {
 		occ := "worker_notice:" + facts.JobID
 		m.OnWatchRunning(ctx, parentID, facts.JobID, facts.Worker, "notice", "notice", occ, "")
 	}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerRoundNotice(ctx, parentID, facts.JobID, anchor.Envelope{WorkerRoundNotice: &facts})
+	return nil
 }
 
-func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) {
-	if m.EventsDB == nil || strings.TrimSpace(facts.JobID) == "" {
-		return
-	}
-	tx, err := m.EventsDB.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	sourceID := fmt.Sprintf("notice:%s:%s:%d:%d", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), facts.ModelCalls, int64(facts.QuietFor/time.Second))
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+func (m *Workers) recordNoticeEvent(ctx context.Context, facts kick.WorkerRoundNoticeFacts) error {
+	return m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "notice",
 		TaskID:         strings.TrimSpace(facts.JobID),
 		Round:          facts.RoundOrdinal,
-		SourceRecordID: sourceID,
-		CreatedAt:      time.Now().UTC(),
-	}); err != nil {
-		return
+		SourceRecordID: fmt.Sprintf("notice:%s:%s:%d:%d", strings.TrimSpace(facts.JobID), strings.TrimSpace(facts.Kind), facts.ModelCalls, int64(facts.QuietFor/time.Second)),
+	})
+}
+
+func (m *Workers) recordEvent(ctx context.Context, event questionledgers.EventInput) error {
+	if m.EventsDB == nil {
+		return nil
 	}
-	_ = tx.Commit()
+	tx, err := m.EventsDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin %s event: %w", event.Kind, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	event.CreatedAt = time.Now().UTC()
+	if _, err := questionledgers.AppendEventTx(ctx, tx, event); err != nil {
+		return fmt.Errorf("record %s event: %w", event.Kind, err)
+	}
+	return tx.Commit()
 }
 
 // addressed adds what the coordinator knows the round's worker by: its name,
@@ -105,14 +115,17 @@ func (m *Workers) addressed(ctx context.Context, facts kick.WorkerRoundNoticeFac
 }
 
 // PrerequisiteBlocked tells a coordinator that a waiting worker's
-// prerequisite can no longer be met, naming both workers and why.
-func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJobID, producerJobID, reason string) {
+// prerequisite can no longer be met, naming both workers and why. Like a round
+// notice, it is told only once it is recorded.
+func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJobID, producerJobID, reason string) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(consumerJobID) == "" {
-		return
+		return nil
 	}
 	workerName := m.Names.Name(ctx, consumerJobID)
-	m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, reason)
+	if err := m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, reason); err != nil {
+		return err
+	}
 	if m.OnWatchRunning != nil {
 		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID
 		m.OnWatchRunning(ctx, parentID, consumerJobID, workerName, "notice", "notice", occ, reason)
@@ -121,32 +134,21 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 		"worker": workerName, "producer": m.Names.Name(ctx, producerJobID), "producer_state": reason,
 	}}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerPrerequisiteBlocked(ctx, parentID, consumerJobID, env)
+	return nil
 }
 
-func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, reason string) {
-	if m.EventsDB == nil || strings.TrimSpace(consumerJobID) == "" || strings.TrimSpace(producerJobID) == "" {
-		return
+func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, reason string) error {
+	consumer, producer := strings.TrimSpace(consumerJobID), strings.TrimSpace(producerJobID)
+	if producer == "" {
+		return nil
 	}
-	tx, err := m.EventsDB.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	consumer := strings.TrimSpace(consumerJobID)
-	producer := strings.TrimSpace(producerJobID)
-	reqID := "dependency:" + consumer + ":" + producer
-	sourceID := "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason)
-	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+	return m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:             "worker_blocked",
 		TaskID:           consumer,
-		RequirementID:    reqID,
-		SourceRecordID:   sourceID,
+		RequirementID:    "dependency:" + consumer + ":" + producer,
+		SourceRecordID:   "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason),
 		RequirementState: string(questionledgers.ReqBlocked),
-		CreatedAt:        time.Now().UTC(),
-	}); err != nil {
-		return
-	}
-	_ = tx.Commit()
+	})
 }
 
 // MessageNeedsReply wakes a coordinator for a running worker's message that
