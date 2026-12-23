@@ -235,6 +235,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 		PrivateGitDir:  repo.privateGitDir,
 		LeaseID:        newLeaseID,
 		InitialHeadOID: repo.initialHeadOID,
+		InitialRefs:    repo.initialRefs,
 	}); err != nil {
 		_ = mgr.store.ReleaseLease(newLeaseID)
 		return err

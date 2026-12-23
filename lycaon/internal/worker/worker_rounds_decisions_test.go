@@ -425,6 +425,7 @@ func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if !won {
 		t.Fatal("round 1 completion did not commit")
 	}
+	testutil.FailErr(t, "mark round 1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), job1ID))
 
 	// Start round 2 on the SAME worker via instruct_worker, upgrading agent_type to implementer.
 	r2Args := map[string]any{
@@ -1023,7 +1024,8 @@ func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID
 	h.terminals[jobID]++
 }
 
-func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()

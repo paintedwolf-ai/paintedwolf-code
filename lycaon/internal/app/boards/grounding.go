@@ -335,6 +335,15 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})
+	if r.deps.Storage.Database != nil {
+		sqlDB := r.deps.Storage.Database
+		r.deps.Sessions.Manager.SetWorkerRoundFacts(func(ctx context.Context, sessionID string) ([]workeroutcomes.WorkerRoundFact, error) {
+			return workeroutcomes.QuerySessionWorkerRounds(ctx, sqlDB, sessionID)
+		})
+	}
+	if r.deps.Sessions.Manager.Coordinator.ProgressClosure != nil {
+		r.deps.Sessions.Manager.Coordinator.ProgressClosure.SetStoppedWithWorkLeft(roster.Reader.WorkerStoppedWithWorkLeft)
+	}
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
 		return fmt.Errorf("handoff tools: %w", err)

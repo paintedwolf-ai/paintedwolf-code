@@ -113,6 +113,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "mark job-1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), "job-1"))
 	if task, ok := f.queue.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed round = %+v", task)
 	}
@@ -126,6 +127,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "mark job-2 delivered", f.queue.MarkOutcomeDelivered(t.Context(), "job-2"))
 	rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds", err)
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {

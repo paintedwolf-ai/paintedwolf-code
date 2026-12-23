@@ -205,33 +205,39 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	}
 
 	if b.storage.Database != nil {
-		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
+		rows, err := workeroutcomes.QuerySessionWorkerRoundRows(ctx, b.storage.Database, sessionID)
 		if err != nil {
 			return snap, err
 		}
-		snap.HasWorkerCycle = len(jobs) > 0
-		for _, j := range jobs {
-			_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
-			if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-				dec, ok, err := b.sessions.Decisions.Get(ctx, j.child)
+		snap.HasWorkerCycle = len(rows) > 0
+		rounds := make([]workeroutcomes.WorkerRoundFact, 0, len(rows))
+		for _, row := range rows {
+			fact := row.Fact
+			if fact.WorkerHandle == "" {
+				_, fact.WorkerHandle = resolveWorkerParentAndName(b, ctx, fact.JobID, row.ChildSessionID)
+			}
+			if row.ChildSessionID != "" && b.sessions != nil && b.sessions.Decisions != nil {
+				dec, ok, err := b.sessions.Decisions.Get(ctx, row.ChildSessionID)
 				if err != nil {
 					return snap, err
 				}
-				if ok && dec.WorkerID == j.id {
+				if ok && dec.WorkerID == fact.JobID {
 					snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
-						WorkerHandle: workerName,
-						JobID:        j.id,
+						WorkerHandle: fact.WorkerHandle,
+						JobID:        fact.JobID,
 						Request:      dec,
 					})
 				}
 			}
-			if j.status.IsTerminal() {
-				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
-					WorkerHandle: workerName,
-					JobID:        j.id,
-					Status:       j.status,
-				})
-			}
+			rounds = append(rounds, fact)
+		}
+		for _, settled := range workeroutcomes.LatestSettledWorkerRounds(rounds) {
+			snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+				WorkerHandle: settled.WorkerHandle,
+				JobID:        settled.JobID,
+				Status:       settled.Status,
+				Summary:      settled.Summary,
+			})
 		}
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
@@ -265,33 +271,6 @@ func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
 		Categories:    strings.Join(categories, ", "),
 		FindingsCount: scan.FindingsCount,
 	}, true
-}
-
-type coordinatorWorkerJobRow struct {
-	id, child string
-	status    api.WorkerStatus
-}
-
-func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
-		sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var jobs []coordinatorWorkerJobRow
-	for rows.Next() {
-		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return jobs, nil
 }
 
 type coordinatorWatchLevelFacts struct {

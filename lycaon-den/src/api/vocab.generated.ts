@@ -309,7 +309,10 @@ import type {
   WorkerPromoteResolutionAction,
   WorkerReplyState,
   WorkerResultDisposition,
+  WorkerResultProvenance,
   WorkerRosterWorkspaceState,
+  WorkerRoundNextRefused,
+  WorkerRoundStartedBy,
   WorkerState,
   WorkerStateReason,
   WorkerStatus,
@@ -2061,6 +2064,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   CLOSEOUT_BLOCKED: "closeout_blocked",
 } as const satisfies Record<string, MessageKind>;
@@ -3177,6 +3181,15 @@ export const WORKER_RESULT_DISPOSITION = {
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;
 
+export const WORKER_RESULT_PROVENANCE = {
+  COMPLETE_LEG: "complete_leg",
+  CANCEL_COMPLETE_LEG: "cancel_complete_leg",
+  DECISION_PENDING: "decision_pending",
+  STOPPED: "stopped",
+  REPORT_MISSING: "report_missing",
+  SPEND_LIMIT: "spend_limit",
+} as const satisfies Record<string, WorkerResultProvenance>;
+
 export const WORKER_ROSTER_WORKSPACE_STATE = {
   SHARED: "shared",
   RETAINED: "retained",
@@ -3185,6 +3198,21 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   RESET: "reset",
   RECOVERING: "recovering",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
+
+export const WORKER_ROUND_NEXT_REFUSED = {
+  SPEND_LIMIT: "spend_limit",
+  WORKFLOW_STOPPED: "workflow_stopped",
+  APPROVAL_WITHDRAWN: "approval_withdrawn",
+  RESULTS_WAITING: "results_waiting",
+  RESULT_UNSEALED: "result_unsealed",
+  WRITE_OVERLAP: "write_overlap",
+} as const satisfies Record<string, WorkerRoundNextRefused>;
+
+export const WORKER_ROUND_STARTED_BY = {
+  DISPATCH: "dispatch",
+  INSTRUCTION: "instruction",
+  CONTINUATION: "continuation",
+} as const satisfies Record<string, WorkerRoundStartedBy>;
 
 export const WORKER_STATE = {
   PLANNED: "planned",

@@ -95,6 +95,17 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerMergeStatus=merged:end
       ))
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
+  )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
 ORDER BY worker_jobs.created_at, worker_jobs.id LIMIT 1;
@@ -144,6 +155,17 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
           'merged'
           -- codegen:WorkerMergeStatus=merged:end
       ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -486,6 +508,12 @@ WHERE project_id = sqlc.arg(project_id)
   AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id;
+
+-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+);
 
 -- name: MarkWorkerOutcomeDelivered :exec
 INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)

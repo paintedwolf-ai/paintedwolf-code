@@ -202,15 +202,23 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
+		var reviewedStoppedWorker string
 		if subject != nil {
 			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
 				return "", err
+			}
+			if checker, ok := deps.Reviews.(interface {
+				WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error)
+			}); ok {
+				if name, stopped, _ := checker.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), subject.ResultID); stopped {
+					reviewedStoppedWorker = name
+				}
 			}
 		}
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err
 		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName)
+		return taskEnqueueOutput(tctx, projScope, task, workerName, reviewedStoppedWorker)
 	})
 }
 
@@ -236,7 +244,7 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string) (string, error) {
+func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker, reviewedStoppedWorker string) (string, error) {
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -259,6 +267,10 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		"status":             "enqueued",
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
+	}
+	if reviewedStoppedWorker != "" {
+		out["reviewed_worker"] = reviewedStoppedWorker
+		out["worker_stopped_with_work_left"] = true
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"

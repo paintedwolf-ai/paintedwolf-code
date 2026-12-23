@@ -47,6 +47,9 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if completion.NextJobID != "" {
+		q.changes.byID(ctx, completion.NextJobID)
+	}
 	if !completion.Suspended {
 		notifyRoundSettled(ctx, q, task)
 	}
@@ -184,7 +187,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed
-// anything, and whether the view could answer.
+// anything (files or private Git history), and whether the view could answer.
 func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (bool, bool) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return false, false
@@ -193,7 +196,11 @@ func hasLayeredOverlayDivergence(ctx context.Context, task *api.WorkerTask) (boo
 	if !handled {
 		return false, false
 	}
-	return err != nil || len(paths) > 0, true
+	if err != nil || len(paths) > 0 {
+		return true, true
+	}
+	gitDiverged, gitErr := workspace.BranchHasPrivateGitDivergence(ctx, task.WorkspaceRoot)
+	return gitErr != nil || gitDiverged, true
 }
 
 func (q *SQLQueue) evaluateRoundCriteria(

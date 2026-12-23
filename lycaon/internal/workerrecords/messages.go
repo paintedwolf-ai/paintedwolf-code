@@ -121,7 +121,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		// Every message belongs to the round it was sent during. A coordinator
 		// instructs a running round here; a stopped worker starts one with
-		// StartRound instead.
+		// AdmitRound instead.
 		recipient := RoleWorker
 		framedName := ""
 		var round sql.NullInt64

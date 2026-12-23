@@ -756,7 +756,8 @@ func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 }
 
 func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
+func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
 	return false
 }

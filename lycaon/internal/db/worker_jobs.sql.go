@@ -141,6 +141,17 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerMergeStatus=merged:end
       ))
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
+  )
   AND (CAST(?8 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
         WHERE active.status = 'running' AND active.execution_target = worker_jobs.execution_target) < ?8)
@@ -544,6 +555,20 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 		&i.MergeLeaseExpiresAt,
 	)
 	return i, err
+}
+
+const hasWorkerOutcomeDelivery = `-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+)
+`
+
+func (q *Queries) HasWorkerOutcomeDelivery(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerOutcomeDelivery, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const holdWorkerJob = `-- name: HoldWorkerJob :execrows
@@ -2176,6 +2201,17 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           'merged'
           -- codegen:WorkerMergeStatus=merged:end
       ))
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
+    JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
+    WHERE cur.job_id = worker_jobs.id
+      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND NOT EXISTS (
+        SELECT 1 FROM worker_outcome_deliveries delivery
+        WHERE delivery.worker_job_id = prev_job.id
+      )
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)

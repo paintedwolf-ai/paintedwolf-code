@@ -61,6 +61,9 @@ type mutableCycleState struct{ state surface.ImplementSessionState }
 func (m *mutableCycleState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return m.state
 }
+func (m *mutableCycleState) WorkerRounds(context.Context, string) ([]workeroutcomes.WorkerRoundFact, bool, error) {
+	return nil, false, nil
+}
 
 type mutableDecisions struct {
 	pending bool
