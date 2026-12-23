@@ -345,6 +345,8 @@ type CredentialFacts struct {
 type lazyObservation struct {
 	sourceSymbol string
 	value        any
+	// call is the encoder-built value an executable fact's text came from.
+	call any
 }
 
 type providerState struct {

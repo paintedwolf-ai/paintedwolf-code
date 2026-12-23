@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
@@ -23,6 +24,23 @@ func loadExecutableFacts() map[string]hostsyntax.Grammar {
 		panic(fmt.Sprintf("oarcopy: decode executable_facts.json: %v", err))
 	}
 	return out
+}
+
+// IsExecutable reports whether the host fact, by its bare or published name,
+// holds text a reader runs or submits.
+func IsExecutable(name string) bool {
+	_, ok := executableFacts[strings.TrimPrefix(name, HostFactNamespace+".")]
+	return ok
+}
+
+// ExecutableText renders value for the executable host fact name. It reports
+// false unless an encoder of the fact's grammar built value.
+func ExecutableText(name string, value any) (any, bool) {
+	grammar, ok := executableFacts[strings.TrimPrefix(name, HostFactNamespace+".")]
+	if !ok {
+		return nil, false
+	}
+	return executableText(grammar, value)
 }
 
 // executableText renders an executable fact's value. It accepts only values

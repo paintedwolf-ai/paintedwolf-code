@@ -400,7 +400,7 @@ func publishedFactKey(call *ssa.Call, installed map[ssa.Value]bool) *ssa.Global 
 			if i == 1 && len(args) == 3 {
 				return key
 			}
-		case "RegisterRecoveryProvider":
+		case "RegisterRecoveryProvider", "RegisterRecoveryCall", "RegisterRecoveryCalls":
 			if i == 1 && len(args) == 3 && concreteProvider(args[2]) {
 				return key
 			}

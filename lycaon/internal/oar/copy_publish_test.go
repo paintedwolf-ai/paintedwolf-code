@@ -23,21 +23,15 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 		Effect:   oarcore.EffectBlock,
 		Copy: Copy{
 			What:    "Blocked; run {{paintedwolf.command_loader_call}}.",
-			Fix:     "Or try {{paintedwolf.admitted_command_forms}}.",
+			Fix:     "Or try {{paintedwolf.admitted_mutation_forms}}.",
 			Instead: "{{paintedwolf.unused}}",
 		},
 	}
 
 	gc := NewGuardContext()
-	gc.ObservationData = map[string]any{
-		"command_loader_call":    toolCall,
-		"admitted_command_forms": []hostsyntax.Shell{shellCmd, otherShell},
-	}
-	PublishRecoveryFact(gc.RecoveryFacts(), KeyCommandLoaderCall, toolCall.String())
-	PublishRecoveryFact(gc.RecoveryFacts(), KeyAdmittedCommandForms, []string{shellCmd.String(), otherShell.String()})
-	data := map[string]any{
-		"admitted_command_forms": []hostsyntax.Shell{shellCmd, otherShell},
-	}
+	PublishRecoveryCall(gc.RecoveryFacts(), KeyCommandLoaderCall, toolCall)
+	PublishRecoveryCalls(gc.RecoveryFacts(), KeyAdmittedMutationForms, []hostsyntax.Shell{shellCmd, otherShell})
+	data := map[string]any{}
 
 	// When observation is off, EmittedCopyValues stays empty.
 	off, err := decisionFromRule(t.Context(), rule, gc, data)
@@ -94,6 +88,33 @@ func TestDecisionFromRuleAndRenderTrackEmittedCopyValues(t *testing.T) {
 			t.Errorf("Render ObserveOutput missing %v (got %#v)", want, seen)
 		}
 	}
+}
+
+// A recovery fact that holds a call takes only a value of its own grammar.
+func TestRecoveryCallFactsRefuseTextNoEncoderBuilt(t *testing.T) {
+	refused := func(name string, publish func(RecoveryFactPublisher)) {
+		t.Helper()
+		gc := NewGuardContext()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s was published", name)
+			}
+			if len(gc.snapshotLazyObservations()) != 0 {
+				t.Errorf("%s left an observation", name)
+			}
+		}()
+		publish(gc.RecoveryFacts())
+	}
+	refused("plain call text", func(p RecoveryFactPublisher) { PublishRecoveryFact(p, KeyCommandLoaderCall, "request_tools()") })
+	refused("plain command list", func(p RecoveryFactPublisher) {
+		PublishRecoveryFact(p, KeyAdmittedMutationForms, []string{"tee FILE"})
+	})
+	refused("shell command as a tool call", func(p RecoveryFactPublisher) {
+		PublishRecoveryCall(p, KeyCommandLoaderCall, hostsyntax.ShellCommand("ls"))
+	})
+	refused("call in a fact that holds none", func(p RecoveryFactPublisher) {
+		PublishRecoveryCalls(p, KeyAdmittedCommandForms, []hostsyntax.Shell{hostsyntax.ShellCommand("ls")})
+	})
 }
 
 func TestResolveRuleEmittedValuesHandlesNextStepsAndDocumentCopy(t *testing.T) {

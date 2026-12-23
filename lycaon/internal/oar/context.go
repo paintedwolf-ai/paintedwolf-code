@@ -3,8 +3,10 @@ package oar
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
@@ -154,14 +156,60 @@ func (gc *GuardContext) RecoveryFacts() RecoveryFactPublisher {
 
 // PublishRecoveryFact records a lazily computed recovery-tool observation under its
 // declared typed FactKey and bound recovery-tools producer symbol.
+// An executable fact holds a call the reader runs, so it takes only the value
+// its encoder built: PublishRecoveryCall or PublishRecoveryCalls.
 func PublishRecoveryFact[T any](p RecoveryFactPublisher, key FactKey[T], value T) {
-	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, key.Name, value)
+	if oarcopy.IsExecutable(key.Name) {
+		panic("oar: executable fact " + key.Name + " needs an encoder-built value")
+	}
+	p.gc.publishLazyObservation(key.Name, lazyObservation{sourceSymbol: RecoveryToolsSourceSymbol, value: value})
+}
+
+// PublishRecoveryCall records the call an executable recovery fact holds. A
+// nil call publishes the empty string.
+func PublishRecoveryCall(p RecoveryFactPublisher, key FactKey[string], call hostsyntax.Value) {
+	if call == nil {
+		p.gc.publishLazyObservation(key.Name, lazyObservation{sourceSymbol: RecoveryToolsSourceSymbol, value: ""})
+		return
+	}
+	publishRecoveryCall(p, key.Name, call)
+}
+
+// PublishRecoveryCalls records the commands an executable recovery fact lists.
+func PublishRecoveryCalls(p RecoveryFactPublisher, key FactKey[[]string], calls []hostsyntax.Shell) {
+	publishRecoveryCall(p, key.Name, calls)
+}
+
+func publishRecoveryCall(p RecoveryFactPublisher, name string, call any) {
+	text, ok := oarcopy.ExecutableText(name, call)
+	if !ok {
+		panic("oar: fact " + name + " does not take a call of this grammar")
+	}
+	p.gc.publishLazyObservation(name, lazyObservation{sourceSymbol: RecoveryToolsSourceSymbol, value: text, call: call})
 }
 
 // RegisterRecoveryProvider registers a lazy provider for a declared typed recovery FactKey.
 func RegisterRecoveryProvider[T any](gc *GuardContext, key FactKey[T], compute func(*GuardContext) T) {
 	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
 		PublishRecoveryFact(target.RecoveryFacts(), key, compute(target))
+		return nil
+	})
+}
+
+// RegisterRecoveryCall registers a lazy provider for a recovery fact that
+// holds one call.
+func RegisterRecoveryCall(gc *GuardContext, key FactKey[string], compute func(*GuardContext) hostsyntax.Value) {
+	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
+		PublishRecoveryCall(target.RecoveryFacts(), key, compute(target))
+		return nil
+	})
+}
+
+// RegisterRecoveryCalls registers a lazy provider for a recovery fact that
+// lists commands.
+func RegisterRecoveryCalls(gc *GuardContext, key FactKey[[]string], compute func(*GuardContext) []hostsyntax.Shell) {
+	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
+		PublishRecoveryCalls(target.RecoveryFacts(), key, compute(target))
 		return nil
 	})
 }
@@ -175,8 +223,8 @@ func RegisterCanCallProvider(gc *GuardContext, bareFact string, compute func(*Gu
 	RegisterRecoveryProvider(gc, key, compute)
 }
 
-func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
-	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
+func (gc *GuardContext) publishLazyObservation(name string, observation lazyObservation) {
+	if gc == nil || strings.TrimSpace(observation.sourceSymbol) == "" || strings.TrimSpace(name) == "" {
 		return
 	}
 	gc.lazy.mu.Lock()
@@ -184,10 +232,7 @@ func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value 
 	if gc.lazy.observations == nil {
 		gc.lazy.observations = map[string]lazyObservation{}
 	}
-	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
-		sourceSymbol: strings.TrimSpace(sourceSymbol),
-		value:        value,
-	}
+	gc.lazy.observations[strings.TrimSpace(name)] = observation
 	gc.lazy.version++
 }
 
