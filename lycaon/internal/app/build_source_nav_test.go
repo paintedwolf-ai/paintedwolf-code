@@ -32,6 +32,7 @@ import (
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -984,7 +985,7 @@ func TestLargeDiskCallerDefersAndOversizeIsSkipped(t *testing.T) {
 		testutil.FailErr(t, "stat", err)
 		snap.Entries = append(snap.Entries, sourcecatalog.Entry{RootID: "r", Path: path, Size: stat.Size(), Version: fspath.ObserveFile(stat)})
 	}
-	manifest := reachManifest(t.Context(), "scope", projectroot.RootRef{ID: "r", Path: root}, snap)
+	manifest := reachManifest(t.Context(), "scope", projectroot.RootRef{ID: "r", Path: root}, settings.ReadPathRules{}, snap)
 	idx := navcapture.NewCaptureIndex(nil, nil, 16, 4<<20)
 	req := navcapture.ReachRequest{Manifest: manifest, Language: "go", TargetNames: []string{"Compute"}, MaxParseFiles: 8, MaxForegroundBytes: sourcenav.MaxRevisionBytes,
 		Analyzer: func(ctx context.Context, path string, source []byte) (navcapture.FileCapture, error) {
