@@ -51,8 +51,8 @@ type opProvenanceTracker struct {
 	mu        sync.Mutex
 	exchanges []evidence.ExchangeProvenance
 	readPaths []string
-	// networkURLs are destinations an external process of the op reached;
-	// what it read from them may be in any stream it wrote.
+	// networkURLs are destinations a program the op ran has reached;
+	// what it read from them may be in anything it wrote.
 	networkURLs []string
 	// writtenPaths are files the op itself wrote from whatever it read.
 	writtenPaths []string
@@ -79,12 +79,18 @@ func (t *opProvenanceTracker) addExchange(ex evidence.ExchangeProvenance) {
 	if t == nil {
 		return
 	}
+	if ex.AnyOutput {
+		if ex.External {
+			t.addNetworkRead(ex.ObservedURLs)
+		}
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.exchanges = append(t.exchanges, ex)
 }
 
-// addNetworkRead records destinations an external process of the op reached.
+// addNetworkRead records destinations a program the op ran has reached.
 func (t *opProvenanceTracker) addNetworkRead(urls []string) {
 	if t == nil || len(urls) == 0 {
 		return

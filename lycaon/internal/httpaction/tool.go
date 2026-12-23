@@ -292,6 +292,7 @@ func exchange(ctx context.Context, deps Deps, args map[string]any, tctx tools.To
 			opts.Output.protect(jar.Store.Values()...)
 		}
 	}
+	opts.StreamBody = opts.reportOrigin(ctx, tctx.Effects.Secrets, spec)
 	resp, listenerFact, err := send(ctx, deps, tctx, spec, outbound, jar, tokenJar, tokenJarReq, allowAddress, durationArg(args["timeout_ms"]), opts)
 	if jar != nil {
 		opts.Output.protect(jar.Store.Changes().Values()...)

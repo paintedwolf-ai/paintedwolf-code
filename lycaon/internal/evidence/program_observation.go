@@ -23,6 +23,9 @@ type ExchangeProvenance struct {
 	WrittenFiles []string
 	// WrittenTrees are directories whose whole contents the read placed.
 	WrittenTrees []string
+	// AnyOutput says that the receiver was a program, which may have put what
+	// it received in anything the operation wrote.
+	AnyOutput bool
 	// Page is the remote HTML document the read wrote to its stdout.
 	Page *DeliveredPage
 }
