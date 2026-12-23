@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS decl_files (
 	state TEXT NOT NULL CHECK(state IN ({states})),
 	error_msg TEXT NOT NULL DEFAULT '',
 	verified_seq INTEGER NOT NULL DEFAULT 0,
+	verified_by TEXT NOT NULL DEFAULT '',
 	write_gen INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ({issue_states});
@@ -242,9 +243,13 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	return metaRecord{parserVersion: parserVersion, revision: newRev, updatedAt: now}, true, nil
 }
 
+// selectFilesSQL reads decl_files for one Store. Invalidation sequences restart
+// with every Store, so one recorded by another proves nothing here.
+const selectFilesSQL = "SELECT path, revision_key, content_sha256, parser_version, state, error_msg, CASE WHEN verified_by = ? THEN verified_seq ELSE 0 END, write_gen FROM decl_files"
+
 // loadFiles loads all persisted decl_files entries and the maximum observed write_gen.
-func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, error) {
-	rows, err := db.QueryContext(ctx, "SELECT path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files")
+func loadFiles(ctx context.Context, db *sql.DB, reader string) (map[string]fileRecord, uint64, error) {
+	rows, err := db.QueryContext(ctx, selectFilesSQL, reader)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -267,14 +272,12 @@ func loadFiles(ctx context.Context, db *sql.DB) (map[string]fileRecord, uint64, 
 }
 
 // loadFilesForPaths loads persisted decl_files entries for a bounded path slice.
-func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[string]fileRecord, error) {
+func loadFilesForPaths(ctx context.Context, db *sql.DB, reader string, paths []string) (map[string]fileRecord, error) {
 	out := make(map[string]fileRecord, len(paths))
 	if len(paths) == 0 {
 		return out, nil
 	}
-	stmt, err := db.PrepareContext(ctx,
-		"SELECT path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files WHERE path = ?",
-	)
+	stmt, err := db.PrepareContext(ctx, selectFilesSQL+" WHERE path = ?")
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +285,7 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 	for _, p := range paths {
 		var rec fileRecord
 		var state string
-		err := stmt.QueryRowContext(ctx, p).Scan(
+		err := stmt.QueryRowContext(ctx, reader, p).Scan(
 			&rec.path, &rec.revisionKey, &rec.contentSHA256, &rec.parserVersion,
 			&state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen,
 		)
@@ -300,7 +303,8 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 
 // applyUpdates atomically replaces per-file declarations and removes tombstoned
 // paths in a single SQLite transaction, enforcing monotonic write_gen so an
-// older scan finishing last can never overwrite newer rows.
+// older scan finishing last can never overwrite newer rows. The revision
+// advances only when a file's facts change, not when a scan confirms them.
 func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
@@ -314,6 +318,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	defer func() { _ = tx.Rollback() }()
 
 	var publishedPaths []string
+	changed := false
 	useFastInsert := false
 	if fastInsert && len(tombstones) == 0 && len(updates) > 0 {
 		disjoint, err := batchPathsDisjoint(ctx, tx, updates)
@@ -324,6 +329,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 
 	if useFastInsert {
+		changed = true
 		publishedPaths, err = insertFilesFast(ctx, tx, parserVersion, updates)
 		if err != nil {
 			return 0, nil, err
@@ -362,20 +368,27 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 				if _, err := delRows.ExecContext(ctx, rel); err != nil {
 					return 0, nil, err
 				}
+				changed = true
 				publishedPaths = append(publishedPaths, rel)
 			}
 		}
 
 		if len(updates) > 0 {
-			checkGen, err := tx.PrepareContext(ctx, "SELECT write_gen FROM decl_files WHERE path=?")
+			current, err := tx.PrepareContext(ctx, "SELECT revision_key, content_sha256, parser_version, state, error_msg, write_gen FROM decl_files WHERE path=?")
 			if err != nil {
 				return 0, nil, err
 			}
-			defer func() { _ = checkGen.Close() }()
+			defer func() { _ = current.Close() }()
+
+			confirmFile, err := tx.PrepareContext(ctx, "UPDATE decl_files SET revision_key=?, verified_seq=?, verified_by=?, write_gen=? WHERE path=?")
+			if err != nil {
+				return 0, nil, err
+			}
+			defer func() { _ = confirmFile.Close() }()
 
 			upsertFile, err := tx.PrepareContext(ctx,
-				`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
-			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, verified_by, write_gen)
+			 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
 			   revision_key=excluded.revision_key,
 			   content_sha256=excluded.content_sha256,
@@ -383,6 +396,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			   state=excluded.state,
 			   error_msg=excluded.error_msg,
 			   verified_seq=excluded.verified_seq,
+			   verified_by=excluded.verified_by,
 			   write_gen=excluded.write_gen`)
 			if err != nil {
 				return 0, nil, err
@@ -391,22 +405,34 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 
 			batcher := newDeclRowBatcher(ctx, tx)
 			for _, u := range updates {
-				var existingGen uint64
-				err := checkGen.QueryRowContext(ctx, u.path).Scan(&existingGen)
+				var rec fileRecord
+				err := current.QueryRowContext(ctx, u.path).Scan(&rec.revisionKey, &rec.contentSHA256, &rec.parserVersion, &rec.state, &rec.errorMsg, &rec.writeGen)
 				existed := err == nil
-				if existed && existingGen > u.writeGen {
+				if existed && rec.writeGen > u.writeGen {
 					// Newer generation already published for this path: do not overwrite.
 					continue
 				}
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return 0, nil, err
 				}
+				// Declaration rows carry the file's revision key. A file without
+				// rows keeps its answer when only its key moves.
+				sameRows := u.state != DeclarationStateComplete || u.contentSHA256 != "" && rec.revisionKey == u.revisionKey
+				if existed && sameRows && rec.contentSHA256 == u.contentSHA256 &&
+					rec.parserVersion == parserVersion && rec.state == u.state && rec.errorMsg == u.errorMsg {
+					if _, err := confirmFile.ExecContext(ctx, u.revisionKey, u.verifiedSeq, u.verifiedBy, u.writeGen, u.path); err != nil {
+						return 0, nil, err
+					}
+					publishedPaths = append(publishedPaths, u.path)
+					continue
+				}
+				changed = true
 				if existed {
 					if _, err := delRows.ExecContext(ctx, u.path); err != nil {
 						return 0, nil, err
 					}
 				}
-				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.verifiedBy, u.writeGen); err != nil {
 					return 0, nil, err
 				}
 				publishedPaths = append(publishedPaths, u.path)
@@ -426,7 +452,11 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 
 	var revision uint64
 	now := time.Now().UnixNano()
-	if err := tx.QueryRowContext(ctx,
+	if !changed {
+		if err := tx.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1 AND parser_version=?", parserVersion).Scan(&revision); err != nil {
+			return 0, nil, err
+		}
+	} else if err := tx.QueryRowContext(ctx,
 		`UPDATE decl_meta SET revision=revision+1, updated_at=?, complete_snapshot=0, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, now, parserVersion,
 	).Scan(&revision); err != nil {
 		return 0, nil, err

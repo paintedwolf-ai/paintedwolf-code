@@ -169,10 +169,10 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		ProjectID: "proj-a07",
 		Root:      root,
 		Name:      "SharedDecl",
-		Extractor: NewDeclarationExtractor("fileoutline-v2"),
+		Extractor: NewDeclarationExtractor(DeclarationParserVersion + "-next"),
 	})
 	testutil.FailErr(t, "parser version upgrade", err)
-	if upgraded.Incomplete || upgraded.ParserVersion != "fileoutline-v2" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
+	if upgraded.Incomplete || upgraded.ParserVersion == DeclarationParserVersion || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
 		t.Fatalf("upgrade stats = %+v, want full rebuild on parser-version change", upgraded)
 	}
 	if len(upgraded.Rows) != 5 {

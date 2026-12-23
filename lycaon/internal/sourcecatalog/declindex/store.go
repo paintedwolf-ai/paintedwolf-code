@@ -2,6 +2,7 @@ package declindex
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -127,6 +128,7 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 		rootID:    rootID,
 		rootPath:  rootPath,
 		file:      file,
+		seqOwner:  rand.Text(),
 	}
 	s.lastUsedNano.Store(time.Now().UnixNano())
 	m.stores[key] = s
@@ -353,6 +355,8 @@ type Store struct {
 	rootPath     string
 	file         string
 	lastUsedNano atomic.Int64
+	// seqOwner names the invalidation sequence that starts with this Store.
+	seqOwner string
 
 	// writeMu serializes SQLite write transactions and parser-version resets.
 	writeMu sync.Mutex

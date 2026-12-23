@@ -102,6 +102,9 @@ func scanBatches(
 		if len(verified) == 0 {
 			return nil
 		}
+		for i := range verified {
+			verified[i].verifiedBy = store.seqOwner
+		}
 		commitCtx := context.WithoutCancel(ctx)
 		store.writeMu.Lock()
 		if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
@@ -172,7 +175,7 @@ func scanBatches(
 				chunkPaths[i] = f.Path
 			}
 			var err error
-			currentFiles, err = loadFilesForPaths(ctx, db, chunkPaths)
+			currentFiles, err = loadFilesForPaths(ctx, db, store.seqOwner, chunkPaths)
 			if err != nil {
 				return finishPipeline(err)
 			}
@@ -231,6 +234,9 @@ func scanChunk(
 		rec, ok := currentFiles[f.Path]
 		if !ok || rec.parserVersion != parserVersion || rec.verifiedSeq < verifiedSeq || !declRevisionMatches(rec.revisionKey, f) {
 			return false
+		}
+		if rec.state == DeclarationStateOversized {
+			return stillOversized(osRoot, opener, f, rec, stampOf, maxBytes)
 		}
 		if f.ContentSHA256 != "" {
 			return rec.contentSHA256 != "" && rec.contentSHA256 == f.ContentSHA256
@@ -566,13 +572,17 @@ func scanOneFile(
 		if ext.Err != nil {
 			msg = ext.Err.Error()
 		}
+		if !ext.Settled {
+			contentDigest = ""
+		}
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateError,
-			errorMsg:    msg,
-			verifiedSeq: verifiedSeq,
-			writeGen:    writeGen,
+			path:          f.Path,
+			revisionKey:   revKey,
+			contentSHA256: contentDigest,
+			state:         DeclarationStateError,
+			errorMsg:      msg,
+			verifiedSeq:   verifiedSeq,
+			writeGen:      writeGen,
 		}
 	}
 	if !ext.Supported || len(ext.Declarations) == 0 {

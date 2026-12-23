@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // DeclarationParserVersion identifies the current fileoutline + projectsource
 // declaration projection schema. Bumping this invalidates and rebuilds persisted
 // declaration rows cleanly.
-const DeclarationParserVersion = "fileoutline-v1"
+const DeclarationParserVersion = "fileoutline-v2"
 
 type fileOutlineDeclarationExtractor struct {
 	version string
@@ -77,6 +78,18 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Supported: true,
 			Partial:   true,
 			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
+			Settled:   true,
+		}
+	}
+	// A script outside the outline can declare what this file seems to lack.
+	for _, gap := range analysis.EmbeddedGaps {
+		if gap.Element == repomap.EmbedScript {
+			return declindex.DeclarationExtraction{
+				Supported: true,
+				Partial:   true,
+				Err:       fmt.Errorf("script not read in %s line %d: %s", relPath, gap.FirstLine, gap.Reason),
+				Settled:   true,
+			}
 		}
 	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)
@@ -85,6 +98,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 			Supported: true,
 			Partial:   true,
 			Err:       err,
+			Settled:   true,
 		}
 	}
 	decls := make([]declindex.ExtractedDeclaration, 0, len(symbols))

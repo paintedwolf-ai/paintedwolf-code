@@ -39,6 +39,9 @@ type DeclarationExtraction struct {
 	// were produced; partial parses must NOT certify completeness.
 	Partial bool
 	Err     error
+	// Settled reports that Err follows from the content alone, so the same
+	// bytes under the same ParserVersion need no second attempt.
+	Settled bool
 }
 
 // DeclarationExtractor extracts verified source declarations from file bytes.
@@ -214,6 +217,7 @@ type fileUpdate struct {
 	state         DeclarationState
 	errorMsg      string
 	verifiedSeq   uint64
+	verifiedBy    string
 	writeGen      uint64
 	rows          []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.

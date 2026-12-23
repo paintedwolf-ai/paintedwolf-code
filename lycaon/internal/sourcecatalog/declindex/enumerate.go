@@ -318,7 +318,7 @@ func (m *Manager) reconcileStore(
 	discoveryIncomplete bool,
 	incompleteReasons []string,
 ) (uint64, int, int, []DeclarationFileError, bool, []string, error) {
-	existing, maxGen, err := loadFiles(ctx, db)
+	existing, maxGen, err := loadFiles(ctx, db, store.seqOwner)
 	if err != nil {
 		return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
 	}
@@ -435,6 +435,9 @@ func canReuseFileRecord(
 	stampOf func(os.FileInfo) FileStamp,
 	maxBytes int64,
 ) bool {
+	if rec.state == DeclarationStateOversized {
+		return stillOversized(osRoot, opener, f, rec, stampOf, maxBytes)
+	}
 	if rec.contentSHA256 == "" {
 		return false
 	}
@@ -451,6 +454,14 @@ func canReuseFileRecord(
 		}
 	}
 	return fileMatchesPersistedDigest(osRoot, opener, f.Path, rec.revisionKey, rec.contentSHA256, stampOf, maxBytes)
+}
+
+// stillOversized confirms an oversized record from metadata alone. Its bytes
+// were never read, so there is no digest to compare.
+func stillOversized(osRoot *os.Root, opener *rootFileOpener, f DiscoveredFile, rec fileRecord, stampOf func(os.FileInfo) FileStamp, maxBytes int64) bool {
+	info, err := lstatInRoot(osRoot, opener, filepath.FromSlash(f.Path))
+	return err == nil && info.Mode().IsRegular() && info.Size() > maxBytes &&
+		FormatRevisionKey(info, stampOf(info)) == rec.revisionKey
 }
 
 func computeTombstones(
@@ -550,7 +561,7 @@ func finalizeResult(
 			}
 		}
 	} else {
-		existing, _, err := loadFiles(ctx, db)
+		existing, _, err := loadFiles(ctx, db, store.seqOwner)
 		if err != nil {
 			return DeclarationResult{}, err
 		}
