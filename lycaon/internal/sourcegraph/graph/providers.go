@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 //go:embed provider_reserved.json
@@ -207,8 +209,8 @@ func ImportReason(forms []string) string {
 // Every observable capability and coverage fallback comes from this registry.
 func capability(lang, rel string) (string, string, string) {
 	construct, status, reason := enumerated(lang, rel)
-	if forms := unboundImports[lang]; rel == "imports" && status != "inapplicable" && len(forms) > 0 {
-		return construct, "partial", ImportReason(forms)
+	if forms := unboundImports[lang]; rel == "imports" && status != relation.SupportInapplicable && len(forms) > 0 {
+		return construct, relation.SupportPartial, ImportReason(forms)
 	}
 	return construct, status, reason
 }
@@ -219,32 +221,32 @@ func enumerated(lang, rel string) (string, string, string) {
 	d := providers[lang]
 	if rel == packageRelation {
 		if p, ok := packageProviders[lang]; ok {
-			return p.construct, "partial", p.scope
+			return p.construct, relation.SupportPartial, p.scope
 		}
-		return "package_identity", "partial", "no package evidence provider"
+		return "package_identity", relation.SupportPartial, "no package evidence provider"
 	}
 	if rel == "nodes" {
-		return "syntax", "supported", ""
+		return "syntax", relation.SupportSupported, ""
 	}
 	if d.labelEdits() && rel == "definitions" {
-		return d.construct, "supported", ""
+		return d.construct, relation.SupportSupported, ""
 	}
 	if d.construct == "imported_message" && rel == "imports" {
-		return d.construct, "supported", ""
+		return d.construct, relation.SupportSupported, ""
 	}
 	if d.labelEdits() && rel == "imports" {
-		return d.construct, "inapplicable", "no imports"
+		return d.construct, relation.SupportInapplicable, "no imports"
 	}
 	if d.scope == structural && has("calls unresolved_calls call_candidates parameters arguments returns", rel) {
-		return d.construct, "inapplicable", "no ordinary callable model"
+		return d.construct, relation.SupportInapplicable, "no ordinary callable model"
 	}
 	if d.scope == lexical && has("calls unresolved_calls call_candidates definitions imports", rel) {
-		return d.construct, "supported", ""
+		return d.construct, relation.SupportSupported, ""
 	}
 	if d.scope == structural && has("refs edges", rel) {
-		return d.construct, "supported", ""
+		return d.construct, relation.SupportSupported, ""
 	}
-	return d.construct, "partial", "incomplete construct enumeration"
+	return d.construct, relation.SupportPartial, "incomplete construct enumeration"
 }
 
 func capabilities(r rows) {
@@ -270,7 +272,7 @@ func (a *analysis) recordScopeFor(file File, rel string, root Node, id string, d
 	}
 	// A call through an unbound import form is recorded in
 	// unresolved_calls, so those forms need no file-wide gap.
-	if _, status, _ := enumerated(file.Lang, rel); status == "partial" && a.request[rel] {
+	if _, status, _ := enumerated(file.Lang, rel); status == relation.SupportPartial && a.request[rel] {
 		a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // Hold the image identity for the directory's lifetime. SQLite must keep
@@ -53,7 +55,7 @@ func (d *Directory) validateImages(keys []string) error {
 }
 
 func privateSidecars(path string, readonly bool) error {
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		slot := path + suffix
 		info, err := os.Lstat(slot)
 		if errors.Is(err, os.ErrNotExist) {

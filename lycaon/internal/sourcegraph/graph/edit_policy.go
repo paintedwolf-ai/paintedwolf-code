@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type namePolicy uint8
@@ -35,17 +37,17 @@ const (
 func (d descriptor) edit(op string) (editKind, string, string) {
 	switch {
 	case d.scope == structural && op == "retarget":
-		return inapplicable, "inapplicable", "no callable sites"
+		return inapplicable, relation.SupportInapplicable, "no callable sites"
 	case d.construct == "range_selector":
-		return inapplicable, "inapplicable", "selector and built-in ownership is external"
+		return inapplicable, relation.SupportInapplicable, "selector and built-in ownership is external"
 	case d.construct == "json_pointer" && op == "references":
-		return inapplicable, "inapplicable", "document keys have no external reference model"
+		return inapplicable, relation.SupportInapplicable, "document keys have no external reference model"
 	case d.labelEdits():
-		return label, "partial", "unique document identifier and fully resolved references"
+		return label, relation.SupportPartial, "unique document identifier and fully resolved references"
 	case d.direct():
-		return callable, "partial", "closed direct functions, matching declaration signatures, no dynamic forms"
+		return callable, relation.SupportPartial, "closed direct functions, matching declaration signatures, no dynamic forms"
 	case d.scope == lexical:
-		return callable, "partial", "direct identifiers in a complete lexical scope, with a binding recheck"
+		return callable, relation.SupportPartial, "direct identifiers in a complete lexical scope, with a binding recheck"
 	}
 	return unavailable, "unsupported", "no reversible provider for this construct"
 }

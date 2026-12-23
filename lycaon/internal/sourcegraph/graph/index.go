@@ -7,6 +7,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type document struct {
@@ -134,13 +136,13 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.names[i] = pointers.pointer(d, i)
 		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["edges"] && has("object array", d.unit.nodes[v.Parent].Kind) {
-			d.edge(v.Parent, i, "member", "proven")
+			d.edge(v.Parent, i, relation.EdgeMember, "proven")
 		}
 		if a.request["nodes"] {
 			a.emit("nodes", d.ids[i], v.Kind, nullable(d.names[i]), u.file.Path, int64(v.Line), int64(v.Column), int64(v.Start), int64(v.End), d.id(v.Parent), u.file.Lang)
 		}
 		if i != 0 && a.request["edges"] {
-			d.edge(v.Parent, i, "contains", "proven")
+			d.edge(v.Parent, i, relation.EdgeContains, "proven")
 		}
 	}
 	if len(u.text) > 0 && !u.malformed {

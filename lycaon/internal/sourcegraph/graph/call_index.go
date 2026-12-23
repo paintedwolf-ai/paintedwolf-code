@@ -3,6 +3,8 @@ package graph
 import (
 	"context"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // CallTarget uses the full declaration range from repomap.DefinitionSpan,
@@ -231,7 +233,7 @@ func (x *callIndex) lookup(scope Identity, target CallTarget, limit int) CallRes
 		r.Reason = "ambiguous_calls"
 	case x.partial:
 		r.Reason = "partial_analysis"
-	case status != "supported":
+	case status != relation.SupportSupported:
 		r.Reason = "partial_language"
 	default:
 		r.Complete = true

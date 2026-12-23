@@ -4,6 +4,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type imported struct {
@@ -192,7 +194,7 @@ func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	if cert == certain && len(matched) == 1 {
 		resolution = "resolved"
 		target = matched[0].file
-		d.analysis.emit("edges", d.ids[i], matched[0].id, "imports", "proven", d.ids[i])
+		d.analysis.emit("edges", d.ids[i], matched[0].id, relation.EdgeImports, "proven", d.ids[i])
 	} else if cert == uncertainAmbiguous || len(matched) > 1 {
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")

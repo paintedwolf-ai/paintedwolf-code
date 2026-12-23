@@ -4,6 +4,8 @@ import (
 	"context"
 	"path"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 func (a *analysis) resolve(ctx context.Context, s *Source) error {
@@ -301,8 +303,8 @@ func (d *document) invoke(i int) {
 	d.observe(i, dec.id, false)
 	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
 	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), dec.id, "invokes", "proven", d.ids[i])
-	r.emit("edges", d.ids[i], dec.id, "resolves", "proven", d.ids[i])
+	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
+	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
 		if b, ok := d.analysis.bindingOf(dec); ok {
 			d.connect(i, b, args)

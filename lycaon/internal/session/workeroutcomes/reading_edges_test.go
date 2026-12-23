@@ -300,31 +300,31 @@ func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T)
 	}
 }
 
-type noFallbackSQLQueue struct {
-	*worker.SQLQueue
+type noFallbackTaskReads struct {
+	*worker.TaskReads
 	globalPendingCalls  int
 	globalCompleteCalls int
 }
 
-func (q *noFallbackSQLQueue) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+func (q *noFallbackTaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
 	q.globalPendingCalls++
 	return nil, errors.New("unexpected global ListPendingOutcomes fallback")
 }
 
-func (q *noFallbackSQLQueue) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+func (q *noFallbackTaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	if slices.Contains(status, api.WorkerStatusComplete) {
 		q.globalCompleteCalls++
 		return nil, errors.New("unexpected global ListBySession(complete) fallback")
 	}
-	return q.SQLQueue.ListBySession(ctx, projectID, sessionID, status...)
+	return q.TaskReads.ListBySession(ctx, projectID, sessionID, status...)
 }
 
-// TestSQLQueueAutomaticBoundedGenerationReads proves that actual SQLQueue
+// TestTaskReadsAutomaticBoundedGenerationReads proves that actual TaskReads
 // composition (without explicit BoundedLedger or Generations fields) resolves
 // bounded parent queries and parent generation fencing automatically across
 // ReadParent, ShouldNudge, ParentSessionRuntimeOccupied,
 // ParentSessionWorkerCycleIdle, and workeradmission.ObserveTaskDispatch.
-func TestSQLQueueAutomaticBoundedGenerationReads(t *testing.T) {
+func TestTaskReadsAutomaticBoundedGenerationReads(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
@@ -348,7 +348,7 @@ func TestSQLQueueAutomaticBoundedGenerationReads(t *testing.T) {
 	j1 := f.enqueueAndAdmit(t, w, "job-ab-1", api.WorkerStatusRunning, writeScope, "wt/ab1", nil)
 	f.settleJob(t, w, 1, j1, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusPending, "chk-ab1", true)
 
-	guarded := &noFallbackSQLQueue{SQLQueue: f.queue}
+	guarded := &noFallbackTaskReads{TaskReads: f.tasks}
 
 	// 1. Ledger-only ReadParent resolves bounded queries AND parent generation.
 	r1, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
@@ -362,7 +362,7 @@ func TestSQLQueueAutomaticBoundedGenerationReads(t *testing.T) {
 		t.Fatalf("ledger-only ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
 	}
 
-	// Mutate parent (admit parked round 2) and verify generation advances via SQLQueue.
+	// Mutate parent (admit parked round 2) and verify generation advances via TaskReads.
 	f.enqueueAndAdmit(t, w, "job-ab-2", api.WorkerStatusWaiting, readScope, "", nil)
 	r2, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
@@ -372,7 +372,7 @@ func TestSQLQueueAutomaticBoundedGenerationReads(t *testing.T) {
 	})
 	testutil.FailErr(t, "ReadParent after mutation", err)
 	if r2.Generation <= r1.Generation {
-		t.Fatalf("expected generation to advance via SQLQueue: before=%d after=%d", r1.Generation, r2.Generation)
+		t.Fatalf("expected generation to advance via TaskReads: before=%d after=%d", r1.Generation, r2.Generation)
 	}
 
 	// 2. State.ShouldNudge (without explicit BoundedLedger) uses bounded reads.
