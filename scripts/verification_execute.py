@@ -642,7 +642,7 @@ class Executor:
             return
         fresh = job["events"].failures()
         remaining = job["events"].tail.bound()
-        if remaining is not None and not fresh and not job["failures"]:
+        if remaining is not None:
             change = job["reservation"].release_excess(remaining)
             if change is not None:
                 job["result"].setdefault("released", []).append(change)

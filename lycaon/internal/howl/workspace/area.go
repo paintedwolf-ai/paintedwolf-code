@@ -57,11 +57,32 @@ type Registry interface {
 	WithInventory(context.Context, func(Inventory) error) error
 }
 
+// RecordsName is the reserved entry that holds session records. It is not a
+// root: it has no backing storage and every frame includes it.
+const RecordsName = "records.db"
+
+// PreviewPrefix is the reserved filename prefix for preview databases.
+const PreviewPrefix = "preview-"
+
+// ReservedOperand reports whether a normalized database filename collides with
+// the reserved records entry or preview-* namespace.
+func ReservedOperand(name string) bool {
+	lower := strings.ToLower(name)
+	if lower == RecordsName {
+		return true
+	}
+	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
+}
+
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {
 	Key, Name, Label string
 	root             Root
+	records          bool
 }
+
+// Records reports the reserved records entry, which has no root.
+func (e Entry) Records() bool { return e.records }
 
 type Area struct {
 	registry  Registry
@@ -101,7 +122,7 @@ func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 				return err
 			}
 		}
-		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, namespace: list.namespace}
+		frame = &Frame{area: a, epoch: inv.Generation, entries: list.entries, records: list.records, namespace: list.namespace}
 		if a.directory != nil {
 			a.directory.writes.refresh(frame)
 		}
@@ -122,12 +143,18 @@ type Frame struct {
 	epoch      int64
 	namespace  string
 	entries    []Entry
+	records    Entry
 }
 
 func (f *Frame) Namespace() string { return f.namespace }
 func (f *Frame) Epoch() int64      { return f.epoch }
-func (f *Frame) Entries() []Entry  { return append([]Entry(nil), f.entries...) }
+
+// Entries lists root entries only. The records entry is reached by name.
+func (f *Frame) Entries() []Entry { return append([]Entry(nil), f.entries...) }
 func (f *Frame) Lookup(name string) (Entry, error) {
+	if strings.EqualFold(f.records.Name, name) {
+		return f.records, nil
+	}
 	for _, e := range f.entries {
 		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
@@ -172,14 +199,17 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 		}
 		current[r.ID] = r
 	}
-	selected := make(map[string]Entry, len(f.entries))
-	for _, e := range f.entries {
+	selected := make(map[string]Entry, len(f.entries)+1)
+	for _, e := range append([]Entry{f.records}, f.entries...) {
 		selected[e.Key] = e
 	}
 	for _, k := range keys {
 		e, ok := selected[k]
 		if !ok {
 			return ErrUnavailable
+		}
+		if e.records {
+			continue
 		}
 		r, ok := current[e.root.ID]
 		if !ok || !r.Visible {
@@ -251,4 +281,25 @@ func basename(label, key string) (string, error) {
 		}
 	}
 	return b.String() + ".db", nil
+}
+
+// safeRootBase strips a trailing .db for reserved-namespace comparison and
+// moves colliding preview-* stems outside the preview-* namespace so collision
+// suffixes never remain inside preview-*.db.
+func safeRootBase(encoded string) (stem string, forcedSuffix bool) {
+	raw := strings.TrimSuffix(encoded, ".db")
+	if strings.HasSuffix(strings.ToLower(raw), ".db") {
+		trimmed := raw[:len(raw)-len(".db")]
+		if ReservedOperand(trimmed + ".db") {
+			raw = trimmed
+		}
+	}
+	lower := strings.ToLower(raw)
+	if lower == strings.TrimSuffix(RecordsName, ".db") {
+		return raw, true
+	}
+	if strings.HasPrefix(lower, PreviewPrefix) {
+		return "root-" + raw, true
+	}
+	return raw, false
 }
