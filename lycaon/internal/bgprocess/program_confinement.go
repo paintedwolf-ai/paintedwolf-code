@@ -60,14 +60,16 @@ func (proc *Process) seed(history ProgramHistory) {
 // programStages gathers a program job's stage confinement: live leases while
 // their processes run, then each stage's settled reports.
 type programStages struct {
-	live       []liveStage
+	live       []*liveStage
 	settled    confine.SandboxRefusals
 	network    []confine.EgressHost
 	transports []confine.GitTransportObservation
 }
 
+// liveStage is a stage whose process still runs. One started without a sandbox
+// has no lease.
 type liveStage struct {
-	StageLease
+	lease     StageLease
 	rulesHold func() bool
 }
 
@@ -156,8 +158,10 @@ func (proc *Process) confinementLocked() JobConfinement {
 	for i, tr := range proc.program.transports {
 		stages.transports[i] = tr.Clone()
 	}
-	for _, lease := range proc.program.live {
-		stages.settled = stages.settled.Merge(lease.Refusals())
+	for _, stage := range proc.program.live {
+		if stage.lease != nil {
+			stages.settled = stages.settled.Merge(stage.lease.Refusals())
+		}
 	}
 	var settledCopy *confine.Observation
 	if proc.settledObservation != nil {
@@ -168,12 +172,13 @@ func (proc *Process) confinementLocked() JobConfinement {
 	return JobConfinement{Boundary: proc.boundary, Report: proc.facts.Report, stages: stages, settled: settledCopy}
 }
 
-// AttachProgramStage counts an external stage's refusals toward the program
-// job that launched it. settle records the stage's final reports once its
-// process exits; until then the live lease is read. Only the first settle counts.
+// AttachProgramStage counts an external stage toward the program job that
+// launched it: its refusals, and the rules it must stay within. settle records
+// the stage's final reports once its process exits; until then the live lease
+// is read. Only the first settle counts.
 func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle string, stage ProgramStage) (settle func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)) {
 	none := func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
-	if r == nil || stage.Lease == nil {
+	if r == nil {
 		return none
 	}
 	proc, err := r.jobs.lookup(sessionID, handle)
@@ -188,17 +193,20 @@ func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle str
 	if !proc.boundary.Applied && stage.Boundary.Applied {
 		proc.boundary, proc.facts.Report = stage.Boundary, stage.Report
 	}
-	proc.program.live = append(proc.program.live, liveStage{StageLease: stage.Lease, rulesHold: stage.RulesHold})
+	live := &liveStage{lease: stage.Lease, rulesHold: stage.RulesHold}
+	proc.program.live = append(proc.program.live, live)
 	r.jobs.mu.Unlock()
-	stage.Lease.OnRefusal(func() { r.Output.refusalObserved(ctx, proc) })
-	// Refusals can arrive before the subscription.
-	if len(stage.Lease.Refusals().Refusals) > 0 {
-		r.Output.refusalObserved(ctx, proc)
+	if stage.Lease != nil {
+		stage.Lease.OnRefusal(func() { r.Output.refusalObserved(ctx, proc) })
+		// Refusals can arrive before the subscription.
+		if len(stage.Lease.Refusals().Refusals) > 0 {
+			r.Output.refusalObserved(ctx, proc)
+		}
 	}
 	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
 		r.jobs.mu.Lock()
 		defer r.jobs.mu.Unlock()
-		i := slices.IndexFunc(proc.program.live, func(live liveStage) bool { return live.StageLease == stage.Lease })
+		i := slices.Index(proc.program.live, live)
 		if i < 0 {
 			return
 		}
