@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 b29ed3137a751b42f929c3c24ad20672f6eaad6f2a218bcb51bbc97e51712fa9
+DDL SHA-256 05ea2feee11f154b752e1dce3c7b750596d8c80b27af3423449dc528308a5ef0
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -516,7 +516,7 @@ CREATE TABLE review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TE
 ## records.scan_status
 
 ```sql
-CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER NOT NULL, PRIMARY KEY(pass_id,severity));
+CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER, PRIMARY KEY(pass_id,severity));
 ```
 
 ## records.host_resources

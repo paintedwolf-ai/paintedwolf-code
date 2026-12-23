@@ -172,7 +172,7 @@ func TestApplicationScanPassMembershipVisibilityAndDatabaseFrame(t *testing.T) {
 	}
 	storedP1Proofs, err := app.scanning.Store.FullPasses.ListPassRootProofs(ctx, p1Passes[0].PassID)
 	testutil.FailErr(t, "ListPassRootProofs proj1", err)
-	sessBAudience := scanbase.BoundAudience(sessB.ID, "workflow")
+	sessBAudience := scanbase.SessionProofAudience(sessB.ID)
 	var sessBSharedProof, sessBAppProof *scanbase.PassRootProof
 	for i := range storedP1Proofs {
 		pr := &storedP1Proofs[i]
