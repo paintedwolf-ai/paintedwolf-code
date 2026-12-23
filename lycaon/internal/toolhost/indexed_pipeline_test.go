@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -47,7 +48,7 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemanticsEnv) {
 	t.Helper()
 	repochangetest.Acquire(t)
-	repochangetest.ControlStream(t, env.Dir)
+	repochangetest.ControlStream(t, env.Dir, repochange.SettleQuiet)
 	repochangetest.Watch(t, env.Dir)
 	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
 	testutil.WaitFor(t, "warm catalog index ready and complete", func() bool {

@@ -41,7 +41,7 @@ func managedScreeningFixture(t *testing.T) (*Runtime, *secretmatch.Matcher, *ses
 	testutil.FailErr(t, "build fingerprinter", err)
 	matcher.SetFingerprinter(fp)
 	b.InstallEvidence(t.Context(), matcher, fp)
-	b.SetCapabilities(secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) }))
+	b.capabilities.Store(secretcap.NewWithStore(database, values, func(root string, values []secretmatch.Remembered) { b.Harvest.Remember(root, values...) }))
 	b.BindTranscript(matcher, nil)
 	t.Cleanup(b.ReleaseRedactors)
 	return b, matcher, sessionstore.NewSQL(database), values
@@ -93,8 +93,9 @@ func TestManagedSecretsAreScreenedBeforeTranscriptPersistenceAndPublication(t *t
 	testutil.FailErr(t, "rotate project secret", err)
 	_, err = b.Capabilities().RevokeProject(t.Context(), testdbseed.DefaultProjectID, put.Metadata.Reference, owner)
 	testutil.FailErr(t, "revoke project secret", err)
-	b.SetCapabilities(secretcap.NewWithStore(database, values, nil))
-	testutil.FailErr(t, "restore evidence after restart", b.Capabilities().Reconcile(t.Context()))
+	restored := secretcap.NewWithStore(database, values, nil)
+	testutil.FailErr(t, "restore evidence after restart", restored.Reconcile(t.Context()))
+	b.capabilities.Store(restored)
 	retained, _ := llm.RedactMessageForStorage(t.Context(), matcher, wire.Message{Content: raw + " orchard-rotated-secret-only"})
 	assertManagedMessageScreened(t, retained, raw, "orchard-rotated-secret-only")
 }

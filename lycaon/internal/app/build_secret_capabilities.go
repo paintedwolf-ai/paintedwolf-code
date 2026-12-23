@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 )
@@ -17,7 +16,6 @@ func (b *serveBuilder) wireSecretCapabilities() error {
 		return err
 	}
 	service := b.security.Capabilities()
-	service.SetBaseEnvChecker(lycexec.IsBaseLaunchEnvironmentKey)
 	if b.workflows != nil && b.workflows.Manager != nil {
 		b.workflows.Manager.Asks.SetSecretCapture(func(ctx context.Context, req workflowinputs.SecretCaptureRequest) (workflowinputs.SecretCaptureResult, error) {
 			put, err := service.Put(ctx, secretcap.PutRequest{

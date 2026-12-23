@@ -400,12 +400,13 @@ func (b *serveBuilder) wireMCP() error {
 	if matcher, err := b.security.LoadMatcher(b.startup.ctx, b.startup.cfg.TestSecretMatcher); err != nil {
 		return err
 	} else {
+		capabilities := b.security.Capabilities()
 		var capturePrimer captureprojection.ManagedSecretPrimer
-		if capabilities := b.security.Capabilities(); capabilities != nil {
+		if capabilities != nil {
 			capturePrimer = capabilities.RememberProjectValues
 		}
 		captureProjector := captureprojection.New(matcher, capturePrimer)
-		if capabilities := b.security.Capabilities(); capabilities != nil {
+		if capabilities != nil {
 			captureProjector.SetManagedSecretGeneration(capabilities.ScreeningGeneration)
 		}
 		if b.interactions.Processes != nil {
@@ -446,7 +447,7 @@ func (b *serveBuilder) wireMCP() error {
 		b.security.BindTranscript(matcher, b.sessions.Manager.Runner.Transcript)
 		if b.providers.Service != nil && b.providers.Service.Registry != nil {
 			screen := llm.NewModelSecretScreen(matcher, b.security.Ask(b.execution.Host.Executor.Secrets, b.execution.Host.Authority.ApprovalsDisabled))
-			if capabilities := b.security.Capabilities(); capabilities != nil {
+			if capabilities != nil {
 				screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
 					return b.security.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
 						ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),

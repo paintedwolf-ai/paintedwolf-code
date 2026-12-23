@@ -97,7 +97,7 @@ func unboundedSymbolLegBudget(ctx context.Context, _ search.SearchBudget) (conte
 func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
 	root := t.TempDir()
-	repochangetest.ControlStream(t, root)
+	repochangetest.ControlStream(t, root, repochange.SettleQuiet)
 	return symbolProgressFixtureIn(t, root, count)
 }
 
