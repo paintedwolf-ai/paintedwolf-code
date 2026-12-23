@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const ReadReviewTool = "read_review"
@@ -31,7 +32,8 @@ func RegisterReadReviewTool(reg *tools.DefaultRegistry, view func(context.Contex
 	})
 }
 
-type reviewSummaryResult struct {
+// ReviewSummary is what the active review phase covers and still needs.
+type ReviewSummary struct {
 	RunID              string            `json:"run_id"`
 	Phase              string            `json:"phase"`
 	Revision           string            `json:"revision"`
@@ -118,63 +120,14 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 	}
 	switch view {
 	case "summary":
-		manifest, err := m.Resolver.ForRun(ctx, run)
+		summary, err := m.Summary(ctx, run)
 		if err != nil {
 			return "", err
 		}
-		phase, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || phase.ReviewLoop == nil {
+		if summary == nil {
 			return "", rejectReviewView("phase_not_review", "view")
 		}
-		vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
-		if err != nil {
-			return "", err
-		}
-		facts, err := m.Coverage.CoverageFacts(ctx, run, manifest)
-		if err != nil {
-			return "", err
-		}
-		agents, _ := runstate.EffectiveReviewAgents(run.CurrentPhase, *phase.ReviewLoop, vars)
-		work := map[string]string{}
-		for _, agent := range agents {
-			work[agent] = reviewWorkID(agent)
-		}
-		questions, err := reviewQuestions(vars, run.CurrentPhase)
-		if err != nil {
-			return "", err
-		}
-		for i := range questions {
-			questions[i].ReviewWorkID = questionReviewWorkID(questions[i].ID)
-		}
-		tasks, err := m.WorkerTasks(ctx, run.ID)
-		if err != nil {
-			return "", err
-		}
-		service := m
-		subject, err := service.subjectFromFacts(ctx, run, manifest, *phase.ReviewLoop, facts)
-		if err != nil {
-			return "", err
-		}
-		prerequisite, err := service.validate(ctx, run, *phase.ReviewLoop, *subject, tasks)
-		if err != nil {
-			return "", err
-		}
-		var nextAction any
-		if prerequisite != nil {
-			nextAction = prerequisite.Data
-		}
-		questionsRaw, err := json.Marshal(questions)
-		if err != nil {
-			return "", err
-		}
-		out = reviewSummaryResult{
-			RunID:              run.ID,
-			Phase:              run.CurrentPhase,
-			Revision:           facts.Revision,
-			WorkIDs:            work,
-			Questions:          questionsRaw,
-			ReviewPrerequisite: nextAction,
-		}
+		out = summary
 	case "assignments":
 		bindings, err := m.Records.ReviewBindings(ctx, run.ID, run.CurrentPhase, cursor, 50)
 		if err != nil {
@@ -240,4 +193,59 @@ func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.
 	}
 	raw, err := json.Marshal(out)
 	return string(raw), err
+}
+
+// Summary returns run's review summary, or nil when its phase holds no review.
+func (m *Assignments) Summary(ctx context.Context, run *api.WorkflowRun) (*ReviewSummary, error) {
+	manifest, err := m.Resolver.ForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	phase, ok := manifest.PhaseByID(run.CurrentPhase)
+	if !ok || phase.ReviewLoop == nil {
+		return nil, nil
+	}
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := m.Coverage.CoverageFacts(ctx, run, manifest)
+	if err != nil {
+		return nil, err
+	}
+	agents, _ := runstate.EffectiveReviewAgents(run.CurrentPhase, *phase.ReviewLoop, vars)
+	work := make(map[string]string, len(agents))
+	for _, agent := range agents {
+		work[agent] = reviewWorkID(agent)
+	}
+	questions, err := reviewQuestions(vars, run.CurrentPhase)
+	if err != nil {
+		return nil, err
+	}
+	for i := range questions {
+		questions[i].ReviewWorkID = questionReviewWorkID(questions[i].ID)
+	}
+	questionsRaw, err := json.Marshal(questions)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := m.WorkerTasks(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	subject, err := m.subjectFromFacts(ctx, run, manifest, *phase.ReviewLoop, facts)
+	if err != nil {
+		return nil, err
+	}
+	prerequisite, err := m.validate(ctx, run, *phase.ReviewLoop, *subject, tasks)
+	if err != nil {
+		return nil, err
+	}
+	summary := &ReviewSummary{
+		RunID: run.ID, Phase: run.CurrentPhase, Revision: facts.Revision, WorkIDs: work, Questions: questionsRaw,
+	}
+	if prerequisite != nil {
+		summary.ReviewPrerequisite = prerequisite.Data
+	}
+	return summary, nil
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
@@ -11,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -332,14 +330,12 @@ func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordina
 		RunID: run.ID,
 		Phase: run.CurrentPhase,
 	}
-	if s.assignments.Resolver != nil && s.assignments.Coverage != nil {
-		if manifest, mErr := s.assignments.Resolver.ForRun(ctx, run); mErr == nil {
-			if phase, ok := manifest.PhaseByID(run.CurrentPhase); ok && phase.ReviewLoop != nil {
-				if facts, fErr := s.assignments.Coverage.CoverageFacts(ctx, run, manifest); fErr == nil {
-					rec.Revision = facts.Revision
-				}
-			}
-		}
+	summary, err := s.assignments.Summary(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	if summary != nil {
+		rec.Revision, rec.WorkIDs, rec.Questions, rec.ReviewPrerequisite = summary.Revision, summary.WorkIDs, summary.Questions, summary.ReviewPrerequisite
 	}
 	return []coordinationrecords.ReviewRunRecord{rec}, nil
 }
@@ -485,74 +481,30 @@ func projectReviewBindingSubject(
 	}
 }
 
-// resolveReviewPathRoot binds a review fact path strictly through the
-// canonical projectroot owner and positive source bindings:
-//  1. absolute paths use projectroot.MatchRoot (most specific canonical root,
-//     independent of root slice order) and reject escaping or ambiguous roots;
-//  2. @label-qualified paths use projectroot.ParseBaselinePath and fail closed
-//     if unknown or escaping (never falling back to task roots);
-//  3. bare relative paths preserve legitimate punctuation (including ':'),
-//     reject traversal/escape, and require EVERY task ID in taskIDs to resolve
-//     to the same positive root in roots.
+// resolveReviewPathRoot binds a review fact path to its root. A bare path
+// belongs to the root every one of taskIDs ran in, or to none.
 func resolveReviewPathRoot(
 	raw string,
 	taskIDs []string,
 	taskRootByID map[string]string,
 	roots []projectroot.RootRef,
 ) (rootID, rel string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.Contains(raw, "\x00") {
-		return "", ""
-	}
-	if filepath.IsAbs(raw) {
-		root, matchedRel, ok := projectroot.MatchRoot(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || matchedRel == "" || matchedRel == "." || sandbox.HasParentTraversal(matchedRel) {
-			return "", ""
-		}
-		// Reject ambiguous duplicate roots resolving to the same most-specific depth.
-		for _, other := range roots {
-			if other.ID == root.ID {
-				continue
-			}
-			if otherRoot, otherRel, ok := projectroot.MatchRoot([]projectroot.RootRef{other}, raw); ok && otherRoot.ID != root.ID && len(otherRel) == len(matchedRel) {
-				return "", ""
-			}
-		}
-		return root.ID, matchedRel
-	}
-	slash := filepath.ToSlash(raw)
-	if strings.HasPrefix(slash, "@") {
-		root, parsedRel, ok := projectroot.ParseBaselinePath(roots, raw)
-		if !ok || strings.TrimSpace(root.ID) == "" || parsedRel == "" || parsedRel == "." || sandbox.HasParentTraversal(parsedRel) {
-			// Unbound or escaping qualified path must fail closed, never fall back to task roots.
-			return "", ""
-		}
-		return root.ID, parsedRel
-	}
-	clean := filepath.ToSlash(filepath.Clean(slash))
-	if clean == "" || clean == "." || filepath.IsAbs(clean) || sandbox.HasParentTraversal(clean) {
-		return "", ""
-	}
-	if len(taskIDs) == 0 {
-		return "", clean
+	rootID, rel, bare := projectroot.BindRecordedPath(roots, raw)
+	if !bare {
+		return rootID, rel
 	}
 	var resolved string
 	for _, tid := range taskIDs {
 		rid := strings.TrimSpace(taskRootByID[tid])
-		if rid == "" {
-			// Any unresolved task ID makes ownership incomplete: fail closed.
-			return "", clean
+		if rid == "" || resolved != "" && resolved != rid {
+			return "", rel
 		}
-		if resolved == "" {
-			resolved = rid
-		} else if resolved != rid {
-			return "", clean
-		}
+		resolved = rid
 	}
 	if _, ok := projectroot.RootRefByID(roots, resolved); !ok {
-		return "", clean
+		return "", rel
 	}
-	return resolved, clean
+	return resolved, rel
 }
 
 type appWorkflowRunSource struct {

@@ -1,7 +1,6 @@
 package toolcontext
 
 import (
-	"cmp"
 	"context"
 	"strings"
 
@@ -180,7 +179,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 			return err
 		}
 		for _, task := range tasks {
-			wid := cmp.Or(strings.TrimSpace(task.WorkerRecordID), strings.TrimSpace(task.ID))
+			wid := strings.TrimSpace(task.WorkerRecordID)
 			csid := strings.TrimSpace(task.ChildSessionID)
 			if wid != "" {
 				if children == nil {

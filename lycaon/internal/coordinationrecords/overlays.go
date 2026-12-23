@@ -104,9 +104,6 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 			RootId:       rootID,
 			Path:         p,
 			ChangeKind:   changeKind,
-			RenamedFrom:  strPtr(cleanOverlayPath(e.RenamedFrom)),
-			Added:        e.Added,
-			Deleted:      e.Deleted,
 			Complete:     boolInt64(e.Complete),
 			RowUntrusted: true,
 		})
