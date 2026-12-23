@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 
 from verification_tests.ci.workflows import workflow
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 STEP_NAME = "Write, re-put, and delete a large immutable object"
 
 
@@ -32,7 +34,8 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
         root = Path(tmp)
         stub_bin = root / "bin"
         stub_bin.mkdir()
-        (root / "scripts").mkdir()
+        (root / "scripts" / "lib").mkdir(parents=True)
+        shutil.copyfile(REPO_ROOT / "scripts/lib/download.sh", root / "scripts/lib/download.sh")
         runner_temp = root / "runner-temp"
         runner_temp.mkdir()
         log_file = root / "aws-calls.log"
@@ -64,7 +67,22 @@ def run_probe_script(script: str, *, fail_curl: bool) -> tuple[int, list[str]]:
         write_executable(
             stub_bin / "curl",
             "#!/usr/bin/env bash\n"
-            + ("exit 22\n" if fail_curl else f'printf "stub-bytes" > "{runner_temp}/public.bin"\nexit 0\n'),
+            + (
+                'printf "404"\nexit 22\n'
+                if fail_curl
+                else (
+                    'out=""\n'
+                    'while [[ $# -gt 0 ]]; do\n'
+                    '  case "$1" in\n'
+                    '    -o|--output) out="$2"; shift 2 ;;\n'
+                    '    *) shift ;;\n'
+                    '  esac\n'
+                    'done\n'
+                    'printf "stub-bytes" > "${out}"\n'
+                    'printf "200"\n'
+                    'exit 0\n'
+                )
+            ),
         )
         write_executable(
             stub_bin / "aws",

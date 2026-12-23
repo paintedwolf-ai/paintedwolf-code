@@ -3,10 +3,16 @@
 Off such a host a gated test skips, and a skip is indistinguishable from a pass, so each gate's
 inventory comes from the Go sources and each scope from what the task, plan, workflow or script runs.
 """
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
+from ci_policy.tier_reach.runs import stage_runs
+from verification_plan import expand, module_path
 from verification_tests.ci import gotests
-from verification_tests.ci.workflows import plan, taskfile, workflow
+from verification_tests.ci.workflows import ROOT, evaluate, plan, render, taskfile, workflow
 
 CONFINE_PACKAGE = "./internal/confine"
 SCANNER_RESOURCE = "testutil.MissingScannerResource"
@@ -45,7 +51,66 @@ def dead_names(scopes):
     return sorted({f"{scope.source}: {name}" for scope in scopes for name in scope.named() - live})
 
 
+def macos_selection(step, context):
+    """Capture the real step's selection without starting the test scheduler."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+        task = root / "task"
+        task.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        task.chmod(0o700)
+        env = {**os.environ, **{key: render(value, context) for key, value in step.env.items()}}
+        result = subprocess.run(["bash", "-e", "-c", step.run], cwd=root, env=env,
+                                capture_output=True, text=True, check=True)
+        target, separator, *selection = result.stdout.splitlines()
+        if (target, separator) != ("test:full", "--"):
+            raise AssertionError(result.stdout)
+        stage, = expand([target], selection)
+        return stage
+
+
 class SeatbeltScopeLaws(unittest.TestCase):
+    def test_macos_reuses_only_completed_seatbelt_cases_in_the_same_package(self):
+        steps = workflow("platform-verification").jobs["confinement"].steps
+        focus, = [step for step in steps if "test:seatbelt" in step.tasks()]
+        broad, = [step for step in steps if "test:full" in step.tasks()]
+        self.assertLess(steps.index(focus), steps.index(broad))
+        self.assertFalse(evaluate(broad.condition, {}, "cancelled"))
+        gated, = [stage for stage in expand(["test:seatbelt"]) if stage["name"] == "seatbelt:gated"]
+        pattern, = gated["flags"]
+        self.assertRegex(pattern, r"^-run=\^\(Test\w+(?:\|Test\w+)*\)\$$")
+
+        def cases(stage):
+            run = stage_runs("confinement", stage, "darwin", "arm64", {}, module_path())
+            return {(pkg, name) for pkg, names in gotests.test_functions().items()
+                    if run.selects_package(pkg.removeprefix("./"))
+                    for name in names if name.startswith("Test") and run.selects_name(name)}
+
+        def selection(outcome):
+            context = {"steps": {focus.id: {"outcome": outcome}}}
+            self.assertTrue(evaluate(broad.condition, context, "failure"))
+            return macos_selection(broad, context)
+
+        full = selection("skipped")
+        original, = expand(["test:full"], full["packages"])
+        self.assertEqual(original["options"], gated["options"])
+        self.assertEqual(original["bundled"], gated["bundled"])
+        all_cases = cases(original)
+        focused = cases(gated)
+        self.assertTrue(all_cases & focused)
+        for outcome in ("skipped", "failure", "cancelled"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(cases(selection(outcome)), all_cases)
+
+        # Go applies -skip across all selected packages. A namesake in an unrelated
+        # package must not lose its only run.
+        remainder = selection("success")
+        self.assertEqual(remainder["packages"], original["packages"])
+        self.assertEqual(remainder["flags"], [pattern.replace("-run=", "-skip=")])
+        remaining = cases(remainder)
+        self.assertTrue(remaining.isdisjoint(focused))
+        self.assertEqual(remaining | focused, all_cases | focused)
+
     def test_the_confinement_package_runs_unfiltered_and_every_catalog_leg_runs_in_full(self):
         self.assertTrue(any(scope.covers_package(CONFINE_PACKAGE) and not scope.run for scope in seatbelt_scopes()))
         commands = [command for command in taskfile()["test:seatbelt"]["cmds"]]

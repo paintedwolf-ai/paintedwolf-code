@@ -17,6 +17,7 @@ type evalHolder struct {
 	counters    *CounterStore
 	rules       *RuleSet
 	currentRule *Rule
+	facts       occurrenceFacts
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
 }
@@ -124,19 +125,22 @@ func zeroForFactType(t oarcore.FactType) any {
 
 // EvaluateCondition evaluates a standalone condition.
 func EvaluateCondition(when string, gc *GuardContext) (bool, error) {
-	return evalCondition(newEvalHolder(gc, nil, nil), when, gc)
+	ok, _, err := evalCondition(newEvalHolder(gc, nil, nil), when, gc)
+	return ok, err
 }
 
-func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, error) {
+func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, map[string]any, error) {
 	if strings.TrimSpace(when) == "" {
-		return true, nil
+		return true, nil, nil
 	}
 	holder.set(gc)
 	env, err := capabilityEnvironment(InstalledEngineDeclaration())
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return oarcore.EvaluateCondition(when, env, activation(gc), specObservationFuncs(holder))
+	facts := holder.ruleFacts(gc)
+	ok, err := oarcore.EvaluateCondition(when, env, facts, specObservationFuncs(holder))
+	return ok, facts, err
 }
 
 func capabilityEnvironment(cap *EngineDeclaration) (*oarcore.Environment, error) {
@@ -149,19 +153,21 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 	}
 	holder.set(gc)
 	var (
-		ok  bool
-		err error
+		ok    bool
+		facts map[string]any
+		err   error
 	)
 	if r.document != nil {
-		ok, err = r.document.EvaluateCondition(activation(gc), specObservationFuncs(holder))
+		facts = holder.ruleFacts(gc)
+		ok, err = r.document.EvaluateCondition(facts, specObservationFuncs(holder))
 	} else {
-		ok, err = evalCondition(holder, r.When, gc)
+		ok, facts, err = evalCondition(holder, r.When, gc)
 	}
 	switch {
 	case err == nil && strings.TrimSpace(r.When) != "":
 		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
 		recordRuleBranch(recorder, r.Qualified(), "when", -1, gc, ok)
-		observeRuleCondition(recorder, r.Qualified(), "when", r.When, r.document, holder, gc, ok)
+		observeRuleCondition(recorder, r.Qualified(), "when", r.When, r.document, holder, gc, facts, ok)
 	case err != nil:
 		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
 		observeRuleError(recorder, r.Qualified(), "when", r.When, strings.TrimSpace(r.OnError) != "", gc, err)

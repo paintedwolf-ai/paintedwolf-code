@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"modernc.org/sqlite"
 )
 
 func TestWorkTallyCountsStatementsRowsAndPeaksOfItsContextOnly(t *testing.T) {
@@ -167,5 +169,117 @@ func TestStoreWorkAdvancesSequenceAndCountsByLoop(t *testing.T) {
 	}
 	if got := workcount.Snapshot()["store_statements_by_loop"]["db_store_sequence_test"] - byLoop; got != 2 {
 		t.Fatalf("two statements under the loop counted %d", got)
+	}
+}
+
+// SQLite calls the authorizer while compiling a statement. Count the actual
+// SELECT and UPDATE operations compiled, independently of the Go work tally.
+func observePreparation(t *testing.T) (*sql.Conn, map[sqlite.AuthorizerActionCode]int) {
+	t.Helper()
+	database, err := openCounted(":memory:", nil)
+	testutil.FailErr(t, "open statement store", err)
+	conn, err := database.Conn(t.Context())
+	testutil.FailErr(t, "reserve connection", err)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release connection", conn.Close())
+		testutil.FailErr(t, "close store", database.Close())
+	})
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE sessions (id TEXT PRIMARY KEY, transcript_seq INTEGER);
+INSERT INTO sessions VALUES ('a', 0), ('b', 0);
+CREATE TABLE workflow_run_manifests (run_id TEXT PRIMARY KEY, manifest_yaml TEXT);
+INSERT INTO workflow_run_manifests VALUES ('a', 'first'), ('b', 'second');`)
+	testutil.FailErr(t, "create fixtures", err)
+	counts := make(map[sqlite.AuthorizerActionCode]int)
+	testutil.FailErr(t, "observe compilation", conn.Raw(func(raw any) error {
+		inner := raw.(*workConn).inner.(*boundedSQLiteConn).sqliteConn
+		return inner.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, _, _, _, _ string) sqlite.AuthorizerReturnCode {
+			counts[action]++
+			return sqlite.AuthorizerOK
+		})
+	}))
+	return conn, counts
+}
+
+func TestStoreReusesGeneratedStatementsAcrossTransactions(t *testing.T) {
+	conn, counts := observePreparation(t)
+	var tally WorkTally
+	ctx := WithWorkTally(t.Context(), &tally)
+	q := New(conn)
+	for _, pair := range []struct{ key, value string }{{"a", "first"}, {"b", "second"}, {"a", "first"}} {
+		testutil.FailErr(t, "advance transcript", q.BumpSessionTranscriptSeq(ctx, pair.key))
+		tx, err := conn.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin update", err)
+		testutil.FailErr(t, "temporary advance", q.WithTx(tx).BumpSessionTranscriptSeq(ctx, pair.key))
+		testutil.FailErr(t, "rollback", tx.Rollback())
+		got, err := q.GetRunManifest(ctx, pair.key)
+		testutil.FailErr(t, "read manifest", err)
+		if got != pair.value {
+			t.Fatalf("manifest = %q, want %q", got, pair.value)
+		}
+	}
+	if counts[sqlite.AuthUpdate] != 1 || counts[sqlite.AuthSelect] != 1 {
+		t.Fatalf("expected one compile per statement, got %v", counts)
+	}
+	if w := tally.Work(); w.Statements != 9 || w.RowsReturned != 3 || w.RowsChanged != 6 {
+		t.Fatalf("work across rollback and reuse = %+v", w)
+	}
+	for key, want := range map[string]int{"a": 2, "b": 1} {
+		var got int
+		testutil.FailErr(t, "read transcript", conn.QueryRowContext(ctx, "SELECT transcript_seq FROM sessions WHERE id = ?", key).Scan(&got))
+		if got != want {
+			t.Fatalf("transcript %s advanced to %d, want %d", key, got, want)
+		}
+	}
+	if counts[sqlite.AuthSelect] != 3 {
+		t.Fatalf("ad hoc reads compiled %d times, want 2", counts[sqlite.AuthSelect]-1)
+	}
+}
+
+func TestStoreKeepsOpenCursorsIndependent(t *testing.T) {
+	conn, counts := observePreparation(t)
+	ctx := t.Context()
+	rows, err := conn.QueryContext(ctx, getRunManifest, "a")
+	testutil.FailErr(t, "open cursor", err)
+	defer func() { _ = rows.Close() }()
+	q := New(conn)
+	readSecond := func() {
+		t.Helper()
+		got, err := q.GetRunManifest(ctx, "b")
+		testutil.FailErr(t, "read second manifest", err)
+		if got != "second" {
+			t.Fatalf("second manifest = %q", got)
+		}
+	}
+	readSecond()
+	if !rows.Next() {
+		t.Fatalf("missing first row, cursor error %v", rows.Err())
+	}
+	var first string
+	testutil.FailErr(t, "scan first manifest", rows.Scan(&first))
+	if first != "first" {
+		t.Fatalf("first manifest = %q", first)
+	}
+	testutil.FailErr(t, "close cursor", rows.Close())
+	readSecond()
+	if counts[sqlite.AuthSelect] != 2 {
+		t.Fatalf("compiled %d times, want one cached and one concurrent", counts[sqlite.AuthSelect])
+	}
+}
+
+func TestStoreRecoversAfterStatementErrors(t *testing.T) {
+	conn, _ := observePreparation(t)
+	ctx := t.Context()
+	q := New(conn)
+	if _, err := q.GetRunManifest(ctx, "missing"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("empty read = %v", err)
+	}
+	var missing string
+	if err := conn.QueryRowContext(ctx, getRunManifest).Scan(&missing); err == nil {
+		t.Fatal("missing argument reused a previous value")
+	}
+	got, err := q.GetRunManifest(ctx, "a")
+	testutil.FailErr(t, "read after bind error", err)
+	if got != "first" {
+		t.Fatalf("read after bind error = %q", got)
 	}
 }

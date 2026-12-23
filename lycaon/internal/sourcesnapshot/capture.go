@@ -16,13 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-// Delta capture settles through the watcher barrier up to deltaQuietWait,
-// falling back to a deltaQuietGrace timed wait when a root's barrier cannot be proven.
-const (
-	deltaQuietGrace = 150 * time.Millisecond
-	deltaQuietWait  = 750 * time.Millisecond
-)
-
 type rootCapture struct {
 	candidate *rootCandidate
 	plan      deltaPlan
@@ -44,6 +37,11 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	}
 
 	started := time.Now()
+	if req.Verify == VerifyContentOnLag {
+		req = req.forComparison(func(path string) repochange.SettleStatus {
+			return repochange.SettleRootStatus(ctx, path, deltaQuietWait)
+		})
+	}
 	unsettledWait := false
 	captures := make([]rootCapture, 0, len(req.Roots))
 	defer func() {
@@ -52,34 +50,8 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		}
 	}()
 	for _, root := range req.Roots {
-		rootReq := req
-		var plan deltaPlan
-		// Content verification reads every file; incremental capture settles the watcher first.
-		if req.Verify == VerifyContent {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
-		} else if req.Unwatched {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
-		} else {
-			switch repochange.SettleRootStatus(ctx, root.Path, deltaQuietWait) {
-			case repochange.SettleQuiet, repochange.SettleUnwatched:
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-			case repochange.SettleUnproven:
-				if req.Settle {
-					// No sentinel barrier covers every stream for this root: verify
-					// admitted content directly instead of trusting the watcher.
-					rootReq.Verify = VerifyContent
-					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
-				} else {
-					if !repochange.WaitQuiet(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
-						unsettledWait = true
-					}
-					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-				}
-			default:
-				unsettledWait = true
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-			}
-		}
+		rootReq, plan, unsettled := req.initialRead(ctx, s, root)
+		unsettledWait = unsettledWait || unsettled
 		candidate, err := s.candidate(ctx, rootReq, root, plan)
 		if err != nil {
 			return Snapshot{}, 0, false, err
@@ -393,6 +365,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 	if err != nil {
 		return Snapshot{}, 0, false, err
 	}
+	snapshot.ComparisonOnly = req.Unwatched && req.Verify == VerifyContentOnLag
 	allExact := !req.Unwatched && quality == CaptureExact
 	if !req.Unwatched {
 		_, storedManifests, err := s.load(ctx, snapshot.ID)

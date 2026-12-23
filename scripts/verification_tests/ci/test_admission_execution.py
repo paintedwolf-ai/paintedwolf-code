@@ -264,7 +264,7 @@ class AdmissionTests(unittest.TestCase):
                 pkg = module / 'p'
                 pkg.mkdir(parents=True)
                 (module / 'go.mod').write_text('module example.com/m\n')
-                main_env = {'PATH': os.environ['PATH'], 'PW_TEST_STAGE_EVENTS': str(events),
+                main_env = {**env, 'GOMAXPROCS': '1', 'GO_TEST_PARALLEL': '1', 'PW_TEST_STAGE_EVENTS': str(events),
                             'PW_TEST_SCRATCH_ROOT': str(root), 'PW_TEST_MODULE_ROOT': str(module)}
                 with patch.object(wrapper.sys, 'argv', ['go-test-exec.py', str(passing)]), \
                         patch.dict(wrapper.os.environ, main_env, clear=True), \
@@ -286,6 +286,7 @@ class AdmissionTests(unittest.TestCase):
         spec.loader.exec_module(wrapper)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            started = root / 'started'
             report_path = root / 'report.json'
             release_fifo = root / 'release.fifo'
             os.mkfifo(release_fifo)
@@ -300,6 +301,7 @@ class AdmissionTests(unittest.TestCase):
                 '        if line.startswith("VmHWM:"):\n'
                 '            return int(line.split()[1]) * 1024\n'
                 '    raise RuntimeError("VmHWM missing")\n'
+                f'Path({str(started)!r}).touch()\n'
                 'read_fd, write_fd = os.pipe()\n'
                 'pid = os.fork()\n'
                 'if pid == 0:\n'
@@ -330,6 +332,10 @@ class AdmissionTests(unittest.TestCase):
 
             def synchronized_proc_status_memory(pid):
                 nonlocal released
+                # Before exec the PID still has the test runner's address space.
+                # The fixture signals before it forks its helper.
+                if not started.exists():
+                    return None, None
                 rss, hwm = orig_proc_status_memory(pid)
                 if not released and report_path.exists() and hwm is not None:
                     released = True
@@ -387,14 +393,14 @@ class AdmissionTests(unittest.TestCase):
                 'first': {'kind': 'go', 'name': 'test:short', 'options': [], 'flags': [], 'exclude': ''},
                 'key': 'go:test:short',
                 'packages': ['example/pass', 'example/fail'],
-                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'started_at': 100,
+                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'queued_at': 100,
                            'consumers': ['req'], 'log': str(log)},
                 'result_path': result_path,
                 'events_path': events_path,
                 'events': execution.StageEvents(events_path, raw_path),
                 'failures': {},
                 'future': types.SimpleNamespace(result=lambda: 1),
-                'reservation': types.SimpleNamespace(entry={'started_at': 100}),
+                'reservation': types.SimpleNamespace(entry={'started_at': 100, 'admitted_workers': 2}),
                 'needs': [({'ticket': 'req'}, 0, {}, ['example/pass', 'example/fail'])],
             }
             execution.Executor.publish_stage(executor, job)

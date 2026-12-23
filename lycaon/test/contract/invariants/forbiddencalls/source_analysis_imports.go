@@ -36,7 +36,8 @@ func checkAnalysisImports(r *invariants.Run) {
 		dir := pending[0]
 		pending = pending[1:]
 		for _, f := range groups[dir] {
-			for imported := range f.ImportedPaths() {
+			for _, spec := range f.Syntax().Imports {
+				imported, _ := invariants.StringLit(spec.Path)
 				child, local := strings.CutPrefix(imported, g.Module+"/")
 				if !local {
 					continue
