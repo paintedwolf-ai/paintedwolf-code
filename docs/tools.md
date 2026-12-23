@@ -48,9 +48,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
-Native search utilities (`rg`, `find`, `fzf`, `readtags`) run in-process over the root-bound source catalog with no host binaries on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` preserves LF filenames; scripts piping matches onward add `--print0` for NUL-aware consumers (`xargs -0`). `readtags --project-tags -p -ne - Name` queries generated project declarations alongside `tags` files and stdin (`-t -`).
-
-Interactive and effect-capable `fzf` options stay behind host-owned ports and fail closed without a grant. Unix-socket `fzf --listen` requires Linux held-parent directory descriptors and refuses on macOS and Windows with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`; TCP `--listen` works across macOS, Linux and Windows under normal loopback/local-listen authorization. Production refuses ungranted clipboard, popup/tmux, preview/callback and history writes; isolated adapter tests inject synthetic grants only for those port contracts.
+`rg`, `find`, `fzf` and `readtags` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
 
 ### HTTP actions
 

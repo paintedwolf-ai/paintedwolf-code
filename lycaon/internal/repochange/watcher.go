@@ -21,6 +21,20 @@ import (
 
 var nextWatchContinuity atomic.Uint64
 
+// droppedWindows records event windows the kernel dropped.
+type droppedWindows struct {
+	// open holds between a dropped window and the resync that closes it.
+	open  bool
+	count int
+}
+
+// watchCapacity records that the kernel refused the last registration for lack
+// of per-user watch capacity, until a later registration succeeds.
+type watchCapacity struct {
+	reached  bool
+	reported bool
+}
+
 type worktreeWatcher struct {
 	root    string
 	stream  uint64
@@ -50,15 +64,9 @@ type worktreeWatcher struct {
 	closed          bool
 	startup         watchStartup
 	opened          Epoch
-	// overflowed holds between a dropped event window and the resync that
-	// closes it; overflows counts the windows for diagnostics.
-	overflowed bool
-	overflows  int
-	// watchLimit records that the kernel refused the last registration for
-	// lack of per-user watch capacity, until a later registration succeeds.
-	watchLimit    bool
-	limitReported bool
-	streamErrors  uint64
+	overflow        droppedWindows
+	watchLimit      watchCapacity
+	streamErrors    uint64
 	// rootInfo is the directory identity captured when the root bound; a stat
 	// failure or identity change (e.g. unmounted volume) marks the watcher faulted.
 	rootInfo os.FileInfo
@@ -178,7 +186,7 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 		w.noteRegistrationFailureLocked(path, err)
 		return addFailed
 	}
-	w.watchLimit = false
+	w.watchLimit.reached = false
 	w.watched[path] = cost
 	if w.watchOwners == nil {
 		w.watchOwners = map[string]watchConsumers{}
@@ -194,11 +202,11 @@ func (w *worktreeWatcher) noteRegistrationFailureLocked(path string, err error) 
 	if !errors.Is(err, syscall.ENOSPC) {
 		return
 	}
-	w.watchLimit = true
-	if w.limitReported {
+	w.watchLimit.reached = true
+	if w.watchLimit.reported {
 		return
 	}
-	w.limitReported = true
+	w.watchLimit.reported = true
 	slog.Debug("watch coverage will refresh on the next inventory pass", "watched_dirs", len(w.watched))
 }
 
@@ -500,8 +508,8 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
-		Complete:  !w.closed && w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Complete:  !w.closed && w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflow.count, WatchLimit: w.watchLimit.reached,
 		Incarnation: w.incarnation, Opened: w.opened, stream: w.stream,
 	}
 }
@@ -697,15 +705,15 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 // window counts as incomplete only until that delivery returns.
 func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.mu.Lock()
-	w.overflowed = true
-	w.overflows++
-	count := w.overflows
+	w.overflow.open = true
+	w.overflow.count++
+	count := w.overflow.count
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
 	Notify(ctx, Event{ProjectDir: w.notifyDir(), Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
 	w.refs.reconcile(ctx, w.addRefDir)
 	w.mu.Lock()
-	w.overflowed = false
+	w.overflow.open = false
 	w.mu.Unlock()
 }
 

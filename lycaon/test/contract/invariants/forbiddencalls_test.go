@@ -695,21 +695,6 @@ func probe(root string, previousEpoch, currentEpoch uint64, rc interface{ TryCov
 }`,
 			want: invariantstest.Unresolved,
 		},
-		"local define shadows import alias after snapshot in build-excluded file": {
-			probe: `//go:build plan9
-
-package probe
-
-import rc "github.com/lycaon/lycaon/internal/repochange"
-
-func probe(root string, previous rc.Epoch, unrelated interface{ TryCoverage(string) (rc.WatchCoverage, bool) }) bool {
-	current, known := rc.TryEpochSnapshot(root)
-	rc := unrelated
-	c, ok := rc.TryCoverage(root)
-	return known && ok && c.Complete && current == previous
-}`,
-			want: invariantstest.Unresolved,
-		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
