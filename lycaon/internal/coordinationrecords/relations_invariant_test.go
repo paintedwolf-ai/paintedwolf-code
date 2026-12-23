@@ -220,7 +220,7 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	for _, tc := range missingCases {
 		r := &recordrelations.Readers{}
 		Bind(r, tc.deps)
-		got, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
+		got, _, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%s: worker with incomplete identity saw %d review_subjects, want 0 (err=%v)", tc.name, len(got), err)
 		}
@@ -251,19 +251,19 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	src.reservations = []api.BoardReservationEntry{{Path: "shared/lock.go", JobID: "job-01", LegLabel: "leg-1"}}
 	anon := &recordrelations.Readers{}
 	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src})
-	if anonRows, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
+	if anonRows, _, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d workers rows, want 0 (err=%v)", len(anonRows), err)
 	}
-	if anonRounds, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
+	if anonRounds, _, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_rounds rows, want 0 (err=%v)", len(anonRounds), err)
 	}
-	if anonReports, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
+	if anonReports, _, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_reports rows, want 0 (err=%v)", len(anonReports), err)
 	}
-	if anonPaths, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
+	if anonPaths, _, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
 		t.Fatalf("worker with missing WorkerID saw %d worker_paths rows, want 0 (err=%v)", len(anonPaths), err)
 	}
-	if anonRes, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
+	if anonRes, _, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
 		t.Fatalf("worker with missing WorkerID saw %d path_reservations rows, want shared reservations retained (err=%v)", len(anonRes), err)
 	}
 }
