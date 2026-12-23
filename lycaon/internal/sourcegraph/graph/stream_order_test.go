@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -208,6 +209,122 @@ func TestSummaryAdmissionIgnoresFinishOrder(t *testing.T) {
 			}
 			if partial == 0 {
 				t.Error("no limit left only some files out")
+			}
+		})
+	}
+}
+
+// historyLease lists by path and prefix and has an earlier revision.
+type historyLease struct {
+	*cappedPrefixLease
+	base *lease
+}
+
+func (l *historyLease) Base(context.Context) (View, error) { return l.base, nil }
+
+// Whatever a source keeps from earlier queries, and whichever they were, the
+// next query answers as it would have alone, with room for any number of files.
+func TestAnswersIgnoreEarlierQueries(t *testing.T) {
+	const count = 34 // enough to be answered from file summaries
+	now, before := fixture(map[string]string{}), fixture(map[string]string{})
+	before.id.SnapshotID = "zero"
+	for i := range count {
+		name := fmt.Sprintf("m%02d.py", i)
+		now.data[name] = strings.Repeat(fmt.Sprintf("def exported_%d(): pass\n", i), 8)
+		before.data[name] = now.data[name] + "def removed(): pass\n"
+	}
+	type query func(context.Context, *Source) (relation.Snapshot, error)
+	whole := func(tables ...string) query {
+		return func(ctx context.Context, s *Source) (relation.Snapshot, error) { return s.Load(ctx, tables) }
+	}
+	under := func(prefix, table string) query {
+		return func(ctx context.Context, s *Source) (relation.Snapshot, error) {
+			return s.LoadPrefix(ctx, []string{table}, prefix)
+		}
+	}
+	at := func(path string) query {
+		return func(ctx context.Context, s *Source) (relation.Snapshot, error) {
+			return s.LoadPath(ctx, []string{"definitions"}, path)
+		}
+	}
+	callee := func(name string) query {
+		return func(ctx context.Context, s *Source) (relation.Snapshot, error) {
+			return s.LoadCallee(ctx, []string{"calls"}, name)
+		}
+	}
+	queries := map[string]query{
+		"files": whole("files"), "refs": whole("refs"), "nodes": whole("nodes"), "changes": whole("changes"),
+		"calls": whole("calls"), "definitions": whole("definitions"), "calls and definitions": whole("calls", "definitions"),
+		"callee": callee("lib.f"), "other callee": callee("lib.g"),
+		"path": at("m00.py"), "other path": at("m01.py"),
+		"refs under": under("m0", "refs"), "refs under other": under("m1", "refs"), "definitions under": under("m0", "definitions"),
+	}
+	ask := func(t *testing.T, limit int64, q query, earlier ...query) (answer string, left int) {
+		account := &tightBudget{limit: limit}
+		cache := NewCacheWithBudget(nil)
+		defer cache.Close()
+		view := &historyLease{&cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: now}}, before}
+		src := NewSourceWithBudget(cache, view, &finishOrderParser{delay: func(File) time.Duration { return 0 }}, account)
+		var handed []relation.Snapshot
+		var read []string
+		for _, first := range earlier {
+			snap, err := first(t.Context(), src)
+			if err != nil && !errors.Is(err, ErrLimit) {
+				t.Fatalf("limit %d: earlier query: %v", limit, err)
+			}
+			handed, read = append(handed, snap), append(read, fmt.Sprint(snap.Tables))
+		}
+		snap, err := q(t.Context(), src)
+		if err != nil && !errors.Is(err, ErrLimit) {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
+		for i, snap := range handed {
+			if fmt.Sprint(snap.Tables) != read[i] {
+				t.Errorf("limit %d: a later query changed answer %d already handed out", limit, i)
+			}
+		}
+		src.Close()
+		if account.held != 0 {
+			t.Errorf("limit %d: still holds %d bytes", limit, account.held)
+		}
+		for _, row := range snap.Tables["diagnostics"] {
+			if row[0] == "resource_limit" {
+				left++
+			}
+		}
+		if err != nil {
+			left = 1 << 20
+		}
+		return fmt.Sprint(err, snap.ContentDigest, snap.Tables), left
+	}
+	all := []query{}
+	for _, name := range slices.Sorted(maps.Keys(queries)) {
+		all = append(all, queries[name])
+	}
+	for name, q := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, allowed := range []int{0, 4, count / 2, count} {
+				low, high := int64(0), int64(1<<30)
+				for low+1 < high {
+					middle := (low + high) / 2
+					if _, left := ask(t, middle, q); left <= allowed {
+						high = middle
+					} else {
+						low = middle
+					}
+				}
+				for _, limit := range []int64{high, low} {
+					want, _ := ask(t, limit, q)
+					for earlier, first := range queries {
+						if got, _ := ask(t, limit, q, first); got != want {
+							t.Errorf("limit %d after %s:\n%.600s\nalone:\n%.600s", limit, earlier, got, want)
+						}
+					}
+					if got, _ := ask(t, limit, q, all...); got != want {
+						t.Errorf("limit %d after every query:\n%.600s\nalone:\n%.600s", limit, got, want)
+					}
+				}
 			}
 		})
 	}

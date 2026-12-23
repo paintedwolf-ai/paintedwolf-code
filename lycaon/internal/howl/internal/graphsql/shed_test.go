@@ -177,3 +177,46 @@ func TestShedAcrossGenerationChange(t *testing.T) {
 		}
 	}
 }
+
+// neighbour keeps its analysis in the account another root reads from.
+type neighbour struct {
+	account *shedding
+	rows    relation.Snapshot
+	kept    int64
+}
+
+func (n *neighbour) Load(context.Context, []string) (relation.Snapshot, error) {
+	n.account.held++
+	n.kept++
+	return n.rows, nil
+}
+func (n *neighbour) Trim() bool {
+	kept := n.kept
+	n.account.held -= kept
+	n.kept = 0
+	return kept > 0
+}
+func (n *neighbour) LoadLimited(ctx context.Context, names []string) (relation.Snapshot, error) {
+	return n.Load(ctx, names)
+}
+
+// Roots share one account. What a statement answers from one of them never
+// depends on another having been read before.
+func TestRootsAnswerAloneInOneAccount(t *testing.T) {
+	full, narrow, limited := shedSnapshots()
+	probe, _ := setup(t, &shedding{limit: 1 << 40})
+	wide, err := probe.imageCost(t.Context(), full)
+	testutil.FailErr(t, "measure image cost", err)
+	s := &shedding{answers: []answer{{full, 10 * wide}, {narrow, 2 * wide}}, limited: limited, limit: 11 * wide}
+	m, _ := setup(t, s)
+	testutil.FailErr(t, "bind another root", m.Bind("other", "other", &neighbour{account: s, rows: limited}, s))
+	for _, alias := range []string{"other", "main"} {
+		m.Begin(t.Context())
+		snap, err := m.Load(alias, []string{"calls"}, evidence.Scope{})
+		testutil.FailErr(t, "read "+alias, err)
+		if alias == "main" && len(snap.Tables["calls"]) != len(full.Tables["calls"]) {
+			t.Fatalf("after another root: %d calls, alone %d", len(snap.Tables["calls"]), len(full.Tables["calls"]))
+		}
+		m.End()
+	}
+}

@@ -147,6 +147,24 @@ func (m *Module) shed(s *scope, load loader, names []string, loaded relation.Sna
 	return snapshot, release, err
 }
 
+// yield releases what earlier statements left with roots this one has not
+// read. The roots share one account, so alias would otherwise be left less.
+func (m *Module) yield(alias string) {
+	reading := map[string]bool{alias: true}
+	for key := range m.scans {
+		reading[key.alias] = true
+	}
+	for name, other := range m.aliases {
+		if reading[name] {
+			continue
+		}
+		other.clear()
+		if limited, ok := other.source.(relation.LimitedSource); ok {
+			trimAll(limited)
+		}
+	}
+}
+
 // trimAll releases everything kept for reuse, so what a narrowed statement
 // answers never depends on what earlier ones left behind.
 func trimAll(limited relation.LimitedSource) bool {

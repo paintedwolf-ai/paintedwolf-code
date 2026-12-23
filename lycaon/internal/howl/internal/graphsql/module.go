@@ -136,6 +136,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 		return root.cache.snapshot, nil
 	}
 	root.clear()
+	m.yield(alias)
 	snapshot, err := load(m.statement, names)
 	if err != nil {
 		return relation.Snapshot{}, err

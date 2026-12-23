@@ -51,14 +51,10 @@ type pass1DefCollector struct {
 	chargeDst *[]func()
 	byFile    []pass1DefCapture
 	byPath    map[string]int
-	omissions []omission
 }
 
-func newPass1DefCollector(chargeDst *[]func()) *pass1DefCollector {
-	return &pass1DefCollector{
-		chargeDst: chargeDst,
-		byPath:    map[string]int{},
-	}
+func newPass1DefCollector() *pass1DefCollector {
+	return &pass1DefCollector{byPath: map[string]int{}}
 }
 
 func cloneSummaryDecl(d summaryDecl) summaryDecl {
@@ -370,22 +366,6 @@ func (c *pass1DefCollector) captureFile(ctx context.Context, v *summaryView, m *
 	return nil
 }
 
-func (c *pass1DefCollector) omitFile(f File, reason string) {
-	if c == nil {
-		return
-	}
-	c.omissions = append(c.omissions, omission{f, reason})
-}
-
-func (c *pass1DefCollector) releaseAll() {
-	if c == nil {
-		return
-	}
-	for _, cap := range c.byFile {
-		c.dropFile(cap.file.Path)
-	}
-}
-
 // dropFile removes one file's pass-1 captured definitions from a combined
 // calls+definitions result and releases its definition-row charge.
 func (c *pass1DefCollector) dropFile(path string) {
@@ -412,14 +392,10 @@ func (c *pass1DefCollector) dropFile(path string) {
 	}
 }
 
-// flush emits all non-dropped captured definitions and any definition-only
-// omissions into a in path order.
+// flush emits all non-dropped captured definitions into a in path order.
 func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 	if c == nil {
 		return
-	}
-	for _, gap := range c.omissions {
-		a.gap(gap.file, "definitions", gap.reason, "parse", nil, nil, nil)
 	}
 	for _, cap := range c.byFile {
 		if cap.dropped {

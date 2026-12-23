@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type cappedPathLease struct {
@@ -104,34 +106,23 @@ func TestLoadPathUsesFilesAtEvenAfterFullListing(t *testing.T) {
 	}
 }
 
-// TestSourceFileCapEnforcesListAndPathLimits verifies that Source.MaxFiles
-// controls both full-inventory admission and the path subset cache cap.
-func TestSourceFileCapEnforcesListAndPathLimits(t *testing.T) {
-	v := fixture(map[string]string{
-		"a.py": "one",
-		"b.py": "two",
-		"c.py": "three",
-	})
+// The file cap bounds one listing. It never counts the paths and prefixes
+// asked for, which would let earlier queries refuse a later one.
+func TestSourceFileCapBoundsOneListing(t *testing.T) {
+	v := fixture(map[string]string{"a.py": "one", "b.py": "two", "c.py": "three"})
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	defer c.Close()
-
-	src := NewSourceWithBudget(c, v, p, c.memory.external)
+	src := NewSourceWithBudget(c, &cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: v}}, p, c.memory.external)
 	src.MaxFiles = 2
 	defer src.Close()
 	if _, err := src.Load(t.Context(), []string{"files"}); !errors.Is(err, ErrLimit) {
-		t.Fatalf("Load(files) with 3 files and MaxFiles=2: err=%v, want ErrLimit", err)
+		t.Fatalf("three files under a cap of two: err=%v, want ErrLimit", err)
 	}
-
-	pathSrc := NewSourceWithBudget(c, &limitedLease{lease: v}, p, c.memory.external)
-	pathSrc.MaxFiles = 2
-	defer pathSrc.Close()
-	for _, name := range []string{"a.py", "b.py"} {
-		if _, err := pathSrc.LoadPath(t.Context(), []string{"files"}, name); err != nil {
-			t.Fatalf("LoadPath(%q): %v", name, err)
-		}
-	}
-	if _, err := pathSrc.LoadPath(t.Context(), []string{"files"}, "c.py"); !errors.Is(err, ErrLimit) {
-		t.Fatalf("LoadPath(c.py) past MaxFiles=2: err=%v, want ErrLimit", err)
+	for name := range v.data {
+		_, err := src.LoadPath(t.Context(), []string{"files"}, name)
+		testutil.FailErr(t, "load path "+name, err)
+		_, err = src.LoadPrefix(t.Context(), []string{"definitions"}, name)
+		testutil.FailErr(t, "load prefix "+name, err)
 	}
 }
 
@@ -269,39 +260,24 @@ func TestLoadPrefixUsesFilesUnderBeforeAndAfterFullListing(t *testing.T) {
 	}
 }
 
-// TestLoadPrefixSharesSubsetCapWithLoadPath verifies that LoadPath and
-// LoadPrefix share the Source.paths map and its MaxFiles cap without key
-// collisions between identical path and prefix strings.
-func TestLoadPrefixSharesSubsetCapWithLoadPath(t *testing.T) {
-	v := &cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: fixture(map[string]string{
-		"a.py":     "one",
-		"a.py.bak": "two",
-		"b.py":     "three",
-	})}}
+// A path and a prefix spelled the same are different questions.
+func TestPrefixIsNotAnsweredFromTheSamePath(t *testing.T) {
+	v := &cappedPrefixLease{cappedPathLease: &cappedPathLease{lease: fixture(map[string]string{"a.py": "one", "a.py.bak": "two"})}}
 	c, p := NewCacheWithBudget(nil), &countedParser{}
 	defer c.Close()
-
 	src := NewSourceWithBudget(c, v, p, c.memory.external)
-	src.MaxFiles = 2
 	defer src.Close()
-
-	if _, err := src.LoadPath(t.Context(), []string{"files"}, "a.py"); err != nil {
-		t.Fatalf("LoadPath(a.py): %v", err)
-	}
-	// Same literal string as a prefix must occupy a distinct subset entry and
-	// match both a.py and a.py.bak (not reuse the exact-path subset).
-	prefSnap, err := src.LoadPrefix(t.Context(), []string{"definitions"}, "a.py")
-	if err != nil {
-		t.Fatalf("LoadPrefix(a.py): %v", err)
-	}
-	if !slices.Contains(v.underCalls, "a.py") {
-		t.Fatalf("expected FilesUnder(a.py) call, got %v", v.underCalls)
-	}
-	if len(prefSnap.Tables["coverage"]) == 0 {
-		t.Fatal("expected coverage rows for prefix a.py")
-	}
-	// Third distinct subset exceeds shared cap MaxFiles=2.
-	if _, err := src.LoadPrefix(t.Context(), []string{"definitions"}, "b.py"); !errors.Is(err, ErrLimit) {
-		t.Fatalf("LoadPrefix(b.py) past shared cap MaxFiles=2: err=%v, want ErrLimit", err)
+	for range 2 {
+		_, err := src.LoadPath(t.Context(), []string{"definitions"}, "a.py")
+		testutil.FailErr(t, "load path", err)
+		snap, err := src.LoadPrefix(t.Context(), []string{"definitions"}, "a.py")
+		testutil.FailErr(t, "load prefix", err)
+		covered := map[any]bool{}
+		for _, row := range snap.Tables["coverage"] {
+			covered[row[0]] = true
+		}
+		if !covered["a.py"] || !covered["a.py.bak"] {
+			t.Fatalf("prefix covers %v, want both files", covered)
+		}
 	}
 }

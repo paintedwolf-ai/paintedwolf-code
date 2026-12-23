@@ -31,11 +31,7 @@ func (p *calleeProjection) release() {
 	}
 	p.released = true
 	rollbackSlice(&p.releases, 0)
-	for k, slice := range p.rows {
-		clear(slice)
-		delete(p.rows, k)
-	}
-	p.rows = nil
+	p.rows = nil // an answer handed out keeps its own reference
 }
 
 type summaryView struct {
@@ -48,25 +44,27 @@ type summaryView struct {
 	writes       pythonMutations
 	recentCallee *calleeProjection
 	liveCallees  map[*calleeProjection]bool
-	projections  map[string]rows
-	files        []*exportFile
-	byPath       map[string]*exportFile
-	modules      map[namespace][]*exportFile
-	pkgEntries   map[namespace][]pkgDeclEntry
-	goFuncs      map[goFunction][]pkgDeclEntry
-	omissions    []omission
-	visited      int
-	layout       sourceLayout
-	leftOut      leftOutIndex
-	releases     []func()
+	// collected marks an index built while gathering definition rows, which
+	// share its room. projection names the rows kept, charged from built on.
+	collected  bool
+	projection string
+	projected  rows
+	built      int
+	files      []*exportFile
+	byPath     map[string]*exportFile
+	modules    map[namespace][]*exportFile
+	pkgEntries map[namespace][]pkgDeclEntry
+	goFuncs    map[goFunction][]pkgDeclEntry
+	omissions  []omission
+	visited    int
+	layout     sourceLayout
+	leftOut    leftOutIndex
+	releases   []func()
 }
 
-func (v *summaryView) release() {
-	if v == nil {
-		return
-	}
-	v.releaseAllCallees()
-	rollbackSlice(&v.releases, 0)
+func (v *summaryView) dropProjection() {
+	v.projection, v.projected = "", nil
+	rollbackSlice(&v.releases, v.built)
 }
 
 func (v *summaryView) releaseRecentCallee() {
@@ -112,7 +110,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 		partial:     s.partial,
 		charge:      s.chargeTo,
 		liveCallees: map[*calleeProjection]bool{},
-		projections: map[string]rows{},
+		collected:   defs != nil,
 		byPath:      map[string]*exportFile{},
 		modules:     map[namespace][]*exportFile{},
 		pkgEntries:  map[namespace][]pkgDeclEntry{},
@@ -121,7 +119,7 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	}
 	defer func() {
 		if s.compact == nil {
-			v.release()
+			rollbackSlice(&v.releases, 0)
 		}
 	}()
 	if defs != nil {
@@ -142,32 +140,29 @@ func (s *Source) summaryInventory(ctx context.Context, defs *pass1DefCollector) 
 	s.cache.mu.Lock()
 	s.cache.stats.GraphVisited += uint64(visited)
 	s.cache.mu.Unlock()
+	v.built = len(v.releases)
 	s.compact = v
 	return nil
 }
 
 // prefixExportIndex returns the whole-inventory export index for prefix
-// binding, building it with pass 1 if not yet held. Returns nil when the whole
+// binding, building it before any other analysis. Returns nil when the whole
 // inventory is partial or the index does not fit the budget.
 func (s *Source) prefixExportIndex(ctx context.Context) (*summaryView, error) {
-	s.matchRoom(ctx)
-	if s.compact != nil {
-		if s.partial {
+	if err := s.list(ctx); err != nil {
+		if errors.Is(err, ErrLimit) {
 			return nil, nil
 		}
-		return s.compact, nil
-	}
-	if !s.loaded {
-		if err := s.list(ctx); err != nil {
-			if errors.Is(err, ErrLimit) {
-				return nil, nil
-			}
-			return nil, err
-		}
+		return nil, err
 	}
 	if s.partial {
+		s.dropIndex()
 		return nil, nil
 	}
+	if s.keepIndex(ctx, "prefix") {
+		return s.compact, nil
+	}
+	s.dropSubset()
 	s.dropLive()
 	if err := s.summaryInventory(ctx, nil); err != nil {
 		if errors.Is(err, ErrLimit) {
@@ -201,6 +196,7 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 		return s.Load(parent, tables)
 	}
 	defer s.mu.Unlock()
+	s.dropSubset()
 	s.dropLive()
 	return s.project(ctx, tables, name)
 }
@@ -218,10 +214,11 @@ func (s *Source) canProject(tables []string) bool {
 }
 
 func (s *Source) project(ctx context.Context, tables []string, name string) (relation.Snapshot, error) {
-	s.matchRoom(ctx)
 	if name != "" {
-		if err := s.summaryInventory(ctx, nil); err != nil {
-			return relation.Snapshot{}, err
+		if !s.keepIndex(ctx, "callee") {
+			if err := s.summaryInventory(ctx, nil); err != nil {
+				return relation.Snapshot{}, err
+			}
 		}
 		return s.projectCallee(ctx, name)
 	}
@@ -236,34 +233,37 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			which = "both"
 		}
 	}
-	if s.compact != nil {
-		if ready := s.compact.projections[which]; ready != nil {
-			if err := s.valid(ctx); err != nil {
-				return relation.Snapshot{}, err
-			}
-			return s.snapshot(ready, true, false), nil
-		}
-	}
-
 	var defs *pass1DefCollector
-	if s.compact == nil {
+	if !s.keepIndex(ctx, which) {
 		if requested["definitions"] {
-			defs = newPass1DefCollector(nil)
+			defs = newPass1DefCollector()
 		}
 		if err := s.summaryInventory(ctx, defs); err != nil {
 			return relation.Snapshot{}, err
 		}
-	} else if requested["definitions"] {
-		mark := len(s.compact.releases)
-		defs = newPass1DefCollector(&s.compact.releases)
-		if err := s.compact.collectDefinitionsPass(ctx, s, defs); err != nil {
-			defs.releaseAll()
-			rollbackSlice(&s.compact.releases, mark)
+	} else if s.compact.projection == which {
+		if err := s.valid(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
+		return s.snapshot(s.compact.projected, true, false), nil
 	}
-
-	if !requested["calls"] {
+	defer func() {
+		switch {
+		case s.compact == nil || s.compact.projection == which:
+		case defs != nil:
+			s.dropIndex()
+		default:
+			s.compact.dropProjection()
+		}
+	}()
+	var built rows
+	if requested["calls"] {
+		var err error
+		built, err = s.compact.projectPass2(ctx, s, requested, "", &s.compact.releases, defs)
+		if err != nil {
+			return relation.Snapshot{}, err
+		}
+	} else {
 		// A demand without calls emits definitions in a single pass and has no pass 2.
 		a := newAnalysis(rows{}, requested)
 		a.rows["definitions"] = nil
@@ -273,71 +273,13 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		}
 		defs.flush(s.compact, a)
 		a.finish()
-		if err := s.valid(ctx); err != nil {
-			defs.releaseAll()
-			return relation.Snapshot{}, err
-		}
-		s.compact.projections[which] = a.rows
-		return s.snapshot(a.rows, true, false), nil
-	}
-
-	mark := len(s.compact.releases)
-	defer func() {
-		if s.compact.projections[which] == nil {
-			defs.releaseAll()
-			rollbackSlice(&s.compact.releases, mark)
-		}
-	}()
-	built, err := s.compact.projectPass2(ctx, s, requested, "", &s.compact.releases, defs)
-	if err != nil {
-		return relation.Snapshot{}, err
+		built = a.rows
 	}
 	if err := s.valid(ctx); err != nil {
 		return relation.Snapshot{}, err
 	}
-	s.compact.projections[which] = built
+	s.compact.projection, s.compact.projected = which, built
 	return s.snapshot(built, true, false), nil
-}
-
-// collectDefinitionsPass reads each kept file's summary once in path order to
-// capture definition rows when the export index already exists from an earlier
-// calls or callee-scoped load.
-func (v *summaryView) collectDefinitionsPass(ctx context.Context, s *Source, defs *pass1DefCollector) error {
-	for ord, ef := range v.files {
-		if err := s.checkpoint(ctx, ord); err != nil {
-			return err
-		}
-		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
-		e, err := s.readSummaryPass(ctx, k, v.layout, false)
-		if err != nil {
-			switch {
-			case errors.Is(err, errSourceChanged):
-				defs.omitFile(ef.file, "source_changed")
-				continue
-			case errors.Is(err, ErrLimit):
-				defs.omitFile(ef.file, "resource_limit")
-				continue
-			default:
-				return err
-			}
-		}
-		m := e.module
-		if m.exports.file.Digest != ef.file.Digest || m.exports.file.Size != ef.file.Size {
-			s.cache.unpin(e)
-			defs.omitFile(ef.file, "source_changed")
-			continue
-		}
-		err = defs.captureFile(ctx, v, m)
-		s.cache.unpin(e)
-		if err != nil {
-			if errors.Is(err, ErrLimit) {
-				defs.omitFile(ef.file, "resource_limit")
-				continue
-			}
-			return err
-		}
-	}
-	return ctx.Err()
 }
 
 func (s *Source) projectCallee(ctx context.Context, name string) (relation.Snapshot, error) {

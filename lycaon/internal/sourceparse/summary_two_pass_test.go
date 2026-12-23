@@ -239,7 +239,7 @@ func TestSummaryPass2ErrLimitLeavesOtherFilesUnchanged(t *testing.T) {
 	}, 34)
 	view := snapshotView{workspace: w, rootID: "a19-p2", snapID: "1"}
 
-	// First run pass 1 cleanly by loading definitions only, then trigger one
+	// A callee nobody calls builds the index calls reads too. Then trigger one
 	// ErrLimit on the first file (a_lib.py) during pass 2 for calls.
 	cache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
 	defer cache.Close()
@@ -248,8 +248,8 @@ func TestSummaryPass2ErrLimitLeavesOtherFilesUnchanged(t *testing.T) {
 	src := graph.NewSourceWithBudget(cache, view, New(), budget)
 	defer src.Close()
 
-	_, err := src.Load(t.Context(), []string{"definitions"})
-	testutil.FailErr(t, "pass 1 definitions", err)
+	_, err := src.LoadCallee(t.Context(), []string{"calls"}, "a_lib.nobody")
+	testutil.FailErr(t, "pass 1", err)
 	arm.Store(true)
 
 	snap, err := src.Load(t.Context(), []string{"calls"})
@@ -438,15 +438,17 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 		if !sawDefChanged || !sawCallChanged {
 			t.Fatalf("callee->combined digest change must record source_changed on both definitions and calls: def=%t call=%t diags=%v", sawDefChanged, sawCallChanged, bothSnap.Tables["diagnostics"])
 		}
-		// Other files' calls to a_lib.helper still resolve via pass-1 exports.
+		// A call into the changed file resolves or its file says it is incomplete.
 		var sawUserCall bool
 		for _, row := range bothSnap.Tables["calls"] {
 			if row[2] == "z_use.py" && row[1] == "a_lib.helper" {
 				sawUserCall = true
 			}
 		}
-		if !sawUserCall {
-			t.Fatal("z_use.py call to a_lib.helper lost in callee->combined")
+		for _, row := range bothSnap.Tables["coverage"] {
+			if row[0] == "z_use.py" && row[1] == "calls" && row[2] == int64(1) && !sawUserCall {
+				t.Fatal("z_use.py claims complete calls without its call to a_lib.helper")
+			}
 		}
 	})
 

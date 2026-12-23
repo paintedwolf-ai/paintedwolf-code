@@ -19,11 +19,10 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string, naviga
 	if navigation == nil && s.live != nil && !s.live.answers(want, prefix, ext, relation.Room(ctx)) {
 		// A differently scoped analysis spends the budget differently, so
 		// reusing it would make one statement's rows depend on earlier ones.
-		// Once history or call navigation is pinned, extend monotonically
-		// unless the prefix or export-index scope itself changed.
-		if s.calls == nil && s.comparison == nil || s.live.prefix != prefix || s.live.extIndex != ext {
-			s.live = nil
-			rollbackSlice(&s.liveReleases, 0)
+		// Once call navigation is pinned, extend monotonically unless the
+		// prefix or export-index scope itself changed.
+		if s.calls == nil || s.live.prefix != prefix || s.live.extIndex != ext {
+			s.dropLive()
 		}
 	}
 	missing := demand{}

@@ -25,7 +25,8 @@ type Source struct {
 	compact                     *summaryView
 	prefixBind                  *prefixBinding
 	outer                       sourceLayout
-	paths                       map[string]*Source
+	subset                      *Source
+	subsetKey                   string
 	mu                          sync.Mutex
 	cache                       *Cache
 	transient                   relation.Budget
@@ -35,6 +36,8 @@ type Source struct {
 	version                     string
 	releases                    []func()
 	liveReleases                []func()
+	inventoryReleases           []func()
+	historyReleases             []func()
 	inventory                   []File
 	partial                     bool
 	loaded                      bool
@@ -84,17 +87,13 @@ func (s *Source) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	s.attach = nil
-	s.paths = nil
-	s.live = nil
-	rollbackSlice(&s.liveReleases, 0)
+	s.dropSubset()
+	s.dropLive()
 	s.calls = nil
 	if s.compact != nil {
-		s.compact.release()
+		s.compact.releaseAllCallees()
 	}
-	s.compact = nil
-	s.comparison = nil
-	s.base = nil
-	s.inventory = nil
+	s.dropInventory()
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
@@ -167,38 +166,63 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 
 var _ relation.PrefixSource = (*Source)(nil)
 
-// dropLive releases every analysis kept for reuse. A file index is built only
-// after it: beside another statement's analysis it would keep fewer files.
+// Everything a source keeps between queries is there to be reused, and stands
+// in the same account as the next query's work. A query first drops what it
+// would not have made itself, so an earlier one never leaves it less room. The
+// view pins the listing, bytes and history, which makes all of it repeatable.
+
+// dropSubset releases the source kept for one path or prefix.
+func (s *Source) dropSubset() {
+	if s.subset != nil {
+		_ = s.subset.Close()
+	}
+	s.subset, s.subsetKey = nil, ""
+}
+
+// dropLive releases the kept analysis and the comparison made beside it.
 func (s *Source) dropLive() {
 	s.live = nil
 	rollbackSlice(&s.liveReleases, 0)
-	s.dropOtherSubsetsLive(nil)
+	s.comparison, s.base, s.baseDigest = nil, nil, ""
+	rollbackSlice(&s.historyReleases, 0)
 }
 
-func (s *Source) dropOtherSubsetsLive(keep *Source) {
-	for _, subset := range s.paths {
-		if subset != keep {
-			subset.mu.Lock()
-			subset.live = nil
-			rollbackSlice(&subset.liveReleases, 0)
-			subset.mu.Unlock()
-		}
-	}
-}
-
-func (s *Source) dropUnusedCompact() {
-	if s.compact != nil && len(s.compact.liveCallees) == 0 {
-		s.compact.release()
+// dropIndex releases the file index. A callee's rows still being read keep
+// their own charge until that reader finishes.
+func (s *Source) dropIndex() {
+	if s.compact != nil {
+		s.compact.releaseRecentCallee()
+		rollbackSlice(&s.compact.releases, 0)
 		s.compact = nil
 	}
 }
 
-// matchRoom drops a file index built leaving different room. It kept other
-// files, and what a statement answers must not depend on an earlier one.
-func (s *Source) matchRoom(ctx context.Context) {
-	if s.compact != nil && s.compact.room != relation.Room(ctx) {
-		s.dropUnusedCompact()
+// dropInventory releases the listing and the index made from it.
+func (s *Source) dropInventory() {
+	s.dropIndex()
+	s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, "", false, false
+	rollbackSlice(&s.inventoryReleases, 0)
+}
+
+// keepIndex reports whether the file index held is the one this projection
+// would build, and drops it or what other projections added to it.
+func (s *Source) keepIndex(ctx context.Context, projection string) bool {
+	v := s.compact
+	if v == nil {
+		return false
 	}
+	collected := projection == "definitions" || projection == "both"
+	if v.room != relation.Room(ctx) || v.collected != collected || collected && v.projection != projection {
+		s.dropIndex()
+		return false
+	}
+	if v.projection != projection {
+		v.dropProjection()
+	}
+	if projection != "callee" {
+		v.releaseRecentCallee()
+	}
+	return true
 }
 
 func (s *Source) load(ctx context.Context, tables []string, prefix string) (relation.Snapshot, error) {
@@ -239,13 +263,15 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 		}
 		s.moduleRead = true
 	}
-	if body && prefix == "" && s.canProject(tables) {
-		s.dropLive()
-		return s.project(ctx, tables, "")
-	}
-	s.dropOtherSubsetsLive(nil)
-	if !body || prefix == "" || !want.bindings() {
-		s.dropUnusedCompact()
+	if body {
+		s.dropSubset()
+		if prefix == "" && s.canProject(tables) {
+			s.dropLive()
+			return s.project(ctx, tables, "")
+		}
+		if prefix == "" || !want.bindings() {
+			s.dropIndex()
+		}
 	}
 	rows := make(rows)
 	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
@@ -309,29 +335,18 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	return s.snapshot(rows, inventory || body, history), nil
 }
 
-// Trim drops the analysis retained for later statements.
+// Trim drops everything retained for later statements.
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.calls != nil || s.comparison != nil {
+	if s.closed || s.calls != nil {
 		return false
 	}
-	if s.live != nil {
-		s.live = nil
-		rollbackSlice(&s.liveReleases, 0)
-		return true
-	}
-	for _, subset := range s.paths {
-		if subset.Trim() {
-			return true
-		}
-	}
-	if s.compact != nil && len(s.compact.liveCallees) == 0 {
-		s.compact.release()
-		s.compact = nil
-		return true
-	}
-	return false
+	kept := s.loaded || s.live != nil || s.subset != nil
+	s.dropSubset()
+	s.dropLive()
+	s.dropInventory()
+	return kept
 }
 
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {
@@ -389,6 +404,8 @@ func (s *Source) list(ctx context.Context) error {
 	if s.loaded {
 		return nil
 	}
+	s.dropSubset()
+	s.dropLive()
 	files, err := s.view.Files(ctx)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return err
@@ -404,9 +421,14 @@ func (s *Source) list(ctx context.Context) error {
 		}
 		n += 512 + int64(len(f.Path)+len(f.Lang)+len(f.Digest))
 	}
-	if err := s.charge(ctx, n); err != nil {
+	if err := s.chargeTo(ctx, &s.inventoryReleases, n); err != nil {
 		return err
 	}
+	defer func() {
+		if !s.loaded {
+			s.dropInventory()
+		}
+	}()
 	s.inventory = slices.Clone(files)
 	slices.SortFunc(s.inventory, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range s.inventory {

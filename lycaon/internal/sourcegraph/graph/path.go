@@ -53,26 +53,19 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		}
 	}
 	key := "path\x00" + path
-	if subset := s.paths[key]; subset != nil {
-		return subset.Load(ctx, tables)
+	if s.subsetKey == key {
+		return s.subset.Load(ctx, tables)
 	}
-	if len(s.paths) >= s.fileCap() {
-		return relation.Snapshot{}, ErrLimit
-	}
+	s.dropSubset()
+	s.dropLive()
 	view, narrow := s.view.(PathInventory)
-	if !narrow && !s.loaded {
+	if narrow {
+		s.dropInventory()
+	} else {
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
-	}
-	mark := len(s.releases)
-	defer func() {
-		if s.paths[key] == nil {
-			s.rollback(mark)
-		}
-	}()
-	if err := s.charge(ctx, int64(1024+len(path))); err != nil {
-		return relation.Snapshot{}, err
+		s.dropIndex()
 	}
 	var files []File
 	var partial bool
@@ -96,21 +89,32 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial || !known}, s.parser, s.transient)
+	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, nil)
+}
+
+// loadSubset answers from a source over files alone and keeps it under key.
+func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, outer sourceLayout, bind *prefixBinding) (relation.Snapshot, error) {
+	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+	defer func() {
+		if s.subset != subset {
+			_ = subset.Close()
+		}
+	}()
 	subset.MaxFiles = s.MaxFiles
 	subset.outer = outer
-	s.releases = append(s.releases, func() { _ = subset.Close() })
+	subset.prefixBind = bind
+	if err := subset.charge(ctx, int64(1024+len(key))); err != nil {
+		return relation.Snapshot{}, err
+	}
 	result, err := subset.Load(ctx, tables)
+	s.callRowsBuilt += subset.CallRowsBuilt()
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
 	if result.ID != s.id.SnapshotID {
 		return relation.Snapshot{}, ErrRevoked
 	}
-	if s.paths == nil {
-		s.paths = make(map[string]*Source)
-	}
-	s.paths[key] = subset
+	s.subset, s.subsetKey = subset, key
 	return result, nil
 }
 
@@ -146,8 +150,8 @@ func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string)
 
 func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tables []string, prefix string) (relation.Snapshot, error) {
 	want := closure(tables)
-	s.live = nil
-	rollbackSlice(&s.liveReleases, 0)
+	key := "prefix\x00" + asciiLower(prefix)
+	s.dropLive()
 	var ext *summaryView
 	if want.bindings() {
 		var err error
@@ -155,16 +159,16 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 		if err != nil {
 			return relation.Snapshot{}, err
 		}
-	} else {
-		s.dropUnusedCompact()
+	} else if s.loaded {
+		s.dropSubset()
+		s.dropInventory()
 	}
-	key := "prefix\x00" + asciiLower(prefix)
-	if subset := s.paths[key]; subset != nil {
-		s.dropOtherSubsetsLive(subset)
-		subset.prefixBind = &prefixBinding{prefix: prefix, index: ext}
-		before := subset.CallRowsBuilt()
-		result, err := subset.Load(ctx, tables)
-		s.callRowsBuilt += subset.CallRowsBuilt() - before
+	bind := &prefixBinding{prefix: prefix, index: ext}
+	if s.subsetKey == key {
+		s.subset.prefixBind = bind
+		before := s.subset.CallRowsBuilt()
+		result, err := s.subset.Load(ctx, tables)
+		s.callRowsBuilt += s.subset.CallRowsBuilt() - before
 		if err != nil {
 			return relation.Snapshot{}, err
 		}
@@ -173,19 +177,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 		}
 		return result, nil
 	}
-	s.dropOtherSubsetsLive(nil)
-	if len(s.paths) >= s.fileCap() {
-		return relation.Snapshot{}, ErrLimit
-	}
-	mark := len(s.releases)
-	defer func() {
-		if s.paths[key] == nil {
-			s.rollback(mark)
-		}
-	}()
-	if err := s.charge(ctx, int64(1024+len(prefix))); err != nil {
-		return relation.Snapshot{}, err
-	}
+	s.dropSubset()
 	files, err := view.FilesUnder(ctx, prefix)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return relation.Snapshot{}, err
@@ -203,24 +195,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial || !known}, s.parser, s.transient)
-	subset.MaxFiles = s.MaxFiles
-	subset.outer = outer
-	subset.prefixBind = &prefixBinding{prefix: prefix, index: ext}
-	s.releases = append(s.releases, func() { _ = subset.Close() })
-	result, err := subset.Load(ctx, tables)
-	s.callRowsBuilt += subset.CallRowsBuilt()
-	if err != nil {
-		return relation.Snapshot{}, err
-	}
-	if result.ID != s.id.SnapshotID {
-		return relation.Snapshot{}, ErrRevoked
-	}
-	if s.paths == nil {
-		s.paths = make(map[string]*Source)
-	}
-	s.paths[key] = subset
-	return result, nil
+	return s.loadSubset(ctx, key, tables, files, partial || !known, outer, bind)
 }
 
 // outerLayout finds the layout markers outside files that decide how they are
