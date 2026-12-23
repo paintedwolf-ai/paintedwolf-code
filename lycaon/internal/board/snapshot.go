@@ -256,10 +256,10 @@ func compareAssessmentMembers(ctx context.Context, comparer ScanComparer, previo
 
 func (b *SnapshotBuilder) loadGit(ctx context.Context, projectID, projectDir string, roots []projectroot.RootRef) (*api.BoardGitSlice, bool, []repochange.Source) {
 	if strings.TrimSpace(projectDir) == "" {
-		return nil, false, ""
+		return nil, false, nil
 	}
 	if b.StatusCache == nil && b.Git == nil {
-		return nil, false, ""
+		return nil, false, nil
 	}
 
 	activeRootID := rootIDForPath(roots, projectDir)
@@ -307,7 +307,7 @@ func (b *SnapshotBuilder) loadGit(ctx context.Context, projectID, projectDir str
 				RepoID:    repo.ID,
 				Label:     repo.Label,
 				Others:    []api.BoardGitRepoLine{},
-			}, true, ""
+			}, true, nil
 		}
 	}
 
@@ -394,15 +394,15 @@ func (b *SnapshotBuilder) gitStatus(ctx context.Context, dir string) (*git.GitSt
 	if b.StatusCache != nil {
 		cached, found, e := b.StatusCache.PeekOrRevalidate(ctx, dir)
 		if !found {
-			return nil, false, "", e
+			return nil, false, nil, e
 		}
 		return cached.Status, cached.CacheHit, cached.ChangeSignal, e
 	}
 	if b.Git != nil {
 		st, err := b.Git.Status(ctx, dir)
-		return st, false, "", err
+		return st, false, nil, err
 	}
-	return nil, false, "", nil
+	return nil, false, nil, nil
 }
 
 func rootIDForPath(roots []projectroot.RootRef, path string) string {
