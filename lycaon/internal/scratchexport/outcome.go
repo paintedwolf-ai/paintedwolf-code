@@ -7,18 +7,18 @@ import (
 
 // Receipt describes a completed scratch export publication.
 type Receipt struct {
-	SavedPath         string      `json:"path"`
-	RelPath           string      `json:"rel_path"`
-	Format            Format      `json:"format"`
-	Bytes             int64       `json:"bytes"`
-	SHA256            string      `json:"sha256"`
-	Complete          bool        `json:"complete"`
-	Lines             *int64      `json:"lines,omitempty"`
-	Rows              *int64      `json:"rows,omitempty"`
-	OriginalTotal     *int64      `json:"original_total,omitempty"`
-	ProducerTruncated bool        `json:"producer_truncated,omitempty"`
-	ExportTruncated   bool        `json:"export_truncated,omitempty"`
-	Continuation      any         `json:"continuation,omitempty"`
+	SavedPath         string `json:"path"`
+	RelPath           string `json:"rel_path"`
+	Format            Format `json:"format"`
+	Bytes             int64  `json:"bytes"`
+	SHA256            string `json:"sha256"`
+	Complete          bool   `json:"complete"`
+	Lines             *int64 `json:"lines,omitempty"`
+	Rows              *int64 `json:"rows,omitempty"`
+	OriginalTotal     *int64 `json:"original_total,omitempty"`
+	ProducerTruncated bool   `json:"producer_truncated,omitempty"`
+	ExportTruncated   bool   `json:"export_truncated,omitempty"`
+	Continuation      any    `json:"continuation,omitempty"`
 }
 
 // ExportOutcome is what an invocation's save_as did. ResponseBody is the reply
