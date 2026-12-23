@@ -495,7 +495,7 @@ func waitBuiltin(jobs *SessionJobs, port WatchBuiltinPort, maxSleep func(context
 			}
 			res, wRef, err := port.WaitQuery(ctx, parsed, request.Wait, capDuration)
 			if wRef != nil {
-				return refusedResult(wRef.Code), watchRefusalRejection("wait", wRef)
+				return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("wait", wRef)
 			}
 			if err != nil {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -642,7 +642,7 @@ func subscribeBuiltin(port WatchBuiltinPort) commandprogram.OperationDispatcher 
 		}
 		res, sRef, err := port.Subscribe(ctx, parsed)
 		if sRef != nil {
-			return refusedResult(sRef.Code), watchRefusalRejection("subscribe", sRef)
+			return refusedResult(policycode.WatchQueryUnwatchable), watchRefusalRejection("subscribe", sRef)
 		}
 		if err != nil {
 			return ownerFailure(err), err
