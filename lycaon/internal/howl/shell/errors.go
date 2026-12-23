@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"modernc.org/sqlite"
@@ -49,6 +50,9 @@ const (
 	RecordsCopyRefused    ErrorKind = "records_copy_refused"
 	DatabaseHostOwned     ErrorKind = "database_host_owned"
 	PlanInvalid           ErrorKind = "plan_invalid"
+	// RecordsHeld is a record write that gave up waiting for an earlier commit
+	// on the same records. Nothing was applied.
+	RecordsHeld ErrorKind = "records_held"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -93,72 +97,30 @@ func RecordsCopy(err error) (*CopyRefusedError, bool) {
 	return refused, ok
 }
 
-// HostOwnedRefusal carries the table and host-owned column of a
-// COMMAND_DATABASE_HOST_OWNED refusal.
-type HostOwnedRefusal struct {
-	Table  string
-	Column string
-}
-
-func (e *HostOwnedRefusal) Error() string {
-	return fmt.Sprintf("host-owned column %s.%s cannot be written", e.Table, e.Column)
-}
-
-// RequestInvalidRefusal carries the structured reason, table, optional row ID,
-// and optional trigger name of a COMMAND_PLAN_INVALID refusal.
-type RequestInvalidRefusal struct {
-	Table   string
-	Reason  string
-	RowID   string
-	Trigger string
-}
-
-func (e *RequestInvalidRefusal) Error() string {
-	if e.Trigger != "" {
-		return fmt.Sprintf("request write to %s refused (%s, trigger %s)", e.Table, e.Reason, e.Trigger)
-	}
-	if e.RowID != "" {
-		return fmt.Sprintf("request write to %s refused (%s, row %s)", e.Table, e.Reason, e.RowID)
-	}
-	if e.Table != "" {
-		return fmt.Sprintf("request write to %s refused (%s)", e.Table, e.Reason)
-	}
-	return fmt.Sprintf("request write refused (%s)", e.Reason)
-}
-
 // DatabaseHostOwnedRefusal returns the table and host-owned column named by a
 // COMMAND_DATABASE_HOST_OWNED refusal.
-func DatabaseHostOwnedRefusal(err error) (*HostOwnedRefusal, bool) {
-	var public *HostOwnedRefusal
-	if errors.As(err, &public) {
-		return public, true
-	}
-	var hostOwned *admit.HostOwnedError
+func DatabaseHostOwnedRefusal(err error) (*recordrelations.HostOwnedError, bool) {
+	var hostOwned *recordrelations.HostOwnedError
 	if errors.As(err, &hostOwned) {
-		return &HostOwnedRefusal{Table: hostOwned.Table, Column: hostOwned.Column}, true
+		return hostOwned, true
 	}
 	var refusal *admit.Refusal
 	if errors.As(err, &refusal) && refusal.HostOwned != nil {
-		return &HostOwnedRefusal{Table: refusal.HostOwned.Table, Column: refusal.HostOwned.Column}, true
+		return refusal.HostOwned, true
 	}
 	return nil, false
 }
 
 // PlanInvalidRefusal returns the structured reason, table, optional row ID,
 // and optional trigger name from a COMMAND_PLAN_INVALID refusal.
-func PlanInvalidRefusal(err error) (*RequestInvalidRefusal, bool) {
-	var public *RequestInvalidRefusal
-	if errors.As(err, &public) {
-		return public, true
-	}
-	var invalid *admit.RequestInvalidError
+func PlanInvalidRefusal(err error) (*recordrelations.RequestInvalidError, bool) {
+	var invalid *recordrelations.RequestInvalidError
 	if errors.As(err, &invalid) {
-		return &RequestInvalidRefusal{Table: invalid.Table, Reason: invalid.Reason, RowID: invalid.RowID, Trigger: invalid.Trigger}, true
+		return invalid, true
 	}
 	var refusal *admit.Refusal
 	if errors.As(err, &refusal) && refusal.RequestInvalid != nil {
-		inv := refusal.RequestInvalid
-		return &RequestInvalidRefusal{Table: inv.Table, Reason: inv.Reason, RowID: inv.RowID, Trigger: inv.Trigger}, true
+		return refusal.RequestInvalid, true
 	}
 	return nil, false
 }
@@ -188,6 +150,10 @@ func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(m
 func Kind(err error) ErrorKind {
 	if err == nil {
 		return ""
+	}
+	// A refusal or a cancellation beside it must not hide an unknown outcome.
+	if errors.Is(err, recordcommits.ErrUncertain) {
+		return Uncertain
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
 		return Interrupted

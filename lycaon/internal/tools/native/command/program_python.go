@@ -33,6 +33,8 @@ type PythonExecutionRequest struct {
 	RootPath string
 	RootID   string
 	ToolCtx  tools.ToolContext
+	// ExecutionID is the dispatched command's own.
+	ExecutionID string
 }
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
@@ -150,13 +152,14 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
-		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Root.Path,
-		RootID:   rootID,
-		CWD:      rel,
-		Env:      env,
-		Stdin:    streams.Input,
-		ToolCtx:  tc,
+		ExecutionID: request.Invocation.Identity.ExecutionID,
+		ReadOnly:    readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath:    cwd.Root.Path,
+		RootID:      rootID,
+		CWD:         rel,
+		Env:         env,
+		Stdin:       streams.Input,
+		ToolCtx:     tc,
 	}
 	if err := configure(&req); err != nil {
 		return refusedResult("COMMAND_OPERAND_INVALID"), err

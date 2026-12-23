@@ -115,6 +115,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			Refusal:        databaseGuestRefusal,
 			OperationID:    execution,
 			RecordRequests: tc.Host.RecordRequests,
+			ToolCallID:     tc.Identity.ToolCallID,
 		}, nil
 	}
 }

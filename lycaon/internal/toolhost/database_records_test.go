@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -33,9 +31,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -691,135 +691,9 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	}
 }
 
-type outerCmdDeferredSettler struct {
-	mu                   sync.Mutex
-	reservations         map[string]shell.Reservation
-	decisions            map[string]shell.SettlementOutcome
-	applied              []string
-	applyCalls           int
-	reserveCalls         int
-	deferredDuringSecond int
-	applyErr             error
-	applyErrOnce         bool
-}
-
-func (s *outerCmdDeferredSettler) key(r shell.CommitReceipt) string {
-	return fmt.Sprintf("%s|%d", r.OperationID, r.Ordinal)
-}
-
-func (s *outerCmdDeferredSettler) LookupDecision(_ context.Context, r shell.CommitReceipt) (shell.SettlementOutcome, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out, ok := s.decisions[s.key(r)]
-	return out, ok, nil
-}
-
-func (s *outerCmdDeferredSettler) Approve(context.Context, shell.CommitReceipt, []shell.StagedMutation) error {
-	return nil
-}
-
-func (s *outerCmdDeferredSettler) ReserveAndValidate(_ context.Context, r shell.CommitReceipt, muts []shell.StagedMutation) (shell.Reservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.reserveCalls++
-	if s.reserveCalls == 2 {
-		s.deferredDuringSecond = s.applyCalls
-	}
-	res := shell.Reservation{
-		Receipt:    r,
-		Phase:      shell.ReservationPrepared,
-		Deferred:   muts,
-		CommitDone: true,
-	}
-	s.reservations[s.key(r)] = res
-	return res, nil
-}
-
-func (s *outerCmdDeferredSettler) CommitReservation(_ context.Context, r shell.CommitReceipt) (shell.Reservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res := s.reservations[s.key(r)]
-	res.Phase = shell.ReservationCommitted
-	s.reservations[s.key(r)] = res
-	return res, nil
-}
-
-func (s *outerCmdDeferredSettler) ApplyCommit(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
-	return shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: r.DeferredDone}, nil
-}
-
-func (s *outerCmdDeferredSettler) ApplyDeferred(_ context.Context, r shell.Reservation) (shell.SettlementOutcome, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.applyErr != nil {
-		err := s.applyErr
-		if s.applyErrOnce {
-			s.applyErr = nil
-		}
-		return shell.SettlementOutcome{Receipt: r.Receipt, Status: "pending", CommitDone: true, DeferredDone: false}, err
-	}
-	s.applyCalls++
-	for _, m := range r.Deferred {
-		name, _ := m.Values["name"].(string)
-		s.applied = append(s.applied, name)
-	}
-	out := shell.SettlementOutcome{Receipt: r.Receipt, Status: "applied", CommitDone: true, DeferredDone: true}
-	s.decisions[s.key(r.Receipt)] = out
-	delete(s.reservations, s.key(r.Receipt))
-	return out, nil
-}
-
-func (s *outerCmdDeferredSettler) ListAbandonedReservations(_ context.Context, scope shell.RecoveryScope) ([]shell.Reservation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []shell.Reservation
-	for _, r := range s.reservations {
-		if scope.SessionID != "" && r.Receipt.SessionID != scope.SessionID {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out, nil
-}
-
-func (s *outerCmdDeferredSettler) ClaimReservation(_ context.Context, receipt shell.CommitReceipt, scope shell.RecoveryScope) (shell.Reservation, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := s.key(receipt)
-	r, ok := s.reservations[k]
-	if !ok {
-		return shell.Reservation{}, false, nil
-	}
-	r.ClaimOwner = scope.OwnerID
-	r.ClaimFence = scope.Fence
-	s.reservations[k] = r
-	return r, true, nil
-}
-
-func (s *outerCmdDeferredSettler) HasCommitWitness(_ context.Context, _ shell.CommitReceipt) (bool, error) {
-	return false, nil
-}
-
-func (s *outerCmdDeferredSettler) RecordRecoveryFailureAndRelease(_ context.Context, r shell.Reservation, out shell.SettlementOutcome, _ error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.decisions[s.key(r.Receipt)] = out
-	delete(s.reservations, s.key(r.Receipt))
-	return nil
-}
-
-func (s *outerCmdDeferredSettler) ReleaseReservation(_ context.Context, r shell.CommitReceipt) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.reservations, s.key(r))
-	return nil
-}
-
-// TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError proves that
-// in a real multi-program command (`sqlite3 ... && sqlite3 ... && false`),
-// deferred invocation_end requests do not settle when the first sqlite3 returns
-// and instead settle once at outer command completion even after a later error.
-func TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError(t *testing.T) {
+// recordWriteFixture runs commands that may write session records.
+func recordWriteFixture(t *testing.T) (*programtest.Fixture, *recordcommitstest.Bench) {
+	t.Helper()
 	f, _, _, _ := recordsFixture(t, []string{"root"})
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
@@ -829,152 +703,52 @@ func TestCommandOuterInvocationSettlesTwoSQLiteProgramsAfterLaterError(t *testin
 			Records:        []recordrelations.Kind{"session", "root"},
 		}}
 	})
-	settler := &outerCmdDeferredSettler{
-		reservations: map[string]shell.Reservation{},
-		decisions:    map[string]shell.SettlementOutcome{},
-	}
-	var seq int
-	minter := func(context.Context, string, string) (any, error) {
-		seq++
-		return fmt.Sprintf("cmd-res-%d", seq), nil
-	}
-	spec := recordrelations.WriteSpec{
-		Relation:      recordrelations.HostResources,
-		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
-		HostColumns:   []string{"id"},
-		PermanentRows: true,
-		IDColumn:      "id",
-		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
-		Settles:       recordrelations.SettleInvocationEnd,
-		Effect:        recordrelations.EffectHostState,
-	}
-	baseConfigure := f.Configure
+	bench := recordcommitstest.New(t, f.Session)
+	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
-		baseConfigure(tc)
-		tc.Host.RecordReaders = &recordrelations.Readers{
-			HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
-				return nil, nil
-			},
-		}
-		tc.Host.RecordRequests = &shell.RecordRequestHost{
-			SessionID:          f.Session,
-			SessionIncarnation: "inc-1",
-			Principal:          "worker-1",
-			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
-			IDMinter:           minter,
-			RequestSettler:     settler,
-		}
+		configure(tc)
+		tc.Host.RecordReaders = bench.Readers()
+		tc.Host.RecordRequests = &shell.RecordRequestHost{Store: bench.Store, SessionID: f.Session, Principal: "worker", WritableRecords: recordcommitstest.Specs(), IDMinter: bench.Mint}
 	}
+	return f, bench
+}
 
-	records := `"$db/` + workspace.RecordsName + `"`
-	script := `sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-1')" && sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-2')" && false`
-	got := callComposedProgram(t, f, script)
+func insertResource(name string) string {
+	return `sqlite3 "$db/` + workspace.RecordsName + `" "INSERT INTO host_resources(name) VALUES ('` + name + `')"`
+}
+
+// End-of-call requests wait for the whole command, through every sqlite3 in it
+// and a later failure, and then run once.
+func TestCommandSettlesEndOfCallRequestsAfterItsLastProgram(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	got := callComposedProgram(t, f, insertResource("one")+" && "+insertResource("two")+" && false")
 	if got.Status == 0 {
-		t.Fatalf("expected non-zero status from trailing false, got status=%d stdout=%q stderr=%q", got.Status, got.Stdout, got.Stderr)
+		t.Fatalf("the trailing false succeeded: %+v", got)
 	}
-	if settler.reserveCalls != 2 {
-		t.Fatalf("reserveCalls=%d, want 2", settler.reserveCalls)
-	}
-	if settler.deferredDuringSecond != 0 {
-		t.Fatalf("first sqlite3 settled invocation_end prematurely before second sqlite3 ran: %d", settler.deferredDuringSecond)
-	}
-	if settler.applyCalls != 2 || strings.Join(settler.applied, ",") != "cmd-1,cmd-2" {
-		t.Fatalf("outer command completion settlement: calls=%d applied=%v, want 2 [cmd-1,cmd-2]", settler.applyCalls, settler.applied)
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"one", "two"}) || len(bench.Unsettled()) != 0 {
+		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
 	}
 }
 
-// TestCommandOuterInvocationSurfacesFailedSettlementAndRecoversOnce proves that
-// a failed SettleInvocationEnd at outer command completion is surfaced through
-// both the command result error and OnInvocationEnd, leaves the durable
-// reservation intact, and startup recovery applies it exactly once.
-func TestCommandOuterInvocationSurfacesFailedSettlementAndRecoversOnce(t *testing.T) {
-	f, _, _, _ := recordsFixture(t, []string{"root"})
-	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{
-			ID:             "fixture",
-			Tools:          map[string]bool{"command": true},
-			CommandEffects: toolcontract.AllCommandEffects(),
-			Records:        []recordrelations.Kind{"session", "root"},
-		}}
-	})
-	settleFail := errors.New("deferred service temporarily unavailable")
-	settler := &outerCmdDeferredSettler{
-		reservations: map[string]shell.Reservation{},
-		decisions:    map[string]shell.SettlementOutcome{},
-		applyErr:     settleFail,
-		applyErrOnce: true,
+// A failure at the end of the command reaches its result, and recovery applies
+// the requests once.
+func TestCommandReportsUnsettledEndOfCallRequests(t *testing.T) {
+	f, bench := recordWriteFixture(t)
+	// The commit is the first durable step and the end of the call the second.
+	bench.Faults.Arm(2, recordcommitstest.FailBefore)
+	_, err := f.Call(t, t.Context(), insertResource("late"))
+	var stop *toolrejection.ToolReject
+	if !errors.As(err, &stop) || stop.Code != DatabaseStateUnverifiedCode {
+		t.Fatalf("command result %v", err)
 	}
-	var seq int
-	minter := func(context.Context, string, string) (any, error) {
-		seq++
-		return fmt.Sprintf("cmd-fail-%d", seq), nil
+	if applied := bench.Effects(recordcommitstest.Resources, ""); len(applied) != 0 || !slices.Equal(bench.Unsettled(), []string{"committed:"}) {
+		t.Fatalf("applied %v, unsettled %v", applied, bench.Unsettled())
 	}
-	spec := recordrelations.WriteSpec{
-		Relation:      recordrelations.HostResources,
-		Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert},
-		HostColumns:   []string{"id"},
-		PermanentRows: true,
-		IDColumn:      "id",
-		Defaults:      map[string]any{"kind": "deferred", "status": "pending", "host_support": "supported", "connection_mode": "local", "access_policy": "open"},
-		Settles:       recordrelations.SettleInvocationEnd,
-		Effect:        recordrelations.EffectHostState,
+	bench.Open()
+	for range 2 {
+		testutil.FailErr(t, "recover", bench.Store.RecoverAll(t.Context()))
 	}
-	var observedErr error
-	var observedOutcomes []shell.SettlementOutcome
-	baseConfigure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		baseConfigure(tc)
-		tc.Host.RecordReaders = &recordrelations.Readers{
-			HostResources: func(context.Context, recordrelations.Request) ([]recordrelations.HostResourcesRow, error) {
-				return nil, nil
-			},
-		}
-		tc.Host.RecordRequests = &shell.RecordRequestHost{
-			SessionID:          f.Session,
-			SessionIncarnation: "inc-1",
-			Principal:          "worker-1",
-			WritableRecords:    map[string]recordrelations.WriteSpec{"host_resources": spec},
-			IDMinter:           minter,
-			RequestSettler:     settler,
-			OnInvocationEnd: func(outcomes []shell.SettlementOutcome, err error) {
-				observedOutcomes = append(observedOutcomes, outcomes...)
-				observedErr = err
-			},
-		}
-	}
-
-	records := `"$db/` + workspace.RecordsName + `"`
-	script := `sqlite3 ` + records + ` "INSERT INTO host_resources(name) VALUES ('cmd-fail-1')" && false`
-	_, callErr := f.Call(t, t.Context(), script)
-	if !errors.Is(callErr, settleFail) {
-		t.Fatalf("command call must surface failed SettleInvocationEnd: err=%v, want %v", callErr, settleFail)
-	}
-	if !errors.Is(observedErr, settleFail) || len(observedOutcomes) != 1 || observedOutcomes[0].DeferredDone {
-		t.Fatalf("OnInvocationEnd did not observe pending/failed settlement: err=%v outcomes=%+v", observedErr, observedOutcomes)
-	}
-	if settler.applyCalls != 0 || len(settler.reservations) != 1 {
-		t.Fatalf("failed settlement must keep durable reservation unapplied: applyCalls=%d reservations=%d", settler.applyCalls, len(settler.reservations))
-	}
-
-	// Simulate restart and startup recovery: applies exactly once.
-	reports, recErr := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
-		SessionID: f.Session,
-		OwnerID:   "boot-2",
-		Fence:     "fence-1",
-	})
-	if recErr != nil || len(reports) != 1 || reports[0].Outcome.Status != "applied" {
-		t.Fatalf("startup recovery after failed command settlement: reports=%+v err=%v", reports, recErr)
-	}
-	if settler.applyCalls != 1 || strings.Join(settler.applied, ",") != "cmd-fail-1" {
-		t.Fatalf("recovery applied=%v calls=%d, want [cmd-fail-1] 1", settler.applied, settler.applyCalls)
-	}
-	// Repeated recovery applies nothing twice.
-	reports2, recErr2 := shell.RecoverReservations(t.Context(), settler, settler, shell.RecoveryScope{
-		SessionID: f.Session,
-		OwnerID:   "boot-3",
-		Fence:     "fence-2",
-	})
-	if recErr2 != nil || len(reports2) != 0 || settler.applyCalls != 1 {
-		t.Fatalf("repeated recovery duplicated work: reports=%+v err=%v calls=%d", reports2, recErr2, settler.applyCalls)
+	if applied := bench.Effects(recordcommitstest.Resources, ""); !slices.Equal(applied, []string{"late"}) {
+		t.Fatalf("applied %v", applied)
 	}
 }

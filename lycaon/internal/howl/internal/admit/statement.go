@@ -63,8 +63,8 @@ type Refusal struct {
 	Records        bool
 	Target         string
 	NotAvailable   *recordrelations.NotAvailableError
-	HostOwned      *HostOwnedError
-	RequestInvalid *RequestInvalidError
+	HostOwned      *recordrelations.HostOwnedError
+	RequestInvalid *recordrelations.RequestInvalidError
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }

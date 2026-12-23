@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -129,16 +130,15 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			spills = t.spills(spills)
 		}
 		recordCopyState := shell.NewCopyState()
+		// The program's sqlite3 commands share one call, opened by the first.
+		records := sync.OnceValue(func() *shell.RecordRequests { return tc.Host.RecordRequests.Begin(tc.Identity.ToolCallID) })
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
 			SettleInvocation: func(ctx context.Context) error {
-				if reqs := tc.Host.RecordRequests; reqs != nil && reqs.RequestSettler != nil {
-					outcomes, err := recordCopyState.RequestState().SettleInvocationEnd(context.WithoutCancel(ctx), reqs.RequestSettler)
-					if reqs.OnInvocationEnd != nil && (len(outcomes) > 0 || err != nil) {
-						reqs.OnInvocationEnd(outcomes, err)
-					}
-					return err
+				settled, err := records().End(ctx)
+				if err != nil {
+					return DatabaseStop(shell.Kind(err), err, shell.Result{Records: settled})
 				}
 				return nil
 			},
@@ -172,7 +172,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
-		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, recordCopyState)
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, recordCopyState, records)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

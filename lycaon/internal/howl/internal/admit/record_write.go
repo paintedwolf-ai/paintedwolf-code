@@ -1,8 +1,6 @@
 package admit
 
 import (
-	"fmt"
-
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
@@ -17,39 +15,6 @@ const (
 	ReasonNameReserved           = "name_reserved"
 	ReasonWriteContextNotAllowed = "write_context_not_allowed"
 )
-
-// HostOwnedError reports a write statement that named a host-owned column or
-// rowid alias (COMMAND_DATABASE_HOST_OWNED).
-type HostOwnedError struct {
-	Table  string
-	Column string
-}
-
-func (e *HostOwnedError) Error() string {
-	return fmt.Sprintf("host-owned column %s.%s cannot be written", e.Table, e.Column)
-}
-
-// RequestInvalidError reports a typed refusal on a writable record relation
-// (COMMAND_PLAN_INVALID).
-type RequestInvalidError struct {
-	Table   string
-	Reason  string
-	RowID   string
-	Trigger string
-}
-
-func (e *RequestInvalidError) Error() string {
-	if e.Trigger != "" {
-		return fmt.Sprintf("request write to %s refused (%s, trigger %s)", e.Table, e.Reason, e.Trigger)
-	}
-	if e.RowID != "" {
-		return fmt.Sprintf("request write to %s refused (%s, row %s)", e.Table, e.Reason, e.RowID)
-	}
-	if e.Table != "" {
-		return fmt.Sprintf("request write to %s refused (%s)", e.Table, e.Reason)
-	}
-	return fmt.Sprintf("request write refused (%s)", e.Reason)
-}
 
 // HasRequestWrites reports whether the compiled plan stages one or more
 // host-request mutations against writable record relations.
@@ -108,7 +73,7 @@ func (a Policy) checkRecordWriteRefusal(p *Plan, v Action) *Refusal {
 		if v.Origin != "" && a.Objects[x].Kind == schema.Record {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:   x,
 					Reason:  ReasonSchemaProtected,
 					Trigger: v.Origin,
@@ -135,7 +100,7 @@ func (a Policy) checkReservedShadowing(v Action, x, y string) *Refusal {
 	if created != "" && a.ReservedRequestNames[created] {
 		return &Refusal{
 			Code: v.Code,
-			RequestInvalid: &RequestInvalidError{
+			RequestInvalid: &recordrelations.RequestInvalidError{
 				Table:  created,
 				Reason: ReasonNameReserved,
 			},
@@ -145,7 +110,7 @@ func (a Policy) checkReservedShadowing(v Action, x, y string) *Refusal {
 	if v.Code == sqlite.AuthCreateTempTrigger && (a.ReservedRequestNames[y] || a.Objects[y].Kind == schema.Record) {
 		return &Refusal{
 			Code: v.Code,
-			RequestInvalid: &RequestInvalidError{
+			RequestInvalid: &recordrelations.RequestInvalidError{
 				Table:  y,
 				Reason: ReasonSchemaProtected,
 			},
@@ -166,7 +131,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 		if a.isRecordsSchema(db) || a.Objects[target].Kind == schema.Record {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  target,
 					Reason: ReasonSchemaProtected,
 				},
@@ -176,7 +141,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 		if a.isRecordsSchema(db) || a.Objects[y].Kind == schema.Record {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  y,
 					Reason: ReasonSchemaProtected,
 				},
@@ -186,7 +151,7 @@ func (a Policy) checkProtectedDDL(v Action, db, x, y string) *Refusal {
 		if a.isRecordsSchema(x) || a.Objects[y].Kind == schema.Record {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  y,
 					Reason: ReasonSchemaProtected,
 				},
@@ -202,7 +167,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 	if v.Origin != "" {
 		return &Refusal{
 			Code: v.Code,
-			RequestInvalid: &RequestInvalidError{
+			RequestInvalid: &recordrelations.RequestInvalidError{
 				Table:   table,
 				Reason:  ReasonSchemaProtected,
 				Trigger: v.Origin,
@@ -213,7 +178,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 	if hasConflictClause(p.Tokens) {
 		return &Refusal{
 			Code: v.Code,
-			RequestInvalid: &RequestInvalidError{
+			RequestInvalid: &recordrelations.RequestInvalidError{
 				Table:  table,
 				Reason: ReasonConflictClause,
 			},
@@ -228,7 +193,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 			}
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: reason,
 				},
@@ -240,7 +205,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 		if spec.IsHostColumn(col) {
 			return &Refusal{
 				Code: v.Code,
-				HostOwned: &HostOwnedError{
+				HostOwned: &recordrelations.HostOwnedError{
 					Table:  table,
 					Column: col,
 				},
@@ -249,7 +214,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 		if spec.ImmutableRows {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: ReasonCheckImmutable,
 				},
@@ -262,7 +227,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 			}
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: reason,
 				},
@@ -271,7 +236,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 		if !spec.AllowsUpdateColumn(col) {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: ReasonCheckImmutable,
 				},
@@ -284,7 +249,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 		if isSelect && !spec.AllowsForm(recordrelations.WriteFormInsertSelect) {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: ReasonWriteContextNotAllowed,
 				},
@@ -293,7 +258,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 		if !isSelect && !spec.AllowsForm(recordrelations.WriteFormInsert) {
 			return &Refusal{
 				Code: v.Code,
-				RequestInvalid: &RequestInvalidError{
+				RequestInvalid: &recordrelations.RequestInvalidError{
 					Table:  table,
 					Reason: ReasonWriteContextNotAllowed,
 				},
@@ -304,7 +269,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 			if len(spec.HostColumns) > 0 {
 				return &Refusal{
 					Code: v.Code,
-					HostOwned: &HostOwnedError{
+					HostOwned: &recordrelations.HostOwnedError{
 						Table:  table,
 						Column: spec.HostColumns[0],
 					},
@@ -316,7 +281,7 @@ func (a Policy) validateRequestDML(p *Plan, v Action, spec recordrelations.Write
 			if spec.IsHostColumn(c) {
 				return &Refusal{
 					Code: v.Code,
-					HostOwned: &HostOwnedError{
+					HostOwned: &recordrelations.HostOwnedError{
 						Table:  table,
 						Column: c,
 					},
@@ -353,10 +318,15 @@ func (a Policy) recordRequestWrite(p *Plan, v Action) bool {
 		}
 	case sqlite.AuthInsert:
 		cols, explicit := extractInsertColumns(p.Tokens, x)
-		if explicit {
-			for _, c := range cols {
-				p.RequestWriteCols[o][c] = true
+		if !explicit && !insertsDefaults(p.Tokens) {
+			for _, c := range a.Objects[x].Columns {
+				if !c.Hidden {
+					cols = append(cols, c.Name)
+				}
 			}
+		}
+		for _, c := range cols {
+			p.RequestWriteCols[o][c] = true
 		}
 	default:
 	}
@@ -432,6 +402,16 @@ func insertUsesSelect(tokens []string) bool {
 	return false
 }
 
+// insertsDefaults reports whether an INSERT ends in DEFAULT VALUES.
+func insertsDefaults(tokens []string) bool {
+	for i := 0; i+1 < len(tokens); i++ {
+		if Fold(tokens[i]) == "default" && Fold(tokens[i+1]) == "values" {
+			return true
+		}
+	}
+	return false
+}
+
 // extractInsertColumns parses the explicit column list of an INSERT targeting
 // table from SQLite lexer tokens: INSERT INTO [schema.]table [AS alias] (c1, c2).
 // Returns (cols, true) when an explicit column list is present, or (nil, false)
@@ -495,7 +475,7 @@ func (a Policy) checkRecordTargetDDL(tokens []string) *Refusal {
 	if a.requestAdapterActive() {
 		return &Refusal{
 			Code: code,
-			RequestInvalid: &RequestInvalidError{
+			RequestInvalid: &recordrelations.RequestInvalidError{
 				Table:  target,
 				Reason: ReasonSchemaProtected,
 			},
@@ -504,8 +484,8 @@ func (a Policy) checkRecordTargetDDL(tokens []string) *Refusal {
 	return &Refusal{Code: code, Records: true, Target: target}
 }
 
-// CheckTriggerSyntax is a helper to keep temp trigger creation admitted only on
-// non-reserved temp tables.
+// admitTempTrigger admits a temp trigger only on a temp table that is not
+// reserved.
 func (a Policy) admitTempTrigger(v Action) bool {
 	if !a.requestAdapterActive() {
 		return false

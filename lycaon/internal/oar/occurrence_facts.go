@@ -26,6 +26,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"database_discovery", oarcore.TypeString, FactTierHost, ""},
 	{"database_execution", oarcore.TypeBool, FactTierHost, ""},
 	{"database_generation", oarcore.TypeInt, FactTierHost, ""},
+	{"database_held", oarcore.TypeBool, FactTierHost, ""},
 	{"database_interrupted", oarcore.TypeBool, FactTierHost, ""},
 	{"database_invalid", oarcore.TypeBool, FactTierHost, ""},
 	{"database_kind", oarcore.TypeString, FactTierHost, ""},

@@ -108,21 +108,28 @@ func (s *session) rollbackUncommitted(ctx context.Context) {
 		return
 	}
 	s.store.tx = transaction{}
-	if s.store.c != nil && !s.store.autocommit() {
-		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && !s.store.autocommit() {
-			s.rollbackFailure = err
-			return
-		}
+	if s.endTransaction(ctx) == nil {
+		s.store.releaseWriter()
 	}
-	s.store.releaseWriter()
 }
 
-// usable refuses work on a connection whose transaction could not be ended.
+// endTransaction rolls back a transaction that is still open.
+func (s *session) endTransaction(ctx context.Context) error {
+	if s.store.c != nil && !s.store.autocommit() {
+		if _, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK"); err != nil && !s.store.autocommit() {
+			s.unsettled = err
+			return err
+		}
+	}
+	return nil
+}
+
+// usable refuses work on a connection whose last transaction has no known end.
 func (s *session) usable() error {
-	if s.rollbackFailure == nil {
+	if s.unsettled == nil {
 		return nil
 	}
-	return classify(Uncertain, s.rollbackFailure)
+	return classify(Uncertain, s.unsettled)
 }
 
 func (s *session) stageHostRequest(ctx context.Context, req HostRequest) error {
@@ -170,16 +177,11 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		s.rollbackUncommitted(ctx)
 		return classify(RecordsCopyRefused, ref)
 	}
-	prepared, err := s.settlement.prepare(ctx)
+	records, err := s.approveRequests(ctx)
 	if err != nil {
 		s.rollbackUncommitted(ctx)
 		return err
 	}
-	defer func() {
-		if abortErr := s.settlement.abort(ctx, prepared); abortErr != nil {
-			err = errors.Join(err, abortErr)
-		}
-	}()
 	reqs := cloneHostRequests(s.store.tx.requests)
 	if len(reqs) > 0 {
 		if s.store.in.ApplyRequests == nil {
@@ -214,10 +216,7 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		}
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
-		if err := s.settlement.commitRecordsOnly(ctx, prepared); err != nil {
-			return err
-		}
-		return s.settlement.applyCommitted(ctx, prepared)
+		return s.commitRequests(ctx, records)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -251,11 +250,13 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 			return err
 		}
 	}
-	witnessOutboxID, err := s.settlement.writeOutboxWitness(ctx, s.store.c, prepared)
+	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	pending, err := s.prepareRequests(ctx, commit.Generation, records)
 	if err != nil {
+		s.rollbackUncommitted(ctx)
 		return err
 	}
-	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
+	committed := false
 	err = s.store.publish(ctx, ids, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -264,32 +265,27 @@ func (s *session) finish(ctx context.Context, sql string) (err error) {
 		// commit with a late cancellation from the caller.
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
-			s.settlement.markSQLiteCommitted(prepared)
+			committed = true
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
 			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
+			s.records.DiscardStaged()
 		}
 		return err
 	})
+	requestErr := s.finishRequests(ctx, pending, committed, commit.Generation)
 	if err != nil {
-		return fmt.Errorf("workspace publication: %w", err)
+		if pending != nil {
+			s.rollbackUncommitted(ctx)
+		}
+		return errors.Join(requestErr, fmt.Errorf("workspace publication: %w", err))
 	}
 	s.store.releaseWriter()
-	if err := s.settlement.commitWitness(ctx, prepared); err != nil {
-		return classify(Uncertain, err)
-	}
-	var witnessCleanupErr error
-	if witnessOutboxID != "" {
-		witnessCleanupErr = s.store.deleteOutboxRow(context.WithoutCancel(ctx), s.store.leases["main"].RootID, witnessOutboxID)
-	}
-	if err := s.settlement.applyCommitted(ctx, prepared); err != nil {
-		return errors.Join(err, witnessCleanupErr)
-	}
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
-	return errors.Join(witnessCleanupErr, s.flush(ctx), s.store.deliverIntents(ctx))
+	return errors.Join(requestErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 func (s *session) control(ctx context.Context, p *admit.Plan) error {
 	tx := &s.store.tx

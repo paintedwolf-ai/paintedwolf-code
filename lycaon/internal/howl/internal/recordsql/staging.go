@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -14,30 +13,15 @@ import (
 	"modernc.org/sqlite/vtab"
 )
 
-// StagedOp identifies the DML operation of a staged request mutation.
-type StagedOp string
+// stagedRow is one request with the row identity SQLite knows it by.
+type stagedRow struct {
+	alias string
+	rowID int64
+	recordrelations.WriteRequest
+}
 
-const (
-	StagedInsert StagedOp = "insert"
-	StagedUpdate StagedOp = "update"
-	StagedDelete StagedOp = "delete"
-)
-
-// StagedMutation is one transaction-scoped request mutation staged through a
-// writable record virtual table.
-type StagedMutation struct {
-	Alias            string
-	Relation         string
-	Op               StagedOp
-	RowID            int64
-	IDColumn         string
-	ReferenceColumns map[string]recordrelations.Name
-	MintedID         any
-	Columns  []string
-	Values   map[string]any
-	Before   map[string]any
-	Settles  recordrelations.SettlementTiming
-	Effect   recordrelations.EffectClass
+func (r stagedRow) on(t *table, rowID int64) bool {
+	return r.alias == t.alias && string(r.Relation) == t.rel.object.Name && r.rowID == rowID
 }
 
 // IDMinter allocates a session-monotonic, never-reused host ID for a staged
@@ -68,9 +52,8 @@ type stagedIdentityKey struct {
 
 // stagedSnapshot holds a deep-copied savepoint state of staged mutations.
 type stagedSnapshot struct {
-	id        int
 	name      string
-	mutations []StagedMutation
+	mutations []stagedRow
 	baseRows  map[stagedRowKey][]any
 }
 
@@ -80,12 +63,12 @@ type stagingState struct {
 	copyCheck     CopyCheck
 	nextBaseRowID int64
 	nextRowID     int64
-	mutations     []StagedMutation
+	mutations     []stagedRow
 	baseRows      map[stagedRowKey][]any      // rowids read from backing store during this tx
 	rowIdentity   map[stagedIdentityKey]int64 // stable typed row identity -> base rowid
 	stmtSnap      *stagedSnapshot             // statement-level rollback snapshot
-	spSQLite      []stagedSnapshot            // SQLite numeric savepoints (xSavepoint / xRollbackTo)
-	spNamed       []stagedSnapshot            // Shell named savepoints
+	spNamed       []stagedSnapshot            // named savepoints
+	written       map[string]map[string]bool  // folded relation -> columns the INSERT names
 }
 
 const (
@@ -141,20 +124,22 @@ func (m *Module) SetCopyCheck(fn CopyCheck) {
 	m.staging.copyCheck = fn
 }
 
-// StagedMutations returns a defensive copy of the current transaction's staged
-// mutations in staging order.
-func (m *Module) StagedMutations() []StagedMutation {
-	if m == nil || m.staging == nil || len(m.staging.mutations) == 0 {
+// StagedRequests returns the current transaction's requests in the order their
+// statements ran.
+func (m *Module) StagedRequests() []recordrelations.WriteRequest {
+	if m == nil || m.staging == nil {
 		return nil
 	}
-	return cloneStagedMutations(m.staging.mutations)
+	out := make([]recordrelations.WriteRequest, len(m.staging.mutations))
+	for i, r := range m.staging.mutations {
+		out[i] = r.Clone()
+	}
+	return out
 }
 
-// HasStagedMutations reports whether the current transaction holds any staged
-// record mutations.
-func (m *Module) HasStagedMutations() bool {
-	return m != nil && m.staging != nil && len(m.staging.mutations) > 0
-}
+// SetWrittenColumns names the columns the next INSERT writes, by relation. It
+// tells an explicit NULL from a column the statement left out.
+func (m *Module) SetWrittenColumns(cols map[string]map[string]bool) { m.staging.written = cols }
 
 // DiscardStaged clears all staged mutations, savepoints, and base-row snapshots
 // for the open transaction. Never rolls back nextRowID or IDMinter.
@@ -166,7 +151,6 @@ func (m *Module) DiscardStaged() {
 	m.staging.baseRows = map[stagedRowKey][]any{}
 	m.staging.rowIdentity = map[stagedIdentityKey]int64{}
 	m.staging.stmtSnap = nil
-	m.staging.spSQLite = nil
 	m.staging.spNamed = nil
 }
 
@@ -178,7 +162,7 @@ func (m *Module) BeginStatementWrite() {
 		return
 	}
 	m.staging.stmtSnap = &stagedSnapshot{
-		mutations: cloneStagedMutations(m.staging.mutations),
+		mutations: cloneStaged(m.staging.mutations),
 		baseRows:  cloneBaseRows(m.staging.baseRows),
 	}
 }
@@ -190,7 +174,7 @@ func (m *Module) RollbackStatementWrite() {
 		return
 	}
 	snap := m.staging.stmtSnap
-	m.staging.mutations = cloneStagedMutations(snap.mutations)
+	m.staging.mutations = cloneStaged(snap.mutations)
 	m.staging.baseRows = cloneBaseRows(snap.baseRows)
 	m.staging.stmtSnap = nil
 }
@@ -211,7 +195,7 @@ func (m *Module) PushSavepoint(name string) {
 	}
 	m.staging.spNamed = append(m.staging.spNamed, stagedSnapshot{
 		name:      strings.ToLower(name),
-		mutations: cloneStagedMutations(m.staging.mutations),
+		mutations: cloneStaged(m.staging.mutations),
 		baseRows:  cloneBaseRows(m.staging.baseRows),
 	})
 }
@@ -226,7 +210,7 @@ func (m *Module) RollbackSavepoint(name string) {
 	for i := len(m.staging.spNamed) - 1; i >= 0; i-- {
 		if m.staging.spNamed[i].name == target {
 			snap := m.staging.spNamed[i]
-			m.staging.mutations = cloneStagedMutations(snap.mutations)
+			m.staging.mutations = cloneStaged(snap.mutations)
 			m.staging.baseRows = cloneBaseRows(snap.baseRows)
 			m.staging.spNamed = m.staging.spNamed[:i+1]
 			return
@@ -275,17 +259,13 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	}
 	values := make(map[string]any, len(visible))
 	writtenCols := make([]string, 0, len(visible))
+	named := t.m.staging.written[strings.ToLower(t.rel.object.Name)]
 	for i, colName := range visible {
-		v := copyVtabValue(cols[i])
-		values[colName] = v
-		if v != nil && !spec.IsHostColumn(colName) {
+		values[colName] = recordrelations.CloneScalar(cols[i])
+		if named[colName] {
 			writtenCols = append(writtenCols, colName)
-		}
-	}
-	// Apply host defaults for omitted (NULL) columns.
-	for colName, defVal := range spec.Defaults {
-		if cur, exists := values[colName]; exists && cur == nil {
-			values[colName] = copyVtabValue(defVal)
+		} else if def, ok := spec.Defaults[colName]; ok {
+			values[colName] = recordrelations.CloneScalar(def)
 		}
 	}
 	// Mint host-owned ID if declared.
@@ -299,7 +279,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 			t.m.failure = err
 			return err
 		}
-		minted = copyVtabValue(idVal)
+		minted = recordrelations.CloneScalar(idVal)
 		values[spec.IDColumn] = minted
 	}
 	// Enforce NOT NULL constraints declared on non-host visible columns.
@@ -333,19 +313,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 	if rowid != nil {
 		*rowid = rid
 	}
-	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:            t.alias,
-		Relation:         t.rel.object.Name,
-		Op:               StagedInsert,
-		RowID:            rid,
-		IDColumn:         spec.IDColumn,
-		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
-		MintedID:         minted,
-		Columns:  writtenCols,
-		Values:   values,
-		Settles:  spec.Settles,
-		Effect:   spec.Effect,
-	})
+	t.stage(rid, recordrelations.WriteRequest{Op: recordrelations.RequestInsert, ID: minted, Columns: writtenCols, Values: values}, spec)
 	return nil
 }
 
@@ -369,9 +337,9 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	after := make(map[string]any, len(visible))
 	changedCols := make([]string, 0, len(visible))
 	for i, colName := range visible {
-		v := copyVtabValue(cols[i])
+		v := recordrelations.CloneScalar(cols[i])
 		after[colName] = v
-		if !scalarEqual(before[colName], v) {
+		if !recordrelations.SameScalar(before[colName], v) {
 			if spec.IsHostColumn(colName) {
 				return fmt.Errorf("host-owned column %s.%s cannot be updated", t.rel.object.Name, colName)
 			}
@@ -400,11 +368,10 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	if newRowid != nil {
 		*newRowid = oldRowid
 	}
-	// If this row was already staged by an earlier INSERT in this transaction,
-	// fold the update into that staged insert so the final staged set stays clean.
+	// A row this transaction already inserted or updated keeps one request.
 	for i := range t.m.staging.mutations {
 		mut := &t.m.staging.mutations[i]
-		if mut.Alias == t.alias && mut.Relation == t.rel.object.Name && mut.RowID == oldRowid && mut.Op == StagedInsert {
+		if mut.on(t, oldRowid) && mut.Op != recordrelations.RequestDelete {
 			mut.Values = after
 			for _, c := range changedCols {
 				if !slices.Contains(mut.Columns, c) {
@@ -414,32 +381,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 			return nil
 		}
 	}
-	// Otherwise record or update the staged UPDATE against the base row.
-	for i := range t.m.staging.mutations {
-		mut := &t.m.staging.mutations[i]
-		if mut.Alias == t.alias && mut.Relation == t.rel.object.Name && mut.RowID == oldRowid && mut.Op == StagedUpdate {
-			mut.Values = after
-			for _, c := range changedCols {
-				if !slices.Contains(mut.Columns, c) {
-					mut.Columns = append(mut.Columns, c)
-				}
-			}
-			return nil
-		}
-	}
-	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:            t.alias,
-		Relation:         t.rel.object.Name,
-		Op:               StagedUpdate,
-		RowID:            oldRowid,
-		IDColumn:         spec.IDColumn,
-		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
-		Columns:          changedCols,
-		Values:   after,
-		Before:   before,
-		Settles:  spec.Settles,
-		Effect:   spec.Effect,
-	})
+	t.stage(oldRowid, recordrelations.WriteRequest{Op: recordrelations.RequestUpdate, Columns: changedCols, Values: after, Before: before}, spec)
 	return nil
 }
 
@@ -459,77 +401,18 @@ func (t *table) Delete(oldRowid int64) error {
 	// If deleting a row inserted earlier in this same transaction, simply drop it.
 	for i := range t.m.staging.mutations {
 		mut := t.m.staging.mutations[i]
-		if mut.Alias == t.alias && mut.Relation == t.rel.object.Name && mut.RowID == oldRowid && mut.Op == StagedInsert {
+		if mut.on(t, oldRowid) && mut.Op == recordrelations.RequestInsert {
 			t.m.staging.mutations = slices.Delete(t.m.staging.mutations, i, i+1)
 			return nil
 		}
 	}
-	t.m.staging.mutations = append(t.m.staging.mutations, StagedMutation{
-		Alias:            t.alias,
-		Relation:         t.rel.object.Name,
-		Op:               StagedDelete,
-		RowID:            oldRowid,
-		IDColumn:         spec.IDColumn,
-		ReferenceColumns: maps.Clone(spec.ReferenceColumns),
-		Before:           before,
-		Settles:  spec.Settles,
-		Effect:   spec.Effect,
-	})
+	t.stage(oldRowid, recordrelations.WriteRequest{Op: recordrelations.RequestDelete, Before: before}, spec)
 	return nil
 }
 
-// vtab.Transactional methods handle SQLite statement-level and transaction-level
-// savepoints/rollbacks cleanly.
-func (t *table) Begin() error  { return nil }
-func (t *table) Sync() error   { return nil }
-func (t *table) Commit() error { t.m.DiscardStaged(); return nil }
-func (t *table) Rollback() error {
-	t.m.DiscardStaged()
-	return nil
-}
-func (t *table) Savepoint(id int) error {
-	if t.m == nil || t.m.staging == nil {
-		return nil
-	}
-	// Avoid duplicate snapshots when multiple virtual tables share one savepoint id.
-	for _, sp := range t.m.staging.spSQLite {
-		if sp.id == id {
-			return nil
-		}
-	}
-	t.m.staging.spSQLite = append(t.m.staging.spSQLite, stagedSnapshot{
-		id:        id,
-		mutations: cloneStagedMutations(t.m.staging.mutations),
-		baseRows:  cloneBaseRows(t.m.staging.baseRows),
-	})
-	return nil
-}
-func (t *table) Release(id int) error {
-	if t.m == nil || t.m.staging == nil {
-		return nil
-	}
-	for i := len(t.m.staging.spSQLite) - 1; i >= 0; i-- {
-		if t.m.staging.spSQLite[i].id == id {
-			t.m.staging.spSQLite = t.m.staging.spSQLite[:i]
-			return nil
-		}
-	}
-	return nil
-}
-func (t *table) RollbackTo(id int) error {
-	if t.m == nil || t.m.staging == nil {
-		return nil
-	}
-	for i := len(t.m.staging.spSQLite) - 1; i >= 0; i-- {
-		if t.m.staging.spSQLite[i].id == id {
-			snap := t.m.staging.spSQLite[i]
-			t.m.staging.mutations = cloneStagedMutations(snap.mutations)
-			t.m.staging.baseRows = cloneBaseRows(snap.baseRows)
-			t.m.staging.spSQLite = t.m.staging.spSQLite[:i+1]
-			return nil
-		}
-	}
-	return nil
+func (t *table) stage(rowID int64, r recordrelations.WriteRequest, spec recordrelations.WriteSpec) {
+	r.Relation, r.Service, r.Settles, r.Effect = recordrelations.Name(t.rel.object.Name), spec.Service, spec.Settles, spec.Effect
+	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, WriteRequest: r})
 }
 
 func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
@@ -537,11 +420,11 @@ func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
 	// Check staged mutations first (latest wins).
 	for i := len(t.m.staging.mutations) - 1; i >= 0; i-- {
 		mut := t.m.staging.mutations[i]
-		if mut.Alias == t.alias && mut.Relation == t.rel.object.Name && mut.RowID == rowID {
-			if mut.Op == StagedDelete {
+		if mut.on(t, rowID) {
+			if mut.Op == recordrelations.RequestDelete {
 				return nil, false
 			}
-			return cloneValueMap(mut.Values), true
+			return recordrelations.CloneRow(mut.Values), true
 		}
 	}
 	// Fall back to base row captured during cursor scan.
@@ -552,7 +435,7 @@ func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
 	}
 	out := make(map[string]any, len(visible))
 	for i, c := range visible {
-		out[c] = copyVtabValue(vals[i])
+		out[c] = recordrelations.CloneScalar(vals[i])
 	}
 	return out, true
 }
@@ -591,31 +474,31 @@ func (t *table) overlayStagedRows(base []recordrelations.ReadRow) ([]recordrelat
 
 	// Overlay staged mutations for this (alias, relation).
 	for _, mut := range t.m.staging.mutations {
-		if mut.Alias != t.alias || mut.Relation != t.rel.object.Name {
+		if mut.alias != t.alias || string(mut.Relation) != t.rel.object.Name {
 			continue
 		}
 		switch mut.Op {
-		case StagedInsert:
+		case recordrelations.RequestInsert:
 			vals := make([]any, len(visible))
 			for i, c := range visible {
-				vals[i] = copyVtabValue(mut.Values[c])
+				vals[i] = recordrelations.CloneScalar(mut.Values[c])
 			}
 			rows = append(rows, recordrelations.ReadRow{Values: vals})
-			rowIDs = append(rowIDs, mut.RowID)
-		case StagedUpdate:
+			rowIDs = append(rowIDs, mut.rowID)
+		case recordrelations.RequestUpdate:
 			for i, rid := range rowIDs {
-				if rid == mut.RowID {
+				if rid == mut.rowID {
 					vals := make([]any, len(visible))
 					for j, c := range visible {
-						vals[j] = copyVtabValue(mut.Values[c])
+						vals[j] = recordrelations.CloneScalar(mut.Values[c])
 					}
 					rows[i].Values = vals
 					break
 				}
 			}
-		case StagedDelete:
+		case recordrelations.RequestDelete:
 			for i, rid := range rowIDs {
-				if rid == mut.RowID {
+				if rid == mut.rowID {
 					rows = slices.Delete(rows, i, i+1)
 					rowIDs = slices.Delete(rowIDs, i, i+1)
 					break
@@ -692,62 +575,21 @@ func writeTypedKeyValue(b *strings.Builder, v any) {
 	}
 }
 
-func copyVtabValue(v any) any {
-	switch x := v.(type) {
-	case []byte:
-		if x == nil {
-			return nil
-		}
-		cp := make([]byte, len(x))
-		copy(cp, x)
-		return cp
-	default:
-		return v
-	}
-}
-
 func copyAnySlice(in []any) []any {
 	if in == nil {
 		return nil
 	}
 	out := make([]any, len(in))
 	for i, v := range in {
-		out[i] = copyVtabValue(v)
+		out[i] = recordrelations.CloneScalar(v)
 	}
 	return out
 }
 
-func cloneValueMap(in map[string]any) map[string]any {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = copyVtabValue(v)
-	}
-	return out
-}
-
-func cloneStagedMutations(in []StagedMutation) []StagedMutation {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]StagedMutation, len(in))
-	for i, m := range in {
-		out[i] = StagedMutation{
-			Alias:            m.Alias,
-			Relation:         m.Relation,
-			Op:               m.Op,
-			RowID:            m.RowID,
-			IDColumn:         m.IDColumn,
-			ReferenceColumns: maps.Clone(m.ReferenceColumns),
-			MintedID:         copyVtabValue(m.MintedID),
-			Columns:  slices.Clone(m.Columns),
-			Values:   cloneValueMap(m.Values),
-			Before:   cloneValueMap(m.Before),
-			Settles:  m.Settles,
-			Effect:   m.Effect,
-		}
+func cloneStaged(in []stagedRow) []stagedRow {
+	out := make([]stagedRow, len(in))
+	for i, r := range in {
+		out[i] = stagedRow{alias: r.alias, rowID: r.rowID, WriteRequest: r.Clone()}
 	}
 	return out
 }
@@ -760,23 +602,4 @@ func cloneBaseRows(in map[stagedRowKey][]any) map[stagedRowKey][]any {
 	return out
 }
 
-func scalarEqual(a, b any) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	ab, aok := a.([]byte)
-	bb, bok := b.([]byte)
-	if aok && bok {
-		return slices.Equal(ab, bb)
-	}
-	if aok || bok {
-		return false
-	}
-	return a == b
-}
-
 var _ vtab.Updater = (*table)(nil)
-var _ vtab.Transactional = (*table)(nil)

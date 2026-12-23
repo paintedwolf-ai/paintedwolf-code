@@ -1,5 +1,6 @@
-// Package recordsql serves host record relations as read-only SQLite virtual
-// tables. Declaring, planning and explaining a relation call no reader; a
+// Package recordsql serves host record relations as SQLite virtual
+// tables. A write to one is only staged: the shell hands it to the host at
+// COMMIT. Declaring, planning and explaining a relation call no reader; a
 // reader runs only when a statement steps a cursor.
 package recordsql
 

@@ -27,13 +27,14 @@ type Databases struct {
 	// OperationID binds durable request commits across connections of this
 	// Python invocation.
 	OperationID string
-	// RecordRequests optionally binds writable record-relation settlement and
-	// invocation-end flushing to this Python invocation.
+	// RecordRequests makes record relations writable for this run. Nil leaves
+	// them read-only.
 	RecordRequests *shell.RecordRequestHost
+	ToolCallID     string
 }
 
 func (d Databases) writableRecordsEnabled() bool {
-	return d.RecordRequests != nil && d.RecordRequests.RequestSettler != nil && len(d.RecordRequests.WritableRecords) > 0
+	return d.RecordRequests != nil && d.RecordRequests.Store != nil && len(d.RecordRequests.WritableRecords) > 0
 }
 
 func (d Databases) isRecordsPublicPath(public string) bool {

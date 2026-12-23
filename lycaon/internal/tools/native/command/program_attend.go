@@ -393,7 +393,13 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
-		settled <- errors.Join(e.invokeSettlement(ctx), r.settleProgram(ctx, run, result, evaluated, stopped))
+		invocationErr := e.invokeSettlement(ctx)
+		if invocationErr != nil {
+			// After a background job the call has already answered, so this is
+			// the only report.
+			slog.WarnContext(ctx, "work left for the end of the command failed", "error", invocationErr)
+		}
+		settled <- errors.Join(invocationErr, r.settleProgram(ctx, run, result, evaluated, stopped))
 		lifetime.settled()
 	})
 	var settleErr error

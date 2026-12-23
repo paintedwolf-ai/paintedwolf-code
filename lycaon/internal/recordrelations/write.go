@@ -57,11 +57,6 @@ type WriteSpec struct {
 	// IDColumn names the host-minted primary ID column (e.g. "id", "finding_id")
 	// minted on INSERT when omitted.
 	IDColumn string
-	// ReferenceColumns maps folded column names on this relation to the target
-	// writable relation whose host-minted ID they reference (e.g. "plan_id" ->
-	// Plan). Staging carries this typed metadata so replay identity normalizes
-	// only declared references to newly minted IDs, never literal scalars.
-	ReferenceColumns map[string]Name
 	// Defaults supplies host-provided default values for omitted columns on INSERT.
 	Defaults map[string]any
 	// Settles is "commit" (default when empty) or "invocation_end".
@@ -99,13 +94,6 @@ func (s WriteSpec) Canonicalize() WriteSpec {
 			defaults[asciiFold(k)] = v
 		}
 	}
-	var refCols map[string]Name
-	if len(s.ReferenceColumns) > 0 {
-		refCols = make(map[string]Name, len(s.ReferenceColumns))
-		for k, v := range s.ReferenceColumns {
-			refCols[asciiFold(k)] = Name(asciiFold(string(v)))
-		}
-	}
 	return WriteSpec{
 		Relation:           Name(asciiFold(string(s.Relation))),
 		Forms:              slices.Clone(s.Forms),
@@ -115,7 +103,6 @@ func (s WriteSpec) Canonicalize() WriteSpec {
 		PermanentRows:      s.PermanentRows,
 		ImmutableRows:      s.ImmutableRows,
 		IDColumn:           asciiFold(s.IDColumn),
-		ReferenceColumns:   refCols,
 		Defaults:           defaults,
 		Settles:            settles,
 		Effect:             s.Effect,
@@ -166,6 +153,12 @@ func foldSlice(in []string) []string {
 	return out
 }
 
+// asciiFold folds an identifier as SQLite does, which leaves other letters alone.
 func asciiFold(s string) string {
-	return strings.ToLower(s)
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }

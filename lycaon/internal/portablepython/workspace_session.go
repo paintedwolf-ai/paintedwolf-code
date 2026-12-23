@@ -25,6 +25,7 @@ type workspaceSession struct {
 	observer               pythonruntime.OperationObserver
 	reader                 *shell.Reader
 	copyState              *shell.CopyState
+	records                *shell.RecordRequests
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
@@ -58,6 +59,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		s.cancel()
 		return nil
 	}
+	s.records = d.RecordRequests.Begin(d.ToolCallID)
 	return s
 }
 func (s *workspaceSession) valid() bool {
@@ -169,18 +171,9 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			OperationID: s.access.OperationID,
 		}
 		readOnly := true
-		if reqs := s.access.RecordRequests; reqs != nil {
-			inv.SessionID = reqs.SessionID
-			inv.SessionIncarnation = reqs.SessionIncarnation
-			inv.Principal = reqs.Principal
-			inv.WritableRecords = reqs.WritableRecords
-			inv.ReservedRequestNames = reqs.ReservedRequestNames
-			inv.IDMinter = reqs.IDMinter
-			inv.RequestSettler = reqs.RequestSettler
-			inv.Recovery = reqs.Recovery
-			if s.access.writableRecordsEnabled() && s.access.isRecordsPublicPath(q.Root) {
-				readOnly = false
-			}
+		if s.records != nil {
+			inv.Records = s.records
+			readOnly = !s.access.writableRecordsEnabled() || !s.access.isRecordsPublicPath(q.Root)
 		}
 		var (
 			r   *shell.Reader

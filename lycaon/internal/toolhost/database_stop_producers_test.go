@@ -449,9 +449,9 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 }
 
 func TestDatabaseStopRecordRequestRefusals(t *testing.T) {
-	hoErr := &shell.HostOwnedRefusal{Table: "plan", Column: "id"}
+	hoErr := &recordrelations.HostOwnedError{Table: "plan", Column: "id"}
 	if hoErr.Error() == "" {
-		t.Fatal("empty HostOwnedRefusal.Error()")
+		t.Fatal("empty HostOwnedError.Error()")
 	}
 	rej := DatabaseStop(shell.DatabaseHostOwned, hoErr, shell.Result{})
 	if rej.Code != "COMMAND_DATABASE_HOST_OWNED" {
@@ -461,9 +461,9 @@ func TestDatabaseStopRecordRequestRefusals(t *testing.T) {
 		t.Fatalf("Data=%v, want database_relation=plan database_column=id", rej.Data)
 	}
 
-	invErr := &shell.RequestInvalidRefusal{Table: "plan_checks", Reason: "schema_protected", RowID: "r-1", Trigger: "bad_trig"}
-	if invErr.Error() == "" || (&shell.RequestInvalidRefusal{Table: "plan", Reason: "too_many_rows", RowID: "p49"}).Error() == "" || (&shell.RequestInvalidRefusal{Table: "plan", Reason: "no_open_item"}).Error() == "" || (&shell.RequestInvalidRefusal{Reason: "name_reserved"}).Error() == "" {
-		t.Fatal("empty RequestInvalidRefusal.Error()")
+	invErr := &recordrelations.RequestInvalidError{Table: "plan_checks", Reason: "schema_protected", RowID: "r-1", Trigger: "bad_trig"}
+	if invErr.Error() == "" || (&recordrelations.RequestInvalidError{Table: "plan", Reason: "too_many_rows", RowID: "p49"}).Error() == "" || (&recordrelations.RequestInvalidError{Table: "plan", Reason: "no_open_item"}).Error() == "" || (&recordrelations.RequestInvalidError{Reason: "name_reserved"}).Error() == "" {
+		t.Fatal("empty RequestInvalidError.Error()")
 	}
 	rej2 := DatabaseStop(shell.PlanInvalid, invErr, shell.Result{})
 	if rej2.Code != "COMMAND_PLAN_INVALID" {

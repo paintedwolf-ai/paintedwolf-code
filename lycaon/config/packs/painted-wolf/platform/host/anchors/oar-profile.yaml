@@ -577,6 +577,8 @@ host_facts:
    type: bool
  - name: paintedwolf.database_generation
    type: int
+ - name: paintedwolf.database_held
+   type: bool
  - name: paintedwolf.database_interrupted
    type: bool
  - name: paintedwolf.database_invalid

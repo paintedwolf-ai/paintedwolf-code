@@ -55,14 +55,13 @@ type session struct {
 	module          *graphsql.Module
 	records         *recordsql.Module
 	copyState       *CopyState
-	reqState        *RequestInvocationState
-	settlement      *requestSettlement
 	unregister      func()
 	inStep          bool
 	pendingRollback bool
-	rollbackFailure error
-	deadlineAfter   sqlconn.After
-	release         func()
+	// unsettled is why the last transaction's end is not known.
+	unsettled     error
+	deadlineAfter sqlconn.After
+	release       func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -95,6 +94,11 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	if in.Broker == nil || in.Budget == nil {
 		return nil, fail(Admission, "missing host authority or memory budget")
 	}
+	if in.Records != nil && !readonly {
+		// Records an earlier run left are settled before this connection can
+		// hold a lease. One that cannot be settled stays and blocks nothing here.
+		_ = in.Records.Store.Recover(ctx, in.Records.SessionID)
+	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
 		return nil, err
@@ -125,14 +129,9 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if cs == nil {
 		cs = NewCopyState()
 	}
-	reqState := in.RequestState
-	if reqState == nil {
-		reqState = cs.RequestState()
-	}
 	s := &session{
 		retired:   map[string]bool{},
 		copyState: cs,
-		reqState:  reqState,
 		store:     workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
 	}
 	s.unregister = cs.RegisterDiscard(func() {
@@ -164,43 +163,11 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	s.settlement = &requestSettlement{
-		records:   s.records,
-		copyState: s.copyState,
-		reqState:  s.reqState,
-		in:        &s.store.in,
-		result:    &s.result,
-		rollback:  s.rollbackUncommitted,
-	}
 	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
-	writableRecords := make(map[string]recordrelations.WriteSpec, len(in.WritableRecords))
-	reservedNames := make(map[string]bool, len(in.ReservedRequestNames)+len(in.WritableRecords))
-	for k, spec := range in.WritableRecords {
-		folded := admit.Fold(k)
-		reservedNames[folded] = true
-		if readonly {
-			continue
-		}
-		c := spec.Canonicalize()
-		if c.Relation == "" {
-			c.Relation = recordrelations.Name(folded)
-		}
-		writableRecords[folded] = c
-	}
-	for _, name := range in.ReservedRequestNames {
-		if name != "" {
-			reservedNames[admit.Fold(name)] = true
-		}
-	}
-	if main.Records && !readonly && len(writableRecords) > 0 {
-		s.records.BindWriteSpecs("main", writableRecords)
-	}
-	if in.IDMinter != nil {
-		s.records.SetIDMinter(in.IDMinter)
-	}
+	writableRecords, reservedNames := s.bindRecords(main, readonly)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true

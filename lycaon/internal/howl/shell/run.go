@@ -71,16 +71,6 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	if errors.Is(err, errQuit) {
 		err = nil
 	}
-	ownsInvocation := in.RequestState == nil && in.CopyState == nil
-	if ownsInvocation && s.reqState != nil && s.store.in.RequestSettler != nil {
-		endOutcomes, endErr := s.reqState.SettleInvocationEnd(context.WithoutCancel(ctx), s.store.in.RequestSettler)
-		if len(endOutcomes) > 0 {
-			s.result.RequestCommits = append(s.result.RequestCommits, endOutcomes...)
-		}
-		if endErr != nil {
-			err = errors.Join(err, endErr)
-		}
-	}
 	if err != nil {
 		err = &StatementError{Index: max(1, s.statements), Err: err}
 	}
@@ -171,16 +161,16 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 			s.copyState.RecordRead(rel)
 		}
 	}
-	if err := s.settlement.beginStatement(p, nonPersistable); err != nil {
+	if err := s.beginRequests(p, nonPersistable); err != nil {
 		return err
 	}
 	if s.reader != nil && deps.incomplete() {
-		s.settlement.endStatement(ctx, p, false, ErrPartial)
+		s.endRequests(ctx, p, false, ErrPartial)
 		return ErrPartial
 	}
 	auto, err := s.beginWrite(ctx, p, deps)
 	if err != nil {
-		s.settlement.endStatement(ctx, p, false, err)
+		s.endRequests(ctx, p, false, err)
 		return err
 	}
 	if p.Intent != "" && deps.incomplete() {
@@ -200,7 +190,7 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 			}
 		}
 	}
-	s.settlement.endStatement(ctx, p, auto, execErr)
+	s.endRequests(ctx, p, auto, execErr)
 	if execErr != nil {
 		if s.records.Untrusted() {
 			s.result.Untrusted = true
