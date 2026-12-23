@@ -24,7 +24,7 @@ import (
 )
 
 func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 0)
+	e, p, leg := symbolProgressFixtureIn(t, t.TempDir(), 0)
 	fixture := watchDeclarationRoot(t, p).Begin()
 	var source strings.Builder
 	source.WriteString("package p\n")
@@ -50,7 +50,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 }
 
 func TestSymbolExecutorExcludedExactNameDoesNotStopAbbreviations(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 0)
+	e, p, leg := symbolProgressFixtureIn(t, t.TempDir(), 0)
 	fixture := watchDeclarationRoot(t, p).Begin()
 	for name, content := range map[string]string{
 		"f000.go": "package p\nfunc PC() {}\n",
@@ -92,12 +92,17 @@ func unboundedSymbolLegBudget(ctx context.Context, _ search.SearchBudget) (conte
 	return legCtx, cancel, unboundedSymbolAllocation
 }
 
+// symbolProgressFixture delivers only the changes a test publishes: a late
+// macOS report of its files would refresh the catalog between two requests.
 func symbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
 	root := t.TempDir()
-	// Tests publish their own changes; late macOS reports of these files would
-	// refresh the catalog between two requests.
 	repochangetest.ControlStream(t, root)
+	return symbolProgressFixtureIn(t, root, count)
+}
+
+func symbolProgressFixtureIn(t *testing.T, root string, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
+	t.Helper()
 	for i := range count {
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
 	}
@@ -292,7 +297,7 @@ func awaitDeclarationIndex(t *testing.T, p *project.Project) {
 
 func settledSymbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
-	e, p, leg := symbolProgressFixture(t, 0)
+	e, p, leg := symbolProgressFixtureIn(t, t.TempDir(), 0)
 	fixture := watchDeclarationRoot(t, p).Begin()
 	for i := range count {
 		fixture.Write(t, fmt.Sprintf("f%03d.go", i), []byte("package p\nfunc Target() {}\n"))
