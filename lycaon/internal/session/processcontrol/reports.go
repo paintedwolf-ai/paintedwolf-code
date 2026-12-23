@@ -37,6 +37,7 @@ type EndedCommand struct {
 	Report, Line string
 	// Interrupted reports a command that the app's own end cut short.
 	Interrupted bool
+	EndedAt     time.Time
 }
 
 // EndedCommand reads what one ended attempt reports.
@@ -48,6 +49,7 @@ func (m *Service) EndedCommand(ctx context.Context, sessionID, handle string, at
 	ended := EndedCommand{
 		Line:        endedRunLine(handle, run) + commandLine(run.Command, 120),
 		Interrupted: run.SubState == processruns.SubStateLost || run.Reason == processruns.ReasonAppQuit,
+		EndedAt:     run.At,
 	}
 	err = m.database.QueryRowContext(ctx, `
 		SELECT digest FROM command_completions WHERE session_id = ? AND handle = ? AND attempt = ?

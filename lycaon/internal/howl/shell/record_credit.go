@@ -310,8 +310,17 @@ func (c *rowCreditPlan) lossyForMode(mode string, values []any) bool {
 	return false
 }
 
+// hasContent reports whether the row holds any content. A row whose content is
+// all NULL, such as a command that still runs, is evidence of nothing.
+func (c *rowCreditPlan) hasContent(values []any) bool {
+	return slices.ContainsFunc(c.contentCols, func(idx int) bool { return idx >= 0 && idx < len(values) && values[idx] != nil })
+}
+
 func (c *rowCreditPlan) rowPin(mode string, values []any, rowBytes []byte) (toolcontract.SourcePin, bool) {
 	if !c.active() || len(rowBytes) == 0 || !utf8.Valid(rowBytes) {
+		return toolcontract.SourcePin{}, false
+	}
+	if !c.hasContent(values) {
 		return toolcontract.SourcePin{}, false
 	}
 	if c.lossyForMode(mode, values) {

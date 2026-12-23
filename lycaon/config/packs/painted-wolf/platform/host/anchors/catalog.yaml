@@ -223,6 +223,8 @@ anchors:
         held_call_outcome: { type: string }
         commands_interrupted: { type: bool }
         commands_finished: { type: bool }
+        commands_omitted: { type: int }
+        commands_omitted_since: { type: string }
 
   - id: process.refused
     title: Process refused

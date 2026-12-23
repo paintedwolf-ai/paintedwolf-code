@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -184,34 +185,43 @@ func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery
 	return guidancedelivery.OwedNotice{Anchor: anchor.ScanFinished, Envelope: scanFinishedEnvelope(*scan)}, nil
 }
 
-// presentCommands describes every ended command the entry covers.
+// presentCommands describes the ended commands the entry covers, oldest first.
 func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
 	if o.Command == nil {
 		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: commands unavailable", entry.SourceID)
 	}
-	commands, interrupted := make([]processcontrol.EndedCommand, 0, len(entry.Covers)), 0
+	commands := make([]processcontrol.EndedCommand, 0, len(entry.Covers))
 	for _, ended := range entry.Covers {
 		command, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
 		if err != nil {
 			return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: %w", ended.SourceID, err)
 		}
-		if command.Interrupted {
-			interrupted++
-		}
 		commands = append(commands, command)
 	}
-	envelope := func(excess int) anchor.Envelope {
-		return anchor.Envelope{
-			Subject: entry.SourceID, CommandCompletionDigest: strings.Join(commandReports(commands, excess), "\n\n"),
-			Vars: map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(commands)},
+	shortened := func(cut int) (anchor.Envelope, []owedresults.Occurrence) {
+		reports := commandReports(commands, cut)
+		shown, omitted := commands[:len(reports)], commands[len(reports):]
+		interrupted := 0
+		for _, command := range shown {
+			if command.Interrupted {
+				interrupted++
+			}
 		}
+		vars := map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(shown)}
+		if len(omitted) > 0 {
+			vars["commands_omitted"] = len(omitted)
+			vars["commands_omitted_since"] = timelayout.Format(omitted[0].EndedAt)
+		}
+		return anchor.Envelope{Subject: entry.SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"), Vars: vars}, entry.Covers[:len(shown)]
 	}
-	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: envelope(0), Shortened: envelope}, nil
+	envelope, _ := shortened(0)
+	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: envelope, Shortened: shortened}, nil
 }
 
-// commandReports gives every command its report. The longest reports become a
-// line until the text is shorter by excess.
-func commandReports(commands []processcontrol.EndedCommand, excess int) []string {
+// commandReports gives each command its report, with cut bytes less than all
+// have together: first the longest reports become a line, then the newest
+// commands are left out. One command always stays.
+func commandReports(commands []processcontrol.EndedCommand, cut int) []string {
 	saved := func(i int) int { return len(commands[i].Report) - len(commands[i].Line) }
 	reports, longest := make([]string, len(commands)), make([]int, len(commands))
 	for i := range commands {
@@ -219,11 +229,15 @@ func commandReports(commands []processcontrol.EndedCommand, excess int) []string
 	}
 	slices.SortStableFunc(longest, func(a, b int) int { return cmp.Compare(saved(b), saved(a)) })
 	for _, i := range longest {
-		if excess <= 0 || saved(i) <= 0 {
+		if cut <= 0 || saved(i) <= 0 {
 			break
 		}
 		reports[i] = commands[i].Line
-		excess -= saved(i)
+		cut -= saved(i)
+	}
+	for cut > 0 && len(reports) > 1 {
+		cut -= len(reports[len(reports)-1])
+		reports = reports[:len(reports)-1]
 	}
 	return reports
 }

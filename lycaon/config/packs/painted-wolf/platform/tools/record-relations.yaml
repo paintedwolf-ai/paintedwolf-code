@@ -164,7 +164,7 @@ relations:
     database: records
     kind: session
     owner: processes
-    evidence: { kind: command, identity: [id], content: [exit_code] }
+    evidence: { kind: command, identity: [id], content: [ended_at, exit_code] }
     untrusted: [command, failure]
     persistable: false
     completeness: delivery_only

@@ -369,13 +369,13 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 	}
 }
 
-// However many commands ended with however much output, one message names each
-// of them, and it is no longer than the model may read at once unless the names
-// alone are.
-func TestEndedCommandsLeaveOutOutputThatDoesNotFit(t *testing.T) {
+// However many commands ended with however much output, no message is longer
+// than the model may read at once. The oldest are named first, what is left out
+// is counted and stays owed, and later turns show it.
+func TestEndedCommandsLeaveOutWhatDoesNotFit(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	const limit = 12_000
-	for _, commands := range []int{1, 3, 20} {
+	for _, commands := range []int{1, 3, 20, 200} {
 		t.Run(fmt.Sprintf("%d commands", commands), func(t *testing.T) {
 			st := storetest.New(t, testdbseed.DefaultProjectID)
 			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
@@ -388,25 +388,37 @@ func TestEndedCommandsLeaveOutOutputThatDoesNotFit(t *testing.T) {
 			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			const line = "one line of output\n"
 			for i := range commands {
-				endCommand(t, mgr, sess.ID, fmt.Sprintf("bg-%d", i), "make", strings.Repeat(line, 200), bgprocess.TerminationStoppedByUser)
+				endCommand(t, mgr, sess.ID, fmt.Sprintf("bg-%d", i), "make", strings.Repeat("one line of output\n", 200), bgprocess.TerminationStoppedByUser)
 			}
-			_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "status")
-			testutil.FailErr(t, "prompt", err)
-			var report string
-			for _, msg := range rec.LastRequest().Messages {
-				if strings.Contains(msg.Content, "handle=bg-0") {
-					report = msg.Content
+			named := 0
+			for turn := 0; named < commands; turn++ {
+				_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "status")
+				testutil.FailErr(t, "prompt", err)
+				messages, report := rec.LastRequest().Messages, ""
+				for _, msg := range messages {
+					if strings.Contains(msg.Content, fmt.Sprintf("handle=bg-%d ", named)) {
+						report = msg.Content
+					}
 				}
-			}
-			for i := range commands {
-				if !strings.Contains(report, fmt.Sprintf("handle=bg-%d ", i)) {
-					t.Fatalf("the message does not name bg-%d:\n%s", i, report)
+				if report == "" || len(report) > limit {
+					t.Fatalf("turn %d: bg-%d is told in %d bytes, want at most %d", turn, named, len(report), limit)
 				}
-			}
-			if len(report) > limit || !strings.Contains(report, line) {
-				t.Fatalf("%d commands are told in %d bytes, want at most %d with the output that fits", commands, len(report), limit)
+				first := named
+				for named < commands && strings.Contains(report, fmt.Sprintf("handle=bg-%d ", named)) {
+					named++
+				}
+				if named-first < min(3, commands-first) {
+					t.Fatalf("turn %d names only %d commands", turn, named-first)
+				}
+				owed, err := owedresults.Open(t.Context(), st.DB(), sess.ID)
+				testutil.FailErr(t, "read owed results", err)
+				if len(owed) != commands-named {
+					t.Fatalf("turn %d: %d still owed after %d of %d were named", turn, len(owed), named, commands)
+				}
+				if omitted := fmt.Sprintf("%d more ended", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
+					t.Fatalf("turn %d leaves out %d commands without saying so:\n%s", turn, len(owed), report)
+				}
 			}
 		})
 	}

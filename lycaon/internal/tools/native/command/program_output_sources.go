@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -200,6 +201,10 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 	if commitErr == nil {
 		credited[first.Source.SourceID] = true
 		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
+		if handle, err := url.PathUnescape(identity); err == nil && rel.Name == recordrelations.ProcessDetails {
+			// Only a row of an ended command holds content.
+			run.tc.Effects.Out.AddShownEnd(handle)
+		}
 	}
 }
 

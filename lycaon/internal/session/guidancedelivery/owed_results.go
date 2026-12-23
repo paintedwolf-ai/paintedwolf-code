@@ -21,9 +21,9 @@ import (
 type OwedNotice struct {
 	Anchor   anchor.ID
 	Envelope anchor.Envelope
-	// Shortened is the envelope with a text shorter by excess bytes, as far as
-	// the notice can leave something out; nil when it cannot.
-	Shortened func(excess int) anchor.Envelope
+	// Shortened is the envelope with about cut bytes less text, and the rows it
+	// still accounts for; nil for a notice that can leave nothing out.
+	Shortened func(cut int) (anchor.Envelope, []owedresults.Occurrence)
 	// WorkerJob, Result, Worker and DecisionPending are the round's live state.
 	WorkerJob       string
 	Result          map[string]any
@@ -195,7 +195,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	msgs := make([]api.Message, 0, len(entries))
 	var shown []func()
 	asked := map[string]bool{}
-	for _, entry := range entries {
+	for i, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
 		if err != nil {
 			return fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err)
@@ -205,8 +205,15 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
 		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
-		if excess := len(rendered.Text) - limit; err == nil && limit > 0 && excess > 0 && notice.Shortened != nil {
-			rendered, err = m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Shortened(excess), view)
+		for cut := 0; err == nil && limit > 0 && len(rendered.Text) > limit && notice.Shortened != nil; {
+			longer := len(rendered.Text)
+			cut += longer - limit
+			var envelope anchor.Envelope
+			envelope, entries[i].Covers = notice.Shortened(cut)
+			rendered, err = m.anchors.Render(ctx, sessionID, notice.Anchor, envelope, view)
+			if len(rendered.Text) >= longer && len(entries[i].Covers) == 1 {
+				break
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
