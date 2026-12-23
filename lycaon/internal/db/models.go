@@ -1336,8 +1336,7 @@ type ProcessRuns struct {
 	Attempt     int64          `json:"attempt"`
 	SessionID   string         `json:"session_id"`
 	Incarnation string         `json:"incarnation"`
-	Kind        string         `json:"kind"`
-	Mode        sql.NullString `json:"mode"`
+	Mode        string         `json:"mode"`
 	Command     string         `json:"command"`
 	StartedAt   string         `json:"started_at"`
 	Phase       string         `json:"phase"`

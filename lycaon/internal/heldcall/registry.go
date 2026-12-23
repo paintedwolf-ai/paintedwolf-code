@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -115,16 +114,10 @@ type call struct {
 	projectID    string
 	digest       string
 	started      time.Time
-	// promoting is set while the call's start is being recorded; held once its
-	// handle may be seen.
-	promoting bool
-	held      bool
-	stopped   bool
-	// stopReason is the cause to record when a canceled call settles.
-	stopReason processruns.Reason
-	run        processruns.Run
-	cancel     context.CancelFunc
-	done       chan struct{}
+	held         bool
+	stopped      bool
+	cancel       context.CancelFunc
+	done         chan struct{}
 	// lifecycle orders the running event before the exit event: promote holds
 	// it from marking the call held until the running event is published.
 	lifecycle sync.Mutex
@@ -142,16 +135,14 @@ type Registry struct {
 	sessions map[string]*sessionState
 	publish  Publisher
 	onSettle func(sessionID, handle string)
-	runs     processruns.Recorder
 	closed   bool
 	wg       sync.WaitGroup
 	now      func() time.Time
 }
 
-// New builds a registry. publish and onSettle may be nil. runs keeps the durable
-// record of each held call.
-func New(publish Publisher, onSettle func(sessionID, handle string), runs processruns.Recorder) *Registry {
-	return &Registry{sessions: make(map[string]*sessionState), publish: publish, onSettle: onSettle, runs: runs, now: time.Now}
+// New builds a registry. publish and onSettle may be nil.
+func New(publish Publisher, onSettle func(sessionID, handle string)) *Registry {
+	return &Registry{sessions: make(map[string]*sessionState), publish: publish, onSettle: onSettle, now: time.Now}
 }
 
 // Run supervises fn, returning its result when it settles within the budget
@@ -172,13 +163,7 @@ func (r *Registry) Run(ctx context.Context, spec Spec, fn Func) (Outcome, error)
 		if r.promote(ctx, spec.SessionID, c) {
 			return Outcome{Handle: c.handle, Waited: spec.Budget}, nil
 		}
-		// The call settled first or could not be recorded, so it stays in the foreground.
-		select {
-		case <-c.done:
-		case <-ctx.Done():
-			c.cancel()
-			<-c.done
-		}
+		<-c.done
 		r.discard(spec.SessionID, c)
 		return Outcome{Settled: c.settled}, nil
 	case <-ctx.Done():
@@ -246,38 +231,20 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 	r.mu.Lock()
 	c.settled = &result
 	c.settledAt = r.now()
-	held := c.held || c.promoting
+	held := c.held
 	r.pruneLocked(sessionID)
 	r.mu.Unlock()
 	close(c.done)
 	c.cancel()
-	if held && r.settleHeld(ctx, sessionID, c, result.Outcome) && r.onSettle != nil {
+	if !held {
+		return
+	}
+	c.lifecycle.Lock()
+	r.publishExit(ctx, sessionID, c, result.Outcome)
+	c.lifecycle.Unlock()
+	if r.onSettle != nil {
 		r.onSettle(sessionID, c.handle)
 	}
-}
-
-// settleHeld records and publishes a held call's end. It reports false when the
-// call never became a handle.
-func (r *Registry) settleHeld(ctx context.Context, sessionID string, c *call, outcome api.ToolResultOutcome) bool {
-	c.lifecycle.Lock()
-	defer c.lifecycle.Unlock()
-	r.mu.Lock()
-	held, stopReason, settledAt := c.held, c.stopReason, c.settledAt
-	r.mu.Unlock()
-	if !held {
-		return false
-	}
-	completed := outcome == api.ToolResultOutcomeCompleted
-	end := processruns.Exited(completed)
-	if stopReason != "" && !completed {
-		end = processruns.Stopped(stopReason)
-	}
-	end.At = settledAt
-	if _, err := r.runs.End(ctx, c.run, end); err != nil {
-		slog.ErrorContext(ctx, "record held call end", "session_id", sessionID, "handle", c.handle, "err", err)
-	}
-	r.publishExit(ctx, sessionID, c, outcome)
-	return true
 }
 
 // Activity projects the original tool outcome for a settled held call.
@@ -306,8 +273,8 @@ func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, o
 	})
 }
 
-// promote records a running call and then makes it visible as a handle. It
-// reports false when the call settled first or its start could not be recorded.
+// promote makes a running call visible as a handle, reporting false when it
+// settled first.
 func (r *Registry) promote(ctx context.Context, sessionID string, c *call) bool {
 	c.lifecycle.Lock()
 	defer c.lifecycle.Unlock()
@@ -316,24 +283,8 @@ func (r *Registry) promote(ctx context.Context, sessionID string, c *call) bool 
 		r.mu.Unlock()
 		return false
 	}
-	c.promoting = true
+	c.held = true
 	r.mu.Unlock()
-	command := c.displayTitle
-	if command == "" {
-		command = c.tool
-	}
-	run, err := r.runs.Start(ctx, processruns.Start{
-		Handle: c.handle, SessionID: sessionID, ProjectID: c.projectID,
-		Kind: processruns.KindHeldCall, Command: command, StartedAt: c.started, Running: true,
-	})
-	r.mu.Lock()
-	c.promoting = false
-	c.run, c.held = run, err == nil
-	r.mu.Unlock()
-	if err != nil {
-		slog.ErrorContext(ctx, "record held call start", "session_id", sessionID, "tool", c.tool, "err", err)
-		return false
-	}
 	if r.publish != nil {
 		r.publish(context.WithoutCancel(ctx), c.projectID, sessionID, api.BackgroundProcessEvent{
 			ProcessID: c.handle, SessionID: sessionID, Stream: "stdout", Running: true,
@@ -557,7 +508,7 @@ func (r *Registry) List(sessionID string) []api.BackgroundProcess {
 
 // Stop cancels a running held call. The call settles with what its tool
 // returns once it observes the cancellation.
-func (r *Registry) Stop(sessionID, handle string, reason processruns.Reason) (StopResult, error) {
+func (r *Registry) Stop(sessionID, handle string) (StopResult, error) {
 	if r == nil {
 		return StopResult{}, ErrNotFound
 	}
@@ -570,34 +521,29 @@ func (r *Registry) Stop(sessionID, handle string, reason processruns.Reason) (St
 	running := c.settled == nil
 	if running {
 		c.stopped = true
-		c.cancelFor(reason)
 	}
 	r.mu.Unlock()
+	if running {
+		c.cancel()
+	}
 	return StopResult{Handle: c.handle, Running: running}, nil
 }
 
 // DisposeSession cancels and forgets every call held for the session.
-func (r *Registry) DisposeSession(sessionID string, reason processruns.Reason) {
+func (r *Registry) DisposeSession(sessionID string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	state := r.sessions[strings.TrimSpace(sessionID)]
 	delete(r.sessions, strings.TrimSpace(sessionID))
-	if state != nil {
-		for _, c := range state.calls {
-			c.cancelFor(reason)
-		}
-	}
 	r.mu.Unlock()
-}
-
-// cancelFor cancels the call for the first cause named. The registry lock must be held.
-func (c *call) cancelFor(reason processruns.Reason) {
-	if c.stopReason == "" {
-		c.stopReason = reason
+	if state == nil {
+		return
 	}
-	c.cancel()
+	for _, c := range state.calls {
+		c.cancel()
+	}
 }
 
 // Close rejects new calls, cancels every held call, and waits for them.
@@ -607,12 +553,16 @@ func (r *Registry) Close(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	r.closed = true
+	var all []*call
 	for _, state := range r.sessions {
 		for _, c := range state.calls {
-			c.cancelFor(processruns.ReasonAppQuit)
+			all = append(all, c)
 		}
 	}
 	r.mu.Unlock()
+	for _, c := range all {
+		c.cancel()
+	}
 	finished := make(chan struct{})
 	go func() { r.wg.Wait(); close(finished) }()
 	select {

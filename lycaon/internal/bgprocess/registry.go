@@ -60,7 +60,6 @@ type Registry struct {
 	jobs            *processTable
 	sweeper         *listenerSweeper
 	ringBufferBytes int
-	runs            processruns.Recorder
 	Terminal        *Terminal
 	Output          *Output
 	Lifecycle       *ProcessLifecycle
@@ -100,6 +99,7 @@ type Output struct {
 	jobs            *processTable
 	sweeper         *listenerSweeper
 	ringBufferBytes int
+	runs            processruns.Recorder
 	publish         StreamPublisher
 	publishProject  ProjectBackgroundPublisher
 	complete        CompletionPublisher
@@ -162,6 +162,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		jobs:            jobs,
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
+		runs:            hooks.Runs,
 		publish:         hooks.Publish,
 		publishProject:  hooks.PublishProject,
 		complete:        hooks.Complete,
@@ -173,7 +174,6 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		jobs:            jobs,
 		sweeper:         sweeper,
 		ringBufferBytes: cfg.RingBufferBytes,
-		runs:            hooks.Runs,
 		Terminal:        terminal,
 		Output:          output,
 		Lifecycle:       lifecycle,

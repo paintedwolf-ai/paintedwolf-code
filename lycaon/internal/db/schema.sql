@@ -6644,11 +6644,7 @@ CREATE TABLE IF NOT EXISTS process_runs (
     attempt INTEGER NOT NULL CHECK (attempt >= 1),
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     incarnation TEXT NOT NULL CHECK (incarnation != ''),
-    kind TEXT NOT NULL CHECK (kind IN (
-        -- values:internal/processruns.Kind
-        'process', 'held_call'
-    )),
-    mode TEXT CHECK (mode IN (
+    mode TEXT NOT NULL CHECK (mode IN (
         -- values:internal/bgprocess.JobMode
         'awaited', 'background'
     )),
@@ -6673,7 +6669,6 @@ CREATE TABLE IF NOT EXISTS process_runs (
     signal TEXT CHECK (signal != ''),
     refusals INTEGER NOT NULL DEFAULT 0 CHECK (refusals >= 0),
     PRIMARY KEY (handle, attempt),
-    CHECK ((kind = 'held_call') = (mode IS NULL)),
     CHECK ((phase = 'ended') = (ended_at IS NOT NULL)),
     CHECK ((phase = 'ended') = (outcome IS NOT NULL)),
     CHECK ((phase = 'ended') = (sub_state IS NOT NULL)),

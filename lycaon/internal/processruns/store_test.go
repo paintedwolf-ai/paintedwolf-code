@@ -66,7 +66,7 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 			number++
 			handle, label := fmt.Sprintf("run-%d", number), string(phase)
 			run, err := first.Start(t.Context(), processruns.Start{
-				Handle: handle, SessionID: "session", Kind: processruns.KindProcess, Mode: "background", Command: "make", StartedAt: at,
+				Handle: handle, SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
 			})
 			testutil.FailErr(t, "record start", err)
 			if phase == processruns.PhaseRunning {

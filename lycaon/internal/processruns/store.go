@@ -33,10 +33,9 @@ func (s *Store) Start(ctx context.Context, start Start) (Run, error) {
 		phase = PhaseRunning
 	}
 	_, err := s.database.ExecContext(ctx, `
-		INSERT INTO process_runs (handle, attempt, session_id, incarnation, kind, mode, command, started_at, phase)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Kind,
-		sql.NullString{String: start.Mode, Valid: start.Mode != ""},
+		INSERT INTO process_runs (handle, attempt, session_id, incarnation, mode, command, started_at, phase)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, run.Handle, run.Attempt, start.SessionID, s.incarnation, start.Mode,
 		s.screen(ctx, start), timelayout.Format(start.StartedAt), phase)
 	if err != nil {
 		return Run{}, fmt.Errorf("record process start: %w", err)

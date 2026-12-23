@@ -143,7 +143,7 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 		proc.cancel()
 		return "", r.failStart(ctx, proc, err)
 	}
-	if err := r.runs.Running(ctx, proc.run); err != nil {
+	if err := r.Output.runs.Running(ctx, proc.run); err != nil {
 		slog.ErrorContext(ctx, "record running process", "session_id", proc.SessionID, "handle", proc.Handle, "err", err)
 	}
 	r.jobs.mu.Lock()
@@ -225,7 +225,6 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	delete(r.jobs.pids, proc.Handle)
 	r.jobs.pruneProjectCompletedLocked(proc.ProjectID)
 	r.jobs.mu.Unlock()
-	r.recordSettled(ctx, proc)
 	r.Output.publishTerminal(ctx, proc)
 	r.sweeper.onJobEnded()
 	close(proc.done)
