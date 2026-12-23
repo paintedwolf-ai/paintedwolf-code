@@ -28,6 +28,7 @@ type ProgramProvenance interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
 	StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
+	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	programCustodyReader

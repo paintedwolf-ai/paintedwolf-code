@@ -147,7 +147,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 
 // recordResultOrigin records the sources of a kept result as the custody of its
 // file, for the session and its chat, unless they are on record already.
-func (m *Tools) recordResultOrigin(ctx context.Context, sess *api.Session, path string, sources []string) error {
+func (m *Tools) recordResultOrigin(ctx context.Context, sess *api.Session, tool, path string, sources []string) error {
 	projectDir, err := m.Workspace.ActivePath(ctx, sess)
 	if err != nil {
 		return err
@@ -161,7 +161,7 @@ func (m *Tools) recordResultOrigin(ctx context.Context, sess *api.Session, path 
 	}
 	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{
 		SessionID: sess.ID, ChatSessionID: sessiontree.RootID(ctx, m.SessionStore, sess.ID), ProjectDir: projectDir,
-	}, evidence.ProgramHTTPProvenance{ObservedURLs: sources, CustodyPaths: []string{path}})
+	}, evidence.ProgramHTTPProvenance{SourceTool: tool, ObservedURLs: sources, CustodyPaths: []string{path}})
 	return err
 }
 

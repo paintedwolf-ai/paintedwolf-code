@@ -90,7 +90,7 @@ func (l *toolInvocations) publishView(ctx context.Context, sess *api.Session, re
 		if l.Deps.RecordResultOrigin == nil {
 			return outputviews.View{}, fmt.Errorf("no record for the origin of %s", path)
 		}
-		if err := l.Deps.RecordResultOrigin(ctx, sess, path, sources); err != nil {
+		if err := l.Deps.RecordResultOrigin(ctx, sess, req.ToolName, path, sources); err != nil {
 			return outputviews.View{}, fmt.Errorf("record the origin of %s: %w", path, err)
 		}
 	}

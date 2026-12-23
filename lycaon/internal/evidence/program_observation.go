@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -191,6 +192,8 @@ type ProgramProvenanceTarget struct {
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
 // observed during a command program run.
 type ProgramHTTPProvenance struct {
+	// SourceTool is the tool the record is about; empty means a command program.
+	SourceTool string `json:",omitempty"`
 	ProgramID        string
 	UntrustedContent bool
 	ObservedURLs     []string
@@ -210,7 +213,7 @@ func BuildProgramHTTPRecord(roots CitationRoots, prov ProgramHTTPProvenance) Rec
 		Shape:            ShapeSurfaceSnapshot,
 		Fidelity:         FidelityStructured,
 		Surface:          SurfaceHTTP,
-		SourceTool:       "command",
+		SourceTool:       cmp.Or(prov.SourceTool, "command"),
 		UntrustedContent: prov.UntrustedContent,
 		Custody:          FileCustody{External: len(prov.CustodyPaths) > 0},
 	}
