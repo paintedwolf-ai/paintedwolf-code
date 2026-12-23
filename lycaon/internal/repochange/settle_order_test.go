@@ -16,7 +16,7 @@ import (
 )
 
 // TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges is a
-// white-box ordering test (Decision 108): a burst of user-tree writes made
+// white-box ordering test: a burst of user-tree writes made
 // immediately before w.flushStatus(ctx) must all be present in the debouncer the
 // instant the barrier acknowledges, with no sentinel path leaking through.
 func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.T) {

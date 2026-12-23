@@ -374,7 +374,7 @@ func TestObserveOutputFilterAndComposedProvenance(t *testing.T) {
 		t.Fatalf("emitted composed field output = %q, seen = %#v, want [%v]", out, seen, toolCall)
 	}
 
-	// Decision 957: filter selection follows pongo2's actual evaluated result.
+	// Filter selection follows pongo2's actual evaluated result.
 	// {{ "present"|default:sealed }} {{ plain }} selects "present", so sealed is
 	// not credited and plain cannot borrow provenance.
 	defaultLitTpl, err := Compile(`{{ "present"|default:sealed }} {{ plain }}`)

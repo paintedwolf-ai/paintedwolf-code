@@ -101,24 +101,15 @@ func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.source
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
 func (m *Service) SetOutputViews(views tools.SessionOutputViews) {
-	if m != nil {
-		m.outputViews = views
-	}
+	m.outputViews = views
 }
 func (m *Service) SetScratchExport(svc *scratchexport.Service) {
-	if m != nil {
-		m.scratchExport = svc
-	}
+	m.scratchExport = svc
 }
 func (m *Service) ScratchExport() *scratchexport.Service {
-	if m == nil {
-		return nil
-	}
 	return m.scratchExport
 }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
 func (m *Service) SetSourceNavDisabled(fn func(ctx context.Context, sessionID string) bool) {
-	if m != nil {
-		m.sourceNavDisabled = fn
-	}
+	m.sourceNavDisabled = fn
 }

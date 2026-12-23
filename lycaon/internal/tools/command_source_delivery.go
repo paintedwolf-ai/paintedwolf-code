@@ -101,6 +101,33 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
 }
 
+// ObserveCommandCredentialDelivery records the exposure when content that a
+// command returned came from a credential file.
+func ObserveCommandCredentialDelivery(ctx context.Context, tc ToolContext, source toolcontract.SourcePin, content string) error {
+	if tc.Effects.CredentialFiles == nil {
+		return nil
+	}
+	if strings.HasPrefix(source.SourceID, "document:") {
+		documents, ok := ProjectDocuments(tc)
+		if !ok {
+			return nil
+		}
+		doc, ok := commandSourceDocument(ctx, tc, documents, source)
+		if !ok {
+			return nil
+		}
+		return tc.recordCredentialDelivery(ctx, doc.RootID, doc.Path, doc.Path, content)
+	}
+	if location, ok := tc.ResolveSourceCapture(source.SourceID); ok {
+		return tc.recordCredentialDelivery(ctx, location.RootID, location.Path, location.DisplayPath, content)
+	}
+	abs, rootless := strings.CutPrefix(source.SourceID, "disk:/")
+	if !rootless {
+		return nil
+	}
+	return tc.recordCredentialDelivery(ctx, "", abs, abs, content)
+}
+
 type pinnedCommandDocumentReader interface {
 	ReadPinnedDocument(context.Context, string, string, int64) (EditorDocumentText, error)
 }

@@ -30,7 +30,7 @@ import (
 )
 
 // stubLiveEditorDocuments implements tools.EditorDocuments for live unsaved
-// draft capture through toolhost's registered `python` handler (Finding 9).
+// draft capture through toolhost's registered `python` handler.
 type stubLiveEditorDocuments struct {
 	tools.EditorDocuments
 	docs map[string]tools.EditorDocumentText
@@ -55,32 +55,32 @@ func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]docum
 	return nil
 }
 
-func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEvidence(t *testing.T) {
+func TestCommandEffectsFailClosedProtectedPathsEditorAndEvidence(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	stockCatalog := extpackstest.StockCatalog(t)
 
-	// Finding 2: Profile/surface command_effects enforced through toolhost.
+	// Profile/surface command_effects enforced through toolhost.
 	t.Run("read_only surface stops python write with COMMAND_EFFECT_NOT_ALLOWED", func(t *testing.T) {
 		checkReadOnlyPythonSurface(t, svc, stockCatalog)
 	})
 
-	// Finding 2 & 3: AskMode / no network_egress AND nil policy both fail closed
+	// AskMode / no network_egress AND nil policy both fail closed
 	// for outbound HTTP with zero connections.
 	t.Run("outbound HTTP fails closed without policy or without network_egress", func(t *testing.T) {
 		checkPythonHTTPPolicyDefaults(t, svc, stockCatalog)
 	})
 
-	// Finding 10: DefaultProtectedPaths blocks writes to .git/hooks/pre-commit and .git/config.
+	// DefaultProtectedPaths blocks writes to .git/hooks/pre-commit and .git/config.
 	t.Run("default protected paths block .git/hooks and .git/config", func(t *testing.T) {
 		checkPythonProtectedGitPaths(t, svc)
 	})
 
-	// Finding 9: Live tc.Source.EditorDocuments unsaved draft + multi-root @label mounting.
+	// Live tc.Source.EditorDocuments unsaved draft + multi-root @label mounting.
 	t.Run("live EditorDocuments unsaved draft and multi-root @label through toolhost", func(t *testing.T) {
 		checkPythonEditorDraftAndAttachedRoot(t, svc, stockCatalog)
 	})
 
-	// Finding 6 & 8: Secret screening, bounded inline output + RetainedArtifactStore overflow,
+	// Secret screening, bounded inline output + RetainedArtifactStore overflow,
 	// and non-nil EvidenceSummary on ToolResponse.
 	t.Run("secret screening bounded inline output retained overflow and evidence summary", func(t *testing.T) {
 		checkPythonScreenedOutputEvidence(t, svc)

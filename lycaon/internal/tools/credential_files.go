@@ -67,19 +67,25 @@ type AuthoredCredentialValues struct {
 
 // ObserveCredentialDelivery records content delivered from a credential path.
 func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, displayPath, content string) error {
-	if tc.Effects.CredentialFiles == nil || content == "" {
+	root, path, _ := tc.SourceLocation(absPath)
+	if path == "" {
+		path = absPath
+	}
+	return tc.recordCredentialDelivery(ctx, root.ID, path, displayPath, content)
+}
+
+// recordCredentialDelivery records content of the file at path, which is
+// absolute when rootID is empty.
+func (tc ToolContext) recordCredentialDelivery(ctx context.Context, rootID, path, displayPath, content string) error {
+	if tc.Effects.CredentialFiles == nil || content == "" || !protectedpath.IsCredentialFile(path) {
 		return nil
 	}
 	read := CredentialFileRead{
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(),
 		Container: displayPath, Content: content,
 	}
-	classified := absPath
-	if root, path, ok := tc.SourceLocation(absPath); ok {
-		read.RootID, read.Path, classified = root.ID, path, path
-	}
-	if !protectedpath.IsCredentialFile(classified) {
-		return nil
+	if rootID != "" {
+		read.RootID, read.Path = rootID, path
 	}
 	return tc.Effects.CredentialFiles.Delivered(ctx, read)
 }

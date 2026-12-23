@@ -118,6 +118,35 @@ func parseOutputSource(sourceID, outputDir string) (programID, stream string, ok
 	return prog, ext, true
 }
 
+// observeCredentialDelivery records each credential file whose text the call
+// returns. Output that cannot be recorded is not returned.
+func observeCredentialDelivery(ctx context.Context, run *programRun, parts []deliveredOutputPart, mappings []toolcontract.StreamSourceMapping) error {
+	delivered := make(map[toolcontract.SourcePin]*strings.Builder)
+	var sources []toolcontract.SourcePin
+	for _, part := range parts {
+		partEnd := part.start + int64(len(part.data))
+		for _, m := range mappings {
+			start, end := max(m.OutputStartByte, part.start), min(m.OutputEndByte, partEnd)
+			if end <= start {
+				continue
+			}
+			text := delivered[m.Source]
+			if text == nil {
+				text = &strings.Builder{}
+				delivered[m.Source] = text
+				sources = append(sources, m.Source)
+			}
+			text.Write(part.data[start-part.start : end-part.start])
+		}
+	}
+	for _, source := range sources {
+		if err := tools.ObserveCommandCredentialDelivery(ctx, run.tc, source, delivered[source].String()); err != nil {
+			return fmt.Errorf("record credential file delivery: %w", err)
+		}
+	}
+	return nil
+}
+
 func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *programRun, programID, ref string, screenedBytes []byte, mappings []toolcontract.StreamSourceMapping, ranges [][2]int64) {
 	observer := r.SourceObserver
 	responseID := run.parentReceipt

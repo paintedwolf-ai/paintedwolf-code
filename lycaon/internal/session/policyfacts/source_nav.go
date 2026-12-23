@@ -39,7 +39,7 @@ func (m *Service) observeSourceNavigation(
 	tool string,
 	raised guidance.ToolResultFacts,
 ) (sourcenav.PendingNote, bool) {
-	if m == nil || gc == nil || sess == nil || sess.IsWorkerChild() {
+	if gc == nil || sess == nil || sess.IsWorkerChild() {
 		return sourcenav.PendingNote{}, false
 	}
 	if !raised.Succeeded() || raised.SourceNav.Empty() {
@@ -97,7 +97,7 @@ func firstNonEmptyTrimmed(values ...string) string {
 }
 
 func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) {
-	if m == nil || m.sourceNav == nil {
+	if m.sourceNav == nil {
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
@@ -136,7 +136,7 @@ func (m *Service) AllSourceNavDisabled(ctx context.Context, sessionID string) bo
 // rule declares guidance.SourceNavigationNoteEmit. Missing or disabled rules
 // are omitted so evaluation fails closed.
 func (m *Service) effectiveSourceNavPolicies(ctx context.Context, sessionID string) map[string]bool {
-	if m == nil || m.Pipeline == nil {
+	if m.Pipeline == nil {
 		return nil
 	}
 	rules := m.Pipeline.EffectiveRules(ctx, sessionID)

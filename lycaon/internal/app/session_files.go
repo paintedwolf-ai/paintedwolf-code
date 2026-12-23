@@ -17,15 +17,7 @@ type sessionFiles struct {
 }
 
 func (b *serveBuilder) sessionFiles() sessionFiles {
-	files := sessionFiles{}
-	if b == nil {
-		return files
-	}
-	files.database = b.storage.Database
-	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Runner != nil {
-		files.folders = b.sessions.Manager.Runner.Execution
-	}
-	return files
+	return sessionFiles{database: b.storage.Database, folders: b.sessions.Manager.Runner.Execution}
 }
 
 func (f sessionFiles) scratchExportDirectories(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error) {
@@ -70,9 +62,6 @@ func (f sessionFiles) eachSession(ctx context.Context, visit func(sessionID stri
 }
 
 func (f sessionFiles) sessionIDs(ctx context.Context) ([]string, error) {
-	if f.database == nil {
-		return nil, nil
-	}
 	rows, err := f.database.QueryContext(ctx, `SELECT id FROM sessions`)
 	if err != nil {
 		return nil, err

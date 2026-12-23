@@ -392,6 +392,9 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 		return err
 	}
 	defer resolved.Close()
+	if err := observeCredentialDelivery(ctx, run, output.ranges, resolved.Mappings); err != nil {
+		return err
+	}
 	for _, part := range output.ranges {
 		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}})
 	}

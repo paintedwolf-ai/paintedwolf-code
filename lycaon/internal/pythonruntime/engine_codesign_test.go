@@ -163,7 +163,7 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 	}
 	codesignCommandRunner = fx.okRunner
 
-	// 2. Mandatory Decision 131 negative control: a DIFFERENT signed build from
+	// 2. Negative control: a DIFFERENT signed build from
 	//    the EXACT SAME publisher/TeamIdentifier swapped into libpw_cpython_wasi.dylib
 	//    MUST fail exact artifact binding BEFORE dlopen!
 	otherSignedBytes := writeFakeMachOBytes(t, fx.libPath, 0x99)
@@ -287,7 +287,7 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 		t.Fatalf("expected symlink failure, got %v", err)
 	}
 
-	// 13. Decision 132 negative control: symlinked parent directory inside
+	// 13. Negative control: symlinked parent directory inside
 	//     Painted Wolf Code.app/Contents/Resources/... pointing to an external
 	//     directory MUST fail closed before load!
 	extDir := filepath.Join(fx.root, "external-engine")
