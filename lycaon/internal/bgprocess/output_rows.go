@@ -59,7 +59,8 @@ type OutputTask struct {
 // OutputRows is one read of a session's output. Every row up to Through is
 // either in Rows or lost before its task's Head.
 type OutputRows struct {
-	Epoch   string
+	Epoch string
+	// Through never moves back.
 	Through uint64
 	Tasks   []OutputTask
 	Rows    []OutputRow
