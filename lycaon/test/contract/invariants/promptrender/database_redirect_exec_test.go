@@ -244,7 +244,12 @@ func (h *redirectExecHarness) invokeRaw(t *testing.T, exec DatabaseRedirectExecu
 	tc.Host.Databases = frame
 	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc.Turn.TurnSurfaceID = exec.SurfaceID
-	toolstest.OfferNative(t, &tc.Turn, offered...)
+	// This runtime has no external server, so its tools are left out of the offer.
+	native := slices.DeleteFunc(offered, func(name string) bool {
+		_, known := tools.ToolMeta{Name: name}.BindingIdentity()
+		return !known
+	})
+	toolstest.OfferNative(t, &tc.Turn, native...)
 	tc.Turn.TurnToolPlan = spec.Auth.Plan
 
 	return rt.Executor.Invoke(callCtx, exec.Tool, args, tc)
