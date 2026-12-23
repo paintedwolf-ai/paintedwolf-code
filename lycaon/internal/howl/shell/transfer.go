@@ -178,6 +178,9 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, e
 		if s.store.policy.Reserved(t.Table) {
 			return fail(Admission, "reserved destination")
 		}
+		if err := checkNewName(t.Table); err != nil {
+			return err
+		}
 		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Digest, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(t.Table)}: true}}
 		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
 		if err != nil {
