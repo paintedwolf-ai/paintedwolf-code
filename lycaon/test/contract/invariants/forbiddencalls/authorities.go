@@ -256,6 +256,43 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }, {
+	// A program started with an attached folder in reach is told the project's
+	// write rules, or its site records why it reaches none.
+	Name: "launch-boundaries-carry-the-write-rules",
+	Anchors: []invariants.Anchor{
+		invariants.Decl("internal/confine", "Request.WriteRules"),
+		invariants.Decl("internal/confine", "Confinement.WriteRules"),
+		invariants.Decl("internal/hitl", "ActionConfineInputs.WriteRules"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/browser/session_boundary.go", Reason: "the managed cache and the profile; the host saves downloads itself"},
+		{Key: "internal/documentcore/process.go", Reason: "its own scratch folder only"},
+		{Key: "internal/visualscreen/ocr_tesseract.go", Reason: "its own scratch folder only"},
+		{Key: "internal/layeredfs/adapter/viewconfine/viewconfine.go", Reason: "a probe of what a worker is denied; it runs no project code"},
+		{Key: "internal/testsetup/confine/refusals.go", Reason: "a readiness probe in a temporary folder"},
+		{Key: "internal/session/sandbox_write_root_broker.go", Reason: "facts for a review card; starts nothing"},
+		{Key: "internal/session/sandbox_read_path_broker.go", Reason: "facts for a review card; starts nothing"},
+		{Key: "internal/session/sandbox_local_network_broker.go", Reason: "facts for a review card; starts nothing"},
+	},
+	Check: func(r *invariants.Run) {
+		sites := 0
+		for _, f := range r.GoFiles(invariants.Production, "internal") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || !hasKey(lit, "Roots") || !namesType(r, f, lit.Type, "internal/confine", "Request") &&
+					!namesType(r, f, lit.Type, "internal/confine", "Confinement") && !namesType(r, f, lit.Type, "internal/hitl", "ActionConfineInputs") {
+					return true
+				}
+				sites++
+				if !hasKey(lit, "WriteRules") && !r.Exempt(f.Rel) {
+					r.ReportAt(lit.Pos(), "starts a program over attached folders without their write rules")
+				}
+				return true
+			})
+		}
+		r.Expect(sites, "launch boundaries over folders")
+	},
+}, {
 	// The toolchain catalog is the one definition of toolchain cache, opt-out
 	// and home variables and of residual state paths; code reads them from it.
 	Name:    "toolchain-facts-come-from-the-catalog",

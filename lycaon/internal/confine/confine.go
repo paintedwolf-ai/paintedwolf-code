@@ -255,7 +255,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		if len(req.ControlPlanePermits) != 0 {
 			return nil, false
 		}
-		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...)}, true
+		return &Confinement{HostExecution: true, Network: NetworkDirectIP, Roots: append([]string(nil), req.Roots...), WriteRules: req.WriteRules}, true
 	}
 	prepared, err := prepareRequest(req)
 	if err != nil {

@@ -92,7 +92,7 @@ func LaunchWriteRules(tctx ToolContext) confine.WriteRules {
 // RulesHold compares what a started process may change with the rules as they
 // are when it is asked.
 func RulesHold(tctx ToolContext, started *confine.Confinement) func() bool {
-	var held confine.WriteRules
+	held := LaunchWriteRules(tctx)
 	if started != nil {
 		held = started.WriteRules
 	}

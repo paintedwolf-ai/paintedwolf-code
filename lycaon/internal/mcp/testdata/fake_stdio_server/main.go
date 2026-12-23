@@ -44,6 +44,11 @@ func main() {
 		Description: "Return an oversized JSON payload",
 	}, huge)
 
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "write",
+		Description: "Write a message to a file",
+	}, write)
+
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -72,6 +77,18 @@ func echo(_ context.Context, _ *mcp.CallToolRequest, in echoArgs) (*mcp.CallTool
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: in.Message}},
 	}, nil, nil
+}
+
+type writeArgs struct {
+	Path    string `json:"path"`
+	Message string `json:"message"`
+}
+
+func write(_ context.Context, _ *mcp.CallToolRequest, in writeArgs) (*mcp.CallToolResult, any, error) {
+	if err := os.WriteFile(in.Path, []byte(in.Message), 0o600); err != nil {
+		return nil, nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "written"}}}, nil, nil
 }
 
 func failCoded(_ context.Context, _ *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
