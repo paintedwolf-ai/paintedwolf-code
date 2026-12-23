@@ -3003,7 +3003,7 @@
           "tags": "main\tmain.go\t3;\"\tkind:function\tline:3\n"
         }
       },
-      "notes": "Universal Ctags 6.2.0 compatible readtags over concrete tag files, stdin (-t -), and --project-tags generated declarations from the bound checkout inventory. Supports -l, -D, -P, -p, -i, -e, -n, -E, -d, -t, -s, -C, -A, -Q, -S, -F, -H filter|sorter|formatter, -v, -h, and '-' before dash-leading names. --project-tags cannot be combined with -t.",
+      "notes": "Looks up definitions in a tags file: ./tags, the file named by -t, or standard input for -t -. NAME finds one name, -l lists every tag and -D prints the file's own !_TAG_ header lines. -P prints the header first and then carries on. A single - before NAME allows a name that starts with a dash. -p matches the beginning of names and -i ignores case. -e adds the extension fields and, together with it, -n the line number. -E escapes tabs and similar characters the way the file format does. -C resolves . and .. in file names, and -A also makes them absolute. -s and --override-sort-detection say how the file is sorted, whatever its header claims: 0 or unsorted, 1 or sorted, 2 or foldcase. -Q keeps, -S orders and -F prints tags by an expression. -H filter, -H sorter and -H formatter list what each can contain. -d reports the lookup on standard error. --project-tags reads the declarations of the current checkout in place of a file, so it does not combine with -t. Its tags are sorted by name, path and line, use the line number as address and carry the fields kind and line; its header names Painted Wolf Code as the program. Examples: readtags --project-tags -p -ne - Name; readtags -F '(list $input \":\" $line #t)' - SearchSource; readtags -ne -l | fzf -d '\\t' -n 1 --accept-nth 2 -f 'srchsrc'.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/search/readtags.go",
         "tests": [
@@ -3049,6 +3049,451 @@
         "indexed-search"
       ],
       "option_grammar": "dash-terminated",
+      "expressions": {
+        "syntax": [
+          "A call is written (NAME VALUE ...). Values are \"text\", whole numbers, #t, #f, the empty list () and calls.",
+          "Everything except #f counts as true. A semicolon starts a comment that ends with the line.",
+          "A pattern, #/ERE/ or #/ERE/i to ignore case, is called too: (#/ERE/ TEXT) is #t if it matches in TEXT, and (#/ERE/ TEXT N OTHER) is the text of group N, or OTHER if there is no match."
+        ],
+        "kinds": [
+          {
+            "name": "filter",
+            "option": "-Q",
+            "result": "Evaluated for each tag found. The tag is printed unless the value is #f."
+          },
+          {
+            "name": "sorter",
+            "option": "-S",
+            "result": "Evaluated for two tags at a time. A negative value puts the first one first, a positive value the second, and 0 keeps their order. $ terms read the first tag. Written with & instead, as in &name or (& \"FIELD\"), they read the second."
+          },
+          {
+            "name": "formatter",
+            "option": "-F",
+            "result": "Evaluated for each tag to print, instead of its usual line. Text and numbers print as they are, #t starts a new line, #f prints nothing and a list prints its items without spaces."
+          }
+        ],
+        "terms": [
+          {
+            "names": [
+              "and"
+            ],
+            "form": "(and EXP ...)",
+            "meaning": "The last value, or #f as soon as one is #f."
+          },
+          {
+            "names": [
+              "or"
+            ],
+            "form": "(or EXP ...)",
+            "meaning": "The first value that is not #f, or #f."
+          },
+          {
+            "names": [
+              "not"
+            ],
+            "form": "(not EXP)",
+            "meaning": "#t if EXP is #f, otherwise #f."
+          },
+          {
+            "names": [
+              "if"
+            ],
+            "form": "(if TEST THEN ELSE)",
+            "meaning": "THEN or ELSE, whichever TEST picks. The other is not evaluated."
+          },
+          {
+            "names": [
+              "cond"
+            ],
+            "form": "(cond (TEST EXP ...) ...)",
+            "meaning": "The last EXP of the first group whose TEST is true, or #f."
+          },
+          {
+            "names": [
+              "begin"
+            ],
+            "form": "(begin EXP ...)",
+            "meaning": "Evaluates each EXP in order and gives the last value."
+          },
+          {
+            "names": [
+              "begin0"
+            ],
+            "form": "(begin0 EXP ...)",
+            "meaning": "Evaluates each EXP in order and gives the first value."
+          },
+          {
+            "names": [
+              "eq?"
+            ],
+            "form": "(eq? A B)",
+            "meaning": "#t if both have the same type and value."
+          },
+          {
+            "names": [
+              "<"
+            ],
+            "form": "(< N M)",
+            "meaning": "#t if N is less than M."
+          },
+          {
+            "names": [
+              ">"
+            ],
+            "form": "(> N M)",
+            "meaning": "#t if N is more than M."
+          },
+          {
+            "names": [
+              "<="
+            ],
+            "form": "(<= N M)",
+            "meaning": "#t if N is at most M."
+          },
+          {
+            "names": [
+              ">="
+            ],
+            "form": "(>= N M)",
+            "meaning": "#t if N is at least M."
+          },
+          {
+            "names": [
+              "+"
+            ],
+            "form": "(+ N M)",
+            "meaning": "The sum of two whole numbers."
+          },
+          {
+            "names": [
+              "-"
+            ],
+            "form": "(- N M)",
+            "meaning": "N less M, for whole numbers."
+          },
+          {
+            "names": [
+              "prefix?"
+            ],
+            "form": "(prefix? TEXT PART)",
+            "meaning": "#t if TEXT starts with PART."
+          },
+          {
+            "names": [
+              "suffix?"
+            ],
+            "form": "(suffix? TEXT PART)",
+            "meaning": "#t if TEXT ends with PART."
+          },
+          {
+            "names": [
+              "substr?"
+            ],
+            "form": "(substr? TEXT PART)",
+            "meaning": "#t if PART occurs anywhere in TEXT."
+          },
+          {
+            "names": [
+              "string->regexp"
+            ],
+            "form": "(string->regexp TEXT)",
+            "meaning": "A pattern built from TEXT, for the place where #/ERE/ would stand."
+          },
+          {
+            "names": [
+              "regexp-quote"
+            ],
+            "form": "(regexp-quote TEXT)",
+            "meaning": "TEXT with its pattern characters escaped, so that it matches itself."
+          },
+          {
+            "names": [
+              "string-append",
+              "concat"
+            ],
+            "form": "(string-append TEXT ...)",
+            "meaning": "All texts joined together."
+          },
+          {
+            "names": [
+              "downcase"
+            ],
+            "form": "(downcase VALUE)",
+            "meaning": "VALUE in lower case. In a list this applies to each text."
+          },
+          {
+            "names": [
+              "upcase"
+            ],
+            "form": "(upcase VALUE)",
+            "meaning": "VALUE in upper case. In a list this applies to each text."
+          },
+          {
+            "names": [
+              "tr"
+            ],
+            "form": "(tr TEXT \"XY\")",
+            "meaning": "TEXT with every X replaced by Y."
+          },
+          {
+            "names": [
+              "length"
+            ],
+            "form": "(length TEXT)",
+            "meaning": "The number of bytes in TEXT."
+          },
+          {
+            "names": [
+              "null?"
+            ],
+            "form": "(null? VALUE)",
+            "meaning": "#t if VALUE is the empty list."
+          },
+          {
+            "names": [
+              "member"
+            ],
+            "form": "(member VALUE LIST)",
+            "meaning": "LIST from the first item equal to VALUE onwards, or #f without one."
+          },
+          {
+            "names": [
+              "list"
+            ],
+            "kinds": [
+              "formatter"
+            ],
+            "form": "(list EXP ...)",
+            "meaning": "A list of the values."
+          },
+          {
+            "names": [
+              "print"
+            ],
+            "form": "(print EXP)",
+            "meaning": "Writes the value to standard error and passes it on."
+          },
+          {
+            "names": [
+              "printX"
+            ],
+            "form": "(printX EXP)",
+            "meaning": "Writes EXP as it was typed to standard error, once, before any tag is read."
+          },
+          {
+            "names": [
+              "true"
+            ],
+            "form": "true",
+            "meaning": "Same as #t."
+          },
+          {
+            "names": [
+              "false"
+            ],
+            "form": "false",
+            "meaning": "Same as #f."
+          },
+          {
+            "names": [
+              "nil"
+            ],
+            "form": "nil",
+            "meaning": "Same as ()."
+          },
+          {
+            "names": [
+              "<>"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(<> A B)",
+            "meaning": "-1, 0 or 1, as A sorts before, level with or after B. Both need the same type."
+          },
+          {
+            "names": [
+              "*-"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(*- N)",
+            "meaning": "The opposite order: 1 for a negative N, -1 for a positive one."
+          },
+          {
+            "names": [
+              "<or>"
+            ],
+            "kinds": [
+              "sorter"
+            ],
+            "form": "(<or> N ...)",
+            "meaning": "The first value other than 0. Use it for a second sort key."
+          },
+          {
+            "names": [
+              "$"
+            ],
+            "form": "($ \"FIELD\" OTHER)",
+            "meaning": "Any extension field by name, as text. OTHER, or #f if left out, stands in for a missing one."
+          },
+          {
+            "names": [
+              "$name"
+            ],
+            "form": "$name",
+            "meaning": "The tag's name."
+          },
+          {
+            "names": [
+              "$input"
+            ],
+            "form": "$input",
+            "meaning": "The file that contains it."
+          },
+          {
+            "names": [
+              "$line"
+            ],
+            "form": "$line",
+            "meaning": "Its line number."
+          },
+          {
+            "names": [
+              "$end"
+            ],
+            "form": "$end",
+            "meaning": "The line where the definition ends."
+          },
+          {
+            "names": [
+              "$pattern"
+            ],
+            "form": "$pattern",
+            "meaning": "The address stored for it, usually a search pattern."
+          },
+          {
+            "names": [
+              "$kind"
+            ],
+            "form": "$kind",
+            "meaning": "What it is, such as function or struct."
+          },
+          {
+            "names": [
+              "$file"
+            ],
+            "form": "$file",
+            "meaning": "#t if it is visible only within its own file."
+          },
+          {
+            "names": [
+              "$access"
+            ],
+            "form": "$access",
+            "meaning": "Its access, such as public."
+          },
+          {
+            "names": [
+              "$signature"
+            ],
+            "form": "$signature",
+            "meaning": "The parameter list."
+          },
+          {
+            "names": [
+              "$scope"
+            ],
+            "form": "$scope",
+            "meaning": "What encloses it, as KIND:NAME."
+          },
+          {
+            "names": [
+              "$scope-kind"
+            ],
+            "form": "$scope-kind",
+            "meaning": "The KIND in $scope."
+          },
+          {
+            "names": [
+              "$scope-name"
+            ],
+            "form": "$scope-name",
+            "meaning": "The NAME in $scope."
+          },
+          {
+            "names": [
+              "$typeref"
+            ],
+            "form": "$typeref",
+            "meaning": "Its type, as KIND:NAME."
+          },
+          {
+            "names": [
+              "$typeref-kind"
+            ],
+            "form": "$typeref-kind",
+            "meaning": "The KIND in $typeref."
+          },
+          {
+            "names": [
+              "$typeref-name"
+            ],
+            "form": "$typeref-name",
+            "meaning": "The NAME in $typeref."
+          },
+          {
+            "names": [
+              "$inherits"
+            ],
+            "form": "$inherits",
+            "meaning": "Its parent types, with commas between them."
+          },
+          {
+            "names": [
+              "$implementation"
+            ],
+            "form": "$implementation",
+            "meaning": "How it is implemented, such as virtual or abstract."
+          },
+          {
+            "names": [
+              "$language"
+            ],
+            "form": "$language",
+            "meaning": "The language of its file."
+          },
+          {
+            "names": [
+              "$nth"
+            ],
+            "form": "$nth",
+            "meaning": "Its position among its siblings."
+          },
+          {
+            "names": [
+              "$roles"
+            ],
+            "form": "$roles",
+            "meaning": "How the name is used there, with commas between roles."
+          },
+          {
+            "names": [
+              "$extras"
+            ],
+            "form": "$extras",
+            "meaning": "Which optional tag types it belongs to, with commas between them."
+          },
+          {
+            "names": [
+              "$xpath"
+            ],
+            "form": "$xpath",
+            "meaning": "The XPath that led to it."
+          }
+        ]
+      },
       "activity": [
         {
           "when": "otherwise",

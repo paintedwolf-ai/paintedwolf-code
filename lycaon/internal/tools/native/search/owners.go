@@ -323,7 +323,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "fzf" && p.spec.Name != "readtags" {
+	if p.Argv.Help && p.spec.Name != "fzf" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}

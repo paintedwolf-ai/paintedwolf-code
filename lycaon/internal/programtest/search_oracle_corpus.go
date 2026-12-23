@@ -319,7 +319,6 @@ type FzfInventory struct {
 // ReadtagsDSLTerm is one expression term from readtags -H filter|sorter|formatter.
 type ReadtagsDSLTerm struct {
 	Term         string `json:"term"`
-	Description  string `json:"description"`
 	Owner        string `json:"owner"`
 	UpstreamRef  string `json:"upstream_ref"`
 	ComparisonID string `json:"comparison_id"`

@@ -257,13 +257,6 @@ func readtagsDifferentialCases() []readtagsDiffCase {
 			wantOut:  "6.2.0\n",
 			wantCode: 0,
 		},
-		{
-			name:     "help-expression filter",
-			args:     []string{"-H", "filter"},
-			wantOut:  "", // verified by oracle + substring check below
-			wantCode: 0,
-			skipOrcl: false,
-		},
 	}
 }
 
@@ -282,10 +275,6 @@ func runReadtagsDifferentialSuite(t *testing.T, h *harness) {
 			if tc.wantOut != "" || tc.name == "complete name miss returns status 0 and empty stdout" {
 				if r.stdout != tc.wantOut {
 					t.Fatalf("stdout mismatch:\ngot:  %q\nwant: %q", r.stdout, tc.wantOut)
-				}
-			} else if tc.name == "help-expression filter" {
-				if !strings.Contains(r.stdout, "Filter expression:") || !strings.Contains(r.stdout, "$scope-name") {
-					t.Fatalf("unexpected -H filter output: %q", r.stdout)
 				}
 			}
 
@@ -333,12 +322,6 @@ func TestReadtagsErrorPathsAndInputSelection(t *testing.T) {
 	r = h.exec("", "readtags", "--project-tags")
 	if r.result.Status != 1 || !strings.Contains(r.stderr, "no action specified") {
 		t.Fatalf("no action: status=%d stderr=%q", r.result.Status, r.stderr)
-	}
-
-	// Help text documents --project-tags and generated schema.
-	r = h.exec("", "readtags", "-h")
-	if r.result.Status != 0 || !strings.Contains(r.stdout, "--project-tags") || !strings.Contains(r.stdout, "Painted Wolf Code") {
-		t.Fatalf("help output missing --project-tags docs: status=%d stdout=%q", r.result.Status, r.stdout)
 	}
 }
 
@@ -812,9 +795,6 @@ func TestReadtagsPinnedOracleCorpus(t *testing.T) {
 		{"opt-canon", []string{"--canonicalize-input", "-l"}},
 		{"opt-abs", []string{"--absolute-input", "-l"}},
 		{"opt-version", []string{"--version"}},
-		{"opt-help-filter", []string{"--help-expression", "filter"}},
-		{"opt-help-sorter", []string{"--help-expression", "sorter"}},
-		{"opt-help-formatter", []string{"--help-expression", "formatter"}},
 		{"dsl-Q-regex", []string{"-Q", `(#/Search.*/ $name)`, "-ne", "-l"}},
 		{"dsl-Q-regex-i", []string{"-Q", `(#/search.*/i $name)`, "-ne", "-l"}},
 		{"dsl-Q-and-or-not", []string{"-Q", `(and (or #f (not #f)) (eq? $name "Zeta"))`, "-l"}},

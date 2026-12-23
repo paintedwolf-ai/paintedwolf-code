@@ -407,17 +407,3 @@ func replacementGroup(s string) (int, int, bool) {
 	}
 	return n, len(body), true
 }
-
-// rgHelp is rg -h: the catalogued form list.
-func rgHelp(spec toolcontract.CommandSpecification) string {
-	var b strings.Builder
-	b.WriteString("Usage: " + spec.Argv + "\n\nOptions:\n")
-	for _, form := range spec.Forms {
-		b.WriteString("  " + strings.Join(form.Spellings, ", "))
-		if form.Arity > 0 {
-			b.WriteString(" " + strings.ToUpper(strings.ReplaceAll(form.ValueRole, "-", "_")))
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
-}

@@ -391,6 +391,9 @@ func (c CommandSpecification) validateDeclarations() error {
 		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter, OptionGrammarDashTerminated, OptionGrammarFzf}, c.OptionGrammar) {
 		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
 	}
+	if err := c.Expressions.validate(keys); err != nil {
+		return fmt.Errorf("command %q: %w", c.Name, err)
+	}
 	for _, group := range c.CapabilityGroups {
 		if !slices.Contains([]string{CapabilityGitRead, CapabilityGitCommit, CapabilityGitBisect, CapabilityIndexedSearch}, group) {
 			return fmt.Errorf("command %q declares unknown capability group %q", c.Name, group)

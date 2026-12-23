@@ -178,11 +178,27 @@ func TestRgFormsProduceExactBytes(t *testing.T) {
 	})
 }
 
-func TestRgHelpListsCatalogForms(t *testing.T) {
+func TestHelpSpellingsPrintCatalogHelp(t *testing.T) {
 	h := newHarness(t, nil)
-	r := h.exec("", "rg", "-h")
-	if r.err != nil || r.result.Status != 0 || len(r.stdout) == 0 || r.stdout[:10] != "Usage: rg " {
-		t.Fatalf("help: %q %+v %v", r.stdout, r.result, r.err)
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load catalog", err)
+	checked := 0
+	for _, spec := range catalog.Commands {
+		if utilities[spec.Name] == nil {
+			continue
+		}
+		for _, form := range spec.Forms {
+			if !slices.Contains(form.Spellings, "--help") {
+				continue
+			}
+			for _, spelling := range form.Spellings {
+				h.exec("", spec.Name, spelling).expect(t, spec.Name+" "+spelling, spec.Help()+"\n", "", 0)
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no search command declares --help")
 	}
 }
 

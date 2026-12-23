@@ -23,7 +23,6 @@ import (
 const readtagsVersion = "6.2.0"
 
 type readtagsOptions struct {
-	help          bool
 	version       bool
 	helpExpr      string
 	list          bool
@@ -55,16 +54,13 @@ func runReadtags(inv *invocation) error {
 		return err
 	}
 
-	if opts.help {
-		return inv.out.text(readtagsHelpText(inv.word()))
-	}
 	if opts.version {
 		return inv.out.text(readtagsVersion + "\n")
 	}
 	if opts.helpExpr != "" {
-		text, ok := readtagsExprHelpText(opts.helpExpr)
+		text, ok := inv.spec.Expressions.Help(opts.helpExpr)
 		if !ok {
-			return inv.usage(opts.helpExpr, "unknown postprocessor: expected filter, sorter, or formatter")
+			return inv.usage(opts.helpExpr, "expected filter, sorter or formatter")
 		}
 		return inv.out.text(text)
 	}
@@ -345,7 +341,6 @@ func selectAndTransformTags(pf *parsedTagFile, opts readtagsOptions, ledger *rtM
 
 func parseReadtagsOptions(inv *invocation) (readtagsOptions, error) {
 	opts := readtagsOptions{
-		help:          inv.argv.Help || inv.flag("-h"),
 		version:       inv.flag("-v"),
 		list:          inv.flag("-l"),
 		listPseudo:    inv.flag("-D"),
@@ -760,174 +755,4 @@ func stableSortTags(items []tagEntry, cmp func(a, b tagEntry) (int, error)) ([]t
 		src, dst = dst, src
 	}
 	return src, nil
-}
-
-func readtagsHelpText(prog string) string {
-	return fmt.Sprintf(`Find tag file entries matching specified names.
-
-Usage: 
-    %s -h | --help
-        Print this help message.
-    %s -H POSTPROCESSOR | --help-expression POSTPROCESSOR
-        Print available terms that can be used in POSTPROCESSOR expression.
-        POSTPROCESSOR: filter sorter formatter
-    %s -v | --version
-        Print the version identifier.
-    %s [OPTIONS] ACTION
-        Do the specified action.
-Actions:
-    -l | --list
-        List regular tags.
-    [-] NAME...
-        List regular tags matching NAME(s).
-        "-" indicates arguments after this as NAME(s) even if they start with -.
-    -D | --list-pseudo-tags
-        List pseudo tags.
-Options:
-    -d | --debug
-        Turn on debugging output.
-    -E | --escape-output
-        Escape characters like tabs in output as described in tags(5).
-    -e | --extension-fields
-        Include extension fields in output.
-    -i | --icase-match
-        Perform case-insensitive matching in the NAME action.
-    -n | --line-number
-        Also include the line number field when -e option is given.
-    -p | --prefix-match
-        Perform prefix matching in the NAME action.
-    -P | --with-pseudo-tags
-        List pseudo tags as if -D option is specified but continues processing without exiting.
-    -t TAGFILE | --tag-file TAGFILE
-        Use specified tag file (default: "tags").
-        "-" indicates taking tag file data from standard input.
-    --project-tags
-        Query generated declarations from the bound checkout inventory instead of a tag file.
-        Cannot be combined with -t/--tag-file.
-        Generated schema: sorted by name, path, line, kind, ordinal; positive decimal ex address;
-        kind:<longname> and line:<N> extension fields; !_TAG_PROGRAM_NAME=Painted Wolf Code.
-    -s[0|1|2] | --override-sort-detection METHOD
-        Override sort detection of tag file.
-        METHOD: unsorted|sorted|foldcase
-    -C | --canonicalize-input
-        Reduct '..' and '.' in input fields.
-    -A | --absolute-input
-        Do the same as -C but use absolute path form
-    -F EXP | --formatter EXP
-        Format the tags listed by ACTION with EXP when printing.
-    -Q EXP | --filter EXP
-        Filter the tags listed by ACTION with EXP before printing.
-    -S EXP | --sorter EXP
-        Sort the tags listed by ACTION with EXP before printing.
-Examples:
-    readtags -ne -l | fzf -d '\t' -n 1 -f 'srchsrc'
-    readtags -ne -l | fzf -d '\t' -n 1 --accept-nth 2 -f 'srchsrc'
-    readtags -F '(list $input ":" $line #t)' - SearchSource
-    readtags --project-tags -p -ne - Name
-`, prog, prog, prog, prog)
-}
-
-func readtagsExprHelpText(postprocessor string) (string, bool) {
-	common := `     #/PATTERN/: (#/patter/ <string>) -> <boolean>; regular expression matching
-               : (#/patter/ <string> <integer>) -> <string>|""; extact a group matching to the pattern
-               : (#/patter/ <string> <integer> <any:default>) -> <string>|default; ...returning DEFAULT in case of no match
-    #/PATTERN/i: (#/patter/i <string>) -> <boolean>; in case insensitive way
-               : (#/patter/i <string> <integer>) -> <string>|""; extact a group matching to the pattern
-               : (#/patter/i <string> <integer> <any:default>) -> <string>|default; ...returning DEFAULT in case of no match
-          null?: (null? <any>) -> <boolean>
-          begin: (begin <any:0> ... <any:n>) -> <any:n>
-         begin0: (begin0 <any:0> ... <any:n>) -> <any:0>
-            and: (and <any> ...) -> <boolean>
-             or: (or <any> ...) -> <boolean>
-             if: (if <any:cond> <any:true> <any:false>) -> <any:true>|<any:false>
-           cond: (cond (<any:cond0> ... <any:expr0>) ... (<any:condN> ... <any:exprN>)) -> <any:exprI>|false
-            not: (not <any>) -> <boolean>
-            eq?: (eq? <any> <any>) -> <boolean>
-              <: (< <integer> <integer>) -> <boolean>
-              >: (> <integer> <integer>) -> <boolean>
-             <=: (<= <integer> <integer>) -> <boolean>
-             >=: (>= <integer> <integer>) -> <boolean>
-        prefix?: (prefix? <string:target> <string:prefix>) -> <boolean>
-        suffix?: (suffix? <string:target> <string:suffix>) -> <boolean>
-        substr?: (substr? <string:target> <string:substr>) -> <boolean>
-         member: (member <any> <list>) -> #f|<list>
-       downcase: (downcase <string>|<list>) -> <string>|<list>
-         upcase: (upcase <string>|<list>) -> <string>|<list>
-             tr: (tr <string:target> <string:c0c1>) -> <string>
-         length: (length <string>) -> <integer>
-              +: (+ <integer> <integer>) -> <integer>
-              -: (- <integer> <integer>) -> <integer>
-         concat: (concat <string> ...) -> <string>; an alias for string-append
-  string-append: (string-append <string> ...) -> <string>
- string->regexp: ((string->regexp <string:pattern>) <string:target>) -> <boolean>
-   regexp-quote: (regexp-quote <string>) -> <string>
-          print: (print OBJ) -> OBJ
-         printX: (printX EXPR) -> EXPR; do the same as ` + "`print'" + ` but this works before evaluating
-           true: -> #t
-          false: -> #f
-            nil: -> ()
-              $: ($ <string:field>) -> <string>|#f
-               : ($ <string:field> <any:default>) -> <string>|<any:default>
-          $name: -> <string>
-         $input: -> <string>; input file name
-       $pattern: -> #f|<string>
-          $line: -> #f|<integer>
-        $access: -> #f|<string>
-           $end: -> #f|<integer>
-        $extras: -> #f|<string>
-          $file: -> <boolean>; whether the scope is limited in the file or not.
-      $inherits: -> <list>
-$implementation: -> #f|<string>
-           $nth: -> #f|<integer>
-          $kind: -> #f|<string>
-      $language: -> #f|<string>
-         $scope: -> #f|<string>; $scope-kind:$scope-name
-    $scope-kind: -> #f|<string>
-    $scope-name: -> #f|<string>
-     $signature: -> #f|<string>
-       $typeref: -> #f|<string>
-  $typeref-kind: -> #f|<string>
-  $typeref-name: -> #f|<string>
-         $roles: -> <list>
-         $xpath: -> #f|<string>
-`
-	switch postprocessor {
-	case "filter":
-		return "Filter expression: \n" + common, true
-	case "sorter":
-		sorterExtra := `             <>: (<> <any:a> <any:b>) -> -1|0|1; compare a b. The types of a and b must be the same.
-             *-: (*- <interger:n>) -> -<integer:n>; filp the result of comparison.
-           <or>: (<or> <any> ...) -> -1|0|1; evaluate arguments left to right till one of them returns -1 or 1.
-              &: (& <string:field>) -> <string>|#f
-               : (& <string:field> <any:default>) -> <string>|<any:default>
-          &name: -> <string>
-         &input: -> <string>
-       &pattern: -> #f|<string>
-          &line: -> #f|<integer>
-        &access: -> #f|<string>
-           &end: -> #f|<integer>
-        &extras: -> #f|<string>
-          &file: -> <boolean>; whether the scope is limited in the file or not.
-      &inherits: -> <list>
-&implementation: -> #f|<string>
-          &kind: -> #f|<string>
-      &language: -> #f|<string>
-           &nth: -> #f|<integer>
-         &scope: -> #f|<string>; $scope-kind:$scope-name
-    &scope-kind: -> #f|<string>
-    &scope-name: -> #f|<string>
-     &signature: -> #f|<string>
-       &typeref: -> #f|<string>
-  &typeref-kind: -> #f|<string>
-  &typeref-name: -> #f|<string>
-         &roles: -> <list>
-         &xpath: -> #f|<string>
-`
-		return "Sorter expression: \n" + common + sorterExtra, true
-	case "formatter":
-		formatterExtra := "           list: (list <any> ...) -> (<any> ...)\n"
-		return "Formatter expression: \n" + common + formatterExtra, true
-	default:
-		return "", false
-	}
 }

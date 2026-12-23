@@ -660,13 +660,9 @@ func (b *argvBinding) option(word Field, scope string) error {
 	b.words = WordSpan{First: b.index}
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
-		if word.Value == "--help" && !b.spec.ProgramSelector {
-			b.bound.Help = true
-		}
 		return b.consume(form, word.Value, word, Field{}, false)
 	}
 	if word.Value == "--help" && !b.spec.ProgramSelector {
-		b.bound.Help = true
 		b.record(toolcontract.OptionForm{Spellings: []string{"--help"}, Scope: scope, ValueRole: "boolean"}, "--help", word, nil, "")
 		return nil
 	}
@@ -865,6 +861,9 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
+	if !b.spec.ProgramSelector && slices.Contains(form.Spellings, "--help") {
+		b.bound.Help = true
+	}
 	words := b.words
 	words.End = b.index
 	b.bound.Items = append(b.bound.Items, BoundItem{Words: words, Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})
