@@ -43,6 +43,12 @@ var manifests = map[string]manifestReader{
 	"pnpm-workspace.yaml": {webLanguages, true, 48, func(l sourceLayout, name string, data []byte) bool {
 		return l.web.readWorkspace(name, data)
 	}},
+	"Cargo.toml": {"rust", true, 48, func(l sourceLayout, name string, data []byte) bool {
+		return l.crates.read("rust", name, data)
+	}},
+	"Scarb.toml": {"cairo", true, 48, func(l sourceLayout, name string, data []byte) bool {
+		return l.crates.read("cairo", name, data)
+	}},
 	"tsconfig.json": {webLanguages, true, 8, readWebConfig},
 	"jsconfig.json": {webLanguages, true, 8, readWebConfig},
 }
@@ -97,6 +103,7 @@ func (s *Source) layoutFrom(ctx context.Context, files []File, bindings bool, ds
 		}
 	}
 	l.web.settle()
+	l.crates.settle()
 	return l, nil
 }
 

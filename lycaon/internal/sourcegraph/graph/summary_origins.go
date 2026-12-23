@@ -38,7 +38,9 @@ type deferredRef struct {
 	dir      string
 	pkg      string
 	relative bool
-	args     argShape
+	// written marks a path that the call spells out, without an import.
+	written bool
+	args    argShape
 }
 
 func (u *unit) argShape(args []int) argShape {
@@ -213,22 +215,18 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, re
 		}
 		return opts, relation.ReasonImportBinding
 
-	case deferModulePath:
-		matched, cert, set := o.moduleOrigins(ref.lang, ref.module)
-		return importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
-
-	case deferImport:
-		if has(webLanguages, ref.lang) {
-			web := webExports{origins: o, noteLeftOut: noteLeftOut, lang: ref.lang, passed: map[string]bool{}}
-			return web.find(from.path, ref.module, ref.name, 0)
-		}
-		lookup := o.moduleOrigins
+	case deferModulePath, deferImport:
 		if moduleIdentityOf(ref.lang).declared() {
-			lookup = o.packageOrigins
+			matched, cert, set := o.packageOrigins(ref.lang, ref.module)
+			found, basis := importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
+			return narrowDecls(ref.lang, found, ref.args), basis
 		}
-		matched, cert, set := lookup(ref.lang, ref.module)
-		found, basis := importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
-		return narrowDecls(ref.lang, found, ref.args), basis
+		search := exportSearch{origins: o, noteLeftOut: noteLeftOut, lang: ref.lang, caller: from.path, passed: map[string]bool{}}
+		found, basis := search.find(from.path, ref.module, ref.name, 0)
+		if ref.written && len(found) == 0 && basis == relation.ReasonImportBinding {
+			basis = relation.ReasonUnresolvedTarget
+		}
+		return narrowDecls(ref.lang, onlyFunctions(ref.lang, found), ref.args), basis
 	}
 	return nil, relation.ReasonUnresolvedTarget
 }
@@ -262,12 +260,17 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang string, 
 			}
 		}
 	}
-	// Rust keeps modules and functions of one name apart, and only the
-	// function can be called.
-	if fn := slices.IndexFunc(found, func(dec decl) bool { return dec.kind == "function" }); lang == "rust" && fn >= 0 {
-		found = slices.DeleteFunc(found, func(dec decl) bool { return dec.kind != "function" })
+	return onlyFunctions(lang, found), relation.ReasonImportBinding
+}
+
+// onlyFunctions tells apart what has one name in Rust, which keeps modules and
+// functions separate. Only the function can be called.
+func onlyFunctions(lang string, found []decl) []decl {
+	function := func(dec decl) bool { return dec.kind == "function" }
+	if lang != "rust" || !slices.ContainsFunc(found, function) {
+		return found
 	}
-	return found, relation.ReasonImportBinding
+	return slices.DeleteFunc(found, func(dec decl) bool { return !function(dec) })
 }
 
 var _ origins = (*summaryView)(nil)

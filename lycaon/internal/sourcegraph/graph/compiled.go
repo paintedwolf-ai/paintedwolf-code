@@ -21,7 +21,8 @@ func (u *unit) staticExported(i int, name string) bool {
 		}
 		return false
 	case "rust":
-		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
+		text := strings.TrimSpace(u.raw(i))
+		return strings.HasPrefix(text, "pub ") || strings.HasPrefix(text, "pub(") && !strings.HasPrefix(text, "pub(self)")
 	case "typescript", "javascript":
 		return u.webExported(i)
 	}
@@ -49,6 +50,14 @@ func (d *document) finalizePythonExports() {
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
 		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
 		d.decls[i] = dec
+	}
+	// A name that a module imports can be imported from it in turn.
+	for k, imp := range d.imports {
+		if k.scope != 0 || imp.name == "" || k.name == "*" {
+			continue
+		}
+		imp.invalid = imp.invalid || len(d.symbols[k]) > 0 || d.pyWrites[k] || len(d.masks[k]) > 0
+		d.forward(imp.node, k.name, imp)
 	}
 }
 

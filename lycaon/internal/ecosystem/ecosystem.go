@@ -12,6 +12,7 @@ const (
 	RubyGems = "rubygems"
 	Maven    = "maven"
 	NuGet    = "nuget"
+	Scarb    = "scarbs.xyz"
 )
 
 // Normalize maps a package manager's or scanner's label to its ecosystem. A

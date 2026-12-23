@@ -24,7 +24,10 @@ type sourceLayout struct {
 	marks  map[layoutRoot]bool
 	golang goModules
 	web    webLayout
-	rows   *packageRows
+	crates crateLayout
+	// entries holds the file a crate starts from, for the marked directories.
+	entries map[layoutRoot]string
+	rows    *packageRows
 	// unread gives the reason why a manifest could not be used.
 	unread map[string]string
 }
@@ -32,7 +35,7 @@ type sourceLayout struct {
 func layoutOf(files []File) sourceLayout {
 	unread := map[string]string{}
 	rows := &packageRows{}
-	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), rows: rows, unread: unread}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), entries: map[layoutRoot]string{}, rows: rows, unread: unread}
 	for _, f := range files {
 		l.mark(f)
 	}
@@ -44,13 +47,13 @@ func (l sourceLayout) mark(f File) {
 	base := path.Base(f.Path)
 	for _, marker := range layoutMarkers[f.Lang] {
 		if base == marker {
-			l.marks[layoutRoot{f.Lang, dir}] = true
+			at := layoutRoot{f.Lang, dir}
+			l.marks[at] = true
+			// Modules beside both belong to the library.
+			if l.entries[at] == "" || base == "lib.rs" {
+				l.entries[at] = f.Path
+			}
 		}
-	}
-	// Every file directly in src/bin is the root of its own binary crate,
-	// whose modules are named from that directory.
-	if f.Lang == "rust" && path.Base(dir) == "bin" && path.Base(path.Dir(dir)) == "src" {
-		l.marks[layoutRoot{f.Lang, dir}] = true
 	}
 	if path.Join(path.Base(dir), base) == goVendored {
 		l.golang.vendors[path.Dir(dir)] = true
@@ -122,7 +125,7 @@ func (l sourceLayout) moduleKeys(f File) []string {
 func (l sourceLayout) crateRoot(f File) []string {
 	dir := path.Dir(f.Path)
 	for cur := dir; ; cur = path.Dir(cur) {
-		if l.marks[layoutRoot{f.Lang, cur}] {
+		if l.marks[layoutRoot{f.Lang, cur}] || f.Lang == "rust" && l.crateDirectory(cur) {
 			if cur == "." {
 				return nil
 			}

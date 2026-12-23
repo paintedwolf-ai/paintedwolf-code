@@ -207,7 +207,9 @@ func (tx *exportCopyTx) copyDecls(ctx context.Context, m *fileSummary, ef *expor
 		}
 	}
 	for _, d := range m.exports.decls {
-		if d.index == 0 || (!d.exported && !reexportKeys[symbol{d.scope, d.name}]) {
+		// A private Rust function can be called from the modules below it.
+		within := f.Lang == "rust" && d.kind == "function"
+		if d.index == 0 || (!d.exported && !within && !reexportKeys[symbol{d.scope, d.name}]) {
 			continue
 		}
 		copied := cloneSummaryDecl(d)

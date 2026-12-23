@@ -141,16 +141,16 @@ func (d *document) importOrigins(module string) ([]decl, certainty, string) {
 	if module == "" {
 		return nil, certain, ""
 	}
+	if local := d.localModule(module); local != nil {
+		return local, certain, ""
+	}
 	requirement := ""
-	if has(webLanguages, d.unit.file.Lang) {
+	if has(webLanguages, d.unit.file.Lang) || has(crateLanguages, d.unit.file.Lang) {
 		to := d.analysis.origins.locate(d.importLang(), d.unit.file.Path, module)
 		if to.place != placeHere {
 			return nil, certain, to.requirement
 		}
 		module, requirement = to.name, to.requirement
-	}
-	if local := d.localModule(module); local != nil {
-		return local, certain, ""
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
@@ -172,6 +172,9 @@ func (d *document) importLang() string {
 func (d *document) localModule(module string) []decl {
 	if d.unit.file.Lang != "rust" {
 		return nil
+	}
+	if d.analysis.layout.startsCrate(d.unit.file) {
+		module = strings.TrimPrefix(module, "crate.")
 	}
 	mods := d.symbols[symbol{0, module}]
 	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {

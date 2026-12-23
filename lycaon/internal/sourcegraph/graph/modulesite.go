@@ -34,13 +34,17 @@ const (
 	placeOutsideScope
 )
 
-// locate finds what an import written in the file from refers to. It serves
-// the languages whose manifests decide that.
+// locate finds what an import written in the file from refers to.
 func (l sourceLayout) locate(lang, from, written string) importTarget {
-	if lang == "go" {
+	switch {
+	case lang == "go":
 		return l.golang.locate(from, written)
+	case has(crateLanguages, lang):
+		return l.locateCrate(lang, from, written)
+	case has(webLanguages, lang):
+		return l.web.locate(from, written)
 	}
-	return l.web.locate(from, written)
+	return importTarget{place: placeHere, name: written}
 }
 
 // packageRow is a package that a manifest declares or requires.

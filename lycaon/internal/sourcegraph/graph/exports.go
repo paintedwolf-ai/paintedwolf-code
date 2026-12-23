@@ -98,7 +98,7 @@ func (a *analysis) webPackageExports(r packageRow) {
 		a.webNamesOf(origins[0], lines, map[string]bool{})
 		for _, name := range slices.Sorted(maps.Keys(lines)) {
 			at := lines[name]
-			web := webExports{origins: a.origins, noteLeftOut: func(string, string) {}, lang: "javascript", passed: map[string]bool{}}
+			web := exportSearch{origins: a.origins, noteLeftOut: func(string, string) {}, lang: "javascript", passed: map[string]bool{}}
 			found, reason := web.exported(origins[0], name, 0)
 			if len(found) == 0 {
 				if reason != relation.ReasonImportBinding {

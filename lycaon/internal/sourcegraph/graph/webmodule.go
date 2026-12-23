@@ -3,8 +3,6 @@ package graph
 import (
 	"slices"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // webLanguages share one module system. A Vue file's scripts import from it.
@@ -241,92 +239,4 @@ func (u *unit) webVisible(i, site int) bool {
 		block = u.nodes[block].Parent
 	}
 	return block <= 0 || !has(webBlocks, u.nodes[block].Kind) || withinNode(u, site, block)
-}
-
-// webExports finds what modules export by following explicit re-exports. It
-// never chooses through an unresolved module, an omitted file that could define
-// the same module, or a competing declaration.
-type webExports struct {
-	origins     origins
-	noteLeftOut func(lang, set string)
-	lang        string
-	// passed holds the files whose export * were already followed.
-	passed map[string]bool
-}
-
-// find looks for the export name of the module that a specifier in the file
-// from refers to.
-func (w *webExports) find(from, specifier, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
-	if hops >= MaxCandidates {
-		return nil, relation.ReasonReexportLimit
-	}
-	to := w.origins.locate(w.lang, from, specifier)
-	switch to.place {
-	case placeHere:
-	case placeUnread:
-		w.noteLeftOut(w.lang, to.name)
-		return nil, relation.ReasonOriginLeftOut
-	case placeOutsideScope:
-		return nil, relation.ReasonOutsideScope
-	default:
-		return nil, relation.ReasonAmbiguousModule
-	}
-	matched, cert, leftOutSet := w.origins.moduleOrigins(w.lang, to.name)
-	switch {
-	case cert == uncertainLeftOut:
-		w.noteLeftOut(w.lang, leftOutSet)
-		return nil, relation.ReasonOriginLeftOut
-	case cert == uncertainOutsideScope:
-		return nil, relation.ReasonOutsideScope
-	case cert != certain || len(matched) != 1:
-		return nil, relation.ReasonAmbiguousModule
-	}
-	return w.exported(matched[0], name, hops)
-}
-
-// exported looks for an export name in the module origin.
-func (w *webExports) exported(origin decl, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
-	direct := w.origins.originDecls(origin, name)
-	to, ok := w.origins.originReexport(origin, name)
-	switch {
-	case !ok:
-		visible := slices.DeleteFunc(direct, func(dec decl) bool { return !dec.exported })
-		if len(visible) == 0 && name != "" && name != webDefault {
-			return w.behindStars(origin, name, hops+1)
-		}
-		return visible[:min(len(visible), MaxCandidates+1)], relation.ReasonImportBinding
-	case to.invalid:
-		return nil, relation.ReasonAmbiguousModule
-	case to.module == "":
-		return w.origins.originDecls(origin, to.name), relation.ReasonImportBinding
-	case slices.ContainsFunc(direct, func(dec decl) bool { return dec.exported }):
-		return nil, relation.ReasonConflictingExport
-	}
-	return w.find(origin.file, to.module, to.name, hops+1)
-}
-
-// behindStars looks through every export * of a module. In a program that runs,
-// at most one of them supplies the name.
-func (w *webExports) behindStars(origin decl, name string, hops int) ([]decl, relation.UnresolvedCallReason) {
-	if w.passed[origin.file] {
-		return nil, relation.ReasonImportBinding
-	}
-	w.passed[origin.file] = true
-	var found []decl
-	basis := relation.ReasonImportBinding
-	for _, module := range w.origins.originStars(origin) {
-		decls, reason := w.find(origin.file, module, name, hops)
-		for _, dec := range decls {
-			if !slices.ContainsFunc(found, func(have decl) bool { return have.file == dec.file && have.index == dec.index }) {
-				found = append(found, dec)
-			}
-		}
-		if len(decls) == 0 && reason != relation.ReasonImportBinding {
-			basis = reason
-		}
-	}
-	if len(found) > 0 {
-		basis = relation.ReasonImportBinding
-	}
-	return found, basis
 }

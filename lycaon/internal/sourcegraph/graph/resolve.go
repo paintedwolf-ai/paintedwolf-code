@@ -230,6 +230,9 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		}
 		if len(local) > 0 {
 			if qualified {
+				if d.unit.declaresFile(local[0].index) {
+					return d.lookupWritten(i, target, c)
+				}
 				if len(local) != 1 || local[0].kind != "class" {
 					return nil, relation.ReasonDynamicReceiver
 				}
@@ -248,6 +251,9 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 	if d.unit.file.Lang == "go" && qualified && len(d.goImports) > 0 {
 		c.deferred = deferredRef{kind: deferGoImport, lang: "go", pkg: head, name: suffix}
 		return nil, relation.ReasonImportBinding
+	}
+	if qualified && d.usesModulePaths() {
+		return d.lookupWritten(i, target, c)
 	}
 	return nil, relation.ReasonUnresolvedTarget
 }
@@ -294,7 +300,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 
 // usesModulePaths reports a language whose import names one path that can be
 // a module, a member of its parent module, or both.
-func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file.Lang) }
+func (d *document) usesModulePaths() bool { return has(crateLanguages, d.unit.file.Lang) }
 
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
@@ -309,7 +315,7 @@ func (d *document) lookupPath(imp imported, name string, qualified bool, c *call
 		if cut < 0 {
 			return nil, relation.ReasonImportBinding
 		}
-		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
+		ref.module, ref.name = full[:cut], full[cut+1:]
 	}
 	matched := d.localModule(ref.module)
 	if matched == nil {
