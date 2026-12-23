@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -151,10 +152,10 @@ var providers = map[string]descriptor{
 }
 var web = descriptor{functions: "function_declaration method_definition arrow_function function_expression generator_function_declaration", calls: "call_expression new_expression", containers: "class_declaration", construct: "named_import", scope: lexical, names: nameJS}
 
-// SpecialForms names, per grammar whose call node kind is a general form
+// specialForms names, per grammar whose call node kind is a general form
 // container (list, list_lit, call), the special forms that are syntax rather
 // than callable procedures.
-var SpecialForms = map[string]string{
+var specialForms = map[string]string{
 	"clojure":    "ns def defn defun labels letrec quote lambda",
 	"commonlisp": "block case ccase cond ctypecase declare defmacro defpackage defparameter defun defvar destructuring-bind do do* dolist dotimes ecase etypecase eval-when flet function if in-package labels lambda let let* locally macrolet multiple-value-bind progn quote return-from setq symbol-macrolet tagbody the typecase unless when",
 	"elixir":     "def defp defmodule alias import quote",
@@ -162,7 +163,17 @@ var SpecialForms = map[string]string{
 	"scheme":     "define define-syntax define-values define-record-type define-library lambda case-lambda let let* letrec letrec* let-values let*-values let-syntax letrec-syntax parameterize guard do cond case if when unless begin and or set! quote quasiquote unquote unquote-splicing syntax-rules import export include include-ci cond-expand",
 }
 
-func specialForm(lang, name string) bool { return has(SpecialForms[lang], name) }
+// SpecialForms lists a grammar's special forms.
+func SpecialForms(lang string) iter.Seq[string] { return strings.FieldsSeq(specialForms[lang]) }
+
+func specialForm(lang, name string) bool {
+	for form := range SpecialForms(lang) {
+		if form == name {
+			return true
+		}
+	}
+	return false
+}
 
 // unboundImports names, per grammar, the import forms of its language that
 // bind no names in the graph, so calls through them stay in unresolved_calls.

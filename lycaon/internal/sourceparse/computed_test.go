@@ -273,7 +273,7 @@ type schemeFormObligation struct {
 }
 
 // schemeFormObligations pairs every registered Scheme special form in
-// graph.SpecialForms["scheme"] with its explicit operand role and exact
+// graph.SpecialForms("scheme") with its explicit operand role and exact
 // call-site expectations.
 var schemeFormObligations = map[string]schemeFormObligation{
 	"define": {
@@ -538,15 +538,15 @@ var schemeFormObligations = map[string]schemeFormObligation{
 }
 
 // Every registered Scheme special form has an explicit operand-role obligation
-// driven from graph.SpecialForms["scheme"]. Special forms, library names,
+// driven from graph.SpecialForms("scheme"). Special forms, library names,
 // binding lists, clause data, and quoted data never become call sites; only
 // executable calls in initializers, updates, unquoted positions, and bodies
 // count, each checked by exact site identity (byte span + callee/reason).
 func TestSchemeSpecialFormsAndQuotationCallSites(t *testing.T) {
 	const header = "(define (f) 1)\n(define (g) 2)\n"
-	registered := strings.Fields(graph.SpecialForms["scheme"])
+	registered := slices.Collect(graph.SpecialForms("scheme"))
 	if len(registered) == 0 {
-		t.Fatal("graph.SpecialForms[scheme] returned no forms")
+		t.Fatal("graph.SpecialForms(scheme) returned no forms")
 	}
 	for _, form := range registered {
 		tc, ok := schemeFormObligations[form]
