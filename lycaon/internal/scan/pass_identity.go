@@ -563,7 +563,7 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 		if err := json.Unmarshal([]byte(r.scannersJSON), &scanners); err != nil {
 			return nil, fmt.Errorf("full pass %s scanners: %w", r.id, err)
 		}
-		state, complete, err := s.evaluatePassState(ctx, r.id, scanners, reqRoots)
+		state, complete, err := s.evaluatePassState(ctx, r.id, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -589,7 +589,24 @@ func (s *FullPassStore) queryPassRecords(ctx context.Context, query string, args
 	return out, nil
 }
 
-func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, scanners []string, reqRoots []RequiredRoot) (string, bool, error) {
+// evaluatePassState reads a pass's progress and completeness. It settles once
+// no scanner owes it a scan and none of its scans is running. It is complete
+// when every required root is then proven; passes without frozen roots never are.
+func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, error) {
+	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
+	if err != nil {
+		return "", false, err
+	}
+	if awaits != 0 {
+		return PassStateRunning, false, nil
+	}
+	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
+	if err != nil {
+		return "", false, err
+	}
+	if slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return api.CodeScanStatus(sc.Status).IsActive() }) {
+		return PassStateRunning, false, nil
+	}
 	proofs, err := s.ListPassRootProofs(ctx, passID)
 	if err != nil {
 		return "", false, err
@@ -602,45 +619,11 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, sc
 			proofByRoot[pr.RootID] = pr
 		}
 	}
-	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", false, err
-	}
-	anyRunning := false
-	for _, sc := range scans {
-		if api.CodeScanStatus(sc.Status).IsActive() {
-			anyRunning = true
-			break
-		}
-	}
-	// Historical rows lacking frozen required roots never become complete.
-	if len(reqRoots) == 0 {
-		if !anyRunning && len(scans) > 0 {
-			return PassStateSettled, false, nil
-		}
-		return PassStateRunning, false, nil
-	}
-	allRootsProven := true
-	for _, req := range reqRoots {
+	unproven := slices.ContainsFunc(reqRoots, func(req RequiredRoot) bool {
 		pr, ok := proofByRoot[req.RootID]
-		if !ok || !pr.Complete || pr.Withheld {
-			allRootsProven = false
-			break
-		}
-		if req.Incarnation != "" && pr.Incarnation != req.Incarnation {
-			allRootsProven = false
-			break
-		}
-	}
-	if allRootsProven && !anyRunning {
-		return PassStateSettled, true, nil
-	}
-	if !anyRunning && (len(scans) > 0 || len(proofs) > 0) {
-		if len(scanners) == 0 || len(scans) >= len(scanners) || len(proofs) >= len(reqRoots) {
-			return PassStateSettled, false, nil
-		}
-	}
-	return PassStateRunning, false, nil
+		return !ok || !pr.Complete || pr.Withheld || req.Incarnation != "" && pr.Incarnation != req.Incarnation
+	})
+	return PassStateSettled, len(reqRoots) > 0 && !unproven, nil
 }
 
 func flag(set bool) int64 {
