@@ -34,7 +34,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -291,7 +290,7 @@ func assertCommandTypedStop(t *testing.T, raw string, err error, wantCodes ...st
 		if reject := toolrejection.AsToolReject(err); reject != nil && slices.Contains(wantCodes, reject.Code.String()) {
 			return
 		}
-		if refusal, ok := guidance.RefusalFromError(err); ok && slices.Contains(wantCodes, refusal.Code()) {
+		if refusal, ok := guidance.RefusalFromError(err); ok && slices.Contains(wantCodes, refusal.Code().String()) {
 			return
 		}
 		t.Fatalf("unexpected non-typed error %v (want one of %v)", err, wantCodes)

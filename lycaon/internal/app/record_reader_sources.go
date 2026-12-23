@@ -556,7 +556,7 @@ func projectManifestPhases(run *api.WorkflowRun, manifest workflowdef.Manifest) 
 			Terminal:              def.Terminal,
 			NextPhase:             nextPhase,
 			HumanApproval:         def.HumanApproval != nil,
-			AdvancesAutomatically: def.AdvanceWhenGateMet == workflowdef.AdvanceWhenGateMetAuto,
+			AdvancesAutomatically: workflowdef.PhaseHostPhaseAdvance(manifest, def.ID),
 		})
 	}
 	return out

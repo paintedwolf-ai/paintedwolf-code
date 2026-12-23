@@ -600,7 +600,7 @@ print("rootless-ok")
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
 		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
 	}
-	req := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
+	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
 	if req.WorkspaceHelp != nil || req.Databases == nil {
 		t.Fatalf("rootless python request: WorkspaceHelp=%v Databases=%v, want nil help and non-nil Databases", req.WorkspaceHelp != nil, req.Databases != nil)
 	}
