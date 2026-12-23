@@ -198,3 +198,7 @@ func TestListingAndInvocationHonorBoundFrame(t *testing.T) {
 		t.Fatalf("evaluations=%d", seen)
 	}
 }
+
+func (recordingRuleFunc) EvaluateProjectOverlay(context.Context, rules.EvalContext) (*rules.RuleOutcome, error) {
+	return nil, nil
+}

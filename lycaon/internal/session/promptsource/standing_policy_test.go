@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -94,6 +95,7 @@ func (r *prodTestRegistry) List() []tools.ToolMeta {
 }
 
 type prodPolicyLister struct {
+	toolpolicytest.NoProjectOverlay
 	mu      sync.RWMutex
 	reg     tools.ToolRegistry
 	revoked map[string]bool

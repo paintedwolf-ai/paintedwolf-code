@@ -53,14 +53,16 @@ type DeclaredFrame struct {
 
 // ReachedOperation represents a single host operation reached by the guest.
 type ReachedOperation struct {
-	OperationID   string          `json:"operation_id"`
-	ExecutionID   string          `json:"execution_id"`
-	Family        EffectFamily    `json:"family"`
-	Operation     string          `json:"operation"`
-	Target        CanonicalTarget `json:"target"`
-	Args          map[string]any  `json:"args,omitempty"`
-	DeclaredFrame *DeclaredFrame  `json:"declared_frame,omitempty"`
-	HostWorkCost  uint64          `json:"host_work_cost,omitempty"`
+	OperationID string          `json:"operation_id"`
+	ExecutionID string          `json:"execution_id"`
+	Family      EffectFamily    `json:"family"`
+	Operation   string          `json:"operation"`
+	Target      CanonicalTarget `json:"target"`
+	// Destination is the second path a rename changes.
+	Destination   *CanonicalTarget `json:"destination,omitempty"`
+	Args          map[string]any   `json:"args,omitempty"`
+	DeclaredFrame *DeclaredFrame   `json:"declared_frame,omitempty"`
+	HostWorkCost  uint64           `json:"host_work_cost,omitempty"`
 
 	// HTTPDestination is the screened origin and path supplied by the HTTP host.
 	HTTPDestination string `json:"-"`

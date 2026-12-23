@@ -225,6 +225,8 @@ type refusalWitness struct {
 	args   map[string]any
 	// setup runs first, allowed, so the witness has something to act on.
 	setup []llm.MockToolCall
+	// startsProgram marks a witness whose program names no file it writes.
+	startsProgram bool
 }
 
 func (w refusalWitness) rule(effect string) string {
@@ -232,6 +234,14 @@ func (w refusalWitness) rule(effect string) string {
 		return "  - category: command\n    pattern: \"*\"\n    effect: " + effect + "\n"
 	}
 	return "  - category: tool\n    pattern: " + w.tool + "\n    effect: " + effect + "\n"
+}
+
+// writeClassRule is a rule on every operation that changes files, in the form a
+// settings file stores it.
+func writeClassRule(effect string) func(refusalWitness) string {
+	return func(refusalWitness) string {
+		return "  - category: tool\n    pattern: write\n    effect: " + effect + "\n"
+	}
 }
 
 // refusalMode is one way the host refuses a call.
@@ -245,6 +255,8 @@ type refusalMode struct {
 	decide func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent)
 	// card is the checkpoint status the refusal leaves; empty when no card is raised.
 	card string
+	// declaredWrites limits the mode to calls that declare what they write.
+	declaredWrites bool
 }
 
 func declineCard(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
@@ -271,6 +283,8 @@ var refusalModes = []refusalMode{
 			testutil.FailErr(t, "cancel approval", s.h.Sessions.Checkpoints.(*hitl.Checkpoints).CancelPendingForSession(
 				s.h.OwnerCtx(t, t.Context()), s.session, "stopped by the test"))
 		}},
+	{name: "deny on every write", rules: writeClassRule("deny"), decide: declineCard, declaredWrites: true},
+	{name: "reject on every write", rules: writeClassRule("ask"), decide: declineCard, card: "rejected", declaredWrites: true},
 	// The expiry window is injected per host; the card settles on its own.
 	{name: "expired approval", rules: func(w refusalWitness) string { return w.rule("ask") }, card: "expired",
 		decide: func(*testing.T, *commandProgramSession, wire.CheckpointEvent) {}},
@@ -366,14 +380,14 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 		command("http_request", "curl -s -o fetched.txt "+fetchURL),
 		command("sed -i", "sed -i s/first/FIRST/ notes.txt"),
 		command("find -delete", "find . -name notes.txt -delete"),
-		command("external exec", "go mod init example.com/witness"),
+		{covers: "external exec", tool: "command", args: map[string]any{"command": "go mod init example.com/witness"}, startsProgram: true},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "notes.txt"},
 			setup: []llm.MockToolCall{
 				{ID: "setup-1", Name: "command", Args: map[string]any{"command": "sed -i s/second/SECOND/ notes.txt"}},
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
-		{covers: "verify", tool: "verify", args: map[string]any{"command": "go mod init example.com/verify"}},
-		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
+		{covers: "verify", tool: "verify", args: map[string]any{"command": "go mod init example.com/verify"}, startsProgram: true},
+		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}, startsProgram: true},
 	}
 }
 
@@ -438,6 +452,24 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 			})
 		}
 	})
+	// One yes to a rule on every write is enough for the whole call.
+	t.Run("asked once", func(t *testing.T) {
+		for _, w := range witnesses {
+			if w.startsProgram {
+				continue
+			}
+			t.Run(w.covers, func(t *testing.T) {
+				cards := 0
+				before, after, s := runWitness(t, controlHost, w, refusalMode{rules: writeClassRule("ask"), decide: func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
+					cards++
+					approveCard(t, s, card)
+				}}, template)
+				if cards != 1 || len(before.diff(after)) == 0 {
+					t.Errorf("%s: %d questions, changed %v: %s", w.covers, cards, before.diff(after), describeWitness(t, s, w))
+				}
+			})
+		}
+	})
 	for _, mode := range refusalModes {
 		host := newProgramHost(t)
 		if mode.card == "expired" {
@@ -445,6 +477,9 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 		}
 		t.Run(mode.name, func(t *testing.T) {
 			for _, w := range witnesses {
+				if mode.declaredWrites && w.startsProgram {
+					continue
+				}
 				t.Run(w.covers, func(t *testing.T) {
 					before, after, s := runWitness(t, host, w, mode, template)
 					if changed := before.diff(after); len(changed) > 0 {

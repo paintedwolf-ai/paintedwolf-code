@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -83,6 +84,7 @@ func (r *mutableTestRegistry) List() []tools.ToolMeta {
 }
 
 type mutablePolicyStub struct {
+	toolpolicytest.NoProjectRules
 	mu    sync.RWMutex
 	metas []tools.ToolMeta
 }

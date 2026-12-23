@@ -25,12 +25,14 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type staticRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
 	outcome *rules.RuleOutcome
 	err     error
 }
@@ -198,7 +200,9 @@ func listedNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
-type denyMCPInvoke struct{}
+type denyMCPInvoke struct {
+	toolpolicytest.NoProjectOverlay
+}
 
 func (denyMCPInvoke) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if strings.HasPrefix(eval.ToolName, "mcp_") {
@@ -228,7 +232,9 @@ func TestListForPromptFiltersDeniedTools(t *testing.T) {
 	}
 }
 
-type toolNameRuleEvaluator struct{}
+type toolNameRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
+}
 
 func (toolNameRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if eval.ToolName == "write" {
@@ -380,6 +386,7 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 }
 
 type perToolRuleEvaluator struct {
+	toolpolicytest.NoProjectOverlay
 	deny map[string]policycode.Code
 }
 
@@ -401,7 +408,7 @@ func (s *scratchWriteListInvoker) ProfileScratchWriteAllowed(_ context.Context, 
 	return s.allowed
 }
 
-type unsupportedEngineStub struct{}
+type unsupportedEngineStub struct{ toolpolicytest.NoProjectRules }
 
 func (unsupportedEngineStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return nil
@@ -413,20 +420,20 @@ func (unsupportedEngineStub) EvaluateInvoke(context.Context, *api.Session, strin
 
 func TestIsScratchWriteAllowed(t *testing.T) {
 	sess := &api.Session{ID: "sess-scratch-write", Mode: api.SessionModeAgent}
-	if IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly") {
+	if IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly", "") {
 		t.Fatal("nil engine must fail closed")
 	}
-	if IsScratchWriteAllowed(t.Context(), unsupportedEngineStub{}, sess, "explore_readonly") {
+	if IsScratchWriteAllowed(t.Context(), unsupportedEngineStub{}, sess, "explore_readonly", "") {
 		t.Fatal("engine without ScratchWriteAuthority must fail closed")
 	}
 	plainEng := NewEngine(EngineDeps{ToolLister: listInvoker{}})
-	if IsScratchWriteAllowed(t.Context(), plainEng, sess, "explore_readonly") {
+	if IsScratchWriteAllowed(t.Context(), plainEng, sess, "explore_readonly", "") {
 		t.Fatal("lister without ProfileScratchWriteAllowed must fail closed")
 	}
 	lister := &scratchWriteListInvoker{allowed: true}
 	eng := NewEngine(EngineDeps{ToolLister: lister})
 	ctx := WithCoordinatorSurface(t.Context(), "implement_routing")
-	if !IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+	if !IsScratchWriteAllowed(ctx, eng, sess, "coordinator", "") {
 		t.Fatal("expected allowed lister to permit scratch write")
 	}
 	if lister.gotFilter.ProfileID != "coordinator" || lister.gotFilter.SurfaceID != "implement_routing" {
@@ -434,14 +441,14 @@ func TestIsScratchWriteAllowed(t *testing.T) {
 	}
 	// ReplaceCoordinatorSurface with blank string clears an inherited ambient surface.
 	clearedCtx := ReplaceCoordinatorSurface(WithCoordinatorSurface(t.Context(), "implement_investigate"), "")
-	if !IsScratchWriteAllowed(clearedCtx, eng, sess, "coordinator") {
+	if !IsScratchWriteAllowed(clearedCtx, eng, sess, "coordinator", "") {
 		t.Fatal("expected allowed lister call to execute with cleared surface")
 	}
 	if lister.gotFilter.SurfaceID != "" {
 		t.Fatalf("ReplaceCoordinatorSurface(blank) leaked ambient surface %q", lister.gotFilter.SurfaceID)
 	}
 	lister.allowed = false
-	if IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+	if IsScratchWriteAllowed(ctx, eng, sess, "coordinator", "") {
 		t.Fatal("denied lister must fail closed")
 	}
 	// Session-level rule denial still overrides an allowed profile.
@@ -450,12 +457,12 @@ func TestIsScratchWriteAllowed(t *testing.T) {
 		ToolLister: lister,
 		Rules:      perToolRuleEvaluator{deny: map[string]policycode.Code{"write": policycode.WriteScopeDenied}},
 	})
-	if IsScratchWriteAllowed(ctx, engDenyRule, sess, "coordinator") {
+	if IsScratchWriteAllowed(ctx, engDenyRule, sess, "coordinator", "") {
 		t.Fatal("rule-denied write must fail closed")
 	}
 	// Ask mode fails closed.
 	askSess := &api.Session{ID: "sess-ask", Mode: api.SessionModeAsk}
-	if IsScratchWriteAllowed(ctx, eng, askSess, "coordinator") {
+	if IsScratchWriteAllowed(ctx, eng, askSess, "coordinator", "") {
 		t.Fatal("Ask mode must fail closed")
 	}
 }

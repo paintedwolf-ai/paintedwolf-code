@@ -11,6 +11,7 @@ type BoundOperation struct {
 	mode        string
 	effects     CommandEffects
 	publication PublicationKind
+	writesFiles bool
 }
 
 func BindOperation(definition OperationDefinition, invocation OperationInvocation, command, mode string, child *CommandEffects) (BoundOperation, error) {
@@ -32,7 +33,7 @@ func BindOperation(definition OperationDefinition, invocation OperationInvocatio
 				if err != nil {
 					return BoundOperation{}, err
 				}
-				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects}, nil
+				return BoundOperation{definition: definition, invocation: invocation, command: command, mode: mode, effects: effects, writesFiles: requirement.writesFiles()}, nil
 			}
 		}
 	}
@@ -111,6 +112,18 @@ func (b BoundOperation) Command() string                 { return b.command }
 func (b BoundOperation) Mode() string                    { return b.mode }
 func (b BoundOperation) Effects() CommandEffects         { return b.effects }
 
+// WritesFiles reports whether the operation itself changes files. A mutation of
+// a process or of a host store is none, and a stage's children and redirections
+// are bound on their own.
+func (b BoundOperation) WritesFiles() bool { return b.writesFiles }
+
+// InPlaceOfWriter marks an installed program that runs where a native form
+// that changes files would.
+func (b BoundOperation) InPlaceOfWriter() BoundOperation {
+	b.writesFiles = true
+	return b
+}
+
 // PublicationKind identifies host preparation and syntax redirects independently
 // of lexical utility commands. These are reached write-owner bindings.
 type PublicationKind uint8
@@ -157,7 +170,7 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 		return BoundOperation{}, fmt.Errorf("publication kind required")
 	}
 	effects, _ := NewCommandEffects(CommandMutation)
-	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: PublicationEffectMode, effects: effects, publication: kind}, nil
+	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: PublicationEffectMode, effects: effects, publication: kind, writesFiles: true}, nil
 }
 
 // PublicationEffectMode is the effect mode the host records for a bound

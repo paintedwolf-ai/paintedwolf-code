@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -193,6 +194,7 @@ func (s *i7SynthesisEvidence) SynthesisEvidenceForAssembly(_ context.Context, _ 
 }
 
 type i7PolicyStub struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 

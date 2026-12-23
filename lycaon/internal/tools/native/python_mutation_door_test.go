@@ -653,7 +653,7 @@ func TestPythonMutationDoorEnforcesEffectRulesBeforeDiskWrite(t *testing.T) {
 				t.Fatalf("sub must not exist after denied MkdirPath, stat=%v", err)
 			}
 
-			wantTargets := []string{spacedFile, "keep.txt", "moved.txt", "sub"}
+			wantTargets := []string{spacedFile, "keep.txt", "keep.txt", "sub"}
 			if len(seen) != len(wantTargets) {
 				t.Fatalf("expected %d typed rule evaluations, got %d", len(wantTargets), len(seen))
 			}

@@ -66,7 +66,7 @@ func (l *promptContext) hasTurnScratchWriteAuthority(
 	if sess == nil || sess.Mode != api.SessionModeAgent || l == nil || l.Deps.Policy == nil {
 		return false
 	}
-	return toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID)
+	return toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID, "")
 }
 
 // wrapTurnScratchWriteAuthorizer narrows toolCtx.Host.AuthorizeScratchWrite
@@ -98,7 +98,7 @@ func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, to
 	prevAuth := toolCtx.Host.AuthorizeScratchWrite
 	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratch.Destination) error {
 		checkCtx := toolpolicy.ReplaceCoordinatorSurface(authCtx, turnSurface)
-		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID) {
+		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID, dest.DisplayPath) {
 			return scratchexport.ErrWriteNotAuthorized
 		}
 		return prevAuth(checkCtx, dest)

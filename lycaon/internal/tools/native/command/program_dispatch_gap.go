@@ -1,6 +1,7 @@
 package command
 
 import (
+	"context"
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -29,6 +30,24 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 		return false
 	}
 	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.baseEnv}).Installed(request.Argv[0].Value, request.Environment)
+}
+
+// bindExternal binds the installed program a request starts. In place of a
+// native form it keeps the write that form declares, so the stage answers to
+// the same rules. A form whose mode no owner can select from its argv counts as
+// every mode it declares.
+func (d *ProgramDispatcher) bindExternal(ctx context.Context, definition toolcontract.OperationDefinition, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) (toolcontract.BoundOperation, error) {
+	mode := spec.Effects[0].Mode
+	effects := d.childEffectSet(ctx, spec, mode, request)
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if request.Gap == nil || !d.commandEffects(ctx, request.Argv.Values(), 0).Allows(mutation) {
+		return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, effects)
+	}
+	if effects != nil {
+		mutation |= *effects
+	}
+	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, &mutation)
+	return bound.InPlaceOfWriter(), err
 }
 
 // unsupportedForm is the native gap a typed unsupported-form refusal names;

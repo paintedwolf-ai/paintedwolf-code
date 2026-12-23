@@ -269,14 +269,12 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
-	if nativeRules, ok := l.Context.Deps.Policy.(toolpolicy.NativeOperationRuleEvaluator); ok {
+	if policy := l.Context.Deps.Policy; policy != nil {
 		toolCtx.Effects.EvaluateNativeRules = func(evalCtx context.Context, bound toolcontract.BoundOperation, args map[string]any) error {
-			return nativeRules.EvaluateNativeOperation(evalCtx, sess, bound, args)
+			return policy.EvaluateNativeOperation(evalCtx, sess, bound, args)
 		}
-	}
-	if effectRules, ok := l.Context.Deps.Policy.(toolpolicy.ReachedEffectRuleEvaluator); ok {
 		toolCtx.Effects.EvaluateEffectRules = func(evalCtx context.Context, effect toolcontract.ReachedEffect) error {
-			return effectRules.EvaluateReachedEffect(evalCtx, sess, effect)
+			return policy.EvaluateReachedEffect(evalCtx, sess, effect)
 		}
 	}
 	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {

@@ -125,3 +125,7 @@ func collectPostureRuleWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	return out
 }
+
+func (postureRefusal) EvaluateProjectOverlay(context.Context, rules.EvalContext) (*rules.RuleOutcome, error) {
+	return nil, nil
+}

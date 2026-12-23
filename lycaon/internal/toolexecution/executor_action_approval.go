@@ -37,6 +37,7 @@ func (e *Approvals) awaitApproval(
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
 			CatalogOperation:   hitl.CatalogOperationFor(tc.Invocation.NativeOperation),
+			OperationWrites:    hitl.OperationWritesFor(tc.Invocation.NativeOperation),
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),

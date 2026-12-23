@@ -73,7 +73,13 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		if !toolreach.FromContext(ctx).Known() && (len(tctx.Turn.TurnOfferedToolNames) > 0 || len(tctx.Turn.TurnOfferedToolSchemas) > 0) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 		}
-		out, err := deps.Merge.PromoteOverlay(ctx, tctx.Identity.SessionID, overlayID, in)
+		out, err := deps.Merge.PromoteReviewedOverlay(ctx, tctx.Identity.SessionID, overlayID, in, func(ctx context.Context, authored []AuthoredResolution) error {
+			changes := make([]tools.FileChange, 0, len(authored))
+			for _, file := range authored {
+				changes = append(changes, tools.ContentChange(tctx, file.Path, file.Before, file.Exists, file.After))
+			}
+			return tctx.ReviewFileChanges(ctx, changes...)
+		})
 		out.ResultHandle = resultHandle
 		if err == nil {
 			tools.ReportSyntaxOverride(ctx, tctx, out.Applied...)

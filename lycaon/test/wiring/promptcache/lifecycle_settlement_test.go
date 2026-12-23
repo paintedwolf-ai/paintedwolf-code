@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,6 +49,7 @@ type sessionOwnerStub struct{ sess *api.Session }
 func (s sessionOwnerStub) Get(context.Context, string) (*api.Session, error) { return s.sess, nil }
 
 type registryPolicy struct {
+	toolpolicytest.NoProjectRules
 	metas []tools.ToolMeta
 }
 

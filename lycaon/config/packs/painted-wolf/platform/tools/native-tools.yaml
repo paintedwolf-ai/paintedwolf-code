@@ -142,10 +142,9 @@ requires_worker_branch:
 mutates_content:
   - content_apply
 
-# Tools that mutate a path named in their own structured arguments. The approval
-# gate reads this to classify a declared file target as a write crossing (so a
-# sensitive location declared `mode: write` matches) and to run the
-# protected-sink deny. A tool absent here declares reads only.
+# Tools that can change a path named in their own structured arguments. The
+# coverage checks for write review, read-only surfaces and refusals start from
+# this inventory. Whether one call writes comes from its declared targets.
 #
 # Narrower than requires_worker_branch, which also lists command / verify /
 # terminal_open: those reach the tree through a subprocess and declare no path.
@@ -157,6 +156,18 @@ mutates_path:
   - render_view
   # capture_page writes only into a `download_dir` the model supplies.
   - capture_page
+
+# The argument that names where a call puts files, for a tool that otherwise
+# only reads. A call that carries it changes files, so the rules and reviews for
+# file changes apply to that call. A tool whose every call changes files declares
+# the file_change execution capability, or changes_files when its approval is
+# asked for the call instead of for each prepared change.
+# Codegen: ./task codegen:native-tool-contracts
+file_change_when_arg:
+  capture_page: download_dir
+  render_view: dest
+changes_files:
+  - promote_overlay
 
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
@@ -190,6 +201,7 @@ spawns_process:
 # schemas and prompt contracts are checked against this catalog.
 execution_capabilities:
   restore_version: [file_change]
+  workflow_persist: [file_change]
   wait:
     - loopback_connect
   watch:

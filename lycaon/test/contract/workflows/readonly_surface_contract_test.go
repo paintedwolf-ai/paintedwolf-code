@@ -2,12 +2,14 @@ package contract
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -32,6 +34,10 @@ func TestReadOnlyPostureSurfacesCarryNoMutatingTool(t *testing.T) {
 	manifests, err := workflowfixture.LoadMergedWorkflowCatalog(t)
 	contractcheck.FailErr(t, "load workflow catalog", err)
 
+	native, err := nativemanifest.Load()
+	contractcheck.FailErr(t, "load native manifest", err)
+	pathMutating := native.PathMutatingTools()
+
 	postures := readOnlyPostures(table)
 	if len(postures) == 0 {
 		t.Fatal("no read-only posture dispatch in the coordinator flow table")
@@ -48,7 +54,7 @@ func TestReadOnlyPostureSurfacesCarryNoMutatingTool(t *testing.T) {
 			row, err := catalog.Surface(id)
 			contractcheck.FailErr(t, "load surface "+id, err)
 			for _, tool := range surfaceTools(row) {
-				if reason := forbiddenReadOnlyTool(row, tool); reason != "" {
+				if reason := forbiddenReadOnlyTool(row, tool, pathMutating); reason != "" {
 					t.Errorf("posture %q reaches surface %q, which offers %q (%s)", posture, id, tool, reason)
 				}
 			}
@@ -134,9 +140,9 @@ func verifyReadOnlyProgramSurface(t *testing.T, filter platform.ToolFilter) {
 }
 
 // forbiddenReadOnlyTool names why a tool cannot sit on a read-only surface.
-func forbiddenReadOnlyTool(row surfacecatalog.Surface, tool string) string {
+func forbiddenReadOnlyTool(row surfacecatalog.Surface, tool string, pathMutating []string) string {
 	switch {
-	case settings.IsPathMutatingTool(tool):
+	case slices.Contains(pathMutating, tool):
 		return "mutates a path its arguments declare"
 	case settings.IsCommandToolName(tool):
 		readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)

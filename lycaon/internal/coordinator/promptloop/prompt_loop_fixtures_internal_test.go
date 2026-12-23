@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,10 +31,12 @@ func staticCompactionConfig(context.Context, *api.Session) compaction.Compaction
 const doomLoopMaxAttemptsTest = 4
 
 type recordingToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	listCalls []string
 }
 
 type frameCheckingToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	eval rules.EvalContext
 }
 

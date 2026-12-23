@@ -55,10 +55,6 @@ rules:
 			return []string{projectDir}
 		},
 	})
-	nativeEval, ok := eng.(NativeOperationRuleEvaluator)
-	if !ok {
-		t.Fatal("engine does not implement NativeOperationRuleEvaluator")
-	}
 
 	sess := &api.Session{
 		ID:            "sess-1",
@@ -87,7 +83,7 @@ rules:
 
 	assertDecision := func(label string, bound toolcontract.BoundOperation, wantDenied bool) {
 		t.Helper()
-		err := nativeEval.EvaluateNativeOperation(t.Context(), sess, bound, map[string]any{"path": "out.txt"})
+		err := eng.EvaluateNativeOperation(t.Context(), sess, bound, map[string]any{"path": "out.txt"})
 		if wantDenied {
 			refusal, ok := guidance.RefusalFromError(err)
 			if !ok || refusal.Code().String() != "PROJECT_DENY_WRITE" {
@@ -150,21 +146,21 @@ rules:
 	testutil.FailErr(t, "build write def", err)
 	redirectBound, err := toolcontract.BindPublication(writeDef, inv, toolcontract.RedirectPublication, ">")
 	testutil.FailErr(t, "bind redirect", err)
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
+	if err := eng.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
 		t.Fatal("expected redirect publication to be denied when project settings apply")
 	}
 	trusted = false
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err != nil {
+	if err := eng.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err != nil {
 		t.Fatalf("expected redirect publication allowed when project settings do not apply, got %v", err)
 	}
 
 	// Overlay remediation write still bypasses ErrFormatInvalid for .paintedwolf/format.yaml.
 	trusted = true
 	testutil.FailErr(t, "write invalid format", os.WriteFile(filepath.Join(projectDir, settingsoverlay.Rel(settingsoverlay.FormatFileName)), []byte("other: true\n"), 0o644))
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); err != nil {
+	if err := eng.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); err != nil {
 		t.Fatalf("expected overlay remediation write allowed on ErrFormatInvalid, got %v", err)
 	}
-	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
+	if err := eng.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
 		t.Fatal("expected non-remediation write to fail on ErrFormatInvalid")
 	}
 }

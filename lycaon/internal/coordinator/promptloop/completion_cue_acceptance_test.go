@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -73,6 +74,7 @@ func (c *capturingScriptLLM) Stream(ctx context.Context, req modelcall.Completio
 }
 
 type completionCueToolPolicy struct {
+	toolpolicytest.NoProjectRules
 	tools []tools.ToolMeta
 }
 

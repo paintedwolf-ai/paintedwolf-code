@@ -493,9 +493,10 @@ func buildPortablePythonRequest(
 	layout := projectpaths.BuildPythonLayout(tc, readOnly)
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
 
+	writeDoor := native.NewPythonMutationDoor(tc, roots).WithOperation(initiatingTool)
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
-		mutationDoor = native.NewPythonMutationDoor(tc, roots).WithOperation(initiatingTool)
+		mutationDoor = writeDoor
 	}
 	editorBridge := newEditorDocumentsBridgeForOperation(tc, initiatingTool)
 	ruleRejection := &pythonRuleRejection{}
@@ -512,7 +513,7 @@ func buildPortablePythonRequest(
 		InitiatingTool:     initiatingTool,
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
-		Policy:             buildPythonSessionPolicy(tc, initiatingTool, readOnly, unresolvedProfile, ruleRejection),
+		Policy:             buildPythonSessionPolicy(tc, writeDoor, readOnly, unresolvedProfile, ruleRejection),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		TempLayout: portablepython.TempLayoutConfig{
@@ -540,7 +541,7 @@ func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) {
 	}
 }
 
-func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readOnly, unresolvedProfile bool, ruleReject *pythonRuleRejection) pythonadmission.PolicyEvaluator {
+func buildPythonSessionPolicy(tc tools.ToolContext, door *native.PythonMutationDoor, readOnly, unresolvedProfile bool, ruleReject *pythonRuleRejection) pythonadmission.PolicyEvaluator {
 	return func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
 		case pythonruntime.EffectPreviewListener:
@@ -571,13 +572,12 @@ func buildPythonSessionPolicy(tc tools.ToolContext, initiatingTool string, readO
 					Reason:    fmt.Sprintf("workspace operation blocked: unresolved profile %q", tc.ProfileID()),
 				}
 			}
-			if op.Family == pythonruntime.EffectFilesystemWrite && op.Target.Namespace == pythonruntime.NamespaceWorkspace && tc.Effects.EvaluateEffectRules != nil {
-				effect := toolcontract.ReachedEffect{
-					InitiatingTool: initiatingTool,
-					TargetPath:     op.Target.RelPath,
-					Effects:        pyEffectMutation,
+			if op.Family == pythonruntime.EffectFilesystemWrite && op.Target.Namespace == pythonruntime.NamespaceWorkspace {
+				targets := []pythonruntime.CanonicalTarget{op.Target}
+				if op.Destination != nil {
+					targets = append(targets, *op.Destination)
 				}
-				if err := tc.Effects.EvaluateEffectRules(ctx, effect); err != nil {
+				if err := door.CheckWriteRules(ctx, targets...); err != nil {
 					ruleReject.record(err)
 					return pythonadmission.PolicyDecision{
 						Kind:      pythonruntime.DecisionStop,

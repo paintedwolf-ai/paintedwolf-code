@@ -105,6 +105,63 @@ func TestInstructionWriteUsesOrdinaryApprovalWithExactDiff(t *testing.T) {
 	}
 }
 
+type preparedBranch struct{}
+
+func (preparedBranch) ValidateMeta(context.Context) error          { return nil }
+func (preparedBranch) EnsureParents(context.Context, string) error { return nil }
+
+// A worker's own branch carries the same instruction review as the project, so
+// a change that promotion later lands was already approved where it was made.
+func TestWorkerBranchInstructionWriteAsksBeforeItLands(t *testing.T) {
+	stageApprovals(t, settings.ApprovalEffectAsk)
+	project, branch := t.TempDir(), t.TempDir()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+	testutil.FailErr(t, "create store", err)
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register writer", registry.Register("write", (&native.WriteTool{Boundary: boundary}).Run))
+	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
+	manager := &asyncHITL{requested: make(chan struct{}, 1)}
+	executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
+	target := filepath.Join(branch, "AGENTS.md")
+	done := make(chan error, 1)
+	go func() {
+		_, err := executor.Invoke(t.Context(), "write", map[string]any{"path": "AGENTS.md", "content": "worker instructions\n"}, tools.ToolContext{
+			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
+				ActiveRootID:        "root",
+				WorkerBranchRoot:    branch,
+				BranchWorkspace:     preparedBranch{},
+				SourceWorkspaceKind: api.SourceWorkspaceKindWorker},
+			Identity: tools.InvocationIdentity{ProjectID: "project",
+				SessionID:   "worker",
+				WorkerJobID: "job",
+				ToolCallID:  "branch-write",
+				Agent:       "implement"},
+		})
+		done <- err
+	}()
+	select {
+	case <-manager.requested:
+	case err := <-done:
+		t.Fatalf("branch instruction write completed without asking: %v", err)
+	}
+	if !slices.Contains(manager.request.Decision.Gates(), api.GateAgentPolicyChange) {
+		t.Fatalf("wrong approval: %+v", manager.request)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("instructions appeared before approval: %v", err)
+	}
+	manager.approve()
+	testutil.FailErr(t, "complete approved change", <-done)
+	if current, err := os.ReadFile(target); err != nil || string(current) != "worker instructions\n" {
+		t.Fatalf("approved branch instructions = %q, %v", current, err)
+	}
+	if _, err := os.Lstat(filepath.Join(project, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("worker write reached the project: %v", err)
+	}
+}
+
 type contentReviewHITL struct {
 	asyncHITL
 	requests []hitl.CheckpointRequest

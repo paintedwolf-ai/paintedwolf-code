@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/capabilitydrift/fixture"
@@ -157,7 +158,10 @@ func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*plat
 }
 
 // projectedPolicy lists the tools the projection put on the request.
-type projectedPolicy struct{ metas []tools.ToolMeta }
+type projectedPolicy struct {
+	toolpolicytest.NoProjectRules
+	metas []tools.ToolMeta
+}
 
 func (p projectedPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return slices.Clone(p.metas)

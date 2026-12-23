@@ -52,13 +52,29 @@ func currentActionCoversTarget(action hitl.ProposedAction, target *gate.FileTarg
 	return false
 }
 
+// pathAuthorityCoversTarget reports whether this call's approval or a standing
+// grant covers the target. The folder a call named as its destination covers an
+// ordinary file created directly inside it; a sensitive or protected file needs
+// authority for its own path.
+func (g *RuleApprovalGate) pathAuthorityCoversTarget(durable []ApprovalGrant, action hitl.ProposedAction, target *gate.FileTarget) bool {
+	if currentActionCoversTarget(action, target) || grantedPathCoversTarget(g, durable, action, target) {
+		return true
+	}
+	if target.Folder == "" || target.Sensitive || target.ProtectedSubject ||
+		pathgrant.Canonical(filepath.Dir(target.Path)) != pathgrant.Canonical(target.Folder) {
+		return false
+	}
+	folder := &gate.FileTarget{Path: target.Folder, Mode: target.Mode}
+	return currentActionCoversTarget(action, folder) || grantedPathCoversTarget(g, durable, action, folder)
+}
+
 func (g *RuleApprovalGate) fileAccessCoversTargets(durable []ApprovalGrant, action hitl.ProposedAction) bool {
 	targets := g.declaredFileTargets(action)
 	if len(targets) == 0 {
 		return false
 	}
 	for _, target := range targets {
-		if !currentActionCoversTarget(action, target) && !grantedPathCoversTarget(g, durable, action, target) {
+		if !g.pathAuthorityCoversTarget(durable, action, target) {
 			return false
 		}
 	}

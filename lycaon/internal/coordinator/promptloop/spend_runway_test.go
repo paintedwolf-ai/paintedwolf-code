@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolpolicy/toolpolicytest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -63,7 +64,7 @@ func (s *softStopSequenceLLM) Stream(ctx context.Context, req modelcall.Completi
 	return ch, nil
 }
 
-type softStopToolPolicy struct{}
+type softStopToolPolicy struct{ toolpolicytest.NoProjectRules }
 
 func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}

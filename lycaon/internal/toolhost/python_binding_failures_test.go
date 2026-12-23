@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -154,7 +155,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if roUnresolved || roEffects.Allows(pyEffectMutation) {
 		t.Fatalf("readonly_profile = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
 	}
-	roPolicy := buildPythonSessionPolicy(roTC, "python", false, roUnresolved, nil)
+	roPolicy := buildPythonSessionPolicy(roTC, native.NewPythonMutationDoor(roTC, nil), false, roUnresolved, nil)
 	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
 		Family:    pythonruntime.EffectFilesystemMetadata,
 		Operation: "stat",
@@ -172,7 +173,7 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 	if !unkUnresolved || unkEffects.Allows(pyEffectMutation) {
 		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
 	}
-	unkPolicy := buildPythonSessionPolicy(unkTC, "python", false, unkUnresolved, nil)
+	unkPolicy := buildPythonSessionPolicy(unkTC, native.NewPythonMutationDoor(unkTC, nil), false, unkUnresolved, nil)
 	for _, tcCase := range []struct {
 		name   string
 		family pythonruntime.EffectFamily
