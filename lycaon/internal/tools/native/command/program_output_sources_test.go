@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"os"
 	"path/filepath"
@@ -235,7 +233,6 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		return filepath.Clean(abs) != filepath.Clean(deniedPath)
 	}
 
-	// Only lines 1..5 were delivered (contains Alpha, NOT Beta on lines 9..11).
 	area, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
@@ -263,11 +260,6 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		if slices.Contains(area.directory.SampleNames, forbidden) {
 			t.Fatalf("forbidden entry %q leaked into SampleNames: %v", forbidden, area.directory.SampleNames)
 		}
-	}
-
-	// Delivered-range restriction: only Alpha overlaps lines 1..5; Beta (lines 9..11) must NOT be extracted.
-	if !slices.Equal(area.DeclaredCallables, []string{"Alpha"}) {
-		t.Fatalf("DeclaredCallables = %v, want [Alpha] only for delivered range 1..5", area.DeclaredCallables)
 	}
 
 	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay
@@ -337,262 +329,13 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 	}
 }
 
-type testAreaManifestProvider struct {
-	manifest navcapture.CaptureManifest
-}
-
-func (testAreaManifestProvider) AllowReachSummary(context.Context, navcapture.CaptureManifest) bool {
-	return true
-}
-
-func (p testAreaManifestProvider) SnapshotManifest(_ context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool) {
-	if rootID == "r1" && viewID == "primary" {
-		return p.manifest, true
-	}
-	return navcapture.CaptureManifest{}, false
-}
-
-type testDiskReachPublisher struct {
-	dir  string
-	seq  int
-	last string
-}
-
-func (p *testDiskReachPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-	p.seq++
-	name := fmt.Sprintf("reach-%d.txt", p.seq)
-	full := filepath.Join(p.dir, name)
-	if err := os.WriteFile(full, []byte(req.Body), 0o644); err != nil {
-		return sourcenav.PublishedReach{}
-	}
-	p.last = full
-	return sourcenav.PublishedReach{Path: "@output/reach/" + name}
-}
-
-type producerReachFixture struct {
-	root   string
-	outDir string
-	aSrc   []byte
-	ar1    guidance.SourceNavAreaRead
-	ar2    guidance.SourceNavAreaRead
-	ar3    guidance.SourceNavAreaRead
-	docAR  guidance.SourceNavAreaRead
-	pub    *testDiskReachPublisher
-	svc    *sourcenav.Service
-}
-
-func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFixture {
-	t.Helper()
-	root := t.TempDir()
-	pkgDir := filepath.Join(root, "pkg")
-	callerDir := filepath.Join(root, "caller")
-	docsDir := filepath.Join(root, "docs")
-	for _, d := range []string{pkgDir, callerDir, docsDir} {
-		testutil.FailErr(t, "mkdir", os.MkdirAll(d, 0o755))
-	}
-
-	aSrc := []byte("package pkg\n\nfunc Alpha() int {\n\treturn 1\n}\n// pad1\n// pad2\n// pad3\n")
-	bSrc := []byte("package pkg\n\nfunc Beta() int {\n\treturn 2\n}\n")
-	callerSrc := []byte("package caller\n\nimport \"example.com/pkg\"\n\nfunc Use() int {\n\treturn pkg.Alpha() + pkg.Beta()\n}\n")
-	docSrc := []byte("# Architecture Notes\nThis file has no callables.\nLine 3\nLine 4\n")
-
-	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(pkgDir, "a.go"), aSrc, 0o644))
-	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(pkgDir, "b.go"), bSrc, 0o644))
-	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"), callerSrc, 0o644))
-	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(docsDir, "guide.md"), docSrc, 0o644))
-
-	ar1, _ := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
-		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: true,
-	})
-	ar2, _ := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
-		revision: "rev-a", firstLine: 3, lastLine: 8, captured: aSrc, allowDiskMetadata: true,
-	})
-	ar3, _ := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/b.go",
-		revision: "rev-b", firstLine: 1, lastLine: 4, captured: bSrc, allowDiskMetadata: true,
-	})
-	docAR, _ := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "docs", fileRel: "docs/guide.md",
-		revision: "rev-doc", firstLine: 1, lastLine: 4, captured: docSrc, allowDiskMetadata: true,
-	})
-	if len(docAR.DeclaredCallables) != 0 {
-		t.Fatalf("non-callable control produced DeclaredCallables: %v", docAR.DeclaredCallables)
-	}
-
-	captures := navcapture.NewCaptureIndex(nil, nil, 64, 0)
-	manifest := navcapture.CaptureManifest{
-		ScopeID:    "proj1",
-		RootID:     "r1",
-		ViewID:     "primary",
-		Revision:   1,
-		Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			pinned(t, "r1", "caller/use.go", callerSrc),
-			pinned(t, "r1", "pkg/a.go", aSrc),
-			pinned(t, "r1", "pkg/b.go", bSrc),
-		},
-	}
-	outDir := t.TempDir()
-	pub := &testDiskReachPublisher{dir: outDir}
-	svc := sourcenav.NewService(captures, testAreaManifestProvider{manifest: manifest}, pub)
-	return producerReachFixture{
-		root: root, outDir: outDir, aSrc: aSrc,
-		ar1: ar1.SourceNavAreaRead, ar2: ar2.SourceNavAreaRead, ar3: ar3.SourceNavAreaRead, docAR: docAR.SourceNavAreaRead, pub: pub, svc: svc,
-	}
-}
-
 // prepareInTurn announces the turn first, as the prompt loop does.
 func prepareInTurn(ctx context.Context, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.PendingNote, bool) {
 	if in.EnabledPolicies == nil {
-		in.EnabledPolicies = map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true}
+		in.EnabledPolicies = map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyAreaContext: true}
 	}
 	svc.BeginTurn(in.SessionID, in.TurnID)
 	return svc.Prepare(ctx, in)
-}
-
-func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, fx producerReachFixture) {
-	t.Helper()
-	overlayAR, _ := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: fx.root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
-		revision: "rev-a", firstLine: 1, lastLine: 5, captured: fx.aSrc, allowDiskMetadata: false,
-	})
-	if overlayAR.directory.Known {
-		t.Fatalf("expected unknown counts when allowDiskMetadata=false")
-	}
-	ovCand, okOv := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
-		SessionID:        "sess-overlay",
-		ProjectID:        "proj1",
-		SessionOutputDir: fx.outDir,
-		TurnID:           "turn-ov",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-ov",
-			TurnID:       "turn-ov",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{overlayAR.SourceNavAreaRead},
-		},
-	})
-	if !okOv || !ovCand.HasNote() {
-		t.Fatalf("expected rendered overlay note with caller evidence, got ok=%v cand=%+v", okOv, ovCand)
-	}
-	if strings.Contains(ovCand.Note.Summary, "0 files") || strings.Contains(ovCand.Note.Summary, "0 subdirs") {
-		t.Fatalf("overlay note rendered unknown counts as zero: %q", ovCand.Note.Summary)
-	}
-	if ovCand.Note.DistinctFiles != 1 || ovCand.Note.DistinctSites != 1 || !strings.HasPrefix(ovCand.Note.Pointer, "@output/reach/") {
-		t.Fatalf("overlay note lost caller evidence: %+v", ovCand.Note)
-	}
-	ovBodyBytes, err := os.ReadFile(fx.pub.last)
-	testutil.FailErr(t, "read overlay reach output", err)
-	ovBody := string(ovBodyBytes)
-	if strings.Contains(ovBody, "direct_files=0") || !strings.Contains(ovBody, "caller/use.go") {
-		t.Fatalf("overlay reach header leaked zero count or missed caller:\n%s", ovBody)
-	}
-	fx.svc.Settle(ovCand, true, true)
-}
-
-func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
-	synctest.Test(t, checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers)
-}
-
-func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
-	ctx := context.Background()
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
-
-	fx := seedProducerReachFixture(t, ctx)
-
-	cand, ok := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: fx.outDir,
-		TurnID:           "turn-1",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-1",
-			TurnID:       "turn-1",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar2, fx.ar3},
-		},
-	})
-	if !ok || cand.Note.Policy != sourcenav.PolicyAreaContext {
-		t.Fatalf("expected SOURCE_AREA_CONTEXT candidate, got ok=%v policy=%q", ok, cand.Note.Policy)
-	}
-	if cand.Note.DistinctFiles != 1 || cand.Note.DistinctSites != 2 || !cand.Note.CoverageComplete {
-		t.Fatalf("unexpected reach counts: files=%d sites=%d complete=%v summary=%q",
-			cand.Note.DistinctFiles, cand.Note.DistinctSites, cand.Note.CoverageComplete, cand.Note.Summary)
-	}
-	if !strings.HasPrefix(cand.Note.Pointer, "@output/reach/") {
-		t.Fatalf("expected @output/reach/ pointer, got %q", cand.Note.Pointer)
-	}
-	bodyBytes, err := os.ReadFile(fx.pub.last)
-	testutil.FailErr(t, "read published reach output", err)
-	body := string(bodyBytes)
-	if !strings.Contains(body, "caller/use.go") || !strings.Contains(body, "Alpha") || !strings.Contains(body, "Beta") {
-		t.Fatalf("published reach output missing expected caller or merged declarations:\n%s", body)
-	}
-
-	// Suppressed/disabled policy control: lines delivered, note suppressed (true, false)
-	// must leave the area unclaimed for retry; subsequent real delivery (true, true)
-	// must claim the area and deduplicate a third request in the same session.
-	fx.svc.Settle(cand, true, false)
-	cand2, ok2 := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: fx.outDir,
-		TurnID:           "turn-2",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-2",
-			TurnID:       "turn-2",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar3},
-		},
-	})
-	if !ok2 {
-		t.Fatalf("expected area to remain available after suppressed note delivery")
-	}
-	fx.svc.Settle(cand2, true, true)
-	if dupCand, okDup := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: fx.outDir,
-		TurnID:           "turn-2b",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-2b",
-			TurnID:       "turn-2b",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar3},
-		},
-	}); okDup {
-		t.Fatalf("expected area to be deduplicated after real delivery, got %+v", dupCand.Note)
-	}
-
-	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
-	docCand, okDoc := prepareInTurn(ctx, fx.svc, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: fx.outDir,
-		TurnID:           "turn-3",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-3",
-			TurnID:       "turn-3",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{fx.docAR},
-		},
-	})
-	if !okDoc {
-		t.Fatalf("expected area note for non-callable control")
-	}
-	if docCand.Note.DistinctFiles != 0 || docCand.Note.DistinctSites != 0 || docCand.Note.Pointer != "" {
-		t.Fatalf("non-callable control should not publish reach: %+v", docCand.Note)
-	}
-	fx.svc.Settle(docCand, true, true)
-
-	// Rendered overlay control: unknown counts omitted while preserving actual caller evidence.
-	assertOverlayUnknownCountsPreserveReach(t, ctx, fx)
 }
 
 func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
@@ -676,9 +419,6 @@ func checkRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	}
 	if !slices.Equal(directory.NearestGuides, []string{"README.md"}) {
 		t.Fatalf("NearestGuides = %v, want [README.md]", directory.NearestGuides)
-	}
-	if !slices.Equal(ar.DeclaredCallables, []string{"Alpha"}) {
-		t.Fatalf("DeclaredCallables = %v, want [Alpha] (Beta is outside delivered range)", ar.DeclaredCallables)
 	}
 }
 
@@ -802,9 +542,6 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 			t.Fatalf("expected captured read with ParsedUnits, got %+v", out.Facts.SourceNav.Reads)
 		}
 		firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
-		if got := firstParsed.DeclarationCounts["Alpha"]; got != 2 {
-			t.Fatalf("whole-revision declaration count = %d, want both functions despite the narrow delivered window", got)
-		}
 
 		// Second delivery of the same file revision in the same invocation reuses
 		// both ParsedUnits and the shared SourceBytes slice without another full copy.
@@ -817,7 +554,7 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 		}
 
 		time.Sleep(time.Hour)
-		svc := sourcenav.NewService(nil, nil, nil)
+		svc := sourcenav.NewService()
 		cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 			SessionID:   "s-e2e",
 			TurnID:      "t1",
@@ -1008,7 +745,7 @@ func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNeste
 	if len(nestedNav.AreaReads) == 0 {
 		t.Fatalf("expected AreaReads preserved for complete inner unit nested inside outer section")
 	}
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := sourcenav.NewService()
 	cand, ok := prepareInTurn(ctx, svc, sourcenav.EvaluateInput{
 		SessionID:   "s-nested",
 		TurnID:      "t1",
@@ -1150,20 +887,5 @@ func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *t
 			len(first.Reads), len(first.AreaReads),
 			len(second.Reads), len(second.AreaReads),
 			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads))
-	}
-}
-
-// pinned writes one file and pins it, as a listed project file is pinned.
-func pinned(t *testing.T, rootID, path string, content []byte) navcapture.PinnedFile {
-	t.Helper()
-	root := t.TempDir()
-	full := filepath.Join(root, path)
-	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(full), 0o755))
-	testutil.FailErr(t, "write file", os.WriteFile(full, content, 0o600))
-	info, err := os.Stat(full)
-	testutil.FailErr(t, "read file identity", err)
-	return navcapture.PinnedFile{
-		RootID: rootID, RootPath: root, Path: path, Size: info.Size(), Version: fspath.ObserveFile(info),
-		ReadBytes: func(context.Context) ([]byte, error) { return os.ReadFile(full) },
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
 type turnReadKey struct {
@@ -59,7 +58,6 @@ type PendingNote struct {
 	areaKey        *sessionAreaKey
 	areaToken      uint64
 	deliveredReads []deliveredReadRecord
-	reach          *reachDelivery
 }
 
 // HasNote reports whether a winning navigation note with a nonblank summary was
@@ -67,8 +65,6 @@ type PendingNote struct {
 func (p PendingNote) HasNote() bool {
 	return strings.TrimSpace(p.Note.Policy) != "" && strings.TrimSpace(p.Note.Summary) != ""
 }
-
-const defaultForegroundMaxParseFiles = 8
 
 // Service selects source navigation notes. Which
 // note a result gets follows from what was read, written and indexed: sizes and
@@ -78,9 +74,6 @@ const defaultForegroundMaxParseFiles = 8
 // are still the ones the note was made for.
 type Service struct {
 	mu            sync.Mutex
-	captures      *navcapture.CaptureIndex
-	manifests     ManifestProvider
-	publisher     ReachPublisher
 	nextGen       uint64
 	sessionGen    map[string]uint64
 	turnGen       map[string]uint64
@@ -90,16 +83,11 @@ type Service struct {
 	inFlightReads map[turnUnitKey]uint64
 	emittedAreas  map[sessionAreaKey]struct{}
 	inFlightAreas map[sessionAreaKey]uint64
-	activePreps   map[*reachDelivery]struct{}
 }
 
-// NewService constructs a Service. Without captures, manifests or a publisher it
-// gives the notes that need none of them.
-func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
+// NewService constructs a Service.
+func NewService() *Service {
 	return &Service{
-		captures:      captures,
-		manifests:     manifests,
-		publisher:     publisher,
 		sessionGen:    make(map[string]uint64),
 		turnGen:       make(map[string]uint64),
 		activeTurn:    make(map[string]string),
@@ -108,7 +96,6 @@ func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, p
 		inFlightReads: make(map[turnUnitKey]uint64),
 		emittedAreas:  make(map[sessionAreaKey]struct{}),
 		inFlightAreas: make(map[sessionAreaKey]uint64),
-		activePreps:   make(map[*reachDelivery]struct{}),
 	}
 }
 
@@ -195,38 +182,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		deliveredReads: deliveredReads,
 	}
 
-	publish := func(req navcapture.ReachRequest, list ReachListInput) PublishedReach {
-		pending.reach = s.stageReach(ctx, in, sessGen, req, list)
-		if pending.reach == nil {
-			return PublishedReach{}
-		}
-		return pending.reach.view
-	}
-	discard := func() {
-		if pending.reach != nil {
-			s.settleReach(pending.reach, false)
-			pending.reach = nil
-		}
-	}
-
-	// Nothing else ends a staged list's reservation, so a panic must.
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			discard()
-			panic(recovered)
-		}
-	}()
-
-	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
-	if ctx.Err() == nil && in.EnabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, in, available, s.captures, s.manifests, publish); ok && strings.TrimSpace(note.Summary) != "" {
-			pending.Note = note
-			return s.finalize(ctx, pending)
-		}
-	}
-
-	discard()
-	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
+	// Priority 1: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if ctx.Err() == nil && in.EnabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
 		if cand, ok := evaluateReadContext(ctx, in, available, priorDelivered, claimedReads); ok && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
@@ -244,9 +200,9 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		}
 	}
 
-	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
+	// Priority 2: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if ctx.Err() == nil && in.EnabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, in, available, claimedAreas, s.captures, s.manifests, publish); ok && strings.TrimSpace(note.Summary) != "" {
+		if note, areaKey, ok := evaluateAreaContext(ctx, in, available, claimedAreas); ok && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
@@ -257,7 +213,6 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		}
 	}
 
-	discard()
 	if len(deliveredReads) > 0 {
 		return pending, true
 	}
@@ -272,9 +227,6 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool) {
 	if s == nil {
 		return
-	}
-	if pending.reach != nil {
-		defer s.settleReach(pending.reach, noteDelivered)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -324,6 +276,7 @@ func (s *Service) ClearSession(sessionID string) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.sessionGen, sessionID)
 	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
@@ -337,18 +290,6 @@ func (s *Service) ClearSession(sessionID string) {
 		if k.sessionID == sessionID {
 			delete(s.inFlightAreas, k)
 		}
-	}
-	var revoked []*reachDelivery
-	for delivery := range s.activePreps {
-		if delivery.sessionID == sessionID {
-			delete(s.activePreps, delivery)
-			delivery.cancel()
-			revoked = append(revoked, delivery)
-		}
-	}
-	s.mu.Unlock()
-	for _, d := range revoked {
-		d.withdraw()
 	}
 }
 
@@ -504,12 +445,11 @@ func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, boo
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	turnLive := p.turnID == "" || s.turnGen[p.sessionID] == p.turnGen
 	s.mu.Unlock()
-	if active && turnLive && ctx.Err() == nil && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
+	if active && turnLive && ctx.Err() == nil {
 		return p, true
 	}
 	s.Settle(p, false, false)
 	p.Note = Note{}
-	p.reach = nil
 	p.areaKey = nil
 	p.readUnit = nil
 	return p, active && turnLive && len(p.deliveredReads) > 0

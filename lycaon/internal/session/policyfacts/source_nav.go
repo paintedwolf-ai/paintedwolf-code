@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetSourceNav binds the CT04 source navigation evaluator for post-invoke notes.
+// SetSourceNav binds the source navigation evaluator for post-invoke notes.
 func (m *Service) SetSourceNav(svc *sourcenav.Service) {
 	if m != nil {
 		m.sourceNav = svc
@@ -63,19 +63,16 @@ func (m *Service) observeSourceNavigation(
 		return sourcenav.PendingNote{}, false
 	}
 	callerID := firstNonEmptyTrimmed(meta.CallerID, raised.SourceNav.CallerID, sess.ID)
-	projectID := firstNonEmptyTrimmed(meta.ProjectID, sess.ProjectID)
 	obs := raised.SourceNav
 	if strings.TrimSpace(obs.InvocationID) == "" {
 		obs.InvocationID = firstNonEmptyTrimmed(meta.OccurrenceKey, meta.ToolCallID)
 	}
 	pending, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:        sess.ID,
-		ProjectID:        projectID,
-		SessionOutputDir: strings.TrimSpace(meta.SessionOutputDir),
-		TurnID:           turnID,
-		CallerID:         callerID,
-		Observation:      obs,
-		EnabledPolicies:  enabled,
+		SessionID:       sess.ID,
+		TurnID:          turnID,
+		CallerID:        callerID,
+		Observation:     obs,
+		EnabledPolicies: enabled,
 	})
 	if !ok {
 		return sourcenav.PendingNote{}, false
@@ -101,11 +98,11 @@ func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, delivere
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
-	noteDelivered := linesDelivered && m.noteLinkDelivered(pending, deliveredFacts, output, delivered)
+	noteDelivered := linesDelivered && m.notePrinted(pending, deliveredFacts, output, delivered)
 	m.sourceNav.Settle(pending, linesDelivered, noteDelivered)
 }
 
-func (m *Service) noteLinkDelivered(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) bool {
+func (m *Service) notePrinted(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, output, delivered string) bool {
 	policyCode, ok := policycode.Resolve(pending.Note.Policy)
 	if !pending.HasNote() || !ok || !deliveredFacts.HasCode(policyCode) || !deliveredFacts.RenderedCode(policyCode) {
 		return false
@@ -117,13 +114,7 @@ func (m *Service) noteLinkDelivered(pending sourcenav.PendingNote, deliveredFact
 	if output != "" && !strings.HasPrefix(emittedNote, "\n") {
 		return false
 	}
-	if !strings.Contains(emittedNote, pending.Note.Summary) {
-		return false
-	}
-	if pending.Note.Pointer != "" && !strings.Contains(emittedNote, pending.Note.Pointer) {
-		return false
-	}
-	return true
+	return strings.Contains(emittedNote, pending.Note.Summary)
 }
 
 // AllSourceNavDisabled reports whether every optional source-navigation policy

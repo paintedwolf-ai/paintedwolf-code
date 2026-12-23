@@ -22,22 +22,13 @@ type SourceNavStructuralUnit struct {
 // SourceNavParsedUnits binds a successful per-invocation parse to the exact
 // authorized (RootID, ViewID, Path, Revision) identity it came from.
 type SourceNavParsedUnits struct {
-	RootID            string
-	ViewID            string
-	Path              string
-	Revision          string
-	Language          string
-	Units             []SourceNavStructuralUnit
-	UnitsTruncated    bool
-	Callables         []SourceNavCallable
-	DeclarationCounts map[string]int
-}
-
-// SourceNavCallable is one callable declaration and the lines it spans.
-type SourceNavCallable struct {
-	Name      string
-	FirstLine int
-	LastLine  int
+	RootID         string
+	ViewID         string
+	Path           string
+	Revision       string
+	Language       string
+	Units          []SourceNavStructuralUnit
+	UnitsTruncated bool
 }
 
 // SourceNavReadWindow describes one exact contiguous source slice delivered to
@@ -84,17 +75,15 @@ type SourceNavDirectory struct {
 // SourceNavAreaRead describes one authorized source read observation used for
 // first-area directory context, including guest-only Python reads.
 type SourceNavAreaRead struct {
-	RootID            string
-	ViewID            string
-	Dir               string
-	Path              string
-	Revision          string
-	FirstLine         int
-	LastLine          int
-	ObservedLines     int
-	Generated         bool
-	Language          string
-	DeclaredCallables []string
+	RootID        string
+	ViewID        string
+	Dir           string
+	Path          string
+	Revision      string
+	FirstLine     int
+	LastLine      int
+	ObservedLines int
+	Generated     bool
 	// Directory lists Dir under the read's own authority. It runs only for the
 	// one area a note is about.
 	Directory func(context.Context) SourceNavDirectory `json:"-"`
@@ -328,12 +317,6 @@ func mergeAreaReadMetadata(base, extra SourceNavAreaRead) SourceNavAreaRead {
 	base.Generated = base.Generated || extra.Generated
 	if base.Directory == nil {
 		base.Directory = extra.Directory
-	}
-	if base.Language == "" && extra.Language != "" {
-		base.Language = extra.Language
-	}
-	if len(extra.DeclaredCallables) > len(base.DeclaredCallables) {
-		base.DeclaredCallables = append([]string(nil), extra.DeclaredCallables...)
 	}
 	return base
 }

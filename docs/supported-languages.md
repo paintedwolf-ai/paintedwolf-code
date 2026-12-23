@@ -17,7 +17,7 @@ with vulnerable and safe examples for every rule in the
 |------------|------|----------|
 | Security findings | `scan_*` (OpenGrep rules) | Languages with a scan path |
 | Outline, structural search, mutation syntax health | `read(symbol=…)`, `grep(structural: true)`, `write` | Every listed language; see [what an outline names](#what-an-outline-names) |
-| Callers and changed callables | Notes on reads and edits | Every listed language with user-written functions; see [callers](#callers-and-changed-callables) |
+| Name of the function or section around a partial read | Notes on reads | Every listed language; see [what an outline names](#what-an-outline-names) |
 | Syntax highlighting | Den source viewer and diff | Every listed language |
 | Package registry | Egress baseline and package-action review | [Package registries](#package-registries) |
 
@@ -104,12 +104,11 @@ holds each kind for each language. These are left out:
 - R functions assigned with `->`: the grammar reads the arrow as part of the
   function's body.
 
-## Callers and changed callables
+## Functions and calls
 
-Notes about callers compare names, and tell same-named functions apart by the
-scopes that
-[`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml) declares for
-each language. What the grammars do not say limits them:
+[`grammars.yaml`](../lycaon/config/runtime/source/grammars.yaml) declares for each
+language which scopes tell same-named functions apart, and the tag queries
+report each call by the name it calls. What the grammars do not say limits both:
 
 - Overloads and a static and an instance method of one name share an entry.
 - Not followed as functions: Lua functions assigned to a table field outside its
