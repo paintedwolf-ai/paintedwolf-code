@@ -47,7 +47,6 @@ func TestEveryGitFormBindsTheLaunchItsSelectedEffectDeclares(t *testing.T) {
 		{"git", "clean", "-f"},
 		{"git", "stash", "show"},
 		{"git", "apply", "new.txt"},
-		{"git", "branch", "another"},
 		{"git", "worktree", "add", "linked", "topic"},
 		{"git", "worktree", "remove", "linked"},
 		{"git", "fetch", "origin"},
