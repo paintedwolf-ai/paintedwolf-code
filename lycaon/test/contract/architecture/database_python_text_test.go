@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	pythonRaise = regexp.MustCompile(`(?m)\b(?:raise|warn\()\s*(\w+(?:\.\w+)*\(.*|\S.*)$`)
+	pythonRaise = regexp.MustCompile(`(?m)\b(?:raise |warn\().+$`)
 	pythonProse = regexp.MustCompile(`"[^"\n]*\s[^"\n]*"`)
 	pythonWord  = regexp.MustCompile(`_words\["(\w+)"\]`)
 	pythonError = regexp.MustCompile(`"error":"(\w+)"`)
