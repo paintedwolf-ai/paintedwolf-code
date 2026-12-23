@@ -11,13 +11,15 @@ const (
 	ResultChangeShelved  ResultChange = "shelved"
 )
 
-// AllResultChanges lists every closed-set ResultChange value in canonical order.
-var AllResultChanges = []ResultChange{
-	ResultChangeNone,
-	ResultChangeOpen,
-	ResultChangeLanded,
-	ResultChangeRejected,
-	ResultChangeShelved,
+// AllResultChanges returns every ResultChange value in canonical order.
+func AllResultChanges() []ResultChange {
+	return []ResultChange{
+		ResultChangeNone,
+		ResultChangeOpen,
+		ResultChangeLanded,
+		ResultChangeRejected,
+		ResultChangeShelved,
+	}
 }
 
 // ResultFacts are the host facts one result's admitted operations derive from.

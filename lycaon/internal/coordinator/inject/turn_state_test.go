@@ -188,11 +188,11 @@ func TestTurnStateRosterRendersEveryState(t *testing.T) {
 	}
 }
 
-func TestTurnStateNamesOmittedWorkers(t *testing.T) {
-	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+func coordinatorTurnReader(t *testing.T) prompts.Reader {
+	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	coordReader, err := prompts.NewReader(prompts.HostFacts{
+	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		WebSearch: true,
@@ -201,6 +201,12 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader coordinator", err)
+	return reader
+}
+
+func TestTurnStateNamesOmittedWorkers(t *testing.T) {
+	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
+	coordReader := coordinatorTurnReader(t)
 	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "roster-omitted", inject.TurnStateInjectInput{
 		Reader:         coordReader,
 		Workers:        []map[string]any{{"name": "shown", "agent": "explorer", "state": "idle"}},
@@ -214,8 +220,7 @@ func TestTurnStateNamesOmittedWorkers(t *testing.T) {
 
 func TestTurnStateOrientationFollowsPerResultOps(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: testConfigRoot(t)}))
-	coordReader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
-	testutil.FailErr(t, "DeclaredReader coordinator", err)
+	coordReader := coordinatorTurnReader(t)
 	block, err := inject.RenderTurnStateBlock(t.Context(), renderer, "p9-working", inject.TurnStateInjectInput{
 		Reader: coordReader,
 		Workers: []map[string]any{{

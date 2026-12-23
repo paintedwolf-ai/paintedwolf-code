@@ -32,7 +32,7 @@ func TestDeriveResultMatrix(t *testing.T) {
 	for _, wc := range workerCases {
 		for _, settledRes := range []bool{false, true} {
 			for _, hasCP := range []bool{false, true} {
-				for _, change := range AllResultChanges {
+				for _, change := range AllResultChanges() {
 					for _, accounted := range []bool{false, true} {
 						for _, laterOpen := range []bool{false, true} {
 							for _, inFlight := range []bool{false, true} {
