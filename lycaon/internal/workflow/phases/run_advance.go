@@ -93,7 +93,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		// Persist gate satisfaction before leaving the phase.
 		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
-	if _, enters := manifest.PhaseByID(next); !enters {
+	if evaluation.completes {
 		now := time.Now().UTC()
 		run.Status = api.WorkflowRunStatusComplete
 		run.CompletedAt = &now
