@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -98,7 +99,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f := m.databaseFrame(ctx, sess, profile, nil)
+	f, _ := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}

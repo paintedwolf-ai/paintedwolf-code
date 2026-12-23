@@ -3614,6 +3614,15 @@ func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
+// DatabaseGap A database this caller may see that the list could not read in full. Databases the caller may not see are never reported.
+type DatabaseGap struct {
+	RootID string            `json:"root_id"`
+	Label  string            `json:"label"`
+	Name   string            `json:"name"`
+	Scope  DatabaseGapScope  `json:"scope"`
+	Reason DatabaseGapReason `json:"reason"`
+}
+
 // DatabaseImpact
 type DatabaseImpact struct {
 	Table        string `json:"table"`
@@ -5826,6 +5835,12 @@ type IndexWarmingMeta struct {
 	SkipReason string   `json:"skip_reason,omitempty"`
 }
 
+// InvestigationGap A worker of this chat whose tables could not be read, reported on the page that reaches it.
+type InvestigationGap struct {
+	Worker string            `json:"worker"`
+	Reason DatabaseGapReason `json:"reason"`
+}
+
 // InvestigationOffer
 type InvestigationOffer struct {
 	Owner                 string `json:"owner"`
@@ -5840,6 +5855,7 @@ type InvestigationOffer struct {
 
 // InvestigationOptions
 type InvestigationOptions struct {
+	Gaps       []InvestigationGap   `json:"gaps"`
 	NextCursor string               `json:"next_cursor,omitempty"`
 	Offers     []InvestigationOffer `json:"offers"`
 }
@@ -5848,6 +5864,9 @@ type InvestigationOptions struct {
 func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
 	type wire InvestigationOptions
 	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []InvestigationGap{}
+	}
 	if value.Offers == nil {
 		value.Offers = []InvestigationOffer{}
 	}
@@ -9497,6 +9516,7 @@ func (v SessionDatabase) MarshalJSON() ([]byte, error) {
 
 // SessionDatabases
 type SessionDatabases struct {
+	Gaps    []DatabaseGap     `json:"gaps"`
 	Entries []SessionDatabase `json:"entries"`
 }
 
@@ -9504,6 +9524,9 @@ type SessionDatabases struct {
 func (v SessionDatabases) MarshalJSON() ([]byte, error) {
 	type wire SessionDatabases
 	value := wire(v)
+	if value.Gaps == nil {
+		value.Gaps = []DatabaseGap{}
+	}
 	if value.Entries == nil {
 		value.Entries = []SessionDatabase{}
 	}
