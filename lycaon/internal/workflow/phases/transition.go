@@ -64,8 +64,8 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	vars = clearChoiceEntryProofs(vars, target)
 	run.CurrentPhase = next
 	vars, err = ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
-		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry, ChoiceEntry: true,
+		SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
+		Vars: vars, BlueprintPath: run.BlueprintPath, ChoiceEntry: true,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
 	if err != nil {

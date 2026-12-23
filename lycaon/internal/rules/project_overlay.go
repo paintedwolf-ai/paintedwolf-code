@@ -203,10 +203,14 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 	if reg == nil {
 		reg = o.registry
 	}
+	var unread error
 	for _, def := range rules.Rules {
 		ok, err := MatchWhenExpr(reg, def.When, eval)
 		if err != nil {
-			return nil, err
+			if unread == nil {
+				unread = err
+			}
+			continue
 		}
 		if !ok {
 			continue
@@ -222,6 +226,9 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 			code = policycode.ApprovalRuleDenied
 		}
 		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
+	}
+	if unread != nil {
+		return nil, unread
 	}
 	return &RuleOutcome{Allowed: true}, nil
 }

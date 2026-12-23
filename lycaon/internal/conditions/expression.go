@@ -31,14 +31,10 @@ func (r *ConditionRegistry) Resolve(name string) error {
 	return nil
 }
 
+// EvaluateExpression returns an error when a condition that could not be read
+// decides the answer.
 func (r *ConditionRegistry) EvaluateExpression(node boolexpr.Node, ctx EvalContext) (bool, error) {
-	var firstErr error
-	matched := boolexpr.Eval(node, func(name string) bool {
-		ok, err := r.Evaluate(name, ctx)
-		if firstErr == nil {
-			firstErr = err
-		}
-		return ok
+	return boolexpr.EvalKnown(node, func(name string) (bool, error) {
+		return r.Evaluate(name, ctx)
 	})
-	return matched && firstErr == nil, firstErr
 }

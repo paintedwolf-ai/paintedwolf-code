@@ -5,16 +5,26 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
+// evaluateOrderedRules returns the first rule that denies the call. A rule that
+// could not be evaluated might have denied it, so without another denial its
+// error refuses the call.
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
+	var unread error
 	for _, rule := range rules {
 		ok, err := MatchWhen(registry, rule.When, eval)
 		if err != nil {
-			return nil, err
+			if unread == nil {
+				unread = err
+			}
+			continue
 		}
 		if !ok {
 			continue
 		}
 		return outcomeFromThen(rule), nil
+	}
+	if unread != nil {
+		return nil, unread
 	}
 	return &RuleOutcome{Allowed: true}, nil
 }

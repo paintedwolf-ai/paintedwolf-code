@@ -25,16 +25,20 @@ func BlueprintMaterializedText(content string) bool {
 // OptionsSelectionValidText validates the durable decision record Options asks
 // the human to approve.
 func OptionsSelectionValidText(content string) bool {
-	if !BlueprintMaterializedText(content) {
-		return false
+	return blueprintValidText("options_selection_valid", content)
+}
+
+func optionsSelectionRequirements() []blueprintRequirement {
+	keys := []string{"criterion", "winner"}
+	out := make([]blueprintRequirement, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, blueprintRequirement{name: key, label: key, met: func(text string) bool {
+			meta, _ := blueprintfile.SplitMarkdownFrontmatter(text)
+			raw, ok := meta[key]
+			return ok && strings.TrimSpace(fmt.Sprint(raw)) != ""
+		}})
 	}
-	meta, _ := blueprintfile.SplitMarkdownFrontmatter(content)
-	for _, key := range []string{"criterion", "winner"} {
-		if raw, ok := meta[key]; !ok || strings.TrimSpace(fmt.Sprint(raw)) == "" {
-			return false
-		}
-	}
-	return true
+	return out
 }
 
 // RegisterBlueprintDomain registers content predicates shared by Blueprint-backed workflows.

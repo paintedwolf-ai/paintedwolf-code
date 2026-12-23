@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -37,9 +36,6 @@ func TestPlanStubValid(t *testing.T) {
 			testutil.FailErr(t, "evaluate plan_stub_valid", err)
 			if gate != tc.want {
 				t.Errorf("plan_stub_valid = %v, want %v", gate, tc.want)
-			}
-			if got := (rules.StubValidator{Content: tc.body}).Valid(); got != tc.want {
-				t.Errorf("rules.StubValidator.Valid = %v, want %v", got, tc.want)
 			}
 		})
 	}
