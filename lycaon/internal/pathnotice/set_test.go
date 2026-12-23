@@ -37,10 +37,19 @@ func (h *heard) await(t *testing.T, path string) {
 	})
 }
 
+func follow(t *testing.T, s *Set, path string, wantAdded bool) {
+	t.Helper()
+	added, err := s.Arm(path)
+	testutil.FailErr(t, "follow "+filepath.Base(path), err)
+	if added != wantAdded {
+		t.Fatalf("following %s anew = %v, want %v", filepath.Base(path), added, wantAdded)
+	}
+}
+
 func newSet(t *testing.T) (*Set, *heard) {
 	t.Helper()
 	h := &heard{}
-	s := New(Wait, h.notify)
+	s := New(h.notify)
 	t.Cleanup(s.Close)
 	return s, h
 }
@@ -70,11 +79,10 @@ func TestFollowedPathsAnnounceEveryChange(t *testing.T) {
 			next := filepath.Join(root, "next")
 			return errors.Join(os.WriteFile(next, []byte("new"), 0o600), os.Rename(next, filepath.Join(root, "file")))
 		}},
-		"delete":           {"file", func(root string) error { return os.Remove(filepath.Join(root, "file")) }},
-		"new entry":        {"sub", func(root string) error { return os.WriteFile(filepath.Join(root, "sub/new"), nil, 0o600) }},
-		"entry deleted":    {"sub", func(root string) error { return os.Remove(filepath.Join(root, "sub/old")) }},
-		"folder renamed":   {"sub", func(root string) error { return os.Rename(filepath.Join(root, "sub"), filepath.Join(root, "moved")) }},
-		"created far away": {"", func(root string) error { return os.MkdirAll(filepath.Join(root, "x/y/z"), 0o700) }},
+		"delete":         {"file", func(root string) error { return os.Remove(filepath.Join(root, "file")) }},
+		"new entry":      {"sub", func(root string) error { return os.WriteFile(filepath.Join(root, "sub/new"), nil, 0o600) }},
+		"entry deleted":  {"sub", func(root string) error { return os.Remove(filepath.Join(root, "sub/old")) }},
+		"folder renamed": {"sub", func(root string) error { return os.Rename(filepath.Join(root, "sub"), filepath.Join(root, "moved")) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -84,11 +92,7 @@ func TestFollowedPathsAnnounceEveryChange(t *testing.T) {
 			}
 			set, heard := newSet(t)
 			followed := filepath.Join(root, tc.follow)
-			if tc.follow == "" {
-				testutil.FailErr(t, "follow a missing path", set.ArmTo(root, "x/y/z"))
-			} else {
-				testutil.FailErr(t, "follow path", set.Arm(followed))
-			}
+			follow(t, set, followed, true)
 			testutil.FailErr(t, "change path", tc.change(root))
 			heard.await(t, followed)
 		})
@@ -103,10 +107,11 @@ func TestArmFollowsWhateverHasTheNameNow(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(path, []byte("one"), 0o600))
 	testutil.FailErr(t, "keep the old file", os.Link(path, filepath.Join(root, "old")))
 	set, _ := newSet(t)
-	testutil.FailErr(t, "follow file", set.Arm(path))
+	follow(t, set, path, true)
+	follow(t, set, path, false)
 	testutil.FailErr(t, "write replacement", os.WriteFile(next, []byte("two"), 0o600))
 	testutil.FailErr(t, "replace file", os.Rename(next, path))
-	testutil.FailErr(t, "follow replacement", set.Arm(path))
+	follow(t, set, path, true)
 
 	process.mu.Lock()
 	info := process.entries[path].info
@@ -118,30 +123,31 @@ func TestArmFollowsWhateverHasTheNameNow(t *testing.T) {
 	}
 }
 
-// Waits stop at their share, screens can still follow what they show, and
-// closing a set gives back what no other set follows.
-func TestSetsShareOneLimit(t *testing.T) {
+// Sets share what they follow: closing one keeps the path for the other, a full
+// limit still admits a path that is already followed, and a path that is not
+// armed again is given back.
+func TestSetsShareFollowedPaths(t *testing.T) {
 	root := t.TempDir()
 	h := &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
-	set := func(use Use) *Set {
-		return &Set{hub: h, use: use, notify: func(string) {}, paths: make(map[string]uint64)}
+	set := func() *Set {
+		return &Set{hub: h, notify: func(string) {}, paths: make(map[string]uint64)}
 	}
-	for n := range Wait.limit() {
+	first, second := set(), set()
+	follow(t, first, root, true)
+	for n := len(h.entries); n < Limit; n++ {
 		h.entries[fmt.Sprintf("held-%d", n)] = &entry{}
 	}
-	wait, screen := set(Wait), set(Screen)
-	if err := wait.Arm(root); !errors.Is(err, ErrLimit) {
-		t.Fatalf("wait past its share = %v, want ErrLimit", err)
+	if _, err := second.Arm(t.TempDir()); !errors.Is(err, ErrLimit) {
+		t.Fatalf("a new path past the limit = %v, want ErrLimit", err)
 	}
-	testutil.FailErr(t, "follow a shown folder", screen.Arm(root))
-	testutil.FailErr(t, "share the shown folder", wait.Arm(root))
-	screen.Close()
+	follow(t, second, root, true)
+	first.Close()
 	if h.entries[root] == nil {
 		t.Fatal("closing one set stopped the notices of another")
 	}
-	wait.Keep()
-	wait.Keep()
-	if h.entries[root] != nil || len(h.entries) != Wait.limit() {
+	second.Keep()
+	second.Keep()
+	if h.entries[root] != nil || len(h.entries) != Limit-1 {
 		t.Fatal("a path that was not armed again is still followed")
 	}
 	clear(h.entries)
