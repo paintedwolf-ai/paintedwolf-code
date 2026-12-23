@@ -61,3 +61,37 @@ func TestReconcileHostStorageKeepsOnlyLiveProjectTrees(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileHostStoragePreservesLivePromotionRemovalConflicts(t *testing.T) {
+	base := t.TempDir()
+	for _, rel := range []string{
+		"projects/keep",
+		"projects/orphan",
+		"drafts/keep",
+		"drafts/orphan",
+		"drafts/orphan.paintedwolf-promote-removal",
+	} {
+		testutil.FailErr(t, "seed "+rel, os.MkdirAll(filepath.Join(base, rel), 0o700))
+	}
+	collision := filepath.Join(base, "drafts", "keep.paintedwolf-promote-removal")
+	testutil.FailErr(t, "seed live collision", os.WriteFile(collision, []byte("foreign collision"), 0o600))
+
+	removed, err := project.ReconcileHostStorage(base, map[string]struct{}{"keep": {}})
+	testutil.FailErr(t, "reconcile", err)
+	if removed != 3 {
+		t.Fatalf("removed = %d, want 3", removed)
+	}
+	if data, readErr := os.ReadFile(collision); readErr != nil || string(data) != "foreign collision" {
+		t.Fatalf("live promotion removal collision = %q err=%v", data, readErr)
+	}
+	for _, rel := range []string{"projects/keep", "drafts/keep"} {
+		if _, err := os.Lstat(filepath.Join(base, rel)); err != nil {
+			t.Fatalf("live tree %s removed: %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"projects/orphan", "drafts/orphan", "drafts/orphan.paintedwolf-promote-removal"} {
+		if _, err := os.Lstat(filepath.Join(base, rel)); !os.IsNotExist(err) {
+			t.Fatalf("orphan tree %s survived: %v", rel, err)
+		}
+	}
+}

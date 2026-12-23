@@ -54,11 +54,23 @@ type WorkerQueue interface {
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
+	// CancelTransition aborts or settles a canceled worker and reports whether
+	// this call won the cancellation transition.
+	CancelTransition(ctx context.Context, id string, result *api.WorkerResult) (bool, error)
 	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
 	Hold(ctx context.Context, id string) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
+	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
+	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
+	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
+	MarkOutcomeDelivered(ctx context.Context, jobID string) error
+}
+
+// WorkerTasks reads persisted worker jobs; it changes none of them.
+type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
@@ -67,13 +79,10 @@ type WorkerQueue interface {
 	ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
-	SetChildSessionID(ctx context.Context, jobID, childSessionID string) error
-	PublishWorkerProgress(ctx context.Context, workerJobID string, snap workerprogress.Snapshot, checkpoint bool) error
-	RenewClaim(ctx context.Context, jobID, claimToken string) (bool, error)
-	RecoverExpiredClaims(ctx context.Context) ([]api.WorkerTask, error)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
-	MarkOutcomeDelivered(ctx context.Context, jobID string) error
 }
+
+var _ WorkerTasks = (*TaskReads)(nil)
 
 // admitWorkerTransition holds session admission until the claim transition commits.
 func admitWorkerTransition(ctx context.Context, admission TaskAdmission, claimed *api.WorkerTask, transition func() (bool, error)) (bool, error) {
