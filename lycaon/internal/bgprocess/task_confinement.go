@@ -27,7 +27,7 @@ func (r *Output) Confinements(ctx context.Context, sessionID string, handles ...
 	for _, job := range r.jobs.outputJobs(sessionID, handles) {
 		proc := job.proc
 		r.jobs.mu.Lock()
-		confinement, running := proc.confinementLocked(), !proc.hasExit
+		confinement, running := proc.confinementLocked(), !proc.ended
 		reason, settled := proc.reason, proc.settledProcesses
 		projector := r.projector
 		r.jobs.mu.Unlock()
