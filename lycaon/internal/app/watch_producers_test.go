@@ -521,7 +521,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 	repos := sessionstore.NewSQL(database)
 	records := workerrecords.New(database)
 	clock := testutil.NewFakeClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
@@ -872,7 +872,7 @@ func TestSettledRoundSubscriptionsFollowTheAssignment(t *testing.T) {
 				testutil.FailErr(t, "insert round for "+jobID, err)
 			}
 
-			ws := watch.NewStore(database, testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)))
+			ws := watch.NewStore(database, testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)), watch.ProjectRootAuthority(database))
 			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 			rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 			delivery := &workermessaging.Delivery{}
@@ -970,7 +970,7 @@ func TestBindWorkerOutcomeWatchesFaultInjectionRetiresNothingAndRetries(t *testi
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 

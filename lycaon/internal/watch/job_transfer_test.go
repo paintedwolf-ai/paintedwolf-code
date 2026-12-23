@@ -67,6 +67,7 @@ func parkRound1Wait(t *testing.T, store *Store, owner Owner, handle, leaseID, to
 func TestTransferJobWatchesAcrossThreeRoundsNoGapAndExactOnce(t *testing.T) {
 	store, clock, database, coordOwner := openTestWatchStore(t)
 	workerSessID := "worker-sess-i33"
+	testdbseed.InsertProjectRootWithID(t, database, coordOwner.ProjectID, "repo", t.TempDir())
 	testdbseed.InsertChildSession(t, database, workerSessID, coordOwner.SessionID)
 	for _, jobID := range []string{"job-r1", "job-r2", "job-r3"} {
 		seedWorkerJobForWatch(t, database, workerSessID, jobID)
@@ -238,6 +239,7 @@ func verifyRound2And3DeliveryAndRetire(t *testing.T, store *Store, workerSessID 
 func TestTransferJobWatchesCarriesOneShotPendingMatchAndRetiresUnboundLeases(t *testing.T) {
 	store, _, database, coordOwner := openTestWatchStore(t)
 	workerSessID := "worker-sess-oneshot"
+	testdbseed.InsertProjectRootWithID(t, database, coordOwner.ProjectID, "repo", t.TempDir())
 	testdbseed.InsertChildSession(t, database, workerSessID, coordOwner.SessionID)
 	seedWorkerJobForWatch(t, database, workerSessID, "job-o1")
 	seedWorkerJobForWatch(t, database, workerSessID, "job-o2")

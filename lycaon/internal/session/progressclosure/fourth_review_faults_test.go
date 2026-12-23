@@ -36,13 +36,15 @@ func TestFourthReview_AcknowledgeResultsAcceptsFailedRound(t *testing.T) {
 	testutil.FailErr(t, "create worker", err)
 	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (
 			id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at
-		) VALUES ('job-fail', ?, 'session', 'child-fail', 'implementer', 'failed', 'prompt', 'brief', ?)`,
+		) VALUES ('job-fail', ?, 'session', 'child-fail', 'implementer', 'running', 'prompt', 'brief', ?)`,
 		testdbseed.DefaultProjectID, now)
-	testutil.FailErr(t, "insert failed job", err)
+	testutil.FailErr(t, "insert job", err)
 	round, err := f.records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "admit-fail"}, w.WorkerID, workerrecords.RoundSpec{
 		JobID: "job-fail", ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round", err)
+	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-fail'`, now)
+	testutil.FailErr(t, "fail job", err)
 	handle := fmt.Sprintf("fixer#%d", round.Ordinal)
 	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, 'job-fail', 'failed', ?)`,
 		handle, now)

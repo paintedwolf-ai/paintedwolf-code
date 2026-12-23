@@ -546,7 +546,7 @@ func TestI21LandingKeepsProjectEditsAndReportsConflicts(t *testing.T) {
 
 		// Promoting Round 2 without resolutions must conflict on conf.txt and overwrite nothing.
 		conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-		wantReject(t, err, policycode.OverlayPromoteConflict)
+		wantReject(t, err, policycode.OverlayPromoteConflict.String())
 		if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "conf.txt" {
 			t.Fatalf("conflicts = %+v, want [conf.txt]", conflictOut.Conflicts)
 		}
@@ -667,7 +667,7 @@ func testI21DroppedFileEditedLater(t *testing.T) {
 	r2Done := f.completeRound(t, r2)
 
 	conflictOut, err := f.merge.PromoteOverlay(t.Context(), "coord", r2Done.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, policycode.OverlayPromoteConflict)
+	wantReject(t, err, policycode.OverlayPromoteConflict.String())
 	if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "b.txt" {
 		t.Fatalf("conflicts = %+v, want [b.txt]", conflictOut.Conflicts)
 	}
@@ -740,7 +740,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 		t.Helper()
 		testutil.FailErr(t, "insert "+jobID, f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: childSess,
-			WorkspaceRoot: wsRoot, AgentType: "implementer", Status: api.WorkerStatusComplete,
+			WorkspaceRoot: wsRoot, AgentType: "implementer", Status: api.WorkerStatusRunning,
 			MergeStatus: api.WorkerMergeStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: baseID},
 			Prompt: jobID, Brief: jobID,
@@ -749,7 +749,7 @@ func TestI35RejectionFollowsActualBaseTransitively(t *testing.T) {
 		testutil.FailErr(t, "admit "+jobID, err)
 		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 		testutil.FailErr(t, "insert result "+jobID, err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = ?, merge_status = 'pending' WHERE id = ?`, wsRoot, jobID)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', workspace_relpath = ?, merge_status = 'pending' WHERE id = ?`, wsRoot, jobID)
 		testutil.FailErr(t, "set workspace_relpath and merge_status "+jobID, err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = ?`, now, "cp-"+jobID, jobID)
 		testutil.FailErr(t, "settle "+jobID, err)
@@ -856,13 +856,15 @@ func TestLandingRecordsCarriedResultsWithoutCopyingReview(t *testing.T) {
 	testutil.FailErr(t, "marshal review subject", err)
 	testutil.FailErr(t, "insert reviewer job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 		ID: "rev-job-1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-rev",
-		AgentType: "code-reviewer", Status: api.WorkerStatusComplete, ExecutionTarget: api.ExecutionTargetLocal,
+		AgentType: "code-reviewer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 		Prompt: "review", Brief: "review",
 	}))
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-rev"}, reviewer.WorkerID, workerrecords.RoundSpec{
 		JobID: "rev-job-1", ExecutionTarget: "local", ReviewSubject: rawSubj,
 	})
 	testutil.FailErr(t, "admit reviewer round", err)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete' WHERE id = 'rev-job-1'`)
+	testutil.FailErr(t, "finish reviewer job", err)
 
 	// Land round 1 first; nothing earlier to carry.
 	projDir := t.TempDir()
@@ -1100,7 +1102,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 
 		testutil.FailErr(t, "insert job-b1", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
 			ID: "job-b1", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child-b",
-			WorkspaceRoot: b1Root, AgentType: "implementer", Status: api.WorkerStatusComplete,
+			WorkspaceRoot: b1Root, AgentType: "implementer", Status: api.WorkerStatusRunning,
 			MergeStatus: api.WorkerMergeStatusPending, ExecutionTarget: api.ExecutionTargetLocal,
 			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: r1Done.ID},
 			Prompt: "b1", Brief: "b1",
@@ -1109,7 +1111,7 @@ func TestI35RejectedAncestorRefusesStackedLandingAndBeforeSeal(t *testing.T) {
 		testutil.FailErr(t, "admit b1", err)
 		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-job-b1', 'job-b1', 'complete', ?)`, now)
 		testutil.FailErr(t, "insert result b1", err)
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET workspace_relpath = 'worker-branches/b1', merge_status = 'pending' WHERE id = 'job-b1'`)
+		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', workspace_relpath = 'worker-branches/b1', merge_status = 'pending' WHERE id = 'job-b1'`)
 		testutil.FailErr(t, "update b1", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-b1'`, now, round1.CheckpointID)
 		testutil.FailErr(t, "settle b1", err)

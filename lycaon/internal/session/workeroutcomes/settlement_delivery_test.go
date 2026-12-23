@@ -30,8 +30,8 @@ import (
 
 type stubLimits struct{}
 
-func (stubLimits) Compaction(context.Context, *api.Session) compaction.CompactionConfig {
-	return compaction.CompactionConfig{}
+func (stubLimits) WorkerSummaryMaxChars(context.Context, *api.Session) int {
+	return compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
 }
 
 type stubVerification struct{}
@@ -49,6 +49,10 @@ type stubCards struct{ projected []*api.WorkerSummaryMeta }
 func (c *stubCards) Project(_ context.Context, _, _ string, meta *api.WorkerSummaryMeta) error {
 	c.projected = append(c.projected, meta)
 	return nil
+}
+
+func (c *stubCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta) error {
+	return c.Project(ctx, parentID, jobID, meta)
 }
 
 type passthroughDelivery struct{}
