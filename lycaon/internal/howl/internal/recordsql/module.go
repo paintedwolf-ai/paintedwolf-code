@@ -218,7 +218,7 @@ func (m *Module) Begin(ctx context.Context) {
 // BeginStatement starts statement ordinal n: each reader runs at most once per
 // distinct argument set within it.
 func (m *Module) BeginStatement(ctx context.Context, statement int) {
-	m.statement = ctx
+	m.statement = recordrelations.WithStatementScope(ctx)
 	m.statementNum = statement
 	m.reads = map[string][]recordrelations.ReadRow{}
 	m.readCols = nil
@@ -352,6 +352,9 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 		}
 		pinned[c.Column] = true
 		info.Constraints[i].ArgIndex = arg
+		if t.rel.object.Columns[c.Column].Hidden {
+			info.Constraints[i].Omit = true
+		}
 		arg++
 		used = append(used, strconv.Itoa(c.Column))
 	}
@@ -418,9 +421,18 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			req.Equal[cols[col].Name] = vals[i]
 		}
 	}
-	// Table-valued arguments are text; any other value is a malformed argument.
+	// Table-valued arguments are text; optional (non-required) arguments also
+	// accept NULL (for example scan_comparison(new_scan_id, NULL) to select the
+	// default baseline). Any other value is a malformed argument.
+	requiredArgs := map[string]bool{}
+	for _, q := range t.rel.catalog.Requires {
+		requiredArgs[q.Column] = true
+	}
 	for _, name := range t.rel.catalog.Arguments {
 		if v, ok := req.Equal[name]; ok {
+			if v == nil && !requiredArgs[name] {
+				continue
+			}
 			if _, text := v.(string); !text {
 				return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: name}
 			}

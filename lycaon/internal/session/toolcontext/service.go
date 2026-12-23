@@ -57,6 +57,7 @@ type Service struct {
 	CredentialFiles     tools.CredentialFiles
 	repoProvider        repoinfo.Provider
 	recordReaderBinders []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	rootRecordBinders   []RootRecordReaderBinder
 	dataDir             string
 }
 
@@ -104,4 +105,17 @@ func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolConte
 		return
 	}
 	m.recordReaderBinders = append(m.recordReaderBinders, fn)
+}
+
+// RootRecordReaderBinder attaches one root database's readers. rootID and
+// incarnation are the project's logical root and roots generation.
+type RootRecordReaderBinder func(ctx context.Context, tctx tools.ToolContext, rootID, incarnation string, readers *recordrelations.Readers)
+
+// AddRootRecordReaderBinder registers readers for the relations each root
+// database carries.
+func (m *Service) AddRootRecordReaderBinder(fn RootRecordReaderBinder) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.rootRecordBinders = append(m.rootRecordBinders, fn)
 }

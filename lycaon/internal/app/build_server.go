@@ -512,6 +512,8 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		storeClaim:           b.storage.Claim,
 		decider:              b.decisions.Decider,
 		projects:             b.storage.Projects,
+		projectRegistry:      b.storage.Projects,
+		scanning:             b.scanning,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
 	}
