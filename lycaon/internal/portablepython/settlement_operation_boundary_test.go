@@ -60,6 +60,7 @@ func (e *idempotentEditorBridge) PublishDraft(
 	opID, rootID, branch, rel string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
+	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -81,6 +82,7 @@ func (e *idempotentEditorBridge) PublishDraft(
 			},
 		}
 	}
+	begin()
 	nextRev := d.Revision + "+1"
 	d.Revision = nextRev
 	d.Bytes = append([]byte(nil), data...)

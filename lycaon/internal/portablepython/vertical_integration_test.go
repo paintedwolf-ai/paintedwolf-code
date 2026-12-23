@@ -105,6 +105,7 @@ func (e *fakeEditorBridge) PublishDraft(
 	_, rootID, branch, relPath string,
 	baseRev pythondocuments.DocumentRevision,
 	data []byte,
+	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -121,6 +122,7 @@ func (e *fakeEditorBridge) PublishDraft(
 			},
 		}
 	}
+	begin()
 	nextRev := d.Revision + "+1"
 	d.Revision = nextRev
 	d.Bytes = append([]byte(nil), data...)
@@ -428,7 +430,7 @@ func extractWorkflowDir(t *testing.T, files map[string][]byte, prefix string) st
 // TestEndToEndCPythonWASI_FrozenWorkloadReplay runs the frozen agent programs
 // (`dependency-review` with tomllib+csv and `workbook` with openpyxl+PyYAML)
 // inside actual Portable Python CPython/WASI through Service.ExecuteTool and
-// grades their real settled outputs with PY06's independent oracles.
+// grades their real settled outputs with independent oracles.
 func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	ctx := context.Background()
@@ -463,7 +465,7 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 			files["dependency-review/after/train-host/requirements-cuda.txt"],
 		)
 		testutil.FailErr(t, "compute expected dep diff", err)
-		testutil.FailErr(t, "grade dependency-changes.csv with PY06 oracle", pporacle.GradeDependencyDiff(depExp, depCSV, map[string][]string{"before": nil, "after": nil}))
+		testutil.FailErr(t, "grade dependency-changes.csv", pporacle.GradeDependencyDiff(depExp, depCSV, map[string][]string{"before": nil, "after": nil}))
 	})
 
 	t.Run("actual end-to-end CPython/WASI frozen workbook (openpyxl + PyYAML)", func(t *testing.T) {
@@ -488,8 +490,8 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 
 		wbBytes, err := os.ReadFile(filepath.Join(wbDir, "repositories.xlsx"))
 		testutil.FailErr(t, "read settled repositories.xlsx", err)
-		testutil.FailErr(t, "grade repositories.xlsx (frozen replay) with PY06 oracle", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookFrozenReplay))
-		testutil.FailErr(t, "grade repositories.xlsx (live mode) with PY06 oracle", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookLiveDeliverable))
+		testutil.FailErr(t, "grade repositories.xlsx (frozen replay)", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookFrozenReplay))
+		testutil.FailErr(t, "grade repositories.xlsx (live mode)", pporacle.GradeRepoWorkbookWithMode(files["workbook/config/repos.yaml"], wbBytes, pporacle.WorkbookLiveDeliverable))
 	})
 }
 

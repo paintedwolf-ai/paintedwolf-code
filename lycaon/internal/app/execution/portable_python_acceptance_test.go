@@ -161,6 +161,23 @@ func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourc
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]tools.EditorDocumentPreview, len(edits))
+	for i, edit := range edits {
+		for _, d := range e.docs {
+			if d.ID == edit.DocumentID {
+				out[i] = tools.EditorDocumentPreview{Before: d, After: edit.Content}
+			}
+		}
+		if out[i].Before.ID == "" {
+			return nil, tools.ErrEditorDocumentMoved
+		}
+	}
+	return out, nil
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

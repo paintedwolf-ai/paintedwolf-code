@@ -338,10 +338,9 @@ func openSavedViewHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)
 	}
 }
 
-// Combined F1/F2 proof across every active route in the authoritative catalog
-// (sqlite3, python, saved_view), including live staged Python connections and
-// hardening controls.
-func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
+// Every active route of the catalog keeps internal tables and host files out of
+// reach, live staged Python connections included.
+func TestActiveRoutesHardening(t *testing.T) {
 	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
 	testutil.FailErr(t, "enumerate initialized internal store", err)
 
@@ -362,7 +361,7 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 	for _, route := range routes {
 		t.Run(string(route.ID), func(t *testing.T) {
 			if err := hardeningtest.VerifyRoute(t.Context(), route, tables, t.TempDir()); err != nil {
-				t.Fatalf("F1/F2 verification failed: %v", err)
+				t.Fatalf("verification failed: %v", err)
 			}
 		})
 	}

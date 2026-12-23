@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // settleAll publishes what a program staged. Every root is checked and approved
@@ -259,15 +260,7 @@ func (s *workspaceSession) settleFileOnly(
 		}
 		return nil, report, nil
 	}
-	var conflictErr *pythondocuments.RevisionConflictError
-	if errors.As(pubErr, &conflictErr) {
-		dec.Decision = DatabasePartialSettlement
-		dec.OverlayPending = false
-		dec.OverlayMutations = nil
-		dec.Reason = "file_conflict"
-		saveErr := saveIfStore(receipts, dec)
-		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
-	}
+	dec.endFileChanges(pubErr)
 	saveErr := saveIfStore(receipts, dec)
 	return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 }
@@ -615,13 +608,7 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 		return dec.ToDatabaseSettlement(), report, nil
 	}
 
-	var conflictErr *pythondocuments.RevisionConflictError
-	if errors.As(pubErr, &conflictErr) {
-		dec.Decision = DatabasePartialSettlement
-		dec.OverlayPending = false
-		dec.OutboxCleanupPending = true
-		dec.Reason = "file_conflict"
-		dec.RestoreAvailable = restoreOffered(dec.RootOutcomes)
+	if dec.endFileChanges(pubErr) {
 		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
 			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 		}
@@ -646,6 +633,35 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	dec.OverlayPending = true
 	saveErr := saveIfStore(receipts, dec)
 	return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
+}
+
+// FileChangeRefusedReason names a settlement that ended because a change to a
+// project file was refused.
+const FileChangeRefusedReason = "file_change_refused"
+
+// endFileChanges ends the file half of a settlement when err is an answer about
+// its next change, and reports whether it did. The program has that answer, so
+// a later call must not make the change or ask again. Any other failure leaves
+// the changes pending for a later call to finish.
+func (d *SettlementDecision) endFileChanges(err error) bool {
+	var conflict *pythondocuments.RevisionConflictError
+	var refused *toolrejection.ChangeRefused
+	switch {
+	case errors.As(err, &conflict):
+		d.Decision, d.Reason = DatabasePartialSettlement, "file_conflict"
+	case errors.As(err, &refused):
+		d.Decision, d.Reason = DatabasePartialSettlement, FileChangeRefusedReason
+		if len(d.RootOutcomes) == 0 && len(d.AppliedMutations) == 0 {
+			d.Decision = DatabaseRefused
+		}
+	default:
+		return false
+	}
+	d.OverlayPending = false
+	d.OverlayMutations = nil
+	d.OutboxCleanupPending = d.OutboxID != ""
+	d.RestoreAvailable = restoreOffered(d.RootOutcomes)
+	return true
 }
 
 // restoreOffered reports whether a person can put back a database this
@@ -865,16 +881,7 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 		f.decision = &pending
 		return report, nil
 	}
-	var conflictErr *pythondocuments.RevisionConflictError
-	if errors.As(pubErr, &conflictErr) {
-		pending.Decision = DatabasePartialSettlement
-		pending.OverlayPending = false
-		pending.OverlayMutations = nil
-		pending.Reason = "file_conflict"
-		saveErr := saveIfStore(f.receipts, pending)
-		f.decision = &pending
-		return report, errors.Join(pubErr, saveErr)
-	}
+	pending.endFileChanges(pubErr)
 	saveErr := saveIfStore(f.receipts, pending)
 	f.decision = &pending
 	return report, errors.Join(pubErr, saveErr)

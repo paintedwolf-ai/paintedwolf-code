@@ -57,7 +57,7 @@ func (b *testEditorBridge) CaptureDraft(_ context.Context, _, _, rel string) (Ed
 	return d, ok, nil
 }
 
-func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, rel string, baseRev DocumentRevision, data []byte) (DocumentRevision, bool, error) {
+func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, rel string, baseRev DocumentRevision, data []byte, begin func()) (DocumentRevision, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, ok := b.drafts[rel]
@@ -87,6 +87,7 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 			},
 		}
 	}
+	begin()
 	res, err := fseffect.Replace(fseffect.ReplaceRequest{
 		Location:     fseffect.Location{Root: b.rootDir, Rel: filepath.FromSlash(rel)},
 		Source:       bytes.NewReader(data),

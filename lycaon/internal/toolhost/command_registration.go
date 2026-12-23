@@ -414,7 +414,7 @@ func buildPortablePythonRequest(
 	if len(roots) > 0 {
 		mutationDoor = native.NewPythonMutationDoor(tc, roots)
 	}
-	editorBridge := newEditorDocumentsBridge(tc)
+	editorBridge := newEditorDocumentsBridge(tc, roots)
 
 	var workspaceHelp func(ctx context.Context, namespace, basename string, writable bool) (string, error)
 	if hasMatchedDatabaseRoot(tc.Host.Databases, roots) {
