@@ -376,7 +376,6 @@ type Analysis struct {
 	RevisionInputs      []RevisionInput
 	ClockComparisons    []ClockComparison
 	HasClockInput       bool
-	HasObservedInput    bool
 	KeyColumns          []string
 	KeyStability        KeyStability
 	KeyDisclosure       KeyDisclosure

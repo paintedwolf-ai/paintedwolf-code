@@ -23,56 +23,48 @@ type appWatchEvaluatorConfig struct {
 }
 
 // appWatchQueryEvaluator authorizes and evaluates watch statements through the
-// recipient's ordinary managed read path, and tracks observed-source interest.
+// recipient's ordinary managed read path, and holds the revisions of stores
+// that live in memory.
 type appWatchQueryEvaluator struct {
 	appWatchEvaluatorConfig
 
 	obsMu        sync.Mutex
-	obsBySub     map[string][]queryengine.StoreKey
-	obsRefCount  map[queryengine.StoreKey]int
-	obsRevisions map[queryengine.StoreKey]int64
-	obsWake      func(queryengine.StoreKey, int64)
+	obsRevisions map[observedStore]int64
+	obsWake      func(store, sessionID string)
 }
+
+// observedStore names an in-memory store, or one session's part of it.
+type observedStore struct{ store, session string }
 
 var _ queryengine.SourceEvaluator = (*appWatchQueryEvaluator)(nil)
 
 func newAppWatchQueryEvaluator(cfg appWatchEvaluatorConfig) *appWatchQueryEvaluator {
 	return &appWatchQueryEvaluator{
 		appWatchEvaluatorConfig: cfg,
-		obsBySub:                map[string][]queryengine.StoreKey{},
-		obsRefCount:             map[queryengine.StoreKey]int{},
-		obsRevisions:            map[queryengine.StoreKey]int64{},
+		obsRevisions:            map[observedStore]int64{},
 	}
 }
 
-// SetObservedWakeHandler registers the callback invoked when an observed source
-// advances while at least one subscription holds observed interest in it.
-func (e *appWatchQueryEvaluator) SetObservedWakeHandler(fn func(queryengine.StoreKey, int64)) {
+// OnObserved sets the callback for an observed store that advanced.
+func (e *appWatchQueryEvaluator) OnObserved(fn func(store, sessionID string)) {
 	e.obsMu.Lock()
 	e.obsWake = fn
 	e.obsMu.Unlock()
 }
 
-// NotifyObservedStore advances every currently observed StoreKey matching store
-// (e.g. "repository" for root-scoped git_refs/git_status), preserving exact
-// per-database identity.
-func (e *appWatchQueryEvaluator) NotifyObservedStore(store string, revision int64) {
+// ObservedStoreAdvanced raises an in-memory store to a revision, for one
+// session or, with an empty session, for all of them.
+func (e *appWatchQueryEvaluator) ObservedStoreAdvanced(store, sessionID string, revision int64) {
+	key := observedStore{store: store, session: sessionID}
 	e.obsMu.Lock()
-	var matched []queryengine.StoreKey
-	for k, rc := range e.obsRefCount {
-		if rc > 0 && strings.EqualFold(k.Store, store) {
-			if revision > e.obsRevisions[k] {
-				e.obsRevisions[k] = revision
-			}
-			matched = append(matched, k)
-		}
+	advanced := revision > e.obsRevisions[key]
+	if advanced {
+		e.obsRevisions[key] = revision
 	}
 	wake := e.obsWake
 	e.obsMu.Unlock()
-	if wake != nil {
-		for _, k := range matched {
-			wake(k, revision)
-		}
+	if advanced && wake != nil {
+		wake(store, sessionID)
 	}
 }
 
@@ -154,14 +146,14 @@ func (r *watchReader) query(prepared *shell.Prepared, args ...any) ([]string, []
 
 // positions reads the revision of every input. tx is the registration
 // transaction, or nil to read the host store directly.
-func (e *appWatchQueryEvaluator) positions(ctx context.Context, tx *sql.Tx, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
+func (e *appWatchQueryEvaluator) positions(ctx context.Context, tx *sql.Tx, sessionID string, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
 	pos := queryengine.NewPositionVector()
 	for _, input := range inputs {
 		key := queryengine.StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
 		switch {
 		case input.Contract == sqlshape.ContractClock:
 		case input.Contract == sqlshape.ContractObserved:
-			pos.Entries[key] = e.observedRevision(key)
+			pos.Entries[key] = e.observedRevision(input.Store, sessionID)
 		case input.Database == queryengine.HostStoreDatabase:
 			revision, err := e.hostRevision(ctx, tx, input.Table)
 			if err != nil {
@@ -175,10 +167,12 @@ func (e *appWatchQueryEvaluator) positions(ctx context.Context, tx *sql.Tx, inpu
 	return pos, nil
 }
 
-func (e *appWatchQueryEvaluator) observedRevision(key queryengine.StoreKey) int64 {
+// observedRevision grows whenever the store advances for every session or for
+// this one.
+func (e *appWatchQueryEvaluator) observedRevision(store, sessionID string) int64 {
 	e.obsMu.Lock()
 	defer e.obsMu.Unlock()
-	return e.obsRevisions[key]
+	return e.obsRevisions[observedStore{store: store}] + e.obsRevisions[observedStore{store: store, session: sessionID}]
 }
 
 func (e *appWatchQueryEvaluator) hostRevision(ctx context.Context, tx *sql.Tx, table string) (int64, error) {
@@ -245,6 +239,7 @@ func (r *watchReader) occurrenceWatermark(source occurrenceSource) (queryengine.
 // statement needs its managed reader.
 type watchWatermark struct {
 	evaluator *appWatchQueryEvaluator
+	sessionID string
 	analysis  *sqlshape.Analysis
 	reader    *watchReader
 	source    occurrenceSource
@@ -252,7 +247,7 @@ type watchWatermark struct {
 
 // OpenWatermark opens the managed connection an occurrence watermark reads.
 func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route queryengine.RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (queryengine.WatermarkSource, error) {
-	mark := &watchWatermark{evaluator: e, analysis: analysis}
+	mark := &watchWatermark{evaluator: e, sessionID: route.SessionID, analysis: analysis}
 	if analysis.Mode != sqlshape.ModeOccurrence {
 		return mark, nil
 	}
@@ -267,7 +262,7 @@ func (e *appWatchQueryEvaluator) OpenWatermark(ctx context.Context, route querye
 }
 
 func (m *watchWatermark) Read(ctx context.Context, tx *sql.Tx) (queryengine.PositionVector, queryengine.OccurrenceWatermark, error) {
-	pos, err := m.evaluator.positions(ctx, tx, m.analysis.RevisionInputs)
+	pos, err := m.evaluator.positions(ctx, tx, m.sessionID, m.analysis.RevisionInputs)
 	if err != nil || m.reader == nil {
 		return pos, queryengine.OccurrenceWatermark{}, err
 	}
@@ -331,7 +326,7 @@ func (e *appWatchQueryEvaluator) evaluate(ctx context.Context, reader *watchRead
 		return queryengine.EvalSnapshot{}, fmt.Errorf("executed statement refused: %w", refusal)
 	}
 	snap := queryengine.EvalSnapshot{AttachmentIDs: reader.attachments, WallClock: time.Now().UTC()}
-	if snap.Position, err = e.positions(ctx, nil, sub.Analysis.RevisionInputs); err != nil {
+	if snap.Position, err = e.positions(ctx, nil, sub.Route.SessionID, sub.Analysis.RevisionInputs); err != nil {
 		return snap, err
 	}
 	var occurrence occurrenceSource
@@ -418,7 +413,7 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 		}
 	}
 	for key, read := range snap.Position.Entries {
-		current := e.observedRevision(key)
+		current := e.observedRevision(key.Store, route.SessionID)
 		if key.Database == queryengine.HostStoreDatabase {
 			if current, err = e.hostRevision(ctx, nil, key.Table); err != nil {
 				return false, err
@@ -429,39 +424,6 @@ func (e *appWatchQueryEvaluator) ValidateBasis(ctx context.Context, route querye
 		}
 	}
 	return true, nil
-}
-
-func (e *appWatchQueryEvaluator) RegisterObservedInterest(_ context.Context, subID string, inputs []sqlshape.RevisionInput) (map[queryengine.StoreKey]int64, error) {
-	e.obsMu.Lock()
-	defer e.obsMu.Unlock()
-	wm := map[queryengine.StoreKey]int64{}
-	var keys []queryengine.StoreKey
-	for _, inp := range inputs {
-		if inp.Contract != sqlshape.ContractObserved {
-			continue
-		}
-		k := queryengine.StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}
-		keys = append(keys, k)
-		e.obsRefCount[k]++
-		wm[k] = e.obsRevisions[k]
-	}
-	if len(keys) > 0 {
-		e.obsBySub[subID] = keys
-	}
-	return wm, nil
-}
-
-func (e *appWatchQueryEvaluator) ReleaseObservedInterest(_ context.Context, subID string) error {
-	e.obsMu.Lock()
-	defer e.obsMu.Unlock()
-	for _, k := range e.obsBySub[subID] {
-		e.obsRefCount[k]--
-		if e.obsRefCount[k] <= 0 {
-			delete(e.obsRefCount, k)
-		}
-	}
-	delete(e.obsBySub, subID)
-	return nil
 }
 
 // CheckKnownKeys reports which bound IDs name a row now. An incomplete read

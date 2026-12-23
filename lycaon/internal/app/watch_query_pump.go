@@ -85,7 +85,7 @@ func (p *watchQueryPump) Run(ctx context.Context) error {
 func (p *watchQueryPump) observe(stores []string) {
 	p.sequence++
 	for _, store := range stores {
-		p.evaluator.NotifyObservedStore(store, p.sequence)
+		p.evaluator.ObservedStoreAdvanced(store, "", p.sequence)
 	}
 }
 

@@ -105,7 +105,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	// Resolve catalog specs for every read relation (preserving schema identity).
-	specs, hasClockRel, hasGeneratedRel, hasObservedInput := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, catalog, &rc)
+	specs, hasClockRel, hasGeneratedRel := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, catalog, &rc)
 
 	// Strict-grammar parse for keyed, occurrence, or clock/temporal statements.
 	ast, strictErr := ParseStrict(tokens)
@@ -123,18 +123,17 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	analysis := &Analysis{
-		NormalizedSQL:    NormalizeSQL(tokens),
-		EvaluatedSQL:     req.SQL,
-		Mode:             req.Mode,
-		StrictTier:       needsStrict,
-		ReadRelations:    readOrder,
-		ReadColumns:      map[string][]string{},
-		FixedKinds:       map[string][]string{},
-		BoundTargets:     map[string][]ParamValue{},
-		BoundIDs:         map[string][]ParamValue{},
-		HasClockInput:    hasClockRel || hasGeneratedRel,
-		HasObservedInput: hasObservedInput,
-		Transitions:      normalizeTransitions(req),
+		NormalizedSQL: NormalizeSQL(tokens),
+		EvaluatedSQL:  req.SQL,
+		Mode:          req.Mode,
+		StrictTier:    needsStrict,
+		ReadRelations: readOrder,
+		ReadColumns:   map[string][]string{},
+		FixedKinds:    map[string][]string{},
+		BoundTargets:  map[string][]ParamValue{},
+		BoundIDs:      map[string][]ParamValue{},
+		HasClockInput: hasClockRel || hasGeneratedRel,
+		Transitions:   normalizeTransitions(req),
 	}
 	for rel, cols := range readCols {
 		list := make([]string, 0, len(cols))
@@ -162,11 +161,6 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	analysis.RevisionInputs = collectRevisionInputs(req, readOrder, readSchemas, specs, analysis.FixedKinds)
-	for _, inp := range analysis.RevisionInputs {
-		if inp.Contract == ContractObserved {
-			analysis.HasObservedInput = true
-		}
-	}
 	return analysis, nil
 }
 
@@ -257,12 +251,11 @@ func resolveCatalogSpecs(
 	readRelNames map[string]string,
 	catalog CatalogView,
 	rc *refusalCollector,
-) (map[string]RelationSpec, bool, bool, bool) {
+) (map[string]RelationSpec, bool, bool) {
 	specs := map[string]RelationSpec{}
 	allImmutable := len(readOrder) > 0
 	hasClockRel := false
 	hasGeneratedRel := false
-	hasObservedInput := false
 
 	for _, key := range readOrder {
 		rel := readRelNames[key]
@@ -308,16 +301,11 @@ func resolveCatalogSpecs(
 		if spec.Generated {
 			hasGeneratedRel = true
 		}
-		for _, inp := range spec.RevisionInputs {
-			if inp.Contract == ContractObserved {
-				hasObservedInput = true
-			}
-		}
 	}
 	if allImmutable && len(readOrder) > 0 {
 		rc.add(Refusal{Reason: RefusalImmutableSource, Relation: readOrder[0]})
 	}
-	return specs, hasClockRel, hasGeneratedRel, hasObservedInput
+	return specs, hasClockRel, hasGeneratedRel
 }
 
 func normalizeTransitions(req AnalyzeRequest) []Transition {

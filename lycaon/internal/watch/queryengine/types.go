@@ -75,7 +75,9 @@ func (v PositionVector) AnyAdvanced(other PositionVector) bool {
 type AdvanceKind string
 
 const (
-	AdvanceData       AdvanceKind = "data"
+	AdvanceData AdvanceKind = "data"
+	// AdvanceObserved is an advance of an in-memory store. It is never stored.
+	AdvanceObserved   AdvanceKind = "observed"
 	AdvanceVisibility AdvanceKind = "visibility"
 	AdvanceCatalog    AdvanceKind = "catalog"
 )
@@ -247,8 +249,6 @@ type SourceEvaluator interface {
 	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
-	RegisterObservedInterest(ctx context.Context, subID string, inputs []sqlshape.RevisionInput) (map[StoreKey]int64, error)
-	ReleaseObservedInterest(ctx context.Context, subID string) error
 	// CheckKnownKeys optionally checks whether bound unique key values exist in
 	// the preview snapshot (SD21 §5b).
 	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
@@ -369,4 +369,6 @@ type AdvanceEvent struct {
 	NewRoute         *RouteContext
 	CatalogVersion   int64
 	CausalWatchIDs   []string
+	// SessionID limits an observed advance to one session; empty reaches all.
+	SessionID string
 }

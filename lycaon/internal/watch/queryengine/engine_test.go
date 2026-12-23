@@ -66,14 +66,13 @@ func (m *mockCatalog) HasCalendarDueInstant(_ []sqlshape.CalendarPredicate, _ in
 }
 
 type mockEvaluator struct {
-	mu           sync.Mutex
-	authFn       func(route RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts
-	wmFn         func(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
-	evalFn       func(route RouteContext, sub *Subscription) (EvalSnapshot, error)
-	validateOK   bool
-	wm           PositionVector
-	occWM        OccurrenceWatermark
-	obsInterests map[string]bool
+	mu         sync.Mutex
+	authFn     func(route RouteContext, req sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts
+	wmFn       func(ctx context.Context, tx *sql.Tx, route RouteContext, analysis *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error)
+	evalFn     func(route RouteContext, sub *Subscription) (EvalSnapshot, error)
+	validateOK bool
+	wm         PositionVector
+	occWM      OccurrenceWatermark
 }
 
 func (m *mockEvaluator) Authorize(_ context.Context, route RouteContext, req sqlshape.AnalyzeRequest) (sqlshape.AuthorizerFacts, error) {
@@ -110,21 +109,6 @@ func (m *mockEvaluator) ValidateBasis(_ context.Context, _ RouteContext, _ EvalS
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.validateOK, nil
-}
-func (m *mockEvaluator) RegisterObservedInterest(_ context.Context, subID string, _ []sqlshape.RevisionInput) (map[StoreKey]int64, error) {
-	m.mu.Lock()
-	if m.obsInterests == nil {
-		m.obsInterests = map[string]bool{}
-	}
-	m.obsInterests[subID] = true
-	m.mu.Unlock()
-	return nil, nil
-}
-func (m *mockEvaluator) ReleaseObservedInterest(_ context.Context, subID string) error {
-	m.mu.Lock()
-	delete(m.obsInterests, subID)
-	m.mu.Unlock()
-	return nil
 }
 func (m *mockEvaluator) CheckKnownKeys(_ context.Context, _ RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
 	return nil, nil

@@ -98,8 +98,8 @@ func (b *serveBuilder) wireWatchQueryEngine() (*queryengine.Engine, error) {
 		pump.hub = b.events.Hub
 	}
 	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { pump.signal() })
-	evaluator.SetObservedWakeHandler(func(storeKey queryengine.StoreKey, rev int64) {
-		engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceData, Store: storeKey, Revision: rev})
+	evaluator.OnObserved(func(store, sessionID string) {
+		engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Store: store}, SessionID: sessionID})
 	})
 	b.watchQueries = pump
 

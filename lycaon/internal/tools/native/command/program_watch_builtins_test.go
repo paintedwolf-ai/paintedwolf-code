@@ -55,12 +55,6 @@ func (s *stubWatchEval) ValidateBasis(_ context.Context, _ queryengine.RouteCont
 	return true, nil
 }
 
-func (s *stubWatchEval) RegisterObservedInterest(_ context.Context, _ string, _ []sqlshape.RevisionInput) (map[queryengine.StoreKey]int64, error) {
-	return nil, nil
-}
-
-func (s *stubWatchEval) ReleaseObservedInterest(_ context.Context, _ string) error { return nil }
-
 func (s *stubWatchEval) CheckKnownKeys(_ context.Context, _ queryengine.RouteContext, _ sqlshape.AnalyzeRequest, _ *sqlshape.Analysis) (map[string]bool, error) {
 	return nil, nil
 }

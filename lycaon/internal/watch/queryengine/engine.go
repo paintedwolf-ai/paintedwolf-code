@@ -432,15 +432,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		return RegisterResult{}, refusal, nil
 	}
 
-	// Step 1: observed handshake registers interest BEFORE recording watermark.
-	var observedWM map[StoreKey]int64
-	if analysis.HasObservedInput {
-		observedWM, err = e.evaluator.RegisterObservedInterest(ctx, in.WatchID, analysis.RevisionInputs)
-		if err != nil {
-			return RegisterResult{}, nil, err
-		}
-	}
-
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
 		deliveryMode = "wake"
@@ -472,9 +463,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 
 	watermark, err := e.evaluator.OpenWatermark(ctx, in.Route, req, analysis)
 	if err != nil {
-		if analysis.HasObservedInput {
-			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
-		}
 		return RegisterResult{}, nil, err
 	}
 	defer func() { _ = watermark.Close() }()
@@ -483,11 +471,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		wmPos, occWM, wErr := watermark.Read(ctx, tx)
 		if wErr != nil {
 			return wErr
-		}
-		for k, rev := range observedWM {
-			if rev > wmPos.Entries[k] {
-				wmPos.Entries[k] = rev
-			}
 		}
 		sub.Position = wmPos
 		if analysis.Mode == sqlshape.ModeOccurrence {
@@ -520,16 +503,10 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	// retention cannot interleave and advances during reconciliation are preserved.
 	if e.store != nil {
 		if err := e.store.RegisterAtomic(ctx, sub, applyWatermark); err != nil {
-			if analysis.HasObservedInput {
-				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
-			}
 			return RegisterResult{}, nil, err
 		}
 	} else {
 		if err := applyWatermark(nil); err != nil {
-			if analysis.HasObservedInput {
-				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
-			}
 			return RegisterResult{}, nil, err
 		}
 	}
@@ -550,7 +527,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	// Step 2: initial reconciling evaluation (every candidate validates before publication).
 	fire, retEntry, evalRefusal, evalErr := e.runReconcilingEval(ctx, sub)
 	if evalRefusal != nil || evalErr != nil {
-		// Transactionally remove registration, release pins, and release observed interest.
+		// Remove the registration and release its pins.
 		e.mu.Lock()
 		delete(e.subsByID, sub.WatchID)
 		delete(e.subsByHandle, sub.Handle)
@@ -561,9 +538,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		e.mu.Unlock()
 		if e.store != nil {
 			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
-		}
-		if analysis.HasObservedInput {
-			_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
 		}
 		return RegisterResult{}, evalRefusal, evalErr
 	}
@@ -585,9 +559,6 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 			e.releaseSubscriptionPinsLocked(sub)
 			e.mu.Unlock()
 			_ = e.store.DeleteSubscription(ctx, sub.WatchID)
-			if analysis.HasObservedInput {
-				_ = e.evaluator.ReleaseObservedInterest(ctx, in.WatchID)
-			}
 			return RegisterResult{}, nil, err
 		}
 	}
@@ -606,9 +577,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	e.scheduled()
 
 	if fire != nil {
-		if err := e.emitOrPark(ctx, sub, *fire); err != nil {
-			return RegisterResult{}, nil, err
-		}
+		e.deliverOrRetry(ctx, sub, *fire)
 	}
 
 	return RegisterResult{
@@ -622,8 +591,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 }
 
 // Cancel persists terminal state atomically BEFORE mutating in-memory state
-// so a restart can never reactivate a canceled watch, and releases all pins
-// and observed interests.
+// so a restart can never reactivate a canceled watch, and releases all pins.
 func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.mu.Lock()
 	sub, ok := e.subsByID[watchID]
@@ -631,7 +599,6 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 		e.mu.Unlock()
 		return nil
 	}
-	hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
 	projectID := sub.Route.ProjectID
 	e.mu.Unlock()
 
@@ -650,9 +617,6 @@ func (e *Engine) Cancel(ctx context.Context, watchID string) error {
 	e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
 	e.mu.Unlock()
 
-	if hasObs && e.evaluator != nil {
-		_ = e.evaluator.ReleaseObservedInterest(ctx, watchID)
-	}
 	if released > 0 {
 		e.drainParkedDeliveries(ctx, projectID)
 	}
@@ -672,10 +636,17 @@ func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 // SignalAdvance notifies matching live subscriptions of a data, visibility, or
 // catalog advance. Pending evaluations coalesce to at most one per subscription.
 func (e *Engine) SignalAdvance(ev AdvanceEvent) {
-	defer e.scheduled()
+	if e.markAdvanced(ev) {
+		e.scheduled()
+	}
+}
+
+// markAdvanced reports whether any subscription reads what advanced.
+func (e *Engine) markAdvanced(ev AdvanceEvent) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	matched := false
 	for _, sub := range e.subsByID {
 		if sub.State == StateTerminal || sub.State == StatePaused {
 			continue
@@ -683,6 +654,7 @@ func (e *Engine) SignalAdvance(ev AdvanceEvent) {
 		if !subscriptionMatchesAdvance(sub, ev) {
 			continue
 		}
+		matched = true
 		sub.PendingEval = true
 		if ev.Kind == AdvanceVisibility {
 			sub.PendingVisReason = ev.VisibilityReason
@@ -710,6 +682,7 @@ func (e *Engine) SignalAdvance(ev AdvanceEvent) {
 			}
 		}
 	}
+	return matched
 }
 
 func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
@@ -718,6 +691,12 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 			return false
 		}
 		return true
+	}
+	if ev.Kind == AdvanceObserved {
+		return (ev.SessionID == "" || ev.SessionID == sub.Route.SessionID) &&
+			slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+				return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store
+			})
 	}
 	for k := range sub.Position.Entries {
 		if storeKeyMatchesAdvance(k, ev.Store) {
@@ -752,7 +731,6 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 			sub, ok := e.subsByID[entry.Key.ID]
 			if ok && sub.State != StateTerminal {
 				projectID := sub.Route.ProjectID
-				hasObs := sub.Analysis != nil && sub.Analysis.HasObservedInput
 				e.mu.Unlock()
 				if e.store != nil {
 					if err := e.store.CancelAtomic(ctx, sub.WatchID, TerminalExpired); err != nil {
@@ -767,9 +745,6 @@ func (e *Engine) StepDueDeadlines(ctx context.Context) int {
 				released := e.releaseSubscriptionPinsLocked(sub)
 				e.deadlines.Remove(watch.KindSubscriptionDue, sub.WatchID)
 				e.mu.Unlock()
-				if hasObs && e.evaluator != nil {
-					_ = e.evaluator.ReleaseObservedInterest(ctx, sub.WatchID)
-				}
 				if released > 0 {
 					e.drainParkedDeliveries(ctx, projectID)
 				}

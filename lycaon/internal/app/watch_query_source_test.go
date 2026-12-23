@@ -373,6 +373,7 @@ func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
+	advances := int64(0)
 	for _, relation := range subscribableRelations() {
 		for _, input := range relation.Watch.RevisionInputs {
 			sub := f.subscription(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
@@ -385,9 +386,12 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
-				_, err = f.evaluator.RegisterObservedInterest(ctx, "w", sub.Analysis.RevisionInputs)
-				testutil.FailErr(t, "register interest", err)
-				f.evaluator.NotifyObservedStore(input.Store, 1+maxRevision(f.evaluator.obsRevisions))
+				advances++
+				f.evaluator.ObservedStoreAdvanced(input.Store, "another session", advances)
+				if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || !ok {
+					t.Errorf("%s: basis after another session's %s advanced = %v, %v", relation.Name, input.Store, ok, err)
+				}
+				f.evaluator.ObservedStoreAdvanced(input.Store, []string{"", f.route.SessionID}[advances%2], advances)
 			}
 			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
 				t.Errorf("%s: basis after %s%s advanced = %v, %v", relation.Name, input.Store, input.Table, ok, err)
@@ -404,14 +408,6 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
 		t.Fatalf("replaced database basis = %v, %v", ok, err)
 	}
-}
-
-func maxRevision(revisions map[queryengine.StoreKey]int64) int64 {
-	var out int64
-	for _, revision := range revisions {
-		out = max(out, revision)
-	}
-	return out
 }
 
 // Every transactional input names a table of the host store. A watch on any
