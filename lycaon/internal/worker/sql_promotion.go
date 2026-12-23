@@ -133,7 +133,7 @@ func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, ch
 				return "", false, err
 			}
 			status := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus)))
-			if status == api.WorkerMergeStatusRejected || status == api.WorkerMergeStatusOrphaned {
+			if status.IsRefused() {
 				return r.JobID, true, nil
 			}
 			disps, err := s.queries.ListWorkerResultDispositions(ctx, w.ID)

@@ -86,8 +86,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			continue
 		}
 		if i != last {
-			cs := ChangeState(changes[r.ResultID])
-			if cs == ChangeLanded || cs == ChangeRejected {
+			if ChangeState(changes[r.ResultID]).IsSettled() {
 				continue
 			}
 		}

@@ -148,9 +148,10 @@ func settledNonContinuingSummary(msg api.Message) bool {
 		return true
 	case api.WorkerSummaryStatusPartial:
 		return meta.NextRound <= 0 || meta.NextRefused != ""
-	default:
-		return false
+	case api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld,
+		api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
 	}
+	return false
 }
 
 // LatestTerminalWorkerAgentType returns agent_type from the newest settled

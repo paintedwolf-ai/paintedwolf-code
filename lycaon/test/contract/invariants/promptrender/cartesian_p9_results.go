@@ -38,7 +38,7 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 	}
 	for _, wv := range workerVariants {
 		for _, hasCP := range []bool{false, true} {
-			for _, change := range workerstate.AllResultChanges() {
+			for _, change := range workerstate.AllResultChangeValues() {
 				for _, accounted := range []bool{false, true} {
 					for _, inFlight := range []bool{false, true} {
 						ops := workerstate.DeriveResult(wv.facts, workerstate.ResultFacts{
@@ -120,7 +120,7 @@ func runP35ResultChangesNotAdmittedMatrix(
 	for _, cell := range cells {
 		for _, wc := range workerCases {
 			view := workerstate.Derive(wc.facts)
-			for _, change := range workerstate.AllResultChanges() {
+			for _, change := range workerstate.AllResultChangeValues() {
 				for _, inFlight := range []bool{false, true} {
 					if inFlight && change != workerstate.ResultChangeOpen && change != workerstate.ResultChangeShelved {
 						continue

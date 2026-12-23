@@ -84,7 +84,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 
 	for _, wc := range workerCases {
 		view := workerstate.Derive(wc.facts)
-		for _, change := range workerstate.AllResultChanges() {
+		for _, change := range workerstate.AllResultChangeValues() {
 			for _, inFlight := range []bool{false, true} {
 				if inFlight && change != workerstate.ResultChangeOpen && change != workerstate.ResultChangeShelved {
 					continue
