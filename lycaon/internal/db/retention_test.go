@@ -142,6 +142,7 @@ func TestMaintenancePassKeepsReceiptsOfUnfinishedAborts(t *testing.T) {
 		want  int
 	}{
 		"old and unfinished":              {kinds: pending, want: len(pending)},
+		"old cancellation without intent": {kinds: []string{WorkerOperationBatchAbortJob}, want: 1},
 		"old and finished":                {kinds: finished, want: 0},
 		"recent and finished":             {kinds: finished, at: map[string]string{"": fresh}, want: len(finished)},
 		"old outcome with a recent link":  {kinds: finished, at: map[string]string{WorkerOperationBatchAbortWorker: fresh}, want: 2},
