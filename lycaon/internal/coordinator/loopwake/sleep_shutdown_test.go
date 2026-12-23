@@ -33,9 +33,9 @@ func TestStopSleepTimersDisarmsArmedWaits(t *testing.T) {
 func TestStopSleepTimersSealsRearming(t *testing.T) {
 	loop := NewLoopEngine()
 	waits := loop.Waits
-	waits.EnterSleep(t.Context(), "session-1", time.Now().Add(time.Hour), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	waits.EnterSleep(t.Context(), "session-1", time.Now().Add(time.Hour), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	waits.StopSleepTimers()
-	waits.EnterSleep(t.Context(), "session-2", time.Now().Add(time.Hour), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	waits.EnterSleep(t.Context(), "session-2", time.Now().Add(time.Hour), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	if _, armed := waits.sleep.Load("session-2"); armed {
 		t.Fatal("shutdown admitted another wait")
 	}
@@ -58,7 +58,7 @@ func TestStopSleepTimersCancelsAndDrainsFiringCallback(t *testing.T) {
 		close(cancelled)
 		<-released
 	}})
-	waits.EnterSleep(t.Context(), "session-1", time.Now().Add(time.Millisecond), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	waits.EnterSleep(t.Context(), "session-1", time.Now().Add(time.Millisecond), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	select {
 	case <-entered:
 	case <-t.Context().Done():
@@ -79,7 +79,7 @@ func TestStopSleepTimersCancelsAndDrainsFiringCallback(t *testing.T) {
 	if err := waits.WaitSleepTimers(t.Context()); err != nil {
 		t.Fatalf("drain callback: %v", err)
 	}
-	waits.EnterSleep(t.Context(), "session-2", time.Now().Add(time.Millisecond), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost)
+	waits.EnterSleep(t.Context(), "session-2", time.Now().Add(time.Millisecond), "fixture", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	if publications.Load() != 2 {
 		t.Fatal("stopped wait published another lease")
 	}

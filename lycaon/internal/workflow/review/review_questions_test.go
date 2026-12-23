@@ -1,6 +1,7 @@
 package review
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -92,7 +93,7 @@ func TestQuestionVerdictsCannotReplenishInvestigationBudget(t *testing.T) {
 }
 
 func TestPrerequisiteRefusalsDoNotSpendSubmissionRepairBudget(t *testing.T) {
-	for _, code := range []string{ReviewRequiredCode, runstate.ReviewContextChangedCode, SubmitVerdictScansPendingCode} {
+	for _, code := range []string{policycode.SubmitVerdictReviewRequired.String(), policycode.SubmitVerdictReviewContextChanged.String(), policycode.SubmitVerdictScansPending.String()} {
 		if runstate.RepairableVerdictCodes([]string{code}) {
 			t.Errorf("prerequisite %s consumes malformed-submission budget", code)
 		}

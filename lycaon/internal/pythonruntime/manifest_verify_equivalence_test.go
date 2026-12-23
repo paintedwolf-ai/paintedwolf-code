@@ -447,7 +447,7 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 		GOOS:             goos,
 		GOARCH:           goarch,
 	}
-	if _, err := VerifyNativeEngineHandshake(handshakeIn); err != nil {
+	if _, err := VerifyNativeEngineHandshake(ctx, handshakeIn); err != nil {
 		t.Fatalf("clean standalone VerifyNativeEngineHandshake failed: %v", err)
 	}
 
@@ -460,7 +460,7 @@ func TestPrivateVerificationReuseAndAlternateEntryControls(t *testing.T) {
 	if _, err := NewVerifiedRuntime(ctx, rtCfg); err == nil || !strings.Contains(err.Error(), "packages_root tree sha256 mismatch") {
 		t.Fatalf("reusing RuntimeConfig with NewVerifiedRuntime after tamper must fail closed, got: %v", err)
 	}
-	if _, err := VerifyNativeEngineHandshake(handshakeIn); err == nil {
+	if _, err := VerifyNativeEngineHandshake(ctx, handshakeIn); err == nil {
 		t.Fatal("reusing HandshakeVerificationInput after tamper must fail closed")
 	} else {
 		var ve *NativeEngineVerificationError

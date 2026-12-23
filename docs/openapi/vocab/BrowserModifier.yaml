@@ -1,0 +1,13 @@
+name: BrowserModifier
+go_package: lycaon/internal/browser
+go_const_prefix: browserModifier
+description: Keyboard modifier held for a browser action.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/capture_page.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/page_act.yaml
+values:
+  - id: Alt
+  - id: Control
+  - id: Meta
+  - id: Shift
+  - id: Mod

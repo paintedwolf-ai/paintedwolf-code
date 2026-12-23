@@ -35,7 +35,7 @@ func newWatchToolsHarness(t *testing.T, standingExists map[string]bool) *watchTo
 	testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
 	now := time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC)
 	clock := testutil.NewFakeClock(now)
-	store := watch.NewStore(sqlDB, clock)
+	store := watch.NewStore(sqlDB, clock, watch.ProjectRootAuthority(sqlDB))
 
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "LoadSchemaDir", err)
@@ -43,6 +43,7 @@ func newWatchToolsHarness(t *testing.T, standingExists map[string]bool) *watchTo
 	testutil.FailErr(t, "NewCatalogRegistry", err)
 
 	rootDir := t.TempDir()
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "repo", rootDir)
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(rootDir, ".git", "refs", "heads"), 0o755))
 	testutil.FailErr(t, "write .git/HEAD", os.WriteFile(filepath.Join(rootDir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
 
@@ -193,10 +194,10 @@ func TestWatchAndWatchControlRejectCodesAndOARFeedback(t *testing.T) {
 
 	assertOARRule := func(t *testing.T, toolName string, profile string, rej *toolrejection.ToolReject, wantCode string) {
 		t.Helper()
-		if rej == nil || rej.Code != wantCode {
+		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("got reject %+v, want code %s", rej, wantCode)
 		}
-		data := map[string]any{"tool": toolName, "profile": profile, "rejection_code": rej.Code}
+		data := map[string]any{"tool": toolName, "profile": profile, "rejection_code": rej.Code.String()}
 		for k, v := range rej.Data {
 			data[k] = v
 		}

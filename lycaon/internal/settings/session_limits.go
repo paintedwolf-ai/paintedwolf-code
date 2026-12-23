@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 )
 
 type SessionLimits struct {
@@ -75,9 +75,10 @@ func MergeSessionLimits(base, overlay SessionLimits) SessionLimits {
 	if overlay.MaxToolSpillBytes > 0 {
 		out.MaxToolSpillBytes = overlay.MaxToolSpillBytes
 	}
-	// Project overlays can only tighten the device spend ceiling.
+	// Project overlays can only tighten an armed device spend ceiling; a
+	// disarmed device amount is a preference, not a guardrail.
 	if overlay.SessionSpendCeilingUSD > 0 &&
-		(out.SessionSpendCeilingUSD <= 0 || overlay.SessionSpendCeilingUSD < out.SessionSpendCeilingUSD) {
+		(!out.SpendCeilingEnabled || out.SessionSpendCeilingUSD <= 0 || overlay.SessionSpendCeilingUSD < out.SessionSpendCeilingUSD) {
 		out.SessionSpendCeilingUSD = overlay.SessionSpendCeilingUSD
 	}
 	if overlay.SpendCeilingEnabled {
@@ -116,29 +117,6 @@ func MergeSessionLimits(base, overlay SessionLimits) SessionLimits {
 		out.AwaitParentWorkersTimeoutSec = overlay.AwaitParentWorkersTimeoutSec
 	}
 	return NormalizeSessionLimits(out)
-}
-
-// ProjectSpendOverlay retains only a project's tighter spend guardrail.
-func ProjectSpendOverlay(request, global SessionLimits) SessionLimits {
-	if !request.SpendCeilingEnabled || request.SessionSpendCeilingUSD <= 0 {
-		return SessionLimits{}
-	}
-
-	overlay := SessionLimits{}
-	globalArmed := global.SpendCeilingEnabled && global.SessionSpendCeilingUSD > 0
-	if !globalArmed || request.SessionSpendCeilingUSD < global.SessionSpendCeilingUSD {
-		overlay.SessionSpendCeilingUSD = request.SessionSpendCeilingUSD
-		overlay.SpendCeilingEnabled = true
-	}
-	if request.SpendWarningRatio >= 0.1 && request.SpendWarningRatio <= 0.95 &&
-		request.SpendWarningRatio != global.SpendWarningRatio {
-		overlay.SpendWarningRatio = request.SpendWarningRatio
-	}
-	if request.SpendSoftStop != nil && !*request.SpendSoftStop && global.SpendSoftStopEnabled() {
-		off := false
-		overlay.SpendSoftStop = &off
-	}
-	return overlay
 }
 
 // NormalizeSessionLimits fills numeric defaults except continuous budgets derived from true_window.
@@ -229,10 +207,12 @@ func sessionWallClockTimeout(sec, defaultSec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-// ApplyDerivedSessionLimits fills zero continuous-budget fields from
-// ScaleLimitsFromTrueWindow. Non-zero overlay values win.
+// ApplyDerivedSessionLimits applies derived continuous-budget ceilings without
+// mutating stored preferences: zero uses the derived ceiling, and for
+// MaxToolResultBytes any positive configured override is capped at the derived
+// ceiling while smaller explicit overrides remain effective.
 func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields) SessionLimits {
-	if lim.MaxToolResultBytes <= 0 {
+	if lim.MaxToolResultBytes <= 0 || (derived.MaxToolResultBytes > 0 && lim.MaxToolResultBytes > derived.MaxToolResultBytes) {
 		lim.MaxToolResultBytes = derived.MaxToolResultBytes
 	}
 	if lim.MaxCoordinatorLoopCycles <= 0 {
@@ -244,7 +224,7 @@ func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields
 // EffectiveMaxCoordinatorLoopCycles returns the per-run loop wake budget.
 func (l SessionLimits) EffectiveMaxCoordinatorLoopCycles() int {
 	if l.MaxCoordinatorLoopCycles <= 0 {
-		return llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
+		return llm.CappedSessionLimits(compaction.DefaultCompactionConfig()).MaxCoordinatorLoopCycles
 	}
 	return l.MaxCoordinatorLoopCycles
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func effectiveClaimPath(rec Record, claimPath string) string {
@@ -26,7 +27,7 @@ func lineContentIndex(rec Record, claimPath string) map[int]string {
 		}
 		return idx
 	}
-	if rec.SourceTool == "source_history" {
+	if rec.SourceTool == toolcontract.ToolSourceHistory {
 		if lines, projected := sourceHistoryLineIndex(rec, claimPath); projected {
 			return lines
 		}

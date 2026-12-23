@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type sourceTreeSize struct {
@@ -39,7 +40,7 @@ func sourceTreeFingerprint(ctx context.Context, path string, memory sourceeffect
 	hash := sha256.New()
 	allocation := &sourceTreeAllocation{known: true, memory: memory}
 	defer func() { fingerprintErr = errors.Join(fingerprintErr, allocation.close()) }()
-	progress := newSourceWorkProgress(ctx, "verifying")
+	progress := newSourceWorkProgress(ctx, api.SourceOperationPhaseVerifying)
 	defer progress.report(true)
 	if info.IsDir() {
 		err = fingerprintSourceDirectory(ctx, hash, path, info, progress, allocation, scratch)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import fcntl
 import json
 import hashlib
@@ -12,7 +11,8 @@ from urllib.parse import urlsplit
 from .openpgp import selection
 from .pacman_validation import admit
 from .repository_objects import encoded, immutable, replace
-from .repository_operations import OPERATIONS, identity, transition, retained, mark_withdrawal, archive_trust
+from .repository_objects import publication_parser
+from .repository_operations import identity, transition, retained, mark_withdrawal, archive_trust
 
 
 def configuration(receipt: dict, url: str, fingerprint: str) -> str:
@@ -78,13 +78,7 @@ def publish(receipt: dict, directory: Path, store: Path, base_url: str, catalog:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["directory", "store", "catalog"]:
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--base-url", required=True)
-    parser.add_argument("--expected-generation")
-    parser.add_argument("--rehearsal", action="store_true")
-    parser.add_argument("--operation", choices=sorted(OPERATIONS), default="publish")
+    parser = publication_parser(__doc__)
     args = parser.parse_args()
     try:
         receipt = json.loads((args.directory / "generation.json").read_text())

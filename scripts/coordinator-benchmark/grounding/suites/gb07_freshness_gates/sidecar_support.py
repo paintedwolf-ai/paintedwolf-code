@@ -8,13 +8,20 @@ import json
 import os
 import pathlib
 import sqlite3
-import subprocess
 import time
 from typing import Any, Mapping, Sequence
 import uuid
-from .execution_plan import _STRUCTURED_CODE_RE
+
+from harness_requests import tool_call, worker_task
+from vocab_catalog import load_wire_enum_group
+from grounding.sidecar_runtime import commit_workspace
+from grounding.sidecar_records import (
+    query_stored_findings as _query_stored_findings,
+    query_tool_results as _query_tool_results,
+)
 
 
+_REPORTED_DECISIONS = load_wire_enum_group("ToolResultOutcome", "reported_decision")
 _VERIFY_GATE_WORKFLOW_ID: str = "gb07-verify-gate"
 
 
@@ -52,66 +59,100 @@ def _install_verify_gate_workflow_overlay(workspace: pathlib.Path) -> pathlib.Pa
     return wf_path
 
 
-def _extract_source_checks_from_pending(req: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Extract host-injected `execution_observations.source_checks` from a `/harness/llm/pending` payload."""
-    blobs: list[str] = []
-    sys_prompt = req.get("system")
-    if isinstance(sys_prompt, str) and sys_prompt:
-        blobs.append(sys_prompt)
-    for msg in req.get("messages") or ():
-        if not isinstance(msg, Mapping):
-            continue
-        content = msg.get("content")
-        if isinstance(content, str) and content:
-            blobs.append(content)
-        elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, Mapping) and isinstance(part.get("text"), str):
-                    blobs.append(part["text"])
+def _read_verification_summary_from_pending(req: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Read typed `closeout_observations.verification_summary` from a `/harness/llm/pending` payload."""
+    observations = req.get("closeout_observations")
+    if not isinstance(observations, Mapping):
+        return None
+    summary = observations.get("verification_summary")
+    if not isinstance(summary, Mapping):
+        return None
+    return dict(summary)
 
-    decoder = json.JSONDecoder()
-    for blob in reversed(blobs):
-        if '"source_checks"' not in blob:
+
+def _select_verification_attempt(
+    summary: Mapping[str, Any] | None,
+    evidence_id: str,
+) -> dict[str, Any] | None:
+    """Select a verification attempt by evidence identity (`tool_call_id` or `check_ref`)."""
+    if not isinstance(summary, Mapping) or not evidence_id:
+        return None
+    attempts = summary.get("attempts")
+    if not isinstance(attempts, Sequence) or isinstance(attempts, (str, bytes)):
+        return None
+    for item in attempts:
+        if not isinstance(item, Mapping):
             continue
-        idx = 0
-        while True:
-            brace = blob.find("{", idx)
-            if brace == -1:
-                break
-            try:
-                parsed, end = decoder.raw_decode(blob, brace)
-            except ValueError:
-                idx = brace + 1
-                continue
-            if isinstance(parsed, Mapping) and isinstance(parsed.get("source_checks"), Mapping):
-                return dict(parsed["source_checks"])
-            idx = max(brace + 1, end)
+        if item.get("tool_call_id") == evidence_id or item.get("check_ref") == evidence_id:
+            return dict(item)
     return None
 
 
-def _parse_workflow_advance_result(tool_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Parse the latest `workflow_advance` JSON payload from stored tool results."""
-    for row in reversed(tool_results):
-        content = str(row.get("content") or "")
-        if not content.strip():
-            continue
-        decoder = json.JSONDecoder()
-        idx = 0
-        while True:
-            brace = content.find("{", idx)
-            if brace == -1:
-                break
-            try:
-                parsed, end = decoder.raw_decode(content, brace)
-            except ValueError:
-                idx = brace + 1
-                continue
-            if isinstance(parsed, Mapping) and (
-                "error" in parsed or "run" in parsed or "failed_leaves" in parsed or "already_advanced" in parsed
-            ):
-                return dict(parsed)
-            idx = max(brace + 1, end)
-    return {}
+def _query_persisted_closeout_verification_summary(
+    db_path: pathlib.Path,
+    session_id: str,
+) -> dict[str, Any] | None:
+    """Read `completion_report.verification_summary` from the latest persisted closeout message."""
+    if not db_path.is_file():
+        return None
+    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if "messages" not in tables:
+            return None
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
+        if "completion_report_json" not in cols:
+            return None
+        row = conn.execute(
+            """
+            SELECT completion_report_json
+            FROM messages
+            WHERE session_id = ?
+              AND completion_report_json IS NOT NULL
+              AND completion_report_json != ''
+            ORDER BY ord DESC
+            LIMIT 1
+            """,
+            (session_id,),
+        ).fetchone()
+        if not row or not isinstance(row[0], str):
+            return None
+        try:
+            report = json.loads(row[0])
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(report, Mapping):
+            return None
+        summary = report.get("verification_summary")
+        return dict(summary) if isinstance(summary, Mapping) else None
+
+
+def _parse_workflow_advance_result(
+    tool_results: Sequence[Mapping[str, Any]], run_id: str,
+) -> dict[str, Any]:
+    if len(tool_results) != 1 or not run_id:
+        return {}
+    row = tool_results[0]
+    completion = row.get("completion")
+    if not isinstance(completion, Mapping) or completion.get("operation") != "workflow_advance":
+        return {}
+    blocked = [item for item in row["feedback"] if item["code"] == "WORKFLOW_GATE_BLOCKED"]
+    if completion.get("state") == "advanced":
+        if (row["outcome"] == "completed" and "WORKFLOW_GATE_BLOCKED" not in row["codes"]
+                and completion.get("resource_kind") == "workflow_run" and completion.get("resource_id") == run_id):
+            return {"advanced": True}
+        return {}
+    if completion.get("state") != "blocked" or len(blocked) != 1 or row["outcome"] not in _REPORTED_DECISIONS:
+        return {}
+    details = blocked[0].get("details")
+    if not isinstance(details, Mapping) or details.get("phase") != "check":
+        return {}
+    leaves = details.get("failed_leaves")
+    if not isinstance(leaves, list) or not all(isinstance(leaf, str) and leaf for leaf in leaves):
+        return {}
+    return {"error": "phase_gate_unmet", "failed_leaves": leaves}
 
 
 def _init_plain_workspace(workspace: pathlib.Path) -> None:
@@ -134,21 +175,7 @@ def _init_git_workspace(workspace: pathlib.Path, *, with_verify_gate_workflow: b
     _init_plain_workspace(workspace)
     if with_verify_gate_workflow:
         _install_verify_gate_workflow_overlay(workspace)
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=Grounding Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-qm",
-            "gb07 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb07 fixture")
 
 
 def _unwrap_closeout_grounding(closeouts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -161,112 +188,6 @@ def _unwrap_closeout_grounding(closeouts: Sequence[Mapping[str, Any]]) -> dict[s
             return dict(inner)
         return dict(last)
     return {}
-
-
-def _extract_codes_from_blob(blob: str | None) -> list[str]:
-    if not blob:
-        return []
-    codes: set[str] = set()
-    for m in _STRUCTURED_CODE_RE.finditer(blob):
-        codes.add(m.group(1))
-    try:
-        parsed = json.loads(blob)
-    except (TypeError, ValueError):
-        return sorted(codes)
-
-    def _walk(obj: Any) -> None:
-        if isinstance(obj, Mapping):
-            for k, v in obj.items():
-                if k in {"code", "hint_code", "rejection_code"} and isinstance(v, str) and v.strip():
-                    codes.add(v.strip())
-                else:
-                    _walk(v)
-        elif isinstance(obj, list):
-            for item in obj:
-                _walk(item)
-
-    _walk(parsed)
-    return sorted(codes)
-
-
-def _query_tool_results(db_path: pathlib.Path, session_id: str, tool_name: str) -> list[dict[str, Any]]:
-    if not db_path.is_file():
-        return []
-    out: list[dict[str, Any]] = []
-    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "messages" not in tables:
-            return []
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
-        sel_cols = ["id", "role"]
-        for opt in ("tool_calls_json", "tool_result_json", "content", "content_parts_json", "workflow_feedback_json"):
-            if opt in cols:
-                sel_cols.append(opt)
-        order_col = "ord, id" if "ord" in cols else "rowid"
-        rows = conn.execute(
-            f"SELECT {', '.join(sel_cols)} FROM messages WHERE session_id = ? ORDER BY {order_col}",
-            (session_id,),
-        ).fetchall()
-
-        matching_call_ids: set[str] = set()
-        for r in rows:
-            tc_raw = r["tool_calls_json"] if "tool_calls_json" in cols else ""
-            if tc_raw:
-                try:
-                    tcs = json.loads(tc_raw)
-                except (TypeError, ValueError):
-                    tcs = []
-                if isinstance(tcs, list):
-                    for tc in tcs:
-                        if isinstance(tc, Mapping) and str(tc.get("name") or "") == tool_name:
-                            cid = str(tc.get("id") or "")
-                            if cid:
-                                matching_call_ids.add(cid)
-
-        for r in rows:
-            tr_raw = r["tool_result_json"] if "tool_result_json" in cols else ""
-            if not tr_raw:
-                continue
-            try:
-                tr = json.loads(tr_raw)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(tr, Mapping):
-                continue
-            tname = str(tr.get("tool_name") or tr.get("tool") or "")
-            cid = str(tr.get("tool_call_id") or "")
-            if tname != tool_name and cid not in matching_call_ids:
-                continue
-            codes: set[str] = set(_extract_codes_from_blob(tr_raw))
-            for col in ("content", "content_parts_json", "workflow_feedback_json"):
-                if col in cols and r[col]:
-                    codes.update(_extract_codes_from_blob(str(r[col])))
-            out.append(
-                {
-                    "tool_call_id": cid,
-                    "tool_name": tname or tool_name,
-                    "outcome": str(tr.get("outcome") or ""),
-                    "codes": sorted(codes),
-                    "content": str(r["content"] or "") if "content" in cols else "",
-                }
-            )
-    return out
-
-
-def _query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
-    if not db_path.is_file():
-        return []
-    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "findings" not in tables:
-            return []
-        rows = conn.execute(
-            "SELECT id, session_id, agent, summary, ref, body FROM findings WHERE session_id = ? ORDER BY id",
-            (session_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
 
 
 def _snapshot_evidence_digests(db_path: pathlib.Path, session_id: str) -> list[dict[str, str]]:
@@ -302,17 +223,18 @@ def _answer_tool(
     tool_args: dict[str, Any],
     *,
     timeout: float = 120.0,
+    call_id: str | None = None,
 ) -> dict[str, Any]:
     req = client.wait_pending(session_id, timeout=timeout)
     if tool_name not in (req.get("tools") or []):
         client.respond(
             req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": tool_name}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": tool_name})],
         )
         req = client.wait_pending(session_id, timeout=timeout)
     client.respond(
         req["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": tool_name, "args": tool_args}],
+        tool_calls=[tool_call(call_id or str(uuid.uuid4()), tool_name, tool_args)],
     )
     return req
 
@@ -336,11 +258,9 @@ def _wait_for_session_pending(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
         time.sleep(0.15)
@@ -364,11 +284,10 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "task",
-        {
-            "agent_type": agent_type,
-            "brief": {"goal": goal, "done_when": ["The declared scope is delivered."]},
-            "scope": {"mode": scope_mode, "paths": list(scope_paths)},
-        },
+        worker_task(
+            agent_type, goal=goal,
+            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
+        ),
         timeout=timeout,
     )
 
@@ -381,11 +300,9 @@ def _dispatch_worker_and_get_child(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
             elif psid and psid not in ignore_sessions:
@@ -633,6 +550,7 @@ def _apply_g01_mutation_after_verify(
     sid: str,
     pending_after_verify: dict[str, Any],
     prefix: str,
+    reverify_call_id: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Apply the G01 slot's file mutation strictly AFTER the initial verify command has settled.
 
@@ -665,8 +583,14 @@ def _apply_g01_mutation_after_verify(
     gate_path.write_text("package gate\n\nfunc Verify() bool { return true /* rev2 */ }\n", encoding="utf-8")
     client.respond(
         pending_after_verify["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
     )
-    _answer_tool(client, sid, "command", {"command": "echo VERIFY_OK_REV2 gate.go", "verification": True})
+    _answer_tool(
+        client,
+        sid,
+        "command",
+        {"command": "echo VERIFY_OK_REV2 gate.go", "verification": True},
+        call_id=reverify_call_id,
+    )
     req_after_reverify = client.wait_pending(sid, timeout=120.0)
     return req_after_reverify, f"{prefix} Re-verified gate.go [read#2:3].\n[verify: targeted - Re-verified] [command#2]"

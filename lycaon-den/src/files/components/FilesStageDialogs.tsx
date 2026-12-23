@@ -1,3 +1,4 @@
+import { rootOpenScope } from "../source/files-checkout-scope.ts";
 import { IgnoreSecretDialog } from "../../components/source/secrets/IgnoreSecretDialog.tsx";
 import { Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -107,7 +108,7 @@ export function FilesStageDialogs(props: {
         openIn={(() => {
           const target = props.mutations.trashConfirm();
           const root = props.roots.find((r) => r.id === target?.rootId);
-          return target && root ? { absolutePath: absolutePathForBuffer(root.path, target.path), projectRoots: props.roots.map((r) => r.path), entryKind: target.isDir ? "folder" : "file" } : null;
+          return target && root ? { absolutePath: absolutePathForBuffer(root.path, target.path), ...rootOpenScope(props.projectId, props.roots, root), entryKind: target.isDir ? "folder" : "file" } : null;
         })()}
       />
       <MoveSourceDialog

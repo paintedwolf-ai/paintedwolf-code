@@ -244,7 +244,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		contractcheck.FailErr(t, "loopwake.RegisterWaitTool failed", err)
 	}
 	if err := watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
-		Store: watch.NewStore(sqlDB, nil),
+		Store: watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB)),
 	}); err != nil {
 		contractcheck.FailErr(t, "watch.RegisterWatchTools failed", err)
 	}

@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block, spec_posture]
 message: Research still open — finish it before critics
 what: Critic tasks are blocked until research is satisfied and you have left research.
 cause: Research still open — finish it before critics

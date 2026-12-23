@@ -76,3 +76,30 @@ func TestAgentPolicyNameRegexAgreesWithContains(t *testing.T) {
 		}
 	}
 }
+
+func TestAllAgentPolicySurfacesHaveCoverageLabels(t *testing.T) {
+	surfaces := []string{
+		protectedpath.SurfaceAgentsMD,
+		protectedpath.SurfaceSkills,
+		protectedpath.SurfaceProjectSettings,
+		protectedpath.SurfaceProjectMCP,
+		protectedpath.SurfaceScanConfig,
+		protectedpath.SurfacePromptOverrides,
+		protectedpath.SurfaceExtensionConfig,
+		protectedpath.SurfaceExtensionSuggestions,
+	}
+	for _, surface := range surfaces {
+		label, ok := protectedpath.SurfaceCoverageLabel(surface)
+		if !ok || label == "" {
+			t.Errorf("surface %q missing coverage label", surface)
+		}
+	}
+	for _, loc := range protectedpath.AgentPolicyLocations() {
+		if label, ok := protectedpath.SurfaceCoverageLabel(loc.Surface); !ok || label == "" {
+			t.Errorf("location surface %q missing coverage label", loc.Surface)
+		}
+	}
+	if label, ok := protectedpath.SurfaceCoverageLabel("unknown_surface"); ok || label != "" {
+		t.Errorf("unknown surface returned (%q, %v), want (\"\", false)", label, ok)
+	}
+}

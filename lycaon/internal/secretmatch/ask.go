@@ -6,21 +6,22 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ScreenSurface names which host-mediated outbound seam raised the ask.
 type ScreenSurface string
 
 const (
-	SurfaceWebSearch   ScreenSurface = "web_search"
-	SurfaceFetchURL    ScreenSurface = "fetch_url"
-	SurfaceHTTPRequest ScreenSurface = "http_request"
-	SurfaceMCP         ScreenSurface = "mcp"
-	SurfaceModel       ScreenSurface = "model_request"
-	SurfaceVisualModel ScreenSurface = "visual_perception"
-	SurfaceCommand     ScreenSurface = "command"
-	SurfaceTerminal    ScreenSurface = "terminal"
-	SurfaceFile        ScreenSurface = "file"
+	SurfaceWebSearch   ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceWebSearch)
+	SurfaceFetchURL    ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceFetchURL)
+	SurfaceHTTPRequest ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceHTTPRequest)
+	SurfaceMCP         ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceMCP)
+	SurfaceModel       ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceModelRequest)
+	SurfaceVisualModel ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceVisualPerception)
+	SurfaceCommand     ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceCommand)
+	SurfaceTerminal    ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceTerminal)
+	SurfaceFile        ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceFile)
 )
 
 // DestinationKind names who receives the value on the other side of a seam.
@@ -65,6 +66,13 @@ var surfaceFacts = map[ScreenSurface]surfaceFact{
 	SurfaceFile:        {label: "local file", noRedaction: "The file requires the secret value to function.", destination: DestinationFile, redactionBreaks: true},
 }
 
+// ParseScreenSurface returns the declared ScreenSurface for raw, or false when undeclared.
+func ParseScreenSurface(raw string) (ScreenSurface, bool) {
+	surface := ScreenSurface(strings.TrimSpace(raw))
+	_, ok := surfaceFacts[surface]
+	return surface, ok
+}
+
 // Label returns the display name or the surface identifier.
 func (s ScreenSurface) Label() string {
 	if fact, ok := surfaceFacts[s]; ok {
@@ -79,12 +87,14 @@ func (s ScreenSurface) CanRedact() bool {
 	return ok && fact.noRedaction == ""
 }
 
-// DestinationKind reports who receives a send over this surface.
+// DestinationKind returns no receiver for an undeclared surface.
 func (s ScreenSurface) DestinationKind() DestinationKind {
-	if fact, ok := surfaceFacts[s]; ok && fact.destination != "" {
-		return fact.destination
-	}
-	return DestinationService
+	return surfaceFacts[s].destination
+}
+
+// AcceptsDestination requires a declared surface and its own receiver kind.
+func (s ScreenSurface) AcceptsDestination(kind DestinationKind) bool {
+	return kind != "" && s.DestinationKind() == kind
 }
 
 // RedactionBreaksRequest reports whether removing the value fails the call

@@ -97,7 +97,7 @@ func TestMessageCoordinatorRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wakes, _, err := runMessage(t, tc.records, map[string]any{"text": "x", "needs_reply": true}, tc.id)
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != tc.want {
+			if !errors.As(err, &reject) || reject.Code.String() != tc.want {
 				t.Fatalf("err = %v want %s", err, tc.want)
 			}
 			if len(wakes) != 0 {

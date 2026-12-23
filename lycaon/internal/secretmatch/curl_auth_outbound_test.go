@@ -1,7 +1,6 @@
 package secretmatch
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -9,7 +8,7 @@ import (
 
 func TestCurlAuthHeaderOutboundRequiresCredentialShape(t *testing.T) {
 	placeholder := `curl -H "Authorization: Bearer your-api-key" https://example.test/v1/search`
-	upstream, err := BuildMatcher(Dir(filepath.Join(t.TempDir(), "missing")))
+	upstream, err := fixtureMatcher(nil)
 	testutil.FailErr(t, "build upstream matcher", err)
 	if !hasRule(upstream.Screen(placeholder), "gitleaks:curl-auth-header") {
 		t.Fatal("placeholder does not exercise the upstream curl auth rule")

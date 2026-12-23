@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -51,7 +52,7 @@ func TestLifecycleDependentsIncludeOpenAndUnsavedDocuments(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.txt"), []byte("base\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory7 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(sqlDB), sourceHistory7, sourceHistory7.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), sourceHistory7, sourceHistory7.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
@@ -113,7 +114,7 @@ func TestSaveFeedFailureRollsBackDocumentAndMutation(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.txt"), []byte("base\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	recorder := &captureRecorder{Store: sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})}
-	service := New(NewStore(sqlDB), recorder, recorder.History, fixedRoots{p: p})
+	service := New(NewStore(sqlDB), recorder, recorder.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	document, err := service.Open(t.Context(), p, "a.txt", rootID, "", "window", nil)
 	testutil.FailErr(t, "open", err)
@@ -143,5 +144,5 @@ func TestNewRequiresLedger(t *testing.T) {
 			t.Fatal("missing ledger accepted")
 		}
 	}()
-	New(NewStore(testdbfixture.Open(t, "store.db")), nil, nil, fixedRoots{})
+	New(NewStore(testdbfixture.Open(t, "store.db")), nil, nil, fixedRoots{}, documentcore.New)
 }

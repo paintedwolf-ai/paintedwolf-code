@@ -78,7 +78,7 @@ func TestRevision5KeepsRetainedAuthorityStructured(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	source := releasedRevision4Store(t, path)
 	const retained = `{"approval_plan":{"id":"plan","action_digest":"semantic","stage":"pre_dial","recommended_option_id":"once","options":[{"id":"once","authority":[{"kind":"direct_ip_permit","session_id":"fixture-session","tool_call_id":"actual-model-call","action_digest":"semantic","direct_ip_lease":{"ActionDigest":"semantic","RequestDigest":"requested","ConfinementDigest":"confined","ChatConfinementDigest":"","DeclaredDestinations":["fixture.invalid"],"CommandSummary":"fixture"}}]}]}}`
-	_, err := source.ExecContext(t.Context(), `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at,payload_json) VALUES('fixture-checkpoint','fixture-session','fixture-project','tool_approval','pending','2026-01-01T00:00:00Z',?)`, retained)
+	_, err := source.ExecContext(t.Context(), `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at,payload_json,result_json) VALUES('fixture-checkpoint','fixture-session','fixture-project','tool_approval','pending','2026-01-01T00:00:00Z',?,'')`, retained)
 	testutil.FailErr(t, "seed retained once metadata", err)
 	testutil.FailErr(t, "close source", source.Close())
 	testutil.FailErr(t, "upgrade released source", UpgradeStaged(t.Context(), path))
@@ -86,7 +86,11 @@ func TestRevision5KeepsRetainedAuthorityStructured(t *testing.T) {
 	testutil.FailErr(t, "read upgraded store", err)
 	defer upgraded.Close()
 	var raw string
-	testutil.FailErr(t, "read migrated checkpoint", upgraded.QueryRow(`SELECT payload_json FROM checkpoints WHERE id='fixture-checkpoint'`).Scan(&raw))
+	var guidance bool
+	testutil.FailErr(t, "read migrated checkpoint", upgraded.QueryRow(`SELECT payload_json,carries_guidance FROM checkpoints WHERE id='fixture-checkpoint'`).Scan(&raw, &guidance))
+	if guidance {
+		t.Fatal("empty checkpoint result acquired guidance")
+	}
 	var payload struct {
 		Plan struct {
 			Options []struct {

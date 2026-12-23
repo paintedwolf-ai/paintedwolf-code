@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -90,7 +91,7 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	if in.Conflict != nil {
 		conflict = *in.Conflict
 	}
-	settleBytes := int64(len(result.Terminal) + len(result.StopCode) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + 32)
+	settleBytes := int64(len(result.Terminal) + len(result.StopCode.String()) + len(in.HostStopCode) + len(result.EffectCertainty) + len(evidence.Kind) + len(evidence.EvidenceRef) + len(evidence.OwnerRef) + len(evidence.RecoveryRef) + len(evidence.HeldVersionID) + len(in.AcceptedRevision) + len(in.PublishedRevision) + len(in.DetailReference) + len(in.JobHandle) + len(conflict.Path) + len(conflict.ExpectedRevision) + len(conflict.ObservedRevision) + 32)
 	settleBytes += int64(len(in.ConsumerClosedExecutions))
 	if err := chargeProgramTrace(ctx, tx, programID, 1, settleBytes, traceChargeChildSettlement); err != nil {
 		return err
@@ -98,7 +99,7 @@ func (r *SQLRecorder) SettleChild(ctx context.Context, executionID string, in to
 	if err := recordConsumerClosures(ctx, tx, programID, executionID, operation, in); err != nil {
 		return err
 	}
-	transition, err := tx.ExecContext(ctx, `UPDATE invocation_program_executions SET state=?,owner_invoked=?,status_code=?,stop_code=?,host_stop_code=?,output_publishable=?,complete=?,publication_eligible=?,publication_basis=?,effect_certainty=?,evidence_kind=?,evidence_ref=?,owner_ref=?,recovery_ref=?,held_version_id=?,accepted_revision=?,published_revision=?,detail_ref=?,job_handle=?,conflict_path=?,conflict_expected_revision=?,conflict_observed_revision=?,settled_at=? WHERE id=? AND state IN ('prepared','waiting','running')`, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode, in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, time.Now().UTC().Format(time.RFC3339Nano), executionID)
+	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, time.Now().UTC().Format(time.RFC3339Nano), executionID)
 	if err != nil {
 		return err
 	}
@@ -118,17 +119,14 @@ func recordConsumerClosures(ctx context.Context, tx *sql.Tx, program, execution,
 	if len(ids) == 0 {
 		return nil
 	}
-	if operation != "program |" || !in.Result.Complete || in.Result.Terminal != toolcontract.ProducerCompleted || in.Result.StopCode != "" || in.HostStopCode != "" {
+	if operation != toolcontract.ProgramConstructOperation(toolcontract.ConstructPipeline) || !in.Result.Complete || in.Result.Terminal != toolcontract.ProducerCompleted || !in.Result.StopCode.IsZero() || in.HostStopCode != "" {
 		return fmt.Errorf("consumer closure requires a complete pipeline settlement")
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE invocation_program_executions SET consumer_closed=1
- WHERE program_id=? AND parent_execution_id=? AND consumer_closed=0 AND state IN ('completed','failed')
- AND stop_code='' AND host_stop_code='' AND conflict_path=''
- AND id IN (SELECT value FROM json_each(?))`, program, execution, string(encoded))
+	result, err := tx.ExecContext(ctx, closeConsumersSQL, program, execution, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -156,7 +154,7 @@ func (r *SQLRecorder) SettleProgram(ctx context.Context, programID string, in to
 	defer func() { _ = tx.Rollback() }()
 	// Outstanding children require owner reconciliation before program settlement.
 	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM invocation_program_executions WHERE program_id=? AND state IN ('prepared','waiting','running'))+(SELECT count(*) FROM invocation_program_progress WHERE program_id=? AND state='running')`, programID, programID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, unsettledChildrenSQL, programID, programID).Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {
@@ -165,7 +163,7 @@ func (r *SQLRecorder) SettleProgram(ctx context.Context, programID string, in to
 	if err := chargeProgramTrace(ctx, tx, programID, 1, int64(len(in.State)+len(in.StopCode)+len(in.DetailReference)+32), traceChargeProgramSettlement); err != nil {
 		return err
 	}
-	transition, err := tx.ExecContext(ctx, `UPDATE invocation_programs SET state=?,status_code=?,stop_code=?,detail_ref=?,settled_at=? WHERE id=? AND state IN ('running','waiting')`, in.State, in.Status, in.StopCode, in.DetailReference, time.Now().UTC().Format(time.RFC3339Nano), programID)
+	transition, err := tx.ExecContext(ctx, settleProgramSQL, in.State, in.Status, in.StopCode, in.DetailReference, time.Now().UTC().Format(time.RFC3339Nano), programID)
 	if err != nil {
 		return err
 	}
@@ -189,3 +187,15 @@ func oneProgramTransition(result sql.Result) error {
 	}
 	return nil
 }
+
+//go:embed settle_program.sql
+var settleProgramSQL string
+
+//go:embed unsettled_children.sql
+var unsettledChildrenSQL string
+
+//go:embed close_consumers.sql
+var closeConsumersSQL string
+
+//go:embed settle_child.sql
+var settleChildSQL string

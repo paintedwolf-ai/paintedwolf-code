@@ -12,16 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-)
-
-const (
-	// ToolResultTooLargeCode rejects oversized output without a truncation receipt.
-	ToolResultTooLargeCode = "TOOL_RESULT_TOO_LARGE"
-	// ToolOutputSpillCapExceededCode refuses incomplete whole-observation retention.
-	ToolOutputSpillCapExceededCode = "TOOL_OUTPUT_SPILL_CAP_EXCEEDED"
-	// ToolOutputSpillUnavailableCode refuses lossy delivery when recovery storage failed.
-	ToolOutputSpillUnavailableCode = "TOOL_OUTPUT_SPILL_UNAVAILABLE"
 )
 
 // WireSpillOutcome is the host decision for inline preview vs on-disk spill.
@@ -32,7 +24,7 @@ type WireSpillOutcome struct {
 	SpillCapped   bool
 	OriginalBytes int
 	SpillBytes    int
-	RejectCode    string
+	RejectCode    policycode.Code
 	RejectData    map[string]any
 }
 
@@ -55,7 +47,7 @@ func HasTruncationReceipt(content string) bool {
 		}
 	}
 	banner, _ := obj["truncation_banner"].(string)
-	return strings.Contains(banner, "TOOL_SURVEY_BYTE_CLAMPED")
+	return strings.Contains(banner, policycode.ToolSurveyByteClamped.String())
 }
 
 // IsStructuredToolJSON reports whether content carries a parseable JSON object body.
@@ -75,8 +67,8 @@ func WireSpillToolOutput(ctx context.Context, hostDataDir string, content Screen
 	out.Truncated = true
 	out.Preview = truncateInline(body, maxBytes)
 	out = writeSpill(ctx, out, hostDataDir, body, LineAddressableToolJSON(body), maxSpillBytes, false)
-	if out.RejectCode == "" && out.SpillPath == "" {
-		out.RejectCode = ToolOutputSpillUnavailableCode
+	if out.RejectCode.IsZero() && out.SpillPath == "" {
+		out.RejectCode = policycode.ToolOutputSpillUnavailable
 		out.RejectData = map[string]any{"bytes": len(body)}
 		out.Preview = ""
 	}
@@ -87,12 +79,17 @@ func WireSpillToolOutput(ctx context.Context, hostDataDir string, content Screen
 		} else if fitted, ok := FitWireJSON(residue, maxBytes); ok {
 			out.Preview = fitted
 		} else {
-			out.RejectCode = ToolResultTooLargeCode
-			out.RejectData = map[string]any{"bytes": len(body), "cap": maxBytes, "reason": "structured_residue_overflow"}
+			out.RejectCode = policycode.ToolResultTooLarge
+			out.RejectData = TooLargeRejectData(len(body), maxBytes, "structured_residue_overflow")
 			out.Preview = ""
 		}
 	}
 	return out
+}
+
+// TooLargeRejectData constructs the structured reject data for TOOL_RESULT_TOO_LARGE.
+func TooLargeRejectData(bytes, cap int, reason string) map[string]any {
+	return map[string]any{"bytes": bytes, "cap": cap, "reason": reason}
 }
 
 // WireSpillOverlayPromote keeps the compact preview and retains the screened result at a content address.
@@ -148,7 +145,7 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 	}
 	spillPayload, capped, reject := spillPayloadForWrite(payload, maxSpillBytes, requireWhole)
 	if reject {
-		out.RejectCode = ToolOutputSpillCapExceededCode
+		out.RejectCode = policycode.ToolOutputSpillCapExceeded
 		out.RejectData = map[string]any{
 			"bytes": len(body),
 			"cap":   EffectiveMaxSpillFileBytes(maxSpillBytes),

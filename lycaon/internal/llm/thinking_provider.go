@@ -9,12 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // thinkingPolicyProvider resolves once outside retries and the outbound screen.
 type thinkingPolicyProvider struct {
 	modelcall.Provider
 	registry *Registry
+	rules    *providerprofile.CatalogRules
 }
 
 func (p *thinkingPolicyProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -42,8 +44,14 @@ func (p *thinkingPolicyProvider) streamAdmitted(ctx context.Context, req modelca
 }
 
 func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.CompletionRequest, declared *modelinfo.Entry) (modelcall.CompletionRequest, error) {
+	if req.CatalogRules == nil && p.rules != nil {
+		req.CatalogRules = p.rules
+	}
 	req.ThinkingOverride = nil
 	req.ThinkingOverrideStyle = ""
+	if p.registry == nil {
+		return req, nil
+	}
 	overrides, ok := thinkingPolicyFromContext(ctx)
 	if !ok {
 		store := p.registry.thinkingPolicy.Load()
@@ -64,7 +72,7 @@ func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.Comp
 		if override.ProviderID != p.ID() || override.Model != model {
 			continue
 		}
-		if override.Mode == "application" {
+		if override.Mode == api.ThinkingModeApplication {
 			return req, nil
 		}
 		// Offline rendering uses only the configured serving model and never discovery.
@@ -84,7 +92,7 @@ func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.Comp
 			return req, err
 		}
 		req.ThinkingOverride = &override
-		req.ThinkingOverrideStyle = modelcall.ResolveModelThinking(p.Profile(), entry, model).Style
+		req.ThinkingOverrideStyle = modelcall.ResolveModelThinkingWith(req.EffectiveCatalogRules(), p.Profile(), entry, model).Style
 		return req, nil
 	}
 	return req, nil
@@ -125,7 +133,7 @@ func validateThinkingRequest(profile providerprofile.Profile, entry modelinfo.En
 
 func (s *Service) validateThinkingPolicy(ctx context.Context, overrides, previous []modelcall.ThinkingOverride) error {
 	for _, override := range overrides {
-		if override.Mode == "application" {
+		if override.Mode == api.ThinkingModeApplication {
 			continue
 		}
 		// Allow repairing one stale entry without requiring every other saved
@@ -160,10 +168,10 @@ func (s *Service) validateThinkingPolicy(ctx context.Context, overrides, previou
 }
 
 func acceptsThinkingCapabilities(c modelinfo.ThinkingCapabilities, o modelcall.ThinkingOverride) error {
-	if o.Mode == "application" {
+	if o.Mode == api.ThinkingModeApplication {
 		return nil
 	}
-	if c.State != "supported" {
+	if c.State != api.ThinkingCapabilityStateSupported {
 		return fmt.Errorf("supported thinking settings are %s", c.State)
 	}
 	switch {

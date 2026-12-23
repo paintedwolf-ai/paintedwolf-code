@@ -344,6 +344,13 @@ func buildExtIndex() {
 	extIndex = idx
 }
 
+// IsProseFilename reports whether filename's extension belongs to a linguist
+// prose language (documentation and plain text).
+func IsProseFilename(filename string) bool {
+	_, ok := linguistProseExtensions[strings.ToLower(path.Ext(filename))]
+	return ok
+}
+
 // DetectLanguage returns the LangEntry for a filename, or nil if unknown.
 // Checks in order: exact filename match (linguist), registry extensions,
 // then linguist extended extensions. Exact filenames take priority over

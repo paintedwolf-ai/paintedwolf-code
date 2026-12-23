@@ -4,6 +4,7 @@ import type {
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusUnsettled, isWorkerStatusUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
@@ -47,16 +48,6 @@ export function workerReviewedResultHandle(
   return worker?.review_of?.trim() || meta?.review_of?.trim() || undefined;
 }
 
-function workerStillRunning(worker?: WorkerTask): boolean {
-  if (!worker) return false;
-  return (
-    worker.status === "running" ||
-    worker.status === "pending" ||
-    worker.status === "waiting" ||
-    worker.status === "held"
-  );
-}
-
 /**
  * The audit for one job: the round summary's when it names that job, else the
  * worker row's when the row is that job. The job is the one selected, else the
@@ -98,7 +89,7 @@ export function buildWorkerEvidenceFallbackView(
   const grounding = resolveCitationGrounding(meta, worker, jobId);
   if (citationGroundingPresent(grounding)) return undefined;
 
-  if (worker?.status === "failed" || worker?.status === "canceled") {
+  if (isWorkerStatusUnsuccessful(worker?.status)) {
     const failure = workerFailureDisplay(worker);
     return {
       jobId,
@@ -109,7 +100,7 @@ export function buildWorkerEvidenceFallbackView(
     };
   }
 
-  if (workerStillRunning(worker)) {
+  if (isWorkerStatusUnsettled(worker?.status)) {
     return pendingView(jobId, "Verification pending", [
       "Runs when the worker finishes and the host checks summary citations against tool history.",
     ]);

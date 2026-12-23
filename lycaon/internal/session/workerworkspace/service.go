@@ -12,8 +12,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const TaskScopeReadMutationDeniedCode = "TASK_SCOPE_READ_MUTATION_DENIED"
-
 type Sessions interface {
 	Get(context.Context, string) (*api.Session, error)
 }

@@ -37,7 +37,7 @@ start_engine() {
     if BASE="$(upgrade_owned_base "${CONFIG}" "${UPGRADE_CHILD_PID}")" &&
        body="$(curl -sf --max-time 2 "${BASE}/health")"; then
       status="$(jq -r '.status // empty' <<<"${body}")"
-      [[ "${status}" == "ok" || "${status}" == "degraded" ]] && return 0
+      upgrade_store_serving "${status}" && return 0
       [[ "${status}" == "recovery" ]] && return 1
     fi
     kill -0 "${UPGRADE_CHILD_PID}" 2>/dev/null || return 1

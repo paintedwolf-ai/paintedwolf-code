@@ -3,7 +3,6 @@ package observability
 import (
 	"crypto/sha256"
 	"encoding/base64"
-	"sync"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,41 +11,80 @@ import (
 // the reference costs more than the text it saves.
 const bodyRefRunes = 512
 
-// maxBodyRefs bounds the digests one process remembers.
+// maxBodyRefs bounds the digests one capture file remembers.
 const maxBodyRefs = 4096
 
 // bodyRefs tracks long bodies already written to the current capture file.
+// Callers synchronize access under the owning log's lock.
 type bodyRefs struct {
-	mu   sync.Mutex
-	seen map[string]struct{}
+	limit int
+	seen  map[string]struct{}
 	// order tracks insertion so the oldest digest is evicted first.
 	order []string
 }
 
-var captureBodies = &bodyRefs{seen: map[string]struct{}{}}
+func newBodyRefs(limit int) *bodyRefs {
+	if limit <= 0 {
+		limit = maxBodyRefs
+	}
+	return &bodyRefs{
+		limit: limit,
+		seen:  make(map[string]struct{}),
+	}
+}
 
-// claim records a digest and reports whether this is its first sighting.
-func (b *bodyRefs) claim(digest string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if _, ok := b.seen[digest]; ok {
+func (b *bodyRefs) clear() {
+	b.seen = make(map[string]struct{})
+	b.order = nil
+}
+
+// stagedBodyRefs holds provisional digest claims for one record until its write succeeds.
+type stagedBodyRefs struct {
+	base  *bodyRefs
+	seen  map[string]struct{}
+	order []string
+}
+
+func (b *bodyRefs) stage() *stagedBodyRefs {
+	return &stagedBodyRefs{base: b}
+}
+
+// claim records a provisional digest and reports whether this is its first sighting.
+func (s *stagedBodyRefs) claim(digest string) bool {
+	if s.base != nil {
+		if _, ok := s.base.seen[digest]; ok {
+			return false
+		}
+	}
+	if _, ok := s.seen[digest]; ok {
 		return false
 	}
-	if len(b.order) >= maxBodyRefs {
-		delete(b.seen, b.order[0])
-		b.order = b.order[1:]
+	if s.seen == nil {
+		s.seen = make(map[string]struct{})
 	}
-	b.seen[digest] = struct{}{}
-	b.order = append(b.order, digest)
+	s.seen[digest] = struct{}{}
+	s.order = append(s.order, digest)
 	return true
 }
 
-// resetCaptureBodyRefs clears references when the capture file rotates.
-func resetCaptureBodyRefs() {
-	captureBodies.mu.Lock()
-	defer captureBodies.mu.Unlock()
-	captureBodies.seen = map[string]struct{}{}
-	captureBodies.order = nil
+// commit merges provisional claims into the base set, evicting oldest entries past its bound.
+func (s *stagedBodyRefs) commit() {
+	if s.base == nil || len(s.order) == 0 {
+		return
+	}
+	for _, digest := range s.order {
+		if _, ok := s.base.seen[digest]; ok {
+			continue
+		}
+		if len(s.base.order) >= s.base.limit {
+			delete(s.base.seen, s.base.order[0])
+			s.base.order = s.base.order[1:]
+		}
+		s.base.seen[digest] = struct{}{}
+		s.base.order = append(s.base.order, digest)
+	}
+	s.seen = nil
+	s.order = nil
 }
 
 func bodyDigest(s string) string {
@@ -54,25 +92,31 @@ func bodyDigest(s string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-// dedupeMessageBodies references repeated, already-redacted bodies by digest.
-func dedupeMessageBodies(msgs []api.Message) []api.Message {
-	for i := range msgs {
-		msgs[i].Content = referenceOrBody(msgs[i].Content)
-		if msgs[i].ToolResult != nil {
-			clone := *msgs[i].ToolResult
-			clone.Content = referenceOrBody(clone.Content)
-			msgs[i].ToolResult = &clone
-		}
+// dedupeMessageBodies returns a copy of msgs with repeated, already-redacted
+// bodies replaced by digest references against refs.
+func dedupeMessageBodies(msgs []api.Message, refs *stagedBodyRefs) []api.Message {
+	if len(msgs) == 0 {
+		return msgs
 	}
-	return msgs
+	out := make([]api.Message, len(msgs))
+	for i, msg := range msgs {
+		msg.Content = refs.referenceOrBody(msg.Content)
+		if msg.ToolResult != nil {
+			clone := *msg.ToolResult
+			clone.Content = refs.referenceOrBody(clone.Content)
+			msg.ToolResult = &clone
+		}
+		out[i] = msg
+	}
+	return out
 }
 
-func referenceOrBody(content string) string {
+func (s *stagedBodyRefs) referenceOrBody(content string) string {
 	if len([]rune(content)) < bodyRefRunes {
 		return content
 	}
 	digest := bodyDigest(content)
-	if captureBodies.claim(digest) {
+	if s.claim(digest) {
 		return content + "\n[capture-body " + digest + "]"
 	}
 	return "[capture-body " + digest + " — identical to its first appearance in this file]"

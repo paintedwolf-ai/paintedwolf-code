@@ -127,7 +127,7 @@ func TestIncompleteDeliveryWindowSurvivesReopenWithoutChangingExecution(t *testi
 		testutil.FailErr(t, "close output lifetime", lifetime.Close(t.Context()))
 	}()
 	input, output := io.Pipe()
-	failure := &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: 1048576, Observed: 1048577}
+	failure := &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: 1048576, Observed: 1048577}
 	go func() { _, _ = output.Write([]byte("prefix\n")); _ = output.CloseWithError(failure) }()
 	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(input), tooloutput.StreamSpillOptions{Store: store, ClaimID: f.program + ":stdout", MaximumBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain incomplete output", err)
@@ -135,7 +135,7 @@ func TestIncompleteDeliveryWindowSurvivesReopenWithoutChangingExecution(t *testi
 	ref := "output:program:" + f.program + ":stdout"
 	_, err = lifetime.Attach(t.Context(), f.program, invocation.RetainedOutput{Stream: "stdout", Reference: ref, Complete: false}, spill)
 	testutil.FailErr(t, "attach incomplete output", err)
-	window := wire.CommandProgramOutputWindow{Stream: "stdout", Ref: ref, OutputPath: "@output/" + f.program + ".stdout", TotalBytes: 7, TotalLines: 1, Complete: false, InlineBudgetBytes: 12 << 10, Limit: &wire.CommandProgramOutputLimit{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: failure.Account, Maximum: failure.Maximum, Observed: failure.Observed}}
+	window := wire.CommandProgramOutputWindow{Stream: "stdout", Ref: ref, OutputPath: "@output/" + f.program + ".stdout", TotalBytes: 7, TotalLines: 1, Complete: false, InlineBudgetBytes: 12 << 10, Limit: &wire.CommandProgramOutputLimit{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: failure.LimitID, Maximum: failure.Maximum, Observed: failure.Observed}}
 	testutil.FailErr(t, "attach partial delivery facts", lifetime.AttachDeliveryWindow(t.Context(), f.program, window))
 	reopened := invocation.NewSQLRecorder(f.database)
 	after, err := reopened.ReadProgramPage(t.Context(), f.session, f.program, "", 10)
@@ -230,7 +230,7 @@ type mappingQuota struct {
 
 func (q *mappingQuota) Reserve(ctx context.Context, amount int64) (func(), error) {
 	if amount > q.maximum {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "working_memory", Maximum: q.maximum, Observed: amount}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "evaluation_memory_bytes", Maximum: q.maximum, Observed: amount}
 	}
 	return q.outputQuota.Reserve(ctx, amount)
 }

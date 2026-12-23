@@ -3,8 +3,8 @@ package review
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -67,7 +67,7 @@ func (m *Verdicts) validateReviewSubmission(ctx context.Context, active *api.Wor
 			if evalErr != nil {
 				return reviewValidation{}, evalErr
 			}
-			if eval.Code != "" {
+			if !eval.Code.IsZero() {
 				out.Valid = false
 				out.GroundingCode = eval.Code
 				out.UngroundedCount = eval.UngroundedCount

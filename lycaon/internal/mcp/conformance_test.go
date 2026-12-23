@@ -2,12 +2,13 @@ package mcp
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -45,8 +46,8 @@ func TestConfinedMCPSeamConformance(t *testing.T) {
 
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_coded", nil)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
-		t.Fatalf("err = %v want %sFIXTURE_MCP_DENIED", err, MCPServerCodePrefix)
+	if tr == nil || tr.Code != policycode.McpToolError || tr.MCPServerCode != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
+		t.Fatalf("err = %v want %s with server code %sFIXTURE_MCP_DENIED", err, policycode.McpToolError, MCPServerCodePrefix)
 	}
 	if got := oar.MCPMachineErrorCode(err); got != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
 		t.Fatalf("mcp_error_code = %q", got)
@@ -54,10 +55,10 @@ func TestConfinedMCPSeamConformance(t *testing.T) {
 
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_plain", nil)
 	tr = toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != GenericMCPRejectCode {
-		t.Fatalf("err = %v want %s", err, GenericMCPRejectCode)
+	if tr == nil || tr.Code != policycode.McpToolError {
+		t.Fatalf("err = %v want %s", err, policycode.McpToolError)
 	}
-	if got := oar.MCPMachineErrorCode(err); got != GenericMCPRejectCode {
+	if got := oar.MCPMachineErrorCode(err); got != policycode.McpToolError.String() {
 		t.Fatalf("mcp_error_code = %q", got)
 	}
 }

@@ -1,0 +1,411 @@
+package sessions
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// TestCredentialDuplicateNotificationsVsGenuineLossControl verifies:
+//   - >=75 actual covered duplicate notifications interleaved with per-producer
+//     and mixed churn add zero extra discovery walks (asserted per producer and mixed).
+//   - >=75 genuine loss notifications with corresponding LossEpoch advances
+//     within one controlled admission episode distinguish the 2 in-repair
+//     invalidations, dispatch ZERO HTTP requests to a real recipient while
+//     degraded, and recover cleanly once coverage restores.
+//   - Holding delivery on one stream after epoch reservation while the other
+//     stream progresses proves the delay with a barrier, observes the pre-cut
+//     value first, and never dispatches a stale HTTP send after post-observation
+//     rotation.
+func TestCredentialDuplicateNotificationsVsGenuineLossControl(t *testing.T) {
+	t.Run("75-covered-duplicates-interleaved-per-producer-and-mixed", runCoverageCoveredDuplicatesMatrix)
+	t.Run("75-genuine-loss-transitions-and-real-recipient-zero-dispatch", runCoverageGenuineLossControl)
+	t.Run("delayed-single-stream-delivery-and-post-observation-rotation", runCoverageDelayedSingleStreamControl)
+}
+
+func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	buildEightDirFixture(t, root)
+	var scanCalls atomic.Int64
+	files.index.onScan = func(_, _ string) { scanCalls.Add(1) }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		repochange.CloseRoot(root)
+	})
+
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+	testutil.WaitFor(t, "credential watcher complete", func() bool {
+		return repochange.CredentialCoverage(root).Complete
+	})
+	afterBaselineScans := scanCalls.Load()
+	beforeCounters := rootCounters(files, "proj-1", "r1")
+	if beforeCounters.Passes != 1 {
+		t.Fatalf("initial counters = %+v, want passes=1", beforeCounters)
+	}
+
+	var totalDuplicates, totalChurn int
+	prevEpoch := beforeCounters.Epoch
+
+	// Exercise each producer alone interleaved with covered duplicates,
+	// asserting zero extra walks and an advancing committed epoch per producer.
+	producers := []struct {
+		name string
+		src  repochange.Source
+	}{
+		{name: "watcher", src: repochange.SourceWatcher},
+		{name: "mutation", src: repochange.SourceMutation},
+		{name: "git_host", src: repochange.SourceGitHost},
+	}
+	for _, p := range producers {
+		for range 20 {
+			repochange.NotifyCoverageResync(t.Context(), root)
+			totalDuplicates++
+			repochange.Notify(t.Context(), repochange.Event{
+				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: p.src,
+				Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+			})
+			totalChurn++
+		}
+		testutil.FailErr(t, "await after "+p.name+" interleaved burst", awaitCredentials(t.Context(), files))
+		if got := scanCalls.Load(); got != afterBaselineScans {
+			t.Fatalf("producer %s interleaved with duplicates caused extra walks: before=%d after=%d", p.name, afterBaselineScans, got)
+		}
+		c := rootCounters(files, "proj-1", "r1")
+		if c.Passes != 1 || c.Epoch <= prevEpoch {
+			t.Fatalf("producer %s counters = %+v, want passes=1 epoch>%d", p.name, c, prevEpoch)
+		}
+		prevEpoch = c.Epoch
+	}
+
+	// Mixed producers interleaved with covered duplicates.
+	for i := range 20 {
+		repochange.NotifyCoverageResync(t.Context(), root)
+		totalDuplicates++
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: producers[i%len(producers)].src,
+			Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+		})
+		totalChurn++
+	}
+	if totalDuplicates < 75 || totalChurn < 75 {
+		t.Fatalf("unexpected matrix counts: duplicates=%d churn=%d", totalDuplicates, totalChurn)
+	}
+	testutil.FailErr(t, "await after mixed interleaved burst", awaitCredentials(t.Context(), files))
+	if got := scanCalls.Load(); got != afterBaselineScans {
+		t.Fatalf("mixed interleaved burst caused extra walks: before=%d after=%d", afterBaselineScans, got)
+	}
+	afterCounters := rootCounters(files, "proj-1", "r1")
+	if afterCounters.Passes != 1 || afterCounters.Epoch <= prevEpoch {
+		t.Fatalf("mixed counters = %+v, want passes=1 epoch>%d", afterCounters, prevEpoch)
+	}
+}
+
+func runCoverageGenuineLossControl(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+
+	files, rt := coverageCredentialRuntime(t)
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
+	buildEightDirFixture(t, root)
+
+	var lossEpoch, incarnation atomic.Uint64
+	incarnation.Store(201)
+	var injectInRepairLoss atomic.Bool
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{
+			Watching: true, Registered: true, Complete: true,
+			Incarnation: incarnation.Load(), LossEpoch: lossEpoch.Load(),
+		}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+
+	var bodyMu sync.Mutex
+	var bodies []string
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
+		bodyMu.Lock()
+		bodies = append(bodies, body)
+		bodyMu.Unlock()
+	})
+	coordProvider := buildCoverageScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+
+	// Deliver >=75 genuine loss notifications, each advancing LossEpoch, into
+	// one controlled admission episode, then inject 2 distinct in-repair
+	// invalidations during onScan.
+	var invalidatedWalks, inRepairInvalidations, genuineLossTransitions atomic.Int64
+	injectInRepairLoss.Store(true)
+	files.index.onScan = func(_, rel string) {
+		if rel == "." && injectInRepairLoss.Load() {
+			invalidatedWalks.Add(1)
+			inRepairInvalidations.Add(1)
+			lossEpoch.Add(1)
+			genuineLossTransitions.Add(1)
+		}
+	}
+	const preAdmissionLossEvents = 75
+	for range preAdmissionLossEvents {
+		lossEpoch.Add(1)
+		genuineLossTransitions.Add(1)
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+			Changes: []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
+		})
+	}
+
+	const lossSentinel = "coverage-loss-recovery-sentinel-2026"
+	req := modelcall.CompletionRequest{
+		Model:    "claude-opus-4-7",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-loss", RootSessionID: "sess-loss", CallID: "call-loss-1"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Degraded check " + lossSentinel + " synthetic-value-a-9901"}},
+	}
+	_, err := coordProvider.Complete(t.Context(), req)
+	if !isCoverageFailure(err) {
+		t.Fatalf("degraded provider Complete = %v, want coverage failure", err)
+	}
+	if coordCount.Load() != 0 {
+		t.Fatalf("degraded admission dispatched %d HTTP requests, want 0", coordCount.Load())
+	}
+	if got := invalidatedWalks.Load(); got != maxInvalidatedRepairs {
+		t.Fatalf("invalidated repair walks = %d, want %d", got, maxInvalidatedRepairs)
+	}
+	if got := inRepairInvalidations.Load(); got != maxInvalidatedRepairs {
+		t.Fatalf("in-repair invalidations = %d, want %d", got, maxInvalidatedRepairs)
+	}
+	if got := genuineLossTransitions.Load(); got < preAdmissionLossEvents+int64(maxInvalidatedRepairs) {
+		t.Fatalf("genuine loss transitions = %d, want >= %d", got, preAdmissionLossEvents+int64(maxInvalidatedRepairs))
+	}
+
+	// Repeat degraded admission through real recipient: still zero dispatch and zero auto-restart.
+	_, err2 := coordProvider.Complete(t.Context(), req)
+	if !isCoverageFailure(err2) || coordCount.Load() != 0 || invalidatedWalks.Load() != maxInvalidatedRepairs {
+		t.Fatalf("second degraded admission: err=%v http=%d walks=%d", err2, coordCount.Load(), invalidatedWalks.Load())
+	}
+
+	// Restore coverage and verify clean recovery + redaction on real HTTP recipient.
+	injectInRepairLoss.Store(false)
+	incarnation.Add(1)
+	_, recErr := coordProvider.Complete(t.Context(), req)
+	testutil.FailErr(t, "recovered provider Complete", recErr)
+	if coordCount.Load() != 1 {
+		t.Fatalf("recovered HTTP count = %d, want 1", coordCount.Load())
+	}
+	bodyMu.Lock()
+	gotBody := bodies[0]
+	bodyMu.Unlock()
+	if !strings.Contains(gotBody, lossSentinel) {
+		t.Fatalf("recovered HTTP body missing positive payload sentinel %q (len=%d)", lossSentinel, len(gotBody))
+	}
+	if strings.Contains(gotBody, "synthetic-value-a-9901") {
+		t.Fatalf("recovered HTTP body leaked synthetic secret (len=%d)", len(gotBody))
+	}
+}
+
+func runCoverageDelayedSingleStreamControl(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+
+	// Register credential-stream delivery barrier BEFORE starting credentialIndex
+	// so holding this barrier blocks ONLY credential-stream delivery after epoch
+	// reservation while the worktree stream continues progressing freely.
+	var holdCred atomic.Bool
+	credHeld := make(chan struct{})
+	releaseCredCh := make(chan struct{})
+	releaseCred := sync.OnceFunc(func() { close(releaseCredCh) })
+	var holdCredOnce sync.Once
+	unregCred := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
+		if holdCred.Load() {
+			holdCredOnce.Do(func() { close(credHeld) })
+			<-releaseCredCh
+		}
+	})
+	t.Cleanup(unregCred)
+
+	files, rt := coverageCredentialRuntime(t)
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
+	buildEightDirFixture(t, root)
+	sendEnteredInternalWait := credentialWaitEntered(t, "r1", "call-rot")
+	files.startCredentialIndex()
+	// Register closeCredentialIndex BEFORE releaseCred so LIFO t.Cleanup always
+	// releases the delivery barrier before shutting down the index on any failure.
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+	t.Cleanup(releaseCred)
+
+	var worktreeObserved atomic.Int64
+	unregWT := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if gitrepo.CanonicalDir(ev.ProjectDir) != root || ev.Source != repochange.SourceMutation {
+			return
+		}
+		for _, ch := range ev.Changes {
+			if ch.Path == "status.md" {
+				worktreeObserved.Add(1)
+				return
+			}
+		}
+	})
+	t.Cleanup(unregWT)
+
+	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer initCancel()
+	testutil.FailErr(t, "initial cold await", awaitCredentials(initCtx, files))
+	testutil.WaitFor(t, "credential watcher complete", func() bool {
+		return repochange.CredentialCoverage(attachedRoot).Complete
+	})
+
+	// 1. Write the pre-cut value and prove the native watcher delivered it into
+	// harvest before rotating, so the first read cannot satisfy the rotation check.
+	envPath := filepath.Join(root, "worktrees", "a", "deep", ".env")
+	const preCutSecret = "pre-cut-value-4411"
+	testutil.FailErr(t, "pre-cut edit", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+preCutSecret+"\n"), 0o600))
+	testutil.WaitFor(t, "pre-cut secret observed in harvest", func() bool {
+		if awaitCredentials(t.Context(), files) != nil {
+			return false
+		}
+		return activeCredentialSecrets(files, "proj-1")[preCutSecret]
+	})
+
+	// 2. Arm the credential-stream hold before the rotated write, so its
+	// native delivery reserves the credential epoch and then waits.
+	holdCred.Store(true)
+	const rotatedSecret = "post-cut-rotated-7741"
+	testutil.FailErr(t, "post-observation rotation", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+rotatedSecret+"\n"), 0o600))
+	awaitClosedBounded(t, "credential stream delivery held after epoch reservation", credHeld, 5*time.Second)
+
+	// 3. Prove the OTHER stream (worktree stream) progresses while credential
+	// delivery is held. Enclose the synchronous Notify itself inside the bounded
+	// harness so serialized streams fail cleanly instead of hanging.
+	beforeWT := worktreeObserved.Load()
+	wtNotifyDone := make(chan struct{})
+	go func() {
+		defer close(wtNotifyDone)
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
+			Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+		})
+	}()
+	t.Cleanup(func() {
+		releaseCred()
+		select {
+		case <-wtNotifyDone:
+		case <-time.After(5 * time.Second):
+			t.Error("worktree notify goroutine did not exit within cleanup bound")
+		}
+	})
+	awaitClosedBounded(t, "worktree stream notify returned while credential stream held", wtNotifyDone, 5*time.Second)
+	testutil.WaitFor(t, "worktree stream observed status.md mutation while credential stream held", func() bool {
+		return worktreeObserved.Load() > beforeWT
+	})
+
+	// 4. Start screened HTTP send with the internal attributed credentialIndex
+	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
+	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
+	// and releasing delivery.
+	assertCoverageDelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, releaseCred)
+}
+
+func assertCoverageDelayedSendRedactsRotatedSecret(
+	t *testing.T,
+	rt *security.Runtime,
+	rotatedSecret string,
+	sendEnteredInternalWait <-chan struct{},
+	releaseCred func(),
+) {
+	t.Helper()
+	var bodyMu sync.Mutex
+	var bodies []string
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
+		bodyMu.Lock()
+		bodies = append(bodies, body)
+		bodyMu.Unlock()
+	})
+	coordProvider := buildCoverageScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+	sendCtx, sendCancel := context.WithCancel(t.Context())
+	sendDone := make(chan error, 1)
+	sendFinished := make(chan struct{})
+	const delayedSentinel = "coverage-delayed-stream-sentinel-2026"
+	go func() {
+		defer close(sendFinished)
+		callCtx := observability.WithCallIdentity(sendCtx, observability.CallIdentity{
+			CallID:  "call-rot",
+			Role:    observability.CallRoleCoordinator,
+			Purpose: "coverage_delayed_single_stream",
+		})
+		_, err := coordProvider.Complete(callCtx, modelcall.CompletionRequest{
+			Model:    "claude-opus-4-7",
+			Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-rot", RootSessionID: "sess-rot", CallID: "call-rot"},
+			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Verify post-cut rotation " + delayedSentinel + " " + rotatedSecret}},
+		})
+		sendDone <- err
+	}()
+	// Registered after coordSrv and closeCredentialIndex so LIFO cleanup releases
+	// the hold, cancels the send, and joins sendFinished before server/index close.
+	t.Cleanup(func() {
+		releaseCred()
+		sendCancel()
+		select {
+		case <-sendFinished:
+		case <-time.After(5 * time.Second):
+			t.Error("screened send goroutine did not exit within cleanup bound")
+		}
+	})
+	select {
+	case <-sendEnteredInternalWait:
+	case err := <-sendDone:
+		t.Fatalf("screened send exited before entering internal credential root wait (err=%v, http=%d)", err, coordCount.Load())
+	case <-time.After(5 * time.Second):
+		t.Fatal("screened send did not reach internal credential root wait within timeout")
+	}
+	select {
+	case err := <-sendDone:
+		t.Fatalf("screened send completed prematurely while credential stream delivery was held (err=%v, http=%d)", err, coordCount.Load())
+	default:
+	}
+	if coordCount.Load() != 0 {
+		t.Fatalf("stale HTTP request dispatched while credential stream delivery was held: count=%d", coordCount.Load())
+	}
+
+	releaseCred()
+	select {
+	case err := <-sendDone:
+		testutil.FailErr(t, "screened send after single-stream delay release", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("screened send did not complete within 15s after single-stream delay release")
+	}
+	if coordCount.Load() != 1 {
+		t.Fatalf("HTTP count after release = %d, want 1", coordCount.Load())
+	}
+	bodyMu.Lock()
+	gotBody := bodies[len(bodies)-1]
+	bodyMu.Unlock()
+	if !strings.Contains(gotBody, delayedSentinel) {
+		t.Fatalf("post-release HTTP body missing positive payload sentinel %q (len=%d)", delayedSentinel, len(gotBody))
+	}
+	if strings.Contains(gotBody, rotatedSecret) {
+		t.Fatalf("post-observation rotated credential leaked into final serialized HTTP body (len=%d)", len(gotBody))
+	}
+}

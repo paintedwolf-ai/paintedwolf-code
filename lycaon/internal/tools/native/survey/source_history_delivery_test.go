@@ -167,3 +167,5 @@ func (r *deliveredRecorder) Authored(context.Context, tools.AuthoredCredentialVa
 }
 
 func (*deliveredRecorder) ForgetProject(context.Context, string) error { return nil }
+
+func (*deliveredRecorder) RetryCoverage(string) {}

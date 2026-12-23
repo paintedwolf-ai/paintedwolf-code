@@ -6,6 +6,11 @@ import (
 	"unsafe"
 )
 
+// ProcessHandleGauge is the runtime gauge name for native process handles.
+const ProcessHandleGauge = "process_handles"
+
+const watchReservesProcessSlots = true
+
 var processHandleCount = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
 
 // ObserveNative reads the current process handles from the operating system.

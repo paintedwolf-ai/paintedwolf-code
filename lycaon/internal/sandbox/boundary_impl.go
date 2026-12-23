@@ -16,7 +16,8 @@ import (
 // ErrToolNotAllowedByProfile classifies a profile allow-list rejection.
 var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
-// MergeReconcileAllowlister permits coordinator writes on active overlay-promote conflict paths.
+// MergeReconcileAllowlister permits writes on active overlay-promote conflict
+// paths by a profile that declares merge_reconcile_writes.
 // Implemented by session.Manager; wired from app (sandbox must not import session).
 type MergeReconcileAllowlister interface {
 	Allowed(sessionID, relPath string) bool
@@ -236,7 +237,7 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	scope := resolveScope(ctx, prof.WriteGlobs)
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
-		if len(scope.patterns) == 0 || profileID != "coordinator" || b.mergeReconcile == nil ||
+		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
 			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
 			return newOutsideWriteScope(relPath, profileID)
 		}

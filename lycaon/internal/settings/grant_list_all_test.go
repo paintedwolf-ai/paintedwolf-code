@@ -22,7 +22,7 @@ func TestListGrantsUnqualifiedReturnsTaskLeasesAcrossChats(t *testing.T) {
 		return hitl.ApprovalGrant{
 			ID:            id,
 			Scope:         hitl.ApprovalGrantScopeChat,
-			Predicate:     hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryTool), Pattern: "read"},
+			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: "read"},
 			ChatSessionID: chat,
 			Title:         "Allow read for this chat",
 			Coverage:      "the read tool",

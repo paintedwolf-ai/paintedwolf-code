@@ -1,0 +1,8 @@
+# WatchPresentationState: stored in watch_presentation_claims.state.
+name: WatchPresentationState
+go_package: lycaon/internal/db
+go_const_prefix: WatchPresentationState
+description: The state of a watch presentation claim.
+values:
+  - id: queued
+  - id: admitted

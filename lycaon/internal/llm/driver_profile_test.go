@@ -46,7 +46,6 @@ func TestNewProviderForEntryDispatch(t *testing.T) {
 		{"cerebras profile discovery", "cerebras", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
 		{"doubleword discovery", "doubleword", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
 		{"openai-compatible default", "openai-compatible", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
-		{"unknown kind falls back to openai", "totally-new", "*openaicompat.Provider", providerprofile.DiscoveryConfigured, modelinfo.ThinkStyleEffortLevels},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,0 +1,16 @@
+# InvocationEvidencePolicy: stored in invocation_receipts.evidence_policy and
+# carried by InvocationReceipt.evidence_policy. The toolcontract constants and
+# the OpenAPI schema are generated from this file.
+name: InvocationEvidencePolicy
+go_package: lycaon/internal/toolcontract
+openapi: true
+go_type: EvidencePolicy
+go_const_prefix: Evidence
+description: The proof a settled tool call keeps.
+values:
+  - id: result
+  - id: commit
+  - id: journal
+  - id: job
+  - id: attempt
+  - id: control

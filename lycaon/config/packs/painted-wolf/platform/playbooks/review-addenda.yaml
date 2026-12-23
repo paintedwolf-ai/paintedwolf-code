@@ -2,7 +2,7 @@ id: review-addenda
 extends: worker-leg-default
 description: "Review checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["review_test", "review"]
 checklist:
   - "Read changed files from brief"

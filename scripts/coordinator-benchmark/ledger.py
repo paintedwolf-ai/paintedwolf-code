@@ -3,10 +3,21 @@ from datetime import datetime
 from decimal import Decimal
 import json
 import pathlib
-import re
-from episode_evidence import read, member
+import sys
 
-OUTCOMES = pathlib.Path('worker-scripts') / 'outcomes'
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+WORKER_STATUS_CANCELED = vocab_catalog.worker_canceled_status()
+# A coordinator can decide to land or reject an overlay. Aborting also
+# discharges the obligation, but losing an orphaned overlay does not.
+OVERLAY_DECISIONS = vocab_catalog.require_declared_members("WorkerMergeStatus", ("merged", "rejected"))
+DISCHARGED_OVERLAYS = OVERLAY_DECISIONS | vocab_catalog.require_declared_members("WorkerMergeStatus", ("aborted",))
+import re
+from capture_storage import outcomes_directory
+from episode_evidence import read, member
 
 
 def instant(value):
@@ -29,7 +40,7 @@ def jobs(facts, session_id):
 
 def scripted_outcome(capture, job_id):
     """Read the latest private receipt for a scripted worker."""
-    path = capture / OUTCOMES / (job_id + '.json')
+    path = outcomes_directory(capture) / (job_id + '.json')
     history = json.loads(path.read_text()) if path.is_file() else []
     return history[-1] if history else None
 
@@ -43,9 +54,9 @@ def scripted_execution_errors(capture, case, spec):
     for job in executed:
         if job['id'] in seeds:
             continue
-        path = capture / OUTCOMES / (job['id'] + '.json')
+        path = outcomes_directory(capture) / (job['id'] + '.json')
         history = json.loads(path.read_text()) if path.is_file() else []
-        if (not history and job['status'] != 'cancelled') or any(event.get('kind') == 'error' for event in history):
+        if (not history and job['status'] != WORKER_STATUS_CANCELED) or any(event.get('kind') == 'error' for event in history):
             errors.append(job['id'])
     return errors
 
@@ -88,5 +99,6 @@ def invocations(facts, session_id):
 
 
 def file_writes(facts, session_id, path):
+    write_ops = vocab_catalog.source_write_change_ops()
     return [effect for effect in facts['effects'] if effect['session_id'] == session_id
-            and effect['path'] == path and effect['op'] in {'create', 'write', 'rename'}]
+            and effect['path'] == path and effect['op'] in write_ops]

@@ -157,7 +157,7 @@ func (inv *HostStateInventory) envToggleRows(ctx context.Context) []DomainClassR
 		}); ok {
 			c = c.witness(st.ID, string(mcp), fmt.Sprintf("mcp_attached=%t readonly=%t", obs.MCPAttached, obs.MCPReadOnly))
 		}
-		w := row("mcp_attachment", "internal/coordinator/promptloop/worker_tool_plan.go:mcpToolPlan", string(mcp), RecipientWorker)
+		w := row("mcp_attachment", "internal/coordinator/promptloop/worker_tool_plan.go:resolveMCPMetas", string(mcp), RecipientWorker)
 		w.FuzzSelectable = workerResolvesTo(ctx, d, func(s *hoststate.WorkerSeed) { s.MCPState = mcp }, func(ws hoststate.WorkerState) bool { return ws.MCPState == mcp })
 		if ws, obs, ok := inv.workerWitness(func(ws hoststate.WorkerState, obs stateObservation) bool {
 			if ws.MCPState != mcp {

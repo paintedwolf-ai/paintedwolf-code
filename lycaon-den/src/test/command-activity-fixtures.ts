@@ -4,7 +4,7 @@ import type { ActivitySpanEntry } from "../chat/transcript/projection/transcript
 
 export function activityFact(id: string, fields: Partial<CommandActivity> = {}): CommandActivity {
   return {
-    id, group: "Reading files", phase: "inspect", label: "Read files", subject: id,
+    id, group: "Reading files", headline_tier: 1, phase: "inspect", label: "Read files", subject: id,
     state: "completed", outcome: "Completed", execution_ids: [id], spans: [], ...fields,
   };
 }

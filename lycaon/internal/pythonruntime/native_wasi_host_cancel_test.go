@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // A guest call that reaches the host after the run's context ended stops the
@@ -27,8 +29,8 @@ func TestNativeHostCallAfterContextEndsLatchesCancellation(t *testing.T) {
 				t.Fatalf("action = %d, want a host stop", action)
 			}
 			stop := latch.Stop()
-			if stop == nil || stop.Code != StopCancelled || stop.Reason != tc.reason {
-				t.Fatalf("stop = %+v, want %s (%s)", stop, StopCancelled, tc.reason)
+			if stop == nil || stop.Code != policycode.PythonCancelled || stop.Reason != tc.reason {
+				t.Fatalf("stop = %+v, want %s (%s)", stop, policycode.PythonCancelled, tc.reason)
 			}
 		})
 	}

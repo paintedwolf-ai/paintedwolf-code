@@ -29,9 +29,9 @@ func (MultiScannerRegistry) List(categories ...wire.ScanCategory) []scan.Scanner
 		id         string
 		categories []wire.ScanCategory
 	}{
-		{id: "lycaon-sca", categories: []wire.ScanCategory{wire.ScanCategorySCA, wire.ScanCategorySecurity}},
-		{id: "lycaon-secrets", categories: []wire.ScanCategory{wire.ScanCategorySecret, wire.ScanCategorySecurity}},
-		{id: "lycaon-sast", categories: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
+		{id: "lycaon-sca", categories: scanoutput.SecurityCategories(wire.ScanCategorySCA)},
+		{id: "lycaon-secrets", categories: scanoutput.SecurityCategories(wire.ScanCategorySecret)},
+		{id: "lycaon-sast", categories: scanoutput.SecurityCategories(wire.ScanCategorySAST)},
 	}
 	out := make([]scan.ScannerMeta, 0, len(entries))
 	for _, item := range entries {

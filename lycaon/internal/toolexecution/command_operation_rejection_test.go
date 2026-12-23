@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -12,7 +13,7 @@ func TestDirectCommandOperationRejectsBeforeArgumentValidation(t *testing.T) {
 	testutil.FailErr(t, "register operation", registry.RegisterOperation("edit"))
 	executor := NewExecutor(nil, registry, "implement")
 	reject := executor.validateInvocation(t.Context(), "edit", "implement", map[string]any{"unexpected": true}, &tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_COMMAND_OPERATION" || reject.Data["need"] != "edit" {
+	if reject == nil || reject.Code != policycode.ToolCommandOperation || reject.Data["need"] != "edit" {
 		t.Fatalf("direct operation rejection = %+v", reject)
 	}
 }

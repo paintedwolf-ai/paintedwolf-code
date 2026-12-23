@@ -1,13 +1,16 @@
 package httpio
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,5 +78,33 @@ func TestDecodeErrorSeparatesTypeErrorsFromMalformedJSON(t *testing.T) {
 	responder.DecodeError(w, httptest.NewRequest(http.MethodPost, "/v1/x", nil), malformed)
 	if body := decodeErrorBody(t, w); body.Code != wire.ApiErrorCodeInvalidJson {
 		t.Fatalf("malformed envelope = %+v", body)
+	}
+}
+
+func TestAssignmentDiagnosticsKeepPrivateInputOutOfLogs(t *testing.T) {
+	var log strings.Builder
+	responder := &Responder{Logger: slog.New(slog.NewJSONHandler(&log, nil))}
+	req := httptest.NewRequest(http.MethodPatch, "/v1/settings/model-policy", nil)
+	w := httptest.NewRecorder()
+	responder.ModelAssignmentError(w, req, &llm.ModelCatalogUnavailableError{
+		Role: llm.PolicySlotLite, ProviderID: "private-provider", Model: "private-model", Cause: errors.New("private-upstream"),
+	})
+	var record map[string]any
+	testutil.FailErr(t, "decode assignment log", json.Unmarshal([]byte(log.String()), &record))
+	if record["role"] != llm.PolicySlotLite || record["reject_code"] != string(wire.ApiErrorCodeProviderCatalogUnavailable) ||
+		strings.Contains(log.String(), "private") || strings.Contains(w.Body.String(), "private-upstream") {
+		t.Fatalf("unsafe or incomplete assignment diagnostics: %s %s", log.String(), w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	responder.ModelAssignmentError(w, req, errors.New("private-validation"))
+	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "private") {
+		t.Fatalf("untyped validation failure leaked details: %s", w.Body.String())
+	}
+	ctx, cancel := context.WithCancel(req.Context())
+	cancel()
+	w = httptest.NewRecorder()
+	responder.ModelAssignmentError(w, req.WithContext(ctx), context.Canceled)
+	if w.Code != StatusClientClosedRequest {
+		t.Fatalf("canceled assignment = %d", w.Code)
 	}
 }

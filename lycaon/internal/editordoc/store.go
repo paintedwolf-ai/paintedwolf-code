@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/cipher"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"sync"
 	"time"
@@ -233,7 +234,7 @@ func (s *Store) updateMutation(ctx context.Context, x execer, m *Mutation) error
 }
 
 func (s *Store) PendingMutations(ctx context.Context) ([]*Mutation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+` FROM editor_mutations WHERE status IN ('prepared','file_applied') ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mutationColumns+pendingMutationsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -260,3 +261,6 @@ func nullableString(value string) any {
 	}
 	return value
 }
+
+//go:embed pending_mutations.sql
+var pendingMutationsSQL string

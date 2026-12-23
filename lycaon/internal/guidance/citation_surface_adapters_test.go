@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ func coordinatorCloseoutCitationSurface() citationSurface {
 			opts := guidance.DraftParseOptions(roots, ev)
 			draft := guidance.ParseCloseoutDraft("Verified behavior "+formatMarkdownCitation(c)+".", opts)
 			if len(draft.Issues) > 0 {
-				return surfaceVerdict{Applicable: true, Grounded: false, Code: guidance.CitationSyntaxInvalidCode}
+				return surfaceVerdict{Applicable: true, Grounded: false, Code: policycode.CitationSyntaxInvalid.String()}
 			}
 			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
 			eval := guidance.EvaluateDraftCitations(draft, resolved)
@@ -26,14 +27,14 @@ func coordinatorCloseoutCitationSurface() citationSurface {
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			opts := guidance.DraftParseOptions(roots, ev)
 			if guidance.IsBareJSONResponse(raw) {
-				return rawClaimOutcome{RefusalCode: guidance.CitationSyntaxInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationSyntaxInvalid.String()}
 			}
 			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, false, opts)
 			if len(read.RepairDefects) > 0 {
-				return rawClaimOutcome{RefusalCode: guidance.CitationRepairInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 			}
 			if len(read.Draft.Issues) > 0 {
-				return rawClaimOutcome{RefusalCode: guidance.CitationSyntaxInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationSyntaxInvalid.String()}
 			}
 			if read.Draft.CitationCount() > 0 {
 				return rawClaimOutcome{ParsedCitations: read.Draft.CitationCount()}
@@ -123,12 +124,12 @@ func recordFindingCitationSurface() citationSurface {
 				return surfaceVerdict{Applicable: false}
 			}
 			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", ref, ev)
-			return surfaceVerdict{Applicable: true, Grounded: eval.Grounded && eval.Code == "", Code: eval.Code}
+			return surfaceVerdict{Applicable: true, Grounded: eval.Grounded && eval.Code.IsZero(), Code: eval.Code.String()}
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			eval := guidance.EvaluateFindingSummary(roots.ProjectDir, "Observed finding.", raw, ev)
-			if eval.Code != "" {
-				return rawClaimOutcome{RefusalCode: eval.Code}
+			if !eval.Code.IsZero() {
+				return rawClaimOutcome{RefusalCode: eval.Code.String()}
 			}
 			// If non-empty ref was accepted without error, verify it actually bound
 			// to an observed citation rather than being silently dropped as nil.
@@ -165,7 +166,7 @@ func submitVerdictCitationSurface() citationSurface {
 				nil,
 				nil,
 			)
-			return surfaceVerdict{Applicable: true, Grounded: eval.Code == "", Code: eval.Code}
+			return surfaceVerdict{Applicable: true, Grounded: eval.Code.IsZero(), Code: eval.Code.String()}
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			eval := guidance.EvaluateVerdictGrounding(
@@ -175,8 +176,8 @@ func submitVerdictCitationSurface() citationSurface {
 				nil,
 				nil,
 			)
-			if eval.Code != "" {
-				return rawClaimOutcome{RefusalCode: eval.Code}
+			if !eval.Code.IsZero() {
+				return rawClaimOutcome{RefusalCode: eval.Code.String()}
 			}
 			return rawClaimOutcome{ParsedCitations: len(eval.Grounding.CitedEvidence)}
 		},
@@ -209,7 +210,7 @@ func workflowRunReportCitationSurface() citationSurface {
 			opts := guidance.DraftParseOptions(roots, ev)
 			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
-				return surfaceVerdict{Applicable: true, Grounded: false, Code: issue.Code}
+				return surfaceVerdict{Applicable: true, Grounded: false, Code: issue.Code.String()}
 			}
 			resolved := guidance.ResolveDraftCitations(roots, "synthesis", read.Draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
 			eval := guidance.EvaluateDraftCitations(read.Draft, resolved)
@@ -219,13 +220,13 @@ func workflowRunReportCitationSurface() citationSurface {
 			opts := guidance.DraftParseOptions(roots, ev)
 			read := guidance.ReadCloseoutReport(raw, guidance.RetainedCloseout{}, true, opts)
 			if issue, ok := guidance.ReportFenceUnreadable(read.Unread); ok {
-				return rawClaimOutcome{RefusalCode: issue.Code}
+				return rawClaimOutcome{RefusalCode: issue.Code.String()}
 			}
 			if len(read.RepairDefects) > 0 {
-				return rawClaimOutcome{RefusalCode: guidance.CitationRepairInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 			}
 			if len(read.Draft.Issues) > 0 {
-				return rawClaimOutcome{RefusalCode: guidance.CitationSyntaxInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationSyntaxInvalid.String()}
 			}
 			if read.Draft.CitationCount() > 0 {
 				return rawClaimOutcome{ParsedCitations: read.Draft.CitationCount()}
@@ -250,10 +251,10 @@ func repairDirectiveCitationSurface() citationSurface {
 			repairInput := "[cite: c1 => " + tok + "]"
 			read := guidance.ReadCloseoutReport(repairInput, retained, false, opts)
 			if len(read.RepairDefects) > 0 {
-				return surfaceVerdict{Applicable: true, Grounded: false, Code: guidance.CitationRepairInvalidCode}
+				return surfaceVerdict{Applicable: true, Grounded: false, Code: policycode.CitationRepairInvalid.String()}
 			}
 			if len(read.Draft.Issues) > 0 {
-				return surfaceVerdict{Applicable: true, Grounded: false, Code: guidance.CitationSyntaxInvalidCode}
+				return surfaceVerdict{Applicable: true, Grounded: false, Code: policycode.CitationSyntaxInvalid.String()}
 			}
 			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", read.Draft, guidance.CloseoutEvidence{Ledger: ev}, nil)
 			eval := guidance.EvaluateDraftCitations(read.Draft, resolved)
@@ -269,7 +270,7 @@ func repairDirectiveCitationSurface() citationSurface {
 			}
 			read := guidance.ReadCloseoutReport(raw, retained, false, opts)
 			if len(read.RepairDefects) > 0 {
-				return rawClaimOutcome{RefusalCode: guidance.CitationRepairInvalidCode}
+				return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 			}
 			// Check whether the repair directive actually parsed a repair or citation.
 			next := guidance.ParseCloseoutDraft(raw, opts)
@@ -284,7 +285,7 @@ func repairDirectiveCitationSurface() citationSurface {
 			if citationmd.Narrative(next.Parsed) == "" {
 				return rawClaimOutcome{ParsedCitations: 0, RefusalCode: ""}
 			}
-			return rawClaimOutcome{RefusalCode: guidance.CitationRepairInvalidCode}
+			return rawClaimOutcome{RefusalCode: policycode.CitationRepairInvalid.String()}
 		},
 	}
 }

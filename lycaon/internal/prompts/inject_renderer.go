@@ -3,42 +3,12 @@ package prompts
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
-
-var structuralInjectAllowlist = []string{
-	"agents-md",
-	"blueprint",
-	"execution-state",
-	"scan-guidance-ephemeral",
-	"synthesis-evidence",
-	"view-context",
-	"worker-messages",
-	"worker-round",
-}
-
-var structuralInjectSet = func() map[string]bool {
-	out := make(map[string]bool, len(structuralInjectAllowlist))
-	for _, ref := range structuralInjectAllowlist {
-		out[ref] = true
-	}
-	return out
-}()
-
-// StructuralInjectFragments returns the sorted allowlist of reader-free structural inject refs.
-func StructuralInjectFragments() []string {
-	return slices.Clone(structuralInjectAllowlist)
-}
-
-// IsStructuralInjectFragment reports whether ref is an allowlisted reader-free structural inject.
-func IsStructuralInjectFragment(ref string) bool {
-	return structuralInjectSet[strings.TrimSpace(ref)]
-}
 
 // InjectRenderer renders system inject partials under config/packs/painted-wolf/platform/guidance/.
 type InjectRenderer struct {

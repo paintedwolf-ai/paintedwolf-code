@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -42,14 +43,20 @@ func newProgramStream(ctx context.Context, limit int64, admission tooloutput.Spi
 }
 
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
-	var outputLimit int64
-	for _, limit := range run.catalog.Language.Limits {
-		if limit.ID == "spill_bytes" {
-			outputLimit = limit.Maximum
-		}
-	}
+	outputLimit := programSpillLimit(run)
 	admission := r.sessionResources(run.tc.Identity.SessionID)
 	return newProgramStream(ctx, outputLimit, admission, run.memory), newProgramStream(ctx, outputLimit, admission, run.memory)
+}
+
+// programSpillLimit is the catalog's bound on one retained program stream.
+func programSpillLimit(run *programRun) int64 {
+	var maximum int64
+	for _, limit := range run.catalog.Language.Limits {
+		if limit.ID == "spill_bytes" {
+			maximum = limit.Maximum
+		}
+	}
+	return maximum
 }
 
 func (s *programStream) Write(p []byte) (int, error) {
@@ -83,7 +90,7 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 	if int64(len(p)) > s.limit-s.size {
 		s.truncated = true
 		limit := &commandprogram.StreamLimitError{Limit: "spill_bytes", Maximum: s.limit, Observed: s.size + int64(len(p))}
-		return 0, s.size, errors.Join(limit, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "spill_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
+		return 0, s.size, errors.Join(limit, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "spill_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 	}
 	target := min(s.limit, ((s.size+int64(len(p))+(1<<20)-1)/(1<<20))*(1<<20))
 	if target > s.held {
@@ -92,7 +99,7 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 			s.truncated = true
 			var limit *toolcontract.ProgramMemoryLimitError
 			if errors.As(err, &limit) {
-				err = errors.Join(err, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": limit.Account, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
+				err = errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 			}
 			return 0, s.size, err
 		}

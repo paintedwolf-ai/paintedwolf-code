@@ -76,6 +76,49 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 	})
 }
 
+// HandleGetWorkerJobWorkspace names the worker workspace that holds a job's
+// writes, so links that carry only the job can read and list that workspace.
+func (s *WorkerWorkspaces) HandleGetWorkerJobWorkspace(w http.ResponseWriter, r *http.Request) {
+	sessionID := strings.TrimSpace(chi.URLParam(r, "id"))
+	jobID := strings.TrimSpace(chi.URLParam(r, "worker_id"))
+	if uuid.Validate(jobID) != nil {
+		s.responses.InvalidField(w, "worker_id", "must be a UUID")
+		return
+	}
+	sess, err := s.SessionStore.Get(r.Context(), sessionID)
+	if err != nil {
+		if errors.Is(err, store.ErrSessionNotFound) {
+			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
+			return
+		}
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if s.Workspaces == nil {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+		return
+	}
+	desc, err := s.Workspaces.DescriptorForJob(r.Context(), requestscope.Caller(r), sess.ProjectID, sessionID, jobID)
+	if err != nil {
+		s.writeJobWorkspaceError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, workersource.Descriptor(desc, nil))
+}
+
+// writeJobWorkspaceError maps the faults DescriptorForJob returns: a job
+// without its own workspace is not found, and any other fault is transient.
+func (s *WorkerWorkspaces) writeJobWorkspaceError(w http.ResponseWriter, r *http.Request, err error) {
+	var fault *workerworkspace.Fault
+	switch {
+	case errors.As(err, &fault) && fault.Kind == workerworkspace.FaultNotFound:
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+	case fault != nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "worker workspace is temporarily unavailable")
+	default:
+		s.responses.InternalError(w, r, err)
+	}
+}
 func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Request, err error) {
 	var fault *workerworkspace.Fault
 	if errors.As(err, &fault) {

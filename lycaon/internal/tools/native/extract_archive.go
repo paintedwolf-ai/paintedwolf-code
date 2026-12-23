@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -110,7 +111,7 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 
 // Failed extraction retains the paths and byte counts already committed.
 func extractionFailure(cause error, archive, dest string, budget *extractBudget) error {
-	reject := toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode}
+	reject := toolrejection.ToolReject{Code: policycode.ToolOwnerFailed}
 	var original *toolrejection.ToolReject
 	if errors.As(cause, &original) {
 		reject = *original
@@ -181,7 +182,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	f, err := fseffect.OpenRead(resolved.EffectLocation())
 	if err != nil {
 		if os.IsNotExist(err) {
-			return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: "EXTRACT_NOT_FOUND", Data: map[string]any{"path": relSlash}}
+			return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: policycode.ExtractNotFound, Data: map[string]any{"path": relSlash}}
 		}
 		return projectpaths.Resolved{}, "", 0, fmt.Errorf("extract_archive %s: %w", relPath, err)
 	}
@@ -191,7 +192,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 		return projectpaths.Resolved{}, "", 0, err
 	}
 	if info.IsDir() {
-		return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: "EXTRACT_IS_DIRECTORY", Data: map[string]any{"path": relSlash}}
+		return projectpaths.Resolved{}, "", 0, &toolrejection.ToolReject{Code: policycode.ExtractIsDirectory, Data: map[string]any{"path": relSlash}}
 	}
 	return resolved, relSlash, info.Size(), nil
 }
@@ -218,7 +219,7 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 	}
 	if !info.IsDir() {
 		return projectpaths.Resolved{}, "", &toolrejection.ToolReject{
-			Code: "EXTRACT_DEST_NOT_DIR",
+			Code: policycode.ExtractDestNotDir,
 			Data: map[string]any{"dest": relSlash},
 		}
 	}
@@ -229,7 +230,7 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 func protectedEntryGuard(relEntry, absTarget string) error {
 	if class, denied := tools.IsGitInternalsWritePath(relEntry); denied {
 		return &toolrejection.ToolReject{
-			Code: "GIT_INTERNALS_WRITE_DENIED",
+			Code: policycode.GitInternalsWriteDenied,
 			Data: map[string]any{
 				"path":  filepath.ToSlash(relEntry),
 				"class": class,
@@ -246,6 +247,6 @@ func assertExtractWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "extract_archive", func(path string) error {
-		return &toolrejection.ToolReject{Code: "EXTRACT_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.ExtractPathDenied, Data: map[string]any{"path": path}}
 	})
 }

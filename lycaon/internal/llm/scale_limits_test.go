@@ -100,7 +100,7 @@ func TestNoTierSymbols(t *testing.T) {
 }
 
 func TestNormalizeLiveBudgetPctAndWindowSource(t *testing.T) {
-	cfg, err := compaction.NormalizeConfig(compaction.CompactionConfig{
+	_, err := compaction.NormalizeConfig(compaction.CompactionConfig{
 		ModelContextWindow:               131072,
 		PruneProtectTailMessages:         8,
 		ChunkProtectedToolTokenThreshold: 1800,
@@ -114,12 +114,8 @@ func TestNormalizeLiveBudgetPctAndWindowSource(t *testing.T) {
 		ChunkMaxPerPass:                  8,
 		MaxCitationGroundingRetries:      25,
 	})
-	testutil.FailErr(t, "normalize compaction config", err)
-	if cfg.LiveBudgetPct != compaction.DefaultLiveBudgetPct {
-		t.Fatalf("LiveBudgetPct = %d want %d", cfg.LiveBudgetPct, compaction.DefaultLiveBudgetPct)
-	}
-	if cfg.WindowSource != compaction.WindowSourceAuto {
-		t.Fatalf("WindowSource = %q want %q", cfg.WindowSource, compaction.WindowSourceAuto)
+	if err == nil {
+		t.Fatal("NormalizeConfig accepted omitted YAML defaults; want error")
 	}
 }
 

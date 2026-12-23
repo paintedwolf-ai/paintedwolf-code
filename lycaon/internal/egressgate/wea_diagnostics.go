@@ -65,7 +65,7 @@ func observeEgressDecisionWEA(cmd confine.EgressCommand, destination string, all
 		ProjectID:      strings.TrimSpace(cmd.ProjectID),
 		InvocationID:   inv,
 		DestinationRef: dest,
-		GrantScope:     "exact_action",
+		GrantScope:     cmddiag.WEAGrantExactAction,
 		MaxUses:        1,
 		Admitted:       allowed,
 		Refused:        !allowed,

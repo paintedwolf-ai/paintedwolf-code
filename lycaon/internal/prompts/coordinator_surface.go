@@ -127,7 +127,7 @@ func MergeCoordinatorKickVarsForTools(into map[string]any, reader Reader) error 
 
 // clearSkillRosterWithoutSkillsRead drops the catalog when the surface lacks skills_read.
 func clearSkillRosterWithoutSkillsRead(into map[string]any) {
-	if readable, _ := into["profile_has_skills_read"].(bool); readable {
+	if readable, ok := ReaderFamilyProfileHas.ReadMember(into, "skills_read"); ok && readable {
 		return
 	}
 	delete(into, "agent_skills")

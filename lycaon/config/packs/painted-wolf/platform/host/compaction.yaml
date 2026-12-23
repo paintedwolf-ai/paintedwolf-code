@@ -17,10 +17,14 @@ prune_protect_tail_messages: 8
 # Trigger percentage of the live budget.
 budget_trigger_pct: 60
 
+# Hard ceiling percentage of the live budget.
+hard_ceiling_pct: 85
+
 # Target percentage after compaction.
 target_tokens_pct: 35
 
 message_slice: 80
+max_continuation_sources: 80
 keep_recent_messages: 16
 
 # Summary generation gets one smaller-input retry.

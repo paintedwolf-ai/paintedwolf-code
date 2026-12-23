@@ -21,9 +21,14 @@ func compactionMeasure(messages []ContextMessage, counter tokenest.Counter) (int
 		}
 		total += n
 		if r := msg.ModelReasoning; r != nil {
-			fields := []string{r.Text}
-			for _, detail := range r.Details {
-				fields = append(fields, string(detail))
+			var fields []string
+			if len(r.Details) > 0 {
+				fields = make([]string, 0, len(r.Details))
+				for _, detail := range r.Details {
+					fields = append(fields, string(detail))
+				}
+			} else if r.Text != "" {
+				fields = []string{r.Text}
 			}
 			for _, field := range fields {
 				n, err := counter.Count(field)
@@ -64,8 +69,15 @@ func compactionMeasure(messages []ContextMessage, counter tokenest.Counter) (int
 	return total, nil
 }
 
+func compactionTextEncoding(info SessionInfo) string {
+	if info.ProviderNamespaceKnown {
+		return modelinfo.DefaultModelContextWindows().TextEncodingFor(info.ModelIDNamespace, info.Model)
+	}
+	return modelinfo.DefaultModelContextWindows().TextEncoding(info.Model)
+}
+
 func compactionCounter(info SessionInfo) (tokenest.Counter, error) {
-	return tokenest.NewCounter(modelinfo.DefaultModelContextWindows().TextEncoding(info.Model))
+	return tokenest.NewCounter(compactionTextEncoding(info))
 }
 
 type compactionMeasurement struct {
@@ -105,7 +117,7 @@ func (c *SimpleCompactor) usefulCompaction(info SessionInfo, before, after []Con
 		return false, err
 	}
 	pct := c.cfg.MinSavingsPct
-	if measurement.Method == "estimated" {
+	if measurement.Method == tokenest.MethodEstimated {
 		pct = max(pct, 25)
 	}
 	oldEstimate, newEstimate := EstimateMessagesTokens(before), EstimateMessagesTokens(after)

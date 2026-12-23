@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,19 +12,19 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		sleep  time.Duration
-		first  StopCode
-		expect StopCode
+		first  policycode.Code
+		expect policycode.Code
 	}{
-		{"ordinary wake", time.Millisecond, "", ""},
-		{"expired sleep", 30 * time.Second, "", StopCancelled},
-		{"existing stop", 30 * time.Second, StopEffectNotAllowed, StopEffectNotAllowed},
+		{"ordinary wake", time.Millisecond, policycode.Code{}, policycode.Code{}},
+		{"expired sleep", 30 * time.Second, policycode.Code{}, policycode.PythonCancelled},
+		{"existing stop", 30 * time.Second, policycode.CommandEffectNotAllowed, policycode.CommandEffectNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 				defer cancel()
 				latch := NewStopLatch(cancel)
-				if tc.first != "" {
+				if !tc.first.IsZero() {
 					latch.Trigger(TerminalStop{Code: tc.first, Reason: "first stop"})
 				}
 				returned := make(chan struct{})
@@ -36,11 +37,11 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 				new(WazeroRuntime).classifyOutcome(ctx, latch, nil, &result)
 				workspace := new(stubWorkspaceAdapter)
 				settlePythonWorkspace(ctx, workspace, &result, latch)
-				wantClean := tc.expect == ""
+				wantClean := tc.expect.IsZero()
 				if !workspace.settled || workspace.settledClean != wantClean || result.CleanCompletion != wantClean {
 					t.Fatalf("sleep settled=%t workspace_clean=%t clean_completion=%t", workspace.settled, workspace.settledClean, result.CleanCompletion)
 				}
-				if tc.expect == "" {
+				if tc.expect.IsZero() {
 					if result.Stop != nil {
 						t.Fatal("ordinary sleep produced a terminal stop")
 					}

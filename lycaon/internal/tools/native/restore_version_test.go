@@ -5,20 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,7 +124,7 @@ func TestRestoreVersionBaseMismatchRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_BASE_MISMATCH" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionBaseMismatch {
 		t.Fatalf("err = %v, want SOURCE_VERSION_BASE_MISMATCH reject", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestRestoreVersionNotFoundRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_NOT_FOUND" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionNotFound {
 		t.Fatalf("err = %v, want SOURCE_VERSION_NOT_FOUND reject", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestRestoreVersionNoPredecessorRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_NO_PREDECESSOR" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionNoPredecessor {
 		t.Fatalf("err = %v, want SOURCE_VERSION_NO_PREDECESSOR reject", err)
 	}
 }
@@ -219,7 +220,7 @@ func TestRestoreVersionRejectsStateWhetherThePlanOffersSourceHistory(t *testing.
 				}
 				_, err := (&RestoreVersionTool{Boundary: boundary}).Run(context.Background(), tc.args, tctx)
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != tc.code || reject.Data["source_history_offered"] != offered {
+				if !errors.As(err, &reject) || reject.Code.String() != tc.code || reject.Data["source_history_offered"] != offered {
 					t.Fatalf("restore = %v, want %s with source_history_offered %v", err, tc.code, offered)
 				}
 			})
@@ -365,5 +366,48 @@ func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
 	testutil.FailErr(t, "decode diff", json.Unmarshal([]byte(raw), &diff))
 	if diff.BaseVersionID != baseline.VersionID || diff.VersionID == "" || diff.Diff != "" {
 		t.Fatalf("diff = %+v, want an empty diff from %s", diff, baseline.VersionID)
+	}
+}
+
+// A restore with no ledger, no recorded history or a version without text
+// refuses with its code and leaves the file as it was.
+func TestRestoreVersionRefusesWithoutRestorableText(t *testing.T) {
+	const saved = "package main\n"
+	binary := &fakeSourceLedger{
+		heads: map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+		versions: map[string]sourceledger.RestorableVersion{
+			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte{0, 0xff, 0xfe, 0}},
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		ledger *fakeSourceLedger
+		args   map[string]any
+		code   policycode.Code
+	}{
+		{"no ledger", nil, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
+		{"no history", &fakeSourceLedger{}, map[string]any{"path": "main.go"}, policycode.SourceVersionNotFound},
+		{"binary version", binary, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeProvenanceFile(t, dir, "main.go", saved)
+			tctx := provenanceCtx(dir, &fakeSourceLedger{})
+			if tc.ledger == nil {
+				tctx.Source.History.Files = nil
+			} else {
+				tctx = provenanceCtx(dir, tc.ledger)
+			}
+			_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), tc.args, tctx)
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != tc.code {
+				t.Fatalf("err = %v, want %v", err, tc.code)
+			}
+			disk, readErr := os.ReadFile(filepath.Join(dir, "main.go"))
+			testutil.FailErr(t, "read main.go", readErr)
+			if string(disk) != saved {
+				t.Fatalf("refused restore changed the file: %q", disk)
+			}
+		})
 	}
 }

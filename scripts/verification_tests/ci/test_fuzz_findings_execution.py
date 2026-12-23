@@ -160,6 +160,16 @@ class ExplorationCaptureTests(unittest.TestCase):
         self.assertIn("panic: flaky2", by_id["flaky2"]["failure_output"])
         self.assertEqual(by_id["repro1"]["commit"], "a" * 40)
         self.assertEqual(by_id["flaky2"]["run_id"], "999")
+        for entry in manifest:
+            relative = findings.validate_entry(entry, PLAN["fuzz"]["targets"])
+            self.assertTrue((self.findings_dir / relative).is_file())
+            for field in entry:
+                damaged = dict(entry)
+                del damaged[field]
+                with self.assertRaises(findings.FindingsError):
+                    findings.validate_entry(damaged, PLAN["fuzz"]["targets"])
+                with self.assertRaises(findings.FindingsError):
+                    findings.validate_entry({**entry, field: None}, PLAN["fuzz"]["targets"])
         # Both staged inputs are byte-identical to what Go wrote.
         repro_rel = findings.finding_rel_path("./plain", "FuzzPlain", "repro1")
         flaky_rel = findings.finding_rel_path("./tagged", "FuzzTagged", "flaky2")

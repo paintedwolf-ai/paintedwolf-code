@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/nativeproxy"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -43,6 +44,12 @@ func TestRustHostWireFixturesMatchGoTypes(t *testing.T) {
 	fixtures := map[string]rustHostWireFixture{
 		"power_settings_response":        goTypeFixture(t, "pkg/api.PowerSettingsResponse", wire.PowerSettingsResponse{}),
 		"project_background_process":     goTypeFixture(t, "pkg/api.ProjectBackgroundProcess", wire.ProjectBackgroundProcess{}),
+		"project":                        goTypeFixture(t, "pkg/api.Project", wire.Project{}),
+		"project_event":                  goTypeFixture(t, "pkg/api.ProjectEvent", wire.ProjectEvent{}),
+		"project_event_envelope":         projectEventEnvelopeFixture(t),
+		"project_root":                   goTypeFixture(t, "pkg/api.ProjectRoot", wire.ProjectRoot{}),
+		"source_workspace":               goTypeFixture(t, "pkg/api.SourceWorkspace", wire.SourceWorkspace{}),
+		"source_workspace_root":          goTypeFixture(t, "pkg/api.SourceWorkspaceRoot", wire.SourceWorkspaceRoot{}),
 		"error_response":                 goTypeFixture(t, "pkg/api.ErrorResponse", wire.ErrorResponse{}),
 		"attachment_upload_response":     goTypeFixture(t, "pkg/api.AttachmentUploadResponse", wire.AttachmentUploadResponse{}),
 		"attachment_video_facts":         goTypeFixture(t, "pkg/api.AttachmentVideoFacts", wire.AttachmentVideoFacts{}),
@@ -52,6 +59,7 @@ func TestRustHostWireFixturesMatchGoTypes(t *testing.T) {
 		"startup_record":                 startupRecordFixture(t),
 		"native_proxy_response":          goTypeFixture(t, "internal/nativeproxy.Response", nativeproxy.Response{}),
 		"vault_custody_report":           goTypeFixture(t, "internal/credentialstore.CustodyReport", credentialstore.CustodyReport{}),
+		"launch_broker_event":            goTypeFixture(t, "internal/launchbroker.Event", launchbroker.Event{}),
 	}
 	phases := make([]string, 0, len(startupprotocol.Phases()))
 	for _, phase := range startupprotocol.Phases() {
@@ -184,6 +192,27 @@ func encodeWireExample(t *testing.T, source string, value any) map[string]any {
 	var example map[string]any
 	contractcheck.FailErr(t, "decode "+source, json.Unmarshal(raw, &example))
 	return example
+}
+
+// projectEventEnvelopeFixture encodes the SSE envelope with every field set,
+// carrying a project event as the hub publishes it.
+func projectEventEnvelopeFixture(t *testing.T) rustHostWireFixture {
+	t.Helper()
+	const source = "pkg/api.EventEnvelope carrying pkg/api.ProjectEvent"
+	event := reflect.New(reflect.TypeOf(wire.ProjectEvent{})).Elem()
+	fillWireExample(event, "")
+	data, err := json.Marshal(event.Interface())
+	contractcheck.FailErr(t, "encode pkg/api.ProjectEvent", err)
+	value := reflect.New(reflect.TypeOf(wire.EventEnvelope{})).Elem()
+	fillWireExample(value, "")
+	envelope := value.Interface().(wire.EventEnvelope)
+	envelope.Topic = wire.EventTopicProject
+	envelope.Data = data
+	example := encodeWireExample(t, source, envelope)
+	if want := jsonFieldNames(value.Type()); !sameKeys(example, want) {
+		t.Fatalf("%s example keys = %v, want every JSON field %v", source, sortedKeys(example), want)
+	}
+	return rustHostWireFixture{Source: source, Examples: []map[string]any{example}}
 }
 
 // startupRecordFixture captures the records the engine's reporter writes to

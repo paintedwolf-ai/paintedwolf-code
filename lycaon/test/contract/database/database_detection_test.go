@@ -25,13 +25,13 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -215,7 +215,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *ext
 	t.Cleanup(func() { f.Host.Executor.Rejections.SetBlockPlane(nil) })
 	observed := new([]oar.ResolvedSteps)
 	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
-		if r.ID == toolhost.DatabaseStoppedCode || r.ID == toolhost.DatabaseStateUnverifiedCode {
+		if r.ID == policycode.CommandDatabaseStopped.String() || r.ID == policycode.CommandDatabaseStateUnverified.String() {
 			*observed = append(*observed, steps)
 		}
 	}))

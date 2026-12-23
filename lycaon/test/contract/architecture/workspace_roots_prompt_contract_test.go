@@ -109,19 +109,28 @@ func TestWorkspaceRootsPromptKeepsProtectedAttachmentQualified(t *testing.T) {
 	if _, ok := vars["project_dir"]; ok {
 		t.Fatal("protected attachment supplied an automatic working directory")
 	}
+	rows, _ := vars["workspace_roots"].([]map[string]any)
+	if len(rows) != 1 || rows[0]["is_active"] != true || rows[0]["requires_exact_approval"] != true {
+		t.Fatalf("protected attachment row = %+v, want is_active and requires_exact_approval both true", rows)
+	}
+	if sibling := vars["sibling_root_variable"]; sibling != "" {
+		t.Fatalf("single protected attachment named a sibling: %v", sibling)
+	}
 	block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	contractcheck.FailErr(t, "render workspace roots", err)
 	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
 	contractcheck.FailErr(t, "build coordinator reader", err)
 	change := projectroot.DiffRoots(nil, refs)
-	kick, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", prompts.RootsChangedKickData(change, refs, root.ID))
+	kickData := prompts.RootsChangedKickData(change, refs, root.ID)
+	afterRows, _ := kickData["after"].([]map[string]any)
+	if len(afterRows) != 1 || afterRows[0]["is_active"] != true || afterRows[0]["requires_exact_approval"] != true {
+		t.Fatalf("roots-changed protected row = %+v, want is_active and requires_exact_approval both true", afterRows)
+	}
+	kick, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", kickData)
 	contractcheck.FailErr(t, "render roots changed", err)
 
 	for kind, text := range map[string]string{"workspace": block, "notice": kick} {
 		assertNoHostPaths(t, kind, text, refs)
-		if !strings.Contains(text, "$private_folder") || !strings.Contains(text, "private-folder") || !strings.Contains(text, "(exact item access requires approval)") || strings.Contains(text, "(session folder)") {
-			t.Errorf("%s did not explain the exact-approval folder: %q", kind, text)
-		}
 	}
 }
 

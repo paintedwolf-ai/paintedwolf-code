@@ -9,6 +9,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ProjectionStore preserves reads while measuring captures without publishing them.
+func ProjectionStore(store Store) Store {
+	if store == nil {
+		return nil
+	}
+	return projectionStore{store}
+}
+
+type projectionStore struct{ Store }
+
+func (projectionStore) Put(_ context.Context, _ string, entry Entry) (api.VisualArtifact, error) {
+	meta, _, err := prepareEntry(entry)
+	meta.StoreRef = true
+	return meta, err
+}
+
 // AttachToolResult stores a capture and stamps its ID into the tool result.
 func AttachToolResult(
 	ctx context.Context,

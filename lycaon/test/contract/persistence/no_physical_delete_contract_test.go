@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -37,8 +38,8 @@ func TestSessionCompactionAndAbortKeepEveryMessageRow(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, host)
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 100000
-	cfg.TargetTokens = 100
+	// A target of 1% leaves the forced pass room to compact; the ceiling never binds.
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 10000, HardCeilingPct: 100, TargetPct: 1})
 	cfg.ChunkTokenThreshold = 50
 	cfg.ChunkStrategyDefault = "truncate"
 	cfg.ChunkMinSavingsTokens = 100

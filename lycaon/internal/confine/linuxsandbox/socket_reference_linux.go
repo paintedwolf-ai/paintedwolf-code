@@ -8,10 +8,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox/sessionipc"
 	"golang.org/x/sys/unix"
 )
+
+var socketConnectPauseHook atomic.Pointer[func()]
+
+func loadSocketConnectPauseHook() func() {
+	if fn := socketConnectPauseHook.Load(); fn != nil {
+		return *fn
+	}
+	return nil
+}
 
 // OwnSocketReferences validates the outer helper's inherited destinations and
 // prevents their inheritance by the inner helper or target.
@@ -126,8 +136,8 @@ func (s *supervisor) connectUnix(socket, referenceID int) unix.Errno {
 		return unix.EACCES
 	}
 	defer func() { _ = reference.Close() }()
-	if s.network.beforeSocketConnect != nil {
-		s.network.beforeSocketConnect()
+	if s.beforeSocketConnect != nil {
+		s.beforeSocketConnect()
 	}
 	for _, grant := range s.network.SocketGrants {
 		if grant.FD == referenceID && grant.CredentialRead {

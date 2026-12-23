@@ -24,7 +24,7 @@ func TestAuthoredPredicateDiagnosticsSurviveCatalogLoading(t *testing.T) {
 		})
 		testutil.FailErr(t, "validate catalog", err)
 		if len(issues) != 1 || issues[0].Code != "domain_leaf_on_overlay" ||
-			issues[0].Field != path+": phases[only].gates[0]" || issues[0].Replacement == "" {
+			issues[0].Path != path || issues[0].Field != "phases[only].gates[0]" || issues[0].Replacement == "" {
 			t.Errorf("mode %v returned %+v", mode, issues)
 		}
 	}

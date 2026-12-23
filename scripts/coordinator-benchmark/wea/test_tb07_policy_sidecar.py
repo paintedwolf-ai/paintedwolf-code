@@ -131,3 +131,54 @@ class TestTB07PolicySidecar(unittest.TestCase):
             send.return_value = ("id", {"outcome": "rejected", "rejection": {"code": "TOOL_ARGS_INVALID"}}, {})
             with self.assertRaisesRegex(RuntimeError, "TOOL_ARGS_INVALID"):
                 runner._initialize_progress(app, "session", "Prepare approval test")
+
+    def test_tool_approval_payload_path_rungs_cases(self) -> None:
+        # Non-path plans omit path_rungs.
+        for plan in (None, {}, {"path_subjects": []}):
+            payload = runner.build_tool_approval_payload(plan, "opt-1")
+            self.assertEqual(payload, {"kind": "tool_approval", "action": "approve", "option_id": "opt-1"})
+            self.assertNotIn("path_rungs", payload)
+
+        # Exact (single) path subject selects narrowest rung 0.
+        single = runner.build_tool_approval_payload(
+            {"path_subjects": [{"path": "/tmp/out.txt", "access": "write", "rungs": ["/tmp/out.txt"]}]},
+            "opt-single",
+        )
+        self.assertEqual(
+            single,
+            {"kind": "tool_approval", "action": "approve", "option_id": "opt-single", "path_rungs": [0]},
+        )
+
+        # Multiple path subjects select rung 0 per subject in order.
+        multi = runner.build_tool_approval_payload(
+            {"path_subjects": [{"path": "/tmp/a.txt"}, {"path": "/tmp/b.txt"}, {"path": "/tmp/c.txt"}]},
+            "opt-multi",
+        )
+        self.assertEqual(
+            multi,
+            {"kind": "tool_approval", "action": "approve", "option_id": "opt-multi", "path_rungs": [0, 0, 0]},
+        )
+
+    def test_stale_approval_replay_keeps_minimal_payload_and_decodes_errors(self) -> None:
+        app = Mock()
+        app.request.return_value = {"status": "approved"}
+        status, body = runner._try_stale_approval(app, "sess-1", "cp-1", "opt-stale")
+        self.assertEqual((status, body), (200, {"status": "approved"}))
+        app.request.assert_called_once_with(
+            "/v1/sessions/sess-1/checkpoints/cp-1",
+            {"kind": "tool_approval", "action": "approve", "option_id": "opt-stale"},
+        )
+
+        app.request.side_effect = urllib.error.HTTPError(
+            "http://127.0.0.1/v1/sessions/sess-1/checkpoints/cp-1",
+            409, "Conflict", {}, io.BytesIO(json.dumps({"code": "checkpoint_not_pending"}).encode()),
+        )
+        status, body = runner._try_stale_approval(app, "sess-1", "cp-1", "opt-stale")
+        self.assertEqual((status, body), (409, {"code": "checkpoint_not_pending"}))
+
+        app.request.side_effect = urllib.error.HTTPError(
+            "http://127.0.0.1/v1/sessions/sess-1/checkpoints/cp-1",
+            500, "Server Error", {}, io.BytesIO(b"plain-error"),
+        )
+        status, body = runner._try_stale_approval(app, "sess-1", "cp-1", "opt-stale")
+        self.assertEqual((status, body), (500, "plain-error"))

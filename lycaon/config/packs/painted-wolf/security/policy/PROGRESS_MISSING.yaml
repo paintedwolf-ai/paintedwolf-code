@@ -8,6 +8,7 @@ when: paintedwolf.progress_gated_tool && paintedwolf.progress_missing && !painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-prerequisite-tool: update_progress
 message: Progress-gated tools require progress rows first
 what: '**`{{ tool }}`** did not run: the current request has no active progress rows.'
 cause: 'Edits and delegated work start only after the deliverables are seeded in progress. A plan completed for an earlier request does not cover a new request.'

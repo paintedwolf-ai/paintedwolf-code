@@ -1,4 +1,10 @@
-/** User-facing AI providers settings copy. */
+import type { ModelRuleWarning, ModelRuleWarningReason } from "../../api/types.ts";
+import { MODEL_RULE_WARNING_REASON } from "../../api/vocab.generated.ts";
+
+const ruleRepairs = {
+  [MODEL_RULE_WARNING_REASON.EMPTY_EXACT]: "List full model IDs in exact or remove the empty selector.",
+  [MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING]: "Replace match with explicit model IDs in models or with prefixes.",
+} satisfies Record<ModelRuleWarningReason, string>;
 
 /** Named so guidance can point at the control by the label it actually wears. */
 const TEST_CONNECTION_LABEL = "Test connection";
@@ -7,6 +13,8 @@ const CONTINUE_LABEL = "Continue";
 const UNSET_MODEL_LABEL = "---";
 
 export const MODELS_SETTINGS_COPY = {
+  ruleWarning: (warning: ModelRuleWarning) =>
+    `Skipped rule ${warning.index + 1} in ${warning.table} in providers.local.yaml. ${ruleRepairs[warning.reason]}`,
   providersIntro: "Connect AI providers.",
   addProvider: "Add AI provider",
   providersBack: "AI providers",
@@ -34,6 +42,8 @@ export const MODELS_SETTINGS_COPY = {
   providerRegionLabel: "Region",
   providerDerivedEndpointHint:
     "The endpoint is derived from the ambient credential configuration.",
+  providerEndpointUnknownHint:
+    "This version of Painted Wolf Code can't edit this provider's endpoint.",
   providerDeploymentsLabel: "Deployment names",
   providerDeploymentsPlaceholder:
     "chat-prod=gpt-5.6-sol, summarizer=gpt-5.4-mini",
@@ -70,6 +80,8 @@ export const MODELS_SETTINGS_COPY = {
     formatObservedStatus("Last test unreachable", checkedAt),
   observedTestFailed: (checkedAt?: string) =>
     formatObservedStatus("Last test failed", checkedAt),
+  observedTestUnknown: (checkedAt?: string) =>
+    formatObservedStatus("Last test result unknown", checkedAt),
   /** Shown when a configured provider has no verified connection test since startup or last edit. */
   observedConnectionNotTested: "Connection not tested",
   saveApiKey: "Save key",
@@ -133,7 +145,7 @@ export const MODELS_SETTINGS_COPY = {
     "A provider is ready, but no model is set to answer by default.",
   noDefaultModelCta: "Choose a model",
   modelPolicyIntro:
-    "Choose which models handle coordination, summarization, and delegated workers. Only ready AI providers are listed.",
+    "Choose which models handle coordination, summarization, and delegated workers. Leave a role unset to follow device settings.",
   catalogUnavailable: "Catalog unavailable",
   catalogStale: "Catalog stale",
   /** Connection testing reports the provider error omitted from model listings. */
@@ -198,6 +210,7 @@ export const MODELS_SETTINGS_COPY = {
   providerGroupLocal: "Run locally",
   providerGroupCloud: "Cloud / hosted",
   providerGroupCustom: "Custom",
+  providerGroupOther: "Other providers",
   providerRequireApiKey: "Requires an API key",
 } as const;
 

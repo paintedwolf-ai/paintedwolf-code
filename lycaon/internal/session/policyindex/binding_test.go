@@ -17,7 +17,7 @@ import (
 func policyReject(t *testing.T, err error, code string) {
 	t.Helper()
 	var rejection *toolrejection.ToolReject
-	if !errors.As(err, &rejection) || rejection.Code != code {
+	if !errors.As(err, &rejection) || rejection.Code.String() != code {
 		t.Fatalf("policy rejection = %v, want %s", err, code)
 	}
 }

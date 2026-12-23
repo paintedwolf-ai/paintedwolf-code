@@ -19,7 +19,7 @@ func TestFixedAnthropicBudgetAndDisableWire(t *testing.T) {
 		t.Fatalf("budget changed: %+v", anthropic)
 	}
 	applyFixedAnthropicThinking(&anthropic, modelcall.ModelThinking{Style: modelinfo.ThinkStyleAdaptive}, modelcall.ThinkingOverride{Mode: "fixed", Effort: "max"})
-	if anthropic.Thinking.Type != "adaptive" || anthropic.OutputConfig.Effort != "max" {
+	if anthropic.Thinking.Type != "adaptive" || anthropic.Thinking.Display != "summarized" || anthropic.OutputConfig.Effort != "max" {
 		t.Fatalf("adaptive control lost: %+v", anthropic)
 	}
 	applyFixedAnthropicThinking(&anthropic, modelcall.ModelThinking{Style: modelinfo.ThinkStyleAdaptive}, modelcall.ThinkingOverride{Mode: "fixed", Enabled: &off})

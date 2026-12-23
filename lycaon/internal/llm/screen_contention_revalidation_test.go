@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -308,30 +309,48 @@ func TestProtectedRefusalCancellationAndOverloadAccounting(t *testing.T) {
 	overloaded := &concurrencyTrackingProvider{
 		id:           "ollama-retry",
 		singleFlight: true,
-		onCall: func(_ context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-			if attempts.Add(1) == 1 {
-				recordEvent("attempt1")
-				return nil, &failure.ProviderOverloadedError{ProviderID: "ollama-retry", Status: 503, Detail: "busy"}
+		onCall: func(callCtx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			policy := providerretry.ProviderHTTPRetry{
+				Statuses: []int{429},
+				Capacity: &providerretry.ProviderCapacityMapping{
+					Statuses:    []int{503},
+					WaitHeaders: []string{"Retry-After"},
+				},
+			}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{
+				WindowMs:         5000,
+				InitialBackoffMs: 1,
+				MaxBackoffMs:     10,
+			}).BindClockAndSleep(nil, func(sleepCtx context.Context, _ time.Duration) error {
+				close(holdEntered)
+				select {
+				case <-releaseHold:
+					return nil
+				case <-sleepCtx.Done():
+					return sleepCtx.Err()
+				}
+			}, func(time.Duration) time.Duration { return 0 })
+			resp, err := providerretry.RunProviderAttempts(callCtx, providerretry.ProviderAttempt{
+				ProviderID: "ollama-retry",
+				Model:      req.Model,
+				Policy:     policy,
+				Send: func(context.Context) (*http.Response, error) {
+					if attempts.Add(1) == 1 {
+						recordEvent("attempt1")
+						return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+					}
+					recordEvent("attempt2")
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+				},
+			})
+			if err != nil {
+				return nil, err
 			}
-			recordEvent("attempt2")
+			_ = resp.Body.Close()
 			return okStream(), nil
 		},
 	}
 	testutil.FailErr(t, "register retry provider", reg.Register(overloaded))
-	capPolicy := testCapacityPolicy()
-	capPolicy.HoldMax = 1
-	capPolicy.HoldWaitMs = []int{1}
-	capPolicy.HoldMaxWaitMs = 1
-	gate := NewCapacityGate(capPolicy)
-	gate.wait = func(ctx context.Context, _ time.Duration) error {
-		close(holdEntered)
-		select {
-		case <-releaseHold:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
+	gate := NewCapacityGate(testCapacityPolicy())
 	client := NewRoutingClient(reg, nil, nil, plane, gate, nil, func(context.Context) (*ModelSelection, error) {
 		return &ModelSelection{ProviderID: "ollama-retry", Model: "m"}, nil
 	})
@@ -1187,6 +1206,7 @@ func TestDispatchAdmissionRefusedBeforeDispatch(t *testing.T) {
 			reg := newScreenTestRegistry(t, screen, driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1225,6 +1245,7 @@ func TestDispatchAdmissionRefusedBeforeDispatch(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1279,6 +1300,7 @@ func TestDispatchAdmissionOneCallOneAttempt(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1331,6 +1353,7 @@ func TestDispatchAdmissionOneCallSeveralAttempts(t *testing.T) {
 			registerProviderWithRetryEntry(t, reg, driver, retryInterruptedOncePolicy())
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			reg.SetForegroundDecorator((&Service{}).WrapForegroundProvider)
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
 
@@ -1393,19 +1416,11 @@ func (s *admissionSpyProvider) streamAdmitted(ctx context.Context, req modelcall
 	return ch, err
 }
 
-func attachAdmissionSpy(t *testing.T, decorated modelcall.Provider) *admissionSpyProvider {
+func attachAdmissionSpy(t *testing.T, screened modelcall.Provider) *admissionSpyProvider {
 	t.Helper()
-	lp, ok := decorated.(*lifecycleProvider)
+	sp, ok := screened.(*secretScreenedProvider)
 	if !ok {
-		t.Fatalf("decorated provider type = %T, want *lifecycleProvider", decorated)
-	}
-	tp, ok := lp.Provider.(*thinkingPolicyProvider)
-	if !ok {
-		t.Fatalf("lifecycle inner type = %T, want *thinkingPolicyProvider", lp.Provider)
-	}
-	sp, ok := tp.Provider.(*secretScreenedProvider)
-	if !ok {
-		t.Fatalf("thinking inner type = %T, want *secretScreenedProvider", tp.Provider)
+		t.Fatalf("foreground input type = %T, want *secretScreenedProvider", screened)
 	}
 	spy := &admissionSpyProvider{Provider: sp.inner}
 	sp.inner = spy
@@ -1463,13 +1478,15 @@ func TestDispatchAdmissionNoAdmissionAttachedWaitsForLane(t *testing.T) {
 			reg := newScreenTestRegistry(t, NewModelSecretScreen(modelScreenMatcher(t), nil), driver)
 			plane := NewUtilityPlane()
 			reg.SetUtilityPlane(plane)
+			var spy *admissionSpyProvider
+			reg.SetForegroundDecorator(func(screened modelcall.Provider) modelcall.Provider {
+				if tc.observeSpy {
+					spy = attachAdmissionSpy(t, screened)
+				}
+				return (&Service{}).WrapForegroundProvider(screened)
+			})
 			decorated, err := reg.Get(driver.ID())
 			testutil.FailErr(t, "get decorated", err)
-
-			var spy *admissionSpyProvider
-			if tc.observeSpy {
-				spy = attachAdmissionSpy(t, decorated)
-			}
 
 			releaseLane, err := plane.acquireForeground(t.Context(), decorated)
 			testutil.FailErr(t, "hold lane", err)

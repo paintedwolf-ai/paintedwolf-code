@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,16 +75,17 @@ var errEmptyDraft = errors.New("lite model returned an empty draft")
 func (s *Handler) draftCommitMessage(ctx context.Context, dir, diff string) (string, error) {
 	summarizer := s.CommitDrafter
 	if summarizer == nil {
-		if !llm.ProviderUtilityCallsEnabled() {
+		if !s.LLMService.UtilityCallsEnabled() {
 			return "", compaction.ErrNoLiteProvider
 		}
 		summarizer = s.LLMService.BindSummarizer(&llm.RegistrySummarizer{
-			Scope:      llm.SettingsScopeGlobal,
-			ProjectDir: dir,
-			Cost:       s.Sessions.Coordinator.Model.Cost,
-			Fallback:   compaction.UnavailableSummarizer{},
-			Purpose:    "commit_draft",
-			Class:      llm.UtilityClassRequested,
+			Scope:        llm.SettingsScopeGlobal,
+			ProjectDir:   dir,
+			Cost:         s.Sessions.Coordinator.Model.Cost,
+			Fallback:     compaction.UnavailableSummarizer{},
+			Purpose:      "commit_draft",
+			ProducerKind: modelcall.ProducerCommitDraft,
+			Class:        llm.UtilityClassRequested,
 		})
 	}
 	system, err := prompts.RenderUtilityPrompt(ctx, guidance.UtilityCommitMessageSystemRef, nil)

@@ -3,6 +3,7 @@ package extpackstest
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -52,5 +53,17 @@ func Disabled(packID string) extpacks.DesiredState {
 		Format: extpacks.DesiredFormat,
 		Packs:  []extpacks.DesiredPack{{ID: packID, Enabled: &enabled}},
 		Own:    map[string]string{},
+	}
+}
+
+// AddMarkdown adds a loaded template with a corresponding winning contribution.
+func AddMarkdown(c *extpacks.EffectiveCatalog, pack, id, body string) {
+	content := []byte(body)
+	c.Loaded[id] = extpacks.UnitEffective{
+		ID: id, Kind: extpacks.KindRootForUnitID(id), WinnerPackID: pack,
+		Content: content, Status: extpacks.UnitStatusLoaded,
+		Contributions: []extpacks.UnitContribution{{
+			PackID: pack, Path: extpacks.OnDisk(strings.TrimSuffix(id, ".md") + ".md"), Content: content,
+		}},
 	}
 }

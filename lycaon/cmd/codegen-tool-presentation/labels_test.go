@@ -10,18 +10,18 @@ import (
 )
 
 func TestValidateRejectsLabelWithSurroundingWhitespace(t *testing.T) {
-	cfg, schemas := loadBundled(t)
+	cfg, schemas, retirements := loadBundled(t)
 	read := cfg.Tools["read"]
 	read.Label = " Read file"
 	cfg.Tools["read"] = read
-	err := cfg.Validate(schemas)
+	err := cfg.Validate(schemas, retirements)
 	if err == nil || !strings.Contains(err.Error(), `tool "read": label " Read file" has surrounding whitespace`) {
 		t.Fatalf("expected a padded label to fail validation, got: %v", err)
 	}
 }
 
 func TestLabelsCoverEveryTool(t *testing.T) {
-	cfg, _ := loadBundled(t)
+	cfg, _, _ := loadBundled(t)
 	labels := cfg.Labels()
 	for name := range cfg.Tools {
 		if _, labeled := labels[name]; !labeled {
@@ -32,8 +32,8 @@ func TestLabelsCoverEveryTool(t *testing.T) {
 
 // The generated Go answers Label with exactly the catalog's labels.
 func TestRenderedGoCarriesEveryLabel(t *testing.T) {
-	cfg, _ := loadBundled(t)
-	file, err := parser.ParseFile(token.NewFileSet(), "visibility.generated.go", renderGo(cfg), 0)
+	cfg, _, retirements := loadBundled(t)
+	file, err := parser.ParseFile(token.NewFileSet(), "visibility.generated.go", renderGo(cfg, retirements), 0)
 	if err != nil {
 		t.Fatalf("rendered Go does not parse: %v", err)
 	}
@@ -63,8 +63,8 @@ func TestRenderedGoCarriesEveryLabel(t *testing.T) {
 }
 
 func TestRenderedTSCarriesActionLabelsAndActivities(t *testing.T) {
-	cfg, _ := loadBundled(t)
-	rendered := string(renderTS(cfg))
+	cfg, _, retirements := loadBundled(t)
+	rendered := string(renderTS(cfg, retirements))
 	if !strings.Contains(rendered, "export const TOOL_ACTION_LABELS") || !strings.Contains(rendered, "export const TOOL_ACTIVITY_PRESENTATION") {
 		t.Fatalf("rendered TS missing expected exports")
 	}

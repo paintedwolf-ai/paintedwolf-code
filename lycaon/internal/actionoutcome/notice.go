@@ -37,6 +37,8 @@ func (n *Notices) Observe(order uint64, a api.ActionContinuation, render func(st
 		}
 		hostError = render(string(a.Reason), a.Action)
 	case api.ContinuationStateContinued:
+	case api.ContinuationStatePending, api.ContinuationStateHeld, api.ContinuationStateFinished:
+		return
 	default:
 		return
 	}

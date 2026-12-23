@@ -1,16 +1,16 @@
 package contract
 
 import (
-	"github.com/lycaon/lycaon/internal/testutil/surfacetest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testutil/surfacetest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -125,7 +125,7 @@ func TestCoordinatorInvestigateSurfaceStateMatrix(t *testing.T) {
 		{
 			name: "workflow_orchestrate_dispatch",
 			runCtx: api.CoordinatorRunContext{
-				WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate,
+				WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate,
 			},
 			prompt:   "fix src/auth.go",
 			rowSess:  &api.Session{Posture: api.SessionPostureBuild},
@@ -134,7 +134,7 @@ func TestCoordinatorInvestigateSurfaceStateMatrix(t *testing.T) {
 		{
 			name: "workflow_investigate",
 			runCtx: api.CoordinatorRunContext{
-				WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyInvestigate,
+				WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 			},
 			prompt:   "fix src/auth.go",
 			rowSess:  &api.Session{Posture: api.SessionPostureBuild},

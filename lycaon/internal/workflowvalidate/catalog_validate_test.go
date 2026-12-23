@@ -73,10 +73,10 @@ func TestWalkAllBundledWorkflows(t *testing.T) {
 	testutil.FailErr(t, "ValidateCatalog", err)
 	byKey := map[string][]api.ComposeValidationError{}
 	for _, d := range diags {
-		// Field is "path: …" or "key: …" — attribute to first matching source path/key.
+		// Attribute to the source file, or to the key a closure diagnostic names.
 		attributed := false
 		for _, s := range sources {
-			if len(d.Field) >= len(s.Path) && (d.Field == s.Path || len(s.Path) > 0 && containsPrefix(d.Field, s.Path)) {
+			if d.Path != "" && d.Path == s.Path {
 				byKey[s.Key] = append(byKey[s.Key], d)
 				attributed = true
 				break

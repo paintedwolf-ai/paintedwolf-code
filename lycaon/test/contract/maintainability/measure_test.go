@@ -165,3 +165,41 @@ func TestMaintainabilityGoTypesAggregateAcrossFiles(t *testing.T) {
 		t.Fatal("moving a method between files changed its type's measurement")
 	}
 }
+
+func TestMaintainabilityCountsOnlyUnclaimedWireOutputs(t *testing.T) {
+	const groups = "lycaon-den/src/api/vocab-groups.generated.ts"
+	const recovery = "lycaon-den/src/api/api-error-recovery.generated.ts"
+	const grouped = "groups: {selected: Active entries}\n"
+	const stored = "go_package: lycaon/internal/store\n"
+	for _, tc := range []struct {
+		name, declaration string
+		groups, recovery  bool
+	}{
+		{"ungrouped", "name: Entry\n", false, false},
+		{"storage only", "name: Entry\n" + stored + grouped, false, false},
+		{"wire", "name: Entry\n" + grouped, true, false},
+		{"exported storage", "name: Entry\n" + stored + "openapi: true\n" + grouped, true, false},
+		{"recovery only", "name: ApiErrorCode\n", false, true},
+		{"both", "name: ApiErrorCode\n" + grouped, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFixture(t, root, map[string]string{
+				"Taskfile.yml":                   "tasks: {}\n",
+				"docs/openapi/vocab/Entry.yaml":  tc.declaration,
+				"lycaon-den/src/api/consumer.ts": "export const used = true;\n",
+				groups:                           "export const groups = {};\n",
+				recovery:                         "export const recovery = {};\n",
+			})
+			sources, err := discoverSources(fixtureTree(t, root))
+			testutil.FailErr(t, "inventory UI sources", err)
+			counted := make(map[string]bool)
+			for _, src := range sources {
+				counted[src.Path] = true
+			}
+			if !counted["lycaon-den/src/api/consumer.ts"] || counted[groups] == tc.groups || counted[recovery] == tc.recovery {
+				t.Fatalf("unexpected maintained sources %v", counted)
+			}
+		})
+	}
+}

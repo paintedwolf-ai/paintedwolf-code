@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/guidance"
-
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -69,49 +67,6 @@ func TestLoadAgentToolSurfaceExploreReadonly(t *testing.T) {
 
 }
 
-func TestLoadAgentToolSurfacePreventiveRejectCodesOnly(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
-	if err != nil {
-		t.Fatalf("LoadSchemaDir: %v", err)
-	}
-	hints, err := prompts.LoadHintCodeRows()
-	if err != nil {
-		t.Fatalf("loadHintCodeRows: %v", err)
-	}
-	data, err := prompts.LoadAgentToolSurface("implement", nil, hints, nil, schemas, toolProfiles(t))
-	if err != nil {
-		t.Fatalf("LoadAgentToolSurface: %v", err)
-	}
-
-	preventive := make(map[string]bool)
-	for _, emit := range prompts.PreventiveRejectEmitters() {
-		preventive[emit] = true
-	}
-	if len(data.RejectCodes) == 0 {
-		t.Fatal("implement profile expected preventive reject codes, got none")
-	}
-	var codes []string
-	for _, row := range data.RejectCodes {
-		codes = append(codes, row.Code)
-		if !preventive[row.Emit] {
-			t.Fatalf("reject code %q has non-preventive emit %q — reactive codes belong in the reject-time envelope, not the prompt table", row.Code, row.Emit)
-		}
-	}
-	joined := strings.Join(codes, ",")
-	for _, reactive := range []string{
-		"COMMAND_NOT_ARGV",
-		"TOOL_ARGS_INVALID",
-		"EDIT_OLD_STRING_NOT_FOUND",
-		"MUTATION_BROKE_PARSE",
-		"READ_PATH_NOT_FOUND",
-	} {
-		if strings.Contains(joined, reactive) {
-			t.Fatalf("reactive code %q leaked into the prompt table: %v", reactive, codes)
-		}
-	}
-}
-
 func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
@@ -130,18 +85,10 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 		t.Fatal("no tool profiles loaded")
 	}
 
-	preventive := make(map[string]bool)
-	for _, emit := range prompts.PreventiveRejectEmitters() {
-		preventive[emit] = true
-	}
-
-	// Reachable hints need a preventive emitter and replacement action.
+	// Reachable hints are declared preventive and name a replacement action.
 	expected := make(map[string]bool)
 	for code, entry := range hints {
-		if entry.Category != "recoverable" {
-			continue
-		}
-		if !preventive[strings.TrimSpace(entry.Emit)] {
+		if !entry.Preventive || entry.Category != "recoverable" {
 			continue
 		}
 		if strings.TrimSpace(entry.Instead) == "" {
@@ -166,8 +113,8 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 			if strings.Contains(row.BranchInstruction, "{{") || strings.Contains(row.BranchInstruction, "{%") || strings.Contains(row.BranchInstruction, "{#") {
 				t.Fatalf("profile %q leaked a runtime template for %q: %s", p.ID, row.Code, row.BranchInstruction)
 			}
-			if !preventive[row.Emit] {
-				t.Fatalf("profile %q surfaces reactive code %q (emit %q) — reactive codes belong in the reject-time envelope, not the prompt table", p.ID, row.Code, row.Emit)
+			if !hints[row.Code].Preventive {
+				t.Fatalf("profile %q surfaces reactive code %q — reactive codes belong in the reject-time envelope, not the prompt table", p.ID, row.Code)
 			}
 			seen[row.Code] = true
 		}
@@ -320,32 +267,5 @@ func TestRequestableToolsCarryTheEngineOptionText(t *testing.T) {
 	testutil.FailErr(t, "LoadAgentToolSurface without schemas", err)
 	if len(bare.Requestable) != len(data.Requestable) || bare.Requestable[0].Summary != "" {
 		t.Fatalf("without schemas the roster lists bare names: %+v", bare.Requestable)
-	}
-}
-
-func TestPreventiveRejectEmittersBackedByLiveHints(t *testing.T) {
-	t.Parallel()
-	cfg, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load hint registry", err)
-
-	live := make(map[string]bool)
-	for _, entry := range cfg.HintCodes {
-		if strings.TrimSpace(entry.Category) == "recoverable" {
-			live[strings.TrimSpace(entry.Emit)] = true
-		}
-	}
-
-	var orphaned []string
-	for _, emit := range prompts.PreventiveRejectEmitters() {
-		if !live[emit] {
-			orphaned = append(orphaned, emit)
-		}
-	}
-	sort.Strings(orphaned)
-	if len(orphaned) > 0 {
-		t.Fatalf(`preventiveRejectEmitters names guards with no live recoverable hint: %v
-
-The prompt tool-surface table filters on emit; a rename or removal here silently drops codes from the table.
-Fix: update prompts.preventiveRejectEmitters to match the guard's current emit, or remove the stale entry.`, orphaned)
 	}
 }

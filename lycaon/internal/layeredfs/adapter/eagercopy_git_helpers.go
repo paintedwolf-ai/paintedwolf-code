@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
@@ -105,7 +106,7 @@ func surveyGitDirsWithinLimits(ctx context.Context, gitDir, commonDir string, ob
 }
 
 func populateSanitizedPrivateGitMetadata(gitDir, commonDir, stageDir string) (string, error) {
-	for _, sub := range []string{"refs/heads", "refs/tags", "objects/info", "objects/pack", "info", "logs"} {
+	for _, sub := range gitrepo.PrivateMetadataDirs() {
 		if err := os.MkdirAll(filepath.Join(stageDir, sub), 0o700); err != nil {
 			return "", err
 		}

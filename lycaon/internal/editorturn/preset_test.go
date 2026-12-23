@@ -3,20 +3,20 @@ package editorturn
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPresetBoundaryTableIsClosedAndComplete(t *testing.T) {
 	cases := []struct {
-		preset  contribution.PresetID
+		preset  api.EditorActionPreset
 		profile string
 		writes  bool
 		finding bool
 	}{
-		{contribution.PresetInspectFile, InspectToolProfileID, false, false},
-		{contribution.PresetEditFile, ToolProfileID, true, false},
-		{contribution.PresetEditSibling, ToolProfileID, true, false},
-		{contribution.PresetFixFinding, ToolProfileID, true, true},
+		{api.EditorActionPresetInspectFile, InspectToolProfileID, false, false},
+		{api.EditorActionPresetEditFile, ToolProfileID, true, false},
+		{api.EditorActionPresetEditSibling, ToolProfileID, true, false},
+		{api.EditorActionPresetFixFinding, ToolProfileID, true, true},
 	}
 	for _, tc := range cases {
 		boundary, ok := PresetBoundaryFor(tc.preset)
@@ -34,15 +34,15 @@ func TestPresetBoundaryTableIsClosedAndComplete(t *testing.T) {
 }
 
 func TestPresetWritePins(t *testing.T) {
-	edit, _ := PresetBoundaryFor(contribution.PresetEditFile)
+	edit, _ := PresetBoundaryFor(api.EditorActionPresetEditFile)
 	if got := edit.WritePins("pkg/main.go"); len(got) != 1 || got[0] != "pkg/main.go" {
 		t.Fatalf("edit_file pins = %v", got)
 	}
-	sibling, _ := PresetBoundaryFor(contribution.PresetEditSibling)
+	sibling, _ := PresetBoundaryFor(api.EditorActionPresetEditSibling)
 	if got := sibling.WritePins("pkg/main.go"); len(got) != 2 || got[1] != "pkg/*" {
 		t.Fatalf("edit_sibling pins = %v", got)
 	}
-	inspect, _ := PresetBoundaryFor(contribution.PresetInspectFile)
+	inspect, _ := PresetBoundaryFor(api.EditorActionPresetInspectFile)
 	if got := inspect.WritePins("pkg/main.go"); got != nil {
 		t.Fatalf("inspect_file must never pin writes: %v", got)
 	}

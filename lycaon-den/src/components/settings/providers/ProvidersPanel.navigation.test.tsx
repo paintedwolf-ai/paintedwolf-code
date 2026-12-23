@@ -22,7 +22,7 @@ describe("ProvidersPanel identity-replace remount", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([openai]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [openai] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -64,7 +64,7 @@ describe("ProvidersPanel identity-replace remount", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue(providers),
+            listProviders: vi.fn().mockResolvedValue({ providers }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -98,7 +98,7 @@ describe("ProvidersPanel settings inbox", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue(providers),
+            listProviders: vi.fn().mockResolvedValue({ providers }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -132,7 +132,7 @@ describe("ProvidersPanel settings inbox", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue(providers),
+            listProviders: vi.fn().mockResolvedValue({ providers }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),
@@ -170,9 +170,9 @@ describe("ProvidersPanel settings inbox", () => {
 describe("ProvidersPanel display label rename", () => {
   it("commits rename with label-only updateProvider", async () => {
     const updateProvider = vi.fn().mockResolvedValue({});
-    const listProviders = vi.fn().mockResolvedValue([
-      { ...providers[0]!, label: "Work" },
-    ]);
+    const listProviders = vi.fn().mockResolvedValue({
+      providers: [{ ...providers[0]!, label: "Work" }],
+    });
     const settingsStore = createSettingsStore({
       providers: [providers[0]!],
     });
@@ -227,7 +227,7 @@ describe("ProvidersPanel display label rename", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([providers[0]!]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [providers[0]!] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             updateProvider,
             replaceProviderCredential: vi.fn(),
@@ -268,7 +268,7 @@ describe("ProvidersPanel display label rename", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([providers[0]!]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [providers[0]!] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             updateProvider,
             replaceProviderCredential: vi.fn(),

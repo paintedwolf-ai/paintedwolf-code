@@ -118,7 +118,10 @@ func targetKickOption(binding *Binding, reg *Registry) kick.KickOption {
 	if binding != nil && strings.TrimSpace(binding.HintCode) != "" {
 		return kick.WithHintTarget(binding.HintCode, reg.RenderHint)
 	}
-	return kick.WithTemplateTarget()
+	if binding == nil {
+		return kick.WithTemplateTarget(kick.PartsInstruction)
+	}
+	return kick.WithTemplateTarget(binding.Parts)
 }
 
 // HasLatest reports whether a latest-lifecycle inform is still queued or staged for sessionID.

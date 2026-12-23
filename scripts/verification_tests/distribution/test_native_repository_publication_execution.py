@@ -1,18 +1,69 @@
 """Local and R2 repository origins activate admitted generations and own recovery and withdrawal."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.linux_release import pacman_publication, repository_transaction
 from scripts.linux_release.repository_objects import encoded, immutable
 from scripts.linux_release.repository_operations import identity
 from scripts.linux_release.repository_transaction import publish
 from scripts.linux_release.repository_r2 import publish_r2
+from scripts.verification_tests.distribution import native_repository_fixtures, pacman_repository_fixtures
 from scripts.verification_tests.distribution.native_repository_fixtures import generation, native_tools, trust
 
 ORIGIN = "https://repository.example.invalid"
+
+
+class RepositoryCommandTests(unittest.TestCase):
+    def test_signed_channels_obey_selected_trust_predecessor_and_recovery(self):
+        cases = (
+            (repository_transaction.main, native_repository_fixtures, "deb-{}", "deb/preview"),
+            (repository_transaction.main, native_repository_fixtures, "rpm-{}", "rpm/preview"),
+            (pacman_publication.main, pacman_repository_fixtures, "pacman-{}-x86_64", "pacman/preview/x86_64"),
+        )
+        for command, fixtures, template, channel in cases:
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                catalog = fixtures.trust(root / "keys")
+                store = root / "store"
+                pointer = store / "channels" / channel / "current.json"
+                first, second = (fixtures.generation(template.format(v), root) for v in ("0.0.1", "0.0.2"))
+
+                def run(selected, *options, refused=False):
+                    receipt, directory = selected
+                    argv = ["publish", "--directory", str(directory), "--store", str(store),
+                            "--catalog", str(catalog), "--base-url", ORIGIN, *options]
+                    output = io.StringIO()
+                    with patch("sys.argv", argv), redirect_stdout(output), redirect_stderr(io.StringIO()):
+                        if refused:
+                            with self.assertRaises(SystemExit) as error:
+                                command()
+                            self.assertEqual(error.exception.code, 1)
+                            self.assertFalse(output.getvalue())
+                            return
+                        command()
+                    record = json.loads(output.getvalue())
+                    self.assertEqual(record, json.loads(pointer.read_bytes()))
+                    self.assertEqual(record["generation"], identity(receipt))
+                    self.assertEqual((store / "generations" / record["generation"] / "generation.json").read_bytes(),
+                                     encoded(receipt))
+                    return record
+
+                run(first, refused=True)
+                self.assertFalse(pointer.exists())
+                active = run(first, "--rehearsal")
+                run(second, "--rehearsal", "--expected-generation", "0" * 64, refused=True)
+                self.assertEqual(json.loads(pointer.read_bytes()), active)
+                advanced = run(second, "--rehearsal", "--expected-generation", active["generation"])
+                recovered = run(first, "--rehearsal", "--expected-generation", advanced["generation"],
+                                "--operation", "recover")
+                self.assertEqual(recovered["operation"], "recover")
+                self.assertEqual(recovered["previous"], advanced["generation"])
 
 
 class RepositoryR2Tests(unittest.TestCase):

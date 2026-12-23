@@ -1,0 +1,10 @@
+# AuthorityFormat: stored in approval_operations, chat_grants, and checkpoints
+# authority_format columns.
+name: AuthorityFormat
+go_package: lycaon/internal/db
+go_const_prefix: AuthorityFormat
+description: The format of a stored native approval authority.
+values:
+  - id: ""
+    go: None
+  - id: native_approval_authority_v1

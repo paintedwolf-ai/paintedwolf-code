@@ -52,6 +52,7 @@ func TestLoadCatalogRejectsEachRuleViolation(t *testing.T) {
 	}{
 		{"missing id", strings.Replace(keyedFixture, "id: fixture", "id: ' '", 1), RuleMissingID},
 		{"direct id", strings.Replace(keyedFixture, "id: fixture", "id: direct", 1), RuleDirectID},
+		{"invalid provider constant", keyedFixture + "    go_const_suffix: bad-name\n", RuleInvalidProviderConstant},
 		{"unknown kind", strings.Replace(keyedFixture, "kind: keyed", "kind: telepathy", 1), RuleUnknownKind},
 		{"missing label", strings.Replace(keyedFixture, "label: Fixture", "label: ''", 1), RuleMissingLabel},
 		{"missing hint", strings.Replace(keyedFixture, "hint: fixture hint", "hint: ''", 1), RuleMissingHint},

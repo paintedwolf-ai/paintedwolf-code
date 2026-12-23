@@ -1,6 +1,7 @@
 package overlayplan_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
@@ -51,6 +52,82 @@ func TestBuildOverlayMergePlanPromoteSequenceFromBlockedBy(t *testing.T) {
 	}
 	if seq[len(seq)-1] != "r-alias" {
 		t.Fatalf("alias should promote last: %v", seq)
+	}
+}
+
+func TestOverlayPlansOnlyPreviewRecognizedLiveJobs(t *testing.T) {
+	t.Parallel()
+	var eligible, excluded []api.WorkerTask
+	latest := make(map[string]overlayplan.LatestResult)
+	expected := make(map[string]string)
+	for _, status := range append(api.AllWorkerMergeStatusValues(), "", "future") {
+		id := "job-" + string(status)
+		task := api.WorkerTask{ID: id, ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: status}
+		latest[id] = overlayplan.LatestResult{Handle: "result-" + id}
+		if slices.Contains(api.WorkerMergeStatusInFlightValues(), status) {
+			eligible = append(eligible, task)
+			expected[id] = latest[id].Handle
+			task.Status = api.WorkerStatusRunning
+			task.ID += "-active"
+			latest[task.ID] = overlayplan.LatestResult{Handle: "result-" + task.ID}
+		}
+		excluded = append(excluded, task)
+	}
+	if len(eligible) == 0 {
+		t.Fatal("no recognized live merge phases")
+	}
+	previewed := make(map[string]bool)
+	preview := func(session, id string) (overlayplan.PreviewSnapshot, bool) {
+		if session != "s" || expected[id] == "" || previewed[id] {
+			t.Fatalf("unexpected preview for %q/%q", session, id)
+		}
+		previewed[id] = true
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+	}
+	empty := overlayplan.Build("s", excluded, preview, latest)
+	if empty.PendingCount != 0 || len(empty.Entries) != 0 || len(empty.PromoteSequence) != 0 || len(previewed) != 0 {
+		t.Fatalf("excluded tasks entered the plan: %+v", empty)
+	}
+	plan := overlayplan.Build("s", append(excluded, eligible...), preview, latest)
+	if plan.PendingCount != len(eligible) || len(plan.Entries) != len(eligible) || len(plan.PromoteSequence) != len(eligible) {
+		t.Fatalf("mixed plan: %+v", plan)
+	}
+	for id, handle := range expected {
+		if !previewed[id] || !slices.Contains(plan.PromoteSequence, handle) {
+			t.Errorf("missing preview or promotion of %q", id)
+		}
+	}
+}
+
+func TestPromotionRequiresEachSuppliedWorkerGradeToAgree(t *testing.T) {
+	t.Parallel()
+	task := api.WorkerTask{ID: "job", ParentSessionID: "s", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
+	check := func(want bool) {
+		t.Helper()
+		plan := overlayplan.Build("s", []api.WorkerTask{task}, func(string, string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
+		}, map[string]overlayplan.LatestResult{"job": {Handle: "result"}})
+		if plan.PendingCount != 1 || len(plan.Entries) != 1 || plan.Entries[0].OverlayID != "result" {
+			t.Fatalf("unresolved overlay disappeared: %+v", plan)
+		}
+		if (want && !slices.Equal(plan.PromoteSequence, []string{"result"})) || (!want && len(plan.PromoteSequence) != 0) {
+			t.Fatalf("leg %q and result %+v: promote %v, want %v", api.WorkerTaskLegStatus(task), task.Result, plan.PromoteSequence, want)
+		}
+	}
+	check(true)
+	summaries, grades := api.AllWorkerSummaryStatusValues(), api.AllCompletionLegStatusValues()
+	if !slices.Contains(summaries, api.WorkerSummaryStatusComplete) || !slices.Contains(summaries, api.WorkerSummaryStatusFailed) ||
+		!slices.Contains(grades, api.CompletionLegStatusComplete) || len(grades) < 2 {
+		t.Fatal("missing successful or unfinished worker outcomes")
+	}
+	for _, status := range append(summaries, "", "future") {
+		task.Result = &api.WorkerResult{Status: string(status)}
+		ok := status == "" || status == api.WorkerSummaryStatusComplete || status == api.WorkerSummaryStatusOpen
+		check(ok)
+		for _, grade := range append(grades, "", "future") {
+			task.Result.CompletionReport = &api.WorkerCompletionReport{LegStatus: grade}
+			check(ok && grade == api.CompletionLegStatusComplete)
+		}
 	}
 }
 

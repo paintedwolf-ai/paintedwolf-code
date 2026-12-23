@@ -1,4 +1,5 @@
 import type { HostSecretRedactionMeta, Message, RedactedSpan } from "../../../api/types.ts";
+import { REDACTION_KIND } from "../../../api/vocab.generated.ts";
 
 /**
  * Redaction provenance comes from the host's span list. Presence of the metadata
@@ -89,15 +90,15 @@ export const REDACTION_REFERENCE_CLASS = "den-redaction-mark--reference";
 
 /** Modifier class for a mark that is not a removed secret. */
 export function redactionMarkModifier(span: RedactedSpan): string | undefined {
-  if (span.kind === "observer_mask") return REDACTION_MASK_CLASS;
-  if (span.kind === "managed_reference") return REDACTION_REFERENCE_CLASS;
+  if (span.kind === REDACTION_KIND.OBSERVER_MASK) return REDACTION_MASK_CLASS;
+  if (span.kind === REDACTION_KIND.MANAGED_REFERENCE) return REDACTION_REFERENCE_CLASS;
   return undefined;
 }
 
 /** What one mark tells a reader about its replacement. */
 export function redactionMarkTitle(span: RedactedSpan): string {
-  if (span.kind === "observer_mask") return "Not shown to observers";
-  if (span.kind === "managed_reference") {
+  if (span.kind === REDACTION_KIND.OBSERVER_MASK) return "Not shown to observers";
+  if (span.kind === REDACTION_KIND.MANAGED_REFERENCE) {
     return "Protected secret shown as its reference — the source still holds the value";
   }
   const rule = span.rule_title?.trim();

@@ -56,10 +56,7 @@ func Resolve(
 	ev Ledger,
 	handleHint string,
 ) Resolution {
-	path := LedgerPathKey(roots, triple.Path, ev.ByPath)
-	if path == "" {
-		path = NormalizeResolvePath(roots.ProjectDir, triple.Path)
-	}
+	path := ResolvePathKey(roots, triple.Path, ev.ByPath)
 	line := triple.Line
 	excerpt := strings.TrimSpace(triple.Excerpt)
 	out := Resolution{
@@ -137,16 +134,15 @@ func Resolve(
 	return out
 }
 
-// NormalizeResolvePath normalizes a citation path token for resolution display.
-func NormalizeResolvePath(projectDir, raw string) string {
-	if norm, ok := NormalizeCitationPath(projectDir, raw); ok {
-		return norm
+// NormalizeResolvePath spells a citation path token as the ledger writer keys
+// it (CustodyKey), whether or not any ledger holds it. Parent traversal has no
+// spelling.
+func NormalizeResolvePath(roots CitationRoots, raw string) string {
+	token := NormalizeLedgerPath(raw)
+	if token == "" || sandbox.HasParentTraversal(token) {
+		return ""
 	}
-	slash := NormalizeLedgerPath(raw)
-	if slash != "" && !sandbox.HasParentTraversal(slash) {
-		return slash
-	}
-	return ""
+	return CustodyKey(roots, token)
 }
 
 // recordCitedLineBytes extracts the delivered content at the cited line(s) for

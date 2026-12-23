@@ -27,6 +27,12 @@ const (
 	TopologyRoleGate        = "gate"
 )
 
+// TopologyRoles lists the closed topology-role vocabulary. A value outside it
+// is a load fault.
+func TopologyRoles() []string {
+	return []string{TopologyRoleCoordinator, TopologyRoleWorker, TopologyRoleGate}
+}
+
 // Dispatch lanes constrain coordinator dispatch.
 const (
 	DispatchLaneRead   = "read"
@@ -98,6 +104,9 @@ func Parse(data []byte) (Profile, error) {
 		return Profile{}, err
 	}
 	if err := validateClosed(raw.ID, "capabilities", raw.Capabilities, Capabilities()); err != nil {
+		return Profile{}, err
+	}
+	if err := validateClosed(raw.ID, "topology_roles", raw.TopologyRoles, TopologyRoles()); err != nil {
 		return Profile{}, err
 	}
 	return Profile{
@@ -277,6 +286,11 @@ func CritiqueCapabilities() []string {
 	return []string{CapabilityReview, CapabilityPlanReview}
 }
 
+// ProfileFor resolves one agent's profile from the process catalog.
+func ProfileFor(agentID string) (Profile, bool) {
+	return lookup(agentID)
+}
+
 // ToolProfileFor resolves one agent's tool profile from the process catalog.
 func ToolProfileFor(agentID string) (string, bool) {
 	p, ok := lookup(agentID)
@@ -289,11 +303,62 @@ func ToolProfileFor(agentID string) (string, bool) {
 // IsWorker reports whether agentID declares the worker topology role; only
 // workers are task() targets. An agent the catalog does not know is not a worker.
 func IsWorker(agentID string) bool {
+	return DeclaresTopologyRole(agentID, TopologyRoleWorker)
+}
+
+// IsCoordinator reports whether agentID declares the coordinator topology
+// role. An agent the catalog does not know, or one declaring no role, is not.
+func IsCoordinator(agentID string) bool {
+	return DeclaresTopologyRole(agentID, TopologyRoleCoordinator)
+}
+
+// CoordinatorAgent returns the one catalog agent declaring the coordinator
+// topology role: the agent a root session runs. None, or more than one, is a
+// catalog fault.
+func CoordinatorAgent() (string, error) {
+	profiles, err := LoadEffective()
+	if err != nil {
+		return "", err
+	}
+	var found []string
+	for _, p := range profiles {
+		if slices.Contains(p.TopologyRoles, TopologyRoleCoordinator) {
+			found = append(found, p.ID)
+		}
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("agent catalog declares the %s topology role on %d agents %v; want exactly one",
+			TopologyRoleCoordinator, len(found), found)
+	}
+	return found[0], nil
+}
+
+// ToolProfileServesRole reports whether a catalog agent declaring role runs
+// on toolProfile. A profile no such agent names does not serve the role.
+func ToolProfileServesRole(toolProfile, role string) bool {
+	toolProfile = strings.TrimSpace(toolProfile)
+	if toolProfile == "" {
+		return false
+	}
+	profiles, err := LoadEffective()
+	if err != nil {
+		return false
+	}
+	for _, p := range profiles {
+		if strings.TrimSpace(p.ToolProfile) == toolProfile && slices.Contains(p.TopologyRoles, role) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeclaresTopologyRole reports whether agentID declares role.
+func DeclaresTopologyRole(agentID, role string) bool {
 	p, ok := lookup(agentID)
 	if !ok {
 		return false
 	}
-	return slices.Contains(p.TopologyRoles, TopologyRoleWorker)
+	return slices.Contains(p.TopologyRoles, role)
 }
 
 // LanesFor returns the dispatch lanes agentID declares, empty when it declares

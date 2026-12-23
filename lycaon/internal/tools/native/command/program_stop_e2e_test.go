@@ -508,13 +508,13 @@ func TestProgramInterruptKeepsBackgroundJobAndStopCancelsApproval(t *testing.T) 
 					close(invoked)
 					<-ask
 					if _, err := hitl.WaitForCheckpoint(ctx, approval, "approval"); err != nil {
-						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 					}
 					if err := f.Runtime.Supervisor.AdmitChild(ctx); err != nil {
-						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 					}
 					launchedAfterApproval.Store(true)
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
 				return prepared, err
 			}

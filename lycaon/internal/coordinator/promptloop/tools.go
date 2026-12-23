@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -61,6 +61,7 @@ type toolCaptures struct {
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
 	dispatch                 *api.WorkerDispatch
+	instruction              *api.WorkerInstructReceipt
 	workerReport             *api.WorkerReportAcceptance
 	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
@@ -73,12 +74,14 @@ type toolCaptures struct {
 type toolResultProjection struct {
 	reject  *toolrejection.ToolReject
 	content string
-	facts   guidance.ToolResultFacts
+	// outputBanner is the host notice that ends content, if the fit appended one.
+	outputBanner string
+	facts        guidance.ToolResultFacts
 	// limit records how session output limits cut what the model receives.
 	limit agentpresence.OutputLimit
 }
 
-func (p toolResultProjection) withCode(code string) toolResultProjection {
+func (p toolResultProjection) withCode(code policycode.Code) toolResultProjection {
 	p.facts = p.facts.WithCode(code)
 	return p
 }
@@ -87,9 +90,11 @@ func (p toolResultProjection) withCode(code string) toolResultProjection {
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
-	facts   guidance.ToolResultFacts
-	reject  *guidance.Refusal
-	invoked bool
+	// outputBanner is the host notice the output fit appended to content.
+	outputBanner string
+	facts        guidance.ToolResultFacts
+	reject       *guidance.Refusal
+	invoked      bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -103,6 +108,7 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
+	t.outputBanner = ""
 	t.facts.ContentReplaced = true
 	t.captures = toolCaptures{}
 	for i := range t.facts.Feedback {
@@ -121,6 +127,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
+	t.outputBanner = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
 	t.reject = reject
@@ -145,48 +152,48 @@ func failedInvocation(content string, captures toolCaptures) toolInvocation {
 	}
 }
 
-func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures) *api.InvocationFailure {
+// ownerFailureFromError records a subsystem owner's failure and returns the
+// code it raised.
+func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures) (*api.InvocationFailure, policycode.Code) {
 	ownerRef := strings.TrimSpace(captures.ownerRef)
 	if ownerRef == "" {
 		ownerRef = strings.TrimSpace(contract.Owner)
 	}
 	if errors.Is(err, context.Canceled) {
-		return &api.InvocationFailure{Code: toolrejection.ToolOwnerInterruptedCode, Class: "interrupted", Retryable: true, OwnerRef: ownerRef}
+		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: true, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		reject = toolrejection.CompleteFailureMetadata(reject, tool, ownerRef)
 		return &api.InvocationFailure{
-			Code: reject.Code, Class: reject.FailureClass,
+			Code: reject.Code.String(), Class: reject.FailureClass,
 			Retryable: reject.Retryable, OwnerRef: reject.OwnerRef, Details: reject.Data,
-		}
+		}, reject.Code
 	}
 	// Log unstructured subsystem-owner errors.
 	ownerFailureLog.Warn("tool subsystem owner failed without a structured reject",
 		"tool", tool, "owner_ref", ownerRef, "error", err)
 	return &api.InvocationFailure{
-		Code: toolrejection.ToolOwnerFailedCode, Class: "owner_error", Retryable: false, OwnerRef: ownerRef,
+		Code: policycode.ToolOwnerFailed.String(), Class: "owner_error", Retryable: false, OwnerRef: ownerRef,
 		Details: map[string]any{"reason": err.Error()},
-	}
+	}, policycode.ToolOwnerFailed
 }
 
 // statedOrOwnerFailure supplies ToolOwnerFailedCode when the subsystem owner stated none.
 func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.Contract, captures toolCaptures) *api.InvocationFailure {
 	ownerRef := invocationFailureOwner(contract, captures)
-	if code := strings.TrimSpace(facts.PrimaryCode()); code != "" {
+	if code := facts.PrimaryCode(); !code.IsZero() {
 		feedback := facts.FeedbackFor(code)
 		return &api.InvocationFailure{
-			Code: code, Class: "host_rejection", Retryable: true, OwnerRef: ownerRef, Details: feedback.Details,
+			Code: code.String(), Class: "host_rejection", Retryable: true, OwnerRef: ownerRef, Details: feedback.Details,
 		}
 	}
 	return &api.InvocationFailure{
-		Code: toolrejection.ToolOwnerFailedCode, Class: "owner_error", Retryable: false, OwnerRef: ownerRef,
+		Code: policycode.ToolOwnerFailed.String(), Class: "owner_error", Retryable: false, OwnerRef: ownerRef,
 	}
 }
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
-	if strings.TrimSpace(code) == "" {
-		code = "TOOL_REJECTED"
-	}
+	code = strings.TrimSpace(code)
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]
@@ -260,25 +267,24 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
-	if toolCtx.Turn.TurnOfferedToolNames != nil && !slices.Contains(toolCtx.Turn.TurnOfferedToolNames, tc.Name) {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, unofferedToolCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
-	}
-	// The active turn compile determines whether the definition is reachable.
-	if !surfaceAllowsTool(toolCtx.Turn.TurnToolPlan, toolCtx.Turn.TurnSurfaceID, tc.Name) {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, offSurfaceCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
+	if turnDenial := turnDenialCode(sess, &toolCtx, tc.Name); !turnDenial.IsZero() {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, turnDenial, nil))
 	}
 	if l.Context.Deps.Tools == nil {
 		out := failedInvocation("", toolCaptures{})
-		out.facts = out.facts.WithCode(toolrejection.ToolOwnerFailedCode)
+		out.facts = out.facts.WithCode(policycode.ToolOwnerFailed)
 		return out
 	}
 	def, ok := l.Context.Deps.Tools.Definition(tc.Name)
 	if !ok {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, toolrejection.ToolOwnerFailedCode, nil))
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolOwnerFailed, nil))
+	}
+	if bindingDenial := toolCtx.Turn.BindingDenial(def.Meta); !bindingDenial.IsZero() {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, bindingDenial, nil))
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {
-		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(toolrejection.ToolOwnerFailedCode)}
+		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 	}
 	// Open the ledger row before any pre-invoke outcome.
 	invocationID := uuid.NewString()
@@ -292,7 +298,7 @@ func (l *toolInvocations) executeToolCall(
 			ToolName: tc.Name, Args: tc.Args, Contract: def.Contract,
 		})
 		if err != nil {
-			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(toolrejection.ToolOwnerFailedCode)}
+			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 		}
 		invocationID = receipt.ID
 	}
@@ -365,7 +371,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
-		if program := captures.commandProgram; program != nil && program.State == "completed" && program.StatusCode != nil {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateCompleted && program.StatusCode != nil {
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.
@@ -404,35 +410,28 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect
-				out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
-				out.failure.Code = reject.Code()
+				out.failure, _ = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
+				out.failure.Code = reject.Code().String()
 			} else {
-				out.failure = rejectionFailure(reject.Code(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
+				out.failure = rejectionFailure(reject.Code().String(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
 			}
 			return out
 		}
 		out := failedInvocation(content, captures)
 		out.invoked = ownerInvoked
 		out.receipt, out.contract = run.receipt, run.contract
-		out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
-		if out.failure != nil {
-			out.facts = out.facts.WithFeedback(out.failure.Code, out.failure.Details, nil)
-		}
+		var code policycode.Code
+		out.failure, code = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
+		out.facts = out.facts.WithFeedback(code, out.failure.Details, nil)
 		return out
 	}
 	if l.Deps.AfterToolRun != nil {
 		toolContent = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, toolContent, true, run.toolCtx.Effects.Out)
 	}
-	// Lifecycle hooks contribute facts before this merge.
-	facts := guidance.ToolResultFacts{}
-	if run.toolCtx.Effects.Out != nil {
-		facts = facts.Merge(run.toolCtx.Effects.Out.Facts)
-	}
 	// Record search outcomes before enrichment changes structured output.
 	l.Nudges.recordSearchOutcome(ctx, run.sessionID, run.call.Name, run.call.Args, run.output)
 	return toolInvocation{
 		content:  toolContent,
-		facts:    facts,
 		invoked:  ownerInvoked,
 		receipt:  run.receipt,
 		contract: run.contract,
@@ -457,7 +456,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
+		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,
@@ -550,7 +549,7 @@ func (l *toolInvocations) refuseToolReject(
 	refused := refusedInvocation(l.curateToolRejectOccurrence(ctx, sess, tc, toolCtx, reject))
 	refused.receipt, refused.contract = receipt, contract
 	if typed := toolrejection.AsToolReject(refused.reject); typed != nil && typed.FailureClass != "" {
-		refused.failure = rejectionFailure(refused.reject.Code(), typed.FailureClass, invocationFailureOwner(contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
+		refused.failure = rejectionFailure(refused.reject.Code().String(), typed.FailureClass, invocationFailureOwner(contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
 	}
 	return refused
 }

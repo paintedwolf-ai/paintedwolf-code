@@ -11,6 +11,7 @@ from pathlib import Path
 
 from artifact_paths import bin_dir
 from analysis_tools import ensure, toolchain
+from verification_lifecycle.go_flags import cgo_analysis_environment
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT / "lycaon"
@@ -153,7 +154,7 @@ def main() -> int:
     compiler = toolchain(ROOT)
     ensure("govulncheck", ROOT, BIN_DIR, compiler)
     allowed, allowed_goos = load_allowlist()
-    env = os.environ.copy()
+    env = cgo_analysis_environment(os.environ, GO_DIR)
     env["GOTOOLCHAIN"] = compiler
     env.setdefault("GOMEMLIMIT", MEMORY_LIMIT)
     # The package loader probes language tags with GO111MODULE=off, which

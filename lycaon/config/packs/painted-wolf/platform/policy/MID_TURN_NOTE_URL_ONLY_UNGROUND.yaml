@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_url_only_unground"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-families: [grounding_friction]
 message: A mid-turn link was not observed and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} link(s) were not observed: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 cause: 'This session has observed nothing the link could rest on, so it cannot support the update.'

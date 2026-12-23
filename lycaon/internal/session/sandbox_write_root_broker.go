@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -99,8 +100,7 @@ func (b *WriteRootCheckpointBroker) Authorize(ctx context.Context, in command.Sa
 
 type sandboxPathReview func(context.Context, sandboxAskRequest) (sandboxAskResolution, error)
 
-func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review sandboxPathReview) (command.SandboxWriteRootResult, error) {
-	var out command.SandboxWriteRootResult
+func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review sandboxPathReview) (out command.SandboxWriteRootResult, err error) {
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
 	}
@@ -108,6 +108,12 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if !ok {
 		return unusable, nil
 	}
+	defer func() {
+		if err == nil && out.Authorized && out.ValidatedSubject == nil {
+			subject := pathSubject
+			out.ValidatedSubject = &subject
+		}
+	}()
 	proposed := pathSubject.Path
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {
@@ -450,7 +456,7 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 	}
 	b.Authz.AppendToolDenied(ctx, authzledger.ToolDeniedRecord{
 		SessionID: sessionID, Tool: tool, ProjectDir: projectDir, Args: args,
-		BlockReason: hitl.CodeApprovalRuleDenied, RejectCode: hitl.CodeApprovalRuleDenied,
+		BlockReason: policycode.ApprovalRuleDenied.String(), RejectCode: policycode.ApprovalRuleDenied.String(),
 		ApprovalRules: citations,
 	})
 }
@@ -537,7 +543,7 @@ func autoPathChatGrant(action hitl.ProposedAction, path string, access pathgrant
 		shape = "tree"
 	}
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		string(hitl.ApprovalGrantScopeChat), string(hitl.ApprovalGrantCategoryPath),
 		path, string(access), shape, action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))

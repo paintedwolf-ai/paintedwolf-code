@@ -6,26 +6,28 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
 // Command pairs immutable presentation metadata with exactly one typed action.
 type Command struct {
-	ID         string          `yaml:"id" json:"id"`
-	Title      string          `yaml:"title" json:"title"`
-	Category   string          `yaml:"category,omitempty" json:"category,omitempty"`
-	Scope      string          `yaml:"scope,omitempty" json:"scope,omitempty"`
-	Keywords   []string        `yaml:"keywords,omitempty" json:"keywords,omitempty"`
-	Icon       string          `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Palette    *bool           `yaml:"palette,omitempty" json:"palette,omitempty"`
-	When       *Condition      `yaml:"when,omitempty" json:"when,omitempty"`
-	Enablement *Condition      `yaml:"enablement,omitempty" json:"enablement,omitempty"`
-	Action     Action          `yaml:"action" json:"action"`
-	Result     ResultTreatment `yaml:"result,omitempty" json:"result,omitempty"`
+	ID         string                          `yaml:"id" json:"id"`
+	Title      string                          `yaml:"title" json:"title"`
+	Category   string                          `yaml:"category,omitempty" json:"category,omitempty"`
+	Scope      string                          `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Keywords   []string                        `yaml:"keywords,omitempty" json:"keywords,omitempty"`
+	Icon       string                          `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Palette    *bool                           `yaml:"palette,omitempty" json:"palette,omitempty"`
+	When       *Condition                      `yaml:"when,omitempty" json:"when,omitempty"`
+	Enablement *Condition                      `yaml:"enablement,omitempty" json:"enablement,omitempty"`
+	Action     Action                          `yaml:"action" json:"action"`
+	Result     api.ContributionResultTreatment `yaml:"result,omitempty" json:"result,omitempty"`
 	// HostInvoked permits stock panel activation.
 	HostInvoked bool         `yaml:"host_invoked,omitempty"`
 	Input       []InputField `yaml:"input,omitempty"`
@@ -37,15 +39,15 @@ func (c Command) InPalette() bool { return c.Palette == nil || *c.Palette }
 
 // Action is the closed union; exactly the fields its kind declares are legal.
 type Action struct {
-	Kind        ActionKind `yaml:"kind" json:"kind"`
-	Ref         string     `yaml:"ref,omitempty" json:"ref,omitempty"`
-	Workflow    string     `yaml:"workflow,omitempty" json:"workflow,omitempty"`
-	Requirement string     `yaml:"requirement,omitempty" json:"requirement,omitempty"`
-	Tool        string     `yaml:"tool,omitempty" json:"tool,omitempty"`
-	Text        string     `yaml:"text,omitempty" json:"text,omitempty"`
-	Destination string     `yaml:"destination,omitempty" json:"destination,omitempty"`
-	URL         string     `yaml:"url,omitempty" json:"url,omitempty"`
-	Handler     string     `yaml:"handler,omitempty" json:"handler,omitempty"`
+	Kind        api.ContributionActionKind `yaml:"kind" json:"kind"`
+	Ref         string                     `yaml:"ref,omitempty" json:"ref,omitempty"`
+	Workflow    string                     `yaml:"workflow,omitempty" json:"workflow,omitempty"`
+	Requirement string                     `yaml:"requirement,omitempty" json:"requirement,omitempty"`
+	Tool        string                     `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Text        string                     `yaml:"text,omitempty" json:"text,omitempty"`
+	Destination string                     `yaml:"destination,omitempty" json:"destination,omitempty"`
+	URL         string                     `yaml:"url,omitempty" json:"url,omitempty"`
+	Handler     string                     `yaml:"handler,omitempty" json:"handler,omitempty"`
 }
 
 // InputField types one human argument for a host-backed action.
@@ -137,11 +139,11 @@ type SearchActivation struct {
 
 // Operation is a presentation-free, typed, composable action.
 type Operation struct {
-	ID     string          `yaml:"id"`
-	Input  []InputField    `yaml:"input,omitempty"`
-	Output []OutputField   `yaml:"output,omitempty"`
-	Action Action          `yaml:"action"`
-	Result ResultTreatment `yaml:"result,omitempty"`
+	ID     string                          `yaml:"id"`
+	Input  []InputField                    `yaml:"input,omitempty"`
+	Output []OutputField                   `yaml:"output,omitempty"`
+	Action Action                          `yaml:"action"`
+	Result api.ContributionResultTreatment `yaml:"result,omitempty"`
 }
 
 type OutputField struct {
@@ -198,8 +200,8 @@ type EditorTarget struct {
 }
 
 type EditorExecution struct {
-	Preset    PresetID `yaml:"preset"`
-	PromptRef string   `yaml:"prompt_ref"`
+	Preset    api.EditorActionPreset `yaml:"preset"`
+	PromptRef string                 `yaml:"prompt_ref"`
 }
 
 // ConfigurationProperty is one namespaced non-secret setting.
@@ -277,19 +279,19 @@ func validateCommand(c *Command, stock bool) error {
 	if len(c.Input) > 0 && c.Interaction != nil {
 		return fmt.Errorf("input and interaction are mutually exclusive")
 	}
-	if len(c.Input) > 0 && c.Action.Kind != ActionMCPTool && c.Action.Kind != ActionEditorAction && c.Action.Kind != ActionOperation {
+	if len(c.Input) > 0 && !actionKindSpecs[c.Action.Kind].ConsumesInput {
 		return fmt.Errorf("action %s does not consume input", c.Action.Kind)
 	}
 	if err := validateInputFields("command input", c.Input, true); err != nil {
 		return err
 	}
-	if c.Interaction != nil && c.Action.Kind != ActionMCPTool && c.Action.Kind != ActionEditorAction && c.Action.Kind != ActionOperation {
+	if c.Interaction != nil && !actionKindSpecs[c.Action.Kind].ConsumesInput {
 		return fmt.Errorf("action %s does not consume an interaction", c.Action.Kind)
 	}
 	if err := validateInteraction(c.Interaction); err != nil {
 		return err
 	}
-	if c.Action.Kind == ActionEditorAction {
+	if c.Action.Kind == api.ContributionActionEditorAction {
 		fields := c.Input
 		if c.Interaction != nil {
 			fields = InteractionFields(c.Interaction)
@@ -304,10 +306,11 @@ func validateCommand(c *Command, stock bool) error {
 }
 
 func validateAction(a Action, stock bool) error {
-	if !actionKinds[a.Kind] {
+	spec, known := actionKindSpecs[a.Kind]
+	if !known {
 		return fmt.Errorf("unknown action kind %q", a.Kind)
 	}
-	if nativeActionKinds[a.Kind] && !stock {
+	if spec.Policy == PolicyStockOnly && !stock {
 		return authorityError{fmt.Sprintf("action %s is stock-only", a.Kind)}
 	}
 	type fieldRule struct {
@@ -315,16 +318,16 @@ func validateAction(a Action, stock bool) error {
 		value string
 		want  bool
 	}
-	need := func(kind ActionKind, field string) bool { return a.Kind == kind }
+	need := func(kind api.ContributionActionKind) bool { return a.Kind == kind }
 	rules := []fieldRule{
-		{"ref", a.Ref, a.Kind == ActionEditorAction || a.Kind == ActionOperation},
-		{"workflow", a.Workflow, need(ActionWorkflowStart, "workflow")},
-		{"requirement", a.Requirement, need(ActionMCPTool, "requirement")},
-		{"tool", a.Tool, need(ActionMCPTool, "tool")},
-		{"text", a.Text, need(ActionComposerPrefill, "text")},
-		{"destination", a.Destination, need(ActionNavigate, "destination")},
-		{"url", a.URL, need(ActionExternalLink, "url")},
-		{"handler", a.Handler, a.Kind == ActionNativeUI},
+		{"ref", a.Ref, a.Kind == api.ContributionActionEditorAction || a.Kind == api.ContributionActionOperation},
+		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart)},
+		{"requirement", a.Requirement, need(api.ContributionActionMCPTool)},
+		{"tool", a.Tool, need(api.ContributionActionMCPTool)},
+		{"text", a.Text, need(api.ContributionActionComposerPrefill)},
+		{"destination", a.Destination, need(api.ContributionActionNavigate)},
+		{"url", a.URL, need(api.ContributionActionExternalLink)},
+		{"handler", a.Handler, a.Kind == api.ContributionActionNativeUI},
 	}
 	for _, rule := range rules {
 		has := strings.TrimSpace(rule.value) != ""
@@ -335,12 +338,12 @@ func validateAction(a Action, stock bool) error {
 			return fmt.Errorf("action %s does not take %s", a.Kind, rule.name)
 		}
 	}
-	if a.Kind == ActionNavigate {
+	if a.Kind == api.ContributionActionNavigate {
 		if err := validateDestination(a.Destination); err != nil {
 			return err
 		}
 	}
-	if a.Kind == ActionExternalLink {
+	if a.Kind == api.ContributionActionExternalLink {
 		parsed, err := url.Parse(a.URL)
 		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 			return fmt.Errorf("external_link url must be absolute https")
@@ -391,7 +394,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	if strings.TrimSpace(k.Command) == "" {
 		return fmt.Errorf("command is required")
 	}
-	if !keybindingScopes[k.Scope] {
+	if !commandScopes[k.Scope] {
 		return fmt.Errorf("unknown scope %q", k.Scope)
 	}
 	if len(k.Bindings) == 0 {
@@ -442,17 +445,17 @@ func validateEditorAction(a *EditorAction) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return fmt.Errorf("title is required")
 	}
-	if !targetKinds[a.Target.Kind] {
+	if targetKinds[a.Target.Kind] == nil {
 		return fmt.Errorf("unknown target kind %q", a.Target.Kind)
 	}
-	if !presetIDs[a.Execution.Preset] {
+	if !slices.Contains(api.AllEditorActionPresetValues(), a.Execution.Preset) {
 		return fmt.Errorf("unknown preset %q", a.Execution.Preset)
 	}
 	if strings.TrimSpace(a.Execution.PromptRef) == "" {
 		return fmt.Errorf("execution.prompt_ref is required")
 	}
 	// fix_finding requires a recorded finding.
-	if (a.Execution.Preset == PresetFixFinding) != (a.Target.Kind == TargetFinding) {
+	if (a.Execution.Preset == api.EditorActionPresetFixFinding) != (a.Target.Kind == TargetFinding) {
 		return fmt.Errorf("preset %s and target %s do not combine", a.Execution.Preset, a.Target.Kind)
 	}
 	return nil

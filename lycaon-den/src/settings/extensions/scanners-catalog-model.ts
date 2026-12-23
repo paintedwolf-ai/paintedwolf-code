@@ -1,8 +1,14 @@
+import { SCAN_CATEGORY } from "../../api/vocab.generated.ts";
 import type { ScannerCatalogEntry, ScannerSummary } from "../../api/types.ts";
+import type { VocabGroupMembers } from "../../api/vocab-group.ts";
+import { type SCAN_CATEGORY_GROUPS, isScanCategorySlot } from "../../api/vocab-groups.generated.ts";
 
-/** Scanner slots, in display order. Exactly one scanner is enabled per slot. */
-export const SCANNER_SLOTS = ["sast", "sca", "secret"] as const;
-export type ScannerSlot = (typeof SCANNER_SLOTS)[number];
+export type ScannerSlot = VocabGroupMembers<typeof SCAN_CATEGORY_GROUPS, "slot">;
+
+/** Match the host's slot order and selection contract. */
+export const SCANNER_SLOTS = Object.values(SCAN_CATEGORY).filter(
+  (category): category is ScannerSlot => isScanCategorySlot(category),
+);
 
 /**
  * The slot a scanner competes for: its first category that is not the generic
@@ -10,16 +16,22 @@ export type ScannerSlot = (typeof SCANNER_SLOTS)[number];
  */
 function primaryCategory(categories: readonly string[]): string {
   for (const category of categories) {
-    if (category && category !== "security") return category;
+    if (category && category !== SCAN_CATEGORY.SECURITY) return category;
   }
   return "";
 }
 
-const SLOT_JOBS: Partial<Record<string, string>> = {
-  sast: "code scanner",
-  sca: "dependency scanner",
-  secret: "secret scanner",
+const SLOT_JOBS: Record<ScannerSlot, string> = {
+  [SCAN_CATEGORY.SAST]: "code scanner",
+  [SCAN_CATEGORY.SCA]: "dependency scanner",
+  [SCAN_CATEGORY.SECRET]: "secret scanner",
 };
+
+function slotJob(categories: readonly string[]): string | undefined {
+  const category = primaryCategory(categories);
+  const slot = SCANNER_SLOTS.find((value) => value === category);
+  return slot && SLOT_JOBS[slot];
+}
 
 type NamedScanner = { id: string; label?: string; categories?: readonly string[] };
 
@@ -33,13 +45,13 @@ function catalogLabel(scanner: NamedScanner): string {
  * A scanner outside the three jobs keeps its catalog label.
  */
 export function scannerJobLabel(scanner: NamedScanner): string {
-  const job = SLOT_JOBS[primaryCategory(scanner.categories ?? [])];
+  const job = slotJob(scanner.categories ?? []);
   return job ? job.charAt(0).toUpperCase() + job.slice(1) : catalogLabel(scanner);
 }
 
 /** The same name inside a sentence: "the code scanner". */
 export function scannerJobPhrase(scanner: NamedScanner): string {
-  const job = SLOT_JOBS[primaryCategory(scanner.categories ?? [])];
+  const job = slotJob(scanner.categories ?? []);
   return job ? `the ${job}` : catalogLabel(scanner);
 }
 

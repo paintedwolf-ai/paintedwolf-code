@@ -18,15 +18,20 @@ var persistence = []invariants.Invariant{{
 	Name:    "composite-id-path-params-are-read-decoded",
 	Anchors: []invariants.Anchor{invariants.Func("internal/api/httpio", "EncodedPathID")},
 	Check: func(r *invariants.Run) {
+		urlParam := invariants.Identity{Pkg: "github.com/go-chi/chi/v5", Name: "URLParam"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg != "github.com/go-chi/chi/v5" || name != "URLParam" || len(call.Args) != 2 {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) != 2 {
 					return
 				}
 				if param, ok := invariants.StringLit(call.Args[1]); ok && contains(compositeIDParams, param) {
 					r.ReportAt(call.Pos(), "chi.URLParam(r, %q) returns the raw segment; read it with httpio.EncodedPathID", param)
 				}
-			})
+			}, urlParam)
 		}
 	},
 }, {
@@ -65,7 +70,7 @@ var serveWiring = []invariants.Invariant{{
 			if !ok {
 				return true
 			}
-			if pkg, name, ok := f.Qualified(lit.Type); ok && pkg == "github.com/lycaon/lycaon/internal/webresearch" && name == "WarmRunner" {
+			if id, ok := r.Qualified(f, lit.Type); ok && id.Is("github.com/lycaon/lycaon/internal/webresearch", "WarmRunner") {
 				found++
 				if !setsField(lit, "Live") {
 					r.ReportAt(lit.Pos(), "WarmRunner must set Live so scheduled warming runs only while the app is in use")
@@ -93,7 +98,7 @@ var projectFiles = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/fseffect")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if invariants.CalleeName(call) != "WriteFile" || len(call.Args) == 0 {
 					return
 				}
@@ -171,7 +176,7 @@ var wireQueries = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Named("internal/api", "InvalidQueryParam")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if !ok || sel.Sel.Name != "InvalidQueryParam" || len(call.Args) < 2 {
 					return
@@ -189,20 +194,31 @@ var wireQueries = []invariants.Invariant{{
 	Name:    "api-handlers-use-no-forbidden-query-keys",
 	Anchors: []invariants.Anchor{invariants.Package("internal/api")},
 	Check: func(r *invariants.Run) {
+		valuesGet := invariants.Identity{Pkg: "net/url", Recv: "Values", Name: "Get"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/api") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall {
+					return
+				}
+				call := ref.Node.(*ast.CallExpr)
+				if len(call.Args) != 1 {
+					return
+				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "Get" || len(call.Args) != 1 {
+				if !ok {
 					return
 				}
 				query, ok := sel.X.(*ast.CallExpr)
-				if !ok || invariants.CalleeName(query) != "Query" {
+				if !ok {
+					return
+				}
+				if qres := r.ResolveCall(f, query); !qres.IsResolved() || !qres.Object.IsMethod("net/url", "URL", "Query") {
 					return
 				}
 				if key, ok := invariants.StringLit(call.Args[0]); ok && contains([]string{"project", "project_dir", "session"}, key) {
 					r.ReportAt(call.Pos(), "URL.Query().Get(%q); use project_id or session_id", key)
 				}
-			})
+			}, valuesGet)
 		}
 	},
 }}

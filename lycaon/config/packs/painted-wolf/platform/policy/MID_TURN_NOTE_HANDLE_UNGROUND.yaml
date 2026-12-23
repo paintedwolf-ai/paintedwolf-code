@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_handle_unground"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-families: [grounding_friction]
 message: A mid-turn citation did not resolve and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} citation(s) did not resolve: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 cause: 'A citation must name something already observed. A handle from a tool call in the same response does not exist until that call has run.'

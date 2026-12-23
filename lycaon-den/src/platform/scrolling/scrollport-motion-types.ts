@@ -44,6 +44,27 @@ export type ScrollportCommitSource =
   /** Re-seats WebKit's scrolling thread on the first pointer move after native input settles. */
   | "pointer_reseat";
 
+const SCROLLPORT_SOURCE_IS_NON_APPLICATION = {
+  thumb_drag: true,
+  track_click: true,
+  repin_tail: false,
+  restore_anchor: false,
+  layout_compensation: false,
+  content_shift: false,
+  reveal: false,
+  tab_inset: false,
+  jump: false,
+  tail_bound: false,
+  range_end_reseat: true,
+  pointer_reseat: true,
+} as const satisfies Record<ScrollportCommitSource, boolean>;
+
+export const NON_APPLICATION_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set(
+  (Object.keys(SCROLLPORT_SOURCE_IS_NON_APPLICATION) as ScrollportCommitSource[]).filter(
+    (source) => SCROLLPORT_SOURCE_IS_NON_APPLICATION[source],
+  ),
+);
+
 export type ScrollportCommitPosition = { top: number; left: number };
 export type CommitHandler = (source: ScrollportCommitSource, position: ScrollportCommitPosition) => void;
 

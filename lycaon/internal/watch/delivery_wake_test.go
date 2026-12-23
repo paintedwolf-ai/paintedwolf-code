@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -193,8 +194,8 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 			}
 			return workflowRunning, true
 		},
-		DispatchTurn: func(_ context.Context, _, submissionID, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedTurns = append(admittedTurns, submissionID+":"+text)
@@ -216,6 +217,7 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 		Evidence: map[string]any{"step": "no_workflow"},
 	}, nil)
 	testutil.FailErr(t, "match idle no workflow", err)
+	driveWake(t, store)
 	if len(admittedTurns) != 1 || !strings.Contains(admittedTurns[0], "no_workflow") {
 		t.Fatalf("expected 1 ambient wake with no workflow, got %v", admittedTurns)
 	}
@@ -227,6 +229,7 @@ func TestAmbientWakeNoWorkflowActiveWorkflowHoldsAndWorkerExclusion(t *testing.T
 		Evidence: map[string]any{"step": "held"},
 	}, nil)
 	testutil.FailErr(t, "match during pending input", err)
+	driveWake(t, store)
 	if len(admittedTurns) != 1 {
 		t.Fatalf("pending input failed to block ambient wake: %v", admittedTurns)
 	}
@@ -280,8 +283,8 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 	store, clock, database, owner := openTestWatchStore(t)
 	var admittedBatches []string
 	gate := AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, _, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedBatches = append(admittedBatches, text)
@@ -307,13 +310,14 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 			Evidence:     map[string]any{"tick": i},
 		}, nil)
 		testutil.FailErr(t, "record budget tick", err)
+		driveWake(t, store)
 	}
 	if len(admittedBatches) != DefaultHourlyWakeBudget {
 		t.Fatalf("admitted wakes in 1h = %d, want %d", len(admittedBatches), DefaultHourlyWakeBudget)
 	}
 
 	// Simulate restart: a fresh Store recovers the persisted wake_retry_due_at into its heap.
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	restarted.SetAmbientWakeGate(gate)
 	testutil.FailErr(t, "recover before due", restarted.Recover(t.Context()))
 	if len(admittedBatches) != DefaultHourlyWakeBudget {
@@ -322,6 +326,7 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 
 	clock.Advance(time.Hour)
 	testutil.FailErr(t, "advance due after budget window", restarted.AdvanceDue(t.Context()))
+	driveWake(t, restarted)
 	if len(admittedBatches) != DefaultHourlyWakeBudget+1 {
 		t.Fatalf("coalesced retry did not admit exactly once: got %d", len(admittedBatches))
 	}
@@ -338,4 +343,40 @@ func findWatchBlock(msgs []api.Message) string {
 		}
 	}
 	return ""
+}
+
+func TestWorkerMatchRequiresLiveAssignmentAtCommit(t *testing.T) {
+	for _, transition := range []string{"running", "complete", "failed", "canceled"} {
+		t.Run(transition, func(t *testing.T) {
+			ctx := t.Context()
+			_, clock, database, owner := openTestWatchStore(t)
+			testdbseed.InsertChildSession(t, database, "worker", owner.SessionID)
+			_, err := database.ExecContext(ctx, `INSERT INTO worker_jobs
+				(id,project_id,parent_session_id,child_session_id,agent_type,prompt,brief,status,created_at)
+				VALUES ('job',?,?,'worker','implementer','work','work','running',?)`,
+				owner.ProjectID, owner.SessionID, clock.Now().Format(time.RFC3339Nano))
+			testutil.FailErr(t, "seed assignment", err)
+			store := NewStore(database, clock, func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+				if reg.WatchID != "" {
+					_, err := database.ExecContext(ctx, "UPDATE worker_jobs SET status=? WHERE id='job'", transition)
+					return true, "", err
+				}
+				return true, "", nil
+			})
+			rec, err := store.Register(ctx, RegisterRequest{
+				Owner:      ScopeOwner(owner.ProjectID, "worker", "job"),
+				Delivery:   DeliveryCollect,
+				Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd"}}},
+			})
+			testutil.FailErr(t, "watch worker", err)
+			_, inserted, err := store.RecordMatch(ctx, rec.WatchID, MatchInput{
+				SourceKind: ConditionProcessDone, OccurrenceID: "exit", Outcome: "satisfied",
+				Evidence: map[string]any{"handle": "cmd"},
+			}, nil)
+			testutil.FailErr(t, "observe worker", err)
+			if inserted != (transition == "running") {
+				t.Fatalf("assignment %s inserted=%t", transition, inserted)
+			}
+		})
+	}
 }

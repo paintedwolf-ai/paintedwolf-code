@@ -83,7 +83,7 @@ func TestRESTProviderReportsTypedErrorWithoutBodyProse(t *testing.T) {
 	entry, _ := testCatalog(t).Entry("brave")
 	p.errors = entry.Errors
 	out := p.Search(context.Background(), Settings{Keys: map[string]string{"brave": "rejected"}, PerProviderTimeoutSec: 5}, "x", 5)
-	if out.reason != string(ErrorCredentialRejected) || out.errorCode != "SUBSCRIPTION_TOKEN_INVALID" || out.detail != "HTTP 422 SUBSCRIPTION_TOKEN_INVALID" {
+	if string(out.reason) != string(ErrorCredentialRejected) || out.errorCode != "SUBSCRIPTION_TOKEN_INVALID" || out.detail != "HTTP 422 SUBSCRIPTION_TOKEN_INVALID" {
 		t.Fatalf("out = %+v", out)
 	}
 }
@@ -114,11 +114,11 @@ func TestSharedSlotRejectionStopsDialingUntilCredentialChanges(t *testing.T) {
 		return reg.Get(id).Search(context.Background(), settings, "systemd unit", 5)
 	}
 
-	if out := search(ids[0]); out.reason != string(ErrorCredentialRejected) || out.errorCode != "access_denied" {
+	if out := search(ids[0]); string(out.reason) != string(ErrorCredentialRejected) || out.errorCode != "access_denied" {
 		t.Fatalf("first call = %+v", out)
 	}
 	for _, id := range ids {
-		if out := search(id); out.reason != string(ErrorCredentialRejected) {
+		if out := search(id); string(out.reason) != string(ErrorCredentialRejected) {
 			t.Fatalf("%s after rejection = %+v", id, out)
 		}
 	}
@@ -161,7 +161,7 @@ func TestKeylessRejectionIsNotRecorded(t *testing.T) {
 	reg := testRegistry(t, srv.exchange)
 	settings := Settings{Config: map[string]map[string]string{"searxng": {"endpoint": srv.URL}}, PerProviderTimeoutSec: 5}
 	for i := 0; i < 2; i++ {
-		if out := reg.Get("searxng").Search(context.Background(), settings, "query", 5); out.reason != string(ErrorRequestRejected) {
+		if out := reg.Get("searxng").Search(context.Background(), settings, "query", 5); string(out.reason) != string(ErrorRequestRejected) {
 			t.Fatalf("keyless call %d = %+v", i, out)
 		}
 	}

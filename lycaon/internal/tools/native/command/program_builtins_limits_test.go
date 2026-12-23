@@ -26,7 +26,7 @@ func TestSessionOutputStateBoundaryReleasesForLaterPrograms(t *testing.T) {
 	testutil.FailErr(t, "resources.ReserveProgramState failed", err)
 	_, err = resources.ReserveProgramState(t.Context(), 1)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "session_output_state" || limit.Maximum != maximum || limit.Observed != maximum+1 {
+	if !errors.As(err, &limit) || limit.LimitID != "session_output_state_bytes" || limit.Maximum != maximum || limit.Observed != maximum+1 {
 		t.Fatalf("one-past session state limit: %v", err)
 	}
 	release()

@@ -1,4 +1,5 @@
 import type { Message } from "../../../api/types.ts";
+import { MESSAGE_LIVE_STATUS, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** Compact token count for live heartbeats: 512 → "512", 1536 → "1.5k". */
 export function formatGeneratingTokenCount(tokens: number): string {
@@ -16,7 +17,7 @@ export function generatingTokensLabel(tokens: number | null | undefined): string
 export function messageGeneratingTokens(
   msg: Pick<Message, "status" | "generating_tokens">,
 ): number {
-  if (msg.status !== "streaming") return 0;
+  if (msg.status !== MESSAGE_LIVE_STATUS.STREAMING) return 0;
   return msg.generating_tokens ?? 0;
 }
 
@@ -38,8 +39,8 @@ export function liveGeneratingTokensFromMessages(
 export function composingStepLabel(messages: readonly Message[]): string | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message?.role !== "assistant") continue;
-    if (message.status === "streaming" && message.composing_tokens) {
+    if (message?.role !== MESSAGE_ROLE.ASSISTANT) continue;
+    if (message.status === MESSAGE_LIVE_STATUS.STREAMING && message.composing_tokens) {
       return `Writing a step · ${message.composing_tokens.toLocaleString()} tokens`;
     }
     return undefined;

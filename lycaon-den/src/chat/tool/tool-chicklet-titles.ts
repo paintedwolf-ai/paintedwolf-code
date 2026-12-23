@@ -2,22 +2,23 @@
 
 import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { titleArgument, truncateTitle, compositeToolTitle } from "./tool-title-format.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
+  TOOL_TITLE_FORMATS,
+  TOOL_TITLE_FORMAT,
+  WAIT_CHICKLET_PRIORITY,
+  WAIT_CONDITION_LABELS,
 } from "./tool-presentation.generated.ts";
-
-const RECALL_TOOL = "recall";
-const PAGE_ACT_TOOL = "page_act";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {
   keys: readonly string[];
   declared: boolean;
 } {
-  const mapped = TOOL_CHICKLET_TITLE_KEYS[presentedToolName(tool)];
+  const mapped = catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presentedToolName(tool));
   if (mapped) return { keys: mapped, declared: true };
   return { keys: FALLBACK_CHICKLET_TITLE_KEYS, declared: false };
 }
@@ -52,30 +53,17 @@ function recallToolChickletTitle(
   return query ? truncateTitle(query) : undefined;
 }
 
-const WAIT_TOOL = "wait";
-
-const WAIT_CHICKLET_PRIORITY = [
-  "process_done",
-  "http_ready",
-  "port_ready",
-  "overlay_promote_pending",
-  "scan_done",
-  "all_workers_idle",
-  "next_worker_done",
-] as const;
-
 function waitConditionTitle(
   kind: (typeof WAIT_CHICKLET_PRIORITY)[number],
   entry: Record<string, unknown>,
 ): string {
+  const label = WAIT_CONDITION_LABELS[kind];
   switch (kind) {
-    case "process_done":
-      return "Waiting for a command to finish";
     case "http_ready": {
       const url = titleArgument(entry.url);
       return url
-        ? truncateTitle(`Waiting for a service · ${url}`, 96)
-        : "Waiting for a service";
+        ? truncateTitle(`${label} · ${url}`, 96)
+        : label;
     }
     case "port_ready": {
       const port =
@@ -86,27 +74,19 @@ function waitConditionTitle(
           : titleArgument(entry.port);
       const host = titleArgument(entry.host) ?? "localhost";
       return port
-        ? truncateTitle(`Waiting for a port · ${host}:${port}`, 96)
-        : "Waiting for a port";
+        ? truncateTitle(`${label} · ${host}:${port}`, 96)
+        : label;
     }
-    case "overlay_promote_pending":
-      return "Waiting to combine results";
-    case "scan_done":
-      return "Waiting for search to finish";
-    case "all_workers_idle":
-    case "next_worker_done":
-      return "Waiting for workers";
+    default:
+      return label;
   }
 }
 
-/** Named reasons win; default "Waiting" yields to condition details. */
+/** Subscribed conditions are typed and win; the authored reason titles a wait without one. */
 function waitToolChickletTitle(
   args: Record<string, unknown>,
 ): string | undefined {
   const reason = titleArgument(args.reason);
-  if (reason && reason.toLowerCase() !== "waiting") {
-    return truncateTitle(reason);
-  }
   const conditions = Array.isArray(args.conditions) ? args.conditions : [];
   for (const kind of WAIT_CHICKLET_PRIORITY) {
     for (const raw of conditions) {
@@ -184,22 +164,23 @@ export function resolveChickletTitle(
 ): string | undefined {
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
-  if (tool.toLowerCase() === RECALL_TOOL) {
+  const format = catalogOwn(TOOL_TITLE_FORMATS, presentedToolName(tool));
+  if (format === TOOL_TITLE_FORMAT.RECALL) {
     return recallToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === WAIT_TOOL) {
+  if (format === TOOL_TITLE_FORMAT.WAIT) {
     return waitToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === PAGE_ACT_TOOL) {
+  if (format === TOOL_TITLE_FORMAT.PAGE_ACT) {
     return pageActChickletTitle(args);
   }
-  const composite = compositeToolTitle(tool.toLowerCase(), args);
+  const composite = compositeToolTitle(tool, args);
   if (composite !== null) return composite ? truncateTitle(composite) : undefined;
   const { keys, declared } = chickletKeysForTool(tool);
   const primary = firstStringArg(args, keys);
   if (primary) return truncateTitle(primary);
   // Declared tools use only their named title arguments.
-  if (declared) return TOOL_TITLE_FALLBACKS[presentedToolName(tool)];
+  if (declared) return catalogOwn(TOOL_TITLE_FALLBACKS, presentedToolName(tool));
   const loose = titleArgument(args.description);
   return loose ? truncateTitle(loose) : undefined;
 }

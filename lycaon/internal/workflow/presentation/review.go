@@ -40,7 +40,7 @@ type RunClaim struct {
 func VerdictMembers(arts map[string]any) map[string]string {
 	out := make(map[string]string, len(arts))
 	for k, v := range arts {
-		if k == evidence.CitedEvidenceArtifactKey || k == evidence.CitedURLsArtifactKey {
+		if evidence.IsCitationChannel(k) {
 			continue
 		}
 		if s, ok := v.(string); ok && s != "" {

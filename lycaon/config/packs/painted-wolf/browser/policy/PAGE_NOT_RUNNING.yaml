@@ -3,7 +3,7 @@ id: PAGE_NOT_RUNNING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.id, paintedwolf.next_steps, paintedwolf.not_running, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.id, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PAGE_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable

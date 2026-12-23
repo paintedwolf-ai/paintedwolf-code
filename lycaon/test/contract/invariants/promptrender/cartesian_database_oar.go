@@ -74,7 +74,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							want++
 						}
 					}
-					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
+					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
 					if want == 0 && strings.Contains(obs.Body, "visible.db") {

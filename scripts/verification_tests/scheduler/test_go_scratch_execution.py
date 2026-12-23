@@ -89,7 +89,7 @@ class GoScratchTests(unittest.TestCase):
         with patch.object(go_scratch, "fallback", return_value=None), \
                 patch.object(run_lease, "MEMORY_ROOT", self.root / "memory"), \
                 patch.object(run_lease, "HOLDERS_EXIT_SECONDS", 0), \
-                patch.object(run_lease, "RUN_ROOT", self.root / "runs"):
+                patch.object(run_lease, "run_root", return_value=self.root / "runs"):
             with go_scratch.binary_scratch(self.env, "example/p", self.child, False) as (child, receipt):
                 self.assertEqual(receipt, {"storage": "tmpfs", "budget_mib": self.rule})
                 self.assertEqual(child["GOTMPDIR"], child["TMPDIR"])

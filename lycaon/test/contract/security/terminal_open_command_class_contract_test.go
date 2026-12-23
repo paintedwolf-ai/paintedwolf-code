@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -125,7 +126,7 @@ func TestTerminalOpenRejectsShellStringAndPipeline(t *testing.T) {
 		t.Fatal("expected pipeline reject")
 	}
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %v, want TOOL_ARGS_INVALID for pipeline", err)
 	}
 }
@@ -148,7 +149,7 @@ func TestTerminalOpenNotArgvRejectObservation(t *testing.T) {
 		t.Fatal("expected argv deny")
 	}
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != "COMMAND_NOT_ARGV" {
+	if tr == nil || tr.Code != policycode.CommandNotArgv {
 		t.Fatalf("want COMMAND_NOT_ARGV ToolReject, got %v", err)
 	}
 }

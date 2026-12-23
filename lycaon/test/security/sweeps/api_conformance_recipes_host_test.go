@@ -533,7 +533,7 @@ func hostRecipeProviderFields(s *conformanceSweep, requiresKey bool) (map[string
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"id": hostRecipeID("conformance"), "base_url": base, "requires_api_key": requiresKey}, nil
+	return map[string]any{"id": hostRecipeID("conformance"), "kind": "openai-compatible", "base_url": base, "requires_api_key": requiresKey}, nil
 }
 
 func hostRecipeCreateProvider(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {

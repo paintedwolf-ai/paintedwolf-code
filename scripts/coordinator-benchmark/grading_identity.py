@@ -9,6 +9,9 @@ import uuid
 from progress import save
 from snapshot import identity, file_hash
 
+# Only independently graded trials contribute to measurement and its durable cache.
+GRADE_BY_PASS = {True: 'passed', False: 'failed'}
+
 GRADING_FILES = {'benchmark.json', 'built_runtime.py', 'snapshot.py', 'candidate_process.py', 'fixture_contracts.py',
                  'fixture-contracts.json', 'sampling.py', 'focused_outcomes.py', 'focused_evidence.py', 'report.py',
                  'grade.py', 'outcomes.py', 'candidate_tests.py', 'candidate_cli.py', 'cost_evidence.py',
@@ -101,6 +104,6 @@ def measure(capture, grading, inputs, evaluate):
             raise ValueError('measurement receipt is corrupt')
         return receipt['result']
     result = evaluate()
-    if result['outcome'] in {'passed', 'failed'}:
+    if result['outcome'] in GRADE_BY_PASS.values():
         save(path, {'identity': key, 'result': result, 'result_sha256': identity(result)})
     return result

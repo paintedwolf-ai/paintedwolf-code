@@ -104,7 +104,7 @@ func CheckCompatibility(ctx context.Context, repoRoot, baseline string, out io.W
 		if err := checkAnchorVersions(git, diskRelease{root: repoRoot}); err != nil {
 			return err
 		}
-		if err := checkAgentVocabulary(git, diskRelease{root: repoRoot}); err != nil {
+		if err := checkAgentVocabulary(ctx, git, diskRelease{root: repoRoot}); err != nil {
 			return err
 		}
 		sha, err := git.run("rev-parse", tag+"^{commit}")

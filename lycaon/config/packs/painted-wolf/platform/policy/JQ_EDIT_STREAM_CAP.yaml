@@ -3,7 +3,7 @@ id: JQ_EDIT_STREAM_CAP
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.cap, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.cap, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.operation == "jq_edit" && paintedwolf.rejection_code == "JQ_EDIT_STREAM_CAP"
 effect: block
 x-paintedwolf-category: recoverable

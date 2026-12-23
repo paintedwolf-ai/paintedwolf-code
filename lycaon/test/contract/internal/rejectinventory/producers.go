@@ -73,7 +73,7 @@ func stringToString(fn *types.Func) bool {
 }
 
 // resolveMapValues resolves a lookup in a package-level map whose literal
-// initializer holds only constant values.
+// initializer holds only constant values or generated policy codes.
 func (s *scan) resolveMapValues(p *packages.Package, e *ast.IndexExpr) resolution {
 	id, ok := ast.Unparen(e.X).(*ast.Ident)
 	if !ok {
@@ -116,6 +116,13 @@ func constMapValues(p *packages.Package, init ast.Expr) resolution {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
 			return unresolved("map literal element without key")
+		}
+		if code, ok := policyCodeValue(p, kv.Value); ok {
+			if code.outcome == OutcomeUnresolved {
+				return code
+			}
+			codes = append(codes, code.codes...)
+			continue
 		}
 		tv, ok := p.TypesInfo.Types[kv.Value]
 		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {

@@ -3,8 +3,8 @@ id: CONTENT_APPLY_REJECTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
-when: paintedwolf.operation in ["write", "edit", "replace_lines", "restore_version", "code_rewrite", "jq_edit"] && paintedwolf.rejection_code == "CONTENT_APPLY_REJECTED"
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.user_guidance]
+when: paintedwolf.rejection_code == "CONTENT_APPLY_REJECTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:content_apply

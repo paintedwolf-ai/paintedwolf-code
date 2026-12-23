@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -78,7 +79,7 @@ func TestCommandResourceRefusalPreservesFactsAndEarlierEffects(t *testing.T) {
 	out, err := env.Call(t, t.Context(), `printf before > kept; cut -f1 record; printf after > never`)
 	testutil.FailErr(t, "env.Call failed", err)
 	result := decodePipeOutcome(t, out)
-	if observed != 1 || refusal == nil || refusal.Code != "COMMAND_LIMIT_EXCEEDED" || refusal.Data["limit_id"] != "record_bytes" {
+	if observed != 1 || refusal == nil || refusal.Code != policycode.CommandLimitExceeded || refusal.Data["limit_id"] != "record_bytes" {
 		t.Fatalf("owner refusal %d %+v", observed, refusal)
 	}
 	if maximum, ok := refusal.Data["maximum"].(int64); !ok || maximum != 4<<20 {
@@ -87,11 +88,11 @@ func TestCommandResourceRefusalPreservesFactsAndEarlierEffects(t *testing.T) {
 	if used, ok := refusal.Data["observed"].(int64); !ok || used <= 4<<20 {
 		t.Fatalf("observed limit facts %+v", refusal.Data)
 	}
-	if result.Refusal == nil || result.Refusal.Code != refusal.Code || result.Refusal.Feedback == "" || result.StopCode != refusal.Code || result.State == "completed" || result.Status == 0 {
+	if result.Refusal == nil || result.Refusal.Code != refusal.Code.String() || result.Refusal.Feedback == "" || result.StopCode != refusal.Code.String() || result.State == "completed" || result.Status == 0 {
 		t.Fatalf("delivered refusal %+v", result)
 	}
 	t.Logf("Delivered resource refusal:\n%s", result.Refusal.Feedback)
-	assertCommandRefusalDiagnostic(t, result.Stderr, "cut", "request", refusal.Code)
+	assertCommandRefusalDiagnostic(t, result.Stderr, "cut", "request", refusal.Code.String())
 	if result.Stdout != "" || result.CompletedEffects != 1 || result.UncertainEffects != 0 {
 		t.Fatalf("partial outcome %+v", result)
 	}

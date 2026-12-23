@@ -1,6 +1,8 @@
+import { MAX_SECRET_VARIABLE_LENGTH, RESERVED_SECRET_VARIABLES } from "./secret-variable-names.generated.ts";
+
 const REFERENCE_PATTERN = /^\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}$/u;
 
-export const MAX_SECRET_VARIABLE_LENGTH = 64;
+export { MAX_SECRET_VARIABLE_LENGTH };
 
 export function managedSecretId(reference: string): string | null {
   return REFERENCE_PATTERN.exec(reference.trim())?.[1] ?? null;
@@ -42,22 +44,6 @@ function deriveSecretVariableName(label: string): string {
   }
   return stem;
 }
-
-const RESERVED_SECRET_VARIABLES = new Set([
-  // Shell reserved
-  "IFS", "OPTIND", "OPTARG", "OPTERR", "PIPESTATUS", "RANDOM", "LINENO", "SECONDS",
-  "BASH", "BASH_VERSION", "SHLVL", "PPID", "UID", "EUID", "GROUPS", "HOSTNAME",
-  "HOSTTYPE", "OSTYPE", "MACHTYPE", "REPLY", "PWD", "OLDPWD", "_",
-  // Base launch environment reserved
-  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LANGUAGE",
-  "LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME",
-  "NO_COLOR", "TMPDIR", "TMP", "TEMP", "TZ", "EDITOR", "VISUAL", "PAGER",
-  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-  "BASH_ENV", "ENV", "NODE_OPTIONS", "PERL5OPT", "RUBYOPT", "SSLKEYLOGFILE",
-  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-  "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-  "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "xcrun_db",
-]);
 
 /**
  * Computes an honest preview of the derived variable name accounting for

@@ -3,8 +3,8 @@ id: STRUCTURAL_PATTERN_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
-when: paintedwolf.operation in ["grep", "code_rewrite"] && paintedwolf.rejection_code == "STRUCTURAL_PATTERN_INVALID"
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+when: paintedwolf.rejection_code == "STRUCTURAL_PATTERN_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:structural

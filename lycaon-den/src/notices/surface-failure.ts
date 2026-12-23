@@ -1,5 +1,6 @@
 import { createEffect, untrack } from "solid-js";
 import { LycaonApiError } from "../api/http.ts";
+import { isApiErrorCodeSourceViewReopen } from "../api/vocab-groups.generated.ts";
 import { BackendTransportError } from "../platform/connection/request-connectivity.ts";
 import { recordFilesTransportFailure } from "../platform/desktop/files-transport-log.ts";
 import { engineDown } from "../platform/connection/engine-supervision.ts";
@@ -36,7 +37,7 @@ export function reportSurfaceFailure(
   if ((failure as { name?: string } | null)?.name === "AbortError") return;
   if (engineDown()) return;
   const code = (failure as { code?: string } | null)?.code;
-  if (code === "source_view_not_found" || code === "source_workspace_mismatch") return;
+  if (isApiErrorCodeSourceViewReopen(code)) return;
   if (failure instanceof Error && !shouldReportToNoticeRail(failure)) return;
   if (message === undefined && (failure instanceof LycaonApiError || failure instanceof ClientNoticeError)) {
     reportProjectNoticeError(failure, projectId);

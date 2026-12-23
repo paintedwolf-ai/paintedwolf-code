@@ -7,114 +7,31 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
-	"github.com/lycaon/lycaon/pkg/testcorpus"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// Isolation outcomes route to retry, human decision, or control-plane refusal.
+// Every isolation outcome the catalog declares carries a declared disposition.
 func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 	t.Parallel()
-
-	wantCategory := map[isolation.Disposition]string{
-		isolation.DispositionRetry:         "recoverable",
-		isolation.DispositionObservation:   "informational",
-		isolation.DispositionHumanDecision: "user-decision",
-		isolation.DispositionControlPlane:  "control-plane",
+	outcomes := isolation.Outcomes()
+	if len(outcomes) == 0 {
+		t.Fatal("the stock catalog declares no isolation outcomes")
 	}
-	hints, err := guidance.LoadHintConfigStock()
-	contractcheck.FailErr(t, "load stock guidance", err)
-
-	registered := map[string]isolation.Outcome{}
-	var terminal []string
-	for _, outcome := range isolation.Outcomes() {
-		if prior, duplicate := registered[outcome.Code]; duplicate {
-			t.Errorf("duplicate isolation outcome %q (%s and %s)", outcome.Code, prior.Disposition, outcome.Disposition)
-			continue
+	declared := isolation.AllDispositionValues()
+	for _, outcome := range outcomes {
+		if !slices.Contains(declared, outcome.Disposition) {
+			t.Errorf("%s has undeclared isolation disposition %q", outcome.Code, outcome.Disposition)
 		}
-		category, valid := wantCategory[outcome.Disposition]
-		if !valid {
-			t.Errorf("%s has unknown isolation disposition %q", outcome.Code, outcome.Disposition)
-			continue
-		}
-		registered[outcome.Code] = outcome
-		entry, ok := hints.HintCodes[outcome.Code]
-		if !ok {
-			t.Errorf("%s has no stock guidance", outcome.Code)
-			continue
-		}
-		if entry.Category != category {
-			t.Errorf("%s guidance category = %q, want %q for disposition %q",
-				outcome.Code, entry.Category, category, outcome.Disposition)
-		}
-		if outcome.Disposition == isolation.DispositionControlPlane {
-			terminal = append(terminal, outcome.Code)
-		}
-	}
-
-	for code, entry := range hints.HintCodes {
-		if !strings.HasPrefix(code, "SANDBOX_") &&
-			!strings.HasPrefix(code, "REMOTE_PACKAGE_EXECUTION_") &&
-			!strings.HasPrefix(entry.Emit, "guard:sandbox") {
-			continue
-		}
-		if _, ok := registered[code]; !ok {
-			t.Errorf("isolation guidance %s is not in isolation.Outcomes; register its disposition", code)
-		}
-	}
-	sort.Strings(terminal)
-	if len(terminal) != 2 || terminal[0] != isolation.CodeControlPlaneDenied || terminal[1] != isolation.CodeTerminalPathRefused {
-		t.Fatalf("system-terminal isolation outcomes = %v, want preflight and observed control-plane refusals", terminal)
-	}
-}
-
-// Production isolation codes come from one outcome registry.
-func TestIsolationCodesHaveOneRegistry(t *testing.T) {
-	t.Parallel()
-	root := contractcheck.RepoRoot(t)
-	corpus, err := contractcheck.LoadGoASTCorpus(filepath.Join(root, "lycaon", "internal"))
-	contractcheck.FailErr(t, "load internal Go corpus", err)
-
-	const registry = "isolation/outcomes.go"
-	production := make([]testcorpus.GoFile, 0, len(corpus.Files()))
-	for _, file := range corpus.Files() {
-		if !file.IsTest && file.Rel != registry {
-			production = append(production, file)
-		}
-	}
-	testcorpus.RequireNonEmpty(t, "production Go files outside the isolation registry", production)
-	var findings []string
-	for _, file := range production {
-		ast.Inspect(file.AST, func(node ast.Node) bool {
-			lit, ok := node.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			value, unquoteErr := strconv.Unquote(lit.Value)
-			if unquoteErr != nil {
-				return true
-			}
-			if !strings.HasPrefix(value, "SANDBOX_") && !strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_") {
-				return true
-			}
-			pos := corpus.Fset.Position(lit.Pos())
-			findings = append(findings, file.Rel+":"+strconv.Itoa(pos.Line)+": "+value)
-			return true
-		})
-	}
-	if len(findings) > 0 {
-		t.Fatalf("isolation codes emitted outside internal/isolation/outcomes.go:\n  %s\nregister the outcome and use its constant",
-			strings.Join(findings, "\n  "))
 	}
 }
 

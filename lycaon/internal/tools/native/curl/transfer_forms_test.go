@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -61,7 +62,7 @@ func TestCurlUploadSendsExactBytes(t *testing.T) {
 		})
 	}
 	for _, bad := range [][]string{{"-T", "artifact.bin", "-d", "x"}, {"-T", "artifact.bin", "-I"}, {"-T", "artifact.bin", "-G"}, {"-T", "artifact.bin", "--json", "{}"}} {
-		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, server.URL)...).err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, server.URL)...).err); reject == nil || reject.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("%v accepted", bad)
 		}
 	}
@@ -106,12 +107,12 @@ func TestCurlFailWithBodyAndRange(t *testing.T) {
 		t.Fatalf("--fail-with-body -o kept %q: %+v", h.read("dest.txt"), r.result)
 	}
 	for _, bad := range [][]string{{"-f", "--fail-with-body"}, {"-r", "abc"}, {"-r", "-"}, {"-r", ""}} {
-		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, server.URL)...).err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(bad, server.URL)...).err); reject == nil || reject.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("%v accepted", bad)
 		}
 	}
 	for _, refused := range [][]string{{"--proxy", "http://proxy.test:3128"}, {"-x", "http://proxy.test:3128"}, {"--noproxy", "*"}, {"--retry", "3"}} {
-		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(refused, server.URL)...).err); reject == nil || reject.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		if reject := toolrejection.AsToolReject(h.curl(t.Context(), append(refused, server.URL)...).err); reject == nil || reject.Code != policycode.CommandOptionUnsupported {
 			t.Fatalf("%v was not refused as unsupported", refused)
 		}
 	}
@@ -172,7 +173,7 @@ func TestCurlWriteOutVariables(t *testing.T) {
 	if r.result.Status != 7 || r.stdout != "000|7||0|0|0.000000" {
 		t.Fatalf("failed transfer write-out %q status %d", r.stdout, r.result.Status)
 	}
-	if reject := toolrejection.AsToolReject(h.curl(t.Context(), "-w", "%{certs}", server.URL).err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+	if reject := toolrejection.AsToolReject(h.curl(t.Context(), "-w", "%{certs}", server.URL).err); reject == nil || reject.Code != policycode.CommandOperandInvalid {
 		t.Fatal("unsupported -w variable accepted")
 	}
 }

@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Pin storage. The newest pins of an execution are rows; every
@@ -23,8 +25,8 @@ import (
 // costs one compressed segment per thousand files rather than a row each.
 // Segments cascade with their execution, as rows do.
 const (
-	revisionPinSegment  = 1024
-	revisionPinEncoding = "gzip-json-v1"
+	revisionPinSegment = 1024
+
 	// maxSegmentBody bounds one segment's decompressed body.
 	maxSegmentBody = 16 << 20
 )
@@ -116,11 +118,12 @@ func (r *SQLRecorder) recordRevisionPins(ctx context.Context, executionID string
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var program, state string
+	var program string
+	var state api.CommandExecutionState
 	if err := tx.QueryRowContext(ctx, `SELECT program_id,state FROM invocation_program_executions WHERE id=?`, executionID).Scan(&program, &state); err != nil {
 		return err
 	}
-	if state != "prepared" && state != "waiting" && state != "running" {
+	if state.IsTerminal() || !slices.Contains(api.AllCommandExecutionStateValues(), state) {
 		return fmt.Errorf("settled execution cannot gain revision pins")
 	}
 	sealed, unsealed, err := revisionPinCounts(ctx, tx, executionID)

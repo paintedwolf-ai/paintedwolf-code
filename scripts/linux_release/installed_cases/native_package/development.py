@@ -18,14 +18,14 @@ import uuid
 
 from ..app import InstalledApp
 from ..approval import approve_host_execution
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..development.nix_receipt import command_receipt
 from ..lifecycle import handle, mirror
 from ..nix.gui_approval import approve_nix_host_once, offline_nix_command
 from ..nix.cancellation import scenario as nix_cancellation_scenario
 from ..nix.fixture import load as load_nix_fixture
 from ..development.native_remote import scenario as nix_remote_scenario
-from ..nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, witness
+from ..nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, phase_observation, witness
 from ..products import require_owned_guest
 from ..provider import ProviderFixture
 from ..records import CaseFailed, CaseUnavailable, retain
@@ -181,19 +181,14 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
                             invocation = command_receipt(app, turn.observations["project_id"],
                                                          turn.session_id, rows[0].get("tool_call_id"))
                             turn.observations["command_invocation"] = invocation
-                            if not _wait_session_idle(app, turn.observations["project_id"], turn.session_id)[0]:
+                            if not wait_session_idle(app, turn.observations["project_id"], turn.session_id)[0]:
                                 raise CaseFailed("installed development Nix GUI session did not settle")
                         else:
                             if rows[0].get("invocation", {}).get("invoked") is not True:
                                 raise CaseFailed("installed development Nix command was not invoked")
                             wait_settled(app, turn.session_id)
                         observed = witness(turn, nonce)
-                        observations["phases"].append({
-                            "approved": approved,
-                            "native": observed,
-                            "turn": turn.observations,
-                            "provider": provider.observations,
-                        })
+                        observations["phases"].append(phase_observation(approved, observed, turn, provider))
             first, second = [row["native"] for row in observations["phases"]]
             if mode == "daemon":
                 passed = daemon_facts(first, second, namespace)

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,25 +16,29 @@ func TestRaisedBannerCountFollowsRaisedFacts(t *testing.T) {
 	testutil.FailErr(t, "load hint registry", err)
 	e := NewToolOutputEnricher(hints, nil, nil)
 
-	raises := map[string]func(code string) ToolResultFacts{
-		"once": func(code string) ToolResultFacts {
+	raises := map[string]func(code policycode.Code) ToolResultFacts{
+		"once": func(code policycode.Code) ToolResultFacts {
 			return ToolResultFacts{}.WithFeedback(code, nil, nil)
 		},
-		"twice": func(code string) ToolResultFacts {
+		"twice": func(code policycode.Code) ToolResultFacts {
 			return ToolResultFacts{}.WithFeedback(code, nil, nil).Merge(ToolResultFacts{}.WithFeedback(code, nil, nil))
 		},
-		"rendered by a sibling": func(code string) ToolResultFacts {
+		"rendered by a sibling": func(code policycode.Code) ToolResultFacts {
 			return ToolResultFacts{}.Merge(ToolResultFacts{}.WithFeedback(code, nil, nil).WithRendered(code))
 		},
 	}
 	banners := 0
-	for code, entry := range hints.HintCodes {
+	for id, entry := range hints.HintCodes {
 		if strings.TrimSpace(entry.Emit) != EmitBanner {
 			continue
 		}
+		code, ok := policycode.Resolve(id)
+		if !ok {
+			t.Fatalf("stock banner code %q missing from policycode", id)
+		}
 		banners++
-		message := e.bannerMessage(t.Context(), code, nil)
-		codeLine := codeLinePrefix + " " + code
+		message := e.bannerMessage(t.Context(), id, nil)
+		codeLine := codeLinePrefix + " " + id
 		for raise, facts := range raises {
 			for _, body := range []string{"ok", "ok\n" + codeLine} {
 				in := EnrichInput{
@@ -49,13 +54,13 @@ func TestRaisedBannerCountFollowsRaisedFacts(t *testing.T) {
 					want = 1
 				}
 				if added := strings.Count(got.Output, codeLine) - strings.Count(body, codeLine); added != want {
-					t.Errorf("%s raised %s, body %q: %d banners, want %d\n%s", code, raise, body, added, want, got.Output)
+					t.Errorf("%s raised %s, body %q: %d banners, want %d\n%s", id, raise, body, added, want, got.Output)
 				}
 				if !got.Facts.HasCode(code) {
-					t.Errorf("%s raised %s: code dropped from facts", code, raise)
+					t.Errorf("%s raised %s: code dropped from facts", id, raise)
 				}
 				if want == 1 && !got.Facts.RenderedCode(code) {
-					t.Errorf("%s raised %s: rendered banner not recorded", code, raise)
+					t.Errorf("%s raised %s: rendered banner not recorded", id, raise)
 				}
 			}
 		}

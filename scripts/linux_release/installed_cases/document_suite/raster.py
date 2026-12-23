@@ -17,6 +17,7 @@ from .recovery import expect_png_rejection, png
 from .turn import submit
 
 
+BOX_COLUMNS = ("left", "top", "width", "height")
 TSV_HEADER = "level page_num block_num par_num line_num word_num left top width height conf text".split()
 INPUTS = Path(__file__).with_name("rasters")
 
@@ -69,7 +70,7 @@ def recognize(binding, pgm, size, language):
     words = []
     for item in reader:
         if item["level"] == "5":
-            x, y, w, h = (int(item[key]) for key in ("left", "top", "width", "height"))
+            x, y, w, h = (int(item[key]) for key in BOX_COLUMNS)
             confidence = float(item["conf"])
             if not (0 <= x < x+w <= size[0] and 0 <= y < y+h <= size[1] and 0 <= confidence <= 100):
                 raise ValueError("OCR returned invalid geometry or word confidence")

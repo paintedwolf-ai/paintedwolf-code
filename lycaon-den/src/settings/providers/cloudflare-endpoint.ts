@@ -26,8 +26,8 @@ export function cloudflareAccountEndpoint(baseUrl: string) {
 }
 
 /** Form validation only; saved provider readiness comes from the host. */
-export function providerEndpointError(kind: string, baseUrl: string): string | undefined {
-  if (kind !== "cloudflare-workers-ai") return undefined;
+export function providerEndpointError(requiresAccountId: boolean | undefined, baseUrl: string): string | undefined {
+  if (!requiresAccountId) return undefined;
   const endpoint = cloudflareAccountEndpoint(baseUrl);
   if (!endpoint) return MODELS_SETTINGS_COPY.cloudflareEndpointInvalid;
   if (!endpoint.accountId.trim()) return MODELS_SETTINGS_COPY.cloudflareAccountIdRequired;

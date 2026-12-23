@@ -164,7 +164,7 @@ func TestAgentRemovalDirectoryEmptinessUsesBoundedAdmittedRead(t *testing.T) {
 		_, err = service.RemoveEntry(t.Context(), removal)
 		if state == 1 {
 			var limit *toolcontract.ProgramMemoryLimitError
-			if !errors.As(err, &limit) || limit.Account != "state" {
+			if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 				t.Fatalf("unadmitted directory read error=%v", err)
 			}
 		} else if !errors.Is(err, ErrSourceNotEmpty) {

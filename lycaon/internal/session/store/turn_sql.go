@@ -248,7 +248,9 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
-	if _, err := q.GetModelOutput(ctx, out.ID); db.IsNoRows(err) {
+	_, lookupErr := q.GetModelOutput(ctx, out.ID)
+	replay := lookupErr == nil
+	if db.IsNoRows(lookupErr) {
 		active, err := q.SessionHasActiveTurnAttempt(ctx, db.SessionHasActiveTurnAttemptParams{
 			SessionID: out.SessionID, AttemptID: db.NullString(out.TurnAttemptID),
 		})
@@ -258,8 +260,8 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 		if active == 0 {
 			return ModelOutput{}, fmt.Errorf("model output attempt claim lost")
 		}
-	} else if err != nil {
-		return ModelOutput{}, err
+	} else if lookupErr != nil {
+		return ModelOutput{}, lookupErr
 	}
 	projectID, err := q.GetSessionProjectID(ctx, out.SessionID)
 	if err != nil {
@@ -280,6 +282,10 @@ func settleModelOutputSQL(ctx context.Context, s *sqlCore, out ModelOutput) (Mod
 		return ModelOutput{}, fmt.Errorf("model output id %s reused with different content or identity", out.ID)
 	}
 	committed := out
+	committed.WorkerResults, err = settleWorkerPresentations(ctx, q, out, replay)
+	if err != nil {
+		return ModelOutput{}, err
+	}
 	committed.CreatedAt, err = db.ParseTime(committedRow.CreatedAt)
 	if err != nil {
 		return ModelOutput{}, err

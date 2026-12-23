@@ -50,7 +50,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return "", false
 		}
 		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		return commandmode.SelectDatabaseMode(bound, tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		return commandmode.SelectModeUnder(spec, bound, tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -77,7 +77,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		mode, known := commandmode.SelectDatabaseMode(bound, !scope.Writable)
+		mode, known := commandmode.SelectModeUnder(spec, bound, !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
@@ -98,7 +98,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: cause.Code}, cause
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
 				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
 					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
@@ -141,7 +141,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				result, err := shell.Run(ctx, in)
 				gate.Finish(ctx, result, err)
-				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
+				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
 					outcome.EffectCertainty = toolcontract.EffectCompleted

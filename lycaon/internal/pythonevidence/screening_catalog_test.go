@@ -47,7 +47,7 @@ func catalogFixtures(t *testing.T) []string {
 }
 
 func TestPythonScreeningAgreesWithSecretmatchOnEveryCatalogFixture(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build bundled matcher", err)
 	host, err := NewHostSecretScreener(matcher)
 	testutil.FailErr(t, "initialize host screener", err)

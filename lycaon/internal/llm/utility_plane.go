@@ -80,8 +80,8 @@ func (r *RegistrySummarizer) noteCallOutcome(observe bool, providerID, model str
 	}
 	r.Refusals.Note(providerID, model, err)
 	if observe && r.Plane != nil {
-		if r.Purpose == "compaction" {
-			r.Plane.noteCompactionOutcome(providerID, err)
+		if r.utilityClass() == UtilityClassBackground {
+			r.Plane.noteBackgroundOutcome(providerID, err)
 		} else {
 			r.Plane.noteOutcome(providerID, err)
 		}
@@ -108,8 +108,9 @@ func skipLiteError(err error) bool {
 	return errors.Is(err, ErrLiteUnavailable) || errors.Is(err, ErrLiteBusy)
 }
 
-// noteCompactionOutcome reports sustained endpoint failures, excluding latency.
-func (p *UtilityPlane) noteCompactionOutcome(providerID string, err error) {
+// noteBackgroundOutcome reports sustained endpoint failures, excluding latency,
+// for work nothing waits on.
+func (p *UtilityPlane) noteBackgroundOutcome(providerID string, err error) {
 	if err == nil {
 		p.health.success()
 		return

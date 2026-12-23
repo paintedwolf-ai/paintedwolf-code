@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
 import type { Project } from "./types.ts";
 import {
   isAbsolutePath,
@@ -70,7 +71,7 @@ function joinRootRelative(
   platform: TauriPlatform | null,
 ): string {
   const rootN = normalizePathForJail(rootAbs, platform);
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const sep = windows ? "\\" : "/";
   const relOs = windows
     ? relNormalized.replace(/\//g, "\\")
@@ -191,7 +192,7 @@ export function relativeUnderRoot(
   }
   const abs = normalizePathForJail(absolutePath, platform);
   const root = normalizePathForJail(rootAbs, platform);
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const equal = windows
     ? abs.toLowerCase() === root.toLowerCase()
     : abs === root;

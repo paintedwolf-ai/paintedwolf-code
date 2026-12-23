@@ -1,0 +1,5 @@
+{
+  "files_per_directory": 500,
+  "directories_per_group": 50,
+  "extensions": [".go", ".ts", ".sql", ".py", ".md"]
+}

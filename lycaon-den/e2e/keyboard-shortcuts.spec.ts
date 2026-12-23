@@ -10,6 +10,7 @@ import {
   webE2e,
 } from "./helpers.ts";
 import { appStateStorageSliceKey } from "../shared/app-state-storage.ts";
+import { e2eChord, e2eNavLeader } from "./shortcuts.ts";
 
 const screenshotDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -20,11 +21,10 @@ mkdirSync(screenshotDir, { recursive: true });
 const SEARCH_BINDING_ID = "painted-wolf/platform:key-search-open";
 const LAUNCHER_BINDING_ID = "painted-wolf/platform:key-launcher-open";
 
-// The stock navigation leader of the host the web project runs on: Linux keeps
-// Mod+; clear of desktop and emoji reservations (src/shortcuts/keymap.ts).
-const LINUX_HOST = process.platform === "linux";
-const NAV_LEADER_PRESS = LINUX_HOST ? "ControlOrMeta+Shift+;" : "ControlOrMeta+;";
-const NAV_LEADER_DISPLAY = LINUX_HOST ? /^Ctrl\+Shift\+;$/ : /^(⌘;|Ctrl\+;)$/;
+const NAV_LEADER = e2eNavLeader();
+const SEARCH_DEFAULT = e2eChord("Mod+K");
+const SEARCH_REBOUND = e2eChord("Mod+J");
+const LAUNCHER_DEFAULT = e2eChord("Mod+P");
 
 async function openKeyboardSettings(page: Page) {
   await waitHarnessConnected(page);
@@ -73,7 +73,7 @@ webE2e("den:harness — keyboard shortcuts rebind persist conflict help", async 
   await expectShellReady(page);
   await page.getByTestId("shell-nav-dock").click();
 
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press(SEARCH_DEFAULT.press);
   await expect(page.getByTestId("crossbar")).toBeVisible({
     timeout: 10_000,
   });
@@ -83,42 +83,42 @@ webE2e("den:harness — keyboard shortcuts rebind persist conflict help", async 
   await openKeyboardSettings(page);
   await expect(page.getByTestId(`keyboard-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute(
     "data-binding",
-    /^(⌘K|Ctrl\+K)$/,
+    SEARCH_DEFAULT.display,
   );
   await waitForCaptureRelease(page);
 
   await startRecording(page, SEARCH_BINDING_ID);
-  await page.keyboard.press("ControlOrMeta+j");
+  await page.keyboard.press(SEARCH_REBOUND.press);
   await waitForCaptureRelease(page);
   await expect(page.getByTestId(`keyboard-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute(
     "data-binding",
-    /^(⌘J|Ctrl\+J)$/,
+    SEARCH_REBOUND.display,
   );
 
 
   await leaveSettings(page);
 
-  await page.keyboard.press("ControlOrMeta+j");
+  await page.keyboard.press(SEARCH_REBOUND.press);
   await expect(page.getByTestId("crossbar")).toBeVisible({
     timeout: 10_000,
   });
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("crossbar")).toHaveCount(0);
 
-  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.press(SEARCH_DEFAULT.press);
   await expect(page.getByTestId("crossbar")).toHaveCount(0);
 
   // Interactive collisions leave both commands runnable.
   await openKeyboardSettings(page);
   await startRecording(page, LAUNCHER_BINDING_ID);
-  await page.keyboard.press("ControlOrMeta+j");
+  await page.keyboard.press(SEARCH_REBOUND.press);
   await waitForCaptureRelease(page);
   await expect(page.getByTestId("keyboard-reserved-refuse")).toContainText(
     /already used by Open Crossbar/i,
   );
   await expect(page.getByTestId(`keyboard-chord-${LAUNCHER_BINDING_ID}`)).toHaveAttribute(
     "data-binding",
-    /^(⌘P|Ctrl\+P)$/,
+    LAUNCHER_DEFAULT.display,
   );
   await expect(page.getByTestId(`keyboard-conflict-${SEARCH_BINDING_ID}`)).toHaveCount(0);
   await expect(page.getByTestId(`keyboard-conflict-${LAUNCHER_BINDING_ID}`)).toHaveCount(0);
@@ -128,7 +128,7 @@ webE2e("den:harness — keyboard shortcuts rebind persist conflict help", async 
   await openKeyboardSettings(page);
   await expect(page.getByTestId(`keyboard-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute(
     "data-binding",
-    /^(⌘J|Ctrl\+J)$/,
+    SEARCH_REBOUND.display,
   );
   await leaveSettings(page);
 
@@ -137,7 +137,7 @@ webE2e("den:harness — keyboard shortcuts rebind persist conflict help", async 
   await expect(help).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId(`shortcut-help-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute(
     "data-binding",
-    /^(⌘J|Ctrl\+J)$/,
+    SEARCH_REBOUND.display,
   );
   await page.keyboard.press("Escape");
   await expect(help).toBeHidden();
@@ -160,8 +160,8 @@ webE2e("den:harness — keyboard shortcuts rebind persist conflict help", async 
   await page.reload();
   await expectShellReady(page);
   await openKeyboardSettings(page);
-  await expect(page.getByTestId(`keyboard-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute("data-binding", /^(⌘K|Ctrl\+K)$/);
-  await expect(page.getByTestId(`keyboard-chord-${LAUNCHER_BINDING_ID}`)).toHaveAttribute("data-binding", /^(⌘P|Ctrl\+P)$/);
+  await expect(page.getByTestId(`keyboard-chord-${SEARCH_BINDING_ID}`)).toHaveAttribute("data-binding", SEARCH_DEFAULT.display);
+  await expect(page.getByTestId(`keyboard-chord-${LAUNCHER_BINDING_ID}`)).toHaveAttribute("data-binding", LAUNCHER_DEFAULT.display);
   await expect(page.getByTestId(`keyboard-conflict-${SEARCH_BINDING_ID}`)).toHaveCount(0);
   await expect(page.getByTestId(`keyboard-conflict-${LAUNCHER_BINDING_ID}`)).toHaveCount(0);
 });
@@ -184,7 +184,7 @@ webE2e("den:harness — leader key row in Keyboard Settings", async ({ page }) =
   await expect(page.getByTestId("keyboard-row-nav.leader")).toBeVisible();
   await expect(page.getByTestId("keyboard-chord-nav.leader")).toHaveAttribute(
     "data-binding",
-    NAV_LEADER_DISPLAY,
+    NAV_LEADER.display,
   );
   await leaveSettings(page);
 });
@@ -198,7 +198,7 @@ webE2e("den:harness — chat focus shortcuts reveal an inline-stage chat", async
   await page.getByTestId("project-files-entry").click();
   await expect(page.getByTestId("project-files-view")).toBeVisible();
 
-  await page.keyboard.press(NAV_LEADER_PRESS);
+  await page.keyboard.press(NAV_LEADER.press);
   await page.keyboard.press("c");
   const chat = liveChatStage(page).getByTestId("chat-view");
   await expect(chat).toBeVisible();
@@ -209,7 +209,7 @@ webE2e("den:harness — chat focus shortcuts reveal an inline-stage chat", async
   await page.getByTestId("project-files-entry").click();
   await expect(page.getByTestId("project-files-view")).toBeVisible();
 
-  await page.keyboard.press(NAV_LEADER_PRESS);
+  await page.keyboard.press(NAV_LEADER.press);
   await page.keyboard.press("i");
   await expect(liveChatStage(page).getByTestId("chat-composer")).toBeFocused();
 });

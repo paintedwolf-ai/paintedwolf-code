@@ -5,6 +5,12 @@ import type {
   McpProvider,
   UpdateMcpProviderRequest,
 } from "../../api/types.ts";
+import {
+  MCP_CREDENTIAL_WIRE,
+  MCP_PROVIDER_CLASS,
+  MCP_PROVIDER_STATUS,
+  MCP_RECIPE_AUTH,
+} from "../../api/vocab.generated.ts";
 
 export type McpProviderGroupKind = "local" | "web";
 
@@ -21,7 +27,7 @@ export type McpRecipeListGroup = {
 };
 
 export function isRejectedProvider(provider: McpProvider): boolean {
-  return provider.status === "rejected";
+  return provider.status === MCP_PROVIDER_STATUS.REJECTED;
 }
 
 export function catalogProviders(providers: McpProvider[]): McpProvider[] {
@@ -45,7 +51,7 @@ export function providersForScope(
   projectScope: boolean,
 ): McpProvider[] {
   if (!projectScope) return providers;
-  return providers.filter((provider) => provider.class === "local");
+  return providers.filter((provider) => provider.class === MCP_PROVIDER_CLASS.LOCAL);
 }
 
 /** Group installed providers by host class. */
@@ -60,7 +66,7 @@ export function groupProvidersByClass(
   const local: McpProvider[] = [];
   const web: McpProvider[] = [];
   for (const row of ordered) {
-    if (row.class === "local") local.push(row);
+    if (row.class === MCP_PROVIDER_CLASS.LOCAL) local.push(row);
     else if (!projectScope) web.push(row);
   }
   const groups: McpProviderListGroup[] = [];
@@ -79,8 +85,8 @@ export function groupRecipesByClass(
   projectScope: boolean,
 ): McpRecipeListGroup[] {
   const scoped = recipesForScope(recipes, projectScope);
-  const local = scoped.filter((r) => r.class === "local");
-  const web = scoped.filter((r) => r.class === "web");
+  const local = scoped.filter((r) => r.class === MCP_PROVIDER_CLASS.LOCAL);
+  const web = scoped.filter((r) => r.class === MCP_PROVIDER_CLASS.WEB);
   const groups: McpRecipeListGroup[] = [
     { kind: "local", label: "Local", recipes: local },
   ];
@@ -97,7 +103,7 @@ export function providerOffersSignIn(
   if (projectScope) return false;
   if (provider.transport && provider.transport !== "http") return false;
   if (provider.transport !== "http" && !provider.url) return false;
-  return provider.auth !== "static_token" && provider.auth !== "none";
+  return provider.auth !== MCP_RECIPE_AUTH.STATIC_TOKEN && provider.auth !== MCP_RECIPE_AUTH.NONE;
 }
 
 export function normalizeCredentialWire(
@@ -117,9 +123,9 @@ export function applyCredentialWire(
   header: string,
   opts: { omitDefault?: boolean } = {},
 ): void {
-  if (opts.omitDefault && wire === "bearer") return;
+  if (opts.omitDefault && wire === MCP_CREDENTIAL_WIRE.BEARER) return;
   body.credential_wire = wire;
-  if (wire === "header") {
+  if (wire === MCP_CREDENTIAL_WIRE.HEADER) {
     const name = header.trim();
     if (name) body.credential_header = name;
   }

@@ -31,7 +31,8 @@ var groundingEscalation = []invariants.Invariant{{
 		ambientFn := r.FuncDecl("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated")
 		checksMode := false
 		ast.Inspect(ambientFn.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "EscalateMode" {
+			// CircuitBreakerConfig.Blocks is the typed read of EscalateMode.
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "EscalateMode" || sel.Sel.Name == "Blocks") {
 				checksMode = true
 				return false
 			}
@@ -43,17 +44,17 @@ var groundingEscalation = []invariants.Invariant{{
 
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || invariants.CalleeName(call) != "IsEscalated" {
-					return true
+			// IsEscalated is invoked through local interfaces and a function-typed
+			// dependency field as well as concrete types, so match by callee name.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
+				if invariants.CalleeName(call) != "IsEscalated" {
+					return
 				}
 				calls++
 				if modeAwareEscalationReaders[f.Rel] || r.Exempt(f.Rel) {
-					return true
+					return
 				}
 				r.ReportAt(call.Pos(), "IsEscalated called outside registered mode-aware paths; register a mode-aware guard in GB10 I5")
-				return true
 			})
 		}
 		r.Expect(calls, "calls to IsEscalated")

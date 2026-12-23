@@ -89,9 +89,6 @@ const (
 // ShutdownBudget is this engine's worst-case ordered shutdown.
 const ShutdownBudget = serveDrainTimeout + resourceReleaseTimeout + db.StoreShutdownFloor
 
-// ShutdownBudgetSeconds is the desktop launcher's hard-stop delay.
-const ShutdownBudgetSeconds = 9
-
 // Close stops background work and releases managed resources.
 func (a *ServeApp) Close() error {
 	if a == nil {

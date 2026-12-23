@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -1100,7 +1101,7 @@ class PrimarySelectionDriverTests(unittest.TestCase):
         # 4) Stale DISPLAY in os.environ must not leak into Wayland session.
         with (
             tempfile.TemporaryDirectory() as tmp,
-            mock.patch.dict(dps.os.environ, {"DISPLAY": ":0"}, clear=False),
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False),
             mock.patch.object(dps.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
             mock.patch.object(dps, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dps, "interactive_window", return_value={"visible": True}),

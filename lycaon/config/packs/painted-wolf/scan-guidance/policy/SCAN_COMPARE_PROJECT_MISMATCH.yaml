@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - scan_compare
-requires_facts: [paintedwolf.conflict, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_PROJECT_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable

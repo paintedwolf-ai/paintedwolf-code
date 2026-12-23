@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_LOCAL_LISTEN_REQUEST_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_local_listen
+x-paintedwolf-families: [isolation]
 message: structured local listener request invalid
 what: The local listener capability request was invalid.
 cause: 'The local_listen request failed structured validation: {{ paintedwolf.rejection_reason }}.'

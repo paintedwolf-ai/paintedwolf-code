@@ -1,0 +1,35 @@
+# WorkerMergeStatus — the lifecycle of a worker's write overlay. This file is
+# the only definition of the values and of which ones are in flight: the Go
+# constants and IsInFlight, the OpenAPI enum, and the SQL lists that keep a
+# project busy during a merge (history_busy_projects) are generated from it.
+name: WorkerMergeStatus
+description: Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
+go_const_prefix: WorkerMergeStatus
+groups:
+  in_flight: The overlay still has a merge to run or one under way, so its project is busy and the overlay stays live.
+  unclaimed: The merge has not started or waits to rebase, so no merge claim holds the overlay and the host may move it directly.
+  unlanded: The overlay's merge ended without landing, so work waiting on its changes cannot proceed.
+  refused: The overlay's changes were rejected or lost, so a worker's later rounds cannot build on them.
+ranks:
+  board_order: Overlay counts on the orientation board, with applying counted under pending.
+values:
+  - id: pending
+    rank: {board_order: 0}
+    groups: [in_flight, unclaimed]
+  - id: applying
+    rank: {board_order: 1}
+    groups: [in_flight]
+  - id: merged
+    rank: {board_order: 3}
+  - id: rebasing
+    rank: {board_order: 2}
+    groups: [in_flight, unclaimed]
+  - id: orphaned
+    rank: {board_order: 4}
+    groups: [unlanded, refused]
+  - id: rejected
+    rank: {board_order: 5}
+    groups: [unlanded, refused]
+  - id: aborted
+    rank: {board_order: 6}
+    groups: [unlanded]

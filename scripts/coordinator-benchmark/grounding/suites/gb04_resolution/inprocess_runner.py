@@ -40,6 +40,7 @@ from grounding.inprocess_driver import (
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
 
 from .catalog import (
+    family_counts,
     GENERATED_BY_FAMILY,
     R02_SLOTS,
     R03_SLOTS,
@@ -647,9 +648,9 @@ def run_gb04_inprocess(
 
     family_stats: dict[str, dict[str, int]] = {}
     for fam in families:
-        family_stats[fam] = {"total": 0, "passed": 0, "diverged": 0}
+        family_stats[fam] = family_counts()
     for m in expected_meta.values():
-        family_stats.setdefault(m.family_id, {"total": 0, "passed": 0, "diverged": 0})
+        family_stats.setdefault(m.family_id, family_counts())
         family_stats[m.family_id]["total"] += 1
 
     all_divergences: list[dict[str, Any]] = []

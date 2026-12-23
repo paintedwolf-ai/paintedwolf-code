@@ -211,10 +211,10 @@ func (s *CounterStore) recordOccurrence(gc *GuardContext, anchor string, decisio
 	switch {
 	case decision == nil || decision.Effect != oarcore.EffectBlock:
 		runs.blockCode, runs.blockRun = "", 0
-	case runs.blockRun > 0 && runs.blockCode == decision.Code:
+	case runs.blockRun > 0 && runs.blockCode == decision.Code.String():
 		runs.blockRun++
 	default:
-		runs.blockCode, runs.blockRun = decision.Code, 1
+		runs.blockCode, runs.blockRun = decision.Code.String(), 1
 	}
 	if runs.callStreak > 0 && reflect.DeepEqual(runs.call, call) {
 		runs.callStreak++

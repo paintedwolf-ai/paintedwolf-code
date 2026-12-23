@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -127,7 +128,7 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
 	err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != TaskScopeReadMutationDeniedCode || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
+	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
 	}
 }

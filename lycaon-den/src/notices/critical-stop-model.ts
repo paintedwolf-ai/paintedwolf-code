@@ -14,6 +14,7 @@ import {
   type StartFailureRecovery,
 } from "./client-notices.generated.ts";
 import { formatBytes } from "../format/format-bytes.ts";
+import { NOTICE_TIER } from "../api/vocab.generated.ts";
 
 /** Start-failure recoveries are defined by the client-notice catalog; the rest by the stops below. */
 export type CriticalStopRecovery =
@@ -45,29 +46,22 @@ export type CriticalStopSpec = {
   diagnostic?: string;
 };
 
+const CRITICAL_STOP_RECOVERY_LABEL: Readonly<Record<CriticalStopRecovery, string>> = {
+  quit_desktop: "Quit app",
+  reconnect: "Try again",
+  recheck: "Check again",
+  restore_snapshot: "Restore snapshot",
+  restore_backup: "Restore from backup…",
+  finish_restore: "Finish restore",
+  finish_fresh_start: "Finish starting fresh",
+  retry_upgrade: "Try again",
+  reset_credential_vault: "Reset vault…",
+};
+
 export function criticalStopRecoveryLabel(
   recovery: CriticalStopRecovery,
 ): string {
-  switch (recovery) {
-    case "quit_desktop":
-      return "Quit app";
-    case "reconnect":
-      return "Try again";
-    case "recheck":
-      return "Check again";
-    case "restore_snapshot":
-      return "Restore snapshot";
-    case "restore_backup":
-      return "Restore from backup…";
-    case "finish_restore":
-      return "Finish restore";
-    case "finish_fresh_start":
-      return "Finish starting fresh";
-    case "retry_upgrade":
-      return "Try again";
-    case "reset_credential_vault":
-      return "Reset vault…";
-  }
+  return CRITICAL_STOP_RECOVERY_LABEL[recovery];
 }
 
 /** Backend unreachable before host copy can load. */
@@ -78,16 +72,27 @@ function offlineCriticalStop(
   startFailure?: SidecarStartFailure | null,
   startDetail?: string | null,
 ): CriticalStopSpec {
-  const facts = startFailure ? START_FAILURES[startFailure] : undefined;
-  const copy = startFailure ? CLIENT_NOTICES[startFailure] : CLIENT_NOTICES.offline;
+  if (!startFailure) {
+    const copy = CLIENT_NOTICES.offline;
+    return {
+      code: OFFLINE_STOP_CODE,
+      title: copy.title,
+      message: copy.message,
+      retryFailed: copy.suggestedAction,
+      recovery: "reconnect",
+      diagnostic: startDetail?.trim() || undefined,
+    };
+  }
+  const facts = START_FAILURES[startFailure];
+  const copy = CLIENT_NOTICES[startFailure];
   return {
-    code: startFailure ?? OFFLINE_STOP_CODE,
+    code: startFailure,
     title: copy.title,
     message: copy.message,
     retryFailed: copy.suggestedAction,
-    recovery: facts?.recovery ?? "reconnect",
-    ...(facts?.resettable ? { resettable: true } : {}),
-    diagnostic: facts?.showDiagnostic === false ? undefined : startDetail?.trim() || undefined,
+    recovery: facts.recovery,
+    ...(facts.resettable ? { resettable: true } : {}),
+    diagnostic: facts.showDiagnostic === false ? undefined : startDetail?.trim() || undefined,
   };
 }
 
@@ -283,5 +288,5 @@ export function resolveCriticalStop(
 function firstCatastrophicProbe(
   report: PreflightReport | undefined,
 ): PreflightProbe | undefined {
-  return report?.probes.find((probe) => probe.tier === "catastrophic");
+  return report?.probes.find((probe) => probe.tier === NOTICE_TIER.CATASTROPHIC);
 }

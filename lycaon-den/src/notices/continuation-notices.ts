@@ -1,6 +1,7 @@
 import type { ActionContinuation, ContinuationNotice } from "../api/types.ts";
 import { CLIENT_NOTICES } from "./client-notices.generated.ts";
 import { publishSessionHostError, withdrawNotice } from "./notice-store.ts";
+import { CONTINUATION_STATE } from "../api/vocab.generated.ts";
 
 let hostBoot: { host: string; boot: string } | undefined;
 const pending = new Map<string, { project: string; action: ActionContinuation }>();
@@ -33,11 +34,11 @@ export function resetContinuationNotices(): void {
 
 export function applyActionContinuation(project: string, action: ActionContinuation): void {
   if (!hostBoot || action.boot_id !== hostBoot.boot) return;
-  if (action.state === "pending") {
+  if (action.state === CONTINUATION_STATE.PENDING) {
     pending.set(action.continuation_id, { project, action });
   } else {
     pending.delete(action.continuation_id);
-    if (action.state === "continued") clearRestartNotice(action.session_id);
+    if (action.state === CONTINUATION_STATE.CONTINUED) clearRestartNotice(action.session_id);
   }
 }
 

@@ -1,4 +1,5 @@
 import type { SourceWalkFile } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 
 export type PresentationTarget = {
@@ -27,7 +28,7 @@ export function filePresentationTarget(
   displayedFileId: string | null,
   displayedSha256: string | null,
 ): PresentationTarget | null {
-  if (!file || file.file_id !== displayedFileId || file.tip.state !== "content" ||
+  if (!file || file.file_id !== displayedFileId || file.tip.state !== SOURCE_TIP_STATE.CONTENT ||
     !displayedSha256 || file.tip.sha256 !== displayedSha256) return null;
   return normalizeTarget({
     fileId: file.file_id,

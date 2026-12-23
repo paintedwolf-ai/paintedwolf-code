@@ -27,6 +27,7 @@ import { applySourceChangesEvent } from "../../files/source/source-events.ts";
 import { openReviewLens } from "../../files/review/review-pane.ts";
 import type { ReviewLensScope } from "../../files/review/review-model.ts";
 import * as jump from "./harness-jump.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 type ToolCallInput = {
   id?: string;
@@ -398,7 +399,7 @@ export function installHarnessDriver(): void {
           limit: 100,
           ...(lastMessageId ? { afterMessageId: lastMessageId } : { from: "oldest" as const }),
         });
-        const admitted = page.messages.find(message => message.role === "user" && message.seq !== undefined && message.seq > baseline.watermark);
+        const admitted = page.messages.find(message => message.role === MESSAGE_ROLE.USER && message.seq !== undefined && message.seq > baseline.watermark);
         if (admitted) {
           return { ok: true, sent: text, messageId: admitted.id, state: readState() };
         }

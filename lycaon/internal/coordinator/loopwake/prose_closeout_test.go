@@ -12,7 +12,7 @@ import (
 )
 
 func TestHostWakeProseLifecycle(t *testing.T) {
-	for _, status := range []api.DraftStatus{"", api.DraftStatusCommitted, api.DraftStatusWithdrawn, api.DraftStatusRejected} {
+	for _, status := range append(api.AllDraftStatusValues(), "") {
 		t.Run(string(status), func(t *testing.T) {
 			history := []api.Message{
 				{Role: api.MessageRoleUser, Visibility: api.MessageVisibilityTranscript, Content: "Explain the selected source."},

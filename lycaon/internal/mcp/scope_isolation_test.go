@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -146,8 +147,8 @@ func TestBreakerOpenSurfacesStructuredReject(t *testing.T) {
 		_, last = reg.Calls.CallTool(context.Background(), scope, "svc", "query", nil)
 	}
 	reject := toolrejection.AsToolReject(last)
-	if reject == nil || reject.Code != mcp.MCPTransportUnavailableCode {
-		t.Fatalf("after the breaker opened, err = %v want %s", last, mcp.MCPTransportUnavailableCode)
+	if reject == nil || reject.Code != policycode.McpTransportUnavailable {
+		t.Fatalf("after the breaker opened, err = %v want %s", last, policycode.McpTransportUnavailable)
 	}
 	if reject.Data["provider"] != "svc" {
 		t.Fatalf("reject data = %+v want the provider named", reject.Data)

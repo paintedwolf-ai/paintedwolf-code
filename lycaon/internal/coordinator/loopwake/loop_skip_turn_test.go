@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,12 +35,8 @@ func TestLoopSkipTurnRearmsWithoutKickOrPrompt(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
-		if strings.TrimSpace(completingJobID) == "job-1" {
-			return false, nil // siblings still in flight
-		}
-		return true, nil
-	}
+	// A sibling round is still in flight when job-1 finishes.
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -64,7 +59,7 @@ func TestLoopSkipTurnRearmsWithoutKickOrPrompt(t *testing.T) {
 	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "batch work", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerNextWorkerDone,
-	}, nil, SleepMoverHost)
+	}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	engine.Nudges.NudgeAfterWorkerJobTerminal(
 		context.Background(),
 		"s1",
@@ -103,9 +98,7 @@ func TestLoopSkipTurnDoesNotApplyToDispatchWake(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, completingJobID string) (bool, error) {
-		return strings.TrimSpace(completingJobID) == "job-2", nil
-	}
+	deps.ParentWorkerReading = deliveringParentReading(func() []string { return []string{"job-2"} })
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil

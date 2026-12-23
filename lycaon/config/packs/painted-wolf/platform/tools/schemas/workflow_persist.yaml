@@ -1,6 +1,7 @@
 description: >-
   Save a session-composed workflow to ${overlay_dir}/workflows/<workflow_id>/workflow.yaml
   (requires user confirmation).
+path_arguments: []
 schema:
   type: object
   properties:

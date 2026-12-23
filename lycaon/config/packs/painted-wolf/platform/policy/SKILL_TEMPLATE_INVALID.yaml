@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - skills_read
-requires_facts: [paintedwolf.detail, paintedwolf.missing, paintedwolf.name, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.detail, paintedwolf.name, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SKILL_TEMPLATE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable

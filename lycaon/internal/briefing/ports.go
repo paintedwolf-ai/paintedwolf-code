@@ -8,15 +8,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Source records how a section's text was produced.
-type Source string
-
-const (
-	SourceSummarizer    Source = "summarizer"
-	SourceFallback      Source = "fallback"
-	SourceDeterministic Source = "deterministic"
-)
-
 // Result is a section's stored text for one manifest hash.
 type Result struct {
 	Text      string

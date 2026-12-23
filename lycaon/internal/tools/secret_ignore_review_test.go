@@ -29,7 +29,7 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 	const value = "AKIAQYJK5TXV4NZR7SGB"
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{7}, 32))
 	testutil.FailErr(t, "fingerprinter", err)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "matcher", err)
 	matcher.SetFingerprinter(fp)
 	service := &projectignore.SecretService{Roots: func(context.Context, string) ([]projectignore.Root, error) {
@@ -38,10 +38,10 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 	var token string
 	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: hitl.DecisionStatusApproved}}
 	mgr.inspect = func(req hitl.CheckpointRequest) {
-		if req.SecretScreen == nil || req.SecretScreen.IgnoreCandidateID == "" {
+		if hitl.PayloadAs[*hitl.SecretScreen](req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID == "" {
 			t.Fatal("missing contextual review")
 		}
-		token = req.SecretScreen.IgnoreCandidateID
+		token = hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID
 		got, err := service.Reviews.Value("project", token)
 		testutil.FailErr(t, "review live candidate", err)
 		if got != value {

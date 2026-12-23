@@ -12,25 +12,24 @@ import threading
 import time
 import urllib.error
 
-from progress import save, timestamp
+from progress import failure_receipt, save, timestamp
 from snapshot import ROOT, identity
 from smoke import Application
 sys.path.append(str(ROOT / 'scripts'))
 from built_runtime import engine_path
 from capture_storage import PRIVATE_INPUTS
-
-CLOUD_PROVIDER_KINDS=('openai','anthropic','together','azure','gemini','fireworks',
-                      'bedrock','vertex','vertex-express','openrouter','cloudflare-workers-ai')
+import vocab_catalog
 
 
 def load_plan(path):
     plan=json.loads(path.read_text())
     if set(plan)!={'schema','repetitions','providers'} or plan['schema']!=1 or type(plan['repetitions']) is not int or plan['repetitions']<1:
         raise ValueError('invalid provider-check plan')
+    cloud_kinds = vocab_catalog.provider_kinds_in_group("cloud")
     kinds=set()
     if not isinstance(plan['providers'],list) or not plan['providers']:raise ValueError('reference providers are required')
     for provider in plan['providers']:
-        if set(provider)!={'kind','models'} or provider['kind'] not in CLOUD_PROVIDER_KINDS or provider['kind'] in kinds:
+        if set(provider)!={'kind','models'} or provider['kind'] not in cloud_kinds or provider['kind'] in kinds:
             raise ValueError('expected unique cloud provider kinds')
         kinds.add(provider['kind'])
         if not isinstance(provider['models'],list) or not 1<=len(provider['models'])<=2:
@@ -71,10 +70,11 @@ def check_model(application, provider, model, out, repetitions, retries, wait=ti
                     result=application.request('/harness/llm/provider-tools', {'allow_live':True,'provider':provider['id'],'model':model})
                     result.pop('provider',None)
                 except urllib.error.HTTPError as error:
-                    result={'ok':False,'failure':{'kind':'harness','code':'check_http_'+str(error.code),
-                            'retryable':error.code in {408,429,500,502,503,504}},'error':'HTTP '+str(error.code)}
+                    result={'ok':False,'failure': failure_receipt(
+                        'harness', 'check_http_' + str(error.code), retryable=error.code in {408, 429, 500, 502, 503, 504}),
+                            'error':'HTTP '+str(error.code)}
                 except (OSError, urllib.error.URLError) as error:
-                    result={'ok':False,'failure':{'kind':'harness','code':'check_transport_interrupted','retryable':True},
+                    result={'ok':False,'failure': failure_receipt('harness', 'check_transport_interrupted', retryable=True),
                             'error':type(error).__name__}
                 sample={'provider':provider['id'],'model':model,'repetition':repetition,
                         'attempt':attempt,'completed_at':timestamp(),'result':result}

@@ -10,8 +10,10 @@ import stat
 from . import installed as runtime
 from .desktop import fresh
 from ..campaign.artifact_bundle import Limits, retain_tree
+from ..installed_evidence import GuestMarker
 from ..campaign.execution import read
 from ..campaign.runtime import file_identity
+from ..installed_evidence import CASE_EXIT_CODES
 
 
 def require_partial(selected):
@@ -29,8 +31,8 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     marker = Path('/etc/paintedwolf-qualification.json')
     info = marker.lstat()
     declared = read(marker)
-    if (type(declared.get('format_version')) is not int or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
-            or declared != {'format_version': 1, 'desktop': 'gnome', 'package': str(runtime.INSTALL)}):
+    if (not isinstance(declared, dict) or type(declared.get('format_version')) is not int or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+            or declared != GuestMarker(format_version=1, desktop='gnome', package=str(runtime.INSTALL))):
         raise ValueError('partial diagnostic requires the measured desktop ownership marker')
     output = Path(account.pw_dir) / 'installed-observations'
     if output.exists() or output.is_symlink():
@@ -66,7 +68,7 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
                 'application_qualified': False, 'qualification_authority': False, 'publication_authority': False}
     if (contract['controller_commit'] != selected['controller_commit'] or contract['output'] != str(leaf)
             or any(report.get(key) != value or type(report.get(key)) is not type(value) for key, value in expected.items())
-            or report.get('status') not in {'passed', 'failed', 'unverified'}):
+            or report.get('status') not in CASE_EXIT_CODES):
         raise ValueError('partial diagnostic differs from its frozen source, controller or authority')
     first = report.get('first_launch')
     if ((first is not None and (not isinstance(first, dict) or first.get('execution_nonce') != contract['execution_nonce']))

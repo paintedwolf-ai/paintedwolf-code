@@ -16,6 +16,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -45,7 +46,7 @@ func TestWorktreeLifecycleRemovalBlockersTargetedStaleCleanupAndExternalRecovery
 			if d.Core.Sessions != nil {
 				d.Core.Sessions.Runner.Execution.SetMutationGate(gate)
 			}
-			docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects)
+			docs = editordoc.New(docStore, ledger, ledger.History, d.Core.Projects, documentcore.New)
 			d.Source.EditorDocuments = docs
 		},
 	)

@@ -5,17 +5,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Rejection codes for an unsettled plan at closeout. An ungrounded claim is
-// planned work with no completed, reported round behind it; unmet criteria
-// are everything else.
-const (
-	CodeCriteriaUnmet   = "COORDINATOR_CRITERIA_UNMET"
-	CodeUngroundedClaim = "COORDINATOR_UNGROUNDED_CLAIM"
 )
 
 // Gap names what a closeout check found unsettled.
@@ -64,7 +57,7 @@ type CloseoutVerdict struct {
 func settled() CloseoutVerdict { return CloseoutVerdict{OK: true} }
 
 func unsettled(w workerrecords.Worker, gap Gap) CloseoutVerdict {
-	return CloseoutVerdict{Code: CodeCriteriaUnmet, Gap: gap, LegID: legIdentifier(w), Worker: w.Name, WorkID: w.WorkflowWorkID}
+	return CloseoutVerdict{Code: policycode.CoordinatorCriteriaUnmet.String(), Gap: gap, LegID: legIdentifier(w), Worker: w.Name, WorkID: w.WorkflowWorkID}
 }
 
 // CheckSessionCloseout reports the first gap among the session's open planned
@@ -134,7 +127,7 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	verdict.ResultID = last.ResultID
 	job, ok := s.jobs.Get(last.JobID)
 	if !ok || job.Status != api.WorkerStatusComplete {
-		verdict.Code, verdict.Gap = CodeUngroundedClaim, GapRoundIncomplete
+		verdict.Code, verdict.Gap = policycode.CoordinatorUngroundedClaim.String(), GapRoundIncomplete
 		return verdict, nil
 	}
 	disp, err := s.resultDisposition(ctx, actor, w.ID, last.ResultID)
@@ -158,7 +151,7 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	if unmet := unmetCriteria(w.Criteria, outcomes); len(unmet) > 0 {
 		verdict.Gap, verdict.Unmet = GapCriteriaUnmet, unmet
 		if slices.Contains(unmet, criterionJobComplete) || slices.Contains(unmet, criterionSummaryPresent) {
-			verdict.Code = CodeUngroundedClaim
+			verdict.Code = policycode.CoordinatorUngroundedClaim.String()
 		}
 		return verdict, nil
 	}

@@ -48,7 +48,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	}
 	q.changes.byID(ctx, jobID)
 	if !completion.Suspended {
-		q.notifyRoundSettled(ctx, task)
+		notifyRoundSettled(ctx, q, task)
 	}
 	return true, nil
 }
@@ -100,7 +100,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)
-	q.notifyRoundSettled(ctx, task)
+	notifyRoundSettled(ctx, q, task)
 	return true, nil
 }
 
@@ -230,7 +230,7 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	return eval(ctx, task, projectDir, jobComplete, summary, diverged, report)
 }
 
-func (q *SQLQueue) notifyRoundSettled(ctx context.Context, task *api.WorkerTask) {
+func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.ParentSessionID) == "" {
 		return
 	}

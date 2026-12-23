@@ -55,6 +55,7 @@ func runtimeFixture() {
 	prefixProcessed, chunk := 0, 1
 	var active beginRequest
 	generated := 0
+	activeProcessed := 0
 	measured := 0
 	begun := 0
 	reused, _ := strconv.Atoi(os.Getenv("PW_NATIVEGEN_REUSED_TOKENS"))
@@ -183,10 +184,11 @@ func runtimeFixture() {
 					reused = len(active.PromptTokens) - 1
 				}
 			}
+			activeProcessed = reused
 			result = map[string]any{"kind": "begun", "request_id": active.RequestID, "reused_prefix_tokens": reused}
 		case "advance", "cancel":
 			var ok bool
-			result, generated, ok = runtimeFixtureProgress(active, request.Command.Method, generated, reused)
+			result, generated, activeProcessed, ok = runtimeFixtureProgress(active, request.Command.Method, generated, reused, activeProcessed, chunk)
 			if !ok {
 				return
 			}
@@ -212,11 +214,18 @@ func runtimeFixtureMeasure() {
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"input_tokens": 3, "prompt_tokens": []uint32{2, 7, 8}, "checkpoint_tokens": 1})
 }
 
-func runtimeFixtureProgress(active beginRequest, method string, generated, reused int) (map[string]any, int, bool) {
+func runtimeFixtureProgress(active beginRequest, method string, generated, reused, activeProcessed, chunk int) (map[string]any, int, int, bool) {
 	fault := os.Getenv("PW_NATIVEGEN_RESPONSE_FAULT")
 	if method == "advance" && (fault == "before_output" || fault == "after_output" && generated > 0) {
 		_, _ = os.Stdout.Write([]byte{0, 0})
-		return nil, generated, false
+		return nil, generated, activeProcessed, false
+	}
+	if method == "advance" && generated == 0 && chunk > 0 && len(active.PromptTokens)-activeProcessed > chunk {
+		nextProcessed := activeProcessed + chunk
+		return map[string]any{"kind": "progress", "text": "", "progress": map[string]any{
+			"request_id": active.RequestID, "processed_prompt_tokens": nextProcessed,
+			"generated_tokens": 0, "reused_prefix_tokens": reused, "token": nil, "stop_reason": nil,
+		}}, 0, nextProcessed, true
 	}
 	text := ""
 	var token *uint32
@@ -272,9 +281,9 @@ func runtimeFixtureProgress(active beginRequest, method string, generated, reuse
 		id := ids[index]
 		token, text, stop = &id, pieces[index], nil
 	}
-	processed := reused
+	processed := activeProcessed
 	if generated > 0 {
 		processed = len(active.PromptTokens)
 	}
-	return map[string]any{"kind": "progress", "text": text, "progress": map[string]any{"request_id": active.RequestID, "processed_prompt_tokens": processed, "generated_tokens": generated, "reused_prefix_tokens": reused, "token": token, "stop_reason": stop}}, generated, true
+	return map[string]any{"kind": "progress", "text": text, "progress": map[string]any{"request_id": active.RequestID, "processed_prompt_tokens": processed, "generated_tokens": generated, "reused_prefix_tokens": reused, "token": token, "stop_reason": stop}}, generated, processed, true
 }

@@ -4,20 +4,15 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// Database stop codes. A stop that leaves the saved state unverified
-// (uncertain publication, a stale binding or a database that needs recovery)
-// is raised separately so it stays visible to the person.
-const (
-	DatabaseStoppedCode         = "COMMAND_DATABASE_STOPPED"
-	DatabaseStateUnverifiedCode = "COMMAND_DATABASE_STATE_UNVERIFIED"
-)
-
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
+// A stop that leaves the saved state unverified raises its own code, so it
+// stays visible to the person.
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
 	data := map[string]any{"command": "sqlite3", "database_kind": string(reason), "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
 	var statement *shell.StatementError
@@ -36,7 +31,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}
-	code := DatabaseStoppedCode
+	code := policycode.CommandDatabaseStopped
 	switch reason {
 	case shell.ReadOnly:
 		data["database_readonly"] = true
@@ -46,15 +41,15 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_unknown_name"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.AlreadyPublished:
 		data["database_replay"] = true
 	case shell.Stale, shell.Missing:
 		data["database_stale"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.Recovery:
 		data["database_recovery"] = true
-		code = DatabaseStateUnverifiedCode
+		code = policycode.CommandDatabaseStateUnverified
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
 	case shell.ReviewDenied:

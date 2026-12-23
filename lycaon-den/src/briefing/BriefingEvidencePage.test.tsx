@@ -2,7 +2,7 @@ import { flush } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BriefingRecord, BriefingRecordItem } from "../api/types.ts";
+import type { BriefingRecord, BriefingRecordItem, BriefingTextForm } from "../api/types.ts";
 import type { BriefingsClient } from "../api/http-capabilities/briefings.ts";
 import { LycaonApiError } from "../api/http.ts";
 import type { ChatContentDocument } from "../chat/transcript/content/chat-content-document.ts";
@@ -26,8 +26,13 @@ function result(section_id: string, text: string, source: "summarizer" | "determ
   return { section_id, text, manifest_hash: hash("a"), source, reused: false, provider_id: "provider", model: "model", evidence_quality: [], created_at: "2026-11-11T10:00:00Z" };
 }
 
+/** The form each producer declares for the keys these records use. */
+const TEXT_FORM: Readonly<Record<string, BriefingTextForm>> = {
+  user_intent: "prose", tracked_plan: "prose", state: "prose", recent_results: "recent_results", diffs: "diffs", later_key: "literal",
+};
+
 const item = (key: string, inclusion: BriefingRecordItem["inclusion"], text?: string, reason?: string): BriefingRecordItem =>
-  ({ key, role: "context", source_kind: "message", inclusion, ...(text === undefined ? {} : { text }), ...(reason ? { reason } : {}) });
+  ({ key, role: "context", source_kind: "message", inclusion, text_form: TEXT_FORM[key], ...(text === undefined ? {} : { text }), ...(reason ? { reason } : {}) });
 
 const record: BriefingRecord = {
   record_id: hash("r"), profile_id: "tool_activity", profile_version: "1", method: "mixed", created_at: "2026-11-11T10:00:00Z",

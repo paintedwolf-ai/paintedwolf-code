@@ -1,0 +1,128 @@
+.den-browse-stage:has(.den-stage-activity-title) {
+  .den-browse-chrome__primary {
+    min-height: max(1.7143rem, calc(var(--text-den-label) * 1.4 + 0.5em));
+  }
+
+  .den-browse-chrome__title {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .den-browse-main {
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+:where(.den-browse-stage[data-browse-band~="max-560"]) .den-stage-activity-command__label {
+  display: none;
+}
+
+.den-stage-activity-empty p {
+  grid-column: 2;
+}
+
+.den-stage-activity-editor {
+  .den-scrollport__viewport {
+    overflow-anchor: none;
+  }
+
+  .den-stage-activity-columns :is(.den-select, .den-number-input, .den-input) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .den-stage-activity-group {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border: 0;
+    border-top: 1px solid var(--den-line);
+    margin-top: 0.25rem;
+    padding-top: 1rem;
+  }
+
+  .den-stage-activity-group > legend {
+    float: left;
+    margin-bottom: 0.25rem;
+  }
+
+  .den-stage-activity-group > legend + * {
+    clear: both;
+  }
+
+  .den-stage-activity-heading,
+  .den-stage-activity-days,
+  .den-stage-activity-preview {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.75rem;
+    min-width: 0;
+    font-size: var(--text-den-caption);
+  }
+
+  .den-stage-activity-heading {
+    width: 100%;
+    justify-content: space-between;
+    white-space: normal;
+    color: var(--den-text);
+    font-size: var(--text-den-body);
+    font-weight: 600;
+  }
+
+  button.den-stage-activity-heading {
+    border-top: 1px solid var(--den-line);
+    border-radius: 0;
+    padding: 1rem 0 0.25rem;
+  }
+
+  .den-stage-activity-heading .den-stage-activity-hint {
+    font-weight: 400;
+  }
+
+  .den-stage-activity-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 31%)), 1fr));
+    align-items: end;
+    gap: 0.75rem;
+    padding-block: 0.375rem;
+  }
+
+  .den-stage-activity-wide {
+    grid-column: 1 / -1;
+  }
+
+  .den-stage-activity-condition + .den-stage-activity-condition {
+    border-top: 1px solid var(--den-line);
+    padding-top: 0.375rem;
+    margin-top: 0.375rem;
+  }
+
+  .den-stage-activity-preview button {
+    margin-inline-start: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .den-field,
+  .den-input,
+  .den-number-input {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+}
+
+.den-stage-activity-row + .den-stage-activity-row {
+  border-top: 1px solid var(--den-line);
+}
+
+.den-stage-activity-row.den-stage-activity-row-main {
+  flex-direction: row;
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -48,6 +49,12 @@ func (s *testMessageStreams) Finish(ctx context.Context, sessionID string) {
 	}
 }
 
+// stockPolicyCode resolves a stored code as a session whose catalog holds only
+// stock rows does.
+func stockPolicyCode(_ context.Context, _ string, id string) (policycode.Code, bool) {
+	return policycode.Resolve(id)
+}
+
 // StoreDeps keeps history unchanged while wiring the session repository.
 func StoreDeps(st *store.Repositories) PromptLoopDeps {
 	return PromptLoopDeps{
@@ -74,6 +81,7 @@ func StoreDeps(st *store.Repositories) PromptLoopDeps {
 			CountDraftVersions:          st.Transcript.CountDraftVersions,
 			SettledModelOutputIteration: st.Turns.SettledModelOutputIteration,
 		},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode},
 	}
 }
 

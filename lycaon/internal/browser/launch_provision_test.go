@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // A runtime launch with no staged browser refuses as a broken install; only
@@ -27,7 +28,7 @@ func TestLaunchHeadlessWithoutBundleRefusesWithoutProvisioning(t *testing.T) {
 		t.Fatal("launch without a staged browser returned a browser")
 	}
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "BROWSER_ENGINE_UNAVAILABLE" {
+	if !errors.As(err, &rej) || rej.Code != policycode.BrowserEngineUnavailable {
 		t.Fatalf("err = %T %v, want a BROWSER_ENGINE_UNAVAILABLE reject", err, err)
 	}
 	if reason, _ := rej.Data["reason"].(string); reason != "no_bundled_browser" {

@@ -5,10 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+)
+
+const (
+	maxBlobInitialAlloc = 64 << 10
+	maxBlobHeaderBytes  = 1024
 )
 
 // ErrBlobTooLarge is reported for a blob above the caller's byte bound.
@@ -18,6 +24,9 @@ var ErrBlobTooLarge = errors.New("git blob exceeds the byte bound")
 // cat-file batch. A blob above maxBytes reaches yield with ErrBlobTooLarge
 // and no content; the batch continues past it.
 func ReadBlobs(ctx context.Context, dir string, oids []string, maxBytes int64, yield func(index int, content []byte, err error) error) error {
+	if maxBytes <= 0 {
+		return errors.New("read Git blobs: positive byte budget required")
+	}
 	if len(oids) == 0 {
 		return nil
 	}
@@ -93,9 +102,17 @@ func (b *blobBatch) Write(p []byte) (int, error) {
 		default:
 			end := bytes.IndexByte(p, '\n')
 			if end < 0 {
+				if len(p) > maxBlobHeaderBytes-len(b.header) {
+					b.err = errors.New("read Git blobs: malformed batch header")
+					return 0, b.err
+				}
 				b.header = append(b.header, p...)
 				p = nil
 				continue
+			}
+			if end > maxBlobHeaderBytes-len(b.header) {
+				b.err = errors.New("read Git blobs: malformed batch header")
+				return 0, b.err
 			}
 			b.header = append(b.header, p[:end]...)
 			p = p[end+1:]
@@ -110,6 +127,9 @@ func (b *blobBatch) Write(p []byte) (int, error) {
 }
 
 func (b *blobBatch) start(header string) error {
+	if b.maxBytes <= 0 {
+		return errors.New("read Git blobs: positive byte budget required")
+	}
 	if b.index >= b.want {
 		return errors.New("read Git blobs: unexpected batch record")
 	}
@@ -124,10 +144,11 @@ func (b *blobBatch) start(header string) error {
 	if err != nil || size < 0 {
 		return errors.New("read Git blobs: malformed blob size")
 	}
-	b.discard = b.maxBytes > 0 && size > b.maxBytes
+	b.discard = size > b.maxBytes || size > int64(math.MaxInt)
 	b.content = nil
-	if !b.discard {
-		b.content = make([]byte, 0, size)
+	if !b.discard && size > 0 {
+		initialCap := min(size, int64(maxBlobInitialAlloc))
+		b.content = make([]byte, 0, int(initialCap))
 	}
 	b.remaining = size
 	b.trailer = size == 0

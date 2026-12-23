@@ -2,13 +2,14 @@ surfaces: [http]
 notification: { tier: non_catastrophic, scope: app }
 retryable: true
 context_schema:
+  optional: [reason, role, reject_code]
   required:
     - provider_id
     - model
 title: Model catalog unavailable
 message: >-
-  Could not load the model catalog from {{ provider_id }} to validate {{ model }}.
-  The requested model assignment was not applied.
+  {% if reason %}{{ reason }}{% else %}Could not load the model catalog from {{ provider_id }} to validate {{ model }}.
+  The requested model assignment was not applied.{% endif %}
 suggested_action: Check the provider connection and credentials, then try again.
 scenarios:
   - id: default

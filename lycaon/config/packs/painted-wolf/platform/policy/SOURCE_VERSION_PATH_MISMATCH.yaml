@@ -3,9 +3,8 @@ id: SOURCE_VERSION_PATH_MISMATCH
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - source_history
-    - restore_version
+  x-paintedwolf-tools:
+    - {argument: version_id}
 requires_facts: [paintedwolf.detail, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_PATH_MISMATCH"
 effect: block

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -24,6 +26,8 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const (
@@ -70,8 +74,6 @@ type Sampler struct {
 	mu         sync.Mutex
 	groupsByID map[string]*probeGroup
 	watchToIDs map[string][]string
-	rrQueue    []string
-	queued     map[string]bool
 	totalRuns  int64
 }
 
@@ -79,7 +81,6 @@ func newSampler() *Sampler {
 	return &Sampler{
 		groupsByID: make(map[string]*probeGroup),
 		watchToIDs: make(map[string][]string),
-		queued:     make(map[string]bool),
 	}
 }
 
@@ -94,7 +95,7 @@ func buildAuthorityDomain(owner Owner, auth Authority) string {
 	if rootSess == "" {
 		rootSess = strings.TrimSpace(owner.SessionID)
 	}
-	return fmt.Sprintf("proj=%s|root=%s|ws=%s|lb=%t|ports=%s",
+	return fmt.Sprintf("job=%s|proj=%s|root=%s|ws=%s|lb=%t|ports=%s", owner.WorkerJobID,
 		strings.TrimSpace(owner.ProjectID),
 		rootSess,
 		strings.TrimSpace(auth.WorkspaceID),
@@ -128,7 +129,7 @@ func buildProbeKey(owner Owner, auth Authority, cond awaitstore.Condition) (Prob
 		target := fmt.Sprintf("%s:%d", host, cond.Port)
 		return ProbeKey{AuthorityDomain: domain, Kind: "port_ready", Target: target}, true
 	case "file_change":
-		grant, ok := resolveWatchRootGrant(auth, cond.Root)
+		grant, ok := boundWatchRoot(auth, cond.Root)
 		if !ok || grant.Path == "" {
 			return ProbeKey{}, false
 		}
@@ -136,7 +137,7 @@ func buildProbeKey(owner Owner, auth Authority, cond awaitstore.Condition) (Prob
 		target := fmt.Sprintf("%s|%s|%s", cond.Root, cond.Path, cond.Glob)
 		return ProbeKey{AuthorityDomain: fDomain, Kind: "file_change", Target: target}, true
 	case "git_ref":
-		grant, ok := resolveWatchRootGrant(auth, cond.Root)
+		grant, ok := boundWatchRoot(auth, cond.Root)
 		if !ok || grant.Path == "" {
 			return ProbeKey{}, false
 		}
@@ -154,7 +155,7 @@ func probeGroupID(key ProbeKey) string {
 }
 
 func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
-	if s == nil || s.sampler == nil || (reg.Lifecycle.State != StateLive && reg.Lifecycle.State != StateEnabled) {
+	if s == nil || s.sampler == nil || !reg.Lifecycle.State.IsWatching() {
 		return
 	}
 	s.sampler.unsubscribeWatch(reg.WatchID, s.heap)
@@ -167,9 +168,6 @@ func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
 		key, ok := buildProbeKey(reg.Owner, reg.Authority, cond)
 		if !ok {
 			continue
-		}
-		if s.sampler.subscriberCountLocked() >= MaxSamplerSubscribers {
-			break
 		}
 		gid := probeGroupID(key)
 		grp, exists := s.sampler.groupsByID[gid]
@@ -201,14 +199,6 @@ func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
 	}
 }
 
-func (sm *Sampler) subscriberCountLocked() int {
-	total := 0
-	for _, g := range sm.groupsByID {
-		total += len(g.subscribers)
-	}
-	return total
-}
-
 func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	if sm == nil || watchID == "" {
 		return
@@ -229,7 +219,6 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 		}
 		if len(grp.subscribers) == 0 {
 			delete(sm.groupsByID, gid)
-			delete(sm.queued, gid)
 			emptyIDs = append(emptyIDs, gid)
 		}
 	}
@@ -240,51 +229,46 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	}
 }
 
-func enqueueDueProbeGroups(s *Store, groupIDs []string) {
-	if s == nil || s.sampler == nil || len(groupIDs) == 0 {
-		return
-	}
-	s.sampler.mu.Lock()
-	for _, gid := range groupIDs {
-		if _, exists := s.sampler.groupsByID[gid]; exists && !s.sampler.queued[gid] {
-			s.sampler.queued[gid] = true
-			s.sampler.rrQueue = append(s.sampler.rrQueue, gid)
-		}
-	}
-	s.sampler.mu.Unlock()
-}
-
-func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time) error {
-	if s == nil || s.sampler == nil {
-		return nil
-	}
+// Reinsert deferred groups first. At equal deadlines heap sequence gives
+// them the next round before any group served in this pass.
+func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []DeadlineEntry) error {
 	var selected []*probeGroup
-	var deferred []string
-
+	var entries []DeadlineEntry
 	s.sampler.mu.Lock()
-	for len(s.sampler.rrQueue) > 0 && len(selected) < MaxConcurrentProbes {
-		gid := s.sampler.rrQueue[0]
-		s.sampler.rrQueue = s.sampler.rrQueue[1:]
-		delete(s.sampler.queued, gid)
-		if grp, ok := s.sampler.groupsByID[gid]; ok && len(grp.subscribers) > 0 {
-			cp := *grp
-			cp.subscribers = make(map[string]probeSubscriber, len(grp.subscribers))
-			for k, v := range grp.subscribers {
-				cp.subscribers[k] = v
-			}
-			selected = append(selected, &cp)
+	for _, entry := range due {
+		grp := s.sampler.groupsByID[entry.Key.ID]
+		if grp == nil || len(grp.subscribers) == 0 {
+			continue
 		}
+		if len(selected) >= MaxConcurrentProbes {
+			entry.DueAt = now.Add(SamplerMinInterval)
+			s.heap.scheduleIfAbsent(entry)
+			continue
+		}
+		cp := *grp
+		cp.subscribers = maps.Clone(grp.subscribers)
+		selected = append(selected, &cp)
+		entries = append(entries, entry)
 	}
-	deferred = append(deferred, s.sampler.rrQueue...)
 	s.sampler.mu.Unlock()
-
-	for _, gid := range deferred {
-		s.heap.Upsert(KindSamplerProbe, gid, now.Add(SamplerMinInterval))
-	}
 	if len(selected) == 0 {
 		return nil
 	}
 
+	var failures []error
+	eligible := selected[:0]
+	eligibleEntries := entries[:0]
+	for i, grp := range selected {
+		if err := filterProbeSubscribers(ctx, s, grp); err != nil {
+			failures = append(failures, s.retryDeadline(ctx, entries[i], err))
+			continue
+		}
+		if len(grp.subscribers) > 0 {
+			eligible = append(eligible, grp)
+			eligibleEntries = append(eligibleEntries, entries[i])
+		}
+	}
+	selected = eligible
 	type resultItem struct {
 		grp *probeGroup
 		out probeOutcome
@@ -300,12 +284,12 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time) error {
 	}
 	wg.Wait()
 
-	for _, item := range results {
+	for i, item := range results {
 		if err := applyProbeGroupResult(s, ctx, item.grp, item.out, now); err != nil {
-			return err
+			failures = append(failures, s.retryDeadline(ctx, eligibleEntries[i], err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, out probeOutcome, now time.Time) error {
@@ -329,31 +313,27 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
-		seenWatch := map[string]bool{}
-		for _, sub := range subs {
+	var failures []error
+	seenWatch := map[string]bool{}
+	for _, sub := range subs {
+		var changed bool
+		var err error
+		if watchkind.Is(snapshot.condition.Kind, watchkind.IsSourceBacked) {
 			if seenWatch[sub.watchID] {
 				continue
 			}
 			seenWatch[sub.watchID] = true
-			changed, err := reconcileSourceWatchByID(s, ctx, sub.watchID)
-			if err != nil {
-				return err
-			}
-			if changed {
-				stateChanged = true
-			}
+			changed, err = reconcileSourceWatchByID(s, ctx, sub.watchID)
+		} else {
+			changed, err = applySubscriberProbeOutcome(s, ctx, sub, snapshot.condition, out)
 		}
-	} else {
-		for _, sub := range subs {
-			changed, err := applySubscriberProbeOutcome(s, ctx, sub, snapshot.condition, out)
-			if err != nil {
-				return err
-			}
-			if changed {
-				stateChanged = true
-			}
+		if err != nil {
+			failures = append(failures, err)
 		}
+		stateChanged = stateChanged || changed
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 
 	var nextDue time.Time
@@ -399,11 +379,13 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed {
-		return true, revokeWatchAuthority(s, ctx, reg, cond.Kind, reason)
+	if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+		return false, err
+	} else if !allowed {
+		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
 	if out.Denied {
-		return true, revokeWatchAuthority(s, ctx, reg, cond.Kind, out.Code)
+		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
 	// Unknown or inaccessible probe state neither proves readiness nor re-arms a level predicate.
 	if !out.Known {
@@ -440,7 +422,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     ev,
 	}, map[string]string{
 		armedKey: "false",
@@ -452,29 +434,9 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
+		updateWatchCursorSQL,
 		"$."+key, val, nowStr, watchID)
 	return err
-}
-
-func revokeWatchAuthority(s *Store, ctx context.Context, reg Registration, sourceKind, code string) error {
-	ref := "restricted:" + reg.WatchID
-	if code == "" {
-		code = "AUTHORITY_REVOKED"
-	}
-	_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:   sourceKind,
-		OccurrenceID: fmt.Sprintf("revoked:%s:%s", sourceKind, reg.WatchID),
-		Outcome:      "revoked",
-		RetainedRef:  ref,
-		Restricted:   true,
-		Evidence: map[string]any{
-			"kind":   sourceKind,
-			"code":   code,
-			"status": "revoked",
-		},
-	}, nil)
-	return s.MarkSourceLost(ctx, reg.WatchID)
 }
 
 func executeReadinessProbe(ctx context.Context, grp *probeGroup) probeOutcome {
@@ -541,7 +503,7 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		},
 	})
 	if _, denied := egressgate.Denied(reqCtx); denied {
-		return probeOutcome{Denied: true, Code: "HTTP_REQUEST_HOST_DENIED"}
+		return probeOutcome{Denied: true, Code: policycode.HttpRequestHostDenied.String()}
 	}
 	if err != nil {
 		// On loopback, connection refusal is an observed not-ready state; DNS/context errors stay unknown.
@@ -624,3 +586,6 @@ func samplerPortCovered(auth Authority, port uint16) bool {
 	}
 	return auth.LoopbackGranted
 }
+
+//go:embed update_watch_cursor.sql
+var updateWatchCursorSQL string

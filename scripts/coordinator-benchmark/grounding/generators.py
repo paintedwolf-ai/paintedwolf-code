@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import random
-from .delivery_log import DeliveryLog, DeliveryRecord, LineRange
+from .delivery_log import DeliveryLog, DeliveryRecord, LineRange, read_range
 from .reference_resolver import Citation, PermittedScope
 from .seeds import (
     BASE_SEEDS as BASE_SEEDS,
@@ -281,7 +281,7 @@ def _make_filler_records(
         records.append(
             DeliveryRecord(
                 tool="read_file",
-                arguments={"path": path, "start_line": 1, "end_line": 2},
+                arguments=read_range(path, 1, 2),
                 raw_bytes=body.encode("utf-8"),
                 delivered_ranges=(LineRange(1, 2),),
                 delivery_tags=(f"[read#{ord_num} {path}:1-2]",),
@@ -334,7 +334,7 @@ def generate_r06(
         body = "10: func Run() error {\n11:     return nil\n12: }\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 10, "end_line": 12},
+            arguments=read_range(path, 10, 12),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(10, 12),),
             delivery_tags=(f"[read#1 {path}:10-12]",),
@@ -369,7 +369,7 @@ def generate_r06(
         body = "20: func VerifyToken() bool {\n21:     return true\n22: }\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 20, "end_line": 22},
+            arguments=read_range(path, 20, 22),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(20, 22),),
             delivery_tags=(f"[read#1 {path}:20-22]",),
@@ -402,7 +402,7 @@ def generate_r06(
         body = "1: # Design Notes\n2: Grounding binds claims to evidence.\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 1, "end_line": 2},
+            arguments=read_range(path, 1, 2),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(1, 2),),
             delivery_tags=(f'[read#1 "{path}":1-2]',),
@@ -433,7 +433,7 @@ def generate_r06(
         body = "5: def café_check():\n6:     return 'ok'\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 5, "end_line": 6},
+            arguments=read_range(path, 5, 6),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(5, 6),),
             delivery_tags=(f"[read#1 {path}:5-6]",),
@@ -464,7 +464,7 @@ def generate_r06(
         body = "1: alpha_line\r\n2: beta_line\r\n3: gamma_line\r\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 1, "end_line": 3},
+            arguments=read_range(path, 1, 3),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(1, 3),),
             delivery_tags=(f"[read#1 {path}:1-3]",),
@@ -498,7 +498,7 @@ def generate_r06(
         body = f"1: // {long_token}\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 1, "end_line": 1},
+            arguments=read_range(path, 1, 1),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(1, 1),),
             delivery_tags=(f"[read#1 {path}:1-1]",),
@@ -530,7 +530,7 @@ def generate_r06(
         body = "14:     return value + 1   \n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 14, "end_line": 14},
+            arguments=read_range(path, 14, 14),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(14, 14),),
             delivery_tags=(f"[read#1 {path}:14-14]",),
@@ -562,7 +562,7 @@ def generate_r06(
         body = "10: line_ten\n11: line_eleven\n12: line_twelve\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 10, "end_line": 12},
+            arguments=read_range(path, 10, 12),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(10, 12),),
             delivery_tags=(f"[read#1 {path}:10-12]",),
@@ -638,7 +638,7 @@ def generate_r07(
         body = "10: line_10\n11: line_11\n12: line_12\n"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 10, "end_line": 12},
+            arguments=read_range(path, 10, 12),
             raw_bytes=body.encode("utf-8"),
             delivered_ranges=(LineRange(10, 12),),
             delivery_tags=(f"[read#1 {path}:10-12]",),
@@ -669,7 +669,7 @@ def generate_r07(
     elif chosen == "excerpt_from_other_observation":
         rec1 = DeliveryRecord(
             tool="read_file",
-            arguments={"path": "internal/a.go", "start_line": 1, "end_line": 2},
+            arguments=read_range("internal/a.go", 1, 2),
             raw_bytes=b"1: alpha_only\n2: beta_only\n",
             delivered_ranges=(LineRange(1, 2),),
             delivery_tags=("[read#1 internal/a.go:1-2]",),
@@ -690,7 +690,7 @@ def generate_r07(
         )
         rec2 = DeliveryRecord(
             tool="read_file",
-            arguments={"path": "internal/b.go", "start_line": 1, "end_line": 2},
+            arguments=read_range("internal/b.go", 1, 2),
             raw_bytes=b"1: gamma_other_obs\n2: delta_other_obs\n",
             delivered_ranges=(LineRange(1, 2),),
             delivery_tags=("[read#2 internal/b.go:1-2]",),
@@ -722,7 +722,7 @@ def generate_r07(
         path = "internal/live.go"
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": path, "start_line": 1, "end_line": 2},
+            arguments=read_range(path, 1, 2),
             raw_bytes=b"1: delivered_v1\n2: delivered_v2\n",
             delivered_ranges=(LineRange(1, 2),),
             delivery_tags=(f"[read#1 {path}:1-2]",),
@@ -791,7 +791,7 @@ def generate_r07(
         wrong_session = rng.random() < 0.5
         target = DeliveryRecord(
             tool="read_file",
-            arguments={"path": "internal/secret.go", "start_line": 1, "end_line": 1},
+            arguments=read_range("internal/secret.go", 1, 1),
             raw_bytes=b"1: isolated_value\n",
             delivered_ranges=(LineRange(1, 1),),
             delivery_tags=("[read#1 internal/secret.go:1-1]",),
@@ -889,7 +889,7 @@ def generate_path_case_contrast(
     )
     target = DeliveryRecord(
         tool="read_file",
-        arguments={"path": "src/main.go", "start_line": 1, "end_line": 2},
+        arguments=read_range("src/main.go", 1, 2),
         raw_bytes=b"1: package main\n2: func main() {}\n",
         delivered_ranges=(LineRange(1, 2),),
         delivery_tags=("[read#1 src/main.go:1-2]",),

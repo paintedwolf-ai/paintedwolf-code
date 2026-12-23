@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -292,8 +293,8 @@ func TestProgramParkInterruptStopsAtTheWaitingStatement(t *testing.T) {
 	testutil.FailErr(t, "park long wait", result.err)
 	recorded := <-f.parking.parked
 	interrupted := decodeOutcome(t, recorded.park.Interrupt(t.Context()))
-	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != toolrejection.ToolOwnerInterruptedCode ||
-		interrupted.Stdout != "start\n" || interrupted.Refusal == nil || interrupted.Refusal.Code != toolrejection.ToolOwnerInterruptedCode {
+	if interrupted.State != "interrupted" || interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() ||
+		interrupted.Stdout != "start\n" || interrupted.Refusal == nil || interrupted.Refusal.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted program %+v", interrupted)
 	}
 	if programs := f.Programs(t); programs[0] != "interrupted" {
@@ -322,7 +323,7 @@ func TestProgramParkInterruptReportsAProgramThatDoesNotUnwind(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	abandoned := decodeOutcome(t, recorded.park.Interrupt(canceled))
-	if abandoned.ProgramID != recorded.park.ProgramID || abandoned.State != "running" || abandoned.StopCode != toolrejection.ToolOwnerInterruptedCode {
+	if abandoned.ProgramID != recorded.park.ProgramID || abandoned.State != "running" || abandoned.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("abandoned interruption %+v", abandoned)
 	}
 
@@ -371,7 +372,7 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 	content, err := f.Runtime.ReceiptResult(t.Context(), f.Session, recorded.park.ProgramID)
 	testutil.FailErr(t, "report lost program", err)
 	lost := decodeOutcome(t, content)
-	if lost.ProgramID != recorded.park.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != toolrejection.ToolOwnerInterruptedCode {
+	if lost.ProgramID != recorded.park.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("lost program %s", content)
 	}
 	program.EndWait()

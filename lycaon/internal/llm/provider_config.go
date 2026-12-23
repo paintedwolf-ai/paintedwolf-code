@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"gopkg.in/yaml.v3"
@@ -21,14 +22,14 @@ type ProviderConfig struct {
 	// ModelThinking is the ordered model-family thinking policy.
 	ModelThinking []modelinfo.ThinkingRule `yaml:"model_thinking,omitempty"`
 	// ModelCutoff is the ordered model-family cutoff policy.
-	ModelCutoff []CutoffRule `yaml:"model_cutoff,omitempty"`
+	ModelCutoff []modelinfo.CutoffRule `yaml:"model_cutoff,omitempty"`
 	// PromptCacheProfiles are named ship-catalog prompt-cache policies. Live
 	// instances inherit the policy of their provider kind.
 	PromptCacheProfiles map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles,omitempty"`
 	// ModelPromptCache is the ordered model-family refinement of those
 	// policies.
 	ModelPromptCache []providerprofile.PromptCacheRule `yaml:"model_prompt_cache,omitempty"`
-	// Capacity is the turn-level hold and provider-slot cooldown.
+	// Capacity is the host capacity retry schedule and provider-slot cooldown.
 	Capacity ProviderCapacityConfig `yaml:"provider_capacity,omitempty"`
 	// ToolCallRejectionProfiles are named ship-catalog grammars for errors a
 	// provider's tool-call parser reports after dropping a model's call.
@@ -83,6 +84,9 @@ type ProviderEntry struct {
 	ToolCallRejectionProfile string `yaml:"tool_call_rejection_profile,omitempty"`
 	// ToolCallRejections is the resolved policy. It is never serialized.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy `yaml:"-"`
+	// An omitted override inherits the kind. "none" explicitly disables stripping.
+	ModelIDNamespaceOverride string                        `yaml:"model_id_namespace,omitempty"`
+	ModelIDNamespace         providerkind.ModelIDNamespace `yaml:"-"`
 }
 
 // RequiresKey resolves the instance authentication mode.
@@ -102,6 +106,17 @@ func LoadProviderConfig() (*ProviderConfig, error) {
 	cfg, err := decodeProviderConfig(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse provider configuration: %w", err)
+	}
+	if err := modelinfo.ValidateThinkingRules(cfg.ModelThinking); err != nil {
+		return nil, err
+	}
+	if err := modelinfo.ValidateCutoffRules(cfg.ModelCutoff); err != nil {
+		return nil, err
+	}
+	for i, rule := range cfg.ModelPromptCache {
+		if rule.Exact != nil {
+			return nil, fmt.Errorf("model_prompt_cache[%d]: exact applies only to device settings", i)
+		}
 	}
 	if err := resolveProviderHTTPRetryProfiles(&cfg); err != nil {
 		return nil, fmt.Errorf("resolve provider retry profiles: %w", err)
@@ -144,11 +159,17 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 	if err := providerprofile.ValidatePromptCache(cfg.PromptCacheProfiles, cfg.ModelPromptCache); err != nil {
 		return err
 	}
+	if err := providerprofile.RequirePromptCacheBridges(cfg.PromptCacheProfiles, cfg.ModelPromptCache); err != nil {
+		return err
+	}
 	for i := range cfg.Providers {
 		entry := &cfg.Providers[i]
 		name := strings.TrimSpace(entry.PromptCacheProfile)
 		if name == "" {
-			entry.PromptCache = providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone}
+			entry.PromptCache = providerprofile.PromptCachePolicy{
+				Mode:             providerprofile.PromptCacheNone,
+				ModelIDNamespace: entry.ModelIDNamespace,
+			}
 			continue
 		}
 		policy, ok := cfg.PromptCacheProfiles[name]
@@ -156,6 +177,7 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 			return fmt.Errorf("provider %q references unknown prompt_cache_profile %q", entry.ID, name)
 		}
 		policy.Profile = name
+		policy.ModelIDNamespace = entry.ModelIDNamespace
 		entry.PromptCacheProfile = name
 		entry.PromptCache = policy
 	}
@@ -170,21 +192,75 @@ func (p ProviderEntry) validateThinkingControls() error {
 	case "":
 		return nil
 	case "low", "medium", "high":
-		if providerEntryKind(p) == "anthropic" {
+		if kind, ok := providerkind.Lookup(providerEntryKind(p)); ok && kind.AdaptiveOrchestrationEffort {
 			return nil
 		}
 	}
 	return fmt.Errorf("unsupported adaptive_orchestration_effort %q for provider kind %q", p.AdaptiveOrchestrationEffort, providerEntryKind(p))
 }
 
-func decodeProviderConfig(data []byte) (ProviderConfig, error) {
+func (p *ProviderEntry) resolveNamespace(kind providerkind.Kind) error {
+	p.ModelIDNamespaceOverride = strings.TrimSpace(p.ModelIDNamespaceOverride)
+	if p.ModelIDNamespaceOverride == "" {
+		p.ModelIDNamespace = kind.ModelIDNamespace
+		return nil
+	}
+	ns, ok := providerkind.ParseModelIDNamespace(p.ModelIDNamespaceOverride)
+	if !ok {
+		return fmt.Errorf("provider %q: unknown model_id_namespace %q", p.ID, p.ModelIDNamespaceOverride)
+	}
+	p.ModelIDNamespace = ns
+	return nil
+}
+
+// strictDecodeProviderConfig refuses any key ProviderConfig does not declare.
+func strictDecodeProviderConfig(data []byte) (ProviderConfig, error) {
 	var cfg ProviderConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
 		return ProviderConfig{}, err
 	}
-	for _, provider := range cfg.Providers {
+	if err := cfg.preserveSelectorKeys(data); err != nil {
+		return ProviderConfig{}, err
+	}
+	return cfg, nil
+}
+
+// decodeDeviceProviderConfig decodes a device providers file. Keys a
+// released build accepted and this build retired are removed before the
+// strict decode and reported, so they apply nothing.
+func decodeDeviceProviderConfig(data []byte) (ProviderConfig, []RetiredKeyNotice, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return ProviderConfig{}, nil, err
+	}
+	notices := stripRetiredKeys(&doc, retiredProviderConfigKeys)
+	if len(notices) > 0 {
+		stripped, err := yaml.Marshal(&doc)
+		if err != nil {
+			return ProviderConfig{}, nil, err
+		}
+		data = stripped
+	}
+	cfg, err := decodeProviderConfig(data)
+	if err != nil {
+		return ProviderConfig{}, nil, err
+	}
+	return cfg, notices, nil
+}
+
+func decodeProviderConfig(data []byte) (ProviderConfig, error) {
+	cfg, err := strictDecodeProviderConfig(data)
+	if err != nil {
+		return ProviderConfig{}, err
+	}
+	for i := range cfg.Providers {
+		provider := &cfg.Providers[i]
+		kind, _ := providerkind.Lookup(providerEntryKind(*provider))
+		if err := provider.resolveNamespace(kind); err != nil {
+			return ProviderConfig{}, err
+		}
 		if err := provider.validateThinkingControls(); err != nil {
 			return ProviderConfig{}, fmt.Errorf("provider %q: %w", provider.ID, err)
 		}

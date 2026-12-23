@@ -1,17 +1,14 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
-	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // SetLocalNetworkGate wires combined listen+connect preflight.
@@ -62,12 +59,12 @@ func (e *Capabilities) preflightLocalNetworkCapability(
 		}
 		if result.Denied {
 			return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-				approvalRefusalReject(isolation.CodeLocalNetworkDenied, result.DenialCause, result.ApprovalResolvedBy, result.UserGuidance))
+				approvalRefusalReject(policycode.SandboxLocalNetworkDenied, result.DenialCause, result.ApprovalResolvedBy, result.UserGuidance))
 		}
 		if !result.Authorized {
 			return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-				Code: isolation.CodeApprovalUnavailable,
-				Data: map[string]any{"reason": string(approvaloutcome.CodeApprovalExpired)},
+				Code: policycode.SandboxApprovalUnavailable,
+				Data: map[string]any{"reason": policycode.ApprovalExpired.String()},
 			})
 		}
 		if result.SecretApproved {

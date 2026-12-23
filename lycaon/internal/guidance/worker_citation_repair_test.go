@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func sourceObservation(handle, path string, line int, text string) evidence.Record {
@@ -26,7 +27,7 @@ func TestCitationRepairIdentifiesSourceWithoutSubstitutingProvenance(t *testing.
 			ev := evidence.AssembleLedger([]evidence.Record{wrong, sourceObservation("read#9", path, 7, excerpt)})
 			finding := WorkerFindingInput{Evidence: wrong.Handle, Path: path, Line: 7, Excerpt: excerpt}
 			eval := EvaluateWorkerCitations(evidence.CitationRoots{}, []WorkerFindingInput{finding}, nil, WorkerNarrativeInput{}, ev)
-			if eval.Code != WorkerEvidenceHandleUnknownCode {
+			if eval.Code != policycode.WorkerEvidenceHandleUnknown.String() {
 				t.Fatalf("mismatched provenance accepted: %+v", eval)
 			}
 			got := CitedHandleRanges(eval.Resolutions, ev)

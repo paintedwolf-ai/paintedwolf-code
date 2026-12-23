@@ -8,6 +8,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -115,6 +116,11 @@ func TestInlineByteCapBatchCapAndCompactionPreservesFailureThenRecovery(t *testi
 	if len(batch.Matches) == 0 || len(batch.Matches) >= MaxBufferedMatches {
 		t.Fatalf("expected bounded partial batch, got %d matches", len(batch.Matches))
 	}
+	after, err := store.Inspect(t.Context(), owner, rcpt.Handle)
+	testutil.FailErr(t, "inspect partial delivery", err)
+	if batch.OverflowNotice == nil || after.Overflow != nil || after.PendingMatches == 0 {
+		t.Fatal("partial delivery should acknowledge compaction and preserve remaining matches")
+	}
 	totalBytes := 0
 	for _, m := range batch.Matches {
 		totalBytes += len(m.Evidence)
@@ -134,7 +140,7 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-1"}}},
 	})
 	var valErr *ValidationError
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_REPEAT_UNSUPPORTED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchRepeatUnsupported {
 		t.Fatalf("expected WATCH_REPEAT_UNSUPPORTED, got %v", err)
 	}
 
@@ -144,18 +150,18 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 		ExpiresAt:  clock.Now().Add(10 * time.Second),
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-1"}}},
 	})
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_EXPIRY_INVALID" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchExpiryInvalid {
 		t.Fatalf("expected WATCH_EXPIRY_INVALID, got %v", err)
 	}
 
 	// Worker job cannot request delivery: wake.
-	workerOwner := Owner{ProjectID: owner.ProjectID, SessionID: owner.SessionID, WorkerJobID: "job-missing"}
+	workerOwner := Owner{Kind: OwnerJob, ProjectID: owner.ProjectID, SessionID: owner.SessionID, WorkerJobID: "job-missing"}
 	_, err = store.Register(t.Context(), RegisterRequest{
 		Owner:      workerOwner,
 		Delivery:   DeliveryWake,
 		Conditions: []awaitstore.Condition{{Kind: "port_ready", Port: 3000}},
 	})
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("expected WATCH_WAKE_NOT_ALLOWED, got %v", err)
 	}
 

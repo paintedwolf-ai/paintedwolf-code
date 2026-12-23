@@ -1,6 +1,7 @@
 description: >-
   Recover observations or your session’s messages. Check resolution, next_action and source currency.
 
+path_arguments: []
 schema:
   type: object
   properties:

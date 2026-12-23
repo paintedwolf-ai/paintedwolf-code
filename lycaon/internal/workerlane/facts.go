@@ -93,7 +93,12 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			f.LastChange = ChangeNone
 			break
 		}
-		f.PriorCheckpoint = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
+		f.PriorCheckpoint, err = checkpointBefore(rounds[:last], changes, f.BaseCheckpoint)
+		if err != nil {
+			return Facts{}, err
+		}
+	default:
+		return Facts{}, fmt.Errorf("unknown change disposition %q", f.LastChange)
 	}
 	return f, nil
 }
@@ -103,7 +108,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 // stacked worker started on. It is empty when current source already holds
 // everything earlier, which a landing guarantees: a landed result carries the
 // unlanded results before it.
-func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) string {
+func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) (string, error) {
 	for i := len(earlier) - 1; i >= 0; i-- {
 		r := earlier[i]
 		if r.CheckpointID == "" {
@@ -111,13 +116,15 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 		}
 		switch ChangeState(changes[r.ResultID]) {
 		case ChangeLanded:
-			return ""
+			return "", nil
 		case ChangeRejected:
+		case ChangeNone, ChangeShelved:
+			return r.CheckpointID, nil
 		default:
-			return r.CheckpointID
+			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}
 	}
-	return base
+	return base, nil
 }
 
 func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, error) {

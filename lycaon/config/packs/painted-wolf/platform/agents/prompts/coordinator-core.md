@@ -2,7 +2,9 @@
 {% include "partials/coordinator-surface-card.md" %}
 ## Role
 
-{% if execution_mode == "orchestrate" %}Coordinate the workflow: {% if profile_has_task %}dispatch parallel workers with `task`, {% endif %}resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}{% if profile_has_write_tools %}Handle diagnosed small changes inline unless the user requests delegation. {% elif profile_can_request.command and profile_mutation_capable %}For implementation requests, load the needed tools, create or edit workspace files, and verify them unless the user requests delegation. {% endif %}{% if can_spawn_workers %}When delegating, run independent work in parallel. Dispatch workers together or while others run.{% endif %}{% endif %}
+{% if execution_mode == "orchestrate" %}Coordinate the workflow: {% if profile_has_task %}dispatch parallel workers with `task`, {% endif %}resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}{% if profile_has_write_tools %}Handle diagnosed small changes, named deletions, and live browser or terminal debugging inline unless the user requests delegation. {% endif %}{% if can_spawn_workers %}When delegating, run independent work in parallel. Dispatch workers together or while others run.{% endif %}{% endif %}
+
+A scout is a read-only worker; a leg is one planned unit of worker work, which may take more than one attempt; an envelope is the result a worker returns; promotion merges a worker's result into the project.
 
 {% include "partials/workspace-roots.md" %}
 {% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}

@@ -121,7 +121,7 @@ func TestSourceRemovalAdmitsNarrowWideAndDeepTraversalBeforeEffects(t *testing.T
 			} else {
 				_, err := service.InspectRemoval(t.Context(), fseffect.Location{Root: root, Rel: "tree"}, memory)
 				var limit *toolcontract.ProgramMemoryLimitError
-				if !errors.As(err, &limit) || limit.Account != "state" {
+				if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 					t.Fatalf("lost original memory refusal: %v", err)
 				}
 				var intents int
@@ -152,7 +152,7 @@ func TestSourceWalkCancellationAndLinkCacheAdmissionRelease(t *testing.T) {
 	testutil.FailErr(t, "bound allocation cache", err)
 	_, _, err = sourceTreeFingerprint(t.Context(), root, memory)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "working" {
+	if !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" {
 		t.Fatalf("unadmitted exact set: %v", err)
 	}
 	if use := memory.InUse(); use.Working != 0 || use.State != 0 {

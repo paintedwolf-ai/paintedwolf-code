@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -36,7 +37,7 @@ func newExternalFixture(t *testing.T, files map[string]string) externalFixture {
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	store := NewStore(sqlDB)
 	sourceHistory11 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	service := New(store, sourceHistory11, sourceHistory11.History, fixedRoots{p: p})
+	service := New(store, sourceHistory11, sourceHistory11.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	changes := &[]Change{}
 	service.SetOnChange(func(_ context.Context, c Change) { *changes = append(*changes, c) })

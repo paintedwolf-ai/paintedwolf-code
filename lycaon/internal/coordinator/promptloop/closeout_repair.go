@@ -42,7 +42,7 @@ func (l *PromptLoop) prepareCloseoutRepair(ctx context.Context, setup *promptLoo
 	var appendErr error
 	st.history, appendErr = l.Nudges.appendHostNudge(ctx, setup.sessionID, history, HostNudge{
 		Content:  repair.refusal.Body,
-		Feedback: &api.ToolFeedback{Code: repair.refusal.Code(), Details: refusalDetails(repair.refusal)},
+		Feedback: &api.ToolFeedback{Code: repair.refusal.Code().String(), Details: refusalDetails(repair.refusal)},
 	}, api.MessageKindCoordinatorGuidance, st)
 	if appendErr != nil {
 		return false, appendErr
@@ -72,14 +72,14 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		return nil, err
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal == nil || strings.TrimSpace(refusal.Code()) == "" {
+	if !ok || refusal == nil || strings.TrimSpace(refusal.Code().String()) == "" {
 		return nil, err
 	}
 	st := setup.state
 	if l.Nudges != nil && strings.TrimSpace(refusal.Body) != "" && l.Projection != nil && l.Projection.Deps.AppendMessages != nil {
 		if updated, nudgeErr := l.Nudges.appendHostNudge(ctx, setup.sessionID, st.history, HostNudge{
 			Content:  refusal.Body,
-			Feedback: &api.ToolFeedback{Code: refusal.Code(), Details: refusalDetails(refusal)},
+			Feedback: &api.ToolFeedback{Code: refusal.Code().String(), Details: refusalDetails(refusal)},
 		}, api.MessageKindCoordinatorGuidance, st); nudgeErr == nil {
 			st.history = updated
 		}
@@ -130,6 +130,7 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              promptresult.OutcomeCloseoutBlocked,
 		CloseoutBlocked:      blocked,
+		Eligibility:          st.eligibility,
 	}, nil
 }
 
@@ -139,7 +140,7 @@ func closeoutBlockedNoticeCopy(refusal *guidance.Refusal) string {
 	if message := strings.TrimSpace(refusal.Copy["message"]); message != "" {
 		return message
 	}
-	return refusal.Code()
+	return refusal.Code().String()
 }
 
 func refusalDetails(refusal *guidance.Refusal) map[string]any {
@@ -147,7 +148,7 @@ func refusalDetails(refusal *guidance.Refusal) map[string]any {
 }
 
 func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTurnFrame) *promptresult.CloseoutBlocked {
-	code := strings.TrimSpace(refusal.Code())
+	code := strings.TrimSpace(refusal.Code().String())
 	details := refusalDetails(refusal)
 	phase, _ := details["phase"].(string)
 	if phase = strings.TrimSpace(phase); phase == "" {
@@ -158,10 +159,22 @@ func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTur
 	if len(openLeaves) == 0 {
 		openLeaves = parseCloseoutGateLeaves(strings.Join(frame.RunContext.FailedLeaves, ","))
 	}
+	var pendingRows []string
+	switch raw := details["pending_rows"].(type) {
+	case []string:
+		pendingRows = append([]string(nil), raw...)
+	case []any:
+		for _, item := range raw {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				pendingRows = append(pendingRows, strings.TrimSpace(s))
+			}
+		}
+	}
 	return &promptresult.CloseoutBlocked{
 		Code:           code,
 		Phase:          phase,
 		OpenGateLeaves: openLeaves,
+		PendingRows:    pendingRows,
 		Notice:         closeoutBlockedNoticeCopy(refusal),
 	}
 }

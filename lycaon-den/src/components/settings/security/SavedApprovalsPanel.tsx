@@ -58,6 +58,8 @@ type Props = {
   sessionId?: string;
 };
 
+const ALL_CATEGORIES = "all" as const;
+
 export function SavedApprovalsPanel(props: Props) {
   // A coarse clock keeps expiry labels current.
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -140,7 +142,7 @@ export function SavedApprovalsPanel(props: Props) {
     filterApprovalGrants(ordinaryGrants(), query(), category()),
   );
   const filteredQuiets = createMemo(() =>
-    category() === "all" ? filterAskQuiets(ordinaryQuiets(), query()) : [],
+    category() === ALL_CATEGORIES ? filterAskQuiets(ordinaryQuiets(), query()) : [],
   );
   const elevatedGrants = createMemo(() => (props.projectId ? grants() : filtered())
     .filter((grant) => !grant.expired && hasElevatedEffects(grant))
@@ -173,7 +175,7 @@ export function SavedApprovalsPanel(props: Props) {
   const countLabel = createMemo(() => {
     const total = grants().length;
     const shown = filtered().length;
-    if (query().trim() || category() !== "all") {
+    if (query().trim() || category() !== ALL_CATEGORIES) {
       return SAVED_APPROVALS_COPY.countFiltered(shown, total);
     }
     return SAVED_APPROVALS_COPY.countAll(total);
@@ -413,7 +415,7 @@ export function SavedApprovalsPanel(props: Props) {
     onChange={(id) => setCategory(id as GrantCategoryFilter)}
     options={chips().map((chip) => ({
       id: chip.id,
-      label: chip.id === "all"
+      label: chip.id === ALL_CATEGORIES
         ? `${SAVED_APPROVALS_COPY.categoryAll} · ${chip.count}`
         : `${GRANT_KIND_LABELS[chip.id]} · ${chip.count}`,
       testId: `saved-approvals-category-${chip.id}`,

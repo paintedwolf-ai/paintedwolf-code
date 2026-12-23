@@ -92,6 +92,7 @@ pub fn run() {
     builder
         .plugin(webview_policy::init())
         .manage(SidecarState::new())
+        .manage(files::project_roots::ProjectRootsCache::new())
         .manage(clipboard::ClipboardState::default())
         .manage(app_exit::ExitCoordinator::default())
         .manage(backup_transfer::BackupTransferState::default())

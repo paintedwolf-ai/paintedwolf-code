@@ -74,14 +74,8 @@ func HumanApprovalAwaiting(vars map[string]any) bool {
 }
 
 func varTruthy(v any) bool {
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return strings.TrimSpace(t) != "" && strings.ToLower(t) != "false"
-	default:
-		return v != nil
-	}
+	b, ok := v.(bool)
+	return ok && b
 }
 
 func varString(v any) string {

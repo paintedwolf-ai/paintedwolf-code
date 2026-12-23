@@ -17,6 +17,7 @@ from ..driver_provenance import collect_run_provenance
 from ..driver_sse import LiveSSESubscriber
 from ..live_controls import wait_catalog_settled
 from .cf04_common import (
+    primary_root,
     CF04SidecarClient,
     finalize_family_evidence,
     start_sidecar,
@@ -92,7 +93,7 @@ def run_linux_inode_detach_check(engine_bin: Path, d1_worktree: Path) -> dict[st
             client = CF04SidecarClient(sidecar.url, sidecar.token)
             baseline_entries = read_linux_inotify_entries(sidecar.pid)
 
-            proj = client.create_project([{"path": str(root0.resolve()), "label": "surviving", "is_primary": True}])
+            proj = client.create_project([primary_root(root0, "surviving")])
             pid = str(proj["id"])
             rid0 = str(proj["roots"][0]["id"])  # type: ignore[index]
             wait_root_watch_state(client, pid, rid0, {"live", "partial"}, max_wait_s=10.0)
@@ -193,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mi-") as tmp_s:
     try:
         client = CF04SidecarClient(sidecar.url, sidecar.token)
         mi_before = mountinfo_has(sidecar.pid, str(mnt))
-        proj = client.create_project([{"path": str(repo.resolve()), "label": "vol", "is_primary": True}])
+        proj = client.create_project([primary_root(repo, "vol")])
         pid = str(proj["id"])
         rid = str(proj["roots"][0]["id"])
         bound, ws_before = wait_root_watch_state(client, pid, rid, {"live", "partial"}, max_wait_s=10.0)

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -108,7 +109,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	resolved, err := s.resolveHistoryWorker(r.Context(), actor, target)
+	resolved, err := s.workerOps.Reader.Records.ResolveHistoryIdentity(r.Context(), actor, target)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -117,7 +118,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	page, err := s.workerOps.HistoryPaged(r.Context(), actor, resolved.Name, hq)
+	page, err := s.workerOps.ReadHistoryPage(r.Context(), actor, resolved, hq)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -210,26 +211,6 @@ func (s *Workers) readPositiveIntQuery(w http.ResponseWriter, r *http.Request, k
 	return v, true
 }
 
-func (s *Workers) resolveHistoryWorker(ctx context.Context, actor workerrecords.Actor, target string) (workerrecords.Worker, error) {
-	records := s.workerOps.Reader.Records
-	w, err := records.Resolve(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	w, err = records.Worker(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	round, found, rErr := records.RoundByJob(ctx, target)
-	if rErr != nil {
-		return workerrecords.Worker{}, rErr
-	}
-	if !found {
-		return workerrecords.Worker{}, workerrecords.ErrWorkerNotFound
-	}
-	return records.Worker(ctx, actor, round.WorkerID)
-}
-
 func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.Actor, page workerops.HistoryPage) (wire.WorkerHistoryResponse, error) {
 	records := s.workerOps.Reader.Records
 	disps, err := records.Dispositions(ctx, actor, page.Worker.ID)
@@ -252,7 +233,11 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	rounds := make([]wire.WorkerHistoryRound, 0, len(page.Rounds))
 	for _, r := range page.Rounds {
 		roundsByOrd[r.Ordinal] = r
-		rounds = append(rounds, s.projectHistoryRound(ctx, actor, r, dispMap))
+		projected, pErr := s.projectHistoryRound(ctx, actor, r, dispMap)
+		if pErr != nil {
+			return wire.WorkerHistoryResponse{}, pErr
+		}
+		rounds = append(rounds, projected)
 	}
 	messages := make([]wire.WorkerHistoryMessage, 0, len(page.Messages))
 	for i := len(page.Messages) - 1; i >= 0; i-- {
@@ -278,7 +263,7 @@ func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.
 	}, nil
 }
 
-func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) wire.WorkerHistoryRound {
+func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.Actor, r workerrecords.Round, dispMap map[string]workerrecords.Disposition) (wire.WorkerHistoryRound, error) {
 	out := wire.WorkerHistoryRound{
 		Ordinal:             int(r.Ordinal),
 		WorkerID:            r.JobID,
@@ -320,13 +305,24 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			sourceCallID = task.SourceToolCallID
 		}
 	}
-	out.WorkerSummary = s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
-	return out
+	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
+	if err != nil {
+		return wire.WorkerHistoryRound{}, err
+	}
+	out.WorkerSummary = summary
+	return out, nil
 }
 
-func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) *wire.WorkerSummaryMeta {
+func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, jobID, sourceToolCallID string) (*wire.WorkerSummaryMeta, error) {
 	if s.database == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
-		return nil
+		return nil, nil
+	}
+	proj, ok, err := store.LatestWorkerSummary(ctx, s.database, parentSessionID, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if ok && proj.Summary != nil {
+		return proj.Summary, nil
 	}
 	q := db.New(s.database)
 	candidates := make([]string, 0, 2)
@@ -342,15 +338,22 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 			SessionID:  parentSessionID,
 			ToolCallID: db.NullString(callID),
 		})
-		if err != nil || strings.TrimSpace(raw) == "" {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return nil, err
+		}
+		if strings.TrimSpace(raw) == "" {
 			continue
 		}
 		var meta wire.WorkerSummaryMeta
-		if json.Unmarshal([]byte(raw), &meta) == nil {
-			return &meta
+		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+			return nil, err
 		}
+		return &meta, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func lookupHistoryRound(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, workerID string, ordinal int64, cache map[int64]workerrecords.Round) (workerrecords.Round, bool, error) {

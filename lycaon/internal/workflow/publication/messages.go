@@ -16,6 +16,7 @@ type Sessions interface {
 
 type Transcript interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
+	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 	MessageEventsOutboxed() bool
 }
 
@@ -83,6 +84,26 @@ func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string,
 	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) {
 		return fmt.Errorf("session store not configured")
 	}
+	if err := m.stampWorkflowRunID(ctx, sessionID, msgs); err != nil {
+		return err
+	}
+	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
+}
+
+// StampAndAppendWorkerNotice sets workflow_run_id on msg while a run is active
+// and binds the staged worker notice in the same transcript transaction.
+func (m *Messages) StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+	if m == nil || (m.SessionStore == nil || m.TranscriptStore == nil) {
+		return api.Message{}, fmt.Errorf("session store not configured")
+	}
+	rows := []api.Message{msg}
+	if err := m.stampWorkflowRunID(ctx, sessionID, rows); err != nil {
+		return api.Message{}, err
+	}
+	return m.TranscriptStore.AppendWorkerNotice(ctx, sessionID, rows[0], notice)
+}
+
+func (m *Messages) stampWorkflowRunID(ctx context.Context, sessionID string, msgs []api.Message) error {
 	active, err := m.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil {
 		return err
@@ -95,5 +116,5 @@ func (m *Messages) StampAndAppendMessages(ctx context.Context, sessionID string,
 			msgs[i].WorkflowRunID = active.ID
 		}
 	}
-	return m.TranscriptStore.AppendMessages(ctx, sessionID, msgs...)
+	return nil
 }

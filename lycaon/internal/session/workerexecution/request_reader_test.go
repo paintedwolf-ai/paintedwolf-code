@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -31,10 +30,11 @@ func (sessionMap) UpdateSession(context.Context, string, func(*api.Session)) err
 	return errors.New("not used")
 }
 
-type fixedLimits struct{ maxSummary int }
+// fixedLimits gives each coordinator session its own brief limit.
+type fixedLimits map[string]int
 
-func (l fixedLimits) Compaction(context.Context, *api.Session) compaction.CompactionConfig {
-	return compaction.CompactionConfig{MaxWorkerSummaryChars: l.maxSummary}
+func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) int {
+	return l[parent.ID]
 }
 
 // projection records each session the service asks to project.
@@ -162,16 +162,14 @@ func TestRequestReadersRefuseWithoutAProjectionOrSession(t *testing.T) {
 }
 
 func TestSummaryFinalizeOptsProjectAndRenderThroughTheChildReader(t *testing.T) {
-	child := &api.Session{ID: "child", AgentType: "explore"}
-	svc, proj := newReaderService(sessionMap{"child": child})
+	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "explore"}
+	svc, proj := newReaderService(sessionMap{"parent": {ID: "parent"}, "child": child})
 	proj.reader = declaredReader(t)
 	engine := &kickEngine{}
 	svc.SetPromptEngine(engine)
 
-	opts := svc.WorkerSummaryFinalizeOpts(t.Context(), child)
-	if opts.MaxChars != compaction.DefaultCompactionConfig().MaxWorkerSummaryChars {
-		t.Fatalf("MaxChars = %d, want the default when limits configure none", opts.MaxChars)
-	}
+	opts, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child)
+	testutil.FailErr(t, "finalize opts", err)
 	history := []api.Message{{Role: "assistant", Content: "done"}}
 	reader, err := opts.NextRequestReader(t.Context(), "child", history)
 	testutil.FailErr(t, "next request reader", err)
@@ -195,5 +193,33 @@ func TestRenderKickWithoutAnEngineRendersNothing(t *testing.T) {
 	out, err := svc.RenderKick(t.Context(), prompts.Reader{}, "worker_wrap_up", nil)
 	if err != nil || out != "" {
 		t.Fatalf("RenderKick without an engine = %q, %v; want empty", out, err)
+	}
+}
+
+func TestWorkerBriefLimitIsTheReceivingCoordinators(t *testing.T) {
+	limits := fixedLimits{"parent": 200, "other": 300}
+	svc := New(sessionMap{"parent": {ID: "parent"}, "other": {ID: "other"}}, nil, nil, nil, nil, limits, nil, PeerServices{})
+	for _, child := range []*api.Session{
+		{ID: "child", ParentSessionID: "parent"},
+		{ID: "sibling", ParentSessionID: "other"},
+	} {
+		want := limits[child.ParentSessionID]
+		if got, err := svc.WorkerSummaryMaxChars(t.Context(), child); err != nil || got != want {
+			t.Errorf("%s: brief limit = %d, %v; want %d", child.ID, got, err, want)
+		}
+		if opts, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child); err != nil || opts.MaxChars != want {
+			t.Errorf("%s: report check limit = %d, %v; want %d", child.ID, opts.MaxChars, err, want)
+		}
+	}
+	for _, child := range []*api.Session{{ID: "orphan", ParentSessionID: "missing"}, {ID: "top"}} {
+		if _, err := svc.WorkerSummaryMaxChars(t.Context(), child); err == nil {
+			t.Errorf("%s: brief limit resolved without a loadable parent", child.ID)
+		}
+		if _, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child); err == nil {
+			t.Errorf("%s: report check bounds resolved without a loadable parent", child.ID)
+		}
+	}
+	if _, err := svc.WorkerSummaryMaxChars(t.Context(), &api.Session{ID: "orphan", ParentSessionID: "missing"}); !errors.Is(err, errSessionMissing) {
+		t.Errorf("missing parent: err = %v, want the session store error", err)
 	}
 }

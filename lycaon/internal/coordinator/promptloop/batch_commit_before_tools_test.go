@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -215,11 +216,12 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 					Tools: reg,
 				},
 				Tools: ToolsDeps{
+					PolicyCode: stockPolicyCode,
 					BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, _ string, args map[string]any) (string, bool, error) {
 						index := args["index"].(int)
 						inspected = append(inspected, index)
 						if rejects[index] {
-							return "", false, guidance.NewRefusal("TOOL_ARGS_INVALID", fmt.Sprintf("Invalid brief %d", index))
+							return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, fmt.Sprintf("Invalid brief %d", index))
 						}
 						return "", false, nil
 					},

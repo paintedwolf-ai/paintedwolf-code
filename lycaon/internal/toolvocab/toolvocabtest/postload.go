@@ -116,6 +116,22 @@ type CoordinatorTurnSpec struct {
 	Loaded                map[string]bool
 }
 
+// Both sides of a fixture must resolve the same session. A scenario with
+// no overrides exercises an agent turn in build posture.
+func fixtureSession(mode api.SessionMode, posture api.SessionPosture) (api.SessionMode, api.SessionPosture, error) {
+	m, p := api.SessionModeAgent, api.SessionPostureBuild
+	if mode != "" {
+		m = mode
+	}
+	if posture != "" {
+		p = posture
+	}
+	if !slices.Contains(api.AllSessionModeValues(), m) || !slices.Contains(api.AllSessionPostureValues(), p) {
+		return "", "", fmt.Errorf("invalid fixture mode %q or posture %q", mode, posture)
+	}
+	return m, p, nil
+}
+
 // ResolveCoordinatorTurnAuthority computes production coordinator turn authority,
 // including deferred-tool schema projections and typed program admission.
 func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSpec) (ActorAuthority, error) {
@@ -126,13 +142,9 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 			return ActorAuthority{}, err
 		}
 	}
-	mode := spec.SessionMode
-	if mode == "" {
-		mode = api.SessionModeAgent
-	}
-	posture := spec.Posture
-	if posture == "" {
-		posture = api.SessionPostureBuild
+	mode, posture, err := fixtureSession(spec.SessionMode, spec.Posture)
+	if err != nil {
+		return ActorAuthority{}, err
 	}
 	narrowed, schemas, reg, exec, err := buildTurnExecutor(eff, posture, false, spec.CommandExternalHidden)
 	if err != nil {
@@ -143,7 +155,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		ProjectRootCount: func(context.Context, *api.Session) int { return spec.RootCount },
 	})
 	host := prompts.HostFacts{
-		SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
+		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
 		HasGit: spec.HasGit, HasAnyGitRoot: spec.HasGit, WebSearch: spec.WebSearch,
 		SpawnAllowlist: spec.SpawnAllowlist, CommandExternalHidden: spec.CommandExternalHidden,
 	}
@@ -240,7 +252,7 @@ func ResolveWorkerAuthorityForSession(
 		ProjectRootCount: func(context.Context, *api.Session) int { return rc },
 	})
 	host := prompts.HostFacts{
-		SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
+		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
 		HasGit: hasGit, HasAnyGitRoot: hasGit, OnWorkerBranch: onWorkerBranch,
 		WebSearch: webSearch, CommandExternalHidden: externalHidden,
 	}

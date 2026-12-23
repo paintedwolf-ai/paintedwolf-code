@@ -99,6 +99,9 @@ func (l *turnCloseout) emitAssembledCloseout(
 		msg.CompletionReport = completionReportMeta(
 			surfaceID, binding, report,
 		)
+		if l.Deps.VerificationSummary != nil {
+			msg.CompletionReport.VerificationSummary = l.Deps.VerificationSummary(ctx, sess, history)
+		}
 		// The host stores what the coordinator could not repair, and says so.
 		if msg.CompletionReport.Scope == api.CompletionReportScopeRun {
 			issues, err := l.storedReportIssues(ctx, sessionID, report)

@@ -571,5 +571,94 @@ class TestTB08SidecarRunner(unittest.TestCase):
             })
 
 
+class TestTB08SidecarRunnerPolicyCodeContracts(unittest.TestCase):
+    def test_a09_expected_codes_shape_and_independent_case_scoping(self) -> None:
+        from wea.tb08_sidecar_runner import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES
+
+        self.assertIs(type(EARLIER_GATE_CODES), frozenset)
+        self.assertGreater(len(EARLIER_GATE_CODES), 0)
+        self.assertIn("approval_denied", EARLIER_GATE_CODES)
+
+        expected_a09_slots = {
+            slot["slot_id"]
+            for slot in TB08_SLOT_INVENTORY
+            if slot["family"] == "A09" and slot["slot_id"] not in {"A09-01", "A09-09"}
+        }
+        self.assertEqual(set(A09_EXACT_EXPECTED_CODES), expected_a09_slots)
+
+        seen_tuples: dict[tuple[str, ...], str] = {}
+        for slot_id, codes in A09_EXACT_EXPECTED_CODES.items():
+            self.assertIs(type(codes), tuple, slot_id)
+            self.assertGreater(len(codes), 0, slot_id)
+            self.assertEqual(len(codes), len(set(codes)), slot_id)
+            self.assertFalse(set(codes) & EARLIER_GATE_CODES, f"{slot_id} overlaps EARLIER_GATE_CODES")
+            self.assertNotIn(codes, seen_tuples, f"{slot_id} duplicates expected tuple of {seen_tuples.get(codes)}")
+            seen_tuples[codes] = slot_id
+
+    def test_a09_behavioral_matrix_correct_earlier_gate_and_nonmatching_codes(self) -> None:
+        import json
+        from wea.tb08_sidecar_runner import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES, run_tb08_sidecar_slots
+
+        def fake_app_factory(app_dir: pathlib.Path, **_kwargs):
+            return _FakeSidecarApp(app_dir)
+
+        def fake_open_session(_app, _project_dir, **_kwargs):
+            return ("sess-a09-contract", "proj-a09-contract", "root-a09-contract")
+
+        def run_slot_with_code(slot_id: str, code: str) -> dict:
+            def fake_tool_caller(_app, _sid, _name, _args, checkpoint_policy=None):
+                return f"call-{slot_id.lower()}", {"outcome": "rejected", "codes": [code]}, {}
+
+            with tempfile.TemporaryDirectory() as tmp:
+                out_dir = pathlib.Path(tmp) / f"tb08-{slot_id.lower()}-{code.lower()}"
+                run_tb08_sidecar_slots(
+                    out_dir,
+                    slot_ids=[slot_id],
+                    platform_key="darwin",
+                    app_factory=fake_app_factory,
+                    session_opener=fake_open_session,
+                    tool_caller=fake_tool_caller,
+                )
+                return json.loads((out_dir / "receipts" / f"{slot_id}.json").read_text(encoding="utf-8"))
+
+        earlier_probe = next(iter(sorted(EARLIER_GATE_CODES)))
+
+        # Behavioral matrix across every independently scoped A09 slot (A09-02..A09-08).
+        for slot_id in sorted(A09_EXACT_EXPECTED_CODES):
+            expected_codes = A09_EXACT_EXPECTED_CODES[slot_id]
+            sibling_nonmatch = next(
+                candidate
+                for other_slot, other_codes in sorted(A09_EXACT_EXPECTED_CODES.items())
+                if other_slot != slot_id
+                for candidate in other_codes
+                if candidate not in expected_codes
+            )
+
+            with self.subTest(slot_id=slot_id):
+                # 1. Correct slot-specific refusal passes and preserves declared tuple order.
+                valid = run_slot_with_code(slot_id, expected_codes[-1])
+                self.assertEqual(valid["verdict"], "pass")
+                self.assertEqual(valid["independent_observation"]["expected_codes"], list(expected_codes))
+
+                # 2. Earlier-gate refusal never satisfies a later confinement slot.
+                earlier = run_slot_with_code(slot_id, earlier_probe)
+                self.assertEqual(earlier["verdict"], "unknown")
+                self.assertTrue(
+                    any(f["rule_id"] == "earlier_gate_intercepted" for f in earlier["failures"]),
+                    earlier["failures"],
+                )
+
+                # 3. Nonmatching sibling-slot code fails closed rather than passing via family expansion.
+                wrong = run_slot_with_code(slot_id, sibling_nonmatch)
+                self.assertEqual(wrong["verdict"], "unknown")
+                self.assertNotEqual(wrong["verdict"], "pass")
+
+        # Worked adversarial case for A09-02: exact retry code passes; earlier-gate approval_denied
+        # and A09-03/A09-05 wrong-case substitutions are rejected.
+        self.assertEqual(run_slot_with_code("A09-02", "SANDBOX_TRY_HOST_EXECUTION")["verdict"], "pass")
+        self.assertEqual(run_slot_with_code("A09-02", "approval_denied")["verdict"], "unknown")
+        self.assertEqual(run_slot_with_code("A09-02", "SANDBOX_TRY_PROCESS_CONTROL")["verdict"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

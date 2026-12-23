@@ -13,12 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -126,7 +126,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
 			}
 		} else {
-			requireDatabasePathRefusal(t, script, raw, err, toolrejection.ToolOwnerFailedCode)
+			requireDatabasePathRefusal(t, script, raw, err, policycode.ToolOwnerFailed.String())
 		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
@@ -167,11 +167,11 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if !policy || launches.Load() != 0 {
 			t.Fatalf("missing %s %+v", effect, reviews)
 		}
-		want := isolation.CodeApprovalUnavailable
+		want := policycode.SandboxApprovalUnavailable
 		if effect == settings.ApprovalEffectDeny {
-			want = hitl.CodeApprovalRuleDenied
+			want = policycode.ApprovalRuleDenied
 		}
-		requireListingBlockedAtApproval(t, raw, err, want)
+		requireListingBlockedAtApproval(t, raw, err, want.String())
 	}
 }
 

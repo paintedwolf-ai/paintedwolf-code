@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -94,7 +95,7 @@ func (r *fileMutation) move() error {
 			if err != nil {
 				return err
 			}
-			return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "repository_changed_during_review", "path": plan.to}}
+			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": plan.to}}
 		}))
 		r.effects = r.effects || len(result.Moved) > 0 || len(result.DestinationCopied) > 0
 		if err != nil {

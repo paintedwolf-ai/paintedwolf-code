@@ -11,10 +11,61 @@ import (
 
 // PromptCacheScope separates independent prompt prefixes within a session.
 type PromptCacheScope struct {
-	SessionID  string `json:"session_id"`
-	ProviderID string `json:"provider_id"`
-	Model      string `json:"model"`
-	Purpose    string `json:"purpose,omitempty"`
+	SessionID      string `json:"session_id"`
+	AgentID        string `json:"agent_id,omitempty"`
+	ProviderID     string `json:"provider_id"`
+	Model          string `json:"model"`
+	CacheNamespace string `json:"cache_namespace,omitempty"`
+	Purpose        string `json:"purpose,omitempty"`
+}
+
+// PromptCacheBreakCause classifies why a prompt source or physical cache
+// interval changed or was written.
+type PromptCacheBreakCause string
+
+const (
+	BreakCauseHostEdit          PromptCacheBreakCause = "host_edit"
+	BreakCauseLawfulAppend      PromptCacheBreakCause = "lawful_append"
+	BreakCauseDownstreamRewrite PromptCacheBreakCause = "unavoidable_downstream_rewrite"
+	BreakCauseAuthorizedChange  PromptCacheBreakCause = "authorized_change"
+	BreakCauseNamespaceChange   PromptCacheBreakCause = "namespace_change"
+	BreakCauseExpiry            PromptCacheBreakCause = "expiry"
+	BreakCauseInitialWrite      PromptCacheBreakCause = "initial_write"
+	BreakCauseRefreshMiss       PromptCacheBreakCause = "refresh_miss"
+	BreakCauseUnknown           PromptCacheBreakCause = "unknown"
+)
+
+// PromptCacheSemanticChange records one independent source-level change
+// detected by comparing all surviving sources across all tiers.
+// JSON retention contains bounded digests, ranges, and typed facts only.
+type PromptCacheSemanticChange struct {
+	Tier           string                `json:"tier"`
+	SourceID       string                `json:"-"`
+	SourceDigest   string                `json:"source_digest,omitempty"`
+	RowKind        string                `json:"row_kind,omitempty"`
+	OrdFrom        int64                 `json:"ord_from,omitempty"`
+	OrdThrough     int64                 `json:"ord_through,omitempty"`
+	Cause          PromptCacheBreakCause `json:"cause"`
+	ReceiptKind    string                `json:"receipt_kind,omitempty"`
+	ReceiptReason  string                `json:"receipt_reason,omitempty"`
+	Unattributed   bool                  `json:"unattributed,omitempty"`
+	PartialReceipt bool                  `json:"partial_receipt,omitempty"`
+}
+
+// PromptCachePhysicalWrite attributes one disjoint physical written token
+// interval to the single earliest invalidating boundary responsible for it.
+type PromptCachePhysicalWrite struct {
+	Cause                     PromptCacheBreakCause `json:"cause"`
+	BoundaryTier              string                `json:"boundary_tier,omitempty"`
+	BoundaryID                string                `json:"-"`
+	BoundaryDigest            string                `json:"boundary_digest,omitempty"`
+	BoundaryPosition          int                   `json:"boundary_position,omitempty"`
+	Tokens                    int                   `json:"tokens"`
+	BillingBucket             string                `json:"billing_bucket,omitempty"`
+	AttributionBasis          string                `json:"attribution_basis,omitempty"`
+	ModeledBoundaryBytes      int                   `json:"modeled_boundary_bytes,omitempty"`
+	ModeledDownstreamBytes    int                   `json:"modeled_downstream_bytes,omitempty"`
+	DownstreamUnchangedBlocks int                   `json:"downstream_unchanged_blocks,omitempty"`
 }
 
 // PromptCacheWindow measures recent comparable requests, excluding cold starts.
@@ -32,6 +83,8 @@ type PromptCacheObservation struct {
 	PromptCacheScope
 	Time            time.Time         `json:"ts"`
 	CallID          string            `json:"call_id,omitempty"`
+	AttemptID       string            `json:"attempt_id,omitempty"`
+	DispatchSeq     uint64            `json:"dispatch_seq,omitempty"`
 	PromptCache     string            `json:"prompt_cache"`
 	Comparison      string            `json:"comparison"`
 	StandingChanged bool              `json:"standing_changed,omitempty"`
@@ -44,18 +97,25 @@ type PromptCacheObservation struct {
 	InputTokens     int               `json:"input_tokens"`
 	ReadTokens      int               `json:"read_tokens"`
 	WrittenTokens   int               `json:"written_tokens"`
+	Written1HTokens int               `json:"written_1h_tokens,omitempty"`
 	Window          PromptCacheWindow `json:"window"`
 	// Prefix reuse is measured on the serialized request, separately from the
 	// provider's reported reads: a stable prefix does not prove a cache hit.
-	PrefixMethod         string `json:"prefix_method,omitempty"`
-	ModelInputBytes      int    `json:"model_input_bytes,omitempty"`
-	ReusablePrefixBytes  int    `json:"reusable_prefix_bytes,omitempty"`
-	ReusablePrefixTokens int    `json:"reusable_prefix_tokens,omitempty"`
-	FirstDifference      string `json:"first_difference,omitempty"`
-	CutoffChange         string `json:"cutoff_change,omitempty"`
-	CutoffChanges        int    `json:"cutoff_changes,omitempty"`
-	Alert                string `json:"alert,omitempty"`
-	Warn                 bool   `json:"-"`
+	PrefixMethod         string                      `json:"prefix_method,omitempty"`
+	ModelInputBytes      int                         `json:"model_input_bytes,omitempty"`
+	ReusablePrefixBytes  int                         `json:"reusable_prefix_bytes,omitempty"`
+	ReusablePrefixTokens int                         `json:"reusable_prefix_tokens,omitempty"`
+	FirstDifference      string                      `json:"first_difference,omitempty"`
+	CutoffChange         string                      `json:"cutoff_change,omitempty"`
+	CutoffChanges        int                         `json:"cutoff_changes,omitempty"`
+	SemanticChanges      []PromptCacheSemanticChange `json:"semantic_changes,omitempty"`
+	PhysicalWrites       []PromptCachePhysicalWrite  `json:"physical_writes,omitempty"`
+	UnattributedEdits    int                         `json:"unattributed_edits,omitempty"`
+	SerializationCount   int                         `json:"serialization_count,omitempty"`
+	PhysicalAttemptCount int                         `json:"physical_attempt_count,omitempty"`
+	LateResponse         bool                        `json:"late_response,omitempty"`
+	Alert                string                      `json:"alert,omitempty"`
+	Warn                 bool                        `json:"-"`
 }
 
 var (

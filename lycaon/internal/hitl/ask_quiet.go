@@ -55,8 +55,9 @@ type AskQuiet struct {
 	SessionTitle     string                     `json:"session_title,omitempty"`
 }
 
-// QuietSubject is one quietable reason segment with its store key and label.
+// QuietSubject is one quietable reason segment with its typed gate, store key, and label.
 type QuietSubject struct {
+	Gate            api.ApprovalGate
 	ElevatedEffects []api.ElevatedAccessEffect
 	Segment         string
 	Key             string
@@ -69,20 +70,22 @@ func QuietSubjectsFromDecision(d *gate.Decision, secret *SecretScreen, actionDig
 	if d == nil || !d.OffersQuiet() || strings.TrimSpace(actionDigest) == "" {
 		return nil
 	}
-	segments := d.ReasonSegments()
-	out := make([]QuietSubject, 0, len(segments))
-	for _, segment := range segments {
-		gateName, _, ok := strings.Cut(segment, ":")
-		if !ok {
-			continue
+	reasons := d.ParsedReasons()
+	out := make([]QuietSubject, 0, len(reasons))
+	for _, reason := range reasons {
+		segment := reason.Segment()
+		subj := QuietSubject{
+			Gate:            reason.Gate,
+			ElevatedEffects: reason.ElevatedEffects(),
+			Segment:         segment,
+			Key:             segment,
+			Label:           quietLabel(reason, secret),
 		}
-		g := api.ApprovalGate(gateName)
-		subj := QuietSubject{ElevatedEffects: elevatedQuietEffects(segment), Segment: segment, Key: segment, Label: quietLabel(segment, secret)}
 		switch {
-		case gate.ExactActionQuiet(g) || executionQuietSegment(segment):
+		case reason.ExactActionQuiet():
 			subj.Key = segment + "\x00action:" + strings.TrimSpace(actionDigest)
 			subj.Label = QuietLabelThisExactAction
-		case g == api.GateSecretOutbound && secret != nil:
+		case reason.Gate == api.GateSecretOutbound && secret != nil:
 			subj.Key = secretQuietKey(segment, secret)
 			subj.Label = secretQuietLabel(secret)
 		}
@@ -100,55 +103,70 @@ func secretQuietKey(segment string, secret *SecretScreen) string {
 	return strings.Join([]string{segment, "seam:" + seam, "host:" + host}, "\x00")
 }
 
-// quietLabel is the coverage noun for one quiet reason segment.
-func quietLabel(segment string, secret *SecretScreen) string {
-	gateName, rest, ok := strings.Cut(segment, ":")
-	if !ok {
-		return segment
-	}
-	switch api.ApprovalGate(gateName) {
+// quietLabel is the coverage noun for one structured gate reason.
+func quietLabel(reason gate.Reason, secret *SecretScreen) string {
+	switch reason.Gate {
 	case api.GateAuthorityMisuse:
-		return strings.ReplaceAll(rest, "/", " / ")
+		return strings.ReplaceAll(reason.Subject, "/", " / ")
 	case api.GateOutsideRootsWrite, api.GateOutsideRootsRead:
-		mode, dir, split := strings.Cut(rest, ":")
-		if !split {
-			return rest
+		if reason.FileMode != "" && reason.FileDir != "" {
+			return string(reason.FileMode) + "s under " + reason.FileDir
 		}
-		return mode + "s under " + dir
+		return reason.Subject
 	case api.GateSensitiveLocation:
-		return strings.ReplaceAll(rest, "-", " ")
+		return strings.ReplaceAll(reason.Subject, "-", " ")
 	case api.GateUnobservedChannel:
-		switch {
-		case rest == "process_control":
-			return "this exact command with process control"
-		case rest == "credential_store":
-			return "this exact command reading the OS credential store"
-		case rest == "host_execution":
-			return "this exact command outside the sandbox"
-		case rest == "direct_ip":
-			return "direct network access"
-		case rest == "unconfined":
-			return "commands that run unconfined"
-		case strings.HasPrefix(rest, gate.UnobservedSocketsPrefix):
-			return "this local service"
+		if label := unobservedChannelQuietLabel(reason.UnobservedKind); label != "" {
+			return label
 		}
-		return rest
+		return reason.Subject
 	case api.GateUserRule:
-		category, pattern, split := strings.Cut(rest, ":")
-		if !split {
-			return rest
+		if reason.RuleCategory != "" && reason.RulePattern != "" {
+			return "your " + reason.RuleCategory + " rule for " + reason.RulePattern
 		}
-		return "your " + category + " rule for " + pattern
+		return reason.Subject
 	case api.GateSecretOutbound:
 		if secret != nil {
 			return secretQuietLabel(secret)
 		}
+		return reason.Subject
+	case api.GateAgentPolicyChange, api.GateConsentDrift,
+		api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
+		api.GateSecretExposedOutbound, api.GateAgentChosenOutbound,
+		api.GateFirstHost, api.GateMCPUnleased,
+		api.GateExplicitApprovalRequest, api.GateCapabilityWidening,
+		api.GateIncompleteFacts:
+		if secret != nil {
+			return secretQuietLabel(secret)
+		}
+		return reason.Subject
 	default:
+		if secret != nil {
+			return secretQuietLabel(secret)
+		}
+		return reason.Subject
 	}
-	if secret != nil {
-		return secretQuietLabel(secret)
+}
+
+func unobservedChannelQuietLabel(kind gate.UnobservedChannelKind) string {
+	switch kind {
+	case gate.UnobservedHostExecution:
+		return "this exact command outside the sandbox"
+	case gate.UnobservedProcessControl:
+		return "this exact command with process control"
+	case gate.UnobservedCredentialStore:
+		return "this exact command reading the OS credential store"
+	case gate.UnobservedDirectIP:
+		return "direct network access"
+	case gate.UnobservedUnconfined:
+		return "commands that run unconfined"
+	case gate.UnobservedSockets:
+		return "this local service"
+	case gate.UnobservedNativeProcess:
+		return ""
+	default:
+		return ""
 	}
-	return rest
 }
 
 func secretQuietLabel(secret *SecretScreen) string {
@@ -182,8 +200,7 @@ func DecisionFullyQuieted(d *gate.Decision, secret *SecretScreen, actionDigest s
 		if !covers(subj.Key) {
 			return false
 		}
-		gateName, _, _ := strings.Cut(subj.Segment, ":")
-		represented[api.ApprovalGate(gateName)] = struct{}{}
+		represented[subj.Gate] = struct{}{}
 	}
 	for _, g := range d.Gates() {
 		if _, ok := represented[g]; !ok {
@@ -191,9 +208,4 @@ func DecisionFullyQuieted(d *gate.Decision, secret *SecretScreen, actionDigest s
 		}
 	}
 	return true
-}
-
-func executionQuietSegment(segment string) bool {
-	prefix := string(api.GateUnobservedChannel) + ":"
-	return segment == prefix+"process_control" || segment == prefix+"credential_store" || segment == prefix+"host_execution" || strings.HasPrefix(segment, prefix+"native_process:")
 }

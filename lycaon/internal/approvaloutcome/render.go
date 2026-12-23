@@ -9,20 +9,20 @@ import (
 )
 
 func renderTemplate(tmpl string, ctx map[string]any) string {
-	out, err := renderTemplateChecked(tmpl, ctx)
+	out, err := renderTemplateChecked(context.Background(), tmpl, ctx)
 	if err != nil {
 		return ""
 	}
 	return out
 }
 
-func renderTemplateChecked(tmpl string, ctx map[string]any) (string, error) {
+func renderTemplateChecked(ctx context.Context, tmpl string, vars map[string]any) (string, error) {
 	tmpl = strings.TrimSpace(tmpl)
 	if tmpl == "" {
 		return tmpl, nil
 	}
-	if ctx == nil {
-		ctx = map[string]any{}
+	if vars == nil {
+		vars = map[string]any{}
 	}
 	if !strings.Contains(tmpl, "{{") && !strings.Contains(tmpl, "{%") {
 		return tmpl, nil
@@ -31,7 +31,7 @@ func renderTemplateChecked(tmpl string, ctx map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := pongoplain.Execute(context.Background(), parsed, ctx)
+	out, err := pongoplain.Execute(ctx, parsed, vars)
 	if err != nil {
 		return "", err
 	}

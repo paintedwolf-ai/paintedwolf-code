@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -56,8 +57,8 @@ func TestHTTPRequestUnixSocketRequiresReviewedAuthority(t *testing.T) {
 		"url": "http://localhost/info", "unix_socket": path,
 	}, sessionContext(t.TempDir(), "call-sock"))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
-		t.Fatalf("err = %v, want %s", err, isolation.CodeSocketPermitRequired)
+	if reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
+		t.Fatalf("err = %v, want %s", err, policycode.SandboxSocketPermitRequired)
 	}
 	if hit {
 		t.Fatal("an unreviewed socket was dialed")
@@ -72,7 +73,7 @@ func TestHTTPRequestUnixSocketRefusesRedirectToAnotherOrigin(t *testing.T) {
 		"url": "http://localhost/start", "unix_socket": path, "redirects": "safe",
 	}, reviewedSocket(t, t.TempDir(), path))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "HTTP_REQUEST_FAILED" {
+	if reject == nil || reject.Code != policycode.HttpRequestFailed {
 		t.Fatalf("err = %v, want a refused cross-origin redirect", err)
 	}
 }
@@ -86,7 +87,7 @@ func TestHTTPRequestKernelPathnameGrantCannotAuthorizeNativeDial(t *testing.T) {
 	tc.Socket.DurableSocketGrants = []confine.SocketGrant{legacy}
 	_, err := runRequest(t, Deps{Boundary: testBoundary()}, map[string]any{"url": "http://service.invalid/", "unix_socket": path}, tc)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || (reject.Code != isolation.CodeSocketPathChanged && reject.Code != isolation.CodeSocketPathRefused) {
+	if reject == nil || (reject.Code != policycode.SandboxSocketPathChanged && reject.Code != policycode.SandboxSocketPathRefused) {
 		t.Fatalf("pathname native authority = %v", err)
 	}
 }

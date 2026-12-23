@@ -16,7 +16,7 @@ from verification_history import estimate, read_history
 from verification_plan import compatibility, outcome_exit
 from verification_resources import blocked_reason, foreground_git_environment, order_of
 from verification_health import annotate, identity, owner_identity, report
-from artifact_paths import artifact_root
+from artifact_paths import artifact_root, run_root
 from verification_state import read_json, read_optional, write_json
 from verification_lifecycle.terminal import Capability, TerminalSettlement
 from verification_lifecycle.completion import Witness, recovered_outcome, sealed_receipt
@@ -161,7 +161,7 @@ def launch(queue, members, environment, lock_file):
     directory.chmod(0o700)
     ticket = first["ticket"] + "-batch"
     entry = {"kind": "batch", "ticket": ticket, "pid": os.getpid(), "name": "verification batch",
-             "phase": "capture",
+             "phase": "capture", "run_root": str(run_root(environment)),
              "lease_fd": LEASE_FD,
              "source": first["source"], "workers": first["workers"], "state": "running",
              "queued_at": first["queued_at"], "started_at": time.time(), "batch_id": batch_id,
@@ -194,7 +194,7 @@ def launch(queue, members, environment, lock_file):
 def request_admissions(queue, plan, requested, environment=None):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
-    from verification_resources import demand, stage_profile
+    from verification_resources import admission_identity, demand, stage_profile
     data = catalog()
     history = read_history(queue)
     found = {}
@@ -205,7 +205,7 @@ def request_admissions(queue, plan, requested, environment=None):
                      "workers": workers, "estimate": estimate(history, stage["name"])}
         if "floor" in spec:
             admission["floor"] = spec["floor"]
-        key = json.dumps({k: v for k, v in admission.items() if k != "estimate"}, sort_keys=True)
+        key = json.dumps(admission_identity(admission), sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None
                              and (known["estimate"] is None or admission["estimate"] < known["estimate"])):

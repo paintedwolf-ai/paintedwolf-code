@@ -101,6 +101,7 @@ func TestNativeMoveAndAttachKeepFileAndDocumentIdentity(t *testing.T) {
 
 func outsideNativeFixture(t *testing.T) (*sourceledger.Store, tools.ToolContext, string, string) {
 	t.Helper()
+	installBundledProtectedPaths(t)
 	ctx := t.Context()
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "find home directory", err)

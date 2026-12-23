@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -75,5 +76,5 @@ func askWorkflowToolError(err error, tool string) error {
 			data["requested"] = blocked.TargetPhase
 		}
 	}
-	return &toolrejection.ToolReject{Code: "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SessionAskModeWorkflowRequiresAgent, Data: data}
 }

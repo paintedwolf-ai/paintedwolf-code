@@ -32,7 +32,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	builder := h.Workers.ContextLoader
-	watches := watch.NewStore(h.Store.DB(), nil)
+	watches := watch.NewStore(h.Store.DB(), nil, watch.ProjectRootAuthority(h.Store.DB()))
 
 	for _, agentType := range implementDefaultAgents {
 		t.Run(agentType, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 				}
 			}
 			checkLegTools("idle", idle)
-			owner := watch.Owner{ProjectID: child.ProjectID, SessionID: child.ID, WorkerJobID: jobID}
+			owner := watch.ScopeOwner(child.ProjectID, child.ID, jobID)
 			registered, err := watches.Register(t.Context(), watch.RegisterRequest{
 				Owner:        owner,
 				InvocationID: jobID,

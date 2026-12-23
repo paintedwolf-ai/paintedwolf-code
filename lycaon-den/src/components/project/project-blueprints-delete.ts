@@ -6,6 +6,7 @@
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { confirmDestructive } from "../../platform/interaction/confirm-dialog.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export type BlueprintDeleteClient = Pick<LycaonClient, "deleteBlueprint">;
 
@@ -25,7 +26,7 @@ export type BlueprintDeleteReport = {
 
 /** An absent blueprint satisfies deletion. */
 function alreadyGone(err: unknown): boolean {
-  return err instanceof LycaonApiError && err.code === "blueprint_not_found";
+  return err instanceof LycaonApiError && err.code === API_ERROR_CODE.BLUEPRINT_NOT_FOUND;
 }
 
 function failureReason(err: unknown): string {

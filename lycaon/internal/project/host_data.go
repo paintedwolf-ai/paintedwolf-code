@@ -18,12 +18,23 @@ import (
 // HostProjectsDirName is the per-project host-data tree under the sidecar data dir.
 const HostProjectsDirName = "projects"
 
+// validProjectStorageID requires a single local path component for project storage identity.
+func validProjectStorageID(projectID string) bool {
+	if projectID == "" || projectID == "." || projectID == ".." {
+		return false
+	}
+	if strings.ContainsAny(projectID, `/\`) {
+		return false
+	}
+	return filepath.IsLocal(projectID) && filepath.Clean(projectID) == projectID && filepath.Base(projectID) == projectID
+}
+
 // HostDataDir returns dataDir/projects/{projectID}; an empty dataDir means
 // configdir.UserConfigDir, the sidecar data root holding store.db.
-// Empty projectID returns "".
+// Empty or invalid projectID returns "".
 func HostDataDir(dataDir, projectID string) string {
 	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
+	if !validProjectStorageID(projectID) {
 		return ""
 	}
 	base := strings.TrimSpace(dataDir)
@@ -62,11 +73,27 @@ func HostDataDirs(dataDir string) ([]string, error) {
 
 // EnsureHostDataDir creates HostDataDir at 0700 when missing.
 func EnsureHostDataDir(dataDir, projectID string) (string, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return "", fmt.Errorf("project id required for host data dir")
+	}
+	if !validProjectStorageID(projectID) {
+		return "", fmt.Errorf("invalid project storage id %q", projectID)
+	}
 	dir := HostDataDir(dataDir, projectID)
 	if dir == "" {
 		return "", fmt.Errorf("project id required for host data dir")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	projectsParent := filepath.Dir(dir)
+	if err := os.MkdirAll(projectsParent, 0o700); err != nil {
+		return "", fmt.Errorf("create host data dir: %w", err)
+	}
+	parentRoot, err := os.OpenRoot(projectsParent)
+	if err != nil {
+		return "", fmt.Errorf("create host data dir: %w", err)
+	}
+	defer func() { _ = parentRoot.Close() }()
+	if err := parentRoot.MkdirAll(projectID, 0o700); err != nil {
 		return "", fmt.Errorf("create host data dir: %w", err)
 	}
 	return dir, nil
@@ -79,14 +106,22 @@ func HostSubdir(dataDir, projectID, rel string) (string, error) {
 		return "", err
 	}
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == "" || sandbox.HasParentTraversal(rel) {
+	if rel == "" || strings.HasPrefix(rel, "/") || sandbox.HasParentTraversal(rel) {
 		return "", fmt.Errorf("invalid host subdir %q", rel)
 	}
-	dir := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+		return "", fmt.Errorf("invalid host subdir %q", rel)
+	}
+	projectRoot, err := os.OpenRoot(root)
+	if err != nil {
 		return "", err
 	}
-	return dir, nil
+	defer func() { _ = projectRoot.Close() }()
+	if err := projectRoot.MkdirAll(cleanRel, 0o700); err != nil {
+		return "", err
+	}
+	return filepath.Join(root, cleanRel), nil
 }
 
 // PathKeyedHostDataDir returns a stable host-data tree for a workspace path when
@@ -144,7 +179,8 @@ func RemoveDraftScratch(dataDir, projectID string) error {
 }
 
 // ReconcileHostStorage removes project and draft trees whose project IDs no
-// longer exist in the durable registry.
+// longer exist in the durable registry. Draft promotion removal paths for live
+// projects are preserved so promotion recovery owns any removal conflict.
 func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -152,23 +188,38 @@ func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (i
 	}
 	var removed int
 	var errs []error
-	for _, root := range []string{
-		filepath.Join(dataDir, HostProjectsDirName),
-		enginepaths.DraftsRootUnder(dataDir),
-	} {
-		entries, err := os.ReadDir(root)
+	roots := []struct {
+		path   string
+		isLive func(string) bool
+	}{
+		{
+			path: filepath.Join(dataDir, HostProjectsDirName),
+			isLive: func(name string) bool {
+				_, live := liveProjectIDs[name]
+				return live
+			},
+		},
+		{
+			path: enginepaths.DraftsRootUnder(dataDir),
+			isLive: func(name string) bool {
+				return isLiveDraftEntry(name, liveProjectIDs)
+			},
+		},
+	}
+	for _, root := range roots {
+		entries, err := os.ReadDir(root.path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("read %s: %w", root, err))
+			errs = append(errs, fmt.Errorf("read %s: %w", root.path, err))
 			continue
 		}
 		for _, entry := range entries {
-			if _, live := liveProjectIDs[entry.Name()]; live {
+			if root.isLive(entry.Name()) {
 				continue
 			}
-			path := filepath.Join(root, entry.Name())
+			path := filepath.Join(root.path, entry.Name())
 			if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
 				errs = append(errs, fmt.Errorf("remove orphan %s: %w", path, err))
 				continue
@@ -177,4 +228,15 @@ func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (i
 		}
 	}
 	return removed, errors.Join(errs...)
+}
+
+func isLiveDraftEntry(name string, liveProjectIDs map[string]struct{}) bool {
+	if _, live := liveProjectIDs[name]; live {
+		return true
+	}
+	if base, ok := strings.CutSuffix(name, promotedDraftRemovalSuffix); ok && base != "" {
+		_, live := liveProjectIDs[base]
+		return live
+	}
+	return false
 }

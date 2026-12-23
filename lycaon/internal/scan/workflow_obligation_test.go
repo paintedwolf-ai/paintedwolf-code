@@ -113,6 +113,22 @@ func TestWorkflowObligationStatus(t *testing.T) {
 			terminal:   1,
 		},
 		{
+			name: "unrecognized status counts as terminal while peers run",
+			scans: []api.CodeScan{
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+				{ID: "active", Status: api.CodeScanStatusRunning, FindingsCount: 1},
+			},
+			wantStatus: api.ObligationStatusPending, findings: 4, terminal: 1,
+		},
+		{
+			name: "successful peers cannot authorize unrecognized status",
+			scans: []api.CodeScan{
+				{ID: "done", Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1},
+				{ID: "new", Status: "future", CoverageStatus: api.ScanCoverageComplete, FindingsCount: 3},
+			},
+			wantStatus: api.ObligationStatusFailed, wantError: `unknown code scan status "future" for new`, findings: 4, terminal: 2,
+		},
+		{
 			name: "failed",
 			scans: []api.CodeScan{
 				{Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2},

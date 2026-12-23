@@ -111,7 +111,11 @@ func TestGitReviewSpecialFileComparisons(t *testing.T) {
 	gittest.CommitAll(t, repo, "special files")
 	after := strings.TrimSpace(gittest.Run(t, repo, "rev-parse", "HEAD"))
 	contractfixture.RecordGitReviewMovement(t, database, p, "special", "commit", before, after, 1)
-	for _, row := range []struct{ path, availability, reason string }{
+	for _, row := range []struct {
+		path         string
+		availability wire.SourceContentAvailability
+		reason       string
+	}{
 		{"binary", "binary", "binary_content"}, {"large", "not_captured", "content_too_large"}, {"link", "available", ""}, {"src/renamed.ts", "available", ""},
 	} {
 		view := contractfixture.ComparisonViewForTest(t, srv, p.ID, wire.SourceComparisonSelector{GitChange: &wire.GitChangeComparisonSource{Kind: "git_change", ChangeID: "special", Path: row.path}}, "after")

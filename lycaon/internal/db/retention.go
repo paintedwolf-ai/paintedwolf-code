@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -155,115 +156,98 @@ type operationJournal struct {
 
 var operationJournals = []operationJournal{
 	{
-		name: "prompt_submissions",
-		query: `DELETE FROM prompt_submissions WHERE rowid IN (
-			SELECT rowid FROM prompt_submissions
-			WHERE status IN ('complete', 'failed', 'interrupted', 'canceled')
-			  AND COALESCE(NULLIF(completed_at, ''), created_at) < ?
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "prompt_submissions",
+		query: retainPromptSubmissionsSQL,
 	},
 	{
-		name: "source_file_requests",
-		query: `DELETE FROM source_file_requests WHERE rowid IN (
-			SELECT rowid FROM source_file_requests
-			WHERE state IN ('completed', 'canceled') AND COALESCE(completed_at, created_at) < ?
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "source_file_requests",
+		query: retainSourceFileRequestsSQL,
 	},
 	{
-		name: "source_mutations",
-		query: `DELETE FROM source_mutations WHERE rowid IN (
-			SELECT rowid FROM source_mutations
-			WHERE status IN ('committed', 'failed', 'diverged') AND created_at < ?
-			  AND (status='committed' OR COALESCE(json_extract(plan_json, '$.hold_started'),0)=0)
-			  AND NOT EXISTS (SELECT 1 FROM source_file_requests r WHERE r.id=source_mutations.id AND r.state IN ('queued','running','failed','interrupted'))
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "source_mutations",
+		query: retainSourceMutationsSQL,
 	},
 	{
-		name: "editor_mutations",
-		query: `UPDATE editor_mutations SET response_json=NULL, content='', before_bytes=NULL,
-            after_bytes=NULL, checkpoint=NULL, before_checkpoint=NULL, replay_compacted=1 WHERE rowid IN (
-			SELECT rowid FROM editor_mutations
-			WHERE replay_compacted=0 AND status IN ('complete', 'conflict', 'failed') AND created_at < ?
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "editor_mutations",
+		query: retainEditorMutationsSQL,
 	},
 	{
-		name: "project_removals",
-		query: `DELETE FROM project_removals WHERE rowid IN (
-            SELECT rowid FROM project_removals WHERE settled = 1 AND created_at < ? ORDER BY rowid LIMIT ?
-        )`,
+		name:  "project_removals",
+		query: retainProjectRemovalsSQL,
 	},
 	{
-		name: "command_invocations",
-		query: `DELETE FROM command_invocations WHERE rowid IN (
-			SELECT rowid FROM command_invocations WHERE created_at < ? ORDER BY rowid LIMIT ?
-		)`,
+		name:  "command_invocations",
+		query: retainCommandInvocationsSQL,
 	},
 	{
-		name: "worker_operations",
-		query: `DELETE FROM worker_operations WHERE rowid IN (
-			SELECT rowid FROM worker_operations WHERE created_at < ? ORDER BY rowid LIMIT ?
-		)`,
+		name:  "worker_operations",
+		query: retainWorkerOperationsSQL,
 	},
 	// Purge workflow receipts only after their run terminates.
 	{
-		name: "workflow_verdict_operations",
-		query: `DELETE FROM workflow_verdict_operations WHERE rowid IN (
-			SELECT rowid FROM workflow_verdict_operations
-			WHERE status IN ('committed', 'failed', 'diverged') AND created_at < ?
-			  AND run_id IN (SELECT id FROM workflow_runs
-			                 WHERE status IN ('complete', 'canceled', 'interrupted'))
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "workflow_verdict_operations",
+		query: retainWorkflowVerdictOperationsSQL,
 	},
 	{
-		name: "workflow_commands",
-		query: `DELETE FROM workflow_commands WHERE (run_id, source_revision) IN (
-			SELECT run_id, source_revision FROM workflow_commands WHERE committed_at < ?
-			  AND run_id IN (SELECT id FROM workflow_runs
-			                 WHERE status IN ('complete', 'canceled', 'interrupted'))
-			ORDER BY committed_at, run_id, source_revision LIMIT ?
-		)`,
+		name:  "workflow_commands",
+		query: retainWorkflowCommandsSQL,
 	},
 	{
-		name: "workflow_start_operations",
-		query: `DELETE FROM workflow_start_operations WHERE rowid IN (
-			SELECT rowid FROM workflow_start_operations WHERE committed_at < ?
-			  AND workflow_run_id IN (SELECT id FROM workflow_runs
-			                          WHERE status IN ('complete', 'canceled', 'interrupted'))
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "workflow_start_operations",
+		query: retainWorkflowStartOperationsSQL,
 	},
 	{
-		name: "workflow_teardown_operations",
-		query: `DELETE FROM workflow_teardown_operations WHERE rowid IN (
-			SELECT rowid FROM workflow_teardown_operations
-			WHERE status = 'complete' AND created_at < ?
-			  AND run_id IN (SELECT id FROM workflow_runs
-			                 WHERE status IN ('complete', 'canceled', 'interrupted'))
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "workflow_teardown_operations",
+		query: retainWorkflowTeardownOperationsSQL,
 	},
 	{
-		name: "approval_operations",
-		query: `DELETE FROM approval_operations WHERE rowid IN (
-			SELECT rowid FROM approval_operations
-			WHERE status IN ('committed', 'rolled_back') AND created_at < ?
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "approval_operations",
+		query: retainApprovalOperationsSQL,
 	},
 	{
-		name: "rewind_operations",
-		query: `DELETE FROM rewind_operations WHERE rowid IN (
-			SELECT rowid FROM rewind_operations
-			WHERE status IN ('committed', 'rolled_back', 'diverged') AND created_at < ?
-			ORDER BY rowid LIMIT ?
-		)`,
+		name:  "rewind_operations",
+		query: retainRewindOperationsSQL,
 	},
 }
+
+//go:embed retention/prompt_submissions.sql
+var retainPromptSubmissionsSQL string
+
+//go:embed retention/source_file_requests.sql
+var retainSourceFileRequestsSQL string
+
+//go:embed retention/source_mutations.sql
+var retainSourceMutationsSQL string
+
+//go:embed retention/editor_mutations.sql
+var retainEditorMutationsSQL string
+
+//go:embed retention/project_removals.sql
+var retainProjectRemovalsSQL string
+
+//go:embed retention/command_invocations.sql
+var retainCommandInvocationsSQL string
+
+//go:embed retention/worker_operations.sql
+var retainWorkerOperationsSQL string
+
+//go:embed retention/workflow_verdict_operations.sql
+var retainWorkflowVerdictOperationsSQL string
+
+//go:embed retention/workflow_commands.sql
+var retainWorkflowCommandsSQL string
+
+//go:embed retention/workflow_start_operations.sql
+var retainWorkflowStartOperationsSQL string
+
+//go:embed retention/workflow_teardown_operations.sql
+var retainWorkflowTeardownOperationsSQL string
+
+//go:embed retention/approval_operations.sql
+var retainApprovalOperationsSQL string
+
+//go:embed retention/rewind_operations.sql
+var retainRewindOperationsSQL string
 
 func purgeOperationJournals(ctx context.Context, sqlDB Handle, now time.Time, retention time.Duration, batchSize int) (map[string]int64, error) {
 	if retention <= 0 {

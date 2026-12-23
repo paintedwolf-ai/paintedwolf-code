@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestBundledApprovalReversibilityExhaustive(t *testing.T) {
@@ -214,5 +215,100 @@ func TestMultiRootRejectsAnUnknownTool(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no_such_tool") {
 		t.Fatalf("error should name the tool: %v", err)
+	}
+}
+
+// Command activity is one manifest's declaration: a second one is refused.
+func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "nativemanifest.Load", err)
+	if len(cfg.CommandActivity.Operations) == 0 || len(cfg.CommandActivity.Defaults) == 0 {
+		t.Fatalf("bundled manifests declare no command activity: %+v", cfg.CommandActivity)
+	}
+	if err := cfg.Absorb(nativemanifest.Config{CommandActivity: cfg.CommandActivity}); err == nil {
+		t.Fatal("command activity declared in two manifests was merged")
+	}
+}
+
+func TestToolPropertiesValidation(t *testing.T) {
+	known := func(tool string) bool {
+		return tool == "read" || tool == "terminal_send" || tool == "python" || tool == "verify"
+	}
+	valid := nativemanifest.Config{
+		Properties: nativemanifest.ToolProperties{
+			PaginatedArguments:   map[string][]string{"read": {"offset", "limit"}},
+			KeystrokeArg:         map[string]string{"terminal_send": "input"},
+			DisplayOnlyArgs:      map[string][]string{"python": {"purpose"}},
+			ProgramResultVersion: map[string]int{"verify": 2},
+		},
+	}
+	if err := valid.ValidatePaginatedArguments(known); err != nil {
+		t.Fatalf("valid paginated_arguments failed: %v", err)
+	}
+	if err := valid.ValidateKeystrokeArg(known); err != nil {
+		t.Fatalf("valid keystroke_arg failed: %v", err)
+	}
+	if err := valid.ValidateDisplayOnlyArgs(known); err != nil {
+		t.Fatalf("valid display_only_args failed: %v", err)
+	}
+	if err := valid.ValidateProgramResultVersion(known); err != nil {
+		t.Fatalf("valid program_result_version failed: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"paginated unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"unknown": {"offset"}}}}).ValidatePaginatedArguments(known), "unknown tool"},
+		{"paginated empty list", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {}}}}).ValidatePaginatedArguments(known), "requires at least one argument"},
+		{"paginated empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {" "}}}}).ValidatePaginatedArguments(known), "empty argument name"},
+		{"paginated dup arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {"offset", "offset"}}}}).ValidatePaginatedArguments(known), "duplicate argument"},
+		{"keystroke unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"unknown": "input"}}}).ValidateKeystrokeArg(known), "unknown tool"},
+		{"keystroke empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"terminal_send": " "}}}).ValidateKeystrokeArg(known), "empty argument name"},
+		{"display unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"unknown": {"purpose"}}}}).ValidateDisplayOnlyArgs(known), "unknown tool"},
+		{"version unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"unknown": 2}}}).ValidateProgramResultVersion(known), "unknown tool"},
+		{"version non-positive", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"verify": 0}}}).ValidateProgramResultVersion(known), "must be positive"},
+	}
+	for _, tc := range cases {
+		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want substring %q", tc.name, tc.err, tc.want)
+		}
+	}
+}
+
+func TestActivityEntryValidatesPresentation(t *testing.T) {
+	base := nativemanifest.ActivityEntry{
+		When:  nativemanifest.ActivityAlways,
+		Group: "Reading files",
+		Label: "Read file",
+		Phase: api.CommandActivityPhaseInspect,
+	}
+	for _, phase := range api.AllCommandActivityPhaseValues() {
+		for _, tier := range []int{0, 1, 2} {
+			entry := base
+			entry.Phase = phase
+			entry.HeadlineTier = tier
+			testutil.FailErr(t, "valid phase and headline_tier", entry.Validate())
+		}
+	}
+	for _, phase := range []api.CommandActivityPhase{"", "unknown_phase"} {
+		entry := base
+		entry.Phase = phase
+		if err := entry.Validate(); err == nil {
+			t.Fatalf("activity phase %q should be rejected", phase)
+		}
+	}
+	invalid := base
+	invalid.Subject = "unknown_subject"
+	if err := invalid.Validate(); err == nil {
+		t.Fatal("accepted undeclared activity subject")
+	}
+	for _, tier := range []int{-1, 3} {
+		entry := base
+		entry.HeadlineTier = tier
+		if err := entry.Validate(); err == nil {
+			t.Fatalf("headline_tier %d should be rejected", tier)
+		}
 	}
 }

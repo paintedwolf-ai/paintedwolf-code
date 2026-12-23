@@ -10,19 +10,20 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CheckCoverage blocks a rewind when checkpoint metadata shows host mutations
 // missing source authorship.
-func CheckCoverage(ctx context.Context, repository store.CheckpointRepository, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
+func CheckCoverage(ctx context.Context, repository References, p *project.Project, rootSession string, anchors []string, op *sourcerewind.Operation) error {
 	issues := []sourceledger.RewindIssue{}
 	for _, anchor := range anchors {
 		raw, err := repository.ReadCheckpointForRewind(ctx, rootSession, anchor)
-		if errors.Is(err, store.ErrCheckpointMissing) {
+		if errors.Is(err, checkpointrefs.ErrMissing) {
 			continue
 		}
 		if err != nil {
@@ -71,7 +72,7 @@ func CheckCoverage(ctx context.Context, repository store.CheckpointRepository, p
 				// The pre-image retains permissions for a deleted file.
 				for i := range op.Files {
 					f := &op.Files[i]
-					if f.Expected.State == "absent" && f.RootPath == man.ProjectDir && f.Target.Path == path && f.Target.SHA256 == entry.SHA256 {
+					if f.Expected.State == api.SourceVersionStateAbsent && f.RootPath == man.ProjectDir && f.Target.Path == path && f.Target.SHA256 == entry.SHA256 {
 						f.Mode = entry.Mode
 					}
 				}

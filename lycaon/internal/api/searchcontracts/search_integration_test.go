@@ -287,7 +287,7 @@ func TestHandleSearchKindCodeFansOut(t *testing.T) {
 	var resp wire.SearchResponse
 	testutil.FailErr(t, "decode", json.Unmarshal(rec.Body.Bytes(), &resp))
 	for _, hit := range resp.Hits {
-		if hit.HitKind == search.HitKindCode {
+		if hit.HitKind == wire.SearchHitKindCode {
 			return
 		}
 	}

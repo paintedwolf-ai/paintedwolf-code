@@ -93,9 +93,11 @@ func NewWorkersServer(t *testing.T) (*api.Server, *worker.SQLQueue) {
 	queue.SetWorkersConfig(workersCfg)
 	reg := project.NewSQLRegistry(database)
 	snap := &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)}
-	return api.NewServer(RequiredTestDeps(t, api.Dependencies{Core: api.CoreDependencies{
+	srv := api.NewServer(RequiredTestDeps(t, api.Dependencies{Core: api.CoreDependencies{
 		Database: database, Store: store, Projects: reg, Sessions: mgr}, Workflow: api.WorkflowDependencies{
-		Workers: queue, Tasks: tasks, Board: snap}}), nil, api.TestAPIToken), queue
+		Workers: queue, Tasks: tasks, Board: snap}}), nil, api.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
+	return srv, queue
 }
 
 func WithErrScanCoordinator(d *api.Dependencies) {

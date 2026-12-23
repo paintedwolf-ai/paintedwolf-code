@@ -3,6 +3,7 @@ package pricing
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 )
 
@@ -12,12 +13,16 @@ func RateTableFromDocument(doc *modelfeed.Document) RateTable {
 	if doc == nil {
 		return RateTable{Rates: rates, Status: StatusOK}
 	}
-	for _, kind := range modelfeed.MappedKinds() {
-		feedKey, ok := modelfeed.FeedKeyForKind(kind)
-		if !ok {
+	kinds, err := providerkind.Load()
+	if err != nil {
+		return RateTable{Rates: rates, Status: StatusOK}
+	}
+	for _, kind := range kinds.Names() {
+		spec, _ := kinds.Lookup(kind)
+		if spec.FeedKey == "" {
 			continue
 		}
-		provider, ok := doc.Provider(feedKey)
+		provider, ok := doc.Provider(spec.FeedKey)
 		if !ok {
 			continue
 		}

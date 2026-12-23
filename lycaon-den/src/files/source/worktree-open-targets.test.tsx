@@ -189,6 +189,7 @@ describe("worktree and revision open targets", () => {
       fileEdits: [
         fileEditPreviewFixture({
           path: "/repos/wt-worker/src/app.ts",
+          checkout: { root_id: ROOT_ID, worktree_id: WORKER_WT, path: "src/app.ts" },
           before: "export const v = 1;\n",
           after: "export const v = 2;\n",
         }),
@@ -244,6 +245,7 @@ describe("worktree and revision open targets", () => {
     if (!workerBuf) throw new Error("expected worker buffer");
     const localTarget = fileOpenTarget(workerBuf, ROOTS, 12, undefined, PROJECT_ID);
     expect(localTarget?.absolutePath).toBe("/repos/wt-worker/src/app.ts");
+    expect(localTarget?.worktreeId).toBe(WORKER_WT);
     expect(localTarget?.projectRoots).toContain("/repos/wt-worker");
   });
 

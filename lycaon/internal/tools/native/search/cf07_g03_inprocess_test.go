@@ -145,13 +145,13 @@ func TestCF07G03InProcessBudgetsAndRefusals(t *testing.T) {
 			t.Fatalf("G03-INC-02 unexpected result: status=%d stdout=%q stderr=%q terminal=%v",
 				r.result.Status, r.stdout, r.stderr, r.result.Terminal)
 		}
-		if r.result.StopCode != "" {
+		if !r.result.StopCode.IsZero() {
 			t.Fatalf("G03-INC-02 expected empty stop_code, got %q", r.result.StopCode)
 		}
 		summary.INC02PartialStdoutExit = true
 		summary.INC02Terminal = string(r.result.Terminal)
 		summary.INC02Complete = r.result.Complete
-		summary.INC02StopCode = r.result.StopCode
+		summary.INC02StopCode = r.result.StopCode.String()
 	})
 
 	encoded, err := json.Marshal(summary)

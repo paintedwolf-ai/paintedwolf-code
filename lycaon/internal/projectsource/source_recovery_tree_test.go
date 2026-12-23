@@ -96,14 +96,14 @@ func TestRetainedTreeRenameFailureDistinguishesPublication(t *testing.T) {
 			}
 			if published {
 				var applied *sourceeffect.AppliedError
-				if !errors.As(err, &applied) || row.Status != sourceMutationCommitted {
+				if !errors.As(err, &applied) || row.Status != SourceMutationCommitted {
 					t.Fatalf("applied flush failure lost settlement: status=%s error=%v", row.Status, err)
 				}
 				service.Effects.relocate = fseffect.RelocateGuarded
 				undoHistoryHead(t, service, project, id)
 			} else {
 				var unavailable *sourceeffect.RecoveryUnavailableError
-				if !errors.As(err, &unavailable) || row.Status != sourceMutationFailed || nativeTrashReceiptRecorded(&row.Plan) || row.Plan.RecoveryID != "" || row.Plan.RecoveryCount != 0 {
+				if !errors.As(err, &unavailable) || row.Status != SourceMutationFailed || nativeTrashReceiptRecorded(&row.Plan) || row.Plan.RecoveryID != "" || row.Plan.RecoveryCount != 0 {
 					t.Fatalf("unperformed rename kept a recovery claim: plan=%+v status=%s error=%v", row.Plan, row.Status, err)
 				}
 				state, stateErr := service.History.State(t.Context(), project.ID)

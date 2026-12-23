@@ -2,11 +2,7 @@ package guard
 
 import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-)
-
-const (
-	workerCancelTerminalCode   = "WORKER_CANCEL_TERMINAL"
-	overlayPromoteNotFoundCode = "OVERLAY_PROMOTE_NOT_FOUND"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // OverlayIntegratePending reports whether write overlays still await promote or reject.
@@ -21,7 +17,7 @@ func OverlayIntegrateRejectEndsToolLoop(rejectCode string, implState surface.Imp
 		return false
 	}
 	switch rejectCode {
-	case workerCancelTerminalCode, overlayPromoteNotFoundCode:
+	case policycode.WorkerCancelTerminal.String(), policycode.OverlayPromoteNotFound.String():
 		return true
 	default:
 		return false

@@ -2,8 +2,9 @@
 import hashlib
 import json
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 
+from . import records
 from .admission import validate_request, validate_scope
 from .publication import encoded, validate_availability, withdraw as retract
 from .r2 import R2Transport
@@ -29,13 +30,13 @@ def prepare(distribution, *, rehearsal=False, policy=None, cache_prefix='nix-cac
     backend = backend_factory({'mode': mode, 'cache_prefix': cache_prefix})
     rows = []
     for bad in distribution['bad_versions']:
-        for system in SYSTEMS.values():
+        for system in nix_systems().values():
             name = f'release-records/{bad}/{system}.json'
             raw, marker = backend.read(name), backend.read(name + '.withdrawn')
             request = validate_availability(json.loads(raw), policy)['request'] if raw is not None else None
             if marker is not None:
                 control = json.loads(marker)
-                if (not isinstance(control, dict) or set(control) != {'schema_version', 'request', 'withdrawn'}
+                if (not isinstance(control, dict) or set(control) != records.Withdrawal.__required_keys__
                         or type(control['schema_version']) is not int or control['schema_version'] != 1 or control['withdrawn'] is not True):
                     raise ValueError('cache withdrawal control is inconsistent')
                 if request is not None and control['request'] != request:
@@ -71,7 +72,7 @@ def apply(prepared, *, rehearsal=False, policy=None, backend_factory=None, withd
         raise ValueError("cache halt requires typed distinct release identities")
     for bad in prepared["bad_versions"]:
         parse(bad)
-    expected = {(bad, system) for bad in prepared['bad_versions'] for system in SYSTEMS.values()}
+    expected = {(bad, system) for bad in prepared['bad_versions'] for system in nix_systems().values()}
     seen = set()
     for row in prepared['rows']:
         if not isinstance(row, dict) or set(row) != {"version", "system", "action", "request", "record_sha256", "withdrawn_sha256"}:
@@ -97,7 +98,7 @@ def apply(prepared, *, rehearsal=False, policy=None, backend_factory=None, withd
     for row in prepared["rows"]:
         name = f"release-records/{row['version']}/{row['system']}.json"
         marker = backend.read(name + '.withdrawn')
-        completed = encoded({'schema_version': 1, 'request': row['request'], 'withdrawn': True})
+        completed = encoded(records.Withdrawal(schema_version=1, request=row['request'], withdrawn=True))
         if (identity(backend.read(name)) != row['record_sha256']
                 or identity(marker) != row['withdrawn_sha256'] and not (row['action'] == 'withdraw' and marker == completed)):
             raise ValueError('cache availability changed after complete halt preparation')
@@ -108,5 +109,5 @@ def apply(prepared, *, rehearsal=False, policy=None, backend_factory=None, withd
         if row['action'] == 'withdraw':
             selected = row['request']
             withdraw(selected, authorize=lambda value, selected=selected: value == selected, backend_factory=backend_factory)
-        result.append({'version': row['version'], 'system': row['system'], 'action': row['action']})
+        result.append(records.withdrawal_action(row))
     return result

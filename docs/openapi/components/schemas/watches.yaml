@@ -1,7 +1,14 @@
 components:
   schemas:
+    DefaultWorkflowId:
+      x-wire-constant: true
+      x-go-name: DefaultWorkflowID
+      description: The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+      type: string
+      const: default
     WatchCalendarSchedule:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
       - days
@@ -33,27 +40,14 @@ components:
             pattern: '^\d{2}:\d{2}$'
     WatchCondition:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
       - kind
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - process_done
-          - process_output
-          - next_worker_done
-          - all_workers_idle
-          - overlay_promote_pending
-          - worker_decision_needed
-          - worker_failed
-          - scan_done
-          - http_ready
-          - port_ready
-          - timer
-          - file_change
-          - git_ref
+          $ref: watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
         process_id:
           type: string
           pattern: '^[A-Za-z0-9:._-]+$'
@@ -71,14 +65,20 @@ components:
           type: integer
           minimum: 1
           maximum: 65535
+        time_zone:
+          type: string
+          minLength: 1
         delay_ms:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 1
         at:
           type: string
-          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$'
+          description: A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$'
         every_minutes:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 15
@@ -106,10 +106,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - git_ref
-          - file_change
+          $ref: watch-condition-kind.generated.yaml#/components/schemas/WatchGateKind
         root_id:
           type: string
           pattern: '^[A-Za-z0-9:._-]+$'
@@ -128,10 +125,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - new_chat
-          - existing_chat
+          $ref: standing-watch-target-kind.generated.yaml#/components/schemas/StandingWatchTargetKind
         session_id:
           type: string
           format: uuid
@@ -151,6 +145,7 @@ components:
           minLength: 1
     AgentStandingDraft:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
       - name
@@ -233,6 +228,7 @@ components:
           format: date-time
     AgentWatch:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
       - watch_id
@@ -279,6 +275,8 @@ components:
           type: string
         conditions:
           type: array
+          minItems: 1
+          maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
         condition_summary:
@@ -336,6 +334,8 @@ components:
       x-go-generate: true
       type: object
       required:
+      - sequence
+      - watch_state
       - run_id
       - watch_id
       - watch_name
@@ -348,6 +348,17 @@ components:
       - created_at
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        watch_state:
+          $ref: './watch-run-watch-state.generated.yaml#/components/schemas/WatchRunWatchState'
+        reserved_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
         run_id:
           type: string
           format: uuid
@@ -464,6 +475,7 @@ components:
         workflow_id:
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           type: string
           pattern: '^[A-Za-z0-9:._/-]{0,160}$'
@@ -475,6 +487,10 @@ components:
           maximum: 100000000000
         allow_unpriced:
           type: boolean
+        daily_reset_at:
+          type: string
+          format: date-time
+          description: UTC instant when the current run allowance resets.
         daily_run_cap:
           type: integer
           minimum: 1
@@ -495,6 +511,7 @@ components:
           - person
           - consecutive_failures
           - target_unavailable
+          - source_unavailable
           - owner_access_revoked
           - null
         kept_from:
@@ -557,16 +574,32 @@ components:
         standing_watch:
           x-go-pointer: true
           $ref: '#/components/schemas/StandingWatch'
-    ProjectWatchListResponse:
+    ProjectWatchSnapshot:
+      description: |
+        Watches and recent runs share an event position for reconciliation.
+        The owner filter selects watches. Agent-only snapshots return an
+        empty runs array. Spend estimates include all enabled standing watches in the project.
       x-go-generate: true
       type: object
       required:
+      - sequence
+      - runs
       - watches
       - daily_spend_cap_nano_usd
       - has_unpriced_standing_watch
       - enabled_standing_total
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        runs:
+          description: Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchRun'
         watches:
           type: array
           items:
@@ -606,6 +639,7 @@ components:
           type: string
     CreateStandingWatchRequest:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
       - name
@@ -631,6 +665,7 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -640,10 +675,13 @@ components:
         workflow_id:
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
@@ -651,6 +689,7 @@ components:
         allow_unpriced:
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -700,10 +739,11 @@ components:
           x-go-pointer: true
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
           x-go-pointer: true
           type: integer
@@ -724,10 +764,7 @@ components:
           minLength: 1
         state:
           x-go-pointer: true
-          type: string
-          enum:
-          - enabled
-          - paused
+          $ref: standing-watch-update-state.generated.yaml#/components/schemas/StandingWatchUpdateState
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -769,10 +806,14 @@ components:
           maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
+        clear_gate:
+          type: boolean
+          description: Clear the replacement gate. Do not send a gate with this option.
         gate:
           x-go-pointer: true
           $ref: '#/components/schemas/WatchGate'
         min_gap_minutes:
+          x-go-pointer: true
           type: integer
           minimum: 15
           maximum: 1440
@@ -782,17 +823,22 @@ components:
         workflow_id:
           type: string
           pattern: '^[A-Za-z0-9@._/-]{1,128}$'
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
+          x-go-pointer: true
           type: string
-          pattern: '^[A-Za-z0-9:._/-]{1,160}$'
+          pattern: '^[A-Za-z0-9:._/-]{0,160}$'
         run_spend_limit_nano_usd:
+          x-go-pointer: true
           type: integer
           format: int64
           minimum: 100000000
           maximum: 100000000000
         allow_unpriced:
+          x-go-pointer: true
           type: boolean
         daily_run_cap:
+          x-go-pointer: true
           type: integer
           minimum: 1
           maximum: 96
@@ -800,8 +846,13 @@ components:
           type: string
           minLength: 1
         revision:
+          description: Required when replacing a standing watch. Use the revision reviewed by the person.
           type: integer
           minimum: 1
+        enable:
+          description: Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+          type: boolean
+          x-go-pointer: true
     KeepWatchResponse:
       x-go-generate: true
       type: object
@@ -850,6 +901,7 @@ components:
       x-go-generate: true
       type: object
       required:
+      - sequence
       - action
       - watch_id
       - owner_kind
@@ -857,6 +909,11 @@ components:
       - revision
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
         action:
           type: string
           enum:

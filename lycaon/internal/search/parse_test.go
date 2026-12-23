@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestParseQueryImplicitAnd(t *testing.T) {
@@ -105,7 +107,7 @@ func TestParseQueryProjectScopeToken(t *testing.T) {
 	// project:current names the origin project, so a query without one is refused.
 	_, err = CompileQuery("project:current kind:web", CompileContext{})
 	pe := &ParseError{}
-	if !errors.As(err, &pe) || pe.Kind != ParseErrInvalidValue || pe.Field != "project" {
+	if !errors.As(err, &pe) || pe.Kind != api.SearchParseErrorKindInvalidValue || pe.Field != "project" {
 		t.Fatalf("compile without origin = %v, want an invalid project value", err)
 	}
 }
@@ -250,7 +252,7 @@ func TestEmptyQuotedTermIsDropped(t *testing.T) {
 func TestFilterErrorsStillPointAtTheField(t *testing.T) {
 	_, err := ParseQuery("alpha kind:")
 	pe := &ParseError{}
-	if err == nil || !errors.As(err, &pe) || pe.Kind != ParseErrEmptyValue || pe.Field != "kind" {
+	if err == nil || !errors.As(err, &pe) || pe.Kind != api.SearchParseErrorKindEmptyValue || pe.Field != "kind" {
 		t.Fatalf("err = %v", err)
 	}
 }

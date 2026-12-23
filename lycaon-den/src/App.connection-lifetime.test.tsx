@@ -13,7 +13,6 @@ vi.mock("./platform/runtime.ts", async (original) => ({
   usesCustomWindowChrome: () => false,
   tauriDragRegionProps: () => ({}),
   tauriPlatform: () => null,
-  detectedPlatform: () => null,
 }));
 vi.mock("./files/documents/document-outbox-relay.ts", () => ({
   startDocumentOutboxRelay: () => { const stop = vi.fn(); updates.relays.push(stop); return stop; },

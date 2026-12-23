@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -135,7 +136,7 @@ func TestPatchDryRunChangesNothingAndReportsTheSameHunks(t *testing.T) {
 	files := map[string]string{"f.txt": "zero\n" + strings.Replace(tenLines, "nine", "nine changed", 1), "fix.diff": twoHunkDiff}
 	h := newHarness(t, files)
 	dry := h.run("", "patch", "--dry-run", "-p1", "-i", "fix.diff")
-	if dry.result.Status != 1 || dry.result.EffectCertainty != toolcontract.NoEffect || h.read("f.txt") != files["f.txt"] {
+	if dry.result.Status != 1 || dry.result.EffectCertainty != toolcontract.EffectNone || h.read("f.txt") != files["f.txt"] {
 		t.Fatalf("dry run = %+v, f.txt=%q", dry.result, h.read("f.txt"))
 	}
 	real := h.run("", "patch", "-p1", "-i", "fix.diff")
@@ -175,7 +176,7 @@ func TestPatchRefusesAFileChangedAfterCapture(t *testing.T) {
 	}
 	r := h.run("", "patch", "-p1", "-i", "fix.diff")
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || r.result.StopCode != "COMMAND_REVISION_CONFLICT" {
+	if reject == nil || reject.Code != policycode.CommandRevisionConflict || r.result.StopCode != policycode.CommandRevisionConflict {
 		t.Fatalf("stale target = %+v %v", r.result, r.err)
 	}
 	if h.read("g.txt") != "edited by the user\n" || h.read("f.txt") != strings.Replace(tenLines, "two", "TWO", 1) || r.result.EffectCertainty != toolcontract.EffectCompleted {
@@ -191,7 +192,7 @@ func TestPatchRefusesBinaryAndUnsupportedForms(t *testing.T) {
 	prefix, _, _ := strings.Cut(threeFiles, "diff --git a/new")
 	h := newHarness(t, map[string]string{"a.txt": "one\ntwo\nthree\n", "fix.diff": prefix + binary})
 	r := h.run("", "patch", "-p1", "-i", "fix.diff")
-	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || r.result.EffectCertainty != toolcontract.NoEffect {
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("binary = %+v %v", r.result, r.err)
 	}
 	if h.read("a.txt") != "one\ntwo\nthree\n" || !h.absent("b.bin") {
@@ -199,7 +200,7 @@ func TestPatchRefusesBinaryAndUnsupportedForms(t *testing.T) {
 	}
 	for _, words := range [][]string{{"patch", "-b"}, {"patch", "--merge"}, {"patch", "-o", "out"}} {
 		r := h.run(threeFiles, words...)
-		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandOptionUnsupported {
 			t.Fatalf("%v = %v", words, r.err)
 		}
 	}
@@ -215,7 +216,7 @@ func TestPatchRefusesPathsOutsideTheAttachedFolders(t *testing.T) {
 	prefix, _, _ := strings.Cut(threeFiles, "diff --git a/new")
 	diff := prefix + "--- /dev/null\n+++ " + outside + "/x.txt\n@@ -0,0 +1 @@\n+escape\n"
 	r := h.run(diff, "patch", "-p0")
-	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || r.result.Terminal != toolcontract.ProducerRefused {
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.SurveyPathEscape || r.result.Terminal != toolcontract.ProducerRefused {
 		t.Fatalf("outside path = %+v %v", r.result, r.err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "x.txt")); !os.IsNotExist(err) {

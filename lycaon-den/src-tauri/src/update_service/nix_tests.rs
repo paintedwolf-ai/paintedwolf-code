@@ -38,12 +38,11 @@ fn upstream_feed_transitions_cannot_claim_a_nix_source_check_or_grant_mutation()
         assert!(!state.capabilities.can_download);
         assert!(!state.capabilities.can_restart_to_update);
         assert!(!state.capabilities.can_install_automatically);
-        assert!(state
-            .package
-            .as_ref()
-            .unwrap()
-            .update_command
-            .starts_with("Update the Nix"));
+        assert_eq!(state.package.as_ref().unwrap().family, PackageFamily::Nix);
+        assert_eq!(
+            state.package.as_ref().unwrap().update_command,
+            PackageFamily::Nix.update_command("painted-wolf-code")
+        );
     }
     assert_eq!(state.discovery, Discovery::UpToDate);
     assert!(state.candidate.is_none());

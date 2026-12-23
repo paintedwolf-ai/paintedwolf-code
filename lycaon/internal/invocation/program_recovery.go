@@ -2,6 +2,7 @@ package invocation
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"time"
 
@@ -51,7 +52,7 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 	if _, err := tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=?,settled_at=? WHERE program_id=? AND session_id=? AND state='running'`, detailReference, at, programID, sessionID); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE invocation_programs SET state='interrupted',status_code=NULL,stop_code='TOOL_OWNER_INTERRUPTED',detail_ref=?,settled_at=? WHERE id=? AND state IN ('running','waiting') AND parent_receipt_id IN (SELECT id FROM invocation_receipts WHERE session_id=?)`, detailReference, at, programID, sessionID)
+	result, err := tx.ExecContext(ctx, interruptProgramSQL, detailReference, at, programID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -69,7 +70,7 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 // is itself durable recovery detail when boot has no separate output body.
 func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailReference, at string) (int64, error) {
 	detail := `CASE WHEN ?='' THEN 'invocation:'||parent_receipt_id ELSE ? END`
-	_, err := tx.ExecContext(ctx, `UPDATE invocation_program_executions SET state='interrupted',status_code=NULL,host_stop_code='TOOL_OWNER_INTERRUPTED',output_publishable=0,complete=0,publication_eligible=0,effect_certainty='unknown',detail_ref=COALESCE((SELECT `+detail+` FROM invocation_programs p WHERE p.id=program_id),''),settled_at=? WHERE state IN ('prepared','waiting','running') AND program_id IN (SELECT p.id FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE (?='' OR r.session_id=?))`, detailReference, detailReference, at, sessionID, sessionID)
+	_, err := tx.ExecContext(ctx, `UPDATE invocation_program_executions SET state='interrupted',status_code=NULL,host_stop_code='TOOL_OWNER_INTERRUPTED',output_publishable=0,complete=0,publication_eligible=0,effect_certainty='unknown',detail_ref=COALESCE((SELECT `+detail+interruptExecutionRowsSQL, detailReference, detailReference, at, sessionID, sessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -77,7 +78,7 @@ func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailRefe
 	if err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE invocation_programs SET state='interrupted',status_code=NULL,stop_code='TOOL_OWNER_INTERRUPTED',detail_ref=`+detail+`,settled_at=? WHERE state IN ('running','waiting') AND parent_receipt_id IN (SELECT id FROM invocation_receipts WHERE (?='' OR session_id=?))`, detailReference, detailReference, at, sessionID, sessionID)
+	result, err := tx.ExecContext(ctx, `UPDATE invocation_programs SET state='interrupted',status_code=NULL,stop_code='TOOL_OWNER_INTERRUPTED',detail_ref=`+detail+interruptProgramRowsSQL, detailReference, detailReference, at, sessionID, sessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -122,9 +123,21 @@ func (r *SQLRecorder) MarkUntaken(ctx context.Context, programID, nodeID string)
 	if r == nil || r.database == nil {
 		return fmt.Errorf("invocation recorder is not configured")
 	}
-	result, err := r.database.ExecContext(ctx, `UPDATE invocation_program_nodes SET state='untaken' WHERE program_id=? AND node_id=? AND state='not_started' AND EXISTS (SELECT 1 FROM invocation_programs p WHERE p.id=program_id AND p.state IN ('running','waiting'))`, programID, nodeID)
+	result, err := r.database.ExecContext(ctx, markUntakenSQL, programID, nodeID)
 	if err != nil {
 		return err
 	}
 	return oneProgramTransition(result)
 }
+
+//go:embed mark_untaken.sql
+var markUntakenSQL string
+
+//go:embed interrupt_program.sql
+var interruptProgramSQL string
+
+//go:embed interrupt_program_rows.sql
+var interruptProgramRowsSQL string
+
+//go:embed interrupt_execution_rows.sql
+var interruptExecutionRowsSQL string

@@ -12,8 +12,12 @@ import os
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from linux_release.payload import load as load_payload
+
 INSTALL_ROOT = "opt/painted-wolf-code"
-FIRST_PARTY = ("painted-wolf-code", "pw", "pw-logs", "pw-document-core", "bialy", "nativegen", "pw-vault-identity")
+PAYLOAD = load_payload()
+FIRST_PARTY = (PAYLOAD["application"], *PAYLOAD["helpers"])
 CHUNK = 1 << 20
 
 

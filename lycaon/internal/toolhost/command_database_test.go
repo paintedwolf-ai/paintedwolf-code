@@ -14,9 +14,9 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -427,18 +427,16 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
 	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, LimitedFiles: 3, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "hints", err)
 	// A stop that leaves the saved state unverified must reach the person;
 	// every other database stop stays quiet.
 	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
-		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
+		code, visibility := policycode.CommandDatabaseStopped, api.ToolResultUiVisibilityBenign
 		if unverified[kind] {
-			code, visibility = DatabaseStateUnverifiedCode, api.ToolResultUiVisibilityNormal
+			code, visibility = policycode.CommandDatabaseStateUnverified, api.ToolResultUiVisibilityNormal
 		}
-		if got := guidance.UiVisibilityForCode(hints, stop.Code); got != visibility {
+		if got := stop.Code.UIVisibility(); got != visibility {
 			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)
 		}
 		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||

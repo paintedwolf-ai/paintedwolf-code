@@ -1,16 +1,10 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import {
-  DEFAULT_CONTEXT_NAV_VISIBLE,
-  SETUP_REVISION,
-  type DenLayoutPrefs,
-  type DenOnboardingPrefs,
-  type ContextNavItemId,
-} from "../shared/app-state-types.ts";
+import { DEFAULT_CONTEXT_NAV_VISIBLE, SETUP_REVISION, type DenLayoutPrefs, type DenOnboardingPrefs } from "../shared/app-state-types.ts";
 import {
   APP_STATE_STORAGE_KEY,
   APP_STATE_STORAGE_SLICE_PREFIX,
@@ -39,13 +33,16 @@ import type {
   WorkflowListResponse,
   WorkflowRun,
 } from "../src/api/types.ts";
+import { type ContextNavItemId } from "../shared/shell-vocabulary.generated.ts";
 
 const tier = process.env.PLAYWRIGHT_E2E;
 const runWeb = tier === "web" || tier === "desktop";
 
 let appStateSeedSequence = 0;
-const createdProjects = new WeakMap<APIRequestContext, Set<string>>();
-const createdTempDirs = new WeakMap<APIRequestContext, Set<string>>();
+const fixtureResources = new WeakMap<APIRequestContext, {
+  projects: Set<string>;
+  tempDirs: Set<string>;
+}>();
 
 /** A renderer held by a synchronous or microtask loop never yields; the fixture timeout ends that run. */
 async function assertRendererYields(page: Page): Promise<void> {
@@ -234,7 +231,7 @@ export function e2eUniqueLabel(prefix: string): string {
 
 /** Registers a project the UI created so the fixture deletes it with the API-created ones. */
 export function trackCreatedProject(request: APIRequestContext, projectId: string): void {
-  createdProjects.get(request)?.add(projectId);
+  fixtureResources.get(request)?.projects.add(projectId);
 }
 
 export async function apiListProjects(
@@ -384,12 +381,35 @@ export async function seedFirstRunUnset(page: Page) {
   });
 }
 
-const stableAppStateE2e = livenessE2e.extend<{ stableAppState: void; requiresDefaultModel: boolean }>({
+/** Desktop and web requests share one cleanup scope per test. */
+export const projectE2e = livenessE2e.extend<{ projectResources: void }>({
+  projectResources: [
+    async ({ page, request }, use) => {
+      const resources = { projects: new Set<string>(), tempDirs: new Set<string>() };
+      fixtureResources.set(request, resources);
+      fixtureResources.set(page.request, resources);
+      try {
+        await use();
+      } finally {
+        fixtureResources.delete(request);
+        fixtureResources.delete(page.request);
+        try {
+          for (const id of [...resources.projects].reverse()) await apiRemoveProject(request, id);
+        } finally {
+          for (const dir of [...resources.tempDirs].reverse()) {
+            rmSync(dir, { recursive: true, force: true });
+          }
+        }
+      }
+    },
+    { auto: true },
+  ],
+});
+
+const stableAppStateE2e = projectE2e.extend<{ stableAppState: void; requiresDefaultModel: boolean }>({
   requiresDefaultModel: [true, { option: true }],
   stableAppState: [
     async ({ page, request, requiresDefaultModel }, use) => {
-      createdProjects.set(request, new Set());
-      createdTempDirs.set(request, new Set());
       if (process.env.LYCAON_LLM_MANUAL === "1") {
         const { apiUrl, token } = apiConfig();
         const response = await request.post(`${apiUrl}/harness/llm/auto`, {
@@ -401,20 +421,7 @@ const stableAppStateE2e = livenessE2e.extend<{ stableAppState: void; requiresDef
       if (requiresDefaultModel) await apiEnsureDefaultModel(request);
       // Shell specs start after setup with contextual tips disabled.
       await seedAppState(page);
-      try {
-        await use();
-      } finally {
-        try {
-          const ids = [...(createdProjects.get(request) ?? [])].reverse();
-          for (const id of ids) await apiRemoveProject(request, id);
-        } finally {
-          createdProjects.delete(request);
-          for (const dir of [...(createdTempDirs.get(request) ?? [])].reverse()) {
-            rmSync(dir, { recursive: true, force: true });
-          }
-          createdTempDirs.delete(request);
-        }
-      }
+      await use();
     },
     { auto: true },
   ],
@@ -451,7 +458,7 @@ export async function apiCreateProjectWithRoot(
   });
   expect(res.ok()).toBeTruthy();
   const project = (await res.json()) as Project;
-  createdProjects.get(request)?.add(project.id);
+  fixtureResources.get(request)?.projects.add(project.id);
   return project;
 }
 
@@ -459,10 +466,18 @@ export function e2eTempDir(
   request: APIRequestContext,
   prefix: string,
 ): string {
+  const resources = fixtureResources.get(request);
+  if (!resources) throw new Error("Temporary project directories require a registered fixture request.");
   const base = process.env.LYCAON_E2E_STATE_DIR?.trim() || tmpdir();
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(path.join(base, `${prefix}-`));
-  createdTempDirs.get(request)?.add(dir);
+  resources.tempDirs.add(dir);
+  return dir;
+}
+
+function e2eFixtureCopy(request: APIRequestContext): string {
+  const dir = e2eTempDir(request, "e2e-fixture");
+  cpSync(E2E_FIXTURE_PROJECT, dir, { recursive: true });
   return dir;
 }
 
@@ -741,7 +756,7 @@ export async function openNewChatSession(page: Page): Promise<string> {
 export async function bootstrapActiveProject(
   page: Page,
   request: APIRequestContext,
-  rootPath = E2E_FIXTURE_PROJECT,
+  rootPath = e2eFixtureCopy(request),
   name = e2eUniqueLabel("E2E"),
   opts?: {
     contextNav?: { visible?: string[] };
@@ -774,13 +789,7 @@ export async function bootstrapChatSession(
   },
 ) {
   const req = request ?? page.request;
-  const project = await bootstrapActiveProject(
-    page,
-    req,
-    E2E_FIXTURE_PROJECT,
-    e2eUniqueLabel("E2E"),
-    opts,
-  );
+  const project = await bootstrapActiveProject(page, req, undefined, undefined, opts);
   await openEmptyChat(page);
   return project;
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -395,7 +397,9 @@ func denyOutsideRead(t *testing.T, path string) (string, *guidance.Refusal, *hit
 	mgr := &denyingHITL{guidance: "Use the read tool and summarize the current file instead."}
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	reg := tools.NewDefaultRegistry()
+	executed := false
 	if err := reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		executed = true
 		return "ok", nil
 	}); err != nil {
 		contractcheck.FailErr(t, "register read", err)
@@ -405,13 +409,40 @@ func denyOutsideRead(t *testing.T, path string) (string, *guidance.Refusal, *hit
 	exec.Approvals.SetApprovalOutcomeRenderer(loadOutcomeRenderer(t))
 
 	root := t.TempDir()
-	_, err = exec.Invoke(context.Background(), "read", map[string]any{"path": path}, tools.ToolContext{
+	tc := tools.ToolContext{
 		Source: tools.InvocationSource{
 			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: root, IsPrimary: true}},
 			ActiveRootID: "r1",
 		},
 		Identity: tools.InvocationIdentity{SessionID: "sess-1", Agent: "implement"},
-	})
+	}
+	schemas, err := toolschema.LoadBundled()
+	contractcheck.FailErr(t, "load review schemas", err)
+	exec.Metadata.SetToolSchemas(schemas)
+	active := schemas
+	exec.Metadata.SetToolSchemaSource(func(context.Context, string) *toolschema.Config { return active })
+	for _, invalid := range []struct {
+		schemas *toolschema.Config
+		args    map[string]any
+		code    policycode.Code
+	}{
+		{schemas, map[string]any{"path": path, "unknown": path}, policycode.ToolArgsInvalid},
+		{nil, map[string]any{"path": path}, policycode.ToolOwnerFailed},
+		{toolschema.ConfigFromEntries(nil), map[string]any{"path": path}, policycode.ToolOwnerFailed},
+	} {
+		active = invalid.schemas
+		_, invokeErr := exec.Invoke(t.Context(), "read", invalid.args, tc)
+		reject := toolrejection.AsToolReject(invokeErr)
+		if reject == nil || reject.Code != invalid.code || executed || mgr.request.Decision != nil || len(gate.ListGrants(tc.Identity.SessionID)) != 0 {
+			t.Fatalf("unreviewable read: rejection %v execution %v checkpoint %v", invokeErr, executed, mgr.request.Decision)
+		}
+	}
+	active = schemas
+	_, err = exec.Invoke(t.Context(), "read", map[string]any{"path": path}, tc)
+	if executed || len(gate.ListGrants(tc.Identity.SessionID)) != 0 {
+		t.Fatal("denied read executed or retained authority")
+	}
+
 	if err == nil {
 		t.Fatal("expected the denied approval to fail the invocation")
 	}
@@ -466,8 +497,8 @@ func TestDeniedMissingOutsidePathMatchesExistingPathByteForByte(t *testing.T) {
 			t.Fatalf("refusal lost its structured cause: %q", text)
 		}
 		return transcript{
-			Body: refusal.Body, Outcome: refusal.Facts.Outcome, Codes: refusal.Facts.Codes,
-			Feedback: refusal.Facts.Feedback, RejectCode: reject.Code, Observation: reject.Observation,
+			Body: refusal.Body, Outcome: refusal.Facts.Outcome, Codes: policycode.Strings(refusal.Facts.Codes),
+			Feedback: refusal.Facts.Feedback, RejectCode: reject.Code.String(), Observation: reject.Observation,
 			Data: reject.Data, FailureClass: reject.FailureClass, Retryable: reject.Retryable,
 			OwnerRef: reject.OwnerRef, ErrorText: text,
 		}

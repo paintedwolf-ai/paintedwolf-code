@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from capture_storage import ledger_path
 from portable_command import harness, reporting
 from portable_command.contracts import load_suite
 from portable_command.test_portable_command_harness import FakeApp, FakeSSE
@@ -27,7 +28,7 @@ class ChunkedOutputFakeApp(FakeApp):
         return res
 
     def _handle_tool_calls(self, calls):
-        db = sqlite3.connect(self.directory / 'store.db')
+        db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid, name = tc['id'], tc['name']
             if name == 'command':

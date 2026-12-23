@@ -191,7 +191,7 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 	child := f.child(t)
 	advance("child start", func() { f.start(t, child) })
 	advance("child settlement", func() {
-		result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 		testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	})
 	advance("output attach", func() {

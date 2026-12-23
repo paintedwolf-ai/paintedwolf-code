@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,6 +45,12 @@ func (scopedPlaybookMatcher) MatchForAgent(agentID, _, _ string) ([]string, erro
 }
 
 func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T) {
+	t.Run("workflow leg", func(t *testing.T) { checkWorkerRecordContext(t, "api-leg") })
+	t.Run("worker without a leg", func(t *testing.T) { checkWorkerRecordContext(t, "") })
+}
+
+func checkWorkerRecordContext(t *testing.T, workID string) {
+	t.Helper()
 	sqlDB := testdbfixture.Open(t, "worker_context.db")
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-1", "parent-1", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
@@ -61,6 +69,7 @@ func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T
 		Charter:        api.WorkerTaskCharter{Goal: "build api"},
 		ChildSessionID: "child-1",
 		WorkflowRunID:  "run-1",
+		WorkflowWorkID: workID,
 		Files:          []string{"internal/api.go"},
 		Criteria:       []string{"file_modified: internal/api.go"},
 	})
@@ -84,7 +93,7 @@ func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T
 	sess := &api.Session{ID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer"}
 	got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 	testutil.FailErr(t, "build worker prompt context", err)
-	if got.LegID != "api-builder" || !got.RequiresIsolation || got.PhaseID != "execute" || got.WorkflowID != "implement" || got.TopologyPattern != "parallel" {
+	if got.LegID != workID || !got.RequiresIsolation || got.PhaseID != "execute" || got.WorkflowID != "implement" || got.TopologyPattern != "parallel" {
 		t.Fatalf("unexpected worker context: %+v", got)
 	}
 	if len(got.CompletionCriteria) != 1 || got.CompletionCriteria[0] != "file_modified: internal/api.go" {
@@ -195,5 +204,44 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 	}
 	if !called || got.AgentsMDMessage.Content != "worker policy" {
 		t.Fatalf("worker policy missing: called=%v message=%q", called, got.AgentsMDMessage.Content)
+	}
+}
+
+func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
+	schemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "load tool schemas", err)
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "skeptic", WorkspacePath: t.TempDir()}
+	check := func(want bool, offered ...string) {
+		t.Helper()
+		calls := 0
+		builder := &workercontext.CompositeWorkerContext{
+			Scans: digestScans{check: func(context.Context) { calls++ }},
+			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
+				return offered
+			}),
+			AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
+		}
+		got, err := builder.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+		testutil.FailErr(t, "build worker context", err)
+		if (calls > 0) != want || (len(got.ScanDigest) > 0) != want {
+			t.Fatalf("tools %v: lister calls = %d, digest entries = %d, want inspection = %v", offered, calls, len(got.ScanDigest), want)
+		}
+	}
+	check(false, toolcontract.ToolScanList)
+	check(false, toolcontract.ToolRead, toolcontract.ToolScanList)
+	inspectors := 0
+	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
+		props, _ := schemas.Tools[tool].Schema["properties"].(map[string]any)
+		_, acceptsIDs := props["scan_ids"]
+		check(acceptsIDs, tool)
+		check(acceptsIDs, toolcontract.ToolScanList, tool)
+		if acceptsIDs {
+			inspectors++
+		}
+	}
+	if inspectors == 0 {
+		t.Fatal("no scan drilldown accepts scan IDs")
 	}
 }

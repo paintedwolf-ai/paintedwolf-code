@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func compileErr(t *testing.T, query string) *ParseError {
@@ -21,7 +23,7 @@ func compileErr(t *testing.T, query string) *ParseError {
 
 func TestCompileRejectsUnknownKindValue(t *testing.T) {
 	pe := compileErr(t, "kind:bogus needle")
-	if pe.Kind != ParseErrInvalidValue || pe.Field != "kind" {
+	if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
 		t.Fatalf("error = %+v", pe)
 	}
 	if !strings.Contains(pe.Message, "bogus") || !strings.Contains(pe.Message, HitKindCode) {
@@ -31,7 +33,7 @@ func TestCompileRejectsUnknownKindValue(t *testing.T) {
 
 func TestCompileRejectsUnknownSourceValue(t *testing.T) {
 	pe := compileErr(t, "source:nope needle")
-	if pe.Kind != ParseErrInvalidValue || pe.Field != "source" {
+	if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "source" {
 		t.Fatalf("error = %+v", pe)
 	}
 }
@@ -45,13 +47,15 @@ func TestCompileAcceptsEveryDeclaredKind(t *testing.T) {
 }
 
 // TestGrammarVocabulariesMatchHostConstants ties the catalog's closed value
-// lists to the constants the host writes, so neither can drift alone.
+// lists to the generated vocabulary and constants the host writes, so neither
+// can drift alone.
 func TestGrammarVocabulariesMatchHostConstants(t *testing.T) {
-	wantKinds := []string{
-		HitKindEvidence, HitKindMessage, HitKindClaim, HitKindFinding, HitKindWeb,
-		HitKindCode, HitKindFile, HitKindSymbol, HitKindTool, HitKindNetwork, HitKindArtifact,
-		HitKindOutcome, scanKind,
+	generatedKinds := wire.AllSearchHitKindValues()
+	wantKinds := make([]string, 0, len(generatedKinds)+1)
+	for _, kind := range generatedKinds {
+		wantKinds = append(wantKinds, string(kind))
 	}
+	wantKinds = append(wantKinds, scanKind)
 	wantSources := []string{
 		SourceMessage, SourceTool, SourceFinding, SourceArtifact, SourceGateEvidence, SourceCode,
 	}
@@ -72,12 +76,35 @@ func TestGrammarVocabulariesMatchHostConstants(t *testing.T) {
 	}
 	assertSameSet("kind", wantKinds)
 	assertSameSet("source", wantSources)
+}
 
+// TestCompileCoversEveryDeclaredParseErrorKind ties the query compiler's parse
+// error kinds to the generated wire vocabulary so neither can drift alone.
+func TestCompileCoversEveryDeclaredParseErrorKind(t *testing.T) {
+	probes := map[wire.SearchParseErrorKind]string{
+		wire.SearchParseErrorKindSyntax:       "   ",
+		wire.SearchParseErrorKindEmptyValue:   "kind:",
+		wire.SearchParseErrorKindInvalidValue: "kind:bogus needle",
+	}
+	declared := wire.AllSearchParseErrorKindValues()
+	if len(probes) != len(declared) {
+		t.Fatalf("compiler parse error kinds = %d, wire vocabulary = %d (%v)", len(probes), len(declared), declared)
+	}
+	for _, kind := range declared {
+		query, ok := probes[kind]
+		if !ok {
+			t.Fatalf("wire SearchParseErrorKind %q has no compiler probe", kind)
+		}
+		pe := compileErr(t, query)
+		if pe.Kind != kind {
+			t.Fatalf("CompileQuery(%q).Kind = %q, want %q", query, pe.Kind, kind)
+		}
+	}
 }
 
 func TestCompileRejectsContradictoryKindPair(t *testing.T) {
 	pe := compileErr(t, "kind:code needle kind:web")
-	if pe.Kind != ParseErrInvalidValue || pe.Field != "kind" {
+	if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
 		t.Fatalf("error = %+v", pe)
 	}
 	if !strings.Contains(pe.Message, "OR") {
@@ -87,7 +114,7 @@ func TestCompileRejectsContradictoryKindPair(t *testing.T) {
 
 func TestCompileRejectsRequiredAndNegatedSameValue(t *testing.T) {
 	pe := compileErr(t, "kind:code needle NOT kind:code")
-	if pe.Kind != ParseErrInvalidValue || pe.Field != "kind" {
+	if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
 		t.Fatalf("error = %+v", pe)
 	}
 }
@@ -112,7 +139,7 @@ func TestCompileAllowsSameFieldAlternativesUnderOr(t *testing.T) {
 func TestCompileRejectsNegatedOrContradiction(t *testing.T) {
 	// NOT (kind:code OR x) requires NOT kind:code — contradicts kind:code.
 	pe := compileErr(t, "kind:code needle NOT (kind:code OR kind:web)")
-	if pe.Kind != ParseErrInvalidValue || pe.Field != "kind" {
+	if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
 		t.Fatalf("error = %+v", pe)
 	}
 }

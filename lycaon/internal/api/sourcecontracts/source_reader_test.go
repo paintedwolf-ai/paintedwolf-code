@@ -49,7 +49,7 @@ func TestSourceViewTextSnapshotPresence(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
 		before, after         *string
-		wantBefore, wantAfter string
+		wantBefore, wantAfter wire.SourceContentAvailability
 	}{
 		{"empty file", &empty, &empty, "available", "available"},
 		{"empty creation", nil, &empty, "absent", "available"},

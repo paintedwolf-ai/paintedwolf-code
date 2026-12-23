@@ -7,6 +7,10 @@ import "strings"
 const (
 	SourceChangesBlockPrefix = "host-source-changes-"
 	ViewContextBlockPrefix   = "host-view-context-"
+	// TurnStateBlockID marks the dynamic turn-state block (progress and worker roster).
+	TurnStateBlockID = "host-turn-state"
+	// BoardBlockID marks the final live pack-board block.
+	BoardBlockID = "host-pack-board"
 )
 
 // PromptBlockAnchor returns the prompt a prompt block precedes.

@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import uuid
 
+from . import records
 from .adapter import path_info, verify
 from .admission import OBJECT_HEADERS, UNCACHED, closure_projection, inventory, validate_request, nar_sha256
 
@@ -19,8 +20,7 @@ def encoded(value: dict) -> bytes:
 
 
 def verified_report(cache: Path, report: dict) -> dict:
-    fields = {"schema_version", "status", "request", "public_keys", "nix_version", "closure_sha256", "closure",
-              "derivations", "objects", "upstream_dependencies", "dependency_policy"}
+    fields = records.ConstructionReport.__required_keys__
     if (not isinstance(report, dict) or set(report) != fields or type(report["schema_version"]) is not int
             or report["schema_version"] != 1 or report["status"] != "passed"):
         raise ValueError("cache publication requires a complete construction report")
@@ -32,8 +32,7 @@ def verified_report(cache: Path, report: dict) -> dict:
         raise ValueError("cache files differ from their construction report")
     verify(cache, request["outputs"], report["public_keys"])
     actual = closure_projection(path_info(cache.as_uri(), request["outputs"]), request["outputs"])
-    if set(actual) != set(closure) or any(actual[path][field] != closure[path][field]
-                                          for path in actual for field in ("nar_hash", "nar_bytes", "references")):
+    if set(actual) != set(closure) or any(not records.same_nar(closure[path], actual[path]) for path in actual):
         raise ValueError("Nix cache bytes differ from the reported closure identities")
     return report
 
@@ -51,7 +50,7 @@ def validate_availability(record, policy=None):
     request = record['request']
     if not isinstance(request, dict):
         raise ValueError('cache availability requires its typed request')
-    selected = {'schema_version': 1, 'mode': request.get('mode'), 'public_keys': record['public_keys']}
+    selected = records.CacheTrust(schema_version=1, mode=request.get('mode'), public_keys=record['public_keys'])
     validate_request(request, selected)
     if policy is not None and selected != policy:
         raise ValueError('cache availability differs from selected trust')
@@ -61,7 +60,7 @@ def validate_availability(record, policy=None):
             or any(not isinstance(path, str) or not re.fullmatch(STORE_PATH, path) for path in closure)):
         raise ValueError('cache availability omits its selected closure')
     for row in closure.values():
-        if (not isinstance(row, dict) or set(row) != {'nar_hash', 'nar_bytes', 'references', 'derivation'}
+        if (not isinstance(row, dict) or set(row) != records.ClosureEntry.__required_keys__
                 or not isinstance(row['nar_hash'], str) or not row['nar_hash']
                 or type(row['nar_bytes']) is not int or row['nar_bytes'] <= 0
                 or not isinstance(row['references'], list) or any(not isinstance(path, str) for path in row['references'])
@@ -77,7 +76,7 @@ def validate_availability(record, policy=None):
     if not isinstance(objects, list) or not objects:
         raise ValueError('cache availability requires its declared object inventory')
     for row in objects:
-        if not isinstance(row, dict) or set(row) != {'name', 'phase', 'bytes', 'sha256', 'content_type', 'cache_control'}:
+        if not isinstance(row, dict) or set(row) != records.ObjectRecord.__required_keys__:
             raise ValueError('cache availability has an unsupported object shape')
         name = row['name']
         if (not isinstance(name, str) or not name or PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts
@@ -183,5 +182,5 @@ def withdraw(request: dict, *, authorize, backend_factory) -> None:
         raw = backend.read(name)
         if raw is None or validate_availability(json.loads(raw))["request"] != request:
             raise ValueError("cache withdrawal requires its exactly selected published release")
-        backend.put_bytes(name + ".withdrawn", encoded({"schema_version": 1, "request": request, "withdrawn": True}),
+        backend.put_bytes(name + ".withdrawn", encoded(records.Withdrawal(schema_version=1, request=request, withdrawn=True)),
                           "application/json", UNCACHED["cache_control"])

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -216,7 +216,7 @@ func TestProgressiveBriefPublishesConcurrentObservationAsStale(t *testing.T) {
 	_, err := p.Brief(context.Background(), dir)
 	testutil.FailErr(t, "start brief", err)
 	<-started
-	repochange.Advance(dir)
+	repochangetest.Touch(t, dir)
 	close(release)
 
 	ctx := t.Context()

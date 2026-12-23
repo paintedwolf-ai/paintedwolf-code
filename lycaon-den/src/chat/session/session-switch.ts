@@ -154,6 +154,7 @@ export async function runResumeSession(params: ResumeSessionParams): Promise<voi
       } catch {
         // Continue reset when cleanup fails.
       }
+      if (!params.generation.isLatest(generation)) return;
     }
     params.deps.resetChat();
     params.deps.returnToHome();

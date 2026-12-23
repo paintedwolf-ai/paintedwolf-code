@@ -5,7 +5,9 @@ import type {
   ModelPolicy,
   ApprovalConfigResponse,
   ProviderKindTemplate,
+  ModelRuleWarning,
   ProviderMeta,
+  ProviderListResponse,
   ReviewSettingsResponse,
   SettingsLimitsResponse,
   SettingsPricingResponse,
@@ -13,6 +15,8 @@ import type {
 
 export interface SettingsState {
   providers: ProviderMeta[];
+  /** Device model rules the host skipped until repaired. */
+  modelRuleWarnings?: ModelRuleWarning[];
   /** Canonical labels for provider instances. */
   providerKinds?: ProviderKindTemplate[];
   modelPolicy?: ModelPolicy;
@@ -35,7 +39,8 @@ export const INITIAL_SETTINGS_STATE: Readonly<SettingsState> = {
 
 export type SettingsStoreActions = {
   setError: (error?: string) => void;
-  setProviders: (providers: ProviderMeta[]) => void;
+  setProviders: (list: ProviderListResponse) => void;
+  setModelRuleWarnings: (warnings: ModelRuleWarning[]) => void;
   setProviderKinds: (kinds: ProviderKindTemplate[]) => void;
   setModelPolicy: (policy: ModelPolicy, effectivePolicy?: ModelPolicy) => void;
   setApprovals: (approvals: ApprovalConfigResponse) => void;
@@ -88,7 +93,11 @@ export function createSettingsStore(
     setProviders(providers) {
       if (device) return device.actions.setProviders(providers);
       invalidate();
-      setState({ providers });
+      setState({ providers: providers.providers });
+    },
+    setModelRuleWarnings(warnings) {
+      if (device) return device.actions.setModelRuleWarnings(warnings);
+      setState({ modelRuleWarnings: warnings });
     },
     setProviderKinds(kinds) {
       if (device) return device.actions.setProviderKinds(kinds);
@@ -125,7 +134,7 @@ export function createSettingsStore(
     get(target, key, receiver) {
       if (device) {
         switch (key) {
-          case "providers": case "providerKinds": case "limits": case "pricing":
+          case "providers": case "modelRuleWarnings": case "providerKinds": case "limits": case "pricing":
             return device.state[key];
         }
       }
@@ -151,7 +160,8 @@ export function createSettingsStore(
         if (snapshot) {
           // Every supplied field is a complete host projection.
           setState({ ...snapshot, error: undefined });
-          if (device && snapshot.providers) device.actions.setProviders(snapshot.providers);
+          if (device && snapshot.providers) device.actions.setProviders({ providers: snapshot.providers });
+          if (device && snapshot.modelRuleWarnings) device.actions.setModelRuleWarnings(snapshot.modelRuleWarnings);
         } else if (result.state === "error") setState({ error: result.message });
       } finally {
         release();

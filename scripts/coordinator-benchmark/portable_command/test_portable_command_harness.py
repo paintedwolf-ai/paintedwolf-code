@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from capture_storage import ledger_path
 from portable_command import cli, harness, observe
 from portable_command.contracts import load_suite
 
@@ -45,7 +46,7 @@ class FakeApp:
     """In-process fake matching smoke.Application for deterministic unit & defect-control coverage."""
     def __init__(self, directory, mode='publish'):
         self.directory = pathlib.Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
+        ledger_path(self.directory).parent.mkdir(parents=True, exist_ok=True)
         self.url = 'http://127.0.0.1:1'
         self.token = 'tok'
         self.mode = mode
@@ -69,7 +70,7 @@ class FakeApp:
             if mode == 'external-launch':
                 log_line += 'level=INFO msg="process boundary selected" tool=command session_id=sess1234…\n'
             (self.directory / 'sidecar.log').write_text(log_line)
-        create_audit_db(self.directory / 'store.db')
+        create_audit_db(ledger_path(self.directory))
 
     def ready(self):
         return None
@@ -111,7 +112,7 @@ class FakeApp:
         return {}
 
     def _handle_tool_calls(self, calls):
-        db = sqlite3.connect(self.directory / 'store.db')
+        db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid, name = tc['id'], tc['name']
             if name == 'update_progress':
@@ -340,7 +341,7 @@ class PortableCommandHarnessTests(unittest.TestCase):
                     res['tools'] = ['command', 'update_progress', 'wait', 'command_output']
                 return res
             def _handle_tool_calls(self, calls):
-                db = sqlite3.connect(self.directory / 'store.db')
+                db = sqlite3.connect(ledger_path(self.directory))
                 for idx, tc in enumerate(calls, start=1):
                     cid, name = tc['id'], tc['name']
                     if name == 'command':
@@ -371,3 +372,40 @@ class PortableCommandHarnessTests(unittest.TestCase):
             self.assertEqual((ok_res['observation']['program']['status'], ok_res['observation']['forbidden_replay'], ok_res['audit']['unexpected_receipt_ids']), (0, False, []))
             self.assertFalse(to_res['audit']['turn_batches'][0]['handle_await']['terminal'])
             self.assertIn('command_wait_timeout', to_res['audit']['observation_gaps'])
+
+    def test_build_observation_admits_only_declared_progress_evidence_states(self):
+        for state, expected in [
+            ('committed', True),
+            ('rejected', True),
+            ('unknown', True),
+            ('running', False),
+            ('unchanged', False),
+            ('undeclared-state', False),
+        ]:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                proj = root / 'proj'
+                proj.mkdir()
+                db_path = root / 'store.db'
+                log_path = root / 'sidecar.log'
+                log_path.write_text('level=INFO msg="server listening"\nlevel=INFO msg="shutdown signal received"\n')
+                create_audit_db(db_path)
+                db = sqlite3.connect(db_path)
+                db.execute("INSERT INTO invocation_receipts VALUES ('rcpt-1','sess1234','c1','command','processes','completed',1)")
+                db.execute("INSERT INTO invocation_programs VALUES ('prog-1','rcpt-1','completed',0,'')")
+                db.execute("INSERT INTO invocation_program_progress VALUES ('prog-exec-1','prog-1','sess1234',?,1,'')", (state,))
+                db.execute("INSERT INTO messages VALUES ('m1','sess1234',1,'tool','c1',?)", (json.dumps({'outcome': 'completed', 'content': '{}'}),))
+                db.commit()
+                db.close()
+                obs, _ = observe.build_observation(
+                    CASES['literal-null-sink'],
+                    session_id='sess1234',
+                    identity={'git_head': 'a' * 40},
+                    project_dir=proj,
+                    db_path=db_path,
+                    sidecar_log=log_path,
+                    turn_records=[{'program': CASES['literal-null-sink']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']}],
+                    prelude_records=[],
+                )
+                self.assertIs(obs['facts']['progress_and_program_separate'], expected)
+                self.assertIs(obs['facts']['progress_committed_separately'], state == 'committed')

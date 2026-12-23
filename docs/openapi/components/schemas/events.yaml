@@ -23,24 +23,28 @@ components:
       - active
       - ok
       - error
+    LLMCallWaitPhase:
+      $ref: './l-l-m-call-wait-phase.generated.yaml#/components/schemas/LLMCallWaitPhase'
+    LLMCallTerminalCause:
+      $ref: './l-l-m-call-terminal-cause.generated.yaml#/components/schemas/LLMCallTerminalCause'
     LLMRetryReason:
       type: string
       description: >-
         Why a provider request is being reissued: status (throttle / transient
-        5xx), capacity (503/529), hold (turn-level wait), cooldown (slot),
-        unreachable (the request never reached the provider), or silent (the
-        provider took the request and sent no response headers), or
-        empty_completion (the provider completed without assistant text or a
-        tool call). The last three carry no HTTP status, so a client must not
-        expect one alongside them.
+        5xx), capacity (503/529), cooldown (slot), unreachable (the request
+        never reached the provider), silent (the provider took the request and
+        sent no response headers), empty_completion (the provider completed
+        without assistant text or a tool call), or interrupted (the response
+        failed after its headers arrived). The last four carry no HTTP status,
+        so a client must not expect one alongside them.
       enum:
       - status
       - capacity
-      - hold
       - cooldown
       - unreachable
       - silent
       - empty_completion
+      - interrupted
     ActivityStatus:
       type: string
       description: Lifecycle edge for one host-observed activity lease.
@@ -383,6 +387,55 @@ components:
             delivered, in milliseconds. Present only with retry_reason silent.
             This is the number that separates a slow model from a stalled one:
             both look identical while a turn is open, and only this says which.
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Monotonic host-assigned sequence within epoch so clients can reject
+            stale or out-of-order deliveries.
+        epoch:
+          type: string
+          description: >-
+            Opaque host publisher instance identifier scoping seq across host
+            restarts. A changed epoch resets client sequence watermarks.
+        wait_phase:
+          $ref: events.yaml#/components/schemas/LLMCallWaitPhase
+        started_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
+          description: >-
+            Host UTC timestamp when the logical model call began. Preserved
+            across retry attempts and reconnect snapshots.
+        next_retry_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
+          description: >-
+            Host UTC timestamp for the next scheduled retry attempt during
+            capacity_backoff or timed backoff. Client countdowns format this
+            timestamp only and never assert a send when it reaches zero.
+        writes:
+          type: integer
+          minimum: 0
+          description: >-
+            Actual request writes observed on the wire so far for this logical
+            call. A scheduled retry does not increment writes until its send
+            occurs.
+        scheduled_attempt:
+          type: integer
+          minimum: 1
+          description: >-
+            1-based ordinal of a future attempt scheduled during backoff before
+            its request write occurs.
+        terminal_cause:
+          $ref: events.yaml#/components/schemas/LLMCallTerminalCause
+        uncertain_delivery:
+          type: boolean
+          description: >-
+            True on a terminal failure when a request was written on the wire
+            without receiving response headers.
     ActivityEvent:
       x-go-generate: true
       type: object
@@ -392,6 +445,9 @@ components:
       - kind
       - status
       - started_at
+      - role
+      - seq
+      - epoch
       additionalProperties: false
       description: >-
         One session-scoped host activity lease. The active edge opens the lease
@@ -458,6 +514,47 @@ components:
           x-go-pointer: true
           $ref: events.yaml#/components/schemas/CredentialIndexingProgress
           description: Present only on indexing_credentials.
+        turn_id:
+          type: string
+          format: uuid
+          description: Turn identifier correlated with this activity lease, when known.
+        attempt_id:
+          type: string
+          format: uuid
+          description: Turn attempt identifier correlated with this activity lease, when known.
+        call_id:
+          type: string
+          format: uuid
+          description: Model or utility call identifier correlated with this activity lease, when known.
+        role:
+          $ref: events.yaml#/components/schemas/ActivityCallRole
+          description: Call role that opened or joined this activity lease.
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            Monotonic host-assigned sequence within epoch, in publication order
+            across every lease, so clients can reject stale or out-of-order
+            deliveries. When a new foreground attempt opens, the host closes the
+            leases of earlier attempts before it.
+        epoch:
+          type: string
+          description: >-
+            Opaque host publisher instance identifier scoping seq across host
+            restarts.
+        local_phase:
+          $ref: events.yaml#/components/schemas/ActivityLocalPhase
+          description: Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
+        stalled:
+          type: boolean
+          description: True when a required local preparation child crossed the no-progress stall threshold.
+    ActivityCallRole:
+      $ref: './activity-call-role.generated.yaml#/components/schemas/ActivityCallRole'
+    ActivityLocalPhase:
+      $ref: './activity-local-phase.generated.yaml#/components/schemas/ActivityLocalPhase'
+    CredentialIndexingStepReason:
+      $ref: './credential-indexing-step-reason.generated.yaml#/components/schemas/CredentialIndexingStepReason'
     WaitDeliveryState:
       type: string
       enum: [waiting, report_pending, delivering]
@@ -481,6 +578,24 @@ components:
         credential_files_read:
           type: integer
           minimum: 0
+        step_reason:
+          $ref: events.yaml#/components/schemas/CredentialIndexingStepReason
+          description: Closed reason why the current credential indexing step is running.
+        step_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Per-root step sequence. The host publishes no progress from a step older than the latest one.
+        cumulative_directories_visited:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative directories visited across steps for this root lifetime.
+        cumulative_credential_files_read:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic cumulative credential files read across steps for this root lifetime.
     ToolProgress:
       x-go-generate: true
       type: object
@@ -552,8 +667,7 @@ components:
       required: [state, outcome]
       properties:
         state:
-          type: string
-          enum: [completed, failed, refused, interrupted]
+          $ref: ./session/command-programs.yaml#/components/schemas/CommandActivityState
         outcome:
           type: string
     BackgroundProcessEvent:
@@ -586,6 +700,8 @@ components:
             a held call, which has no byte stream.
         running:
           type: boolean
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -643,6 +759,8 @@ components:
           pattern: '^[A-Za-z0-9_-]+$'
         running:
           type: boolean
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         stages:
           type: array
           items:
@@ -695,6 +813,8 @@ components:
             $ref: '#/components/schemas/BackgroundProcessChunk'
         running:
           type: boolean
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         truncated:
           type: boolean
           description: Earlier output was evicted from the host buffer or cut from this snapshot.
@@ -724,6 +844,8 @@ components:
         running:
           type: boolean
           description: True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -1236,6 +1358,8 @@ components:
           format: date-time
         running:
           type: boolean
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -1286,6 +1410,7 @@ components:
           enum:
           - started
           - ports_changed
+          - liveness_changed
           - ended
         revision:
           type: integer
@@ -1293,6 +1418,8 @@ components:
           minimum: 1
         running:
           type: boolean
+        liveness:
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         ports:
           type: array
           items:

@@ -61,7 +61,7 @@ func TestUserTurnOpensWithTheInterruptedParkedProgram(t *testing.T) {
 	if ended < 0 || user < 0 || ended > user || msgs[ended].Visibility != api.MessageVisibilityInternal {
 		t.Fatalf("interrupted program at %d, user message at %d: %+v", ended, user, msgs)
 	}
-	if again := loop.Deliveries.TakeEndedWaits(sess.ID); len(again) != 0 {
+	if again := loop.Deliveries.TakeEndedWaits(t.Context(), sess.ID); len(again) != 0 {
 		t.Fatalf("the interrupted program was delivered twice: %+v", again)
 	}
 }

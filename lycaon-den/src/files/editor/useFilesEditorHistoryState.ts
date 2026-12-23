@@ -21,6 +21,7 @@ import {
   scopeEffectFor,
   subscribeResolvedScope,
 } from "../tree/scope-resolution.ts";
+import { SOURCE_CHANGE_OP, SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 
 export function useFilesEditorHistoryState(options: {
   projectId: () => string;
@@ -72,7 +73,7 @@ export function useFilesEditorHistoryState(options: {
     return !filesBufferHasCurrentFile(options.buffer()) &&
       !isWorkerFileBuffer(options.buffer()) &&
       change?.commit &&
-      (change.tip.state === "absent" || change.commit.op === "delete")
+      (change.tip.state === SOURCE_TIP_STATE.ABSENT || change.commit.op === SOURCE_CHANGE_OP.DELETE)
       ? change.commit
       : null;
   };
@@ -97,9 +98,9 @@ export function useFilesEditorHistoryState(options: {
       (scopeChangeKindFor(options.projectId(), options.buffer().rootId, options.buffer().path) ===
         "deleted" ||
         scopeEffectFor(options.projectId(), options.buffer().rootId, options.buffer().path)?.tip
-          .state === "absent" ||
+          .state === SOURCE_TIP_STATE.ABSENT ||
         (options.versionHistory().status === "ready" &&
-          options.versionHistory().current?.state === "absent")));
+          options.versionHistory().current?.state === SOURCE_TIP_STATE.ABSENT)));
 
   const currentAbsent = () => !historicalActive() && currentTipAbsent();
 

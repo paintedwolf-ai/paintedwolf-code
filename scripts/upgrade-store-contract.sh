@@ -5,11 +5,20 @@ upgrade_store_baseline() {
   "${engine}" diagnostics store-baseline "${store}"
 }
 
+# Older released engines can serve a usable store with degraded health.
+upgrade_store_serving() {
+  [[ "$1" == "ok" || "$1" == "degraded" ]]
+}
+
+upgrade_store_answered() {
+  upgrade_store_serving "$1" || [[ "$1" == "recovery" ]]
+}
+
 upgrade_store_health_matches() {
   local health="$1" baseline="$2"
+  upgrade_store_serving "$(jq -r '.status // empty' <<<"${health}")" || return 1
   jq -en --argjson health "${health}" --argjson baseline "${baseline}" '
-    $health.schema_version == $baseline.schema_version and
-    ($health.status == "ok" or $health.status == "degraded")' >/dev/null
+    $health.schema_version == $baseline.schema_version' >/dev/null
 }
 
 upgrade_owned_base() {

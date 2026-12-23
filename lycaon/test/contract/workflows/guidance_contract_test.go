@@ -19,14 +19,7 @@ func TestSpecPostureHintsReferenceSpecRuleCodes(t *testing.T) {
 	contractcheck.FailErr(t, "load spec rules", err)
 	denies := 0
 	for _, rule := range rulesCfg.Rules {
-		deny, ok := rule.Then["deny"].(map[string]any)
-		if !ok {
-			continue
-		}
-		code, _ := deny["code"].(string)
-		if code == "" {
-			continue
-		}
+		code := rule.Then.Deny.Code
 		denies++
 		if _, ok := hintCfg.HintCodes[code]; !ok {
 			t.Errorf("spec rule %q denies with %q, which has no hint entry", rule.ID, code)

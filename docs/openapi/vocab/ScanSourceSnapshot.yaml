@@ -1,0 +1,11 @@
+# ScanSourceSnapshot: the reserved value of code_scans.source_snapshot_id and
+# security_assessments.source_snapshot_id before a published snapshot is bound.
+# Every other stored value is a snapshot ID.
+name: ScanSourceSnapshot
+go_package: lycaon/pkg/api
+go_untyped: true
+go_const_prefix: SourceSnapshot
+description: The reserved source snapshot value of a scan awaiting immutable input.
+values:
+  - id: warming
+    comment: "marks scans awaiting immutable input."

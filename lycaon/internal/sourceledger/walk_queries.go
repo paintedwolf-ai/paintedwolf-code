@@ -12,7 +12,8 @@ import (
 )
 
 type walkFileState struct {
-	rootID, path, state, contentSHA256  string
+	rootID, path, contentSHA256         string
+	state                               api.SourceVersionState
 	presentationEffectID                string
 	presentationOrdinal, throughOrdinal int64
 	unpresentedAgentEffects             int64

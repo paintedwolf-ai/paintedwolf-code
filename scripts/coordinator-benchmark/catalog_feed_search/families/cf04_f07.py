@@ -21,6 +21,8 @@ from ..driver_sse import LiveSSESubscriber
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from .cf04_common import (
+    sidecar_report, sidecar_summary,
+    primary_root,
     CF04SidecarClient,
     count_linux_inotify_watches,
     count_workspace_live_watchers,
@@ -93,7 +95,7 @@ def _run_f07_lifecycle_instance(
     (root0 / "main.txt").write_bytes(initial_bytes)
 
     watches_before_attach = count_linux_inotify_watches(sidecar_pid)
-    proj = client.create_project([{"path": str(root0.resolve()), "label": "root0", "is_primary": True}])
+    proj = client.create_project([primary_root(root0, "root0")])
     project_id = str(proj["id"])
     root0_id = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -305,7 +307,7 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mnt-") as tmp_s:
     try:
         client = CF04SidecarClient(sidecar.url, sidecar.token)
         watches_before = count_linux_inotify_watches(sidecar.pid)
-        proj = client.create_project([{"path": str(repo.resolve()), "label": "tmpfs-vol", "is_primary": True}])
+        proj = client.create_project([primary_root(repo, "tmpfs-vol")])
         pid = str(proj["id"])
         rid = str(proj["roots"][0]["id"])
 
@@ -456,7 +458,7 @@ def _run_darwin_real_disk_image_outage_edge(
             sidecar = start_sidecar(engine_bin, tmp / "sidecar", cwd=d1_worktree)
             try:
                 client = CF04SidecarClient(sidecar.url, sidecar.token)
-                proj = client.create_project([{"path": str(repo.resolve()), "label": "apfs-vol", "is_primary": True}])
+                proj = client.create_project([primary_root(repo, "apfs-vol")])
                 pid = str(proj["id"])
                 rid = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -628,11 +630,6 @@ def run_f07_suite(
             e4 = {"name": "F07-E04-unsupported-os", "verdict": "BLOCKED", "defects": [{"code": "unsupported_os"}]}
         edge_results.append(e4)
 
-        gen_passed = sum(1 for r in generated_results if r["verdict"] == "PASS")
-        gen_failed = len(generated_results) - gen_passed
-        edge_passed = sum(1 for r in edge_results if r["verdict"] == "PASS")
-        edge_failed = len(edge_results) - edge_passed
-
         defect_counts: dict[str, int] = {}
         first_failure: dict[str, object] | None = None
         for r in generated_results + edge_results:
@@ -642,22 +639,10 @@ def run_f07_suite(
             if first_failure is None and r["verdict"] != "PASS":
                 first_failure = r
 
-        report = {
-            "family": "F07",
-            "lane": "sidecar",
-            "base_seed": base_seed,
-            "generated_planned": instance_count,
-            "generated_executed": len(generated_results),
-            "generated_passed": gen_passed,
-            "generated_failed": gen_failed,
-            "edges_planned": 4,
-            "edges_executed": len(edge_results),
-            "edges_passed": edge_passed,
-            "edges_failed": edge_failed,
-            "defect_counts": defect_counts,
-            "generated_results": generated_results,
-            "edge_results": edge_results,
-        }
+        report = sidecar_report(
+            family="F07", base_seed=base_seed, generated_planned=instance_count, edges_planned=4,
+            generated_results=generated_results, edge_results=edge_results, defect_counts=defect_counts,
+        )
         report_path = out / "f07_results.json"
         report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -695,14 +680,7 @@ def run_f07_suite(
             out,
             provenance,
             artifacts,
-            {
-                "family": "F07",
-                "generated_passed": gen_passed,
-                "generated_failed": gen_failed,
-                "edges_passed": edge_passed,
-                "edges_failed": edge_failed,
-                "defect_counts": defect_counts,
-            },
+            sidecar_summary(report),
             replay_command=replay_cmd,
             launch_receipt=launch_receipt,
         )
@@ -735,14 +713,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         json.dumps(
-            {
-                "family": "F07",
-                "generated_passed": report["generated_passed"],
-                "generated_failed": report["generated_failed"],
-                "edges_passed": report["edges_passed"],
-                "edges_failed": report["edges_failed"],
-                "defect_counts": report["defect_counts"],
-            },
+            sidecar_summary(report),
             indent=2,
             sort_keys=True,
         )

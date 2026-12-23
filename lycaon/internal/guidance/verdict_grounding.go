@@ -4,14 +4,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Structured reject codes for terminal review_loop verdict grounding.
-const (
-	VerdictCitationsRequiredCode  = "SUBMIT_VERDICT_CITATIONS_REQUIRED"
-	VerdictCitationUngroundedCode = "SUBMIT_VERDICT_CITATION_UNGROUNDED"
-	VerdictReviewerUncitedCode    = "SUBMIT_VERDICT_REVIEWER_UNCITED"
 )
 
 // verdictSampleCap bounds offender and observed-handle samples in rejects.
@@ -31,7 +25,7 @@ type ReviewerEvidence struct {
 // an adjudication the host cannot trace is rejected, never rewritten.
 type VerdictGroundingEval struct {
 	Grounding        *api.CitationGrounding
-	Code             string
+	Code             policycode.Code
 	UngroundedCount  int
 	UngroundedSample []string
 	UncitedReviewers []string
@@ -52,7 +46,7 @@ func EvaluateVerdictGrounding(
 	out := VerdictGroundingEval{ObservedHandles: observedHandleSample(ev.Ledger)}
 	citedURLs = trimNonEmpty(citedURLs)
 	if len(cited) == 0 && len(citedURLs) == 0 {
-		out.Code = VerdictCitationsRequiredCode
+		out.Code = policycode.SubmitVerdictCitationsRequired
 		out.UncitedReviewers = reviewerAgents(reviewers)
 		return out
 	}
@@ -97,13 +91,13 @@ func EvaluateVerdictGrounding(
 		groundedURLs = append(groundedURLs, url)
 	}
 	if out.UngroundedCount > 0 {
-		out.Code = VerdictCitationUngroundedCode
+		out.Code = policycode.SubmitVerdictCitationUngrounded
 		return out
 	}
 
 	out.UncitedReviewers = uncitedReviewers(roots, reviewers, grounded, groundedURLs)
 	if len(out.UncitedReviewers) > 0 {
-		out.Code = VerdictReviewerUncitedCode
+		out.Code = policycode.SubmitVerdictReviewerUncited
 		return out
 	}
 

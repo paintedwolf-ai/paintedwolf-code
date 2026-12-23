@@ -37,6 +37,9 @@ func (m *Service) AcceptSynthesis(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	seq := state.BatchSeq
 	m.Apply(ctx, sessionID, batch.EventGroundedSynthesisAccepted, seq)
 }

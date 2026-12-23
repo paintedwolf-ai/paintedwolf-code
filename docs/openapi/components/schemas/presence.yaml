@@ -1,12 +1,7 @@
 components:
   schemas:
     PresenceAuthenticator:
-      type: string
-      enum: [macos_user_presence, windows_user_presence, linux_user_presence]
-      description: >-
-        User-presence verifier that confirmed the person before the shell
-        signed after fresh authentication through the operating system's
-        native prompt. Unavailable system authentication refuses the operation.
+      $ref: presence-authenticator.generated.yaml#/components/schemas/PresenceAuthenticator
     PresenceChallenge:
       x-go-generate: true
       type: object

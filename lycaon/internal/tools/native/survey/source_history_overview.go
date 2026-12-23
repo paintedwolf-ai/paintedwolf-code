@@ -231,7 +231,7 @@ func overviewRowPath(ctx context.Context, files tools.SourceFileHistory, project
 	if err != nil {
 		return "", "", err
 	}
-	if head.State == "absent" {
+	if head.State == api.SourceVersionStateAbsent {
 		return effect.RootID, effect.Path, nil
 	}
 	return head.RootID, head.Path, nil

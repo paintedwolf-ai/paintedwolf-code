@@ -49,6 +49,7 @@ import type {
   UpdateProjectScannerRequest,
   UpdateDetectionPackRequest,
 } from "../types.ts";
+import { FINDING_EXPORT_FORMAT } from "../vocab.generated.ts";
 
 export interface SecurityClient {
   listProjectSecretIgnores(projectId: string, rootId?: string): Promise<SecretIgnoreList>;
@@ -241,7 +242,7 @@ export function createSecurityClient(j: JsonRequester, connection: BackendConnec
       const download = await lycaonDownload(
         connection,
         `/v1/projects/${projectId}/findings/export${formatQuery({ root_id: rootId })}`,
-        req.format === "sarif" ? "findings.sarif" : "findings.openvex.json",
+        req.format === FINDING_EXPORT_FORMAT.SARIF ? "findings.sarif" : "findings.openvex.json",
         jsonRequest("POST", req),
       );
       return { blob: download.blob, filename: download.filename };

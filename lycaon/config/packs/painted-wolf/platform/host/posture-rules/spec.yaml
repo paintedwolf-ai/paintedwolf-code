@@ -21,7 +21,6 @@ rules:
       stub_invalid: true
     then:
       deny:
-        tools: [state_start]
         code: SPEC_POSTURE_STATE_FORBIDDEN
         phase_required: "1"
         phase_required_name: Research depth (stub blueprint)
@@ -35,7 +34,6 @@ rules:
       stub_valid: true
     then:
       deny:
-        tools: [state_start]
         code: SPEC_POSTURE_STATE_FORBIDDEN
         phase_required: "2"
         phase_required_name: Research tasks
@@ -59,7 +57,6 @@ rules:
       plan_awaiting_approval: true
     then:
       deny:
-        tools: [plan_from_blueprint, instruct_worker]
         code: SPEC_POSTURE_NOT_APPROVED
         phase_required: "6"
         phase_required_name: Plan approval
@@ -73,7 +70,6 @@ rules:
       plan_awaiting_approval: false
     then:
       deny:
-        tools: [plan_from_blueprint, instruct_worker]
         code: SPEC_POSTURE_DELEGATION_FORBIDDEN
         phase_required: "1"
         min_required: complete the plan workflow before delegation tools

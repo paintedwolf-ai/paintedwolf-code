@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -140,7 +141,7 @@ func (t *SourceHistoryTool) Run(ctx context.Context, args map[string]any, tctx t
 		return t.runDiff(ctx, args, tctx)
 	default:
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_HISTORY_MODE_INVALID",
+			Code: policycode.SourceHistoryModeInvalid,
 			Data: map[string]any{"mode": mode, "detail": "mode must be effects, lines, mine, version, diff, or overview"},
 		}
 	}
@@ -151,7 +152,7 @@ func historyLedger(tctx tools.ToolContext) (tools.SourceHistory, error) {
 	ledger := tctx.Source.History
 	if ledger.Files == nil || ledger.Comparison == nil || ledger.Git == nil || ledger.Authorship == nil {
 		return tools.SourceHistory{}, &toolrejection.ToolReject{
-			Code: "SOURCE_HISTORY_UNAVAILABLE",
+			Code: policycode.SourceHistoryUnavailable,
 			Data: map[string]any{"detail": "the source ledger is not configured for this session"},
 		}
 	}
@@ -203,7 +204,7 @@ func (t *SourceHistoryTool) runEffects(
 		return "", fmt.Errorf("source history head: %w", err)
 	}
 	resp.Recorded = true
-	resp.Tip = &sourceHistoryTip{State: head.State, SHA256Short: sourceview.ShortSHA(head.SHA256), VersionID: head.VersionID}
+	resp.Tip = &sourceHistoryTip{State: string(head.State), SHA256Short: sourceview.ShortSHA(head.SHA256), VersionID: head.VersionID}
 	limit := toolkit.BoundedIntArg(args, "limit", sourceHistoryDefaultLimit, 1, sourceHistoryMaxLimit).Effective
 	beforeOrdinal := int64(toolkit.BoundedIntArg(args, "before_ordinal", 0, 0, 1<<62).Effective)
 	page, err := ledger.Files.QueryFileEffects(ctx, tctx.Identity.ProjectID, branch, head.FileID, 0, beforeOrdinal, limit)
@@ -363,7 +364,7 @@ func (t *SourceHistoryTool) runVersion(
 	versionID = strings.TrimSpace(versionID)
 	if versionID == "" {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_REQUIRED",
+			Code: policycode.SourceVersionRequired,
 			Data: map[string]any{
 				"mode":   "version",
 				"detail": "version_id is required for version mode",
@@ -377,7 +378,7 @@ func (t *SourceHistoryTool) runVersion(
 	ver, err := ledger.Files.ReadRestorableVersion(ctx, tctx.Identity.ProjectID, versionID)
 	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_NOT_FOUND",
+			Code: policycode.SourceVersionNotFound,
 			Data: map[string]any{
 				"source_history_offered": true,
 				"version_id":             versionID,
@@ -387,7 +388,7 @@ func (t *SourceHistoryTool) runVersion(
 	}
 	if errors.Is(err, sourceledger.ErrVersionUnavailable) {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_UNAVAILABLE",
+			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
 				"version_id": versionID,
 				"detail":     fmt.Sprintf("exact content for version %s is unavailable", versionID),
@@ -400,7 +401,7 @@ func (t *SourceHistoryTool) runVersion(
 
 	if ver.Path != rel || (ver.RootID != "" && rootID != "" && ver.RootID != rootID) {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_PATH_MISMATCH",
+			Code: policycode.SourceVersionPathMismatch,
 			Data: map[string]any{
 				"version_id":    versionID,
 				"path":          display,
@@ -415,17 +416,17 @@ func (t *SourceHistoryTool) runVersion(
 		Path:      display,
 		Recorded:  true,
 		VersionID: ver.ID,
-		State:     ver.State,
+		State:     string(ver.State),
 	}
 	if ver.SHA256 != "" {
 		resp.HeadSHA256Short = sourceview.ShortSHA(ver.SHA256)
 	}
 
-	if ver.State == "absent" {
+	if ver.State == api.SourceVersionStateAbsent {
 		resp.Note = "the file did not exist at this version"
 		return marshalSourceHistory(display, resp)
 	}
-	if ver.State == "directory" {
+	if ver.State == api.SourceVersionStateDirectory {
 		resp.Note = "the path was a directory at this version"
 		return marshalSourceHistory(display, resp)
 	}
@@ -433,7 +434,7 @@ func (t *SourceHistoryTool) runVersion(
 	text, ok := ver.Text()
 	if !ok {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_UNAVAILABLE",
+			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
 				"version_id": versionID,
 				"detail":     "content is binary or not valid text",

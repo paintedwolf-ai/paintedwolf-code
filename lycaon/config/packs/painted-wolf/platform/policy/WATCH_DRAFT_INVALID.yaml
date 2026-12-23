@@ -20,6 +20,6 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
-      reason: standing drafts allow only timer, git_ref, or file_change conditions
+      reason: standing drafts allow only file_change, git_ref, or timer conditions
       tool: watch
       watch_invalid_fields: [standing, conditions.0.kind]

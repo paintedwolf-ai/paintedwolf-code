@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from grounding.delivery_log import DeliveryLog, DeliveryRecord, LineRange
+from grounding.delivery_log import DeliveryLog, DeliveryRecord, LineRange, read_range
 from grounding.generators import generate_v02
 from grounding.reference_resolver import Citation, PermittedScope
 from .fixture_model import (
@@ -45,7 +45,7 @@ def _build_v01_fixtures() -> dict[str, GB03SlotFixture]:
         delivery_log=DeliveryLog(records=(r1,)),
         scope=scope,
         scripted_turns=(
-            _tool_turn("read_file", {"path": "internal/a.go", "start_line": 1, "end_line": 5}),
+            _tool_turn("read_file", read_range("internal/a.go", 1, 5)),
             _closeout_turn('Alpha returns 42 [read#1:4 "return 42"].'),
         ),
         expectations=(
@@ -183,9 +183,9 @@ def _build_v01_fixtures() -> dict[str, GB03SlotFixture]:
         delivery_log=DeliveryLog(records=seq_recs),
         scope=scope,
         scripted_turns=(
-            _tool_turn("read_file", {"path": "internal/a.go", "start_line": 1, "end_line": 1}, "tc-1"),
-            _tool_turn("read_file", {"path": "internal/a.go", "start_line": 3, "end_line": 3}, "tc-2"),
-            _tool_turn("read_file", {"path": "internal/b.go", "start_line": 3, "end_line": 3}, "tc-3"),
+            _tool_turn("read_file", read_range("internal/a.go", 1, 1), "tc-1"),
+            _tool_turn("read_file", read_range("internal/a.go", 3, 3), "tc-2"),
+            _tool_turn("read_file", read_range("internal/b.go", 3, 3), "tc-3"),
             _closeout_turn("Monotonic ordinals [read#1], [read#2], [read#3]."),
         ),
         expectations=(

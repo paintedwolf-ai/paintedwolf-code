@@ -88,7 +88,7 @@ func commitSourceMutationTxWithCache(ctx context.Context, tx *sql.Tx, row *sourc
 		return delivery, nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=COALESCE(?,plan_json) WHERE id=?`,
-		sourceMutationCommitted, nullableSourceResponse(response), "", updatedAt.Format(time.RFC3339Nano), completedPlan, row.ID)
+		SourceMutationCommitted, nullableSourceResponse(response), "", updatedAt.Format(time.RFC3339Nano), completedPlan, row.ID)
 	return delivery, err
 }
 
@@ -120,7 +120,7 @@ func (s *sourceSettlement) commitWithoutStore(ctx context.Context, row *sourceMu
 	if err := s.History.commitSourceHistoryMemory(row.Plan, history); err != nil {
 		return s.noteCommitFailure(ctx, row, err)
 	}
-	row.Status, row.Response, row.Error = sourceMutationCommitted, append(json.RawMessage(nil), row.Plan.Response...), ""
+	row.Status, row.Response, row.Error = SourceMutationCommitted, append(json.RawMessage(nil), row.Plan.Response...), ""
 	if err := s.Journal.update(ctx, row); err != nil {
 		return err
 	}

@@ -22,7 +22,7 @@ import (
 // stageShipProviders installs an isolated provider catalog for one test.
 func stageShipProviders(t *testing.T, shipYAML string) {
 	t.Helper()
-	configtest.Overlay(t, map[config.Rel]string{config.Providers: shipYAML})
+	configtest.Overlay(t, map[config.Rel]string{config.Providers: configtest.ShipProviders(t, shipYAML)})
 }
 
 func mustTestProviderCatalog(t *testing.T, entries ...CatalogEntry) *ProviderCatalog {

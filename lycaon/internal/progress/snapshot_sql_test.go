@@ -3,8 +3,10 @@ package progress_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -42,7 +44,7 @@ func TestSQLProgressVersionAndSequenceSurviveReopenAndDetectStaleBasis(t *testin
 		Replace: []progress.RowSpec{{Label: "Stale replacement", State: progress.ProgressStatePending}},
 	}, progress.ApplyOptions{Basis: basis})
 	var stale *progress.MutationRejection
-	if !errors.As(err, &stale) || stale.Code != "PROGRESS_STALE_BASIS" {
+	if !errors.As(err, &stale) || stale.Code != policycode.ProgressStaleBasis {
 		t.Fatalf("stale replace result: %v", err)
 	}
 	current, err := reopened.Snapshot(t.Context(), "session")
@@ -70,7 +72,7 @@ func TestSQLProgressKeepsAtomicSnapshotOnRejectedOrCanceledUpdates(t *testing.T)
 		Update: []progress.UpdateRowSpec{{ID: "p99", State: &done}},
 	}, progress.ApplyOptions{})
 	var missing *progress.MutationRejection
-	if !errors.As(err, &missing) || missing.Code != "PROGRESS_ITEM_NOT_FOUND" {
+	if !errors.As(err, &missing) || missing.Code != policycode.ProgressItemNotFound {
 		t.Fatalf("unknown ID rejection: %v", err)
 	}
 	after, err := store.Snapshot(t.Context(), "session")
@@ -112,5 +114,44 @@ func TestSQLProgressClearPreservesNextItemSeq(t *testing.T) {
 	testutil.FailErr(t, "seed post-clear row", err)
 	if next.Snapshot.Rows[0].ID != "p3" {
 		t.Fatalf("post-clear ID = %q, want p3", next.Snapshot.Rows[0].ID)
+	}
+}
+
+// TestSQLProgressRejectsConflictingAndOversizedMutationsWithTypedCodes applies
+// each refused mutation shape to a store seeded at the row limit and checks the caller gets the
+// rejection's code and an unchanged snapshot.
+func TestSQLProgressRejectsConflictingAndOversizedMutationsWithTypedCodes(t *testing.T) {
+	done := progress.ProgressStateDone
+	full := make([]progress.RowSpec, progress.MaxAuthorProgressRows)
+	for i := range full {
+		full[i] = progress.RowSpec{Label: "Row " + strconv.Itoa(i), State: progress.ProgressStatePending}
+	}
+	for _, tc := range []struct {
+		name     string
+		mutation progress.Mutation
+		want     policycode.Code
+	}{
+		{"remove twice", progress.Mutation{Remove: []string{"p1", "p1"}}, policycode.ProgressConflictingOperations},
+		{"update twice", progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}, {ID: "p1", State: &done}}}, policycode.ProgressConflictingOperations},
+		{"update removed", progress.Mutation{Remove: []string{"p1"}, Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}}}, policycode.ProgressConflictingOperations},
+		{"empty update", progress.Mutation{Update: []progress.UpdateRowSpec{{ID: "p1"}}}, policycode.ProgressConflictingOperations},
+		{"add past the row limit", progress.Mutation{Add: []progress.AddRowSpec{{Label: "One more", State: progress.ProgressStatePending}}}, policycode.ProgressTooManyRows},
+		{"acknowledge without reconciler", progress.Mutation{AcknowledgeResults: []string{"handle"}}, policycode.ProgressResultHandleUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := progresstest.New(t, "session")
+			seeded, err := store.Apply(t.Context(), "session", progress.Mutation{Replace: full}, progress.ApplyOptions{})
+			testutil.FailErr(t, "seed progress", err)
+			_, err = store.Apply(t.Context(), "session", tc.mutation, progress.ApplyOptions{})
+			var rejection *progress.MutationRejection
+			if !errors.As(err, &rejection) || rejection.Code != tc.want || err.Error() != tc.want.String() {
+				t.Fatalf("apply = %v, want rejection %s", err, tc.want)
+			}
+			after, err := store.Snapshot(t.Context(), "session")
+			testutil.FailErr(t, "read after rejection", err)
+			if !after.Equal(seeded.Snapshot) {
+				t.Fatal("rejected mutation changed progress")
+			}
+		})
 	}
 }

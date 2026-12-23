@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -31,7 +32,7 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 				"content": "#!/bin/sh\n",
 			}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+			if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 				t.Fatalf("err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
 			}
 			if reject.Data["class"] != tc.class {
@@ -49,7 +50,7 @@ func TestWriteGitInternalsDenied(t *testing.T) {
 				"content": "new\n",
 			}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+			if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 				t.Fatalf("err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
 			}
 			if reject.Data["class"] != tc.class {
@@ -67,7 +68,7 @@ func TestWriteGitIndexRequiresNativeGitRoute(t *testing.T) {
 		"path": ".git/index", "content": "not-a-real-index",
 	}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" || reject.Data["class"] != "metadata" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied || reject.Data["class"] != "metadata" {
 		t.Fatalf("index write did not require the native Git route: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git", "index")); !os.IsNotExist(err) {
@@ -90,7 +91,7 @@ func TestWriteDeniesNestedSubmoduleAndGitMetadata(t *testing.T) {
 	for _, rel := range []string{"sub/.git/HEAD", ".git/refs/heads/main", ".git"} {
 		_, err := writeTool.Run(context.Background(), map[string]any{"path": rel, "content": "hijack\n"}, tctx)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+		if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 			t.Fatalf("write %s: err = %v, want GIT_INTERNALS_WRITE_DENIED", rel, err)
 		}
 	}

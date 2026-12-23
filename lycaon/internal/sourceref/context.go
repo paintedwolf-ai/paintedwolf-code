@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,7 +72,7 @@ func Valid(t api.NavigationTarget) bool {
 		(t.FileID == "" || (t.EntryKind == api.NavigationEntryKindFile && t.WorkerID == ""))
 }
 
-var identifierRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\]+`)
+var identifierRE = regexp.MustCompile(`[-\p{L}\p{N}_@./\\${}]+`)
 var quotedRE = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|`[^`\r\n]+`|<[^<>\r\n]+>")
 
 type mentionSource struct {
@@ -81,7 +82,7 @@ type mentionSource struct {
 
 type identifiers map[string][]mentionSource
 
-func identify(content string) identifiers {
+func identify(content string, areas projectroot.SessionAreas) identifiers {
 	out := identifiers{}
 	add := func(value string, quoted bool) {
 		value = strings.ReplaceAll(value, "\\", "/")
@@ -89,6 +90,11 @@ func identify(content string) identifiers {
 		value = strings.TrimRight(value, "/")
 		name := path.Base(value)
 		out[name] = append(out[name], mentionSource{value: value, quoted: quoted})
+		if mapped, ok := areas.ToOutsideRel(value); ok {
+			if mappedBase := path.Base(mapped); mappedBase != name {
+				out[mappedBase] = append(out[mappedBase], mentionSource{value: value, quoted: quoted})
+			}
+		}
 	}
 	for _, token := range identifierRE.FindAllString(content, -1) {
 		add(token, false)
@@ -108,7 +114,7 @@ func identify(content string) identifiers {
 	return out
 }
 
-func (names identifiers) retain(context *api.SourceContext) *api.SourceContext {
+func (names identifiers) retain(context *api.SourceContext, areas projectroot.SessionAreas) *api.SourceContext {
 	out := &api.SourceContext{Locations: []api.NavigationTarget{}}
 	if context == nil {
 		return out
@@ -120,7 +126,7 @@ func (names identifiers) retain(context *api.SourceContext) *api.SourceContext {
 			if isExtensionlessRoot && !token.quoted && !strings.HasPrefix(token.value, "./") && !strings.Contains(token.value, "/") {
 				continue
 			}
-			if pathMentionMatches(token.value, target.Path) {
+			if pathMentionMatches(token.value, target.Path, areas) {
 				out.Locations = append(out.Locations, target)
 				break
 			}
@@ -129,7 +135,11 @@ func (names identifiers) retain(context *api.SourceContext) *api.SourceContext {
 	return out
 }
 
-func pathMentionMatches(token, target string) bool {
+func pathMentionMatches(token, target string, areas projectroot.SessionAreas) bool {
+	if _, _, ok := projectroot.SessionAddress(token); ok {
+		mapped, mappedOK := areas.ToOutsideRel(token)
+		return mappedOK && mapped == target
+	}
 	if strings.HasPrefix(token, "./") {
 		return strings.TrimPrefix(token, "./") == target
 	}
@@ -145,21 +155,38 @@ func pathMentionMatches(token, target string) bool {
 
 // Mentioned retains existing identities only; text cannot introduce a new location.
 func Mentioned(context *api.SourceContext, content string) *api.SourceContext {
-	if context == nil || len(context.Locations) == 0 {
-		return (identifiers{}).retain(context)
-	}
-	return identify(content).retain(context)
+	return MentionedWithAreas(context, content, projectroot.SessionAreas{})
 }
 
-// ForResponse selects identities present in both the response and fitted request
-// before applying the location limit.
-func ForResponse(messages []api.Message, response string) *api.SourceContext {
-	names := identify(response)
+// MentionedWithAreas retains existing identities using areas to resolve
+// session-area addresses without touching the filesystem.
+func MentionedWithAreas(context *api.SourceContext, content string, areas projectroot.SessionAreas) *api.SourceContext {
+	if context == nil || len(context.Locations) == 0 {
+		return (identifiers{}).retain(context, areas)
+	}
+	return identify(content, areas).retain(context, areas)
+}
+
+// ForResponseWithAreas selects identities present in both the response and fitted
+// request, mapping session-area addresses against responseAreas for the response
+// and each message's owning session area (child session for delivered worker
+// summaries, otherwise responseAreas) for input messages.
+func ForResponseWithAreas(
+	messages []api.Message,
+	response string,
+	responseAreas projectroot.SessionAreas,
+	areasForSession func(sessionID string) projectroot.SessionAreas,
+) *api.SourceContext {
+	names := identify(response, responseAreas)
 	contexts := make([]*api.SourceContext, 0, len(messages))
 	for _, message := range messages {
-		selected := names.retain(message.SourceContext)
+		selected := names.retain(message.SourceContext, responseAreas)
 		if len(selected.Locations) > 0 {
-			selected = Mentioned(selected, message.Content)
+			msgAreas := responseAreas
+			if message.WorkerSummary != nil && strings.TrimSpace(message.WorkerSummary.ChildSessionID) != "" && areasForSession != nil {
+				msgAreas = areasForSession(strings.TrimSpace(message.WorkerSummary.ChildSessionID))
+			}
+			selected = MentionedWithAreas(selected, message.Content, msgAreas)
 		}
 		contexts = append(contexts, selected)
 	}

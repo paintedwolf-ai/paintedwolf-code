@@ -19,12 +19,33 @@ var agentReachablePackages = append([]string{"internal/toolexecution", "internal
 // host Git purpose carries no agent confinement, os/exec starts a process
 // outside the launch plan, and the default HTTP client dials without
 // destination admission.
-var agentForbiddenRefs = map[string][]string{
-	"github.com/lycaon/lycaon/internal/exec":    {"HostLaunch"},
-	"github.com/lycaon/lycaon/internal/gitexec": {"WithHostPurpose"},
-	"os/exec":  {"Command", "CommandContext"},
-	"net/http": {"Get", "Head", "Post", "PostForm", "NewRequest", "NewRequestWithContext", "DefaultClient", "DefaultTransport"},
-	"net":      {"Dial", "DialTimeout", "DialTCP", "DialUDP", "DialUnix", "DialIP"},
+var agentForbiddenPkgs = []string{
+	"github.com/lycaon/lycaon/internal/exec",
+	"github.com/lycaon/lycaon/internal/gitexec",
+	"os/exec",
+	"net/http",
+	"net",
+}
+
+var agentForbiddenTargets = []invariants.Identity{
+	{Pkg: "github.com/lycaon/lycaon/internal/exec", Name: "HostLaunch"},
+	{Pkg: "github.com/lycaon/lycaon/internal/gitexec", Name: "WithHostPurpose"},
+	{Pkg: "os/exec", Name: "Command"},
+	{Pkg: "os/exec", Name: "CommandContext"},
+	{Pkg: "net/http", Name: "Get"},
+	{Pkg: "net/http", Name: "Head"},
+	{Pkg: "net/http", Name: "Post"},
+	{Pkg: "net/http", Name: "PostForm"},
+	{Pkg: "net/http", Name: "NewRequest"},
+	{Pkg: "net/http", Name: "NewRequestWithContext"},
+	{Pkg: "net/http", Name: "DefaultClient"},
+	{Pkg: "net/http", Name: "DefaultTransport"},
+	{Pkg: "net", Name: "Dial"},
+	{Pkg: "net", Name: "DialTimeout"},
+	{Pkg: "net", Name: "DialTCP"},
+	{Pkg: "net", Name: "DialUDP"},
+	{Pkg: "net", Name: "DialUnix"},
+	{Pkg: "net", Name: "DialIP"},
 }
 
 // agentForbiddenBuilds reach the network without destination admission
@@ -34,10 +55,28 @@ var agentForbiddenBuilds = map[string][]string{
 	"net":      {"Dialer"},
 }
 
-// rawFilesystemCalls reopen or change a pathname outside the door.
-var rawFilesystemCalls = []string{
-	"Open", "OpenFile", "ReadFile", "WriteFile", "Create", "CreateTemp", "Remove", "RemoveAll", "Rename",
-	"Mkdir", "MkdirAll", "MkdirTemp", "Symlink", "Link", "Chmod", "Chown", "Lchown", "Chtimes", "Truncate", "ReadDir",
+// rawFilesystemTargets reopen or change a pathname outside the door.
+var rawFilesystemTargets = []invariants.Identity{
+	{Pkg: "os", Name: "Open"},
+	{Pkg: "os", Name: "OpenFile"},
+	{Pkg: "os", Name: "ReadFile"},
+	{Pkg: "os", Name: "WriteFile"},
+	{Pkg: "os", Name: "Create"},
+	{Pkg: "os", Name: "CreateTemp"},
+	{Pkg: "os", Name: "Remove"},
+	{Pkg: "os", Name: "RemoveAll"},
+	{Pkg: "os", Name: "Rename"},
+	{Pkg: "os", Name: "Mkdir"},
+	{Pkg: "os", Name: "MkdirAll"},
+	{Pkg: "os", Name: "MkdirTemp"},
+	{Pkg: "os", Name: "Symlink"},
+	{Pkg: "os", Name: "Link"},
+	{Pkg: "os", Name: "Chmod"},
+	{Pkg: "os", Name: "Chown"},
+	{Pkg: "os", Name: "Lchown"},
+	{Pkg: "os", Name: "Chtimes"},
+	{Pkg: "os", Name: "Truncate"},
+	{Pkg: "os", Name: "ReadDir"},
 }
 
 var agentDoors = []invariants.Invariant{{
@@ -62,20 +101,20 @@ var agentDoors = []invariants.Invariant{{
 					found = append(found, "imports "+p)
 				}
 			}
-			for p := range agentForbiddenRefs {
+			for _, p := range agentForbiddenPkgs {
 				if f.DotImports(p) {
 					found = append(found, "dot-imports "+p)
 				}
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if slices.Contains(agentForbiddenRefs[pkg], name) {
-					found = append(found, "uses "+invariants.SelectorName(sel))
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				found = append(found, "uses "+ref.Object.String())
+			}, agentForbiddenTargets...)
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				if lit, ok := n.(*ast.CompositeLit); ok {
-					if pkg, name, ok := f.Qualified(lit.Type); ok && slices.Contains(agentForbiddenBuilds[pkg], name) {
-						found = append(found, "builds "+invariants.SelectorName(lit.Type))
+					if name := invariants.TypeName(lit.Type); name == "Client" || name == "Transport" || name == "Dialer" {
+						if id, ok := r.Qualified(f, lit.Type); ok && slices.Contains(agentForbiddenBuilds[id.Pkg], id.Name) {
+							found = append(found, "builds "+id.String())
+						}
 					}
 				}
 				return true
@@ -104,11 +143,11 @@ var agentDoors = []invariants.Invariant{{
 			if f.DotImports("os") {
 				r.Report("%s dot-imports os", f.Rel)
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "os" && slices.Contains(rawFilesystemCalls, name) && !r.Exempt(f.Site(sel.Pos())) {
-					r.Report("%s uses os.%s: go through ProgramPaths, projectpaths or fseffect", f.Site(sel.Pos()), name)
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Site(ref.Pos)) {
+					r.Report("%s uses os.%s: go through ProgramPaths, projectpaths or fseffect", f.Site(ref.Pos), ref.Object.Name)
 				}
-			})
+			}, rawFilesystemTargets...)
 		}
 	},
 }}
@@ -136,12 +175,16 @@ var catalogReach = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/extpacks", "Active")},
 	Exempt:  deviceCatalogBoundaries,
 	Check: func(r *invariants.Run) {
+		target := invariants.Identity{Pkg: extpacksPkg, Name: "Active"}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == extpacksPkg && name == "Active" && !r.Exempt(f.Rel) {
-					r.ReportAt(call.Pos(), "extpacks.Active() below the device boundaries; take a turn View")
+			if invariants.Under(f, "internal/extpacks") {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if !r.Exempt(f.Rel) {
+					r.ReportAt(ref.Pos, "extpacks.Active() below the device boundaries; take a turn View")
 				}
-			})
+			}, target)
 		}
 	},
 }, {
@@ -149,18 +192,23 @@ var catalogReach = []invariants.Invariant{{
 	Name:    "no-context-carried-catalog-or-view",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "EffectiveCatalog"), invariants.Decl("internal/catalogview", "View")},
 	Check: func(r *invariants.Run) {
+		withValue := invariants.Identity{Pkg: "context", Name: "WithValue"}
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
-				f.Calls(syntax[i], func(call *ast.CallExpr, _, _ string) {
-					fn := pkg.Callee(call)
-					if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "context" || fn.Name() != "WithValue" || len(call.Args) != 3 {
+				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						r.ReportAt(ref.Pos, "context.WithValue used as a value; its arguments cannot be checked")
+						return
+					}
+					call := ref.Node.(*ast.CallExpr)
+					if len(call.Args) != 3 {
 						return
 					}
 					if carriesCatalog(pkg.Info.TypeOf(call.Args[2])) {
 						r.ReportAt(call.Pos(), "context carries a catalog or view; pass it as a parameter")
 					}
-				})
+				}, withValue)
 			}
 		}
 	},
@@ -178,26 +226,39 @@ func carriesCatalog(t types.Type) bool {
 	return path == extpacksPkg && name == "EffectiveCatalog" || path == "github.com/lycaon/lycaon/internal/catalogview" && name == "View"
 }
 
-// extensionHandlerBans are the subsystem's own steps; an extension handler
-// submits one typed transaction intent and leaves them to it.
-var extensionHandlerBans = []string{
-	"PrepareInstall", "PrepareInstallMeta", "PrepareRemoval", "PrepareUpdate", "PrepareReload", "PrepareLockDesired",
-	"ApplyMutationToState", "PrepareMetaMemberMutation", "EncodeDesired", "EncodeLock", "AcquireIntentLocks", "WithOmitted",
+// extensionHandlerBanTargets are the subsystem's own steps; an extension
+// handler submits one typed transaction intent and leaves them to it.
+var extensionHandlerBanTargets = []invariants.Identity{
+	{Pkg: extpacksPkg, Name: "PrepareInstall"},
+	{Pkg: extpacksPkg, Name: "PrepareInstallMeta"},
+	{Pkg: extpacksPkg, Name: "PrepareRemoval"},
+	{Pkg: extpacksPkg, Name: "PrepareUpdate"},
+	{Pkg: extpacksPkg, Name: "PrepareReload"},
+	{Pkg: extpacksPkg, Name: "PrepareLockDesired"},
+	{Pkg: extpacksPkg, Name: "ApplyMutationToState"},
+	{Pkg: extpacksPkg, Name: "PrepareMetaMemberMutation"},
+	{Pkg: extpacksPkg, Name: "EncodeDesired"},
+	{Pkg: extpacksPkg, Name: "EncodeLock"},
+	{Pkg: extpacksPkg, Name: "AcquireIntentLocks"},
+	{Pkg: extpacksPkg, Recv: "EffectiveCatalog", Name: "WithOmitted"},
 }
 
-// packWalkPrimitives enumerate pack directories.
-var packWalkPrimitives = []string{"KindDirs", "DiscoverEffective", "DiscoverStock", "DiscoverStockContent"}
+// packWalkTargets enumerate pack directories.
+var packWalkTargets = []invariants.Identity{
+	{Pkg: extpacksPkg, Name: "KindDirs"},
+	{Pkg: extpacksPkg, Name: "DiscoverEffective"},
+	{Pkg: extpacksPkg, Name: "DiscoverStock"},
+	{Pkg: extpacksPkg, Name: "DiscoverStockContent"},
+}
 
 var extensionTransactions = []invariants.Invariant{{
 	Name:    "extension-handlers-submit-one-intent",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/api/extensionadmin/extensions.go"), invariants.Func("internal/extpacks", "PrepareInstall"), invariants.Func("internal/extpacks", "AcquireIntentLocks")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/api/extensionadmin") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == extpacksPkg && contains(extensionHandlerBans, name) {
-					r.ReportAt(sel.Pos(), "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", name)
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "extpacks.%s; submit the intent and let the extension subsystem prepare and commit", ref.Object.Name)
+			}, extensionHandlerBanTargets...)
 		}
 	},
 }, {
@@ -218,9 +279,9 @@ var extensionTransactions = []invariants.Invariant{{
 				continue
 			}
 			walks := false
-			f.Calls(f.Syntax(), func(_ *ast.CallExpr, pkg, name string) {
-				walks = walks || pkg == extpacksPkg && contains(packWalkPrimitives, name)
-			})
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) {
+				walks = true
+			}, packWalkTargets...)
 			if walks && !r.Exempt(f.Rel) {
 				r.Report("%s walks pack directories after resolve; compile from catalog.LoadedUnitIDs and UnitContent", f.Rel)
 			}
@@ -244,16 +305,18 @@ var promptReader = []invariants.Invariant{{
 		invariants.Func("internal/sandbox", "LoadToolProfilesWithCatalog"),
 	},
 	Check: func(r *invariants.Run) {
+		targets := []invariants.Identity{
+			{Pkg: sandboxPkg, Name: "LoadToolProfiles"},
+			{Pkg: sandboxPkg, Name: "LoadToolProfilesWithCatalog"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Name.Name == "declaredToolProfiles" {
 					return
 				}
-				f.Calls(fn.Body, func(call *ast.CallExpr, pkg, name string) {
-					if pkg == sandboxPkg && (name == "LoadToolProfiles" || name == "LoadToolProfilesWithCatalog") {
-						r.ReportAt(call.Pos(), "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, name)
-					}
-				})
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					r.ReportAt(ref.Pos, "%s calls sandbox.%s; read through declaredToolProfiles", fn.Name.Name, ref.Object.Name)
+				}, targets...)
 			})
 		}
 	},
@@ -262,12 +325,11 @@ var promptReader = []invariants.Invariant{{
 	Name:    "session-execution-never-calls-declared-reader",
 	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "DeclaredReader")},
 	Check: func(r *invariants.Run) {
+		target := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/prompts", Name: "DeclaredReader"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal/coordinator", "internal/session", "internal/app/sessions", "internal/toolexecution") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "DeclaredReader" {
-					r.ReportAt(call.Pos(), "calls DeclaredReader")
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "calls DeclaredReader")
+			}, target)
 		}
 	},
 }, {
@@ -280,15 +342,14 @@ var promptReader = []invariants.Invariant{{
 		invariants.Decl("internal/toolcontract", "ReachCommandNetworkEgress"),
 	},
 	Check: func(r *invariants.Run) {
+		reachMarksTarget := invariants.Identity{Pkg: toolcontractPkg, Name: "ReachMarks"}
 		for _, f := range r.GoFiles(invariants.AnyGo, "internal", "cmd", "pkg", "test") {
 			if invariants.Under(f, "internal/toolcontract", "internal/prompts") {
 				continue
 			}
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == toolcontractPkg && name == "ReachMarks" {
-					r.ReportAt(sel.Pos(), "references toolcontract.ReachMarks")
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "references toolcontract.ReachMarks")
+			}, reachMarksTarget)
 			if f.IsTest {
 				continue
 			}
@@ -298,7 +359,7 @@ var promptReader = []invariants.Invariant{{
 					return true
 				}
 				for _, lhs := range assign.Lhs {
-					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(f, idx.Index) {
+					if idx, ok := lhs.(*ast.IndexExpr); ok && isReachMark(r, f, idx.Index) {
 						r.ReportAt(lhs.Pos(), "inserts a reach mark into a map")
 					}
 				}
@@ -308,9 +369,15 @@ var promptReader = []invariants.Invariant{{
 	},
 }}
 
-func isReachMark(f *invariants.GoFile, expr ast.Expr) bool {
-	if pkg, name, ok := f.Qualified(expr); ok {
-		return pkg == toolcontractPkg && slices.Contains(reachMarks, name)
+func isReachMark(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
+	if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok {
+		if !slices.Contains(reachMarks, sel.Sel.Name) {
+			return false
+		}
+		if id, ok := r.Qualified(f, sel); ok {
+			return id.Pkg == toolcontractPkg && slices.Contains(reachMarks, id.Name)
+		}
+		return false
 	}
 	id, ok := expr.(*ast.Ident)
 	return ok && slices.Contains(reachMarks, id.Name)

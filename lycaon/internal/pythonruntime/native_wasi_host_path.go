@@ -9,17 +9,35 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 )
 
-func resolveDirRelPath(entry *nativeFD, rawRel string) (string, bool) {
+func resolveDirRelPath(entry *nativeFD, rawRel string) (string, uint32) {
 	if strings.ContainsRune(rawRel, 0) {
-		return "", false
+		return "", wasiErrnoInval
 	}
-	joined := path.Join(entry.relPath, rawRel)
-	cleaned := path.Clean("/" + strings.TrimPrefix(joined, "/"))
-	cleaned = strings.TrimPrefix(cleaned, "/")
-	if cleaned == "" {
-		cleaned = "."
+	if strings.HasPrefix(rawRel, "/") {
+		return "", wasiErrnoPerm
 	}
-	return cleaned, true
+	if rawRel == "" || rawRel == "." {
+		if entry.relPath == "" {
+			return ".", wasiErrnoSuccess
+		}
+		return entry.relPath, wasiErrnoSuccess
+	}
+	cleanedRel := path.Clean(rawRel)
+	if cleanedRel == ".." || strings.HasPrefix(cleanedRel, "../") {
+		return "", wasiErrnoPerm
+	}
+	base := entry.relPath
+	if base == "" || base == "." {
+		if cleanedRel == "." {
+			return ".", wasiErrnoSuccess
+		}
+		return cleanedRel, wasiErrnoSuccess
+	}
+	joined := path.Clean(base + "/" + cleanedRel)
+	if joined == ".." || strings.HasPrefix(joined, "../") {
+		return "", wasiErrnoPerm
+	}
+	return joined, wasiErrnoSuccess
 }
 
 func (h *nativeWASIHost) handlePathOpen(mem []byte, args []uint64) uint32 {
@@ -43,9 +61,9 @@ func (h *nativeWASIHost) handlePathOpen(mem []byte, args []uint64) uint32 {
 	}
 	outFDPtr := wasiWord(args[8])
 
-	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
-	if !valid {
-		return wasiErrnoInval
+	rel, relErr := resolveDirRelPath(dirEntry, string(pathBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
 	}
 
 	var sysOflag experimentalsys.Oflag
@@ -121,9 +139,9 @@ func (h *nativeWASIHost) handlePathFilestatGet(mem []byte, args []uint64) uint32
 	if !ok {
 		return wasiErrnoFault
 	}
-	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
-	if !valid {
-		return wasiErrnoInval
+	rel, relErr := resolveDirRelPath(dirEntry, string(pathBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
 	}
 	var (
 		st    sys.Stat_t
@@ -151,15 +169,26 @@ func (h *nativeWASIHost) handlePathFilestatSetTimes(mem []byte, args []uint64) u
 	if !ok || !dirEntry.isDir {
 		return wasiErrnoBadf
 	}
+	lookupFlags := wasiWord(args[1])
+	if !validateWASILookupFlags(lookupFlags) {
+		return wasiErrnoInval
+	}
 	pathBytes, ok := memSlice(mem, wasiWord(args[2]), wasiWord(args[3]))
 	if !ok {
 		return wasiErrnoFault
 	}
-	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
-	if !valid {
+	rel, relErr := resolveDirRelPath(dirEntry, string(pathBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
+	}
+	atim, mtim, validTimes := resolveWASITimesChecked(h.clock, wasiDuration(args[4]).Nanoseconds(), wasiDuration(args[5]).Nanoseconds(), wasiWord(args[6]))
+	if !validTimes {
 		return wasiErrnoInval
 	}
-	atim, mtim := resolveWasiTimes(h.clock, wasiDuration(args[4]).Nanoseconds(), wasiDuration(args[5]).Nanoseconds(), wasiWord(args[6]))
+	follow := lookupFlags&wasiLookupSymlinkFollow != 0
+	if ufs, ok := dirEntry.fs.(utimensFollowFS); ok {
+		return sysErrnoToWASI(ufs.UtimensWithFollow(rel, atim, mtim, follow))
+	}
 	return sysErrnoToWASI(dirEntry.fs.Utimens(rel, atim, mtim))
 }
 
@@ -175,9 +204,9 @@ func (h *nativeWASIHost) handlePathSimple(mem []byte, args []uint64, op string) 
 	if !ok {
 		return wasiErrnoFault
 	}
-	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
-	if !valid {
-		return wasiErrnoInval
+	rel, relErr := resolveDirRelPath(dirEntry, string(pathBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
 	}
 	switch op {
 	case "mkdir":
@@ -214,10 +243,13 @@ func (h *nativeWASIHost) handlePathRename(mem []byte, args []uint64) uint32 {
 	if !ok {
 		return wasiErrnoFault
 	}
-	oldRel, ok1 := resolveDirRelPath(oldDir, string(oldBytes))
-	newRel, ok2 := resolveDirRelPath(newDir, string(newBytes))
-	if !ok1 || !ok2 {
-		return wasiErrnoInval
+	oldRel, err1 := resolveDirRelPath(oldDir, string(oldBytes))
+	if err1 != wasiErrnoSuccess {
+		return err1
+	}
+	newRel, err2 := resolveDirRelPath(newDir, string(newBytes))
+	if err2 != wasiErrnoSuccess {
+		return err2
 	}
 	if wsFS, ok := oldDir.fs.(*WorkspaceSysFS); ok {
 		return runtimeErrnoToWASI(wsFS.RenameErrno(oldRel, newRel))
@@ -248,9 +280,9 @@ func (h *nativeWASIHost) handlePathReadlink(mem []byte, args []uint64) uint32 {
 	if !ok {
 		return wasiErrnoFault
 	}
-	rel, valid := resolveDirRelPath(dirEntry, string(pathBytes))
-	if !valid {
-		return wasiErrnoInval
+	rel, relErr := resolveDirRelPath(dirEntry, string(pathBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
 	}
 	target, errno := dirEntry.fs.Readlink(rel)
 	if errno != 0 {
@@ -291,10 +323,13 @@ func (h *nativeWASIHost) handlePathLink(mem []byte, args []uint64) uint32 {
 	if !ok {
 		return wasiErrnoFault
 	}
-	oldRel, ok1 := resolveDirRelPath(oldDir, string(oldBytes))
-	newRel, ok2 := resolveDirRelPath(newDir, string(newBytes))
-	if !ok1 || !ok2 {
-		return wasiErrnoInval
+	oldRel, err1 := resolveDirRelPath(oldDir, string(oldBytes))
+	if err1 != wasiErrnoSuccess {
+		return err1
+	}
+	newRel, err2 := resolveDirRelPath(newDir, string(newBytes))
+	if err2 != wasiErrnoSuccess {
+		return err2
 	}
 	return sysErrnoToWASI(oldDir.fs.Link(oldRel, newRel))
 }
@@ -315,28 +350,11 @@ func (h *nativeWASIHost) handlePathSymlink(mem []byte, args []uint64) uint32 {
 	if !ok {
 		return wasiErrnoFault
 	}
-	newRel, valid := resolveDirRelPath(dirEntry, string(newBytes))
-	if !valid {
-		return wasiErrnoInval
+	newRel, relErr := resolveDirRelPath(dirEntry, string(newBytes))
+	if relErr != wasiErrnoSuccess {
+		return relErr
 	}
 	return sysErrnoToWASI(dirEntry.fs.Symlink(string(oldBytes), newRel))
-}
-
-func resolveWasiTimes(clk Clock, atim, mtim int64, fstFlags uint32) (int64, int64) {
-	now := clk.Now().UnixNano()
-	outA := experimentalsys.UTIME_OMIT
-	outM := experimentalsys.UTIME_OMIT
-	if fstFlags&1 != 0 {
-		outA = atim
-	} else if fstFlags&2 != 0 {
-		outA = now
-	}
-	if fstFlags&4 != 0 {
-		outM = mtim
-	} else if fstFlags&8 != 0 {
-		outM = now
-	}
-	return outA, outM
 }
 
 func sysErrnoToWASI(e experimentalsys.Errno) uint32 {

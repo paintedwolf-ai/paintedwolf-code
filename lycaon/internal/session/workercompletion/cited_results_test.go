@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -25,7 +26,7 @@ func TestCitedResultsAreTheWorkersEarlierResults(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := CheckCitedResults([]string{"res-1", "res-9"}, tc.earlier)
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != ResultNotEarlierCode {
+			if !errors.As(err, &reject) || reject.Code != policycode.CompleteLegResultNotEarlier {
 				t.Fatalf("err = %v", err)
 			}
 			if got := reject.Data["unknown_cited_results"].([]string); !slices.Equal(got, tc.wantUnknown) {

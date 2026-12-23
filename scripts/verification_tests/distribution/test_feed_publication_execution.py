@@ -10,6 +10,8 @@ import tempfile
 import textwrap
 import unittest
 
+from scripts.verification_tests.distribution.release_provider_fixtures import stage_linux_support
+
 from update_keys import key_id, load_registry, release_binding
 
 
@@ -24,12 +26,15 @@ class FeedPublicationTests(unittest.TestCase):
             for name in ["release-r2-publish-pointer.sh", "release-validate-updater-manifest.sh", "release_pointer_headers.py", "feed_signature.py", "feed_signing.py", "update_keys.py", "release_semver.py", "semver-compare.py", "updater_signature.py"]:
                 shutil.copyfile(root / "scripts" / name, scripts / name)
             shutil.copytree(root / "scripts/release_distribution_contract", scripts / "release_distribution_contract")
+            stage_linux_support(root, work)
             # Fix the registry at one open generation independently of future rotations.
             keys = load_registry()
             keys.update(signing_generation=1, embedded_generation=1)
             keys["generations"] = [{**keys["generations"][0], "successor": None, "bridge_version": None}]
             (packaging / "update-keys.json").write_text(json.dumps(keys))
-            (packaging / "release-platforms.json").write_text(json.dumps({"schema_version": 2, "platforms": [{"updater_key": "darwin-aarch64", "publication": "public", "package_extensions": ["dmg"], "updater_extension": "app.tar.gz"}]}))
+            catalog = json.loads((root / "packaging/release-platforms.json").read_bytes())
+            catalog["platforms"] = [row for row in catalog["platforms"] if row["updater_key"] == "darwin-aarch64"]
+            (packaging / "release-platforms.json").write_text(json.dumps(catalog))
             manifest = json.loads((root / "lycaon/testdata/release-halt/last-good.json").read_text())
             manifest["update_keys"] = release_binding(keys, "0.1.0")
             pointer = work / "latest-stable-key-1.json"

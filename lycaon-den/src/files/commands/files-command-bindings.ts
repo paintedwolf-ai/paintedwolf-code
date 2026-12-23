@@ -1,3 +1,4 @@
+import { EDITOR_LINE_LAYOUT } from "../../../shared/shell-vocabulary.generated.ts";
 import { editorLineLayoutPref, editorLineNumbersPref, editorWordWrapPref, saveEditorLineLayout, saveEditorLineNumbers } from "../../settings/editor/editor-prefs.ts";
 import { openOutsideFile } from "./open-outside-file.ts";
 import { EDITOR_STANDARD_COMMANDS } from "../../components/source/editor/editor-standard-commands.ts";
@@ -113,11 +114,13 @@ export function bindFilesCommands(options: CommandBindings): void {
     }, true);
     for (const [id, command] of Object.entries(EDITOR_STANDARD_COMMANDS)) on(id, withEditor(command));
     on("editor.togglePretty", () => {
-      const off = editorWordWrapPref() ? "wrap" : "off";
-      void saveEditorLineLayout(editorLineLayoutPref() === "pretty" ? off : "pretty");
+      const off = editorWordWrapPref() ? EDITOR_LINE_LAYOUT.WRAP : EDITOR_LINE_LAYOUT.OFF;
+      void saveEditorLineLayout(editorLineLayoutPref() === EDITOR_LINE_LAYOUT.PRETTY ? off : EDITOR_LINE_LAYOUT.PRETTY);
     });
-    on("editor.toggleWrap", () => { void saveEditorLineLayout(editorLineLayoutPref() === "wrap" ? "off" : "wrap"); });
-    on("editor.lineLayoutOff", () => { void saveEditorLineLayout("off"); });
+    on("editor.toggleWrap", () => {
+      void saveEditorLineLayout(editorLineLayoutPref() === EDITOR_LINE_LAYOUT.WRAP ? EDITOR_LINE_LAYOUT.OFF : EDITOR_LINE_LAYOUT.WRAP);
+    });
+    on("editor.lineLayoutOff", () => { void saveEditorLineLayout(EDITOR_LINE_LAYOUT.OFF); });
     on("editor.toggleLineNumbers", () => { void saveEditorLineNumbers(!editorLineNumbersPref()); });
     on("editor.toggleTabFocus", () => { void saveEditorTabMovesFocus(!editorTabMovesFocusPref()); });
     on("files.moveTabLeft", () => tabCommands.moveTab(-1));

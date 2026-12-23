@@ -4,11 +4,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const ProgressReconciliationRequiredCode = "PROGRESS_RECONCILIATION_REQUIRED"
 
 // ProgressClosureBaseline records settled worker finishes awaiting acknowledgement.
 type ProgressClosureBaseline struct {
@@ -59,7 +58,7 @@ func ObserveProgressReconciliationBeforeDispatch(
 		return
 	}
 	gc.Progress.ProgressOpenItems = int64(openSteps)
-	gc.PutRejectData(ProgressReconciliationRequiredCode, map[string]any{
+	gc.PutRejectData(policycode.ProgressReconciliationRequired.String(), map[string]any{
 		"tool":                strings.TrimSpace(tool),
 		"pending":             openSteps,
 		"settled_work":        baseline.SettledWork(),

@@ -1,0 +1,14 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+context_schema:
+  optional:
+    - field
+title: This project needs a spend ceiling first
+message: >-
+  A project's spend settings apply only while its spend ceiling is on, so
+  nothing was saved.
+suggested_action: >-
+  Turn on a spend ceiling for this project, then change the setting again.
+scenarios:
+  - id: default
+    vars: {}

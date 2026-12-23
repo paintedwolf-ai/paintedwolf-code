@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,7 +43,7 @@ func (l *toolBatch) settlementHostFault(tc api.ToolCall, assistantMessageID stri
 		receipt = refused.Receipt
 		fault.CallRan = receipt.Invoked
 	}
-	reject := l.Tools.toolReject(invocation.SettlementRefusedCode, map[string]any{"tool": tc.Name})
+	reject := l.Tools.toolReject(policycode.InvocationSettlementRefused, map[string]any{"tool": tc.Name})
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -42,7 +43,7 @@ func TestRemoveStore(t *testing.T) {
 	if err := os.WriteFile(dbPath, []byte("x"), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	for _, suffix := range StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if err := os.WriteFile(dbPath+suffix, []byte("y"), 0o600); err != nil {
 			testutil.FailErr(t, "write file", err)
 		}
@@ -50,7 +51,7 @@ func TestRemoveStore(t *testing.T) {
 	if err := RemoveStore(dbPath); err != nil {
 		testutil.FailErr(t, "RemoveStore failed", err)
 	}
-	for _, suffix := range append([]string{""}, StoreSidecarSuffixes()...) {
+	for _, suffix := range append([]string{""}, enginepaths.SQLiteSidecarSuffixes()...) {
 		path := dbPath + suffix
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("expected removed %s err=%v", path, err)

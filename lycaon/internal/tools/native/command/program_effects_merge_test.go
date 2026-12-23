@@ -38,9 +38,9 @@ func effectFixture(t *testing.T, stage effectStage) (*programtest.Fixture, *tool
 			prepared, err := prepare(ctx, paths, dispatch, request)
 			prepared.Invoke = func(_ context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				if err := stage(int(calls.Add(1)), tc); err != nil {
-					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 				}
-				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			return prepared, err
 		}

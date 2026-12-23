@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
@@ -52,9 +53,9 @@ type Worker struct {
 }
 
 // Read uses the same repositories as the running application, without starting it.
-func Read(ctx context.Context, capture, sessionID string) (Evidence, error) {
+func Read(ctx context.Context, ledger, sessionID string) (Evidence, error) {
 	result := Evidence{RootSessionID: sessionID, Version: Version, Sessions: []Session{}, Workers: []Worker{}}
-	database, err := openCapture(ctx, capture)
+	database, err := openLedger(ctx, ledger)
 	if err != nil {
 		return result, err
 	}
@@ -79,7 +80,7 @@ func Read(ctx context.Context, capture, sessionID string) (Evidence, error) {
 		}
 		result.Sessions = append(result.Sessions, member)
 	}
-	tasks, err := worker.NewSQLStoreIn(database, capture).ListBySession(ctx, root.ProjectID, sessionID)
+	tasks, err := worker.NewSQLStoreIn(database, filepath.Dir(ledger)).ListBySession(ctx, root.ProjectID, sessionID)
 	if err != nil {
 		return result, err
 	}
@@ -96,7 +97,7 @@ func Read(ctx context.Context, capture, sessionID string) (Evidence, error) {
 	if err != nil {
 		return result, err
 	}
-	result.Verification, err = inspector.NewJSONLStore("evidence").ReadAll(ctx, filepath.Join(capture, "projects", root.ProjectID), sessionID, "tests", evidence.GateTypeVerify)
+	result.Verification, err = inspector.NewJSONLStore("evidence").ReadAll(ctx, filepath.Join(filepath.Dir(ledger), project.HostProjectsDirName, root.ProjectID), sessionID, "tests", evidence.GateTypeVerify)
 	return result, err
 }
 

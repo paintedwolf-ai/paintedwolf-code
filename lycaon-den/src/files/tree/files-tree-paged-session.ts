@@ -1,11 +1,21 @@
 import type { SourceViewsClient } from "../../api/source-views-client.ts";
 import type { SourceTreeAddress, SourceTreeCommand, SourceTreeFrame, SourceTreeIntent, SourceTreeView } from "../../api/types.ts";
+import { isApiErrorCodeSourceViewRetryable } from "../../api/vocab-groups.generated.ts";
 import { treeViewportLeadingRows } from "./files-tree-viewport.ts";
 import { UNKNOWN_SUBTREE_END } from "./files-tree-paged-model.ts";
 import { treeLayoutRange } from "./files-tree-sticky.ts";
 import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../../ui/paged-view/source-view-session.ts";
+import { SOURCE_VIEW_KIND } from "../../api/vocab.generated.ts";
+
+const SOURCE_TREE_COMMAND_USES_BASIS = {
+  toggle: true,
+  disclose: true,
+  reveal: true,
+  review: false,
+  select_chat: false,
+} as const satisfies Record<SourceTreeCommand["kind"], boolean>;
 
 export class FilesTreeSession extends SourceViewSession<"tree"> {
   constructor(client: SourceViewsClient, project: string, workspace: string, session: string | undefined, intent: SourceTreeIntent, worktreeIds?: readonly string[]) {
@@ -72,7 +82,7 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
     let attempted = false;
     return this.mutate(state => {
       // A basis applies once, inside the view that presented it.
-      const basis = !attempted && command.kind !== "review" && command.kind !== "select_chat" && this.presentationOf(base, state.id) ? base : undefined;
+      const basis = !attempted && SOURCE_TREE_COMMAND_USES_BASIS[command.kind] && this.presentationOf(base, state.id) ? base : undefined;
       attempted = true;
       return this.client.applySourceViewIntent(this.projectId, state.id,
         { kind: "tree", operation_id, expected_intent_revision: state.intent_revision, command, base_presentation_id: basis ?? undefined });
@@ -89,7 +99,7 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
       const presentation = await this.acquirePresentation(state, false, signal);
       const location = await this.client.locateSourceView(this.projectId, state.id,
         { presentation_id: presentation.id, anchor: address }, signal);
-      if (location.kind !== "tree") throw new Error("The source location has the wrong kind.");
+      if (location.kind !== SOURCE_VIEW_KIND.TREE) throw new Error("The source location has the wrong kind.");
       if (!location.visible) return -1;
       await this.range(location.index, location.index + 1, signal ?? new AbortController().signal);
       return location.index;
@@ -109,7 +119,7 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
     } catch (error) {
       signal.throwIfAborted();
       const code = (error as { code?: string }).code;
-      if (code === "source_view_revision_changed" || code === "source_view_preparing" ||
+      if (isApiErrorCodeSourceViewRetryable(code) ||
         error instanceof DOMException && error.name === "AbortError") return false;
       throw error;
     }
@@ -133,7 +143,7 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
         // A frame revision can abort a read while its viewport remains active.
         if (error instanceof DOMException && error.name === "AbortError" && this.attached) { await this.revalidate(signal); continue; }
         const code = (error as { code?: string }).code;
-        if (code !== "source_view_preparing" && code !== "source_view_revision_changed") throw error;
+        if (!isApiErrorCodeSourceViewRetryable(code)) throw error;
         // The next coalesced summary triggers a retry.
         await this.revalidate(signal);
       }

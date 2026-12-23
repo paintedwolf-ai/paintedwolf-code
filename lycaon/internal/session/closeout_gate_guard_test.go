@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -98,7 +101,7 @@ func TestGatedCloseoutBoundedPerPrompt(t *testing.T) {
 		t.Fatal("exhausted repairs must not grant another acting round")
 	}
 
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: turnkind.User, Text: "continue"})
 	if _, block := mgr.Coordinator.Guards.OpenGates(ctx, sess, true, true); !block {
 		t.Fatal("a fresh prompt should hold the closeout again")
 	}
@@ -140,7 +143,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 			}
 			for _, invokeAllowed := range []bool{true, false} {
 				reject, blocked := mgr.Coordinator.Guards.BeforeFinish(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"promote_overlay"})), sess, history, "Finished", guidance.CloseoutDraft{}, "implement_overlay_promote", true, []string{"read"}, invokeAllowed)
-				if !blocked || reject == nil || reject.Code() != "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT" {
+				if !blocked || reject == nil || reject.Code() != policycode.OverlayDispositionRequiredBeforeCloseout {
 					t.Fatalf("invoke=%t closeout=%v blocked=%t", invokeAllowed, reject, blocked)
 				}
 				if errors.Is(reject, guidance.ErrCloseoutStopped) == invokeAllowed {
@@ -150,7 +153,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 					t.Fatalf("recovery omitted the actual overlay: %s", reject.Body)
 				}
 			}
-			if err := mgr.Coordinator.Guards.AssertCompletion(t.Context(), sess); !errors.Is(err, guidance.ErrCloseoutStopped) {
+			if err := mgr.Coordinator.Guards.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 				t.Fatalf("host-assembled completion bypassed pending delivery: %v", err)
 			}
 		})

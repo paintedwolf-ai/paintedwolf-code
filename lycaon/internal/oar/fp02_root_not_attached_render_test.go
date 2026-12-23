@@ -1,12 +1,10 @@
 package oar
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,9 +14,8 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 	ensureCatalog(t)
 	loader, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "NewLoader", err)
-	policyDir := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "policy")
-	rs, err := loader.LoadDir(extpacks.OnDisk(policyDir))
-	testutil.FailErr(t, "LoadDir", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "LoadEffectivePolicy", err)
 
 	pipeline := NewGuardPipeline(rs, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
@@ -27,11 +24,11 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 		t.Helper()
 		gc := NewGuardContext()
 		gc.Invocation.Tool = tool
-		gc.ObservedRejectCode = "ROOT_NOT_ATTACHED"
+		gc.ObservedRejectCode = policycode.RootNotAttached
 		gc.ObservationData = occ
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		testutil.FailErr(t, "EvaluateBlock", err)
-		if res == nil || res.Decision == nil || res.Decision.Code != "ROOT_NOT_ATTACHED" {
+		if res == nil || res.Decision == nil || res.Decision.Code != policycode.RootNotAttached {
 			t.Fatalf("ROOT_NOT_ATTACHED did not fire; res = %+v", res)
 		}
 		return res.Decision

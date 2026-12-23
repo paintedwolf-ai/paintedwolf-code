@@ -1,5 +1,5 @@
 import { DIVIDER_PX, STAGE_COL_MIN } from "./stage-placement.ts";
-import { type ContextNavItemId } from "../../shared/app-state-types.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../shared/shell-vocabulary.generated.ts";
 
 /** Inline non-Files stage floor while the application nav is visible. */
 export const APP_NAV_STAGE_MIN_PX = 680;
@@ -26,7 +26,7 @@ export function workspaceStageFloorPx(input: {
   stageId: ContextNavItemId | null;
 }): number {
   // A live split, and Files anywhere, keep the tree beside the content.
-  if (input.splitLive || input.stageId === "files") return STAGE_COL_MIN;
+  if (input.splitLive || input.stageId === CONTEXT_NAV_ITEM_ID.FILES) return STAGE_COL_MIN;
   return APP_NAV_STAGE_MIN_PX;
 }
 

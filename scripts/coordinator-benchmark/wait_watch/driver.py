@@ -21,9 +21,10 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from harness_requests import tool_call
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
@@ -42,6 +43,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
     parse_sidecar_phase_records,
 )
@@ -79,7 +81,7 @@ class WaitWatchApplication(smoke.Application):
         except Exception as exc:
             diag["pending_llm_error"] = str(exc)
         try:
-            diag["storage"] = StorageObserver(self.directory / "store.db").snapshot(session_id)
+            diag["storage"] = StorageObserver(ledger_path(self.directory)).snapshot(session_id)
         except Exception as exc:
             diag["storage_error"] = str(exc)
         if sse_path is not None and sse_path.is_file():
@@ -344,7 +346,7 @@ class WaitWatchDriver:
                 {
                     "id": req["id"],
                     "tool_calls": [
-                        {"id": load_id, "name": "request_tools", "args": {"need": ", ".join(missing)}}
+                        tool_call(load_id, "request_tools", {"need": ", ".join(missing)})
                     ],
                 },
             )
@@ -424,39 +426,6 @@ class WaitWatchDriver:
         self.app.request("/harness/llm/respond", {"id": pending_req["id"], "content": text})
 
 
-def _confirm_process_persisted_before_wait(
-    db_path: pathlib.Path,
-    session_id: str,
-    handle: str,
-    timeout_s: float,
-    dump_state: Callable[[], dict[str, Any]],
-) -> dict[str, Any]:
-    """Wait until the barrier command has exited and its report/program row is persisted in SQLite."""
-    guard = TimerGuard(
-        timeout_s,
-        phase="c01.confirm_exited_before_wait",
-        verdict="incomplete",
-        dump_state=dump_state,
-    )
-
-    def check_db() -> dict[str, Any] | None:
-        snap = StorageObserver(db_path).snapshot(session_id)
-        progs = snap.get("tables", {}).get("invocation_programs") or []
-        for p in progs:
-            state = p.get("state") or ""
-            status_code = p.get("status_code")
-            if state in {"completed", "failed", "exited"} or status_code == 17:
-                return {"program": p, "storage_counts": snap.get("counts", {})}
-        # Fallback: check if invocation_receipts has a completed/failed receipt for the command.
-        receipts = snap.get("tables", {}).get("invocation_receipts") or []
-        for r in receipts:
-            if r.get("tool_name") == "command" and r.get("status") in {"completed", "failed"}:
-                return {"receipt": r, "storage_counts": snap.get("counts", {})}
-        return None
-
-    return guard.poll(check_db, detail=f"process {handle} exit not persisted before wait")
-
-
 def _confirm_parked_lease(
     db_path: pathlib.Path,
     sse_path: pathlib.Path,
@@ -464,7 +433,11 @@ def _confirm_parked_lease(
     timeout_s: float,
     dump_state: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
-    """Confirm parked state via independent storage (wait_leases status='armed') or SSE wait-lease frame."""
+    """Confirm parked state from authoritative wait_leases storage for session_id.
+
+    No declared EventTopic emits a wait-lease frame; sse_path is retained for
+    diagnostics only and is never accepted as proof of a parked lease.
+    """
     guard = TimerGuard(
         timeout_s,
         phase="c01.confirm_parked_lease",
@@ -473,18 +446,26 @@ def _confirm_parked_lease(
     )
 
     def check_parked() -> dict[str, Any] | None:
+        if not session_id:
+            return None
         snap = StorageObserver(db_path).snapshot(session_id)
         leases = snap.get("tables", {}).get("wait_leases") or []
-        armed = [l for l in leases if l.get("status") == "armed"]
-        if armed:
-            return {"source": "storage", "lease": armed[-1]}
-        if sse_path.is_file():
-            for line in sse_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                if "wait_lease" in line and '"active":true' in line.replace(" ", ""):
-                    return {"source": "sse", "frame": line}
-        return None
+        armed = [
+            lease
+            for lease in leases
+            if lease.get("session_id") == session_id
+            and lease.get("status") == "armed"
+            and bool(lease.get("id"))
+        ]
+        if not armed:
+            return None
+        return {
+            "source": "storage",
+            "lease": armed[-1],
+            "sse_diagnostic_present": sse_path.is_file(),
+        }
 
-    return guard.poll(check_parked, detail="armed wait_lease not observed in storage or SSE")
+    return guard.poll(check_parked, detail="armed wait_lease not observed in authoritative storage")
 
 
 def run_case(
@@ -634,7 +615,7 @@ def run_case(
                 if not observed_handle:
                     observed_handle = w_handle
 
-            storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+            storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
             prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
             identity_limitations.extend(prod_lims)
             ev_refs = {
@@ -677,7 +658,7 @@ def run_case(
             )
             # Confirm parked state via independent storage/SSE wait-lease observation.
             parked_proof = _confirm_parked_lease(
-                app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state
+                ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state
             )
             source_obs.record_event("parked_lease_confirmed", handle=handle, proof=parked_proof)
 
@@ -690,7 +671,7 @@ def run_case(
             report_text, observed_exit, observed_handle = _extract_report_from_pending(resumed_req, expected_handle=handle)
 
             # Independently observe authoritative `phase=process_report_published` from sidecar.log.
-            storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+            storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
             sidecar_log = app_dir / "sidecar.log"
             report_pub_fact = _observe_report_publication(sidecar_log, session_id=session_id, handle=handle)
             if report_pub_fact is not None:
@@ -741,11 +722,11 @@ def run_case(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
     admission_obs.load_sse_jsonl(sse_path)
     scoped_phases = admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
 
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap)
     source_facts = {
         **barrier.source_facts(),
@@ -771,19 +752,19 @@ def run_case(
         admission=admission_snap,
         rendered_input=rendered_snap,
         den=den_snap,
-        correlation={
-            "session_id": session_id,
-            "job_id": "",
-            "handle": handle,
-            "invocation_id": final_prod_ids.get("invocation_id") or wait_call_id or command_call_id,
-            "workspace_id": project_id,
-            "occurrence_id": final_prod_ids.get("occurrence_id") or "",
-            "claim_id": final_prod_ids.get("claim_id") or "",
-            "turn": rendered_snap.get("new_model_presentation_count", 0),
-            "revision": 1,
-            "event_seq": len(source_obs.events),
-            "clock_domain": "system",
-        },
+        correlation=Correlation(
+            session_id=session_id,
+            job_id="",
+            handle=handle,
+            invocation_id=final_prod_ids.get("invocation_id") or wait_call_id or command_call_id,
+            workspace_id=project_id,
+            occurrence_id=final_prod_ids.get("occurrence_id") or "",
+            claim_id=final_prod_ids.get("claim_id") or "",
+            turn=rendered_snap.get("new_model_presentation_count", 0),
+            revision=1,
+            event_seq=len(source_obs.events),
+            clock_domain="system",
+        ),
     )
 
     replay_inputs = {

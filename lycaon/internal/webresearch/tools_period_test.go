@@ -3,12 +3,13 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -65,7 +66,7 @@ func TestWebSearchRejectsUnreadableWindow(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("want ToolReject, got %T %v", err, err)
 	}
-	if reject.Code != webSearchPeriodInvalidCode || reject.Observation != webSearchPeriodInvalidObservation {
+	if reject.Code != policycode.WebSearchPeriodInvalid || reject.Observation != webSearchPeriodInvalidObservation {
 		t.Fatalf("reject = %+v", reject)
 	}
 	if fake.Calls != 0 {

@@ -1,5 +1,6 @@
 tags: [git, inspection]
 description: "Compare frozen commit IDs: ahead/behind counts for head_ref relative to base_ref, plus all merge bases."
+path_arguments: []
 schema:
   type: object
   properties:

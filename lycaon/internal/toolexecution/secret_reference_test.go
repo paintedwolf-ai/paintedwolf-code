@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -81,7 +82,7 @@ func TestMalformedSecretReferenceIsRefusedWhereReferencesResolve(t *testing.T) {
 			t.Errorf("%s: resolution error %v, want malformed", tool, err)
 			continue
 		}
-		if reject := secretReferenceReject(err); reject.Code != "SECRET_REFERENCE_MALFORMED" || !reject.Retryable {
+		if reject := secretReferenceReject(err); reject.Code != policycode.SecretReferenceMalformed || !reject.Retryable {
 			t.Errorf("%s: reject = %+v", tool, reject)
 		}
 	}

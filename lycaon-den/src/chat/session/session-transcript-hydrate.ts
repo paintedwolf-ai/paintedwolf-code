@@ -81,7 +81,11 @@ export async function applySessionTranscriptSnapshot(
   );
   noteTranscriptAnnouncementBaseline(sessionId, appStore.state.messages);
   syncWorkersFromSessionTranscript(appStore, sessionId, transcript.messages);
-  appStore.actions.clearLlmTurn(sessionId);
+  // Preserve an active model call installed by SessionBootstrap.active_llm_call
+  // or live events; only clear stale terminal llmTurn state on hydration.
+  if (appStore.state.sessionActivity[sessionId]?.llmTurn?.status !== "active") {
+    appStore.actions.clearLlmTurn(sessionId);
+  }
   // Baseline rows reconcile echoes missed while disconnected.
   reconcilePendingOnBaseline(appStore, sessionId);
 }

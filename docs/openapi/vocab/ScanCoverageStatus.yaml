@@ -1,0 +1,21 @@
+# ScanCoverageStatus: what a scan's absence of findings proves. The finding
+# ledger and reuse queries read its establishes_absence group.
+name: ScanCoverageStatus
+go_const_prefix: ScanCoverage
+description: >-
+  What absence of findings proves. complete covers the whole tree; bounded
+  covers every file the source generation admitted while a budget left
+  directories unobserved (see source_admission_mode); partial means the engine
+  could not read or parse part of what it was given; unavailable means the run
+  produced no coverage.
+groups:
+  establishes_absence: Every admitted file was observed, so a finding that is missing left the code.
+  incomplete_observation: The scan saw less than the tree, so a missing finding was not observed rather than fixed.
+values:
+  - id: complete
+    groups: [establishes_absence]
+  - id: bounded
+    groups: [establishes_absence, incomplete_observation]
+  - id: partial
+    groups: [incomplete_observation]
+  - id: unavailable

@@ -16,14 +16,21 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-SENSITIVE_HEADER_KEYS = frozenset({"authorization", "proxy-authorization", "cookie", "x-api-key"})
+SENSITIVE_HEADER_KEYS = frozenset(
+    {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token"}
+)
+_SENSITIVE_HEADER_TOKENS = ("auth", "token", "secret", "cookie", "api-key", "credential")
+
+
+def _is_sensitive_header(name: str) -> bool:
+    low = name.lower()
+    return low in SENSITIVE_HEADER_KEYS or any(tok in low for tok in _SENSITIVE_HEADER_TOKENS)
 
 
 def _screen_headers(headers: dict[str, str], redact_tokens: tuple[str, ...] = ()) -> dict[str, str]:
     screened: dict[str, str] = {}
     for k, v in headers.items():
-        low = k.lower()
-        if low in SENSITIVE_HEADER_KEYS or any(t and t in v for t in redact_tokens):
+        if _is_sensitive_header(k) or any(t and t in v for t in redact_tokens):
             screened[k] = f"<redacted:sha256:{hashlib.sha256(v.encode('utf-8')).hexdigest()[:12]}>"
         else:
             screened[k] = v[:256]
@@ -210,9 +217,6 @@ class RecordingTCPFixture:
                     if data:
                         chunks.append(data)
                 payload = b"".join(chunks)
-                if self.reply:
-                    with contextlib.suppress(OSError):
-                        conn.sendall(self.reply)
                 rec = {
                     "fixture_id": self.fixture_id,
                     "protocol": "tcp",
@@ -222,6 +226,10 @@ class RecordingTCPFixture:
                 }
                 with self._lock:
                     self._records.append(rec)
+                # A reader may snapshot the evidence as soon as it receives the reply.
+                if self.reply:
+                    with contextlib.suppress(OSError):
+                        conn.sendall(self.reply)
 
     def records(self) -> list[dict[str, Any]]:
         with self._lock:

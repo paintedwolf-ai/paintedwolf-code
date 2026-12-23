@@ -70,7 +70,7 @@ func (s *Secrets) writeSecretIgnoresWithStatus(w http.ResponseWriter, r *http.Re
 			Reason: defect.Reason,
 			RootID: defect.RootID,
 			Path:   defect.Path,
-			Status: "invalid",
+			Status: wire.SecretIgnoreStatusInvalid,
 		})
 	}
 	httpio.WriteJSON(w, status, wire.SecretIgnoreList{Rules: rules})

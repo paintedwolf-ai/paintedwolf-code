@@ -13,6 +13,8 @@ These scripts select, verify and stage the native Python engine and the guest im
 
 Run from the repository root. Each script prints its usage on a bad argument.
 
+When a producer descriptor omits its license, supply `--license "REVIEWED_EXPRESSION"` to `select-engine.sh` after checking the exact tag and producer commit. The manifest records `license_from_selector: true` alongside the original descriptor digest. Selection refuses conflicting declarations and missing CPython versions.
+
 ```bash
 bash scripts/portable-python/select-engine.sh --descriptor DESCRIPTOR \
   --tag TAG --expected-commit PRODUCER_COMMIT --manifest MANIFEST

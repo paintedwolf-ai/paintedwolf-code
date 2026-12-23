@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -68,7 +69,8 @@ type Defect struct {
 }
 type SecretRule struct {
 	SecretEntry
-	RootID, Path, Status string
+	RootID, Path string
+	Status       api.SecretIgnoreStatus
 }
 type SecretCatalog struct {
 	Rules   []SecretRule
@@ -154,15 +156,15 @@ func (s *SecretService) List(ctx context.Context, projectID string) (SecretCatal
 			out.Invalid = append(out.Invalid, defect)
 		}
 		for _, e := range entries {
-			status := "active"
+			status := api.SecretIgnoreStatusActive
 			if s.Trusted != nil && !s.Trusted(ctx, projectID) {
-				status = "untrusted"
+				status = api.SecretIgnoreStatusUntrusted
 			}
 			if e.Expired(time.Now().UTC()) {
-				status = "expired"
+				status = api.SecretIgnoreStatusExpired
 			}
 			if s.Protected != nil && s.Protected(ctx, projectID, e.Value) {
-				status = "protected"
+				status = api.SecretIgnoreStatusProtected
 			}
 			out.Rules = append(out.Rules, SecretRule{SecretEntry: e, RootID: root.ID, Path: Path(root.Path), Status: status})
 		}
@@ -181,7 +183,7 @@ func (s *SecretService) ActiveValues(ctx context.Context, projectID string) []Se
 	}
 	var out []SecretEntry
 	for _, rule := range catalog.Rules {
-		if rule.Status == "active" {
+		if rule.Status == api.SecretIgnoreStatusActive {
 			out = append(out, rule.SecretEntry)
 		}
 	}

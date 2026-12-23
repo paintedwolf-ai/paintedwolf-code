@@ -9,18 +9,18 @@ import tempfile
 import unittest
 
 from release_distribution_contract import confirmation
-from release_distribution_contract.platforms import load_platforms, package_urls
-from update_keys import load_registry, release_binding
+from release_distribution_contract.platforms import detached_signatures, load_platforms, package_urls
+from update_keys import UpdaterFragment, load_registry, release_binding
 from updater_signature import rehearsal_signature
 
 
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "1.0.0-rc.1"
 ROWS = [
-    {"updater_key": "darwin-aarch64", "publication": "public", "package_extensions": ["dmg"], "updater_extension": "app.tar.gz"},
-    {"updater_key": "linux-x86_64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
-    {"updater_key": "linux-aarch64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
-    {"updater_key": "windows-x86_64", "publication": "candidate", "package_extensions": ["exe"], "updater_extension": "exe"},
+    {"updater_key": "darwin-aarch64", "runner": "macos-15", "artifact_arch": "aarch64", "goos": "darwin", "goarch": "arm64", "publication": "public", "package_extensions": ["dmg"], "updater_extension": "app.tar.gz"},
+    {"updater_key": "linux-x86_64", "runner": "ubuntu-24.04", "artifact_arch": "x86_64", "goos": "linux", "goarch": "amd64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
+    {"updater_key": "linux-aarch64", "runner": "ubuntu-24.04-arm", "artifact_arch": "aarch64", "goos": "linux", "goarch": "arm64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
+    {"updater_key": "windows-x86_64", "runner": "windows-2025", "artifact_arch": "x86_64", "goos": "windows", "goarch": "amd64", "publication": "candidate", "package_extensions": ["exe"], "updater_extension": "exe"},
 ]
 
 
@@ -91,6 +91,7 @@ class PublicPlatformTests(unittest.TestCase):
         for row in ROWS:
             stem = f"painted-wolf-code_v{VERSION}_{row['updater_key']}"
             names = [f"{stem}.{ext}{suffix}" for ext in row["package_extensions"] for suffix in ("", ".sha256")]
+            names += [f"{stem}.{ext}.sig" for ext in detached_signatures(row)]
             if row["updater_extension"] is not None:
                 names += [f"{stem}.{row['updater_extension']}", f"{stem}.{row['updater_extension']}.sig"]
             for name in names:
@@ -136,9 +137,9 @@ class PublicPlatformTests(unittest.TestCase):
 
         def refusal(platform, cause, *, signed_version=VERSION, keys=binding):
             artifact = f"painted-wolf-code_v{VERSION}_{platform}.app.tar.gz"
-            (fragments / "fragment-test.json").write_text(json.dumps({
-                "platform": platform, "signature": rehearsal_signature(signed_version, artifact),
-                "updater_artifact": artifact, "update_keys": keys}))
+            (fragments / "fragment-test.json").write_text(json.dumps(UpdaterFragment(
+                platform=platform, signature=rehearsal_signature(signed_version, artifact),
+                updater_artifact=artifact, update_keys=keys)))
             result = self.run_script("release-assemble-updater-manifest.py", "--catalog", self.catalog,
                                      "--fragments", fragments, "--version", VERSION, "--notes", notes,
                                      "--pub-date", "2026-10-18T00:00:00Z", "--base-url", "https://downloads.paintedwolf.dev",
@@ -158,8 +159,12 @@ class PublicPlatformTests(unittest.TestCase):
         fragments = self.work / "fragments"
         fragments.mkdir()
         binding = release_binding(load_registry(), VERSION)
-        fragment = {"platform": "darwin-aarch64", "signature": rehearsal_signature(VERSION),
-                    "updater_artifact": f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz", "update_keys": binding}
+        fragment = UpdaterFragment(
+            platform="darwin-aarch64",
+            signature=rehearsal_signature(VERSION),
+            updater_artifact=f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz",
+            update_keys=binding,
+        )
         (fragments / "fragment-darwin-aarch64.json").write_text(json.dumps(fragment))
         notes, output = self.work / "notes", self.work / "manifest.json"
         notes.write_text("A fixture release.")
@@ -182,12 +187,12 @@ class PublicPlatformTests(unittest.TestCase):
         fragments = self.work / "merged-release-artifacts"
         fragments.mkdir()
         binding = release_binding(load_registry(), VERSION)
-        valid_fragment = {
-            "platform": "darwin-aarch64",
-            "signature": rehearsal_signature(VERSION),
-            "updater_artifact": f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz",
-            "update_keys": binding,
-        }
+        valid_fragment = UpdaterFragment(
+            platform="darwin-aarch64",
+            signature=rehearsal_signature(VERSION),
+            updater_artifact=f"painted-wolf-code_v{VERSION}_darwin-aarch64.app.tar.gz",
+            update_keys=binding,
+        )
         (fragments / "fragment-darwin-aarch64.json").write_text(json.dumps(valid_fragment))
         # Real merged platform-release-* directories include Linux candidate inventory and pacman candidate JSONs.
         (fragments / "candidate-packages.json").write_text(json.dumps({

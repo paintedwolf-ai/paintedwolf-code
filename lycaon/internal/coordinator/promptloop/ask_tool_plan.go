@@ -1,11 +1,10 @@
 package promptloop
 
 import (
-	"context"
-
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -16,25 +15,10 @@ import (
 func ProjectAskToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
 	out := append([]tools.ToolMeta(nil), metas...)
 	for index, meta := range out {
-		if meta.Name != "ask_user" {
+		if meta.Name != toolcontract.ToolAskUser {
 			continue
 		}
 		out[index].ArgsSchema = toolschema.PruneAskUserSchema(meta.ArgsSchema)
-	}
-	return out
-}
-
-func (l *promptContext) askEnabledMCPMetas(ctx context.Context, sess *api.Session, metas []tools.ToolMeta) []tools.ToolMeta {
-	if sess == nil || sess.Mode != api.SessionModeAsk || l.Deps.MCPAlwaysLoad == nil {
-		return metas
-	}
-	enabled := l.Deps.MCPAlwaysLoad(ctx, sess)
-	out := make([]tools.ToolMeta, 0, len(metas))
-	for _, meta := range metas {
-		_, enabledProvider := enabled[meta.SourceID]
-		if !meta.IsMCP() || enabledProvider {
-			out = append(out, meta)
-		}
 	}
 	return out
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -55,6 +56,8 @@ func (r *Resolver) Bind(webSearch func() bool, allowedAgents func(context.Contex
 // into the facts a Reader reads.
 type Observation struct {
 	Session *api.Session
+	// Catalog is the session's captured effective catalog view.
+	Catalog *extpacks.EffectiveCatalog
 	// Profiles are the session's catalog profiles constrained by its posture.
 	Profiles []sandbox.ToolProfile
 	Schemas  *toolschema.Config
@@ -92,6 +95,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		mode = string(api.SessionModeAsk)
 	}
 	facts := prompts.HostFacts{
+		Catalog:               obs.Catalog,
 		SessionMode:           mode,
 		Profiles:              obs.Profiles,
 		Schemas:               obs.Schemas,
@@ -139,11 +143,12 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	}
 	// Without a session view, admission reads the shipped profiles; so does the Reader.
 	var (
+		catalog  *extpacks.EffectiveCatalog
 		profiles []sandbox.ToolProfile
 		schemas  *toolschema.Config
 	)
 	if view := src.Catalog.ViewForSession(ctx, sess); view != nil {
-		profiles, schemas = view.ToolProfiles, view.ToolSchemas
+		catalog, profiles, schemas = view.Catalog, view.ToolProfiles, view.ToolSchemas
 	}
 	if len(profiles) == 0 {
 		shipped, err := sandbox.LoadToolProfiles()
@@ -159,6 +164,7 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session) (Observation,
 	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
 	obs := Observation{
 		Session:               sess,
+		Catalog:               catalog,
 		Profiles:              src.Profiles.ConstrainSessionProfiles(ctx, sess, profiles),
 		Schemas:               schemas,
 		Roots:                 roots,

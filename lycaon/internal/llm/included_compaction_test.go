@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -55,26 +56,41 @@ func TestRegistrySummarizerSourceDataAndLocalDefault(t *testing.T) {
 
 }
 
+type captureCompactionSummarizer struct {
+	prompts []string
+}
+
+func (c *captureCompactionSummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
+	c.prompts = append(c.prompts, userPrompt)
+	return `{"facts":["captured"],"completed":[],"reacquire":[]}`, nil
+}
+
 func TestCompactionPromptPlacesCoveredSourceBeforeInstructions(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	input, err := compaction.BuildCompactionInput(
+	cfg := testCompactionConfig()
+	cfg.SummaryInputTokens = 4096
+	cfg.SummaryMessageTokens = 256
+	capture := &captureCompactionSummarizer{}
+	_, err := compaction.NewSimpleCompactor(cfg, capture).EnrichContinuation(
 		context.Background(),
 		compaction.SessionInfo{},
-		[]compaction.ContextMessage{
-			{Role: "user", Content: "first turn"},
-			{Role: "assistant", Content: "second turn"},
+		[]api.Message{
+			{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: "first turn"},
+			{ID: "m2", Ord: 2, Role: api.MessageRoleAssistant, Content: "second turn"},
 		},
-		4096,
-		256,
+		&messageview.Continuation{ThroughOrd: 2},
+		nil,
 	)
-	if err != nil {
-		t.Fatalf("BuildCompactionInput: %v", err)
+	testutil.FailErr(t, "EnrichContinuation", err)
+	if len(capture.prompts) != 1 {
+		t.Fatalf("captured prompts = %d, want 1", len(capture.prompts))
 	}
-	coveredIdx := strings.Index(input.Text, "## Covered source page")
-	instrIdx := strings.Index(input.Text, "## Summary instructions")
-	schemaIdx := strings.Index(input.Text, "## Output schema")
+	prompt := capture.prompts[0]
+	coveredIdx := strings.Index(prompt, "## Covered source page")
+	instrIdx := strings.Index(prompt, "## Summary instructions")
+	schemaIdx := strings.Index(prompt, "## Output schema")
 	if coveredIdx < 0 || instrIdx < 0 || schemaIdx < 0 {
-		t.Fatalf("missing sections in prompt:\n%s", input.Text)
+		t.Fatalf("missing sections in prompt:\n%s", prompt)
 	}
 	if !(coveredIdx < instrIdx && instrIdx < schemaIdx) {
 		t.Fatalf("expected Covered source page (%d) < Summary instructions (%d) < Output schema (%d)", coveredIdx, instrIdx, schemaIdx)

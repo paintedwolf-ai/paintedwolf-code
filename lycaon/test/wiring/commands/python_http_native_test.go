@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -126,7 +127,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						}
 					} else {
 						resp := lastPythonResponse(t, run)
-						if resp.Stop == nil || resp.Stop.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
+						if resp.Stop == nil || resp.Stop.Code != policycode.SandboxLoopbackConnectDenied {
 							t.Fatalf("wrong stop: %v", resp.Stop)
 						}
 					}
@@ -251,7 +252,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					return
 				}
 				if status == 302 && !route.samePort {
-					if res.Stop == nil || res.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || res.Stop.Port != uint16(to.Listener.Addr().(*net.TCPAddr).Port) || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
+					if res.Stop == nil || res.Stop.Code != policycode.SandboxTryLoopbackConnect || res.Stop.Port != uint16(to.Listener.Addr().(*net.TCPAddr).Port) || curlResult.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || len(observed) != 0 {
 						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
 					run.script.Steps = append(run.script.Steps,

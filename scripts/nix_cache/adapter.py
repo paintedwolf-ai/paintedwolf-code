@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import urllib.parse
 
+from . import records
 from .admission import STORE_PATH, closure_projection, derivation_projection, inventory, validate_request
 
 
@@ -78,15 +79,15 @@ def construct(request: dict, policy: dict, key_file: Path, cache: Path, *, sourc
         verify(temporary, outputs, policy["public_keys"])
         copied = closure_projection(path_info(temporary.as_uri(), outputs), outputs)
         for path in source:
-            if path not in copied or any(source[path][field] != copied[path][field] for field in ("nar_hash", "nar_bytes", "references")):
+            if path not in copied or not records.same_nar(source[path], copied[path]):
                 raise ValueError("Nix cache differs from its selected source closure")
         if set(source) != set(copied):
             raise ValueError("Nix cache changed the selected closure")
         objects = inventory(temporary, source, policy["public_keys"])
         closure_digest = hashlib.sha256(json.dumps(source, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        report = {"schema_version": 1, "status": "passed", "request": request, "public_keys": policy["public_keys"],
-                  "nix_version": nix("--version"), "closure_sha256": closure_digest, "closure": source, "derivations": derivations, "objects": objects,
-                  "upstream_dependencies": [], "dependency_policy": "complete-closure-in-this-cache"}
+        report = records.ConstructionReport(schema_version=1, status="passed", request=request, public_keys=policy["public_keys"],
+                  nix_version=nix("--version"), closure_sha256=closure_digest, closure=source, derivations=derivations, objects=objects,
+                  upstream_dependencies=[], dependency_policy="complete-closure-in-this-cache")
         temporary.rename(cache)
         return report
     finally:

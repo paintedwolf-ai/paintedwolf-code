@@ -225,10 +225,10 @@ var utilityCases = []Case{
 	},
 	{
 		ID:          "process-jobs-wait-kill-ps-lsof",
-		Description: "Background &, jobs, ps, wait, kill -s, and lsof -i -s.",
+		Description: "Background &, jobs -l -p, ps -l -p, wait, kill -s, and lsof -i -s.",
 		Commands:    []string{"jobs", "wait", "kill", "ps", "lsof", "pgrep", "pkill"},
-		Forms:       []string{"kill:-s", "lsof:-i", "lsof:-s", "ps:-e", "ps:-f", "ps:-a", "ps:-u", "ps:-x", "ps:-o", "pgrep:-f", "pgrep:-l", "pgrep:-a", "pgrep:-x", "pgrep:-n", "pgrep:-o", "pkill:-s", "pkill:-f", "pkill:-x", "pkill:-n", "pkill:-o"},
-		Program:     `sleep 0.05 & h1=$!; jobs >/dev/null; ps >/dev/null; wait "$h1"; printf 'w1=%d\n' "$?"; sleep 10 & h2=$!; kill -s TERM "$h2"; wait "$h2"; printf 'w2=%d\n' "$(test "$?" -ne 0 && echo 1 || echo 0)"; lsof -i :65532 -sTCP:LISTEN >/dev/null 2>&1; printf 'lsof=%d\n' "$?" `,
+		Forms:       []string{"jobs:-l", "jobs:-p", "kill:-s", "lsof:-i", "lsof:-s", "ps:-e", "ps:-f", "ps:-a", "ps:-u", "ps:-x", "ps:-o", "ps:-l", "ps:-p", "pgrep:-f", "pgrep:-l", "pgrep:-a", "pgrep:-x", "pgrep:-n", "pgrep:-o", "pkill:-s", "pkill:-f", "pkill:-x", "pkill:-n", "pkill:-o"},
+		Program:     `sleep 0.05 & h1=$!; jobs >/dev/null; jobs -l >/dev/null 2>&1; jobs -p >/dev/null 2>&1; ps >/dev/null; ps -l >/dev/null 2>&1; ps -p "$h1" >/dev/null 2>&1; wait "$h1"; printf 'w1=%d\n' "$?"; sleep 10 & h2=$!; kill -s TERM "$h2"; wait "$h2"; printf 'w2=%d\n' "$(test "$?" -ne 0 && echo 1 || echo 0)"; lsof -i :65532 -sTCP:LISTEN >/dev/null 2>&1; printf 'lsof=%d\n' "$?" `,
 		References:  gnuUserland,
 	},
 	{

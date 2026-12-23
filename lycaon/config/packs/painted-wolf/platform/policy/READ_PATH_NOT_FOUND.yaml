@@ -3,11 +3,12 @@ id: READ_PATH_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.can_find, paintedwolf.can_list_dir, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["read", "edit", "write", "replace_lines", "code_rewrite", "jq_edit", "diff"] && paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
+requires_facts: [paintedwolf.can_find, paintedwolf.can_list_dir, paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "READ_PATH_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-families: [peer_shared, path_not_found]
 message: read path does not exist
 what: '{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.'
 cause: The path must name an existing file; directories and out-of-scope paths are rejected separately.

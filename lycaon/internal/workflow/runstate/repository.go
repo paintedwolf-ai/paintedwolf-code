@@ -29,7 +29,7 @@ type RunsRepository interface {
 	ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error)
 	ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error)
 	ActiveByProjectForBlueprint(ctx context.Context, projectID, blueprintPath string) (*api.WorkflowRun, error)
-	ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []string) ([]api.WorkflowRun, error)
+	ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error)
 	ListRunning(ctx context.Context) ([]api.WorkflowRun, error)
 	ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	ListPageBySession(ctx context.Context, sessionID string, limit int, statusFilter []string, cursor string) (api.WorkflowRunPage, error)

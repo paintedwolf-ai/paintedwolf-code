@@ -2,6 +2,7 @@ package search_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +100,34 @@ func TestProjectGateEvidenceWriteThrough(t *testing.T) {
 	`, "run_gate", string(evidence.GateVerdictApproved), search.HitKindOutcome).Scan(&count))
 	if count != 1 {
 		t.Fatalf("write-through count = %d want 1", count)
+	}
+}
+
+func TestProjectGateEvidenceIndexesEveryTextArtifact(t *testing.T) {
+	artifacts := map[string]any{
+		"zeta_finding": "z text", "alpha_note": "a text", "middle": "m text",
+		"blank": "  ", "structured": []any{"x"}, "count": 3,
+	}
+	rec := evidence.GateRecord(evidence.GateTypeSurveyClaims, "claims", "run_1", evidence.GateVerdictApproved,
+		"SUMMARY", artifacts, "", "", "", 0, time.Date(2026, 7, 8, 15, 4, 5, 0, time.UTC))
+	rows := search.ProjectGateEvidence(search.ProjectGateEvidenceInput{ProjectID: "proj", WorkflowRunID: "run_1", Record: rec})
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d want 1", len(rows))
+	}
+	parts := strings.Split(rows[0].Snippet, " · ")
+	var keys []string
+	for _, part := range parts[1:] {
+		key, _, _ := strings.Cut(part, ": ")
+		keys = append(keys, key)
+	}
+	var want []string
+	for key, value := range artifacts {
+		if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+			want = append(want, key)
+		}
+	}
+	slices.Sort(want)
+	if !slices.Equal(keys, want) {
+		t.Fatalf("indexed artifact keys = %v, want %v", keys, want)
 	}
 }

@@ -1,6 +1,8 @@
 //! Fixed OS read interfaces share one deadline, output cap and cancellation scope.
 use super::QueryReason;
-use std::{io::Read, process::{Child, Command, Stdio}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+#[cfg(target_os = "linux")]
+use std::{io::Read, process::{Command, Stdio}};
+use std::{process::Child, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
 pub(in crate::linux_install) struct Output {
     pub code: i32,

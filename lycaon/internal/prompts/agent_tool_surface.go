@@ -18,12 +18,6 @@ const (
 	AgentToolSurfacePartialRef = "partials/agent-tool-surface.md"
 )
 
-// preventiveRejectEmitters surface recoverable codes before tool use.
-var preventiveRejectEmitters = map[string]bool{
-	"guard:write_scope":     true,
-	"guard:command_surface": true,
-}
-
 type AgentToolArgView struct {
 	Name         string
 	RequiredArgs []string
@@ -140,15 +134,20 @@ func groupHostResources(resources []AgentHostResourceView) []map[string]any {
 	return groups
 }
 
+// TemplateVars binds an available use to its resource for both skill and agent prompts.
+func (use AgentHostResourceUse) TemplateVars(resourceID string) map[string]any {
+	return map[string]any{
+		"resource": resourceID, "label": use.Label, "capabilities": use.Capabilities,
+		"alone": use.Alone, "ports": use.Ports, "through": use.Through,
+	}
+}
+
 // hostResourceUseVars lists every rendered use with the resource it belongs to.
 func hostResourceUseVars(resources []AgentHostResourceView) []map[string]any {
 	var out []map[string]any
 	for _, resource := range resources {
 		for _, use := range resource.Uses {
-			out = append(out, map[string]any{
-				"resource": resource.ID, "label": use.Label, "capabilities": use.Capabilities,
-				"alone": use.Alone, "ports": use.Ports, "through": use.Through,
-			})
+			out = append(out, use.TemplateVars(resource.ID))
 		}
 	}
 	return out
@@ -244,10 +243,10 @@ func recoverableRejectCodes(hints map[string]hintCodeRow, toolNames []string) []
 		if entry.Category != "recoverable" {
 			continue
 		}
-		emit := strings.TrimSpace(entry.Emit)
-		if !preventiveRejectEmitters[emit] {
+		if !entry.Preventive {
 			continue
 		}
+		emit := strings.TrimSpace(entry.Emit)
 		if !hintAppliesToTools(entry.Tools, allowed) {
 			continue
 		}

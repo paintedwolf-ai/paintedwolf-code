@@ -6,6 +6,7 @@ import type { ToolBriefingSlots } from "../../components/tool/tool-briefing-slot
 import { useTranscriptDisclosure } from "../transcript/presentation/transcript-disclosure.tsx";
 import { transcriptDisclosureKey } from "../transcript/presentation/transcript-disclosure-key.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
+import { BRIEFING_ATTEMPT_STATUS, COMMAND_ACTIVITY_STATE } from "../../api/vocab.generated.ts";
 
 /**
  * The host target for an activity card: its program activities and calls for
@@ -40,7 +41,7 @@ function summarySection(view: BriefingView, id: string): ActivitySummaryText | u
 }
 
 function summaryPending(view: BriefingView): boolean {
-  return view.snapshot?.status === "pending" && !view.stalled &&
+  return view.snapshot?.status === BRIEFING_ATTEMPT_STATUS.PENDING && !view.stalled &&
     view.snapshot.pending_sections.some((id) => id === "purpose" || id === "change");
 }
 
@@ -50,9 +51,9 @@ function activitySummaryState(view: BriefingView, heldPurpose: ActivitySummaryTe
   const purpose = summarySection(view, "purpose");
   const change = summarySection(view, "change");
   // A settled answer with no summary text counts as not arrived.
-  const ended = view.stalled || snapshot?.status === "failed" || snapshot?.status === "complete";
+  const ended = view.stalled || snapshot?.status === BRIEFING_ATTEMPT_STATUS.FAILED || snapshot?.status === BRIEFING_ATTEMPT_STATUS.COMPLETE;
   const recordId = snapshot?.result?.evidence_ref.record_id;
-  const failures = snapshot?.status === "failed" ? snapshot.section_failures : [];
+  const failures = snapshot?.status === BRIEFING_ATTEMPT_STATUS.FAILED ? snapshot.section_failures : [];
   const errors = {
     purposeError: failures.find(failure => failure.section_id === "purpose"),
     changeError: failures.find(failure => failure.section_id === "change"),
@@ -91,7 +92,7 @@ export function useActivityBriefingSlots(args: Args): ToolBriefingSlots {
   const state = createMemo(() => activitySummaryState(view(), heldPurpose()));
   const running = () => {
     const activity = args.part().commandActivity;
-    return activity ? activity.fact.state === "running" : args.part().status === "running";
+    return activity ? activity.fact.state === COMMAND_ACTIVITY_STATE.RUNNING : args.part().status === "running";
   };
   const retry = () => {
     const projectId = args.projectId();

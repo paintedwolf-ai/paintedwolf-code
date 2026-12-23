@@ -93,7 +93,7 @@ func TestRoutingClientCoolsSlotFromStreamCarriedOverload(t *testing.T) {
 		t.Fatalf("err = %v, want overloaded", err)
 	}
 	gate.mu.Lock()
-	remaining := gate.remainingLocked("scripted", "m")
+	remaining := gate.remainingLocked("scripted", "m", gate.nowTime())
 	gate.mu.Unlock()
 	if remaining <= 0 {
 		t.Fatal("the slot was not cooled after the stream reported an overload")

@@ -1,5 +1,6 @@
 import type { Message } from "../../../api/types.ts";
 import { sameWireValue } from "./wire-equal.ts";
+import { MESSAGE_LIVE_STATUS } from "../../../api/vocab.generated.ts";
 
 /** Compare persisted message rows across a refetch. */
 export function messagesEqual(
@@ -27,7 +28,7 @@ export function latestMessageSnapshot(
   if (incomingSeq > 0) {
     return existingSeq > incomingSeq ? existing : incoming;
   }
-  const existingFinalized = existingSeq > 0 && existing.status === "complete";
+  const existingFinalized = existingSeq > 0 && existing.status === MESSAGE_LIVE_STATUS.COMPLETE;
   return existingFinalized ? existing : incoming;
 }
 

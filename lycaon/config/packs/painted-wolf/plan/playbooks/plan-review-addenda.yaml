@@ -2,7 +2,7 @@ id: plan-review-addenda
 extends: worker-leg-default
 description: "Plan review phase checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "plan", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["plan", "review_test"]
 checklist:
   - "Read plan and worker context; do not modify plan files"

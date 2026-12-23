@@ -94,6 +94,69 @@ func (r *ReadRoot) OpenCanonicalFile(rel string) (*os.File, string, error) {
 	return file, identity, err
 }
 
+// OpenCanonicalEntry opens a regular file or verifies a directory without
+// following symlinks. For a directory (including "."), it returns (nil, "", true, nil).
+// Symlinks, special files, and identity races return ErrSymlink, ErrInvalidPath, or ErrPredicateChanged.
+func (r *ReadRoot) OpenCanonicalEntry(rel string) (*os.File, string, bool, error) {
+	relative, err := exactReadRelative(rel)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if relative == "." {
+		return nil, "", true, nil
+	}
+	if !filepath.IsLocal(relative) || filepath.Clean(relative) != relative {
+		return nil, "", false, ErrInvalidPath
+	}
+	var (
+		identity string
+		isDir    bool
+	)
+	file, err := walkReadContained(r.root, relative, refuseReadLinks, func(dir *os.File, name string, expected *unix.Stat_t) (*os.File, error) {
+		switch expected.Mode & unix.S_IFMT {
+		case unix.S_IFDIR:
+			fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+			if err != nil {
+				return nil, err
+			}
+			var opened unix.Stat_t
+			statErr := unix.Fstat(fd, &opened)
+			_ = unix.Close(fd)
+			if statErr != nil {
+				return nil, statErr
+			}
+			if opened.Ino != expected.Ino || deviceID(&opened) != deviceID(expected) {
+				return nil, ErrPredicateChanged
+			}
+			isDir = true
+			return nil, nil
+		case unix.S_IFREG:
+			fd, err := openLeafReadAt(int(dir.Fd()), name)
+			if err != nil {
+				return nil, err
+			}
+			var opened unix.Stat_t
+			if err = unix.Fstat(fd, &opened); err != nil || opened.Ino != expected.Ino || deviceID(&opened) != deviceID(expected) {
+				_ = unix.Close(fd)
+				if err != nil {
+					return nil, err
+				}
+				return nil, ErrPredicateChanged
+			}
+			identity, err = fspath.FileIdentity(dir)
+			if err != nil {
+				_ = unix.Close(fd)
+				return nil, err
+			}
+			r.root.readOpens.Add(1)
+			return os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name)), nil
+		default:
+			return nil, ErrInvalidPath
+		}
+	})
+	return file, identity, isDir, err
+}
+
 // MetadataRoot holds descriptor-relative launch metadata authority. Entry opens
 // require native execution permission; cwd opens require directory search only.
 type MetadataRoot struct{ root *openedRoot }

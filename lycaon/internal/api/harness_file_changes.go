@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,7 +17,7 @@ func applyHarnessFileChanges(request *hitl.CheckpointRequest, changes []wire.App
 	for _, change := range changes {
 		action.Invocation.Files = append(action.Invocation.Files, change.Path)
 		for _, path := range []string{change.Path, change.FromPath} {
-			if change.Target == "index" {
+			if change.Target == tools.FileChangeTargetIndex {
 				continue
 			}
 			if target, ok := hitl.AgentPolicyTargetFor(path, action.Scope.ProjectDir); ok {

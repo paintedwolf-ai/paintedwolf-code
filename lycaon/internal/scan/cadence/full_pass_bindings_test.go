@@ -5,11 +5,12 @@ package cadence
 import (
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -111,8 +112,8 @@ func TestFullPassReceiptReadsMembersThatHaveNotStarted(t *testing.T) {
 
 	_, err = views.SummarizeFullPass(t.Context(), "missing-pass", "summary", nil)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != scanbase.DrilldownRejectPassNotFound || reject.Data["pass_id"] != "missing-pass" {
-		t.Fatalf("unknown pass = %v, want %s", err, scanbase.DrilldownRejectPassNotFound)
+	if !errors.As(err, &reject) || reject.Code != policycode.ScanPassNotFound || reject.Data["pass_id"] != "missing-pass" {
+		t.Fatalf("unknown pass = %v, want %s", err, policycode.ScanPassNotFound)
 	}
 }
 

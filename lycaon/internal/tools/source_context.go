@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"context"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +34,19 @@ func (c ToolContext) enrichCheckoutTarget(target *api.NavigationTarget, absPath 
 	}
 }
 
+// CheckoutFileLocation names the registered checkout holding absPath, with the
+// attached root that checkout mirrors and the path within that root.
+func (c ToolContext) CheckoutFileLocation(absPath string) (api.FileEditCheckout, bool) {
+	if c.Source.CheckoutUsage == nil || c.Source.WorkerBranchRoot != "" || absPath == "" {
+		return api.FileEditCheckout{}, false
+	}
+	resolved, ok := c.Source.CheckoutUsage.ResolvePathCheckout(c.Identity.ProjectID, absPath)
+	if !ok || resolved.WorktreeID == "" || resolved.RootID == "" || resolved.RootRel == "" || resolved.RootRel == "." {
+		return api.FileEditCheckout{}, false
+	}
+	return api.FileEditCheckout{WorktreeID: resolved.WorktreeID, RootID: resolved.RootID, Path: resolved.RootRel}, true
+}
+
 // RecordSourceIdentity records a location the tool already resolved, so the
 // result carries {RootID, ScopeRel} instead of re-resolving a display string.
 func (c ToolContext) RecordSourceIdentity(rootID, scopeRel string, kind api.NavigationEntryKind) {
@@ -57,6 +72,16 @@ func (c ToolContext) RecordSourceIdentity(rootID, scopeRel string, kind api.Navi
 
 // RecordSourcePath resolves a structured producer path in its workspace.
 func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind) {
+	c.recordSourcePathWith(value, kind, c.RecordedLocation)
+}
+
+// RecordWriteSourcePath resolves an authorized write destination in its
+// workspace, including outside paths permitted by sourcescope.OutsideRecordingPolicy.
+func (c ToolContext) RecordWriteSourcePath(value string, kind api.NavigationEntryKind) {
+	c.recordSourcePathWith(value, kind, c.RecordedWriteLocation)
+}
+
+func (c ToolContext) recordSourcePathWith(value string, kind api.NavigationEntryKind, locate func(string) (projectroot.RootRef, string, bool)) {
 	if c.Effects.Out == nil || c.Identity.ProjectID == "" {
 		return
 	}
@@ -76,7 +101,7 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 			return
 		}
 	}
-	root, path, ok := c.RecordedLocation(value)
+	root, path, ok := locate(value)
 	if !ok {
 		return
 	}
@@ -87,6 +112,14 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 		c.enrichCheckoutTarget(&target, filepath.Join(root.Path, filepath.FromSlash(path)))
 	}
 	c.RecordSourceLocation(target)
+}
+
+// RecordChangedFile records an observed completed file effect path on the invocation.
+func (c ToolContext) RecordChangedFile(ctx context.Context, absPath string) {
+	if c.Effects.Out == nil || absPath == "" {
+		return
+	}
+	c.Effects.Out.RecordChangedFile(ctx, absPath)
 }
 
 // RecordSourceContext merges a recalled source context into the tool result.

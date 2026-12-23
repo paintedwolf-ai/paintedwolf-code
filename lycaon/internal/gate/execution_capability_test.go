@@ -20,7 +20,7 @@ func TestExecutionCapabilitiesRequireExplicitAuthority(t *testing.T) {
 				facts.Containment.HostExecution = true
 				facts.Containment.FSJailed = false
 			default:
-				facts.ProcessAccess = mode
+				facts.ProcessAccess = ProcessAccess(mode)
 				facts.Containment.SpawnsProcess = false
 			}
 			facts.Leased = true

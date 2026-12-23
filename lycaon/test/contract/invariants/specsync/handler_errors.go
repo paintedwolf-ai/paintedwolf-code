@@ -38,36 +38,40 @@ var handlerErrorRules = []invariants.Invariant{{
 
 // handlerScan resolves registered handler error codes and detail emissions
 // once per corpus, releasing the temporary SSA program immediately afterward.
-func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, detailEmissions) {
+func handlerScan(r *invariants.Run, tree handlerErrorTree) ([]*handlerErrors, detailEmissions, map[string]bool) {
 	type scan struct {
-		handlers []*handlerErrors
-		details  detailEmissions
-		problems []string
+		handlers     []*handlerErrors
+		details      detailEmissions
+		guardedCodes map[string]bool
+		problems     []string
 	}
 	s := invariants.Part(r.Corpus, "handler errors", func() (scan, error) {
 		prog := tree.load(r.Types(), r.Go().ModuleDir)
+		prog.analyzeFallbacks(r.Types(), vocabularyStatus)
 		handlers, problems := prog.scan()
 		details := prog.detailsOf(handlers)
 		for _, h := range handlers {
 			h.roots = nil
 		}
-		return scan{handlers: handlers, details: details, problems: problems}, nil
+		return scan{handlers: handlers, details: details, guardedCodes: prog.sentinels.guardedCodes, problems: problems}, nil
 	})
 	for _, problem := range s.problems {
 		r.Report("registration %s", problem)
 	}
-	return s.handlers, s.details
+	return s.handlers, s.details, s.guardedCodes
 }
 
 // Each code a handler can answer has a status its operation declares, and
 // each details key it answers with is declared by the code's notice.
 func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
-	handlers, emitted := handlerScan(r, lycaonHandlers)
+	handlers, emitted, guardedCodes := handlerScan(r, lycaonHandlers)
 	r.Expect(len(handlers), "registered handlers")
 	operations := operationsByVariable(r)
 	declared := map[string][]string{}
+	declaredCodes := map[string]map[string][]string{}
 	for _, route := range specRoutes(r) {
 		declared[route.OperationID] = route.DocumentedStatuses
+		declaredCodes[route.OperationID] = route.DocumentedErrorCodes
 	}
 	unresolved := map[string][]string{}
 	for _, h := range handlers {
@@ -79,7 +83,7 @@ func handlersEmitOnlyDeclaredErrors(r *invariants.Run) {
 		for _, site := range h.unresolved {
 			unresolved[site] = append(unresolved[site], id)
 		}
-		reportAll(r, undeclaredErrorViolations(id, h, declared[id], vocabularyStatus))
+		reportAll(r, undeclaredErrorViolationsWithCodes(id, h, declared[id], declaredCodes[id], guardedCodes, vocabularyStatus))
 	}
 	for site, ids := range unresolved {
 		r.Report("%s: error code at %s does not resolve to a vocabulary constant (%d operations)", ids[0], site, len(ids))
@@ -143,6 +147,17 @@ func vocabularyStatus(code string) int {
 // undeclaredErrorViolations reports each code whose status the operation does
 // not declare. `default` covers only 500, the failure no request causes.
 func undeclaredErrorViolations(id string, h *handlerErrors, statuses []string, status func(string) int) []string {
+	return undeclaredErrorViolationsWithCodes(id, h, statuses, nil, nil, status)
+}
+
+func undeclaredErrorViolationsWithCodes(
+	id string,
+	h *handlerErrors,
+	statuses []string,
+	documentedCodes map[string][]string,
+	guardedCodes map[string]bool,
+	status func(string) int,
+) []string {
 	declared := map[int]bool{}
 	for _, key := range statuses {
 		if key == "default" {
@@ -160,6 +175,10 @@ func undeclaredErrorViolations(id string, h *handlerErrors, statuses []string, s
 			out = append(out, fmt.Sprintf("%s: %s emits %s, which is not in the ApiErrorCode vocabulary", id, h.handler, code))
 		case !declared[s]:
 			out = append(out, fmt.Sprintf("%s: %s emits %s (%d) but declares %s", id, h.handler, code, s, strings.Join(sortedStatuses(statuses), " ")))
+		default:
+			if guardedCodes[code] && !slices.Contains(documentedCodes[strconv.Itoa(s)], code) {
+				out = append(out, fmt.Sprintf("%s: %s emits %s (%d) but %d x-error-codes does not declare %s", id, h.handler, code, s, s, code))
+			}
 		}
 	}
 	return out

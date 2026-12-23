@@ -1,10 +1,10 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -177,7 +177,7 @@ func assertProfileWriteScopeForTest(ctx context.Context, boundary *sandbox.Bound
 	if tctx.Identity.Agent == "coordinator" && tctx.Turn.TurnSurfaceID == toolcontract.SurfaceImplementInvestigate {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
-				Code: "COORDINATOR_PROGRESS_SHADOW_BOARD",
+				Code: policycode.CoordinatorProgressShadowBoard,
 				Data: map[string]any{
 					"path": path,
 					"tool": "write",

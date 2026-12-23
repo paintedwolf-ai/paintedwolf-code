@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,10 +171,26 @@ func isPerWorktreeRef(ref string) bool {
 	return false
 }
 
+const (
+	maxSymrefDepth         = 16
+	maxLooseRefBytes       = 4 << 10
+	maxPackedRefsLineBytes = 64 << 10
+)
+
+// maxPackedRefsBytes caps total bytes streamed from packed-refs.
+var maxPackedRefsBytes int64 = 16 << 20
+
 // resolveRef reads a ref to an object name, following symrefs.
 //
 // Storage is decided per hop because a per-worktree HEAD may point at a shared branch.
 func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
+	return resolveRefDepth(repo, ref, 0)
+}
+
+func resolveRefDepth(repo gitrepo.Repo, ref string, depth int) (string, error) {
+	if depth > maxSymrefDepth {
+		return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
+	}
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return "", fmt.Errorf("empty ref")
@@ -182,14 +200,17 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 	if perWorktree {
 		home = repo.GitDir
 	}
-	loose, err := refPathUnder(home, filepath.FromSlash(ref))
+	if _, err := refPathUnder(home, filepath.FromSlash(ref)); err != nil {
+		return "", err
+	}
+	rel := filepath.Clean(filepath.FromSlash(ref))
+	val, found, err := readLooseRef(home, rel, ref)
 	if err != nil {
 		return "", err
 	}
-	if raw, err := os.ReadFile(loose); err == nil {
-		val := strings.TrimSpace(string(raw))
+	if found {
 		if target, ok := headSymref(val); ok {
-			return resolveRef(repo, target)
+			return resolveRefDepth(repo, target, depth+1)
 		}
 		if isObjectName(val) {
 			return val, nil
@@ -199,6 +220,53 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return resolvePackedRef(repo.CommonDir, ref)
+}
+
+func readLooseRef(home, rel, ref string) (string, bool, error) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = root.Close() }()
+	linfo, err := root.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("ref %q is a symlink", ref)
+	}
+	if linfo.IsDir() {
+		return "", false, nil
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+		return "", false, fmt.Errorf("ref %q changed during read", ref)
+	}
+	if info.Size() > maxLooseRefBytes {
+		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
+	if err != nil {
+		return "", false, err
+	}
+	if int64(len(raw)) > maxLooseRefBytes {
+		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+	}
+	return strings.TrimSpace(string(raw)), true, nil
 }
 
 // refPathUnder joins rel under dir and rejects path escape (.. / absolute).
@@ -215,31 +283,102 @@ func refPathUnder(dir, rel string) (string, error) {
 	return joined, nil
 }
 
-// resolvePackedRef reads the shared packed-refs file, which only the common directory has.
-func resolvePackedRef(commonDir, ref string) (string, error) {
-	f, err := os.Open(filepath.Join(commonDir, "packed-refs"))
+// scanPackedRefs streams packed-refs under commonDir through an os.Root handle,
+// rejecting symlinks and files exceeding maxPackedRefsBytes.
+func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error) {
+	root, err := os.OpenRoot(commonDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", ref, err)
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+	linfo, err := root.Lstat("packed-refs")
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !linfo.Mode().IsRegular() {
+		return false, fmt.Errorf("packed-refs is not a regular file")
+	}
+	f, err := root.Open("packed-refs")
+	if err != nil {
+		return false, err
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
+	info, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+		return false, fmt.Errorf("packed-refs changed during read")
+	}
+	limit := maxPackedRefsBytes
+	if limit > 0 && info.Size() > limit {
+		return false, fmt.Errorf("packed-refs exceeds %d bytes", limit)
+	}
+	var reader io.Reader = f
+	var limited *io.LimitedReader
+	if limit > 0 {
+		limited = &io.LimitedReader{R: f, N: limit + 1}
+		reader = limited
+	}
+	sc := bufio.NewScanner(reader)
+	sc.Buffer(make([]byte, 4096), maxPackedRefsLineBytes)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
-			continue
+		if limited != nil && limited.N == 0 {
+			return true, fmt.Errorf("packed-refs exceeds %d bytes", limit)
 		}
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			continue
-		}
-		if parts[1] == ref && isObjectName(parts[0]) {
-			return parts[0], nil
+		if visit(sc.Text()) {
+			return true, nil
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return "", err
+		return true, err
 	}
-	return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
+	if limited != nil && limited.N == 0 {
+		return true, fmt.Errorf("packed-refs exceeds %d bytes", limit)
+	}
+	return true, nil
+}
+
+func packedRefsHasBisect(commonDir string) (bool, error) {
+	found := false
+	_, err := scanPackedRefs(commonDir, func(line string) bool {
+		if strings.Contains(line, "refs/bisect/") {
+			found = true
+			return true
+		}
+		return false
+	})
+	return found, err
+}
+
+// resolvePackedRef reads the shared packed-refs file, which only the common directory has.
+func resolvePackedRef(commonDir, ref string) (string, error) {
+	var found string
+	exists, err := scanPackedRefs(commonDir, func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "^") {
+			return false
+		}
+		parts := strings.Fields(trimmed)
+		if len(parts) < 2 {
+			return false
+		}
+		if parts[1] == ref && isObjectName(parts[0]) {
+			found = parts[0]
+			return true
+		}
+		return false
+	})
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", ref, err)
+	}
+	if !exists || found == "" {
+		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
+	}
+	return found, nil
 }
 
 // branchUpstream is the upstream one branch names in config.

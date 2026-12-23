@@ -6,6 +6,7 @@ description: >-
   use command syntax. A running program has no verdict: wait for its check to
   finish. Source-bound receipts report passed, failed or unverifiable; selecting
   a check does not require repeating it after every edit.
+path_arguments: []
 schema:
   type: object
   properties:

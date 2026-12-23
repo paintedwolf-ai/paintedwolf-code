@@ -19,7 +19,7 @@ func TestLogPersistenceScreensCurrentEvidence(t *testing.T) {
 	text := strings.Join([]string{catalog, managed, harvested}, " ")
 	var output bytes.Buffer
 	logger := slog.New(NewRedactingHandler(slog.NewJSONHandler(&output, nil))).With("bound", text).WithGroup("request")
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{

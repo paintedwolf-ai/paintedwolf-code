@@ -24,3 +24,18 @@ var allSourceChangeOpValues = []SourceChangeOp{
 func AllSourceChangeOpValues() []SourceChangeOp {
 	return append([]SourceChangeOp(nil), allSourceChangeOpValues...)
 }
+
+// IsWrite reports whether the value is in the write group: The source change
+// creates or modifies file content or path rather than deleting it.
+func (v SourceChangeOp) IsWrite() bool {
+	switch v {
+	case SourceChangeOpWrite, SourceChangeOpCreate, SourceChangeOpRename:
+		return true
+	}
+	return false
+}
+
+// SourceChangeOpWriteValues returns the write group in vocab order.
+func SourceChangeOpWriteValues() []SourceChangeOp {
+	return []SourceChangeOp{SourceChangeOpWrite, SourceChangeOpCreate, SourceChangeOpRename}
+}

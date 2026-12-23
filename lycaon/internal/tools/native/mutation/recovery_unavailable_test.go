@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -73,7 +74,7 @@ func TestUnavailableRecoveryRequiresFreshPermanentRemovalReview(t *testing.T) {
 				}
 				if decision == "no reviewer" {
 					reject := toolrejection.AsToolReject(result.err)
-					if reject == nil || reject.Code != "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE" {
+					if reject == nil || reject.Code != policycode.SourceRecoveryApprovalUnavailable {
 						t.Fatalf("unavailable reviewer result: %v", result.err)
 					}
 				}

@@ -54,6 +54,25 @@ components:
           items:
             type: string
           description: Root-relative globs that exclude a path (wins over include)
+    SearchHitKind:
+      $ref: './search-hit-kind.generated.yaml#/components/schemas/SearchHitKind'
+    SearchParseErrorKind:
+      $ref: './search-parse-error-kind.generated.yaml#/components/schemas/SearchParseErrorKind'
+    SearchQueryInvalidDetails:
+      x-go-generate: true
+      type: object
+      additionalProperties: true
+      description: Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.
+      properties:
+        reason:
+          type: string
+        offset:
+          type: integer
+          minimum: 0
+        field:
+          type: string
+        kind:
+          $ref: '#/components/schemas/SearchParseErrorKind'
     SearchHit:
       x-go-generate: true
       type: object
@@ -69,7 +88,7 @@ components:
           format: uuid
           description: Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
         hit_kind:
-          type: string
+          $ref: '#/components/schemas/SearchHitKind'
         source:
           type: string
         score:
@@ -199,7 +218,9 @@ components:
         continuation; retrying the same query advances it.
         `symbol_budget`: a terminal declaration resource bound stopped discovery,
         so more declarations may match; retrying alone does not resolve it.
-      enum: [result_limit, executor_error, files_skipped, time_budget, catalog_warming, catalog_incomplete, catalog_bounded, catalog_failed, catalog_refresh_failed, catalog_refreshing, index_warming, symbol_pending, symbol_budget]
+        `watch_unproven`: a resumed multi-page scan continued without complete
+        ordered watch coverage, so changes on earlier pages may not be reflected.
+      enum: [result_limit, executor_error, files_skipped, time_budget, catalog_warming, catalog_incomplete, catalog_bounded, catalog_failed, catalog_refresh_failed, catalog_refreshing, index_warming, symbol_pending, symbol_budget, watch_unproven]
     SearchIssue:
       x-go-generate: true
       type: object
@@ -540,7 +561,7 @@ components:
         skipped:
           type: boolean
         reason:
-          type: string
+          $ref: './search-replace-skip-reason.generated.yaml#/components/schemas/SearchReplaceSkipReason'
         matches:
           type: integer
     SearchReplaceApplyResponse:

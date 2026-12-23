@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // --- fixed strings ---------------------------------------------------------
@@ -30,12 +31,12 @@ func compileFixed(ctx context.Context, patterns []string, spec Spec, limits Limi
 	quoted := make([]string, len(patterns))
 	for i, p := range patterns {
 		if !utf8.ValidString(p) {
-			return nil, &PatternError{Code: CodeRegexUnsupported, Pattern: p, Detail: "case-folded or word fixed strings must be UTF-8"}
+			return nil, &PatternError{Code: policycode.GrepRegexUnsupported, Pattern: p, Detail: "case-folded or word fixed strings must be UTF-8"}
 		}
 		var b strings.Builder
 		for _, r := range p {
 			if regexp2.IsMarker(r) {
-				return nil, &PatternError{Code: CodeRegexUnsupported, Pattern: p, Detail: "private-use scalar reserved for host assertions"}
+				return nil, &PatternError{Code: policycode.GrepRegexUnsupported, Pattern: p, Detail: "private-use scalar reserved for host assertions"}
 			}
 			if r < utf8.RuneSelf && strings.ContainsRune(`\.+*?()|[]{}^$`, r) {
 				b.WriteByte('\\')

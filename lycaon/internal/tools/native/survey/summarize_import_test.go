@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/odvcencio/gotreesitter"
 )
 
 func TestImportOutboundFromOutline(t *testing.T) {
@@ -156,6 +157,25 @@ func TestImportDistinctFromCallSites(t *testing.T) {
 		}
 		if e.Kind == "" || (e.Kind != "outbound" && e.Kind != "inbound") {
 			t.Fatalf("import kind = %q", e.Kind)
+		}
+	}
+}
+
+func TestImportKindDependencyRefusesUnknownKinds(t *testing.T) {
+	cases := []struct {
+		kind gotreesitter.ImportKind
+		want bool
+	}{
+		{gotreesitter.ImportKindImport, true},
+		{gotreesitter.ImportKindFromImport, true},
+		{gotreesitter.ImportKindLoad, true},
+		{gotreesitter.ImportKindPackage, false},
+		{"", false},
+		{gotreesitter.ImportKind("unknown_clause"), false},
+	}
+	for _, tc := range cases {
+		if got := tc.kind.Dependency(); got != tc.want {
+			t.Errorf("ImportKind(%q).Dependency() = %v, want %v", tc.kind, got, tc.want)
 		}
 	}
 }

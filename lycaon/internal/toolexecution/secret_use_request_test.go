@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -54,7 +55,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 	} {
 		_, err := parseSecretUse("command", catalogContract(t, "command"), args(tc.service))
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_SERVICE_INVALID" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseServiceInvalid {
 			t.Fatalf("service %v: got %v, want SECRET_USE_SERVICE_INVALID", tc.service, err)
 		}
 		if reject.Data["field"] != "secret_use.services[0]" {
@@ -70,7 +71,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		"secret_use": map[string]any{"services": []any{reference}},
 	})
 	var exampleReject *toolrejection.ToolReject
-	if !errors.As(err, &exampleReject) || exampleReject.Code != "SECRET_USE_SERVICE_INVALID" {
+	if !errors.As(err, &exampleReject) || exampleReject.Code != policycode.SecretUseServiceInvalid {
 		t.Fatalf("origin example: got %v, want SECRET_USE_SERVICE_INVALID", err)
 	}
 	if exampleReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
@@ -82,7 +83,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		"secret_use": map[string]any{"services": []any{reference}},
 	})
 	var dynCredReject *toolrejection.ToolReject
-	if !errors.As(err, &dynCredReject) || dynCredReject.Code != "SECRET_USE_SERVICE_INVALID" {
+	if !errors.As(err, &dynCredReject) || dynCredReject.Code != policycode.SecretUseServiceInvalid {
 		t.Fatalf("dynamic cred option: got %v, want SECRET_USE_SERVICE_INVALID", err)
 	}
 	if dynCredReject.Data["secret_use_origin_example"] != "http://127.0.0.1:3000" {
@@ -100,7 +101,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 			"secret_use": map[string]any{"services": []any{reference}},
 		})
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "SECRET_USE_SERVICE_INVALID" {
+		if !errors.As(err, &rej) || rej.Code != policycode.SecretUseServiceInvalid {
 			t.Fatalf("cmd %q: got %v, want SECRET_USE_SERVICE_INVALID", cmd, err)
 		}
 		if _, hasExample := rej.Data["secret_use_origin_example"]; hasExample {
@@ -116,7 +117,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		t.Fatal("reference only in secret_use.services must be refused")
 	} else {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_WITHOUT_REFERENCE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseWithoutReference {
 			t.Fatalf("reference only in services: got %v, want SECRET_USE_WITHOUT_REFERENCE", err)
 		}
 	}
@@ -133,7 +134,7 @@ func TestSecretUseRequiresExplicitHTTPOriginsAndManagedReference(t *testing.T) {
 		t.Fatal("service permission without a managed value")
 	} else {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SECRET_USE_WITHOUT_REFERENCE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SecretUseWithoutReference {
 			t.Fatalf("missing structured rejection: %v", err)
 		}
 	}
@@ -178,7 +179,7 @@ func TestArgvSecretRecipientsLocalFollowsDeclaredServices(t *testing.T) {
 // "" for any other error.
 func invalidArguments(err error) string {
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		return ""
 	}
 	tool, _ := reject.Data["tool"].(string)

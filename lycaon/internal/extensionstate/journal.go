@@ -3,6 +3,7 @@ package extensionstate
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
-)
-
-const (
-	journalPrepared     = "prepared"
-	journalFilesApplied = "files_applied"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SQLJournal persists extension operations in extension_operations.
@@ -87,7 +84,7 @@ func (j *SQLJournal) setStatus(ctx context.Context, id, status string) error {
 
 func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 	rows, err := j.db.QueryContext(ctx,
-		`SELECT id, status, plan_json FROM extension_operations WHERE status IN ('prepared','files_applied') ORDER BY created_at, id`)
+		pendingOperationsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -127,11 +124,11 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {
 	op := row.Op
-	contextDir := ""
-	if op.Scope == "project" {
-		contextDir = op.ProjectDir
+	scope, err := Scope{Kind: op.Scope, ProjectID: op.ProjectID, ProjectDir: op.ProjectDir}.normalize()
+	if err != nil {
+		return fmt.Errorf("extension operation %s: %w", row.ID, err)
 	}
-	release, err := extpacks.AcquireIntentLocks(ctx, []string{contextDir})
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{scope.contextDir()})
 	if err != nil {
 		return err
 	}
@@ -158,7 +155,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	}
 	// A project operation with no registry id — a CLI mutation on a working copy
 	// — has no project for the app to refresh.
-	if publisher != nil && (op.Scope != "project" || op.ProjectID != "") {
+	if publisher != nil && (op.Scope != api.ExtensionsScopeProject || op.ProjectID != "") {
 		publisher.InvalidateProjects(ctx, op.ProjectID)
 	}
 	if events != nil {
@@ -193,3 +190,6 @@ func readCommitted(path string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+//go:embed pending_operations.sql
+var pendingOperationsSQL string

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -88,7 +89,7 @@ rules:
 	seenRejection := false
 	for _, message := range messages {
 		if result := message.ToolResult; result != nil && result.ToolCallID == "write-denied" {
-			if result.Tool != "edit" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
+			if result.Tool != "edit" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, policycode.ApprovalRuleDenied.String()) {
 				t.Fatalf("project-denied write result = %+v", result)
 			}
 			seenRejection = true

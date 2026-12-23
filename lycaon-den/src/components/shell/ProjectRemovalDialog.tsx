@@ -8,6 +8,7 @@ import { DenButton } from "../primitives/DenButton.tsx";
 import { ResidentPortal } from "../primitives/ResidentPortal.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { ChromeDragSurface } from "./ChromeDragSurface.tsx";
+import { PROJECT_REMOVAL_CHECK_STATE } from "../../api/vocab.generated.ts";
 
 type Review = {
   assessment: ProjectRemovalAssessment | null;
@@ -147,7 +148,7 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
                   <Show when={!assessment.complete}>
                     <p class="den-dialog__hint">Some references are unknown. Extensions without enough evidence will be kept.</p>
                     <ul class="den-dialog__hint">
-                      <For each={assessment.checks.filter((check) => check.state === "unknown")}>{(check) => (
+                      <For each={assessment.checks.filter((check) => check.state === PROJECT_REMOVAL_CHECK_STATE.UNKNOWN)}>{(check) => (
                         <li>{check.name || "Project"}<Show when={check.reason} keyed>{(reason) => `: ${checkReasons[reason]}`}</Show></li>
                       )}</For>
                     </ul>

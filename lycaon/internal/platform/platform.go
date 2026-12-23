@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -23,6 +24,7 @@ type PolicyContext struct {
 	ToolAccess      sandbox.ToolAccess
 	ToolName        string
 	ToolArgs        map[string]any
+	PathArguments   []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
@@ -44,9 +46,8 @@ type PolicyContext struct {
 	// ConfineRequest is the executor's per-action confinement.
 	ConfineRequest confine.Request
 	// SocketGrants are host-resolved AF_UNIX grants for policy/approval (optional).
-	SocketGrants      []confine.SocketGrant
-	SocketScopes      []string
-	SocketGrantStates []string
+	SocketGrants []confine.SocketGrant
+	SocketScopes map[string]confine.SocketScope
 	// AuthorizedSocketDigests are per-grant digests already authorized for this invocation.
 	AuthorizedSocketDigests []string
 	// AuthorizedExecutionCapabilities are execution capabilities covered by a current-call permit.
@@ -85,7 +86,7 @@ type PolicyDecision struct {
 	Allowed bool
 	Blocked bool
 	// The executor renders structured refusals into the tool envelope.
-	RejectCode string
+	RejectCode policycode.Code
 	RejectData map[string]any
 	// BlockReason is the operator-facing cause recorded in the authz ledger.
 	BlockReason        string
@@ -99,6 +100,8 @@ type PolicyDecision struct {
 }
 
 // PolicyEngine evaluates tool invocations against rules, guidance, and profiles.
+// A successful invocation evaluation must return a non-nil decision with a
+// single disposition (Allowed, Blocked, or RequiresApproval).
 type PolicyEngine interface {
 	Evaluate(ctx context.Context, eval PolicyContext) (*PolicyDecision, error)
 }

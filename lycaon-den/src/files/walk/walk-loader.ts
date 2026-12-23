@@ -6,6 +6,7 @@ import type {
   SourceWalkFile,
   SourceWalkTurn,
 } from "../../api/types.ts";
+import { SOURCE_COMMAND_WINDOW_STATE } from "../../api/vocab.generated.ts";
 import {
   mergeSourceCommandWindows,
   mergeSourceGitChanges,
@@ -105,7 +106,7 @@ export function loadWalk(client: LycaonClient, projectId: string, sessionId: str
   const pending = fetchWalk(client, projectId, sessionId).then(value => {
     if (liveProject === projectId && held.generation === generation && walks.includes(held)) {
       // Running command windows change without requiring a file effect.
-      if (!value.steps.some(step => step.kind === "command" && step.command.state === "running")) {
+      if (!value.steps.some(step => step.kind === "command" && step.command.state === SOURCE_COMMAND_WINDOW_STATE.RUNNING)) {
         held.bytes = sourceCacheBytes(value, MAX_WALK_BYTES);
         if (held.bytes > MAX_WALK_BYTES) walks.splice(walks.indexOf(held), 1);
         else {

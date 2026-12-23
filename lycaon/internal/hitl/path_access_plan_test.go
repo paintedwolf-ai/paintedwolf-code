@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -294,17 +295,26 @@ func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
 	mgr.Authority.SetApprovalAuthorityInstaller(installer)
 
 	base := pathgrant.Canonical(t.TempDir())
-	subj, err := pathgrant.FileToolSubject("write", filepath.Join(base, "dir", "notes.txt"), pathgrant.AccessWrite, nil)
-	testutil.FailErr(t, "build file subject", err)
+	crossing := filepath.Join(base, "dir", "notes.txt")
 	action := testPathAction(sessionID, t.TempDir())
-	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
-	testutil.FailErr(t, "PathAccessPlan", err)
-	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
-		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: plan.Subject.Title,
+	action.Invocation.Files = append(action.Invocation.Files, crossing)
+	decision := &gate.Decision{
+		Primary: api.GateOutsideRootsWrite,
+		File:    &gate.FileTarget{Path: crossing, Mode: gate.ModeWrite, OutsideRoots: true},
+	}
+	req := hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: "Review file access",
 		ToolCallID: "call-exact", ProjectID: action.Scope.ProjectID, Type: hitl.DecisionTypeApprove,
-		ProposedAction: &action, ApprovalPlan: plan,
-	})
+		ProposedAction: &action, Decision: decision,
+	}
+	plan, err := hitl.CompileCheckpointApprovalPlan(req)
+	testutil.FailErr(t, "compile filesystem crossing", err)
+	resp, err := mgr.RequestCheckpoint(ctx, req)
 	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	// Resolution must use only the stored subject.
+	decision.File = nil
+	action.Invocation.Files = nil
 
 	var lease string
 	for _, option := range plan.Options {
@@ -321,10 +331,13 @@ func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
 	var granted []string
 	for _, delta := range installer.installed[0].Authority {
 		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			if p := delta.Grant.Predicate.Path; p.Access != pathgrant.AccessWrite || p.Tree {
+				t.Fatalf("reloaded grant changed scope: %+v", p)
+			}
 			granted = append(granted, delta.Grant.Predicate.Path.Path)
 		}
 	}
-	if len(granted) != 1 || granted[0] != subj.Path {
-		t.Fatalf("granted paths = %v, want exactly %q", granted, subj.Path)
+	if len(granted) != 1 || granted[0] != crossing {
+		t.Fatalf("granted paths = %v, want exactly %q", granted, crossing)
 	}
 }

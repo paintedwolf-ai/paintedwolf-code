@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS invocation_program_outputs (
     id TEXT PRIMARY KEY,
     program_id TEXT NOT NULL REFERENCES invocation_programs(id) ON DELETE CASCADE,
     execution_id TEXT,
-    stream TEXT NOT NULL CHECK (stream IN ('stdout','stderr','detail','source','arguments')),
+    stream TEXT NOT NULL CHECK (stream IN ('stdout','stderr','effects','detail','source','arguments')),
     reference TEXT NOT NULL,
     retention_claim_id TEXT NOT NULL UNIQUE,
     initiating_claim_id TEXT NOT NULL,

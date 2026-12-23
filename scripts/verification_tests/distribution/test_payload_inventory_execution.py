@@ -43,6 +43,23 @@ class CompletePayloadTests(unittest.TestCase):
             args = types.SimpleNamespace(tree=root, version="1.0.2", architecture="x86_64")
             self.assertEqual(OWNER.seal_tree(args), 0)
             self.assertEqual(OWNER.verify_tree(args), 0)
+            for section in (None, "executables", "payload"):
+                row = manifest if section is None else manifest[section][0]
+                for field in (*row, "unexpected"):
+                    with self.subTest(section=section, field=field):
+                        changed = json.loads(json.dumps(manifest))
+                        target = changed if section is None else changed[section][0]
+                        if field == "unexpected":
+                            target[field] = None
+                        else:
+                            del target[field]
+                        with self.assertRaises(ValueError):
+                            OWNER.validate(changed)
+            for size in (True, 1.0, None, -1):
+                changed = json.loads(json.dumps(manifest))
+                changed["executables"][0]["size"] = size
+                with self.subTest(size=size), self.assertRaises(ValueError):
+                    OWNER.validate(changed)
             original = resource.read_bytes()
             resource.write_bytes(b'{"resource":"replaced"}')
             with self.assertRaisesRegex(ValueError, "payload"):

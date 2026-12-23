@@ -24,10 +24,10 @@ import (
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 )
 
-// BundleRequest names one closed episode: the application capture, its
+// BundleRequest names one closed episode: the application ledger, its
 // training-capture directory, the delivered project and the root session.
 type BundleRequest struct {
-	Capture   string
+	Ledger    string
 	Captures  string
 	Project   string
 	SessionID string
@@ -103,23 +103,23 @@ type bundleWriter struct {
 // changing it and refuses an output directory that already exists.
 func WriteBundle(ctx context.Context, req BundleRequest) (BundleManifest, error) {
 	var manifest BundleManifest
-	if req.Capture == "" || req.Captures == "" || req.SessionID == "" || req.Out == "" {
-		return manifest, errors.New("bundle requires a capture, its training captures, a session and an output")
+	if req.Ledger == "" || req.Captures == "" || req.SessionID == "" || req.Out == "" {
+		return manifest, errors.New("bundle requires a ledger, its training captures, a session and an output")
 	}
-	storeDigest, err := fileDigest(filepath.Join(req.Capture, "store.db"))
+	storeDigest, err := fileDigest(req.Ledger)
 	if err != nil {
 		return manifest, err
 	}
-	evidence, err := Read(ctx, req.Capture, req.SessionID)
+	evidence, err := Read(ctx, req.Ledger, req.SessionID)
 	if err != nil {
 		return manifest, err
 	}
 	if req.Project != "" {
-		if err := evidence.ReadSources(ctx, req.Capture, req.Project); err != nil {
+		if err := evidence.ReadSources(ctx, req.Ledger, req.Project); err != nil {
 			return manifest, err
 		}
 	}
-	database, err := openCapture(ctx, req.Capture)
+	database, err := openLedger(ctx, req.Ledger)
 	if err != nil {
 		return manifest, err
 	}
@@ -130,7 +130,7 @@ func WriteBundle(ctx context.Context, req BundleRequest) (BundleManifest, error)
 	}
 	outputs := map[string][]store.ModelOutput{}
 	for _, session := range evidence.Sessions {
-		outputs[session.ID], err = store.ReadModelOutputs(ctx, db.New(database), req.Capture, session.ID)
+		outputs[session.ID], err = store.ReadModelOutputs(ctx, db.New(database), filepath.Dir(req.Ledger), session.ID)
 		if err != nil {
 			return manifest, fmt.Errorf("session %s: %w", session.ID, err)
 		}
@@ -145,7 +145,7 @@ func WriteBundle(ctx context.Context, req BundleRequest) (BundleManifest, error)
 	if err := w.write(ctx, evidence, operations, outputs, req.Captures); err != nil {
 		return manifest, err
 	}
-	after, err := fileDigest(filepath.Join(req.Capture, "store.db"))
+	after, err := fileDigest(req.Ledger)
 	if err != nil {
 		return manifest, err
 	}

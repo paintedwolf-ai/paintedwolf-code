@@ -1,6 +1,7 @@
 import type { CheckpointDecisionMeta, Message, ToolCall, ToolResult, WorkerReportAcceptance } from "../../../api/types.ts";
 import { fileEditPreviewFixture } from "../../../test/file-edit-fixture.ts";
 import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS, type ToolChatItem } from "../../tool/tool-presentation.generated.ts";
+import { MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** Transcripts whose rows every session kind can hold, for checks that one projection serves them all. */
 export type CatalogTranscript = { name: string; messages: Message[] };
@@ -172,7 +173,7 @@ export function transcriptCatalog(): CatalogTranscript[] {
  * round's job and the opening request is the coordinator's assignment.
  */
 export function asWorkerChildSession(messages: readonly Message[], jobId = "job-1"): Message[] {
-  const opening = messages.find((message) => message.role === "user" && message.kind === undefined);
+  const opening = messages.find((message) => message.role === MESSAGE_ROLE.USER && message.kind === undefined);
   return messages.map((message) => ({
     ...message,
     worker_id: jobId,

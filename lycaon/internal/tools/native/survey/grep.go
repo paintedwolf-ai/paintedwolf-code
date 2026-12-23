@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -138,7 +139,7 @@ func parseGrepArgs(args map[string]any) (grepOptions, error) {
 		return grepOptions{}, toolkit.MissingArg("pattern")
 	}
 	if len(pattern) > safecmd.GrepMaxPatternLen {
-		return grepOptions{}, safecmd.Reject("GREP_MATCH_BUDGET", map[string]any{
+		return grepOptions{}, safecmd.Reject(policycode.GrepMatchBudget, map[string]any{
 			"pattern_len": len(pattern),
 			"max_len":     safecmd.GrepMaxPatternLen,
 			"detail":      "pattern exceeds maximum length",

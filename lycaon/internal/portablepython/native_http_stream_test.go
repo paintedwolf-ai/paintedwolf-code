@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -229,7 +230,7 @@ assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie
 		},
 	})
 	testutil.FailErr(t, "invoke controlled header", err)
-	if hits.Load() != 3 || resp.Stop == nil || resp.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" {
+	if hits.Load() != 3 || resp.Stop == nil || resp.Stop.Code != policycode.HttpRequestHeaderControlled {
 		t.Fatalf("hits=%d stop=%v", hits.Load(), resp.Stop)
 	}
 }

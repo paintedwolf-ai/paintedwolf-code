@@ -22,6 +22,11 @@ func PreviewReplace(ctx context.Context, req ReplacePreviewRequest) (ReplacePrev
 }
 
 func previewReplace(ctx context.Context, catalog *sourcecatalog.Catalog, req ReplacePreviewRequest) (ReplacePreviewResult, error) {
+	// A preparing preview is asked again, so cold roots share the interactive wall.
+	return previewReplaceUntil(ctx, catalog, req, time.Now().Add(BudgetInteractive.Wall()))
+}
+
+func previewReplaceUntil(ctx context.Context, catalog *sourcecatalog.Catalog, req ReplacePreviewRequest, wallEnd time.Time) (ReplacePreviewResult, error) {
 	pattern, err := replacementPattern(req.Query)
 	if err != nil {
 		return ReplacePreviewResult{}, err
@@ -39,8 +44,6 @@ func previewReplace(ctx context.Context, catalog *sourcecatalog.Catalog, req Rep
 	result := ReplacePreviewResult{State: ReplacePreviewReady, Files: []ReplaceFilePreview{}, Issues: []Issue{}}
 	report := ExecutorReport{}
 	totalHunk := 0
-	// A preparing preview is asked again, so cold roots share the interactive wall.
-	wallEnd := time.Now().Add(BudgetInteractive.Wall())
 roots:
 	for _, root := range req.Roots {
 		if strings.TrimSpace(root.Path) == "" {

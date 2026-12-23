@@ -90,7 +90,7 @@ func (p ProgramInputCapture) retain(ctx context.Context, execution string, revie
 	if err := validateReviewedInputs(screened); err != nil {
 		return "", err
 	}
-	reference := "output:operation-input:" + uuid.NewString()
+	reference := operationInputReference(uuid.NewString())
 	canonical := screened.CanonicalArguments()
 	if inline != nil && len(canonical) <= maxInlineProgramInput {
 		if err := inline(reference, []byte(canonical), metadata.RedactedCount > 0); err != nil {

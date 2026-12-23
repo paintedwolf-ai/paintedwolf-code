@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Soft/bundled hits must not fanCancel Direct mid-flight.
@@ -21,18 +23,18 @@ func TestFanOutDoesNotCancelDirectOnSoftHits(t *testing.T) {
 				select {
 				case <-releaseDirect:
 					return providerOutcome{
-						providerID: directWireProviderID,
+						providerID: string(api.WebSearchProviderDirect),
 						ok:         true,
 						hits: []WebHit{{
 							URL:      "https://example.com/direct",
 							Title:    "Direct hit",
-							Provider: directWireProviderID,
+							Provider: string(api.WebSearchProviderDirect),
 						}},
 					}
 				case <-fanCtx.Done():
 					directCanceled.Store(true)
 					return providerOutcome{
-						providerID: directWireProviderID,
+						providerID: string(api.WebSearchProviderDirect),
 						reason:     "cut",
 						detail:     fanCtx.Err().Error(),
 					}
@@ -72,7 +74,7 @@ func TestFanOutDoesNotCancelDirectOnSoftHits(t *testing.T) {
 		if len(outs) != 2 {
 			t.Fatalf("outcomes = %d", len(outs))
 		}
-		if !outs[0].ok || outs[0].providerID != directWireProviderID {
+		if !outs[0].ok || outs[0].providerID != string(api.WebSearchProviderDirect) {
 			t.Fatalf("direct outcome = %+v", outs[0])
 		}
 	case <-t.Context().Done():
@@ -82,7 +84,7 @@ func TestFanOutDoesNotCancelDirectOnSoftHits(t *testing.T) {
 
 func TestFinalizeSearchResultSoftFillsOnlyWhenPrimaryEmpty(t *testing.T) {
 	soft := map[string]struct{}{"arxiv": {}, "mdn": {}}
-	directHit := WebHit{URL: "https://example.com/d", Title: "Direct", Provider: directWireProviderID}
+	directHit := WebHit{URL: "https://example.com/d", Title: "Direct", Provider: string(api.WebSearchProviderDirect)}
 	softHit := WebHit{
 		URL:      "https://developer.mozilla.org/en-US/docs/Web/API/IDBIndex/openCursor",
 		Title:    "Noise",
@@ -90,15 +92,15 @@ func TestFinalizeSearchResultSoftFillsOnlyWhenPrimaryEmpty(t *testing.T) {
 	}
 
 	withDirect := finalizeSearchResult("q", 10, []providerOutcome{
-		{providerID: directWireProviderID, ok: true, hits: []WebHit{directHit}},
+		{providerID: string(api.WebSearchProviderDirect), ok: true, hits: []WebHit{directHit}},
 		{providerID: "mdn", ok: true, hits: []WebHit{softHit}},
 	}, soft)
-	if len(withDirect.Results) != 1 || withDirect.Results[0].Provider != directWireProviderID {
+	if len(withDirect.Results) != 1 || withDirect.Results[0].Provider != string(api.WebSearchProviderDirect) {
 		t.Fatalf("with Direct hits = %+v want only Direct", withDirect.Results)
 	}
 
 	softOnly := finalizeSearchResult("q", 10, []providerOutcome{
-		{providerID: directWireProviderID, ok: false, reason: "search_error"},
+		{providerID: string(api.WebSearchProviderDirect), ok: false, reason: "search_error"},
 		{providerID: "mdn", ok: true, hits: []WebHit{softHit}},
 	}, soft)
 	if len(softOnly.Results) != 1 || softOnly.Results[0].Provider != "mdn" {

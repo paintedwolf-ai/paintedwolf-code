@@ -20,7 +20,7 @@ class InstalledLeafFailureTests(unittest.TestCase):
         binding = {'source_commit': SOURCE, 'artifact': artifact}
         row = {'environment': 'guest', 'installation': 'deb', 'architecture': 'amd64',
                'capability': 'conversation', 'cases': ['chat-and-workflow'], 'id': 'row', 'tier': 'supported'}
-        variant = {'id': 'baseline', 'display': {'protocol': 'x11'}, 'scales_percent': [100]}
+        variant = {'id': 'baseline', 'display': {'protocol': 'x11'}, 'scales_percent': [100], 'release': {'version_precision': 'full'}}
         stack.enter_context(patch.object(leaf.evidence, 'artifacts', return_value={'selected': artifact}))
         stack.enter_context(patch.object(leaf, 'expand', return_value=[row]))
         stack.enter_context(patch.object(leaf, 'requirements', return_value=[variant]))

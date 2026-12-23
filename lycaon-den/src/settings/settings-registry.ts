@@ -1,11 +1,4 @@
-import {
-  ADVANCED_SETTINGS_TABS,
-  APP_SETTINGS,
-  GENERAL_SETTINGS_TABS,
-  type AdvancedSettingsTab,
-  type GeneralSettingsTab,
-  type SettingsSection,
-} from "./settings-nav-model.ts";
+import { ADVANCED_SETTINGS_TABS, APP_SETTINGS, GENERAL_SETTINGS_TABS, type AdvancedSettingsTab, type GeneralSettingsTab } from "./settings-nav-model.ts";
 import {
   APPROVALS_SETTINGS_COPY,
   NEVER_ASK_COPY,
@@ -23,6 +16,7 @@ import { COST_SETTINGS_COPY } from "./budgets/cost-settings-copy.ts";
 import { DATA_SETTINGS_COPY } from "./storage/data-settings-copy.ts";
 import { CREDENTIAL_VAULT_COPY } from "./storage/credential-vault-copy.ts";
 import { CACHE_SETTINGS_COPY } from "./storage/cache-settings-copy.ts";
+import { type SettingsSection } from "../../shared/shell-vocabulary.generated.ts";
 
 /** Sections whose panels switch between tabs of their own. */
 export type SettingsSectionTabs = {
@@ -146,7 +140,7 @@ const SETTING_SPECS = [
   { section: "general", tab: "about", id: "third-party-software", label: "Third-party software", keywords: ["licenses", "notices", "open source"] },
 
   // AI providers
-  { section: "providers", id: "ai-providers", label: MODELS_SETTINGS_COPY.addProvider, keywords: ["api key", "token", "credentials", "provider", "connect", "sign in", "openai", "anthropic", "gemini", "ollama"] },
+  { section: "providers", id: "ai-providers", label: MODELS_SETTINGS_COPY.addProvider, keywords: ["api key", "token", "credentials", "provider", "connect", "sign in"] },
   { section: "providers", id: "default-model", label: "Default model", keywords: ["model", "llm", "coordinator model"] },
   { section: "providers", id: "summarizer-model", label: MODELS_SETTINGS_COPY.defaultSummarizerModelLabel, keywords: ["summarizer model", "summaries", "lite model", "cheap model"] },
   { section: "providers", id: "thinking-overrides", label: "Override thinking", keywords: ["thinking", "reasoning", "extended thinking", "thinking budget"] },
@@ -182,9 +176,9 @@ const SETTING_SPECS = [
   { ...BUDGETS, id: "spend-warning", label: "Warn at (% of ceiling)", group: "Spend safety ceiling", keywords: ["budget", "spend warning", "percent"] },
   { ...BUDGETS, id: "max-iterations", label: "Max iterations per turn", group: "Prompt loop", keywords: ["iterations", "loop limit", "turn limit"] },
   { ...BUDGETS, id: "overlay-promote-iterations", label: "Overlay promote max iterations", group: "Prompt loop", keywords: ["iterations", "overlay"] },
-  { ...BUDGETS, id: "max-tool-result-bytes", label: "Max tool result bytes", group: "Tool results", keywords: ["tool output", "result size", "truncate"] },
+  { ...BUDGETS, id: "max-tool-result-bytes", label: "Max tool result bytes", group: "Tool results", keywords: ["tool output", "result size", "truncate", "automatic", "derived limit", "context window"] },
   { ...BUDGETS, id: "coordinator-loop", label: "Coordinator loop", keywords: ["auto-prompt", "worker legs", "loop cycles"] },
-  { ...BUDGETS, id: "coordinator-loop-cycles", label: "Max coordinator loop cycles", group: "Coordinator loop", keywords: ["loop cycles", "wake cycles"] },
+  { ...BUDGETS, id: "coordinator-loop-cycles", label: "Max coordinator loop cycles", group: "Coordinator loop", keywords: ["loop cycles", "wake cycles", "automatic", "derived limit", "context window"] },
   { ...BUDGETS, id: "llm-turn-timeout", label: "LLM turn timeout", group: "Wall-clock timeouts", keywords: ["timeout", "seconds"] },
   { ...BUDGETS, id: "coordinator-turn-timeout", label: "Coordinator host turn timeout", group: "Wall-clock timeouts", keywords: ["timeout", "seconds"] },
   { ...BUDGETS, id: "coordinator-max-sleep", label: "Coordinator max sleep", group: "Wall-clock timeouts", keywords: ["timeout", "sleep", "seconds"] },

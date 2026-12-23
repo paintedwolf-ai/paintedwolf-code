@@ -3,9 +3,6 @@ package toolexecution_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -14,16 +11,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
@@ -47,6 +48,7 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 		return writer.Run(ctx, args, tc)
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
+	bindApprovalSchemas(t, executor)
 	target := filepath.Join(outside, "new", "nested", "notes.txt")
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -67,6 +69,9 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 		select {
 		case <-mgr.requested:
 			mgr.approve()
+		case invokeErr := <-done:
+			cancel()
+			t.Fatalf("write returned before approval: %v", invokeErr)
 		case <-ctx.Done():
 			t.Fatal("external write did not ask for its own approval")
 		}
@@ -113,6 +118,7 @@ func TestWriteToSessionScratchPassesFileChangeReview(t *testing.T) {
 	testutil.FailErr(t, "register native writer", reg.Register("write", writer.Run))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
+	bindApprovalSchemas(t, executor)
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -158,6 +164,7 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
+	bindApprovalSchemas(t, executor)
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -169,8 +176,8 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	sessions := filepath.Join(cfg, "debug", "sessions")
 	_, err = executor.Invoke(t.Context(), "list_dir", map[string]any{"path": sessions}, tc)
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != isolation.CodeControlPlaneDenied {
-		t.Fatalf("err = %v want %s", err, isolation.CodeControlPlaneDenied)
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.SandboxControlPlaneDenied {
+		t.Fatalf("err = %v want %s", err, policycode.SandboxControlPlaneDenied)
 	}
 	if got := reject.Data["path"]; got != sessions {
 		t.Fatalf("reject must cite the path, got %v", got)
@@ -183,4 +190,11 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	if invoked {
 		t.Fatal("the handler ran for a path the gate denied")
 	}
+}
+
+func bindApprovalSchemas(t *testing.T, executor *toolexecution.Executor) {
+	t.Helper()
+	cfg, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "load approval schemas", err)
+	executor.Metadata.SetToolSchemas(cfg)
 }

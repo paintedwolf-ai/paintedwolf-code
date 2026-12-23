@@ -385,6 +385,18 @@ func offers(auth hoststate.TurnAuthority, tools ...string) string {
 	return b.String()
 }
 
+// toolReachKey distinguishes offered, requestable, and unavailable tools so
+// representative selection keeps profile_can_request profiles separate.
+func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
+	canReq, _ := auth.Reader.Facts()["profile_can_request"].(map[string]bool)
+	req := auth.Reader.Requestable()
+	var b strings.Builder
+	for _, t := range tools {
+		fmt.Fprintf(&b, "%s=%t/%t/%t;", t, slices.Contains(auth.Offered, t), canReq[t], slices.Contains(req, t))
+	}
+	return b.String()
+}
+
 func readerFact(r prompts.Reader, name string) bool {
 	v, _ := r.Facts()[name].(bool)
 	return v
@@ -448,15 +460,10 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 // guidanceSiteFixed are atoms one guard site holds constant because of
 // where its producer renders it.
 var guidanceSiteFixed = map[string][]independence.Fixed{
-	// Inside the references level's source loop.
-	"guidance/compaction/continuation-record@L4:C39:if": {{
+	// Inside the references level's source loop, after a source without handles.
+	"guidance/compaction/continuation-record@L3:C802:elif": {{
 		Atom: "through_ord", Value: independence.True,
 		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
-	}},
-	// Inside the summary level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L23:C302:elif": {{
-		Atom: "s.message_id", Value: independence.True,
-		Source: "every compacted source carries a message id: compaction.recoverySources skips rows without one and compactedSources takes the stored message's id",
 	}},
 }
 

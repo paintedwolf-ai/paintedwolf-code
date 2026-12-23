@@ -10,8 +10,9 @@ import (
 )
 
 type fsnotifyBackendStream struct {
-	fw   *fsnotify.Watcher
-	lost chan watchLoss
+	fw     *fsnotify.Watcher
+	events chan backendEvent
+	lost   chan watchLoss
 
 	mu        sync.Mutex
 	nextRegID uint64
@@ -24,11 +25,19 @@ func newBackendStream() (backendStream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &fsnotifyBackendStream{
-		fw:   fw,
-		lost: make(chan watchLoss),
-		live: map[string]uint64{},
-	}, nil
+	s := &fsnotifyBackendStream{
+		fw:     fw,
+		events: make(chan backendEvent),
+		lost:   make(chan watchLoss),
+		live:   map[string]uint64{},
+	}
+	go func() {
+		defer close(s.events)
+		for ev := range fw.Events {
+			s.events <- backendEvent{event: ev}
+		}
+	}()
+	return s, nil
 }
 
 func (s *fsnotifyBackendStream) Add(path string) (uint64, error) {
@@ -81,6 +90,6 @@ func (s *fsnotifyBackendStream) Close() error {
 	return s.fw.Close()
 }
 
-func (s *fsnotifyBackendStream) Events() <-chan fsnotify.Event { return s.fw.Events }
-func (s *fsnotifyBackendStream) Errors() <-chan error          { return s.fw.Errors }
-func (s *fsnotifyBackendStream) Lost() <-chan watchLoss        { return s.lost }
+func (s *fsnotifyBackendStream) Events() <-chan backendEvent { return s.events }
+func (s *fsnotifyBackendStream) Errors() <-chan error        { return s.fw.Errors }
+func (s *fsnotifyBackendStream) Lost() <-chan watchLoss      { return s.lost }

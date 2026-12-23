@@ -19,10 +19,14 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 	repochangetest.Watch(t, root)
 	repochangetest.Acquire(t)
 
+	wantStatus := repochange.SettleQuiet
+	if !repochange.PlatformBarrierOrdered {
+		wantStatus = repochange.SettleUnproven
+	}
 	target := filepath.Join(root, "file.go")
 	testutil.FailErr(t, "write initial", os.WriteFile(target, []byte("package p\n"), 0o600))
-	if repochange.SettleRootStatus(ctx, root, 2*time.Second) != repochange.SettleQuiet {
-		t.Fatal("SettleRootStatus did not report quiet on a quiet tree")
+	if got := repochange.SettleRootStatus(ctx, root, 2*time.Second); got != wantStatus {
+		t.Fatalf("SettleRootStatus on quiet tree = %v, want %v", got, wantStatus)
 	}
 
 	entered := make(chan struct{})
@@ -47,12 +51,20 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 	})
 
 	testutil.FailErr(t, "write under blocked observer", os.WriteFile(target, []byte("package p // edited\n"), 0o600))
+	repochange.NotifyWorktreeDebounced(ctx, root, []string{"file.go"}, repochange.SourceWatcher)
 	settleCtx, cancel := context.WithCancel(ctx)
 	statusCh := make(chan repochange.SettleStatus, 1)
 	go func() {
 		statusCh <- repochange.SettleRootStatus(settleCtx, root, 2*time.Second)
 	}()
-	<-entered
+	repochangetest.AwaitDeliveryHeld(t, entered, func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		unregister()
+	})
 	cancel()
 	if got := <-statusCh; got != repochange.SettleUnsettled {
 		t.Fatalf("SettleRootStatus while delivery was blocked = %v, want SettleUnsettled", got)
@@ -60,7 +72,7 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 
 	close(release)
 	unregister()
-	if repochange.SettleRootStatus(ctx, root, 2*time.Second) != repochange.SettleQuiet {
-		t.Fatal("SettleRootStatus did not report quiet after blocked delivery was released")
+	if got := repochange.SettleRootStatus(ctx, root, 2*time.Second); got != wantStatus {
+		t.Fatalf("SettleRootStatus after blocked delivery was released = %v, want %v", got, wantStatus)
 	}
 }

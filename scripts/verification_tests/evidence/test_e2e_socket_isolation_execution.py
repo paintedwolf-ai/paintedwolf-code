@@ -1,4 +1,4 @@
-"""Both E2E launchers must offer a bindable private socket path even under deep artifact roots."""
+"""All E2E launchers must offer a bindable private socket path even under deep artifact roots."""
 
 import json
 import os
@@ -72,3 +72,41 @@ class E2ESocketIsolationTests(unittest.TestCase):
                     self.assertTrue(inherited.is_dir())
                     self.assertFalse(state.exists(), state)
                     self.assertFalse(directory.exists(), directory)
+
+    def test_harness_supervisor_binds_and_cleans_up_under_deep_temp_dir(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            deep = root / ("artifact-root-" * 10)
+            deep.mkdir()
+            probe = root / "probe.sh"
+            probe.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                'python3 -c \'import json, os, socket; from pathlib import Path; '
+                'd = Path(os.environ["LYCAON_E2E_SOCKET_DIR"]); '
+                'a = d / "recovery-link.sock"; '
+                's = socket.socket(socket.AF_UNIX); s.bind(str(a)); s.listen(); s.close(); '
+                'print(json.dumps([os.environ["LYCAON_E2E_STATE_DIR"], str(d), str(a.resolve())]))\'\n'
+                "exit 73\n"
+            )
+            probe.chmod(0o755)
+            inherited = root / "caller-owned"
+            inherited.mkdir()
+            env = {
+                **os.environ,
+                "TMPDIR": str(deep),
+                "LYCAON_E2E_SOCKET_DIR": str(inherited),
+            }
+            env.pop("LYCAON_E2E_STATE_DIR", None)
+            env.pop("HARNESS_KEEP_STATE", None)
+            result = subprocess.run(
+                ["python3", str(SCRIPTS / "harness" / "supervise.py"), str(probe)],
+                capture_output=True, text=True, env=env,
+            )
+            self.assertEqual(result.returncode, 73, result.stderr)
+            state, directory, address = map(Path, json.loads(result.stdout))
+            self.assertLessEqual(len(os.fsencode(address)), 103)
+            self.assertEqual(directory, address.parent)
+            self.assertTrue(inherited.is_dir())
+            self.assertFalse(state.exists(), state)
+            self.assertFalse(directory.exists(), directory)

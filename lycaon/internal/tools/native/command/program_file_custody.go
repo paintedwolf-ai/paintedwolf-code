@@ -50,7 +50,7 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 }
 
 type nativeFileCustody struct {
-	action       string
+	custody      string
 	sources      []string
 	destinations []string
 	urls         []string
@@ -60,13 +60,14 @@ func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, 
 	if r == nil || len(targets) == 0 {
 		return nativeFileCustody{}, nil
 	}
-	plan := nativeFileCustody{action: name}
-	switch name {
-	case "rm":
+	spec, _ := r.catalogCommand(name)
+	plan := nativeFileCustody{custody: spec.Custody}
+	switch spec.Custody {
+	case toolcontract.FileCustodyRemove:
 		for _, target := range targets {
 			plan.sources = append(plan.sources, r.normalizeProvenancePath("", target.Path))
 		}
-	case "cp", "mv":
+	case toolcontract.FileCustodyCopy, toolcontract.FileCustodyMove:
 		for _, target := range targets {
 			path := r.normalizeProvenancePath("", target.Path)
 			if path == "" {
@@ -97,7 +98,7 @@ func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, 
 }
 
 func (p nativeFileCustody) apply(run *programRun) {
-	if p.action == "rm" || p.action == "mv" {
+	if p.custody == toolcontract.FileCustodyRemove || p.custody == toolcontract.FileCustodyMove {
 		for _, source := range p.sources {
 			if !slices.Contains(p.destinations, source) {
 				run.clearCustodyFile(source)
@@ -117,7 +118,7 @@ func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, t
 	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
 	if err != nil {
 		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.NoEffect
+		result.EffectCertainty = toolcontract.EffectNone
 		return result, err
 	}
 	result, err := invoke()

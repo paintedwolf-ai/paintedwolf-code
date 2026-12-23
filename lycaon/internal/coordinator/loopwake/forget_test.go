@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -17,7 +16,6 @@ func TestForgetSessionReleasesAllSessionState(t *testing.T) {
 	loop.Observations.promptWorkflow.Store(sessionID, observedWorkflow{runID: "run-1", revision: 2})
 	loop.Nudges.pendingDrain.Store(sessionID, struct{}{})
 	loop.Admission.budget.Store(loopBudgetKey{sessionID: sessionID, runID: "run-1"}, 3)
-	loop.Nudges.kickDedup.Store(loopKickKey{sessionID: sessionID, runID: "run-1", wake: anchor.LegFinished}, loopKickStamp{at: time.Now()})
 	st := loop.Waits.sleep.state(sessionID)
 	st.timer = time.AfterFunc(time.Hour, func() {})
 
@@ -39,11 +37,6 @@ func TestForgetSessionReleasesAllSessionState(t *testing.T) {
 	}
 	if _, ok := loop.Admission.budget.Load(loopBudgetKey{sessionID: sessionID, runID: "run-1"}); ok {
 		t.Fatal("loop budget survived cleanup")
-	}
-	remaining := 0
-	loop.Nudges.kickDedup.Range(func(_, _ any) bool { remaining++; return true })
-	if remaining != 0 {
-		t.Fatalf("kick dedup entries = %d want 0", remaining)
 	}
 }
 

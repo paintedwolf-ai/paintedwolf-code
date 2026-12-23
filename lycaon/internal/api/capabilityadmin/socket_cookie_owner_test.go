@@ -65,7 +65,7 @@ func testUnixSocketCookieIssuerReplacement(t *testing.T, value string) {
 	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
 	values := credentialstoretest.Open(t, credentialstore.Slot{Path: filepath.Join(root, credentialstore.VaultBasename), Namespace: credentialstore.NamespaceManagedSecrets, Context: "cookie owner fixture"}, func(string) bool { return true })
 	service := secretcap.NewWithStore(database, values, nil)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "cookie matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "cookie fingerprinter", err)

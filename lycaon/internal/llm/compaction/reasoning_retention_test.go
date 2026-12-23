@@ -20,16 +20,24 @@ func TestCompactionRetainsAndBudgetsReasoning(t *testing.T) {
 	rows := ContextMessagesFromAPI(original)
 	without := append([]ContextMessage(nil), rows...)
 	without[1].ModelReasoning = nil
-	want := tokenest.EstimateDefault(trace.Text) + tokenest.EstimateDefault(string(trace.Details[0]))
-	if EstimateMessagesTokens(rows)-EstimateMessagesTokens(without) != want {
+	wantEstimate := tokenest.EstimateDefault(trace.Text) + tokenest.EstimateDefault(string(trace.Details[0]))
+	if EstimateMessagesTokens(rows)-EstimateMessagesTokens(without) != wantEstimate {
 		t.Fatal("reasoning escaped host estimate")
 	}
 	before, err := compactionMeasure(rows, tokenest.Counter{})
 	testutil.FailErr(t, "measure retained reasoning", err)
 	after, err := compactionMeasure(without, tokenest.Counter{})
 	testutil.FailErr(t, "measure without reasoning", err)
-	if before-after != want {
-		t.Fatalf("reasoning measurement delta=%d want=%d", before-after, want)
+	wantDetails := tokenest.EstimateDefault(string(trace.Details[0]))
+	if before-after != wantDetails {
+		t.Fatalf("reasoning measurement delta=%d want=%d", before-after, wantDetails)
+	}
+	textOnly := append([]ContextMessage(nil), rows...)
+	textOnly[1].ModelReasoning = &api.ModelReasoning{ProviderID: "p", Model: "m", Text: trace.Text}
+	gotTextOnly, err := compactionMeasure(textOnly, tokenest.Counter{})
+	testutil.FailErr(t, "measure text-only reasoning", err)
+	if wantText := tokenest.EstimateDefault(trace.Text); gotTextOnly-after != wantText {
+		t.Fatalf("text-only reasoning measurement delta=%d want=%d", gotTextOnly-after, wantText)
 	}
 	cfg := testCompactionConfig()
 	cfg.KeepRecentMessages = 1

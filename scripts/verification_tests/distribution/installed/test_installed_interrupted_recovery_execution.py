@@ -20,7 +20,7 @@ from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 class InterruptedRecoveryTests(unittest.TestCase):
     def test_seed_requires_actual_corpus_and_fresh_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             directory = root / "profile"
             manifest, artifact = corpus.seed(directory)
             self.assertEqual(

@@ -8,11 +8,6 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// RetiredScratchOperandCode is the OAR rejection code emitted when command,
-// verify, or terminal_open source contains an unquoted @scratch operand
-// matched by the retired v1.0.2 ResolveScratchOperands rule.
-const RetiredScratchOperandCode = "COMMAND_SCRATCH_OPERAND_RETIRED"
-
 // RetiredScratchOperand describes a word matched by the retired v1.0.2
 // @scratch operand rule together with its exact $scratch successor spelling.
 type RetiredScratchOperand struct {

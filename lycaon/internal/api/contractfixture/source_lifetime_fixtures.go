@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,6 +46,7 @@ func ReleaseProjectSources(t *testing.T, srv *hostapi.Server) {
 				continue
 			}
 			testutil.FailErr(t, "release catalog root "+path, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path))
+			repochange.CloseRoot(path)
 		}
 	}
 }
@@ -58,7 +60,7 @@ var SourcesReleased sync.Map
 func StopBackgroundOnCleanup(t *testing.T, srv *hostapi.Server) {
 	t.Helper()
 	t.Cleanup(func() {
-		srv.StopBackground(t.Context())
+		srv.StopBackground(context.WithoutCancel(t.Context()))
 		DrainBackground(t, srv)
 		if _, released := SourcesReleased.LoadOrStore(srv, struct{}{}); !released {
 			ReleaseProjectSources(t, srv)

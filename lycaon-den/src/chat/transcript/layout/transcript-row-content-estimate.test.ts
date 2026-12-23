@@ -26,7 +26,7 @@ describe("transcript row content estimate", () => {
     const prose = "Review this document and explain its conclusions.";
     const user = (length: number): TranscriptItem => ({ kind: "user", key: "pdf", text: prose + "x".repeat(length), contentParts: [
       { content: prose, origin: "user", authority: "user", trust_tier: "trusted" },
-      { content: "x".repeat(length), origin: "attachment", authority: "none", trust_tier: "untrusted", source: "report.pdf", media_type: "application/pdf", blob_id: "blob", size_bytes: length },
+      { content: "x".repeat(length), origin: "attachment", authority: "none", trust_tier: "untrusted", source: "report.pdf", media_type: "application/pdf", attachment_kind: "document", blob_id: "blob", size_bytes: length },
     ] });
     const rowMetrics = { widthPx, remPx: 14, bodyPx: 14 };
     const short = transcriptRowContentEstimate(user(100), rowMetrics, []);

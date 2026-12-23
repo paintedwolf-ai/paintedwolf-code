@@ -1,0 +1,20 @@
+spec_version: "1.0"
+id: MID_TURN_NOTE_REPAIR_STALE
+kind: invariant
+on: coordinator.mid_turn_note
+selector: {}
+requires_facts: [paintedwolf.reject_observation]
+when: paintedwolf.reject_observation == "mid_turn_note_repair_stale"
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:mid_turn_note
+message: Mid-turn note repair token is stale or already settled.
+what: 'Your [repair-note] token is not active for this turn; no note was published or overwritten.'
+cause: 'The repair target was already published, retired, exhausted, or belongs to a different intent or session.'
+why: 'A stale repair control is never treated as a final answer and cannot overwrite an earlier note.'
+fix: 'Continue normal work from the current state, or send a normal response without the [repair-note] header.'
+instead: 'Branch on Code MID_TURN_NOTE_REPAIR_STALE; continue without repeating the stale repair header'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: 'coordinator'

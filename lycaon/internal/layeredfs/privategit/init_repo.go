@@ -57,7 +57,12 @@ func initializePrivateRepo(
 	if err != nil {
 		return nil, err
 	}
-	cleanupStage := func() { _ = os.RemoveAll(stageGitDir) }
+	cleanupStage := func() {
+		if root, rErr := os.OpenRoot(stageBase); rErr == nil {
+			_ = root.RemoveAll(filepath.Base(stageGitDir))
+			_ = root.Close()
+		}
+	}
 
 	attempts, err := captureSourceMetadata(mgr, layout, stageGitDir)
 	if err != nil {
@@ -77,7 +82,7 @@ func initializePrivateRepo(
 		}
 	}
 
-	importMetrics, reachableOIDs, err := mgr.store.ImportRepositoryObjects(ctx, layout.objectDirs, tipOIDs)
+	importMetrics, reachableOIDs, err := importRepositoryObjectsAuthorized(ctx, mgr.store, layout.authorizedObjects, tipOIDs)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)
@@ -106,12 +111,21 @@ func initializePrivateRepo(
 	if kernelMounted {
 		finalGitDir = filepath.Join(mgr.cfg.BackingDir, "views", view.viewID, "private-git", sanitizeRepoKey(repoRel), ".git")
 	}
-	if err := os.MkdirAll(filepath.Dir(finalGitDir), 0o755); err != nil {
+	destParentDir := filepath.Dir(finalGitDir)
+	finalName := filepath.Base(finalGitDir)
+	if err := os.MkdirAll(destParentDir, 0o755); err != nil {
 		_ = mgr.store.ReleaseLease(leaseID)
 		cleanupStage()
 		return nil, err
 	}
-	_ = os.RemoveAll(finalGitDir)
+	destParentRoot, err := os.OpenRoot(destParentDir)
+	if err != nil {
+		_ = mgr.store.ReleaseLease(leaseID)
+		cleanupStage()
+		return nil, err
+	}
+	defer func() { _ = destParentRoot.Close() }()
+	_ = destParentRoot.RemoveAll(finalName)
 	if err := os.Rename(stageGitDir, finalGitDir); err != nil {
 		_ = mgr.store.ReleaseLease(leaseID)
 		cleanupStage()
@@ -119,7 +133,7 @@ func initializePrivateRepo(
 	}
 	abortFinal := func(retErr error) (*initializedRepo, error) {
 		_ = mgr.store.ReleaseLease(leaseID)
-		_ = os.RemoveAll(finalGitDir)
+		_ = destParentRoot.RemoveAll(finalName)
 		return nil, retErr
 	}
 

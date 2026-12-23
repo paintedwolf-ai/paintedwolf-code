@@ -28,6 +28,12 @@ class ProvenanceTests(unittest.TestCase):
                 self.assertEqual(llama, provenance.source_identity("reference-llama"))
                 (root / "llama-reference/cache.patch").write_text("changed")
                 self.assertNotEqual(llama, provenance.source_identity("reference-llama"))
+                (root / "swift-reference/ignored.txt").write_text("changed")
+                self.assertEqual(swift, provenance.source_identity("reference-swift"))
+                (root / "swift-reference/main.swift").write_text("changed")
+                self.assertNotEqual(swift, provenance.source_identity("reference-swift"))
+                with self.assertRaises(ValueError):
+                    provenance.source_identity("reference-unknown")
 
     def test_rust_identity_includes_patched_bindings_and_build_recipe(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -51,9 +57,14 @@ class ProvenanceTests(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("original")
+            ignored_vendor = root / "lycaon/internal/decide/native/vendor/mlx-sys/ignored.txt"
+            ignored_vendor.write_text("original")
             with patch.object(provenance, "ROOT", scripts):
                 for backend in ("reference-rust", "native"):
                     identity = provenance.source_identity(backend)
+                    ignored_vendor.write_text("changed")
+                    self.assertEqual(identity, provenance.source_identity(backend))
+                    ignored_vendor.write_text("original")
                     for name in inputs:
                         path = root / name
                         path.write_text("changed")

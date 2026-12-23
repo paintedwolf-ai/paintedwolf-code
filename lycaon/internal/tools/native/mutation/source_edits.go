@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -13,13 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-func editReadRequired(path, docID string) error {
-	return &toolrejection.ToolReject{
-		Code: "EDITOR_DOCUMENT_READ_REQUIRED",
-		Data: map[string]any{"path": path, "document_id": docID},
-	}
-}
 
 func runEdit(inv *invocation) error {
 	if operands := inv.operands(); len(operands) > 0 {
@@ -53,16 +47,13 @@ func runEdit(inv *invocation) error {
 			Memory:    inv.owners.Revisions.Memory,
 		},
 		inv.tc,
-		func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error) {
+		func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
 			occurrences := strings.Count(source, oldString)
 			if occurrences == 0 {
 				return "", false, native.EditMiss(inv.ctx, inv.tc, resolved.DisplayPath, resolved.Abs, source, oldString, newString)
 			}
 			if occurrences > 1 && !replaceAll {
-				return "", false, &toolrejection.ToolReject{Code: "EDIT_OLD_STRING_AMBIGUOUS", Data: map[string]any{"path": resolved.DisplayPath, "occurrences": occurrences}}
-			}
-			if editor != nil && !editor.ReadWhole {
-				return "", false, editReadRequired(resolved.DisplayPath, editor.ID)
+				return "", false, &toolrejection.ToolReject{Code: policycode.EditOldStringAmbiguous, Data: map[string]any{"path": resolved.DisplayPath, "occurrences": occurrences}}
 			}
 			edited := strings.Replace(source, oldString, newString, 1)
 			if replaceAll {
@@ -120,10 +111,7 @@ func runReplaceLines(inv *invocation) error {
 			Memory:    inv.owners.Revisions.Memory,
 		},
 		inv.tc,
-		func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error) {
-			if editor != nil && !editor.ReadWhole {
-				return "", false, editReadRequired(resolved.DisplayPath, editor.ID)
-			}
+		func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
 			edited, err := native.ReplaceLineRange(resolved.DisplayPath, source, startLine, endLine, content)
 			if err != nil {
 				return "", false, err

@@ -7,9 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
-// AuthoringToolID is the sole coordinator tool that mutates session progress rows.
-const AuthoringToolID = "update_progress"
-
 var shadowBoardRelPaths = []string{
 	settingsoverlay.Rel("plans/board.md"),
 	settingsoverlay.Rel("plans/board.plan.md"),

@@ -5,10 +5,13 @@ package repochange
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -33,7 +36,7 @@ type inotifyWatch struct {
 type inotifyStream struct {
 	fd      int
 	file    *os.File
-	events  chan fsnotify.Event
+	events  chan backendEvent
 	errors  chan error
 	lost    chan watchLoss
 	closing chan struct{}
@@ -42,7 +45,7 @@ type inotifyStream struct {
 	mu        sync.Mutex
 	nextRegID uint64
 	byPath    map[string]*inotifyWatch
-	byWd      map[uint32]*inotifyWatch
+	byWd      map[uint32][]*inotifyWatch
 	closed    bool
 }
 
@@ -54,26 +57,41 @@ func newBackendStream() (backendStream, error) {
 	s := &inotifyStream{
 		fd:      fd,
 		file:    os.NewFile(uintptr(fd), "inotify"),
-		events:  make(chan fsnotify.Event),
+		events:  make(chan backendEvent),
 		errors:  make(chan error),
 		lost:    make(chan watchLoss),
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
 		byPath:  map[string]*inotifyWatch{},
-		byWd:    map[uint32]*inotifyWatch{},
+		byWd:    map[uint32][]*inotifyWatch{},
 	}
 	go s.readEvents()
 	return s, nil
 }
 
 func (s *inotifyStream) Add(path string) (uint64, error) {
-	path = filepath.Clean(path)
+	return s.addWatch(path, filepath.Clean(path), nil)
+}
+
+// AddAt installs an inotify watch directly on the open directory descriptor via
+// /proc/self/fd/<fd> while recording logicalPath for root-relative event names.
+func (s *inotifyStream) AddAt(logicalPath string, dir *os.File) (uint64, error) {
+	if dir == nil {
+		return 0, unix.EBADF
+	}
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", dir.Fd())
+	return s.addWatch(logicalPath, fdPath, dir)
+}
+
+func (s *inotifyStream) addWatch(logicalPath, watchTarget string, keepAlive *os.File) (uint64, error) {
+	path := filepath.Clean(logicalPath)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return 0, fsnotify.ErrClosed
 	}
-	wd, err := unix.InotifyAddWatch(s.fd, path, inotifyWatchMask)
+	wd, err := unix.InotifyAddWatch(s.fd, watchTarget, inotifyWatchMask)
+	runtime.KeepAlive(keepAlive)
 	if err != nil {
 		return 0, err
 	}
@@ -81,16 +99,16 @@ func (s *inotifyStream) Add(path string) (uint64, error) {
 		return 0, unix.EOVERFLOW
 	}
 	uwd := uint32(wd)
-	if existing, ok := s.byPath[path]; ok && existing.wd == uwd {
-		return existing.regID, nil
-	}
-	if prev, ok := s.byWd[uwd]; ok && prev.path != path {
-		delete(s.byPath, prev.path)
+	if existing, ok := s.byPath[path]; ok {
+		if existing.wd == uwd {
+			return existing.regID, nil
+		}
+		_ = s.detach(existing)
 	}
 	s.nextRegID++
 	entry := &inotifyWatch{path: path, wd: uwd, regID: s.nextRegID}
 	s.byPath[path] = entry
-	s.byWd[uwd] = entry
+	s.byWd[uwd] = append(s.byWd[uwd], entry)
 	return entry.regID, nil
 }
 
@@ -105,9 +123,18 @@ func (s *inotifyStream) Remove(path string) error {
 	if !ok {
 		return fsnotify.ErrNonExistentWatch
 	}
-	// Remove from tables before InotifyRmWatch so the subsequent kernel
-	// IN_IGNORED for this explicit removal is recognized as expected.
-	delete(s.byPath, path)
+	return s.detach(entry)
+}
+
+// The kernel shares one descriptor across all names of an inode.
+func (s *inotifyStream) detach(entry *inotifyWatch) error {
+	delete(s.byPath, entry.path)
+	aliases := s.byWd[entry.wd]
+	if len(aliases) > 1 {
+		i := slices.Index(aliases, entry)
+		s.byWd[entry.wd] = slices.Delete(slices.Clone(aliases), i, i+1)
+		return nil
+	}
 	delete(s.byWd, entry.wd)
 	_, err := unix.InotifyRmWatch(s.fd, entry.wd)
 	if errors.Is(err, unix.EINVAL) {
@@ -157,9 +184,9 @@ func (s *inotifyStream) Close() error {
 	return err
 }
 
-func (s *inotifyStream) Events() <-chan fsnotify.Event { return s.events }
-func (s *inotifyStream) Errors() <-chan error          { return s.errors }
-func (s *inotifyStream) Lost() <-chan watchLoss        { return s.lost }
+func (s *inotifyStream) Events() <-chan backendEvent { return s.events }
+func (s *inotifyStream) Errors() <-chan error        { return s.errors }
+func (s *inotifyStream) Lost() <-chan watchLoss      { return s.lost }
 
 func (s *inotifyStream) readEvents() {
 	defer func() {
@@ -208,65 +235,49 @@ func (s *inotifyStream) readEvents() {
 					return
 				}
 			}
-			ev, loss, ok := s.handleEvent(wd, mask, nameBytes)
-			if !ok {
+			if !s.handleEvent(wd, mask, nameBytes) {
 				return
-			}
-			if loss.path != "" {
-				if !s.sendLost(loss) {
-					return
-				}
-			}
-			if ev.Op != 0 {
-				if !s.sendEvent(ev) {
-					return
-				}
 			}
 		}
 	}
 }
 
-func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) (fsnotify.Event, watchLoss, bool) {
+func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
-		return fsnotify.Event{}, watchLoss{}, false
+		s.mu.Unlock()
+		return false
 	}
-	entry, ok := s.byWd[wd]
-	if !ok {
-		return fsnotify.Event{}, watchLoss{}, true
-	}
-	// Unexpected kernel watch removal (IN_UNMOUNT or unexpected IN_IGNORED
-	// while still present in s.byWd; explicit Remove deletes before RmWatch).
-	if mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0 {
+	// Retain a stable slice while delivering events outside the lock.
+	aliases := s.byWd[wd]
+	lost := mask&(unix.IN_UNMOUNT|unix.IN_IGNORED) != 0
+	if len(aliases) > 0 && (lost || mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF) != 0) {
 		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
+		for _, entry := range aliases {
 			delete(s.byPath, entry.path)
 		}
-		return fsnotify.Event{}, watchLoss{path: entry.path, regID: entry.regID}, true
+		if !lost && mask&unix.IN_MOVE_SELF != 0 {
+			_, _ = unix.InotifyRmWatch(s.fd, wd)
+		}
 	}
+	s.mu.Unlock()
 
-	name := entry.path
-	if len(nameBytes) > 0 {
-		name += "/" + decodeInotifyName(nameBytes)
-	}
-	if mask&unix.IN_DELETE_SELF != 0 {
-		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
-			delete(s.byPath, entry.path)
+	for _, entry := range aliases {
+		if lost {
+			if !s.sendLost(watchLoss{path: entry.path, regID: entry.regID}) {
+				return false
+			}
+			continue
 		}
-		if _, parentWatched := s.byPath[filepath.Dir(entry.path)]; parentWatched {
-			return fsnotify.Event{}, watchLoss{}, true
+		name := entry.path
+		if len(nameBytes) > 0 {
+			name += "/" + decodeInotifyName(nameBytes)
+		}
+		if op := translateInotifyMask(mask); op != 0 && !s.sendEvent(backendEvent{event: fsnotify.Event{Name: name, Op: op}, regID: entry.regID}) {
+			return false
 		}
 	}
-	if mask&unix.IN_MOVE_SELF != 0 {
-		delete(s.byWd, wd)
-		if s.byPath[entry.path] == entry {
-			delete(s.byPath, entry.path)
-		}
-		_, _ = unix.InotifyRmWatch(s.fd, wd)
-	}
-	return fsnotify.Event{Name: name, Op: translateInotifyMask(mask)}, watchLoss{}, true
+	return true
 }
 
 func decodeInotifyName(raw []byte) string {
@@ -303,7 +314,7 @@ func (s *inotifyStream) isClosed() bool {
 	return s.closed
 }
 
-func (s *inotifyStream) sendEvent(ev fsnotify.Event) bool {
+func (s *inotifyStream) sendEvent(ev backendEvent) bool {
 	select {
 	case s.events <- ev:
 		return true

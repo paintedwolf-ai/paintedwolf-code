@@ -15,11 +15,6 @@ import (
 )
 
 const (
-	DeliveryPending       = "pending"
-	DeliveryNotDispatched = "not_dispatched"
-	DeliveryWithheld      = "withheld"
-	DeliveryHandedOff     = "handed_off"
-	DeliveryRedacted      = "redacted"
 
 	// secretHistoryTimeout matches the SQLite store's 10-second busy_timeout so
 	// concurrent workers queuing on the single SQLite writer connection do not

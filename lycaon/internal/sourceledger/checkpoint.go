@@ -13,10 +13,6 @@ import (
 )
 
 const (
-	CheckpointTracking   = "tracking"
-	CheckpointSession    = "session"
-	CheckpointTurn       = "turn"
-	CheckpointNamed      = "named"
 	DefaultPinPageLimit  = 100
 	MaxPinPageLimit      = 500
 	checkpointTimeLayout = "2006-01-02T15:04:05.000000000Z"

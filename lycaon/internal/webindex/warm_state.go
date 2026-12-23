@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 
@@ -36,8 +37,8 @@ type IndexStats struct {
 // WarmActivity is one background-warming action (or recorded skip).
 type WarmActivity struct {
 	At         time.Time
-	Trigger    string
-	Tier       string // "crawl" | "seed" | ""
+	Trigger    api.IndexWarmingTrigger
+	Tier       api.IndexWarmingTier
 	Topic      string
 	Hosts      []string
 	Pages      int

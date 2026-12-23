@@ -4,16 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
-	"testing"
-
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"strings"
+	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -159,14 +159,14 @@ func runInvariant1Case1B(t *testing.T, service *secretcap.Service, m *secretmatc
 				if mgr.req.Kind != api.CheckpointKindToolApproval {
 					t.Fatalf("checkpoint kind = %v, want ToolApproval", mgr.req.Kind)
 				}
-				if mgr.req.SecretScreen == nil {
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
 					t.Fatalf("checkpoint missing SecretScreen: %+v", mgr.req)
 				}
-				if mgr.req.SecretScreen.DestinationKind != secretmatch.DestinationFile {
-					t.Fatalf("destination kind = %v, want file", mgr.req.SecretScreen.DestinationKind)
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationKind != secretmatch.DestinationFile {
+					t.Fatalf("destination kind = %v, want file", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationKind)
 				}
-				if mgr.req.SecretScreen.DestinationID != "file:.env" {
-					t.Fatalf("destination id = %v, want file:.env", mgr.req.SecretScreen.DestinationID)
+				if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationID != "file:.env" {
+					t.Fatalf("destination id = %v, want file:.env", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).DestinationID)
 				}
 				if handledArgs["content"] != "TOKEN="+tcCase.val+"\n" {
 					t.Fatalf("handler got content %v, want resolved bytes", handledArgs["content"])
@@ -275,7 +275,7 @@ func TestInvariant1_PostureGatingAndGrantRulesForFileSecrets(t *testing.T) {
 	chatSecretRef := fixture.Put(t, "chat token", chatSecretVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	projSecretRef := fixture.Put(t, "project token", projSecretVal, secretcap.ScopeProject, secretcap.OriginGenerated).Reference
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "fingerprinter", err)
@@ -457,7 +457,7 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 			if !errors.As(err, &reject) {
 				t.Fatalf("%s err = %v, want *ToolReject", tool, err)
 			}
-			if reject.Code != "SECRET_REFERENCE_VALUE_UNSAFE" {
+			if reject.Code != policycode.SecretReferenceValueUnsafe {
 				t.Fatalf("%s reject code = %q, want SECRET_REFERENCE_VALUE_UNSAFE", tool, reject.Code)
 			}
 		}
@@ -525,7 +525,7 @@ func TestInvariant6_ScreenerAndEditorHighlighting(t *testing.T) {
 	const retiredVal = "retired-stripe-api-key-987654321"
 	const otherChatVal = "other-chat-stripe-api-key-24680"
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{
@@ -578,7 +578,7 @@ func TestInvariant7_OutboundReadMasking(t *testing.T) {
 	const liveRef = "{{paintedwolf-secret:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}}"
 	const retiredVal = "retired-database-password-val-xyz789"
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{
