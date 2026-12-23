@@ -210,7 +210,12 @@ def catalog():
                 or not set(spec.get("shared_locks", [])).issubset(set(spec["locks"]) - {"*"})
                 or spec.get("progress", "log") not in ("log", "heartbeat")
                 or not (spec["workers"] in ("shared", "all")
-                        or type(spec["workers"]) is int and spec["workers"] > 0)):
+                        or (spec["workers"] == "quarter" and name == "thinmint")
+                        or type(spec["workers"]) is int and spec["workers"] > 0)
+                or (name == "thinmint" and (spec["workers"] != "quarter"
+                                            or "go" not in spec.get("shared_locks", [])
+                                            or "*" in spec["locks"]
+                                            or "floor" in spec or "ceiling" in spec))):
             raise ValueError(f"invalid resource recipe: {name}")
     return value
 

@@ -790,6 +790,15 @@
         "go"
       ]
     },
+    "thinmint": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "quarter"
+    },
     "build": {
       "locks": [],
       "workers": "shared"
