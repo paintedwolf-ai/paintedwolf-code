@@ -42,26 +42,27 @@ type workspaceStore struct {
 
 // session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	store                        workspaceStore
-	prefix                       string
-	progress                     progress
-	tempDefined                  bool
-	pending                      []pendingOutput
-	changes, rowID               int64
-	reader                       *Cursor
-	params                       Parameters
-	arguments                    []any
-	opts                         Options
-	bindings                     map[string]any
-	delivered, bytes, statements int
-	retired                      map[string]bool
-	result                       Result
-	module                       *graphsql.Module
-	records                      *recordsql.Module
-	copyState                    *CopyState
-	unregister                   func()
-	deadlineAfter                sqlconn.After
-	release                      func()
+	store                 workspaceStore
+	prefix                string
+	progress              progress
+	tempDefined           bool
+	pending               []pendingOutput
+	changes, rowID        int64
+	reader                *Cursor
+	params                Parameters
+	arguments             []any
+	opts                  Options
+	bindings              map[string]any
+	delivered, statements int
+	output                outputBytes
+	retired               map[string]bool
+	result                Result
+	module                *graphsql.Module
+	records               *recordsql.Module
+	copyState             *CopyState
+	unregister            func()
+	deadlineAfter         sqlconn.After
+	release               func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

@@ -107,6 +107,18 @@ func (s *session) rollbackUncommitted(ctx context.Context) error {
 	return err
 }
 
+// settled runs one statement and ends the transaction it opened when it fails.
+// A transaction that was open before stays with whoever opened it, unless
+// SQLite already ended it because of the failure.
+func (s *session) settled(ctx context.Context, run func() error) error {
+	opened := s.store.autocommit()
+	err := run()
+	if err != nil && (opened || s.store.autocommit()) {
+		return s.rollbackAfter(ctx, err)
+	}
+	return err
+}
+
 // rollbackAfter rolls back because of cause and keeps a failed rollback with it.
 func (s *session) rollbackAfter(ctx context.Context, cause error) error {
 	if err := s.rollbackUncommitted(ctx); err != nil {

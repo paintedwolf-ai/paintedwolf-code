@@ -132,14 +132,11 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 				continue
 			}
 		}
-		visible, err := s.store.objects(ctx, db, table)
+		visible, shown, err := s.store.listed(ctx, db, kind, table, nil)
 		if err != nil {
-			if kind == "view" {
-				continue
-			}
 			return err
 		}
-		if err := s.store.authorize(ctx, visible); err != nil {
+		if !shown {
 			continue
 		}
 		for _, src := range visible {

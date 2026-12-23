@@ -173,7 +173,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			clear(s.store.evaluated)
 			return s.executeAttach(ctx, d.attach)
 		case stmtMetadata:
-			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+			return s.settled(ctx, func() error {
+				return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
+			})
 		}
 		p, err := s.compile(text, toks)
 		if err != nil {
@@ -207,6 +209,10 @@ func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
 
 // executePlan runs one compiled statement for the command and the guest reader.
 func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
+	return s.settled(ctx, func() error { return s.runPlan(ctx, p) })
+}
+
+func (s *session) runPlan(ctx context.Context, p *admit.Plan) error {
 	if err := s.bind(p); err != nil {
 		return err
 	}
@@ -412,7 +418,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, s.output.room(), maxRows-s.delivered, &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
@@ -444,7 +450,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if len(b) == 0 {
 		return nil
 	}
-	if len(b) > maxOutput-s.bytes {
+	if len(b) > s.output.room() {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
 	if s.store.tx.dirty {
@@ -464,9 +470,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	chunkBase := int64(s.bytes)
+	chunkBase := int64(s.output.delivered)
 	n, err := s.store.in.Stdout.Write(admitted)
-	s.bytes += n
+	s.output.delivered += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
@@ -476,7 +482,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 				for _, m := range mappings {
 					m.OutputStartByte += chunkBase
 					m.OutputEndByte += chunkBase
-					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.bytes) {
+					if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered) {
 						_ = recorder.RecordSourceMapping(m)
 					}
 				}
