@@ -140,33 +140,6 @@ func (c *Service) reconcilePendingProofs(ctx context.Context) {
 	}
 }
 
-func (c *Service) resolveRootForFrozenPass(ctx context.Context, canonicalPath string, frozen []scanbase.RequiredRoot) (scanbase.RequiredRoot, bool) {
-	frozenByID := make(map[string]scanbase.RequiredRoot, len(frozen))
-	for _, r := range frozen {
-		frozenByID[r.RootID] = r
-	}
-	if c.RootIdentities != nil {
-		var matched []scanbase.RequiredRoot
-		for _, cand := range c.RootIdentities(ctx, canonicalPath) {
-			if fr, ok := frozenByID[cand.RootID]; ok {
-				matched = append(matched, fr)
-			}
-		}
-		if len(matched) == 1 {
-			return matched[0], true
-		}
-		return scanbase.RequiredRoot{}, false
-	}
-	if c.RootIdentity != nil {
-		if cand, ok := c.RootIdentity(ctx, "", canonicalPath); ok {
-			if fr, exists := frozenByID[cand.RootID]; exists {
-				return fr, true
-			}
-		}
-	}
-	return scanbase.RequiredRoot{}, false
-}
-
 // recordProofsForPassPath stores one root's proof for the host and for each
 // recipient once no scan of the root is running. With keepSettled, complete and
 // withheld proofs already stored are kept.
@@ -175,7 +148,7 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 	if err != nil || !hasFrozen {
 		return err
 	}
-	root, ok := c.resolveRootForFrozenPass(ctx, canonicalPath, frozenRoots)
+	root, ok := scanbase.FrozenRootAt(frozenRoots, canonicalPath)
 	if !ok {
 		return nil
 	}

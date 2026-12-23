@@ -4,6 +4,7 @@ package cadence
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -242,6 +243,25 @@ func TestFullPassGoesOnWithoutAMemberDeselectedWhileWaiting(t *testing.T) {
 
 // The other root of a pass may start while the pass's own root is still busy.
 // The own root joins when it is free, and only its scan completes its assessment.
+// A pass freezes the roots it must cover, so it is not recorded while the
+// projects cannot be read.
+func TestFullPassIsNotRecordedWithoutItsRoots(t *testing.T) {
+	cadence, store, dir, _ := attachedCadence(t)
+	unread := errors.New("projects unread")
+	cadence.RootIdentity = func(context.Context, string, string) (scanbase.RequiredRoot, bool, error) {
+		return scanbase.RequiredRoot{}, false, unread
+	}
+	_, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{ProjectID: "p"})
+	if !errors.Is(err, unread) {
+		t.Errorf("request error = %v, want the failed read", err)
+	}
+	passes, err := store.FullPasses.ListAllPasses(t.Context())
+	testutil.FailErr(t, "list passes", err)
+	if len(passes) != 0 {
+		t.Errorf("passes = %+v, want none", passes)
+	}
+}
+
 func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 	cadence, store, dir, canonical := attachedCadence(t)
 	other := t.TempDir()
@@ -253,9 +273,9 @@ func TestFullPassOwnRootJoinsAfterAnotherRootStarted(t *testing.T) {
 		canonical:      {RootID: "root-own", Incarnation: "v1"},
 		otherCanonical: {RootID: "root-other", Incarnation: "v1"},
 	}
-	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool) {
+	cadence.RootIdentity = func(_ context.Context, _, path string) (scanbase.RequiredRoot, bool, error) {
 		root, ok := roots[path]
-		return root, ok
+		return root, ok, nil
 	}
 	busy := occupyScanner(t, store, canonical, "lycaon-sast")
 	pass, err := cadence.RequestFull(t.Context(), dir, []string{"lycaon-sast"}, api.ScanTriggerManual,

@@ -72,29 +72,22 @@ type scanRoots struct {
 }
 
 // identity resolves the one project root at canonicalPath. Without a
-// project it fails when several projects share the path.
-func (r scanRoots) identity(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool) {
-	matched := slices.DeleteFunc(r.identities(ctx, canonicalPath), func(root scanbase.RequiredRoot) bool {
-		return projectID != "" && root.ProjectID != projectID
-	})
-	if len(matched) != 1 {
-		return scanbase.RequiredRoot{}, false
-	}
-	return matched[0], true
-}
-
-func (r scanRoots) identities(ctx context.Context, canonicalPath string) []scanbase.RequiredRoot {
+// project it finds none when several projects share the path.
+func (r scanRoots) identity(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool, error) {
 	projects, err := r.projects.List(ctx)
 	if err != nil {
-		return nil
+		return scanbase.RequiredRoot{}, false, err
 	}
-	var out []scanbase.RequiredRoot
+	var matched []scanbase.RequiredRoot
 	for _, p := range projects {
+		if projectID != "" && p.ID != projectID {
+			continue
+		}
 		for _, root := range p.Roots {
 			if root.ID == "" || root.Kind == project.RootKindOutside || scanRootPath(root.Path) != canonicalPath {
 				continue
 			}
-			out = append(out, scanbase.RequiredRoot{
+			matched = append(matched, scanbase.RequiredRoot{
 				RootID:        root.ID,
 				Incarnation:   root.Incarnation(),
 				ProjectID:     p.ID,
@@ -102,7 +95,10 @@ func (r scanRoots) identities(ctx context.Context, canonicalPath string) []scanb
 			})
 		}
 	}
-	return out
+	if len(matched) != 1 {
+		return scanbase.RequiredRoot{}, false, nil
+	}
+	return matched[0], true, nil
 }
 
 func scanRootPath(path string) string {
@@ -196,15 +192,6 @@ func (r scanRoots) projectPaths(ctx context.Context, projectID string) ([]string
 		}
 	}
 	return out, nil
-}
-
-func (r scanRoots) ids(ctx context.Context, canonicalPath string) []string {
-	matched := r.identities(ctx, canonicalPath)
-	out := make([]string, 0, len(matched))
-	for _, root := range matched {
-		out = append(out, root.RootID)
-	}
-	return out
 }
 
 // sessionScope admits a session's own summary only while the session is still

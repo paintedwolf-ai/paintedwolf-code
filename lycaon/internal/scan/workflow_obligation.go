@@ -30,9 +30,6 @@ type PassRecordLister interface {
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 }
 
-// RootPathIdentity maps a scan's canonical path to its logical project root ID.
-type RootPathIdentity func(ctx context.Context, canonicalPath string) (string, bool)
-
 type WorkflowRunLookup func(ctx context.Context, workflowRunID string) (*api.WorkflowRun, error)
 
 // ProjectDirLookup resolves a project id to its primary root.
@@ -49,8 +46,6 @@ type WorkflowObligation struct {
 	ProjectRoots    func(ctx context.Context, projectID string) ([]string, error)
 	History         FindingHistoryReader
 	Params          func(ctx context.Context, workflowRunID, phase, kind string) (map[string]any, error)
-	RootForPath     RootPathIdentity
-	RootsForPath    func(ctx context.Context, canonicalPath string) []string
 	ReconcileProofs func(ctx context.Context, passID string) error
 }
 
@@ -419,18 +414,14 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 				Digest:            sp.ProofDigest,
 			})
 		}
-		frozenSet := make(map[string]bool, len(passRec.RequiredRoots))
-		for _, req := range passRec.RequiredRoots {
-			frozenSet[req.RootID] = true
-		}
 		passScans, err := lister.PassScans(ctx, passID)
 		if err != nil {
 			return err
 		}
 		scansByRoot := map[string][]api.CodeScan{}
 		for _, sc := range passScans {
-			if rootID, found := o.resolveScanRootForPass(ctx, sc.CanonicalPath, frozenSet); found {
-				scansByRoot[rootID] = append(scansByRoot[rootID], sc)
+			if root, found := FrozenRootAt(passRec.RequiredRoots, sc.CanonicalPath); found {
+				scansByRoot[root.RootID] = append(scansByRoot[root.RootID], sc)
 			}
 		}
 		uncovered := ""
@@ -472,27 +463,6 @@ func countCompleteProofs(proofs []PassRootProof, audience string) int {
 		}
 	}
 	return n
-}
-
-func (o *WorkflowObligation) resolveScanRootForPass(ctx context.Context, canonicalPath string, frozenSet map[string]bool) (string, bool) {
-	if o.RootsForPath != nil {
-		var matched []string
-		for _, cand := range o.RootsForPath(ctx, canonicalPath) {
-			if frozenSet[cand] {
-				matched = append(matched, cand)
-			}
-		}
-		if len(matched) == 1 {
-			return matched[0], true
-		}
-		return "", false
-	}
-	if o.RootForPath != nil {
-		if rootID, ok := o.RootForPath(ctx, canonicalPath); ok && frozenSet[rootID] {
-			return rootID, true
-		}
-	}
-	return "", false
 }
 
 func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Context, workflowRunID string) string {

@@ -141,6 +141,16 @@ func (s *FullPassStore) NextStartOrder(ctx context.Context) (int64, error) {
 	return s.tx.queries.NextFullPassStartOrder(ctx)
 }
 
+// FrozenRootAt returns the root a pass froze for canonicalPath. The pass keeps
+// the folder of each root, so a later change of the project cannot change the answer.
+func FrozenRootAt(frozen []RequiredRoot, canonicalPath string) (RequiredRoot, bool) {
+	i := slices.IndexFunc(frozen, func(r RequiredRoot) bool { return r.CanonicalPath != "" && r.CanonicalPath == canonicalPath })
+	if i < 0 {
+		return RequiredRoot{}, false
+	}
+	return frozen[i], true
+}
+
 // RequiredRootsEqual reports whether a and b describe the exact same set of
 // frozen required roots, incarnations, and project bindings (independent of
 // slice order or dispatch-bound snapshot IDs).
