@@ -9,28 +9,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestSummarizePackHighlightRecords_dirMapTask(t *testing.T) {
-	content := `{"task":"Overview of packages/opencode","completeness":"complete","pack":{"identity":[{"path":"packages/opencode","kind":"dir_map","line_count":740}],"skeleton":[{"path":"packages/opencode/src/cli","kind":"directory_rollup","name":"87 files","line":1}]}}`
-	recs := evidence.SummarizePackHighlightRecords(evidence.CitationRoots{}, content)
-	if len(recs) != 1 {
-		t.Fatalf("records = %d want 1", len(recs))
-	}
-	if recs[0].Path != "packages/opencode" || recs[0].LineRanges[0].Start != 1 {
-		t.Fatalf("rec = %+v", recs[0])
-	}
-	if recs[0].Body[0] != "Overview of packages/opencode" {
-		t.Fatalf("body = %q", recs[0].Body[0])
-	}
-}
-
-func TestSummarizePackHighlightRecords_callSite(t *testing.T) {
-	content := `{"task":"t","pack":{"identity":[{"path":"pkg/a.go","kind":"file"}],"call_sites":[{"path":"pkg/a.go","line":12,"excerpt":"func Entry() {}"}]}}`
-	recs := evidence.SummarizePackHighlightRecords(evidence.CitationRoots{}, content)
-	if len(recs) != 1 || recs[0].Path != "pkg/a.go" || recs[0].Body[0] != "func Entry() {}" {
-		t.Fatalf("records = %+v", recs)
-	}
-}
-
 func TestPopulateSummarizePackRecord_indexesIdentityPaths(t *testing.T) {
 	content := `{"task":"t","pack":{"identity":[{"path":"packages/core/package.json","kind":"file"},{"path":"packages","kind":"dir_map"}]}}`
 	rec := evidence.BuildEvidenceRecord("", "summarize", map[string]any{"path": "packages"}, content)

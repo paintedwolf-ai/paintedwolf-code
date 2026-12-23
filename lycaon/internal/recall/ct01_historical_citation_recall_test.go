@@ -34,26 +34,35 @@ func TestHistoricalOrientationCitationsGroundRecallCompactAndRender(t *testing.T
 	nativePayload, err := json.Marshal(map[string]any{
 		"task": "explain Alpha",
 		"anchors": []map[string]any{
-			{"path": "audit.go", "line": 4, "excerpt": "func Alpha(n int) int {"},
-			{"path": "audit.go", "line": 12, "excerpt": "return Alpha(1)"},
+			{"handle": "summarize#1", "path": "audit.go", "line": 4, "excerpt": "func Alpha(n int) int {"},
+			{"handle": "summarize#2", "path": "audit.go", "line": 12, "excerpt": "return Alpha(1)"},
 		},
 		"pack": map[string]any{
 			"substance": []map[string]any{
-				{"path": "audit.go", "start_line": 4, "end_line": 5, "body": "4|func Alpha(n int) int {\n5|\treturn n + 1"},
-				{"path": "audit.go", "start_line": 11, "end_line": 13, "body": "11|func Gamma() int {\n12|\treturn Alpha(1)\n13|}"},
+				{"handle": "summarize#1", "path": "audit.go", "start_line": 4, "end_line": 5, "body": "4|func Alpha(n int) int {\n5|\treturn n + 1"},
+				{"handle": "summarize#2", "path": "audit.go", "start_line": 11, "end_line": 13, "body": "11|func Gamma() int {\n12|\treturn Alpha(1)\n13|}"},
 			},
 		},
 	})
 	testutil.FailErr(t, "marshal native summarize", err)
-	patchedNative, err := evidence.PatchSummarizeAnchorHandles("[summarize#3]\n"+string(nativePayload), []string{"summarize#1", "summarize#2"})
-	testutil.FailErr(t, "patch anchor handles", err)
+	patchedNative := "[summarize#3]\n" + string(nativePayload)
 
-	anchorRecords := evidence.SummarizeAnchorHighlightRecords(roots, patchedNative)
-	if len(anchorRecords) != 2 {
-		t.Fatalf("SummarizeAnchorHighlightRecords = %d, want 2 separated hits", len(anchorRecords))
+	// The records the release stored for those anchors: the excerpt, then the
+	// rest of the window around it.
+	anchorRecords := []evidence.Record{
+		{
+			Handle: "summarize#1", Kind: "summarize", Shape: evidence.ShapeFileRegion, SourceTool: "summarize",
+			Path: "audit.go", LineRanges: []evidence.LineRange{{Start: 4, End: 5}},
+			Body:     []string{"func Alpha(n int) int {", "func Alpha(n int) int {", "return n + 1"},
+			Fidelity: evidence.FidelityStructured,
+		},
+		{
+			Handle: "summarize#2", Kind: "summarize", Shape: evidence.ShapeFileRegion, SourceTool: "summarize",
+			Path: "audit.go", LineRanges: []evidence.LineRange{{Start: 11, End: 13}},
+			Body:     []string{"return Alpha(1)", "func Gamma() int {", "return Alpha(1)", "}"},
+			Fidelity: evidence.FidelityStructured,
+		},
 	}
-	anchorRecords[0].Handle = "summarize#1"
-	anchorRecords[1].Handle = "summarize#2"
 
 	// Persist released anchors, separated delivered windows, and a survey_repo record.
 	for _, rec := range anchorRecords {

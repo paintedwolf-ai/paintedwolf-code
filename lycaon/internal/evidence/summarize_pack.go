@@ -107,62 +107,6 @@ func populateSummarizePackRecord(roots CitationRoots, rec *Record, content strin
 	}
 }
 
-// SummarizePackHighlightRecords builds child highlight records from pack material
-// when anchors[] is empty — parity with anchor minting at evidence commit.
-func SummarizePackHighlightRecords(roots CitationRoots, content string) []Record {
-	root, ok := parseSummarizeWire(content)
-	if !ok {
-		return nil
-	}
-	binding := ActiveBinding()
-	kind := binding.ToolKind("summarize")
-	shape := binding.ShapeForToolKind("summarize", kind)
-	var out []Record
-	appendRec := func(path string, line int, excerpt string) {
-		path = strings.TrimSpace(path)
-		excerpt = strings.TrimSpace(excerpt)
-		if path == "" || line <= 0 || excerpt == "" {
-			return
-		}
-		rec := Record{
-			Kind:       kind,
-			Shape:      shape,
-			SourceTool: "summarize",
-			Survey:     false,
-			Path:       path,
-			LineRanges: []LineRange{{Start: line, End: line}},
-			Body:       []string{excerpt},
-			Fidelity:   FidelityStructured,
-		}
-		rel := path
-		if id := ResolvePathIdentity(roots, path); id.ScopeRel != "" {
-			rec.Path = id.ScopeRel
-			rec.RootID = id.RootID
-			rel = id.ScopeRel
-		}
-		rec.addGrepLine(rel, line, excerpt)
-		out = append(out, rec)
-	}
-	for _, cs := range root.Pack.CallSites {
-		appendRec(cs.Path, cs.Line, cs.Excerpt)
-	}
-	for _, s := range root.Pack.Skeleton {
-		if !summarizeSkeletonCitable(s) {
-			continue
-		}
-		appendRec(s.Path, s.Line, summarizeSkeletonExcerpt(s, root.Pack.Substance))
-	}
-	if len(out) == 0 {
-		task := strings.TrimSpace(root.Task)
-		if task != "" {
-			if path := summarizePackPrimaryPath(root.Pack); path != "" {
-				appendRec(path, 1, task)
-			}
-		}
-	}
-	return out
-}
-
 func parseSummarizeWire(content string) (summarizeWireRoot, bool) {
 	obj, ok := jsonToolPayload(content)
 	if !ok {
@@ -227,23 +171,6 @@ func summarizeSkeletonExcerpt(s summarizePackSymbolWire, substance []summarizePa
 	}
 	if summarizeExcerptUsable(excerpt) {
 		return excerpt
-	}
-	return ""
-}
-
-func summarizePackPrimaryPath(pack summarizePackWire) string {
-	for _, id := range pack.Identity {
-		kind := strings.TrimSpace(id.Kind)
-		if kind == "file" || kind == "inline" {
-			if path := strings.TrimSpace(id.Path); path != "" {
-				return path
-			}
-		}
-	}
-	for _, id := range pack.Identity {
-		if path := strings.TrimSpace(id.Path); path != "" {
-			return path
-		}
 	}
 	return ""
 }
