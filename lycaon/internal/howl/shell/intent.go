@@ -2,6 +2,7 @@ package shell
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -104,6 +105,14 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		return err
 	}
 	if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
+		return err
+	}
+	held, err := s.store.loadOutbox(ctx)
+	if err != nil {
+		return err
+	}
+	// The writer is held, so what waits now is what waits at the commit.
+	if err := s.store.in.Previews.Admit(ctx, held.previews); err != nil {
 		return err
 	}
 	s.store.tx.mark(deps)
@@ -223,10 +232,10 @@ func encodeHostRequestOutbox(rootID, opID string, ordinal int, reqs []HostReques
 	return hostRequestOutboxPrefix + hex.EncodeToString(sum[:]), payload, nil
 }
 
-func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
+func decodeHostRequestOutbox(id, raw, wantRoot string) (string, []HostRequest, error) {
 	var env hostRequestOutboxEnvelope
 	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.RootID != wantRoot || env.OperationID == "" || env.Ordinal <= 0 || len(env.Requests) == 0 {
-		return nil, errors.New("invalid pending host request")
+		return "", nil, errors.New("invalid pending host request")
 	}
 	reqs := make([]HostRequest, 0, len(env.Requests))
 	for i, item := range env.Requests {
@@ -234,7 +243,7 @@ func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
 		for k, sv := range item.Payload {
 			v, err := decodeOutboxScalar(sv)
 			if err != nil {
-				return nil, err
+				return "", nil, err
 			}
 			payload[k] = v
 		}
@@ -247,108 +256,132 @@ func decodeHostRequestOutbox(id, raw, wantRoot string) ([]HostRequest, error) {
 	}
 	expectedID, canonical, err := encodeHostRequestOutbox(env.RootID, env.OperationID, env.Ordinal, reqs)
 	if err != nil || expectedID != id || !bytes.Equal(canonical, []byte(raw)) {
-		return nil, errors.New("invalid pending host request identity")
+		return "", nil, errors.New("invalid pending host request identity")
 	}
-	return reqs, nil
+	return env.OperationID, reqs, nil
 }
 
-type outboxRow struct{ id, payload string }
+type heldRequests struct {
+	id, operation string
+	requests      []HostRequest
+}
 
-func (s *workspaceStore) loadPendingOutboxRows(ctx context.Context) (pending []outboxRow, err error) {
+// outbox is what a database's committed requests still wait for. A row whose
+// content does not match its identity asks for nothing that can be carried out.
+type outbox struct {
+	previews []relation.Intent
+	hosts    []heldRequests
+	invalid  []string
+}
+
+func (s *workspaceStore) loadOutbox(ctx context.Context) (held outbox, err error) {
 	rows, err := s.c.QueryContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid")
 	if err != nil {
-		return nil, err
+		return held, err
 	}
 	defer func() {
 		err = errors.Join(err, rows.Close())
 	}()
+	root := s.leases["main"].RootID
 	for rows.Next() {
-		var r outboxRow
-		if scanErr := rows.Scan(&r.id, &r.payload); scanErr != nil {
-			return nil, scanErr
+		var id, payload string
+		if err := rows.Scan(&id, &payload); err != nil {
+			return held, err
 		}
-		pending = append(pending, r)
+		if strings.HasPrefix(id, hostRequestOutboxPrefix) {
+			if operation, requests, err := decodeHostRequestOutbox(id, payload, root); err == nil {
+				held.hosts = append(held.hosts, heldRequests{id, operation, requests})
+				continue
+			}
+		} else if intent, ok := decodePreviewOutbox(id, payload, root); ok {
+			held.previews = append(held.previews, intent)
+			continue
+		}
+		held.invalid = append(held.invalid, id)
 	}
-	return pending, rows.Err()
+	return held, rows.Err()
 }
 
-// Drain only after a durable commit or on a writable reopen. A crash between
-// enqueue/apply and deletion is safe because the host deduplicates by PlanID
-// or HostRequest.ID.
+func decodePreviewOutbox(id, payload, root string) (relation.Intent, bool) {
+	var intent relation.Intent
+	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != root {
+		return intent, false
+	}
+	expected, canonical, err := intent.Outbox()
+	intent.PlanID = id
+	return intent, err == nil && expected == id && bytes.Equal(canonical, []byte(payload))
+}
+
+// deliverIntents hands committed requests to the host, after a commit and on a
+// writable open. A crash before the row is removed is safe, because the host
+// deduplicates by PlanID or HostRequest.ID. A request that cannot be settled
+// yet stays for the next time. Only the operation that made it is told.
 func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly {
 		return nil
 	}
-	pending, err := s.loadPendingOutboxRows(ctx)
+	held, err := s.loadOutbox(ctx)
 	if err != nil {
 		return err
 	}
-	for _, r := range pending {
-		if strings.HasPrefix(r.id, hostRequestOutboxPrefix) {
-			if err := s.deliverHostRequestOutbox(ctx, r.id, r.payload); err != nil {
-				return err
-			}
-			continue
-		}
-		if s.in.Previews == nil {
-			continue
-		}
-		if err := s.deliverPreviewOutbox(ctx, r.id, r.payload); err != nil {
-			return err
+	done := held.invalid
+	var own []error
+	settle := func(id, operation string, err error) {
+		if err == nil {
+			done = append(done, id)
+		} else if operation == s.in.OperationID {
+			own = append(own, err)
 		}
 	}
-	return nil
+	if s.in.Previews != nil && len(held.previews) != 0 {
+		current := s.leases["main"].Validate(ctx)
+		var waiting map[string]error
+		if current == nil {
+			waiting = s.in.Previews.Enqueue(ctx, held.previews)
+		}
+		for _, intent := range held.previews {
+			settle(intent.PlanID, intent.OperationID, cmp.Or(current, waiting[intent.PlanID]))
+		}
+	}
+	for _, request := range held.hosts {
+		settle(request.id, request.operation, s.applyHostRequests(ctx, request.requests))
+	}
+	return errors.Join(errors.Join(own...), s.clearOutbox(ctx, done))
 }
 
-func (s *workspaceStore) deliverHostRequestOutbox(ctx context.Context, id, payload string) error {
+func (s *workspaceStore) applyHostRequests(ctx context.Context, requests []HostRequest) error {
 	if s.in.ApplyRequests == nil {
 		return fail(Admission, "host request owner unavailable")
 	}
-	rootID := s.leases["main"].RootID
-	reqs, err := decodeHostRequestOutbox(id, payload, rootID)
-	if err != nil {
-		return err
-	}
 	if err := s.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	if err := s.in.ApplyRequests(ctx, cloneHostRequests(reqs)); err != nil {
-		return err
-	}
-	return s.deleteOutboxRow(ctx, rootID, id)
+	return s.in.ApplyRequests(ctx, cloneHostRequests(requests))
 }
 
-func (s *workspaceStore) deliverPreviewOutbox(ctx context.Context, id, payload string) error {
-	var intent relation.Intent
-	if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-		return errors.New("invalid pending preview")
+// clearOutbox removes what the host took over. A row left behind is offered
+// again and recognized, so a database in use is not a failure here.
+func (s *workspaceStore) clearOutbox(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	expected, canonical, err := intent.Outbox()
+	if err := s.acquireWriter(ctx); Kind(err) == Busy {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer s.releaseWriter()
+	list, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
-	if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-		return errors.New("invalid pending preview identity")
-	}
-	intent.PlanID = id
-	if err := s.leases["main"].Validate(ctx); err != nil {
-		return err
-	}
-	if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-		return err
-	}
-	return s.deleteOutboxRow(ctx, intent.RootID, id)
-}
-
-func (s *workspaceStore) deleteOutboxRow(ctx context.Context, rootID, id string) error {
-	if err := s.acquireWriter(ctx); err != nil {
-		return err
-	}
-	err := s.in.Broker.Guard(ctx, []string{rootID}, func() error {
-		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
+	err = s.in.Broker.Guard(ctx, []string{s.leases["main"].RootID}, func() error {
+		_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id IN (SELECT value FROM json_each(?))", string(list))
 		return err
 	})
-	s.releaseWriter()
+	if Kind(err) == Busy {
+		return nil
+	}
 	return err
 }
 

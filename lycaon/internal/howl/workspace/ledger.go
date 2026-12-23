@@ -16,7 +16,12 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	if db == nil {
 		return nil, unreadable("missing ledger")
 	}
-	_, err := db.ExecContext(ctx, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
  CREATE TABLE IF NOT EXISTS reviews (
     owner TEXT NOT NULL, authority TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
@@ -34,8 +39,10 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
  CREATE TABLE IF NOT EXISTS incarnations (
    scope TEXT NOT NULL, owner TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0,
    PRIMARY KEY(scope,owner)
- );`)
-	if err != nil {
+ );`); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &Ledger{db: db}, nil

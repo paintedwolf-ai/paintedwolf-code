@@ -78,22 +78,17 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 		if write {
 			mode = "rw"
 		}
-		db, err := privateDB(d.dir, mode)
-		if err != nil {
-			return Unreadable(err)
-		}
-		defer func() { _ = db.Close() }()
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return Unreadable(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		if err := fn(tx); errors.Is(err, sql.ErrNoRows) {
-			return err
-		} else if err != nil {
-			return Unreadable(err)
-		}
-		return Unreadable(tx.Commit())
+		return d.useLedger(ctx, mode, func(db *sql.DB) error {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := fn(tx); err != nil {
+				return err
+			}
+			return tx.Commit()
+		})
 	})
 }
 
@@ -187,73 +182,150 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 	return review, err
 }
 
-func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
-	defer r.Close()
-	if err := r.reserve(ctx, maxProposalBytes); err != nil {
-		return err
-	}
-	if in.RootID != r.entry.Key || !in.ValidID() || r.propose == nil {
+// Admit refuses a request before it commits when the proposals nobody decided
+// yet leave no room for it. The database that holds the requests has a single
+// writer, so the requests themselves keep the room until they are stored.
+func (r *Reviews) Admit(ctx context.Context, waiting []relation.Intent) error {
+	if r.propose == nil {
 		return ErrUnavailable
 	}
-	if prior, err := r.get(ctx, in.PlanID); err == nil && prior.State != "pending" {
-		return nil
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	pending, err := json.Marshal(Review{Intent: in})
-	if err != nil {
-		return err
-	}
-	err = r.access(ctx, true, func(tx *sql.Tx) error {
-		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
+	return r.access(ctx, true, func(tx *sql.Tx) error {
+		use, err := r.undecided(ctx, tx, waiting)
 		if err != nil {
 			return err
 		}
-		if count >= maxReviews || size+len(pending) > maxReviewBytes {
-			return shell.ErrQuota
+		for _, in := range waiting {
+			b, err := json.Marshal(Review{Intent: in})
+			if err != nil {
+				return err
+			}
+			use.rows, use.bytes = use.rows+1, use.bytes+len(b)
 		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO NOTHING", in.RootID, r.entry.root.Authority, in.PlanID, target(in), pending)
-		return err
+		// A proposal changes at least one place.
+		use.hunks++
+		if !use.fits() {
+			return ErrReviewsFull
+		}
+		return nil
 	})
-	if err != nil {
-		return err
-	}
-	review, err := r.proposal(ctx, in)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		review = Review{Intent: in, State: "failed", Reason: "cannot_validate_source"}
-	}
-	return r.save(ctx, review, "pending")
 }
 
-func (r *Reviews) save(ctx context.Context, item Review, from string) error {
-	b, err := json.Marshal(item)
-	if err != nil {
-		return Unreadable(err)
+// Enqueue stores the waiting requests in their order, prepares each proposal
+// and returns what it could not settle. Admit found the room, so storing never
+// asks for it again.
+func (r *Reviews) Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error {
+	defer r.Close()
+	left := map[string]error{}
+	states := map[string]string{}
+	err := r.reserve(ctx, maxProposalBytes)
+	if err == nil {
+		err = r.queue(ctx, waiting, states)
+	}
+	for _, in := range waiting {
+		if err != nil {
+			left[in.PlanID] = err
+		} else if states[in.PlanID] == "pending" {
+			if err := r.prepare(ctx, in, waiting); err != nil {
+				left[in.PlanID] = err
+			}
+		}
+	}
+	return left
+}
+
+func (r *Reviews) queue(ctx context.Context, waiting []relation.Intent, states map[string]string) error {
+	if r.propose == nil {
+		return ErrUnavailable
 	}
 	return r.access(ctx, true, func(tx *sql.Tx) error {
-		in := item.Intent
-		_, size, hunks, err := reviewUsage(ctx, tx, in.PlanID)
-		if err != nil {
-			return err
+		for _, in := range waiting {
+			if in.RootID != r.entry.Key || !in.ValidID() {
+				return ErrUnavailable
+			}
+			payload, err := json.Marshal(Review{Intent: in})
+			if err != nil {
+				return err
+			}
+			// A request that waited through a change of permission is prepared
+			// under the present one.
+			if _, err := tx.ExecContext(ctx, "INSERT INTO reviews VALUES(?,?,?,?,'pending',?,0) ON CONFLICT(plan) DO UPDATE SET authority=excluded.authority WHERE state='pending'", in.RootID, r.entry.root.Authority, in.PlanID, target(in), payload); err != nil {
+				return err
+			}
+			var state string
+			if err := tx.QueryRowContext(ctx, "SELECT state FROM reviews WHERE plan=? AND owner=?", in.PlanID, r.entry.Key).Scan(&state); err != nil {
+				return err
+			}
+			states[in.PlanID] = state
 		}
-		if size+len(b) > maxReviewBytes || hunks+len(item.Preview.Hunks) > maxReviewRows {
-			return shell.ErrQuota
+		return r.giveWay(ctx, tx, waiting)
+	})
+}
+
+// prepare settles a stored request. A source that was not read says nothing
+// about the request, which then stays waiting.
+func (r *Reviews) prepare(ctx context.Context, in relation.Intent, waiting []relation.Intent) error {
+	item, err := r.proposal(ctx, in)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if failedRead(err) {
+		return err
+	}
+	if err != nil {
+		item = Review{Intent: in, State: "failed", Reason: "cannot_validate_source"}
+	}
+	return r.access(ctx, true, func(tx *sql.Tx) error {
+		if item.State == "ready" {
+			b, err := json.Marshal(item)
+			if err != nil {
+				return err
+			}
+			use, err := r.undecided(ctx, tx, []relation.Intent{in})
+			if err != nil {
+				return err
+			}
+			use.rows, use.bytes, use.hunks = use.rows+1, use.bytes+len(b), use.hunks+len(item.Preview.Hunks)
+			var superseded bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM reviews AS mine JOIN reviews AS newer USING(owner,authority,target) WHERE mine.plan=? AND newer.rowid>mine.rowid AND newer.state IN ('ready','applying','applied','partial'))", in.PlanID).Scan(&superseded); err != nil {
+				return err
+			}
+			switch {
+			case superseded:
+				item.State = "canceled"
+			case !use.fits():
+				item = Review{Intent: in, State: "refused", Reason: "reviews_full"}
+			}
 		}
-		res, err := tx.ExecContext(ctx, "UPDATE reviews SET state=?,payload=?,hunks=? WHERE plan=? AND owner=? AND authority=? AND state=?", item.State, b, len(item.Preview.Hunks), in.PlanID, r.entry.Key, r.entry.root.Authority, from)
-		if err != nil {
+		if err := r.update(ctx, tx, item, "pending"); err != nil {
 			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return ErrStale
 		}
 		if item.State == "ready" {
-			_, err = tx.ExecContext(ctx, "UPDATE reviews SET state='canceled' WHERE owner=? AND authority=? AND target=? AND plan<>? AND state='ready'", r.entry.Key, r.entry.root.Authority, target(in), in.PlanID)
+			if _, err := tx.ExecContext(ctx, "UPDATE reviews SET state='canceled' WHERE owner=? AND authority=? AND target=? AND plan<>? AND state='ready'", r.entry.Key, r.entry.root.Authority, target(in), in.PlanID); err != nil {
+				return err
+			}
 		}
-		return err
+		return r.giveWay(ctx, tx, waiting)
 	})
+}
+
+// save records a decision or its outcome.
+func (r *Reviews) save(ctx context.Context, item Review, from string) error {
+	return r.access(ctx, true, func(tx *sql.Tx) error { return r.update(ctx, tx, item, from) })
+}
+
+func (r *Reviews) update(ctx context.Context, tx *sql.Tx, item Review, from string) error {
+	b, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, "UPDATE reviews SET state=?,payload=?,hunks=? WHERE plan=? AND owner=? AND authority=? AND state=?", item.State, b, len(item.Preview.Hunks), item.Intent.PlanID, r.entry.Key, r.entry.root.Authority, from)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrStale
+	}
+	return nil
 }

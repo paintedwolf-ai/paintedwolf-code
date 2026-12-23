@@ -168,11 +168,15 @@ type Write struct {
 	Destructive         bool
 }
 
-// Previews belongs to the host. Enqueue must deduplicate by PlanID across
-// process restarts and may only queue preview preparation. Catalog returns
-// authorized edit_plans and edit_hunks rows in public schema order.
+// Previews belongs to the host. waiting is every request the database still
+// holds, in the order it was made. Admit refuses the newest one, before it
+// commits, when there is no room for them all. Enqueue takes them over,
+// deduplicating by PlanID across process restarts, and returns the cause of
+// each one it could not settle yet. Catalog returns authorized edit_plans and
+// edit_hunks rows in public schema order.
 type Previews interface {
-	Enqueue(context.Context, relation.Intent) error
+	Admit(ctx context.Context, waiting []relation.Intent) error
+	Enqueue(ctx context.Context, waiting []relation.Intent) map[string]error
 	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
 }
 

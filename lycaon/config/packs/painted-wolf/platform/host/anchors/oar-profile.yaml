@@ -641,6 +641,9 @@ host_facts:
  - name: paintedwolf.database_partial
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_reviews_full
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_launch
    type: bool
    diagnostic: true

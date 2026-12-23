@@ -68,8 +68,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
-	if pending != nil {
-		return s.result, pending
+	if ctx.Err() != nil {
+		return s.result, ctx.Err()
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}

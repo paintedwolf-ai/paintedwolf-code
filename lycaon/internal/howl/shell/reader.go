@@ -60,9 +60,9 @@ func OpenSession(ctx context.Context, in Invocation, readOnly bool) (*Reader, er
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
 	if !readOnly {
-		if err = s.store.deliverIntents(ctx); err != nil {
-			return nil, &diagnostic{errors.Join(err, s.close(ctx))}
-		}
+		// What an earlier statement asked for does not decide whether this
+		// connection opens. A request left waiting is offered again.
+		_ = s.store.deliverIntents(ctx)
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil

@@ -18,11 +18,11 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 	r.Close()
 	var items []Review
 	err := r.access(ctx, false, func(tx *sql.Tx) error {
-		_, size, _, err := reviewUsage(ctx, tx, "")
-		if err != nil {
+		var use reviewUse
+		if err := use.scan(tx.QueryRowContext(ctx, countUse+" AND authority=?", r.entry.Key, r.entry.root.Authority)); err != nil {
 			return err
 		}
-		if err := r.reserve(ctx, size); err != nil {
+		if err := r.reserve(ctx, use.bytes); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT plan,state,payload FROM reviews WHERE owner=? AND authority=? ORDER BY rowid DESC", r.entry.Key, r.entry.root.Authority)
@@ -94,6 +94,9 @@ func (r *Reviews) reviewed(ctx context.Context, id, digest string) (Review, erro
 
 // failedRead reports a read that gave no answer about the source.
 func failedRead(err error) bool {
+	if err != nil && !shell.Decided(err) {
+		return true
+	}
 	switch shell.Kind(err) {
 	case shell.Unreadable, shell.Busy, shell.Interrupted, shell.BudgetExceeded:
 		return true
