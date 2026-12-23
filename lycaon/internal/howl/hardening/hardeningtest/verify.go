@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -124,7 +125,7 @@ func CheckLimitBoundaries(ctx context.Context, live *LiveConnection) error {
 	if _, err := live.Eval(ctx, strings.Join(terms, " UNION ALL ")); err == nil {
 		return fmt.Errorf("route %s admitted compound exceeding SQLITE_LIMIT_COMPOUND_SELECT", live.Route)
 	}
-	if _, err := live.Eval(ctx, fmt.Sprintf("SELECT zeroblob(%d)", hardening.MaxValue+1024)); err == nil {
+	if _, err := live.Eval(ctx, "SELECT zeroblob("+strconv.Itoa(hardening.MaxValue+1024)+")"); err == nil {
 		return fmt.Errorf("route %s admitted value exceeding SQLITE_LIMIT_LENGTH", live.Route)
 	}
 	return nil
