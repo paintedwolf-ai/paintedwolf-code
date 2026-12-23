@@ -129,12 +129,12 @@ func (w *recordWorld) logged(session, name, operation string) int {
 	return n
 }
 
-func logRow(operation string) string { return "INSERT INTO log VALUES ('" + operation + "'); " }
+func logRow(operation string) string { return "INSERT INTO log VALUES ('" + operation + "')" }
 
 func (w *recordWorld) changedRoot(session, name string) recordcommitstest.Surface {
 	return recordcommitstest.Surface{
 		Call: func(operation, row string, parts recordcommitstest.Parts) recordcommitstest.Report {
-			return w.run(session, name, operation, parts.SQL("records.", logRow(operation), row))
+			return w.run(session, name, operation, parts.SQL("records.", row, logRow(operation)))
 		},
 		RootRows: func(operation string) int { return w.logged(session, name, operation) },
 	}
@@ -144,13 +144,13 @@ func TestRecordCommitsShellMatrix(t *testing.T) {
 	t.Run("records only", func(t *testing.T) {
 		w := newRecordWorld(t, "s")
 		recordcommitstest.Matrix(t, w.bench, recordcommitstest.Surface{Call: func(operation, row string, parts recordcommitstest.Parts) recordcommitstest.Report {
-			return w.run("s", "records", operation, parts.SQL("", "", row))
+			return w.run("s", "records", operation, parts.SQL("", row))
 		}})
 	})
 	t.Run("unchanged root", func(t *testing.T) {
 		w := newRecordWorld(t, "s")
 		recordcommitstest.Matrix(t, w.bench, recordcommitstest.Surface{Call: func(operation, row string, parts recordcommitstest.Parts) recordcommitstest.Report {
-			return w.run("s", "one", operation, parts.SQL("records.", "", row))
+			return w.run("s", "one", operation, parts.SQL("records.", row))
 		}})
 	})
 	t.Run("changed root", func(t *testing.T) {
@@ -233,7 +233,7 @@ func TestRecordCommitsEndPartBelongsToItsCall(t *testing.T) {
 	w := newRecordWorld(t, "s")
 	call := func(operation string) *shell.RecordRequests {
 		records := w.requests("s").Begin("call-" + operation)
-		_, err := shell.Run(t.Context(), w.invocation("s", "one", operation, bothParts.SQL("records.", logRow(operation), operation), records))
+		_, err := shell.Run(t.Context(), w.invocation("s", "one", operation, bothParts.SQL("records.", operation, logRow(operation)), records))
 		testutil.FailErr(t, operation, err)
 		return records
 	}
@@ -276,7 +276,7 @@ func TestRecordCommitsTwoSessionsTwoRoots(t *testing.T) {
 	var group sync.WaitGroup
 	for i, c := range writes {
 		group.Go(func() {
-			reports[i] = w.run(c.session, c.name, c.operation, bothParts.SQL("records.", logRow(c.operation), c.operation))
+			reports[i] = w.run(c.session, c.name, c.operation, bothParts.SQL("records.", c.operation, logRow(c.operation)))
 		})
 		group.Go(func() {
 			if err := w.bench.Store.RecoverAll(context.Background()); err != nil {

@@ -97,7 +97,7 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	if in.Records != nil && !readonly {
 		// Records an earlier run left are settled before this connection can
 		// hold a lease. One that cannot be settled stays and blocks nothing here.
-		_ = in.Records.Store.Recover(ctx, in.Records.SessionID)
+		_ = in.Records.host.Store.Recover(ctx, in.Records.host.SessionID)
 	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {

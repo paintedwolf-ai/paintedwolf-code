@@ -12,29 +12,53 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Parts are what one commit asks for.
-type Parts struct{ Commit, End bool }
-
-// AllParts are the shapes a commit can have.
-var AllParts = []Parts{{Commit: true}, {End: true}, {Commit: true, End: true}}
-
-func (p Parts) String() string {
-	return map[Parts]string{{true, false}: "commit part", {false, true}: "end part", {true, true}: "both parts"}[p]
+// Parts are what one commit asks for and how its transaction is written.
+type Parts struct {
+	Commit, End bool
+	// Savepoint opens the transaction with SAVEPOINT, so the outer RELEASE is
+	// its commit.
+	Savepoint bool
 }
 
-// SQL is one transaction that asks for the parts and runs extra first. schema
-// qualifies the record relations.
-func (p Parts) SQL(schema, extra, row string) string {
-	var b strings.Builder
-	b.WriteString("BEGIN; " + extra)
+// AllParts are the shapes a commit can have.
+var AllParts = []Parts{
+	{Commit: true}, {End: true}, {Commit: true, End: true},
+	{Commit: true, Savepoint: true}, {End: true, Savepoint: true}, {Commit: true, End: true, Savepoint: true},
+}
+
+func (p Parts) String() string {
+	name := "both parts"
+	if !p.End {
+		name = "commit part"
+	} else if !p.Commit {
+		name = "end part"
+	}
+	if p.Savepoint {
+		name += " released"
+	}
+	return name
+}
+
+// Statements is one transaction that runs extra and then asks for the parts.
+// schema qualifies the record relations.
+func (p Parts) Statements(schema, row string, extra ...string) []string {
+	begin, end := "BEGIN", "COMMIT"
+	if p.Savepoint {
+		begin, end = "SAVEPOINT outermost", "RELEASE outermost"
+	}
+	out := append([]string{begin}, extra...)
 	if p.Commit {
-		fmt.Fprintf(&b, "INSERT INTO %sshared_findings(summary, body) VALUES ('%s', 'b'); ", schema, row)
+		out = append(out, fmt.Sprintf("INSERT INTO %sshared_findings(summary, body) VALUES ('%s', 'b')", schema, row))
 	}
 	if p.End {
-		fmt.Fprintf(&b, "INSERT INTO %shost_resources(name) VALUES ('%s'); ", schema, row)
+		out = append(out, fmt.Sprintf("INSERT INTO %shost_resources(name) VALUES ('%s')", schema, row))
 	}
-	b.WriteString("COMMIT")
-	return b.String()
+	return append(out, end)
+}
+
+// SQL is Statements as one script.
+func (p Parts) SQL(schema, row string, extra ...string) string {
+	return strings.Join(p.Statements(schema, row, extra...), "; ")
 }
 
 // Report is what the agent was told about one tool call.

@@ -110,21 +110,10 @@ func (r *recordRun) call(t *testing.T, root, operation string, connections ...[]
 	return recordcommitstest.Report{Err: err, Uncertain: shell.Kind(err) == shell.Uncertain}
 }
 
-func pythonStatements(schema, row string, parts recordcommitstest.Parts) []string {
-	out := []string{"BEGIN"}
-	if parts.Commit {
-		out = append(out, "INSERT INTO "+schema+"shared_findings(summary, body) VALUES ('"+row+"', 'b')")
-	}
-	if parts.End {
-		out = append(out, "INSERT INTO "+schema+"host_resources(name) VALUES ('"+row+"')")
-	}
-	return append(out, "COMMIT")
-}
-
 func TestRecordCommitsPythonMatrix(t *testing.T) {
 	r := newRecordRun(t)
 	recordcommitstest.Matrix(t, r.bench, recordcommitstest.Surface{Call: func(operation, row string, parts recordcommitstest.Parts) recordcommitstest.Report {
-		return r.call(t, workspace.RecordsName, operation, pythonStatements("", row, parts))
+		return r.call(t, workspace.RecordsName, operation, parts.Statements("", row))
 	}})
 }
 
@@ -135,7 +124,7 @@ func TestRecordCommitsPythonCannotWriteThroughARoot(t *testing.T) {
 	attach := "ATTACH '$db/" + workspace.RecordsName + "' AS records"
 	for _, parts := range recordcommitstest.AllParts {
 		operation := "attached " + parts.String()
-		r.bench.RequireNothing(t, operation, r.call(t, "one.db", operation, append([]string{attach}, pythonStatements("records.", operation, parts)...)))
+		r.bench.RequireNothing(t, operation, r.call(t, "one.db", operation, append([]string{attach}, parts.Statements("records.", operation)...)))
 	}
 }
 
@@ -144,7 +133,7 @@ func TestRecordCommitsPythonCannotWriteThroughARoot(t *testing.T) {
 func TestRecordCommitsPythonConnectionsShareOneCall(t *testing.T) {
 	r := newRecordRun(t)
 	end := recordcommitstest.Parts{End: true}
-	report := r.call(t, workspace.RecordsName, "op", pythonStatements("", "one", end), pythonStatements("", "two", end))
+	report := r.call(t, workspace.RecordsName, "op", end.Statements("", "one"), end.Statements("", "two"))
 	testutil.FailErr(t, "two connections", report.Err)
 	if got := r.bench.Effects(recordcommitstest.Resources, "op"); len(got) != 2 || got[0] != "one" || got[1] != "two" {
 		t.Fatalf("applied %v", got)

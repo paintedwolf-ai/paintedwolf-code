@@ -38,13 +38,13 @@ func (h *RecordRequestHost) Begin(toolCallID string) *RecordRequests {
 	if h == nil || h.Store == nil {
 		return nil
 	}
-	return &RecordRequests{RecordRequestHost: h, Call: h.Store.Begin(h.SessionID, toolCallID, h.Principal)}
+	return &RecordRequests{host: h, call: h.Store.Begin(h.SessionID, toolCallID, h.Principal)}
 }
 
 // RecordRequests is one tool call's use of the writable record relations.
 type RecordRequests struct {
-	*RecordRequestHost
-	Call *recordcommits.Call
+	host *RecordRequestHost
+	call *recordcommits.Call
 }
 
 // End settles what the call left for its end.
@@ -52,7 +52,7 @@ func (r *RecordRequests) End(ctx context.Context) ([]recordcommits.Record, error
 	if r == nil {
 		return nil, nil
 	}
-	records, err := r.Call.End(ctx)
+	records, err := r.call.End(ctx)
 	for _, rec := range records {
 		err = errors.Join(err, rec.Err())
 	}
@@ -83,10 +83,10 @@ func recordFailure(err error) error {
 // bindRecords makes the invocation's record relations writable on this
 // connection and returns them with the names it reserves.
 func (s *session) bindRecords(main *Lease, readonly bool) (map[string]recordrelations.WriteSpec, map[string]bool) {
-	host := s.store.in.Records
-	if host == nil {
+	if s.store.in.Records == nil {
 		return nil, nil
 	}
+	host := s.store.in.Records.host
 	writable := make(map[string]recordrelations.WriteSpec, len(host.WritableRecords))
 	reserved := make(map[string]bool, len(host.ReservedRequestNames)+len(host.WritableRecords))
 	for k, spec := range host.WritableRecords {
@@ -178,10 +178,10 @@ func (s *session) approveRequests(ctx context.Context) ([]recordrelations.WriteR
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	host := s.store.in.Records
-	if host == nil {
+	if s.store.in.Records == nil {
 		return nil, fail(Admission, "record services unavailable")
 	}
+	host := s.store.in.Records.host
 	if s.store.in.OperationID == "" {
 		return nil, fail(Admission, "a record write requires operation identity")
 	}
@@ -212,14 +212,14 @@ func (s *session) commitRequests(ctx context.Context, requests []recordrelations
 	if len(requests) == 0 {
 		return nil
 	}
-	return s.keepRecord(s.store.in.Records.Call.Commit(ctx, s.store.in.OperationID, requests))
+	return s.keepRecord(s.store.in.Records.call.Commit(ctx, s.store.in.OperationID, requests))
 }
 
 func (s *session) prepareRequests(ctx context.Context, generation int64, requests []recordrelations.WriteRequest) (*recordcommits.Pending, error) {
 	if len(requests) == 0 {
 		return nil, nil
 	}
-	pending, err := s.store.in.Records.Call.Prepare(ctx, s.store.in.OperationID, s.store.leases["main"].RootID, generation, requests)
+	pending, err := s.store.in.Records.call.Prepare(ctx, s.store.in.OperationID, s.store.leases["main"].RootID, generation, requests)
 	if errors.Is(err, recordcommits.ErrUncertain) {
 		s.unsettled = err
 	}
