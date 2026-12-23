@@ -85,7 +85,7 @@ func TestEvaluateWorkerSummaryCompleteAfterWrite(t *testing.T) {
 		Report: workercompletion.WorkerCompletionReport{
 			Brief: "Created game.py",
 		},
-		ChildMessages: msgs,
+		ChildMessages: msgs, RecordedChanges: workercompletion.RecordedChanges{Tools: []string{"command"}},
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if eval.Status != "complete" || eval.Summary != "Created game.py" {
@@ -271,8 +271,8 @@ func TestEvaluateWorkerSummaryImplementerWroteArtifactIsComplete(t *testing.T) {
 		Report: workercompletion.WorkerCompletionReport{
 			Brief: "Updated src/a.go",
 		},
-		ChildMessages: msgs,
-		ProjectDir:    root,
+		ChildMessages: msgs, RecordedChanges: workercompletion.RecordedChanges{Tools: []string{"command"}},
+		ProjectDir: root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if eval.Status != "complete" {
@@ -614,8 +614,8 @@ func TestEvaluateWorkerSummaryImplementerExcerptGrounded(t *testing.T) {
 			Brief:     "Updated handler logic.",
 			Findings:  []workercompletion.WorkerFinding{{Path: "f.go", Evidence: "read#1", Line: 1, Excerpt: "return nil"}},
 		},
-		ChildMessages: implementerSummaryMessages(),
-		ProjectDir:    t.TempDir(),
+		ChildMessages: implementerSummaryMessages(), RecordedChanges: workercompletion.RecordedChanges{Tools: []string{"command"}},
+		ProjectDir: t.TempDir(),
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
 	if eval.Status != "complete" {
@@ -754,7 +754,7 @@ func TestWorkerExcerptMetadataReachesGroundingWire(t *testing.T) {
 	}}
 	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType: orchestration.ProfileImplementer, ProjectDir: t.TempDir(), Hints: hints,
-		ChildMessages: implementerSummaryMessages(),
+		ChildMessages: implementerSummaryMessages(), RecordedChanges: workercompletion.RecordedChanges{Tools: []string{"command"}},
 		Report: workercompletion.WorkerCompletionReport{
 			LegStatus: "complete", Brief: "Reviewed a return path.",
 			Findings: []workercompletion.WorkerFinding{

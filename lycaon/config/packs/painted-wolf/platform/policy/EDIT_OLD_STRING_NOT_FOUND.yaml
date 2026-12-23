@@ -3,22 +3,21 @@ id: EDIT_OLD_STRING_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.total_lines]
-when: paintedwolf.operation in ["write", "command"] && paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code, paintedwolf.total_lines]
+when: paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:edit
-message: edit old_string not found in file
-what: No edit was applied to {{ paintedwolf.path }} because the searched text is absent from the edit basis ({{ paintedwolf.total_lines }} lines).
-cause: The searched text must match the source exactly. Stale text, displayed line labels, indentation changes, or literal backslash escapes can prevent a match.
-why: This rejected call made no change. Repeating the same searched text and replacement cannot resolve this miss.
-fix: Read {{ paintedwolf.path }} and check whether the intended change is still needed. If needed, use a fresh verbatim substring or anchor from the current source without displayed line labels.
-instead: '{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.'
+message: the pattern matches no line
+what: '`sed -i` changed nothing in {{ paintedwolf.path }}: its pattern matches none of the {{ paintedwolf.total_lines }} lines it may change.'
+cause: A `sed -i` whose script holds a stored secret reference changes exactly one line, and the pattern must match that line as the file holds it now.
+why: Repeating the same pattern on the same file finds nothing again.
+fix: Read {{ paintedwolf.path }} and check whether the change is still needed. If it is, write the pattern, and any line address, from the current text.
+instead: Read the file, then match a line it holds; do not replace the whole file to get past this
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: internal/foo.go
       profile: implement
-      source_history_offered: true
       tool: command
       total_lines: 120

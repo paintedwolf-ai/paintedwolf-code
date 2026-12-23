@@ -58,3 +58,37 @@ func TestContentDecisionCoversARetriedProposal(t *testing.T) {
 		t.Fatal("a different proposal must review again")
 	}
 }
+
+func TestFileChangeSaysWhatItDoesToContent(t *testing.T) {
+	old := "old"
+	metadata := ProposedText("a", &old, old)
+	metadata.Preview.PreviewNote = "Set file mode"
+	moved := ProposedText("a", nil, "new")
+	moved.FromPath = "b"
+	movedOver := ProposedText("a", &old, "new")
+	movedOver.FromPath = "b"
+	unshown := ProposedText("a", &old, "new")
+	unshown.Preview.PreviewNote = "Large file"
+	staged := ProposedText("a", &old, "new")
+	staged.Preview.Target = FileChangeTargetIndex
+	removed := ProposedText("a", &old, "")
+	removed.Preview.AfterSHA256 = ""
+	for name, tc := range map[string]struct {
+		change            FileChange
+		content, existing bool
+	}{
+		"create":               {ProposedText("a", nil, ""), true, false},
+		"write":                {ProposedText("a", &old, "new"), true, true},
+		"empty":                {ProposedText("a", &old, ""), true, true},
+		"cannot be shown":      {unshown, true, true},
+		"move":                 {moved, true, false},
+		"move onto a file":     {movedOver, true, true},
+		"metadata":             {metadata, false, false},
+		"removal":              {removed, false, false},
+		"staging for a commit": {staged, false, false},
+	} {
+		if tc.change.ChangesContent() != tc.content || tc.change.EditsExisting() != tc.existing {
+			t.Errorf("%s: changes content %v, edits existing %v; want %v, %v", name, tc.change.ChangesContent(), tc.change.EditsExisting(), tc.content, tc.existing)
+		}
+	}
+}

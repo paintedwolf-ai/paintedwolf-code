@@ -32,7 +32,7 @@ func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 		t.Fatalf("different path cleared rejected operation: %#v", got)
 	}
 	samePathOther := executionReceipt("edit", "different", api.InvocationStatusCompleted, "")
-	if got := executionStateVars(append(history, samePathOther), "", PathChanges{"test.py": {"different": true}}); got != nil {
+	if got := executionStateVars(append(history, samePathOther), "", PathChanges{"test.py": {"call-different": true}}); got != nil {
 		t.Fatalf("successful change to same path retained rejected operation: %#v", got)
 	}
 	retry := executionReceipt("write", "first", api.InvocationStatusCompleted, "")

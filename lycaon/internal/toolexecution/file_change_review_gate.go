@@ -31,7 +31,7 @@ func (e *Boundary) contentReviewPath(ctx context.Context, changes []tools.FileCh
 		return "", false
 	}
 	for _, change := range changes {
-		if change.ChangesContent() && !tc.AuthoredContentApproved(change) && e.contentReview(ctx, change, tc) {
+		if !tc.AuthoredContentApproved(change) && e.contentReview(ctx, change, tc) {
 			return change.Preview.Path, true
 		}
 	}

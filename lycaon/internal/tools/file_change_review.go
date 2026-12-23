@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,6 +38,24 @@ func (c FileChange) ChangesContent() bool {
 		return false
 	}
 	return c.FromPath != "" || p.AfterSHA256 != "" && p.AfterSHA256 != p.BeforeSHA256
+}
+
+// EditsExisting reports a change that gives a file already at Path other
+// content, however the bytes get there. A creation or a removal does not.
+func (c FileChange) EditsExisting() bool {
+	p := c.Preview
+	return c.ChangesContent() && p.BeforeSHA256 != "" && p.AfterSHA256 != "" && p.AfterSHA256 != p.BeforeSHA256
+}
+
+// ProposedText is the change a tool proposes to the text at path; a nil before
+// creates the file.
+func ProposedText(path string, before *string, after string) FileChange {
+	change := FileChange{Path: path, Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpCreate), AfterSHA256: textfile.SHA256([]byte(after))}}
+	if before != nil {
+		change.Preview.Operation = string(api.SourceChangeOpWrite)
+		change.Preview.BeforeSHA256 = textfile.SHA256([]byte(*before))
+	}
+	return change
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.

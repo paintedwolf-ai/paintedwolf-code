@@ -1,8 +1,8 @@
 package turnload
 
-// ObservedKind is the kind a turn had, read from the tools it called: what the
-// agent did, never what it said.
-func ObservedKind(called []string) string {
+// ObservedKind is the kind a turn had, read from the tools it called and
+// whether its calls changed files: what the agent did, never what it said.
+func ObservedKind(called []string, changedFiles bool) string {
 	if len(called) == 0 {
 		return KindAnswerOnly
 	}
@@ -13,7 +13,7 @@ func ObservedKind(called []string) string {
 	switch {
 	case set["task"] || set["instruct_worker"]:
 		return KindDelegate
-	case set["write"] || set["edit"] || set["replace_lines"] || set["code_rewrite"] || set["jq_edit"] || set["delete"] || set["move"] || set["copy"]:
+	case changedFiles:
 		return KindChange
 	case set["command"] || set["verify"] || set["terminal_open"]:
 		return KindRun
