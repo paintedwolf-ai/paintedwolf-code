@@ -412,7 +412,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
 		t.Fatalf("caught deny follow-up in python guest: exit=%d cards=%d (want %d) raw=%s", pyDenyOut.ExitCode, cpMgr.cards.Load(), beforeGuestDenied+1, rawDeny)
 	}
 
-	// Dynamic guest call 2: approved first ask (review) covers only review; unreviewed second ask (coordination) refuses WITHOUT re-prompting.
+	// Guest call 2: the approval covers only review, so coordination is refused
+	// without a second question.
 	cpMgr.approve.Store(true)
 	beforeGuestApproved := cpMgr.cards.Load()
 	guestApproveThenUnreviewed := `import os, sqlite3
