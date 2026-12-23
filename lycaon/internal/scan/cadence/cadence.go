@@ -33,12 +33,9 @@ type Service struct {
 	Preempt func(ctx context.Context, scanID, reason string)
 	// RootIdentity resolves the logical root ID and incarnation for (projectID,
 	// canonicalPath). When projectID is empty and multiple projects share
-	// canonicalPath, implementations must fail closed (return false).
-	RootIdentity func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool)
-	// RootIdentities returns all logical root identities across projects that
-	// correspond to canonicalPath so terminal proof settlement can match the
-	// exact frozen root belonging to a pass without cross-project guessing.
-	RootIdentities func(ctx context.Context, canonicalPath string) []scanbase.RequiredRoot
+	// canonicalPath, implementations return false. An error means that the
+	// projects could not be read.
+	RootIdentity func(ctx context.Context, projectID, canonicalPath string) (scanbase.RequiredRoot, bool, error)
 	// RootVisible reports whether sessionID is authorized to read rootID's scan
 	// results. When nil, all frozen roots are treated as visible.
 	RootVisible func(ctx context.Context, sessionID, rootID string) bool

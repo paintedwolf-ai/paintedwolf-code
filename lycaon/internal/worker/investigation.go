@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -73,7 +74,10 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	if result != "" {
 		settled = task.ID
 	}
-	row, ok := s.databaseJob(ctx, look, task.ProjectID, task.ParentSessionID, task.ChildSessionID, settled)
+	row, ok, err := s.databaseJob(ctx, look, task.ProjectID, task.ParentSessionID, task.ChildSessionID, settled)
+	if err != nil {
+		return err
+	}
 	if !ok || row.ID != task.ID || row.Attempt != int64(task.Attempt) || row.Status != string(task.Status) {
 		return workspace.ErrStale
 	}
@@ -84,7 +88,10 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	} else {
 		var current string
 		err := tx.QueryRowContext(ctx, investigationResult, task.ID, task.Attempt).Scan(&current)
-		if err != nil || result != current {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if result != current {
 			return workspace.ErrStale
 		}
 	}
@@ -118,7 +125,11 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 		}
 		if t.Status == api.WorkerStatusComplete {
 			var id string
-			if err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id); err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
+			err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if id == "" || t.ResultHandle != "" && t.ResultHandle != id {
 				continue
 			}
 			t.ResultHandle = id
@@ -137,8 +148,8 @@ func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, chi
 	if r == nil || r.store == nil {
 		return "", 0, "", false
 	}
-	row, ok := r.store.databaseJob(ctx, r.store.queries, project, parent, child, settled)
-	if !ok {
+	row, ok, err := r.store.databaseJob(ctx, r.store.queries, project, parent, child, settled)
+	if err != nil || !ok {
 		return "", 0, "", false
 	}
 	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true
@@ -146,7 +157,7 @@ func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, chi
 
 // Work belongs to the child's current job. A finished round is read by its own
 // job, because the worker may already be running the next one.
-func (s *SQLStore) databaseJob(ctx context.Context, q *db.Queries, project, parent, child, settled string) (db.WorkerJobs, bool) {
+func (s *SQLStore) databaseJob(ctx context.Context, q *db.Queries, project, parent, child, settled string) (db.WorkerJobs, bool, error) {
 	var row db.WorkerJobs
 	var err error
 	if settled == "" {
@@ -154,10 +165,13 @@ func (s *SQLStore) databaseJob(ctx context.Context, q *db.Queries, project, pare
 	} else {
 		row, err = q.GetWorkerJob(ctx, settled)
 	}
-	if err != nil || !s.validDatabaseJob(row, project, parent, child) || settled != "" && row.Status != string(api.WorkerStatusComplete) {
-		return db.WorkerJobs{}, false
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return db.WorkerJobs{}, false, err
 	}
-	return row, true
+	if err != nil || !s.validDatabaseJob(row, project, parent, child) || settled != "" && row.Status != string(api.WorkerStatusComplete) {
+		return db.WorkerJobs{}, false, nil
+	}
+	return row, true, nil
 }
 
 // A parked or held job has no live writer. A settled attempt can only be

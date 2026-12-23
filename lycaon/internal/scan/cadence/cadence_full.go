@@ -84,7 +84,10 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 		}
 		roots := make([]scanbase.RequiredRoot, 0, len(allPaths))
 		for _, cp := range allPaths {
-			r, ok := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, cp)
+			if err != nil {
+				return nil, err
+			}
 			if !ok || r.RootID == "" {
 				return nil, fmt.Errorf("cannot resolve root identity for %s in project %q", cp, bind.ProjectID)
 			}
@@ -98,7 +101,11 @@ func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []
 	}
 	canonical := allPaths[0]
 	if f.c.RootIdentity != nil {
-		if r, ok := f.c.RootIdentity(ctx, bind.ProjectID, canonical); ok && r.RootID != "" {
+		r, ok, err := f.c.RootIdentity(ctx, bind.ProjectID, canonical)
+		if err != nil {
+			return nil, err
+		}
+		if ok && r.RootID != "" {
 			if r.ProjectID == "" {
 				r.ProjectID = bind.ProjectID
 			}

@@ -51,15 +51,9 @@ func (b *serveBuilder) wireScan() error {
 	}
 	if b.scanning.Cadence != nil && b.storage.Projects != nil {
 		b.scanning.Cadence.RootIdentity = roots.identity
-		b.scanning.Cadence.RootIdentities = roots.identities
 		b.scanning.Cadence.RootVisible = roots.visible
 		if b.scanning.Obligation != nil {
 			b.scanning.Obligation.ProjectRoots = roots.projectPaths
-			b.scanning.Obligation.RootForPath = func(ctx context.Context, canonicalPath string) (string, bool) {
-				root, ok := roots.identity(ctx, "", canonicalPath)
-				return root.RootID, ok
-			}
-			b.scanning.Obligation.RootsForPath = roots.ids
 			b.scanning.Obligation.ReconcileProofs = b.scanning.Cadence.ReconcilePassRootProofs
 		}
 	}
