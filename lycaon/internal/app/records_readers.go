@@ -13,7 +13,7 @@ import (
 )
 
 type recordsReadTxDB interface {
-	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+	BeginReadTx(ctx context.Context) (*sql.Tx, error)
 }
 
 type recordsScaffoldVarsSource interface {
@@ -43,16 +43,18 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 			}
 		}
 		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			tx, err := database.BeginReadTx(ctx)
 			if err != nil {
 				return questionrelations.ReaderContext{}, fmt.Errorf("begin records read tx: %w", err)
 			}
 			return questionrelations.ReaderContext{
-				Tx:      tx,
-				Reach:   reach,
-				Guards:  guards,
-				Now:     time.Now,
-				Release: func() { _ = tx.Rollback() },
+				Tx:     tx,
+				Reach:  reach,
+				Guards: guards,
+				Now:    time.Now,
+				// Unnamed when the host has no zone of its own to name: UTC.
+				DefaultZone: time.Local.String(),
+				Release:     func() { _ = tx.Rollback() },
 			}, nil
 		})
 		return readers

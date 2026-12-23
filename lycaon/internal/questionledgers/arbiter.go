@@ -492,14 +492,15 @@ type PendingPresentation struct {
 	ReceiptID            string
 }
 
-// ListReservedPresentationsTx returns all outstanding reserved presentation
-// arbitrations so restart recovery can reconcile or re-dispatch them
-// independently of in-memory queues or waiter maps.
-func ListReservedPresentationsTx(ctx context.Context, tx *sql.Tx) ([]PendingPresentation, error) {
-	if tx == nil {
-		return nil, errors.New("questionledgers: transaction required")
-	}
-	rows, err := tx.QueryContext(ctx, `
+// PresentationQuerier reads outstanding presentations.
+type PresentationQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// ListReservedPresentations returns the reserved presentation arbitrations,
+// oldest first, in one statement.
+func ListReservedPresentations(ctx context.Context, q PresentationQuerier) ([]PendingPresentation, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT arbitration_id, occurrence_key, destination_session_id,
 		       claimant_kind, claimant_id, claim_generation, receipt_id
 		FROM presentation_arbitrations

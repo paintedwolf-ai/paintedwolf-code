@@ -160,6 +160,10 @@ CREATE TABLE IF NOT EXISTS presentation_arbitrations (
 CREATE INDEX IF NOT EXISTS idx_presentation_arbitrations_dest_state
     ON presentation_arbitrations(destination_session_id, state);
 
+-- Presented rows are kept; redelivery reads only the outstanding ones.
+CREATE INDEX IF NOT EXISTS idx_presentation_arbitrations_reserved
+    ON presentation_arbitrations(created_at, arbitration_id) WHERE state = 'reserved';
+
 CREATE TABLE IF NOT EXISTS presentation_admissions (
     occurrence_key         TEXT NOT NULL CHECK (occurrence_key != ''),
     destination_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

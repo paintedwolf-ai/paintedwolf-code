@@ -432,13 +432,14 @@ func (b *serveBuilder) wireOrchestrator() error {
 			}
 			return task, nil
 		},
-		Redeliver: guidanceRedeliver(b.sessions.Manager.Coordinator.Guidance),
 	}
 	b.redelivery = &PresentationRedelivery{
 		Database:      b.storage.Database,
 		Presentations: b.presentations,
 		Scans:         b.sessions.Manager.Coordinator.Scans,
 		Redeliverers:  []PresentationRedeliverer{b.sessions.Manager.Coordinator.Scans, workerOutcomes},
+		Held: bindPresentationClaims(b.presentations, b.sessions.Manager.Coordinator.Runtime.Kicks(),
+			b.sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges),
 	}
 	bindWorkerOutcomeWatches(b, workerOutcomes)
 	var executor worker.WorkerExecutor = b.workerRuntime.Executor

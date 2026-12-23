@@ -31,6 +31,7 @@ type Nudges struct {
 	pendingQueues sync.Map
 
 	kickDedup      sync.Map
+	claims         atomic.Pointer[PresentationClaims]
 	retryTimers    sync.Map // sessionID -> *completionRetryState
 	retryBaseDelay time.Duration
 	nudgeSeq       atomic.Uint64
@@ -112,13 +113,15 @@ func (l *Nudges) nudgeNow(
 	}
 	finish, open := l.lifetimes.enter(sessionID)
 	seq := l.nextSequence()
+	presentation := newWakePresentation(env.PresentationClaim)
 	if !open {
+		l.retirePresentation(sessionID, pendingLoopWake{presentation: presentation})
 		return actionoutcome.ClosedTicket(ctx, sessionID, seq, string(wake))
 	}
 	defer finish()
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
-	pending := pendingLoopWake{queue: q, ticket: ticket, wake: wake, inform: inform, legID: legID, completingJobID: completingJobID, env: env, seq: seq, raisedAt: time.Now().UTC()}
+	pending := pendingLoopWake{queue: q, ticket: ticket, wake: wake, inform: inform, legID: legID, completingJobID: completingJobID, env: env, presentation: presentation, seq: seq, raisedAt: time.Now().UTC()}
 	if wake == anchor.PhaseAdvanced {
 		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
 			pending.runID, pending.revision = run.ID, run.Revision
@@ -131,11 +134,13 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	ticket, finishClaim := pending.ticket.Attempt()
 	pending.ticket = ticket
 	defer finishClaim()
+	defer l.keepPresentation(ctx, sessionID, pending)
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
 		l.deferForReadRetry(ctx, sessionID, pending)
 		return
 	} else if !owed {
+		l.retirePresentation(sessionID, pending)
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return
 	}
@@ -158,6 +163,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	liveBatch := l.Policy.coordinatorBatchState(ctx, sessionID)
 	if isStaleBatchSeq(liveBatch, env) {
 		l.Policy.dropStaleBatchWake(ctx, sessionID, liveBatch)
+		l.retirePresentation(sessionID, pending)
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonStaleBatch, "", "")
 		return
 	}
@@ -189,6 +195,9 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if !busy && !blocked {
 		if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
 			pending.recordPolicySkip(reason)
+			if reason != api.WakeReasonLookupFailed {
+				l.retirePresentation(sessionID, pending)
+			}
 			if reason == api.WakeReasonTurnRearm {
 				l.Waits.rearmSleepAfterSkip(ctx, sessionID)
 			} else {
@@ -199,17 +208,21 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		}
 	}
 	dedupLegID := kickDedupLegID(inform, legID, completingJobID)
-	shouldKick := !pending.informHandled && inform != "" && !l.recentKick(sessionID, runID, dedupLegID, wake)
+	// A claim already admits one kick for its fact, so the time window is only
+	// for wakes without one.
+	shouldKick := !pending.informHandled && inform != "" &&
+		(pending.presentation.open() || !l.recentKick(sessionID, runID, dedupLegID, wake))
 	if shouldKick && inform == anchor.LegFinished && anchor.OmitInformWhenBoardReinjected(inform) &&
 		deps.BoardWillForceInject != nil && deps.CoordinatorFrame != nil {
 		if sess, err := deps.GetSession(ctx, sessionID); err == nil && sess != nil {
 			frame, err := deps.CoordinatorFrame.BuildCoordinatorTurnFrame(ctx, sessionID, sess)
 			if err == nil && deps.BoardWillForceInject(ctx, sess, frame.RunContext) {
+				l.retirePresentation(sessionID, pending)
 				shouldKick = false
 			}
 		}
 	}
-	if shouldKick && deps.QueueInform != nil {
+	if shouldKick && deps.QueueInform != nil && pending.presentation.passOn() {
 		emitEnv := env
 		// A per-subject fact queues beside the same kick for other subjects.
 		emitEnv.Subject = dedupLegID
@@ -282,7 +295,9 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	}
 	l.cancelReadRetry(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
-		value.(*sessionNudgeQueue).close(reason)
+		for _, dropped := range value.(*sessionNudgeQueue).close(reason) {
+			l.endPresentation(sessionID, dropped, reason)
+		}
 	}
 }
 func (l *Nudges) DrainPending(ctx context.Context, sessionID string) {

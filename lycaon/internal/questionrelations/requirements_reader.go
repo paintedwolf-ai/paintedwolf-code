@@ -205,21 +205,21 @@ func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID,
 	}
 	var out []recordrelations.RequirementsRow
 	for _, r := range results {
-		if r.ResultRef == "" {
+		if !r.KeptChanges {
 			continue
 		}
 		state, reason, ok := MapPromotionState(r.MergeStatus, r.ChangeState)
 		if !ok {
 			continue
 		}
-		id := "promotion:" + r.ResultRef
+		id := "promotion:" + r.ResultID
 		if idFilter != "" && idFilter != id {
 			continue
 		}
 		out = append(out, recordrelations.RequirementsRow{
 			Id:      id,
 			Kind:    "promotion",
-			Subject: optString(r.ResultRef),
+			Subject: optString(r.ResultID),
 			State:   string(state),
 			Reason:  optString(reason),
 		})

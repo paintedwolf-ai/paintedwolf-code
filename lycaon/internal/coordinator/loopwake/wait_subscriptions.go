@@ -99,6 +99,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
 		return true, true
 	} else if !owed {
+		l.Nudges.retirePresentation(sessionID, pending)
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return true, true
 	}
@@ -136,18 +137,19 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			return true, false
 		}
-		won, settleErr := store.SettleLease(ctx, lease.ID, "resolved", condition)
+		won, settleErr := store.SettleLeaseWith(ctx, lease.ID, "resolved", condition, l.Nudges.settleWithLease(ctx, sessionID, lease.ID, pending))
 		if settleErr != nil || !won {
 			pending.recordLeaseRefusal(settleErr)
 			return true, false
 		}
+		pending.presentation.passOn()
 		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 		return true, false
 	}
 	var won bool
 	if matched {
-		won, err = store.SettleLease(ctx, lease.ID, "resolved", condition)
+		won, err = store.SettleLeaseWith(ctx, lease.ID, "resolved", condition, l.Nudges.settleWithLease(ctx, sessionID, lease.ID, pending))
 	} else if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
 		// The wake proceeds; its turn receives the interrupted program's result.
 		return false, false
@@ -166,6 +168,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		return true, false
 	}
 	if matched {
+		pending.presentation.passOn()
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ID, condition, activity)
 		pending.ticket.Routed(lease.ID, &winner.handoff)

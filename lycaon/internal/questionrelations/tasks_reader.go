@@ -72,9 +72,7 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 		if err != nil {
 			return nil, err
 		}
-		if mapped.State != TaskDone {
-			settledSeq = nil
-		}
+		settledSeq = settledBound(mapped.State, startedSeq, settledSeq)
 		acc := int64(0)
 		if r.Accounted {
 			acc = 1
@@ -102,13 +100,35 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 	return out, nil
 }
 
+// settledBound gives a finished task its settled_seq. One that finished before
+// this epoch has no event in it, so nothing after its start belongs to it.
+func settledBound(state TaskState, started int64, settled *int64) *int64 {
+	if state != TaskDone {
+		return nil
+	}
+	if settled == nil {
+		return &started
+	}
+	return settled
+}
+
+// sessionScanPredicate selects the scans a session asked for. A scan another
+// one replaced is no longer bound to the session, which was told it finished.
+const sessionScanPredicate = `(EXISTS (
+			SELECT 1 FROM session_scan_bindings ssb
+			WHERE ssb.scan_id = cs.id AND ssb.session_id = ?
+		) OR EXISTS (
+			SELECT 1 FROM event_log e
+			JOIN event_log_audience a ON a.global_seq = e.global_seq
+			WHERE a.session_id = ? AND e.kind = 'scan_finished' AND e.task_id = cs.id
+		))`
+
 func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
 	query := `
 		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
-		FROM session_scan_bindings ssb
-		JOIN code_scans cs ON cs.id = ssb.scan_id
-		WHERE ssb.session_id = ?`
-	args := []any{sessionID}
+		FROM code_scans cs
+		WHERE ` + sessionScanPredicate
+	args := []any{sessionID, sessionID}
 	if scanIDFilter != "" {
 		query += ` AND cs.id = ?`
 		args = append(args, scanIDFilter)
@@ -136,9 +156,7 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 		if err != nil {
 			return nil, err
 		}
-		if mapped.State != TaskDone {
-			settledSeq = nil
-		}
+		settledSeq = settledBound(mapped.State, startedSeq, settledSeq)
 		var resultRef *string
 		if mapped.State == TaskDone {
 			idCopy := id
@@ -192,6 +210,8 @@ func ReadWorkerDetails(ctx context.Context, rc ReaderContext, req recordrelation
 			ShelveReason:    optString(r.ShelveReason),
 			StartedAt:       optString(r.StartedAt),
 			CompletedAt:     optString(r.CompletedAt),
+			Turns:           r.Turns,
+			ToolCalls:       r.ToolCalls,
 		})
 	}
 	return out, nil
@@ -213,10 +233,9 @@ func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.
 	query := `
 		SELECT DISTINCT cs.id, COALESCE(cs.categories_json, '[]'),
 		       COALESCE((SELECT COUNT(*) FROM scan_finding_entries sfe WHERE sfe.scan_id = cs.id), 0)
-		FROM session_scan_bindings ssb
-		JOIN code_scans cs ON cs.id = ssb.scan_id
-		WHERE ssb.session_id = ?`
-	args := []any{sessionID}
+		FROM code_scans cs
+		WHERE ` + sessionScanPredicate
+	args := []any{sessionID, sessionID}
 	if id := stringFilter(req, "id"); id != "" {
 		query += ` AND cs.id = ?`
 		args = append(args, id)

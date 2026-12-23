@@ -42,6 +42,18 @@ func seedSession(t *testing.T, store *db.Store, sessionID, parentID string) {
 	}
 }
 
+func bindDoneScan(t *testing.T, store *db.Store, scanID, sessionID string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := store.ExecContext(t.Context(), `
+		INSERT INTO code_scans (id, canonical_path, categories_json, status, created_at, reuse_key)
+		VALUES (?, '/tmp/s', '["security"]', 'complete', ?, ?)`, scanID, now, "rk-"+scanID)
+	testutil.FailErr(t, "seed scan "+scanID, err)
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES (?, ?, ?)`, sessionID, scanID, now)
+	testutil.FailErr(t, "bind scan "+scanID, err)
+}
+
 func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 	return questionrelations.GuardFacts{
 		WorkerCycleIsIdle: func(context.Context, *sql.Tx, string) (bool, error) {
@@ -306,8 +318,8 @@ func TestReadEventsAndTaskWatermarksScopedToActiveEpoch(t *testing.T) {
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("ReadTasks = (%+v, %v), want 1 task", tasks, err)
 	}
-	if tasks[0].StartedSeq != 0 || tasks[0].SettledSeq != nil {
-		t.Fatalf("task watermarks = (started=%d, settled=%v), want started=0 settled=nil (no cross-epoch bound)", tasks[0].StartedSeq, tasks[0].SettledSeq)
+	if tasks[0].StartedSeq != 0 || tasks[0].SettledSeq == nil || *tasks[0].SettledSeq != 0 {
+		t.Fatalf("task watermarks = (started=%d, settled=%v), want an empty bound at 0: the task finished before this epoch", tasks[0].StartedSeq, tasks[0].SettledSeq)
 	}
 }
 
@@ -640,6 +652,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 		testutil.FailErr(t, "insert job-1", err)
 	}
 
+	bindDoneScan(t, store, "scan-pre", "coord-1")
+	bindDoneScan(t, store, "scan-mid", "coord-1")
+
 	// Production AppendEventTx + RecordTaskStartedTx / RecordTaskSettledTx only;
 	// zero manual EnsureVisibilityBasisTx pre-materialization.
 	tx, err := store.BeginTx(ctx, nil)
@@ -648,9 +663,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Withheld session event before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-pre", SessionID: "coord-1",
+		Kind: "scan_finished", TaskID: "scan-pre", SourceRecordID: "scan-pre", TaskOutcome: "succeeded",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld verification 1", err)
+		testutil.FailErr(t, "append withheld scan 1", err)
 	}
 	// Allowed coordination kind #1 before task start.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -664,9 +679,9 @@ func TestRestrictedBasisStableAcrossKindFilterPruningAndRestart(t *testing.T) {
 	}
 	// Interleaved withheld session event.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-mid", SessionID: "coord-1",
+		Kind: "scan_finished", TaskID: "scan-mid", SourceRecordID: "scan-mid", TaskOutcome: "succeeded",
 	}); err != nil {
-		testutil.FailErr(t, "append withheld verification 2", err)
+		testutil.FailErr(t, "append withheld scan 2", err)
 	}
 	// Allowed coordination kind #2 (worker_finished) and kind #3 (result_published).
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -781,6 +796,8 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "insert job-late", err)
 	}
+	bindDoneScan(t, store, "scan-1", "worker-reused")
+	bindDoneScan(t, store, "scan-2", "worker-reused")
 
 	tx, err := store.BeginTx(ctx, nil)
 	if err != nil {
@@ -792,12 +809,12 @@ func TestLateChildBindingCapturesTrueStartBoundary(t *testing.T) {
 	}
 	// Two unrelated visible events occur in worker-reused BEFORE it is bound to job-late.
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-1", SessionID: "worker-reused",
+		Kind: "scan_finished", TaskID: "scan-1", SourceRecordID: "scan-1", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 1", err)
 	}
 	if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind: "verification_recorded", SourceRecordID: "ver-2", SessionID: "worker-reused",
+		Kind: "scan_finished", TaskID: "scan-2", SourceRecordID: "scan-2", TaskOutcome: "succeeded",
 	}); err != nil {
 		testutil.FailErr(t, "append prior child event 2", err)
 	}

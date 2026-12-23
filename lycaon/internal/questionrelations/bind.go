@@ -28,8 +28,8 @@ type GuardFacts struct {
 }
 
 // ReaderContext holds the pinned authority, clock, and read transaction for
-// one statement evaluation. Every kind reader runs inside Tx so rows and
-// revisions come from one snapshot.
+// one relation read. Tx is that read's snapshot; the caller decides whether
+// the relations of a statement share it.
 type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach

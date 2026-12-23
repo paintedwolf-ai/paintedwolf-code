@@ -121,6 +121,12 @@ func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 
 // SettleLease resolves only the named lease.
 func (s *Store) SettleLease(ctx context.Context, leaseID, status string, winner Condition) (bool, error) {
+	return s.SettleLeaseWith(ctx, leaseID, status, winner, nil)
+}
+
+// SettleLeaseWith resolves the named lease and, when it wins, runs record in
+// the same transaction. A failed record leaves the lease armed.
+func (s *Store) SettleLeaseWith(ctx context.Context, leaseID, status string, winner Condition, record func(*sql.Tx) error) (bool, error) {
 	if s == nil || s.DB == nil {
 		return false, nil
 	}
@@ -142,13 +148,28 @@ func (s *Store) SettleLease(ctx context.Context, leaseID, status string, winner 
 		winnerJSON = string(encoded)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = ?, winner_json = NULLIF(?, ''), updated_at = ?, resolved_at = ? WHERE id = ? AND status = 'armed'`,
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = ?, winner_json = NULLIF(?, ''), updated_at = ?, resolved_at = ? WHERE id = ? AND status = 'armed'`,
 		status, winnerJSON, now, now, leaseID)
 	if err != nil {
 		return false, err
 	}
-	n, err := result.RowsAffected()
-	return n == 1, err
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return false, err
+	}
+	if record != nil {
+		if err := record(tx); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SettleWorkerWait resolves the armed wait of a parked worker's job with

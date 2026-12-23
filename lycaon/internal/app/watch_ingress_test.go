@@ -155,7 +155,12 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	probe.expectMatch(t, receipt, "worker_decision_needed")
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
-	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
+	testutil.FailErr(t, "raise round notice", built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job}))
+	var recorded int
+	testutil.FailErr(t, "read recorded notices", built.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE kind = 'notice' AND task_id = ?`, job).Scan(&recorded))
+	if recorded != 1 {
+		t.Errorf("host recorded %d notices, want 1", recorded)
+	}
 	probe.expectMatch(t, notice, "next_worker_done")
 
 	idle := probe.register(t, awaitstore.Condition{Kind: "all_workers_idle"}, watch.Authority{})

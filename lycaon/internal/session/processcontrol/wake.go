@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
@@ -154,6 +155,13 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 			dec, err := watch.ClaimPresentation(ctx, m.watches, watch.SessionOwner(completion.SessionID), occID, watch.ClaimFallbackKick, false, "")
 			if err != nil || !dec.Granted {
 				return
+			}
+			env.PresentationClaim = &kick.PresentationClaim{
+				ArbitrationID:   dec.Claim.ArbitrationID,
+				OccurrenceKey:   watch.PresentationOccurrenceKey(watch.SessionOwner(completion.SessionID), occID),
+				ClaimantKind:    string(dec.Claim.Owner.Kind),
+				ClaimantID:      dec.Claim.Owner.ID,
+				ClaimGeneration: dec.Claim.Owner.Generation,
 			}
 		} else if !m.arbitrateProcessPresentation(ctx, completion.SessionID, occID, questionledgers.ClaimantAmbientPending, string(watch.ClaimFallbackKick), "", false) {
 			return

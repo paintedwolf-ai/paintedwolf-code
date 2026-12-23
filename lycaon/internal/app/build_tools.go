@@ -193,8 +193,8 @@ func wireCoordinatorWatchDelivery(
 		})
 	}
 	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedWithClaimObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string, claim kick.PresentationClaim) error {
-			return settleAdmittedKickPresentation(ctx, database, watchStore, sessionID, kickID, subject, receiptID, claim)
+		mgr.Coordinator.Guidance.SetKickAdmittedWithClaimObserver(func(ctx context.Context, sessionID, _, _, receiptID string, claim kick.PresentationClaim) error {
+			return settleAdmittedKickPresentation(ctx, database, sessionID, receiptID, claim)
 		})
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {

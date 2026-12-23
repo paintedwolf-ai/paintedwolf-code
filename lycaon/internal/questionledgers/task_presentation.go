@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // PresentationTxDB provides transactional access to presentation_arbitrations.
@@ -41,6 +44,33 @@ func TaskOccurrence(kind TaskPresentationKind, id string) (OccurrenceIdentity, s
 		return OccurrenceIdentity{}, "", fmt.Errorf("unknown task presentation kind %q", kind)
 	}
 	return OccurrenceIdentity{Kind: "task", TaskID: string(kind) + ":" + id}, claimantPrefix + id, nil
+}
+
+// WorkerCompletionID names one completion of a worker job. A job that stops
+// for a decision and is resumed completes again under the same job ID, and each
+// completion is presented on its own.
+func WorkerCompletionID(jobID string, completedAt *time.Time) string {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" || completedAt == nil {
+		return jobID
+	}
+	return jobID + "@" + timelayout.Format(completedAt.UTC())
+}
+
+// WorkerCompletionJob returns the job a WorkerCompletionID names.
+func WorkerCompletionJob(completionID string) string {
+	if at := strings.LastIndex(completionID, "@"); at >= 0 {
+		return completionID[:at]
+	}
+	return completionID
+}
+
+// TaskID returns the task an occurrence of this kind presents.
+func (kind TaskPresentationKind) TaskID(id string) string {
+	if kind == TaskPresentationScanDone {
+		return id
+	}
+	return WorkerCompletionJob(id)
 }
 
 // ParseTaskOccurrenceKey decodes a persisted task occurrence key

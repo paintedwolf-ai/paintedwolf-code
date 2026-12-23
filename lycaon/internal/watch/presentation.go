@@ -54,6 +54,11 @@ func presentationOccurrence(owner Owner, occurrenceID string) questionledgers.Oc
 	return questionledgers.OccurrenceIdentity{Kind: "task", TaskID: taskID}
 }
 
+// PresentationOccurrenceKey is the key an owner's occurrence is arbitrated under.
+func PresentationOccurrenceKey(owner Owner, occurrenceID string) string {
+	return "task:" + presentationOccurrence(owner.Normalized(), occurrenceID).TaskID
+}
+
 func presentationClaimant(kind PresentationKind, receiptID string) questionledgers.Claimant {
 	switch kind {
 	case ClaimFallbackKick:
@@ -221,56 +226,4 @@ func MarkPresentationAdmittedClaims(ctx context.Context, s *Store, claims []Pres
 // using the exact owner and generation returned by ClaimPresentation.
 func MarkPresentationAdmitted(ctx context.Context, s *Store, claim PresentationClaim, receiptID string) error {
 	return MarkPresentationAdmittedClaims(ctx, s, []PresentationClaim{claim}, receiptID)
-}
-
-// MarkPresentationAdmittedByHandle marks ONLY the exact delivered fallback-kick
-// occurrence for handle presented with receiptID, fenced strictly to the initial
-// fallback_kick owner (ClaimantAmbientPending, "fallback_kick", generation 1).
-// If ownership transferred to a host plan or bumped generation, acknowledgment
-// is rejected without touching the replacement reservation.
-func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, handle, receiptID string) error {
-	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" {
-		return nil
-	}
-	occID := strings.TrimSpace(handle)
-	if !strings.HasPrefix(occID, "process_done:") {
-		occID = "process_done:" + occID
-	}
-	owner := SessionOwner(sessionID)
-	occKey, err := presentationOccurrence(owner, occID).Key()
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var arbID string
-	err = tx.QueryRowContext(ctx, `
-		SELECT arbitration_id
-		FROM presentation_arbitrations
-		WHERE occurrence_key = ?
-		  AND destination_session_id = ?`,
-		occKey, owner.SessionID,
-	).Scan(&arbID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	fallbackOwner := questionledgers.PresentationOwner{
-		Kind:       questionledgers.ClaimantAmbientPending,
-		ID:         string(ClaimFallbackKick),
-		Generation: 1,
-	}
-	if err := questionledgers.MarkPresentedTx(ctx, tx, arbID, fallbackOwner, receiptID); err != nil {
-		if errors.Is(err, questionledgers.ErrPresentationOwnershipLost) || errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) {
-			return nil
-		}
-		return err
-	}
-	return tx.Commit()
 }

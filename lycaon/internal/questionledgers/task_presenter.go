@@ -21,10 +21,39 @@ type TaskPresenter struct {
 
 	mu       sync.Mutex
 	inFlight map[string]struct{}
+	released chan struct{}
 }
 
 func NewTaskPresenter(db PresentationTxDB, admitted AdmissionLookup) *TaskPresenter {
-	return &TaskPresenter{db: db, admitted: admitted, inFlight: map[string]struct{}{}}
+	return &TaskPresenter{db: db, admitted: admitted, inFlight: map[string]struct{}{}, released: make(chan struct{}, 1)}
+}
+
+// Release reports that a claim ended undelivered, or could not be made, so it
+// is delivered again. It never blocks.
+func (p *TaskPresenter) Release() {
+	if p == nil {
+		return
+	}
+	select {
+	case p.released <- struct{}{}:
+	default:
+	}
+}
+
+// Released receives once after any number of releases.
+func (p *TaskPresenter) Released() <-chan struct{} { return p.released }
+
+// Retire closes a reservation whose occurrence needs no delivery.
+func (p *TaskPresenter) Retire(ctx context.Context, arbitrationID string, owner PresentationOwner, reason string) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin presentation retirement: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := MarkPresentedTx(ctx, tx, arbitrationID, owner, reason); err != nil {
+		return fmt.Errorf("retire presentation %s: %w", arbitrationID, err)
+	}
+	return tx.Commit()
 }
 
 // Claim reserves the first delivery of a finished task. A nil claim means the

@@ -52,6 +52,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	ticket, finishClaim := pending.ticket.Attempt()
 	pending.ticket = ticket
 	defer finishClaim()
+	defer l.Nudges.keepPresentation(ctx, sessionID, pending)
 	if l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, pending)
 		return false
@@ -69,6 +70,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
 		return true
 	} else if !owed {
+		l.Nudges.retirePresentation(sessionID, pending)
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return true
 	}
@@ -115,6 +117,9 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		}
 		_, err = deps.RunPrompt(actionoutcome.WithTicket(promptCtx, pending.ticket), pending.actionableInput(sessionID))
 		pending.ticket.RefuseBeforeAdmission(preAdmissionReason(err))
+		if err != nil {
+			l.Nudges.promptRefused(sessionID)
+		}
 	} else {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonDefect, "", "")
 	}

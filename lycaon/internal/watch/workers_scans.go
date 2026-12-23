@@ -32,6 +32,8 @@ type OpenWorkerDecisionFact struct {
 type SettledWorkerFact struct {
 	WorkerHandle string
 	JobID        string
+	// CompletionID names this completion of the job, as presentation does.
+	CompletionID string
 	Status       string
 	Summary      string
 }
@@ -168,7 +170,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				out = append(out, MatchInput{
 					SourceKind:   "next_worker_done",
-					OccurrenceID: "worker_terminal:" + w.JobID,
+					OccurrenceID: "worker_terminal:" + w.CompletionID,
 					Outcome:      outcome,
 					Evidence: map[string]any{
 						"kind":    "next_worker_done",

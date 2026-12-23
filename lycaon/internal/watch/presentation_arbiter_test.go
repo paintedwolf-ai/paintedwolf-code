@@ -29,9 +29,8 @@ func TestMarkPresentationAdmittedBindsExactOccurrenceSetNoPrefixCollision(t *tes
 		claims[occ] = dec.Claim
 	}
 
-	// MarkPresentationAdmittedByHandle with bare "cmd-1" must acknowledge ONLY
-	// the exact "process_done:cmd-1" row — never gen1, gen2, or cmd-10.
-	testutil.FailErr(t, "ack exact cmd-1", MarkPresentationAdmittedByHandle(ctx, store, owner.SessionID, "cmd-1", "rcpt-exact"))
+	// One claim acknowledges only its own row: never gen1, gen2 or cmd-10.
+	testutil.FailErr(t, "ack exact cmd-1", MarkPresentationAdmitted(ctx, store, claims[exact], "rcpt-exact"))
 
 	checkState := func(occID, wantState, wantReceipt string) {
 		t.Helper()
@@ -59,15 +58,13 @@ func TestMarkPresentationAdmittedBindsExactOccurrenceSetNoPrefixCollision(t *tes
 	checkState(gen2, "reserved", "")
 	checkState(overlap, "reserved", "")
 
-	// If a host_plan takes over gen2, a stale fallback-kick admission via
-	// MarkPresentationAdmittedByHandle OR via the stale fallback PresentationClaim
-	// must NOT acknowledge the host_plan row.
+	// Once a host_plan takes over gen2, the stale fallback-kick claim must not
+	// acknowledge the host_plan row.
 	takeover, err := ClaimPresentation(ctx, store, owner, gen2, ClaimWatchEvidence, false, "watch-rcpt")
 	testutil.FailErr(t, "host_plan takeover gen2", err)
 	if !takeover.Granted || !takeover.TransferredKick {
 		t.Fatalf("takeover gen2 = %+v, want Granted=true TransferredKick=true", takeover)
 	}
-	testutil.FailErr(t, "stale fallback by handle gen2", MarkPresentationAdmittedByHandle(ctx, store, owner.SessionID, gen2, "stale-kick-rcpt"))
 	if err := MarkPresentationAdmitted(ctx, store, claims[gen2], "stale-claim-rcpt"); !errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
 		t.Fatalf("stale fallback claim ack err = %v, want ErrPresentationOwnershipLost", err)
 	}

@@ -207,19 +207,23 @@ func backfillTaskVisibleWatermarksTx(ctx context.Context, tx *sql.Tx, sessionID,
 	}
 	for _, w := range list {
 		var sSeq int64
-		_ = tx.QueryRowContext(ctx, `
+		if err := tx.QueryRowContext(ctx, `
 			SELECT COALESCE(MAX(seq), 0) FROM event_log_visible_seq
 			WHERE visible_epoch = ? AND global_seq <= ?`,
 			visEpoch, w.started,
-		).Scan(&sSeq)
+		).Scan(&sSeq); err != nil {
+			return fmt.Errorf("backfill start watermark of %s: %w", w.taskID, err)
+		}
 		var fSeq sql.NullInt64
 		if w.settled.Valid {
 			var v int64
-			_ = tx.QueryRowContext(ctx, `
+			if err := tx.QueryRowContext(ctx, `
 				SELECT COALESCE(MAX(seq), 0) FROM event_log_visible_seq
 				WHERE visible_epoch = ? AND global_seq <= ?`,
 				visEpoch, w.settled.Int64,
-			).Scan(&v)
+			).Scan(&v); err != nil {
+				return fmt.Errorf("backfill settled watermark of %s: %w", w.taskID, err)
+			}
 			fSeq = sql.NullInt64{Int64: v, Valid: true}
 		}
 		if _, err := tx.ExecContext(ctx, `

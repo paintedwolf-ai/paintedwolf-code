@@ -24,6 +24,7 @@ type WorkerResultRow struct {
 	ResultID        string
 	HasOverlay      bool
 	ResultRef       string // worker_results.id when workspace_overlay_id is non-NULL; empty otherwise
+	KeptChanges     bool   // the result left changes to promote: an overlay, or a stopped round's checkpoint
 	Accounted       bool   // worker_result_dispositions.accounted_at IS NOT NULL
 	MergeStatus     string
 	ChangeState     string
@@ -33,6 +34,8 @@ type WorkerResultRow struct {
 	ExecutionTarget string
 	StartedAt       string
 	CompletedAt     string
+	Turns           int64
+	ToolCalls       int64
 }
 
 const workerResultSelect = `
@@ -62,7 +65,9 @@ const workerResultSelect = `
 		COALESCE(rd.brief, ''),
 		COALESCE(rd.execution_target, 'local'),
 		COALESCE(j.started_at, ''),
-		COALESCE(j.completed_at, '')
+		COALESCE(j.completed_at, ''),
+		COALESCE(j.tool_loops_used, 0),
+		COALESCE(j.tool_calls_used, 0)
 	FROM worker_jobs j
 	LEFT JOIN worker_rounds rd ON rd.job_id = j.id
 	LEFT JOIN workers w ON w.id = rd.worker_id
@@ -124,6 +129,8 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 			&row.ExecutionTarget,
 			&row.StartedAt,
 			&row.CompletedAt,
+			&row.Turns,
+			&row.ToolCalls,
 		); err != nil {
 			return nil, fmt.Errorf("scan worker result row: %w", err)
 		}
@@ -131,6 +138,7 @@ func ReadWorkerResultsTx(ctx context.Context, tx *sql.Tx, actorSessionID string,
 		if row.HasOverlay && row.ResultID != "" {
 			row.ResultRef = row.ResultID
 		}
+		row.KeptChanges = row.ResultID != "" && (row.HasOverlay || checkpointID != "")
 		row.Accounted = accounted != 0
 		if row.ResultID != "" {
 			row.Disposition = ResultDisposition(row.ChangeState, checkpointID, accountedAt)

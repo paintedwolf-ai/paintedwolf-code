@@ -2,9 +2,13 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -147,7 +151,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			_ = watchStore.RetireOwner(ctx, watch.JobOwner(childSessionID, jobID))
 		}
 	}
-	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
+	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, completionID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
 		outcome := "satisfied"
 		switch status {
@@ -164,7 +168,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			Outcome:               outcome,
 			Status:                status,
 			Summary:               summary,
-			OccurrenceID:          "worker_terminal:" + strings.TrimSpace(jobID),
+			OccurrenceID:          "worker_terminal:" + completionID,
 			AllWorkersIdle:        idle,
 			OverlayPromotePending: overlay,
 		})
@@ -219,6 +223,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
+						CompletionID: questionledgers.WorkerCompletionID(j.id, j.completedAt),
 						Status:       st,
 					})
 				}
@@ -250,11 +255,12 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 
 type coordinatorWorkerJobRow struct {
 	id, child, status string
+	completedAt       *time.Time
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
 	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, COALESCE(child_session_id, ''), status FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
+		`SELECT id, COALESCE(child_session_id, ''), status, completed_at FROM worker_jobs WHERE parent_session_id = ? ORDER BY created_at DESC LIMIT 64`,
 		sessionID)
 	if err != nil {
 		return nil, err
@@ -263,9 +269,14 @@ func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID 
 	var jobs []coordinatorWorkerJobRow
 	for rows.Next() {
 		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err == nil {
-			jobs = append(jobs, r)
+		var completedAt sql.NullString
+		if err := rows.Scan(&r.id, &r.child, &r.status, &completedAt); err != nil {
+			return nil, err
 		}
+		if r.completedAt, err = db.ParseNullTime(completedAt); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

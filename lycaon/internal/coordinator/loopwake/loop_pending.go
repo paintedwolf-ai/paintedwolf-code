@@ -23,6 +23,7 @@ type pendingLoopWake struct {
 	legID           string
 	completingJobID string
 	env             anchor.Envelope
+	presentation    *wakePresentation
 	runID           string
 	revision        int64
 	postTurnDrain   bool
@@ -58,7 +59,7 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 	q.nudges[index] = n
 }
 
-func (q *sessionNudgeQueue) close(reason api.WakeReason) {
+func (q *sessionNudgeQueue) close(reason api.WakeReason) []pendingLoopWake {
 	q.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
@@ -69,6 +70,7 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	for _, n := range items {
 		n.ticket.Record(api.WakeStateDropped, reason, "", "")
 	}
+	return items
 }
 
 func (q *sessionNudgeQueue) pop() (pendingLoopWake, bool) {

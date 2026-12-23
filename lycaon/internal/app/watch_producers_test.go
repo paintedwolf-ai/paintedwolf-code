@@ -176,10 +176,10 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	}
 	failure := probe.register(t, awaitstore.Condition{Kind: "worker_failed", Handles: []string{"job-failed"}}, watch.Authority{})
 	for _, st := range []string{"complete", "failed", "needs_decision"} {
-		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, "job-"+st, st, "done")
 	}
 
-	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
+	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "job-failed", "failed", "done")
 	probe.expectMatch(t, failure, "worker_failed")
 
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})

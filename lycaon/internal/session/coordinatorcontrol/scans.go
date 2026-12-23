@@ -30,7 +30,6 @@ type Scans struct {
 	Presentations       *questionledgers.TaskPresenter
 	OnArbitrationError  func(ctx context.Context, sessionID, scanID string, err error)
 	ScanLookup          func(ctx context.Context, scanID string) (*api.CodeScan, error)
-	Redeliver           func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error
 	WatchSessions       func(ctx context.Context) ([]string, error)
 	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
 
@@ -55,6 +54,7 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 		}
 		m.pendingRetry[scan.ID] = scan
 		m.mu.Unlock()
+		m.Presentations.Release()
 	}
 }
 
@@ -112,7 +112,7 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 		if !m.Wait.Requested(ctx, sessionID, scan.ID) {
 			continue
 		}
-		if err := m.presentFirst(ctx, loop.Nudges, sessionID, scan); err != nil {
+		if err := m.presentFirst(ctx, sessionID, scan); err != nil {
 			errs = append(errs, err)
 			if m.OnArbitrationError != nil {
 				m.OnArbitrationError(ctx, sessionID, scan.ID, err)
@@ -135,9 +135,9 @@ func (m *Scans) FinishedErr(ctx context.Context, scan api.CodeScan) error {
 }
 
 // presentFirst wakes the session when this delivery wins the scan's claim.
-func (m *Scans) presentFirst(ctx context.Context, nudges *loopwake.Nudges, sessionID string, scan api.CodeScan) error {
+func (m *Scans) presentFirst(ctx context.Context, sessionID string, scan api.CodeScan) error {
 	if m.Presentations == nil {
-		_ = nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, scanFinishedEnvelope(scan, nil))
+		m.wake(ctx, sessionID, scan, nil)
 		return nil
 	}
 	reserved, done, err := m.Presentations.Claim(ctx, questionledgers.TaskPresentationScanDone, scan.ID, sessionID)
@@ -148,8 +148,16 @@ func (m *Scans) presentFirst(ctx context.Context, nudges *loopwake.Nudges, sessi
 		return nil
 	}
 	defer done()
-	_ = nudges.NudgeScanFinishedTicket(ctx, sessionID, scan.ID, scanFinishedEnvelope(scan, kick.PresentationClaimFromReserved(*reserved)))
+	m.wake(ctx, sessionID, scan, reserved)
 	return nil
+}
+
+func (m *Scans) wake(ctx context.Context, sessionID string, scan api.CodeScan, reserved *questionledgers.ReservedClaim) {
+	var claim *kick.PresentationClaim
+	if reserved != nil {
+		claim = kick.PresentationClaimFromReserved(*reserved)
+	}
+	m.Runtime.CoordinatorLoop().Nudges.NudgeScanFinished(ctx, sessionID, scan.ID, scanFinishedEnvelope(scan, claim))
 }
 
 func scanFinishedEnvelope(scan api.CodeScan, claim *kick.PresentationClaim) anchor.Envelope {
@@ -164,8 +172,7 @@ func scanFinishedEnvelope(scan api.CodeScan, claim *kick.PresentationClaim) anch
 }
 
 // RedeliverPresentation recovers an abandoned unadmitted scan_done reservation
-// using the same ScanLookup, occurrence codec, and scanFinishedEnvelope path as
-// first delivery. If authoritative scan facts are unavailable or do not match
+// through first delivery's own wake. If authoritative scan facts are unavailable or do not match
 // the reserved scan identity, it returns an error before mutating arbitration
 // or committing any message so the claim stays recoverable.
 func (m *Scans) RedeliverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (bool, error) {
@@ -189,9 +196,6 @@ func (m *Scans) RedeliverPresentation(ctx context.Context, p questionledgers.Pen
 	if strings.TrimSpace(scan.ID) != scanID {
 		return true, fmt.Errorf("scan recovery lookup mismatch: got %q, want %q", scan.ID, scanID)
 	}
-	if m.Redeliver == nil {
-		return true, fmt.Errorf("scan recovery for %s: delivery owner unavailable", scanID)
-	}
 	reserved, done, err := m.Presentations.Reclaim(ctx, p)
 	if err != nil {
 		return true, fmt.Errorf("scan recovery arbitration for %s: %w", scanID, err)
@@ -200,10 +204,7 @@ func (m *Scans) RedeliverPresentation(ctx context.Context, p questionledgers.Pen
 		return true, nil
 	}
 	defer done()
-	env := scanFinishedEnvelope(*scan, kick.PresentationClaimFromReserved(*reserved))
-	if err := m.Redeliver(ctx, p.DestinationSessionID, anchor.ScanFinished, env); err != nil {
-		return true, fmt.Errorf("deliver recovered scan %s: %w", scanID, err)
-	}
+	m.wake(ctx, p.DestinationSessionID, *scan, reserved)
 	return true, nil
 }
 

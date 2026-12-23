@@ -9,19 +9,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
-	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
-	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-// presentationRedeliveryInterval bounds how long a refused wake waits for its
-// next attempt.
-const presentationRedeliveryInterval = 2 * time.Second
+// A pass starts when a claim is released. The backstop only repairs a release
+// nobody reported. A pass that could not finish its work is tried again after
+// presentationRetryMin, doubling up to the backstop.
+const (
+	presentationBackstopInterval = 5 * time.Minute
+	presentationRetryMin         = 2 * time.Second
+)
 
 // lookupDurableDestinationAdmission queries destination-and-occurrence-keyed
 // durable admission evidence:
@@ -97,19 +99,6 @@ func newTaskPresenter(database *db.Store) *questionledgers.TaskPresenter {
 	})
 }
 
-// guidanceRedeliver binds recovery delivery to the real guidancedelivery
-// admission owner so recovered wakes commit through the same transcript path as
-// first delivery.
-func guidanceRedeliver(guidance *guidancedelivery.Service) func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
-	return func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) error {
-		if guidance == nil {
-			return errors.New("guidance delivery service unavailable")
-		}
-		guidance.Emit(ctx, sessionID, inform, env)
-		return guidance.DeliverPending(ctx, sessionID)
-	}
-}
-
 // settleAdmittedKickPresentation records durable host-kick admission (backed by
 // a committed transcript message ID) and settles presentation_arbitrations using
 // the exact original typed claim carried through kick admission. Persistence
@@ -117,49 +106,21 @@ func guidanceRedeliver(guidance *guidancedelivery.Service) func(ctx context.Cont
 func settleAdmittedKickPresentation(
 	ctx context.Context,
 	database *db.Store,
-	watchStore *watch.Store,
-	sessionID, kickID, subject, receiptID string,
+	sessionID, receiptID string,
 	claim kick.PresentationClaim,
 ) error {
-	subject = strings.TrimSpace(subject)
 	receiptID = strings.TrimSpace(receiptID)
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || receiptID == "" {
+	if database == nil || sessionID == "" || receiptID == "" || strings.TrimSpace(claim.ArbitrationID) == "" {
 		return nil
-	}
-	if anchor.SameInform(kickID, anchor.ProcessFinished) && strings.TrimSpace(claim.ArbitrationID) == "" {
-		if subject == "" {
-			return nil
-		}
-		return watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-	}
-	if database == nil {
-		return nil
-	}
-	arbID := strings.TrimSpace(claim.ArbitrationID)
-	if arbID == "" {
-		// Without an explicit carried claim, nothing is guessed from subject alone.
-		return nil
-	}
-	owner := questionledgers.PresentationOwner{
-		Kind:       questionledgers.ClaimantKind(strings.TrimSpace(claim.ClaimantKind)),
-		ID:         strings.TrimSpace(claim.ClaimantID),
-		Generation: claim.ClaimGeneration,
 	}
 	tx, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin kick admission settlement tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := questionledgers.RecordDurableAdmissionTx(
-		ctx, tx, claim.OccurrenceKey, sessionID, owner.Kind, owner.ID, receiptID,
-	); err != nil {
-		return fmt.Errorf("record durable kick admission: %w", err)
-	}
-	if err := questionledgers.MarkPresentedWithOccurrenceTx(
-		ctx, tx, arbID, claim.OccurrenceKey, owner, receiptID,
-	); err != nil {
-		return fmt.Errorf("settle kick presentation arbitration: %w", err)
+	if err := settlePresentationTx(ctx, tx, sessionID, claim, receiptID); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit kick admission settlement: %w", err)
@@ -167,89 +128,113 @@ func settleAdmittedKickPresentation(
 	return nil
 }
 
-// RedeliverPendingPresentations scans durable reserved presentation_arbitrations
-// independently of in-memory queues or waiter maps. Rows with durable
-// destination admission evidence are reconciled to presented without another
-// delivery; unadmitted rows are handed to redispatch for fenced recovery.
-func RedeliverPendingPresentations(
-	ctx context.Context,
-	database *db.Store,
-	presentations *questionledgers.TaskPresenter,
-	redispatch func(context.Context, questionledgers.PendingPresentation) error,
-) error {
-	if database == nil {
-		return nil
+func claimOwner(claim kick.PresentationClaim) questionledgers.PresentationOwner {
+	return questionledgers.PresentationOwner{
+		Kind:       questionledgers.ClaimantKind(strings.TrimSpace(claim.ClaimantKind)),
+		ID:         strings.TrimSpace(claim.ClaimantID),
+		Generation: claim.ClaimGeneration,
 	}
-	rtx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return fmt.Errorf("begin list reserved presentations tx: %w", err)
-	}
-	pending, listErr := questionledgers.ListReservedPresentationsTx(ctx, rtx)
-	_ = rtx.Rollback()
-	if listErr != nil {
-		return fmt.Errorf("list reserved presentations: %w", listErr)
-	}
-
-	var errs []error
-	for _, p := range pending {
-		if _, _, _, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey); !ok {
-			continue
-		}
-		settled, err := presentations.SettleAdmitted(ctx, p)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if settled {
-			continue
-		}
-		if redispatch != nil {
-			if err := redispatch(ctx, p); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	return errors.Join(errs...)
 }
 
-// PresentationRedeliverer is implemented by each typed outcome owner (scans,
-// worker outcomes) so restart recovery reuses the exact same fact lookup and
-// envelope construction as first delivery without a duplicate prefix table.
+// settlePresentationTx records that the session durably has the claim's
+// occurrence under receiptID.
+func settlePresentationTx(ctx context.Context, tx *sql.Tx, sessionID string, claim kick.PresentationClaim, receiptID string) error {
+	owner := claimOwner(claim)
+	if err := questionledgers.RecordDurableAdmissionTx(ctx, tx, claim.OccurrenceKey, sessionID, owner.Kind, owner.ID, receiptID); err != nil {
+		return fmt.Errorf("record durable admission: %w", err)
+	}
+	if err := questionledgers.MarkPresentedWithOccurrenceTx(ctx, tx, claim.ArbitrationID, claim.OccurrenceKey, owner, receiptID); err != nil {
+		return fmt.Errorf("settle presentation arbitration: %w", err)
+	}
+	return nil
+}
+
+// presentationClaims is where kicks, wakes and waits return the claims they
+// carry.
+type presentationClaims struct {
+	*questionledgers.TaskPresenter
+	kicks *kick.KickEngine
+}
+
+// notNeededReceipt marks a claim the session no longer needed delivered.
+const notNeededReceipt = "not_needed"
+
+func (c presentationClaims) Retire(sessionID string, claim kick.PresentationClaim) {
+	err := c.TaskPresenter.Retire(context.Background(), claim.ArbitrationID, claimOwner(claim), notNeededReceipt)
+	switch {
+	case err == nil,
+		errors.Is(err, questionledgers.ErrArbitrationNotFound),
+		errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged),
+		errors.Is(err, questionledgers.ErrPresentationOwnershipLost):
+	default:
+		slog.Warn("presentation not retired", "session_id", sessionID, "occurrence", claim.OccurrenceKey, "err", err)
+		c.Release()
+	}
+}
+
+// SettleTx leaves the caller's record standing when another delivery already
+// settled or took over the claim.
+func (c presentationClaims) SettleTx(ctx context.Context, tx *sql.Tx, sessionID string, claim kick.PresentationClaim, receiptID string) error {
+	err := settlePresentationTx(ctx, tx, sessionID, claim, receiptID)
+	if errors.Is(err, questionledgers.ErrPresentationAlreadyAcknowledged) || errors.Is(err, questionledgers.ErrPresentationOwnershipLost) {
+		return nil
+	}
+	return err
+}
+
+func (c presentationClaims) DeliveryFailed(sessionID string) { c.kicks.DeliveryFailed(sessionID) }
+
+// bindPresentationClaims makes kicks, wakes and waits account for the claims
+// they carry, and returns whether any of them still holds one.
+func bindPresentationClaims(presenter *questionledgers.TaskPresenter, kicks *kick.KickEngine, nudges *loopwake.Nudges) func(sessionID, arbitrationID string) bool {
+	claims := presentationClaims{TaskPresenter: presenter, kicks: kicks}
+	kicks.SetPresentationClaims(claims)
+	nudges.SetPresentationClaims(claims)
+	return func(sessionID, arbitrationID string) bool {
+		return kicks.HoldsPresentation(sessionID, arbitrationID) || nudges.HoldsPresentation(sessionID, arbitrationID)
+	}
+}
+
+// PresentationRedeliverer is a typed outcome owner (scans, worker outcomes)
+// that delivers a reserved presentation again through the wake it uses first.
 type PresentationRedeliverer interface {
 	RedeliverPresentation(ctx context.Context, p questionledgers.PendingPresentation) (handled bool, err error)
 }
 
-// PresentationRedelivery reconciles durable
-// admitted presentations and delegates unadmitted reservations to the same
-// typed outcome owners that perform first delivery, surfacing all failures.
+// PresentationRedelivery finishes presentations whose delivery ended early:
+// it settles those the destination already holds and wakes it for the rest.
 type PresentationRedelivery struct {
 	Database      *db.Store
 	Presentations *questionledgers.TaskPresenter
 	Scans         *coordinatorcontrol.Scans
 	Redeliverers  []PresentationRedeliverer
-	OnError       func(error)
+	// Held reports a claim that a queued kick or wake still carries.
+	Held    func(sessionID, arbitrationID string) bool
+	OnError func(error)
 }
 
-// Pass runs one recovery pass across pending scan retries and durable
-// reserved presentations, returning any failures.
+// Pass delivers what is outstanding and returns any failures. With nothing
+// outstanding it runs one statement and reads no rows.
 func (o *PresentationRedelivery) Pass(ctx context.Context) error {
 	if o == nil {
 		return nil
 	}
 	var errs []error
 	if o.Scans != nil && o.Scans.PendingRetryCount() > 0 {
-		if err := o.Scans.RetryPending(ctx); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, o.Scans.RetryPending(ctx))
 	}
 	if o.Database != nil {
-		if err := RedeliverPendingPresentations(ctx, o.Database, o.Presentations, o.redispatchUnadmitted); err != nil {
-			errs = append(errs, err)
+		pending, err := questionledgers.ListReservedPresentations(ctx, o.Database)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list reserved presentations: %w", err))
+		}
+		for _, p := range pending {
+			errs = append(errs, o.redeliver(ctx, p))
 		}
 	}
 	err := errors.Join(errs...)
 	if err != nil {
-		slog.Warn("presentation recovery pass failed", "err", err)
+		slog.Warn("presentation redelivery pass failed", "err", err)
 		if o.OnError != nil {
 			o.OnError(err)
 		}
@@ -257,36 +242,67 @@ func (o *PresentationRedelivery) Pass(ctx context.Context) error {
 	return err
 }
 
-func (o *PresentationRedelivery) redispatchUnadmitted(ctx context.Context, p questionledgers.PendingPresentation) error {
+func (o *PresentationRedelivery) redeliver(ctx context.Context, p questionledgers.PendingPresentation) error {
+	if _, _, _, ok := questionledgers.ParseTaskOccurrenceKey(p.OccurrenceKey); !ok {
+		return nil
+	}
+	if o.Held != nil && o.Held(p.DestinationSessionID, p.ArbitrationID) {
+		return nil
+	}
+	if settled, err := o.Presentations.SettleAdmitted(ctx, p); err != nil || settled {
+		return err
+	}
 	for _, r := range o.Redeliverers {
-		if r == nil {
-			continue
-		}
-		handled, err := r.RedeliverPresentation(ctx, p)
-		if err != nil {
+		if handled, err := r.RedeliverPresentation(ctx, p); err != nil || handled {
 			return err
-		}
-		if handled {
-			return nil
 		}
 	}
 	return nil
 }
 
-// Run makes a pass at once and then every presentationRedeliveryInterval. A
-// failed pass is surfaced and tried again; it never holds up serving.
+// Run makes a pass at boot, then one for each release, and one per backstop
+// interval. A pass that failed, or whose claims are released again, is followed
+// by another after a growing delay, so work that keeps failing never spins.
 func (o *PresentationRedelivery) Run(ctx context.Context) error {
-	ticker := time.NewTicker(presentationRedeliveryInterval)
-	defer ticker.Stop()
-	tick := workcount.StartPeriodic("app.PresentationRedelivery", presentationRedeliveryInterval)
+	backstop := time.NewTicker(presentationBackstopInterval)
+	defer backstop.Stop()
+	tick := workcount.StartPeriodic("app.PresentationRedelivery", presentationBackstopInterval)
 	defer tick.Stop()
+	tick.DeclareStatements(1)
+	ctx = tick.Context(ctx)
+	retry := time.NewTimer(presentationBackstopInterval)
+	retry.Stop()
+	defer retry.Stop()
+	spacing := presentationRetryMin
 	for {
-		_ = o.Pass(ctx)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
+		retrying := o.Pass(ctx) != nil
+		passed := time.Now()
+		if retrying {
+			retry.Reset(spacing)
 		}
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-o.Presentations.Released():
+				// One released soon after a pass is likely what that pass
+				// delivered, refused again.
+				if since := time.Since(passed); retrying || since < spacing {
+					if !retrying {
+						retrying = true
+						retry.Reset(spacing - since)
+					}
+					continue
+				}
+				spacing = presentationRetryMin
+			case <-retry.C:
+				tick.WakeAfter(spacing, presentationBackstopInterval)
+				spacing = min(2*spacing, presentationBackstopInterval)
+			case <-backstop.C:
+				tick.Wake()
+			}
+			waiting = false
+		}
+		retry.Stop()
 	}
 }

@@ -53,6 +53,15 @@ func seedWorkerJob(t *testing.T, store *db.Store, jobID, parentID, childID strin
 	}
 }
 
+func seedWorkerJobTx(t *testing.T, tx *sql.Tx, jobID, parentID string) {
+	t.Helper()
+	_, err := tx.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, status, created_at)
+		VALUES (?, ?, ?, 'implementer', '', '', 'complete', ?)`,
+		jobID, testdbseed.DefaultProjectID, parentID, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "seed worker job in tx", err)
+}
+
 func seedScanBinding(t *testing.T, store *db.Store, scanID, sessionID string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -240,14 +249,15 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "set old epoch", err)
 	}
-	// Write a protected verification row and 5 settled rows in old epoch.
-	oldVerif, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
-		Kind:           "verification_recorded",
-		SourceRecordID: "verif-old-1",
-		SessionID:      "coord-1",
+	// Write a row an audit refers to and 5 settled rows in old epoch.
+	oldAudited, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:            "notice",
+		TaskID:          "job-1",
+		SourceRecordID:  "audited-old-1",
+		AuditReferenced: true,
 	})
 	if err != nil {
-		testutil.FailErr(t, "append old verif", err)
+		testutil.FailErr(t, "append old audited", err)
 	}
 	for i := 0; i < 5; i++ {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
@@ -292,7 +302,7 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 
 	// Prune with limit=3: all 3 current-epoch settled rows must survive (prior
 	// epoch rows must NOT count against current epoch's limit), and prior
-	// protected verification row must also survive.
+	// audited row must also survive.
 	pruned, err := questionledgers.PruneSettledEventsTx(ctx, tx, "coord-1", questionledgers.RetentionOptions{Limit: 3})
 	if err != nil {
 		testutil.FailErr(t, "prune new epoch", err)
@@ -301,15 +311,15 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		t.Fatalf("pruned = %d, want 0 (current epoch has 3 settled rows <= limit 3)", pruned)
 	}
 
-	var curCount, oldVerifCount int
+	var curCount, oldAuditedCount int
 	_ = tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM event_log_audience a
 		JOIN event_log e ON e.global_seq = a.global_seq
 		WHERE a.session_id = 'coord-1' AND e.epoch = ?`, newEpoch).Scan(&curCount)
-	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldVerif.GlobalSeq).Scan(&oldVerifCount)
-	if curCount != 3 || oldVerifCount != 1 {
+	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, oldAudited.GlobalSeq).Scan(&oldAuditedCount)
+	if curCount != 3 || oldAuditedCount != 1 {
 		_ = tx.Rollback()
-		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_verif=%d (want 1)", curCount, oldVerifCount)
+		t.Fatalf("post-prune counts: current_epoch=%d (want 3), old_audited=%d (want 1)", curCount, oldAuditedCount)
 	}
 	// Verify pending presentation reservation keyed on private EventOccurrence(global_seq)
 	// survives pruning regardless of visibility basis.
@@ -327,6 +337,17 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 		_ = tx.Rollback()
 		testutil.FailErr(t, "reserve pinned event", err)
 	}
+	// A completion still to be presented keeps the events of its task.
+	seedWorkerJobTx(t, tx, "job-unpresented", "coord-1")
+	unpresented, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind: "worker_finished", TaskID: "job-unpresented", SourceRecordID: "unpresented-1", TaskOutcome: "succeeded",
+	})
+	testutil.FailErr(t, "append unpresented completion", err)
+	finishedAt := time.Date(2026, 12, 22, 14, 0, 0, 0, time.UTC)
+	occ, claimID, err := questionledgers.TaskOccurrence(questionledgers.TaskPresentationWorkerTerminal, questionledgers.WorkerCompletionID("job-unpresented", &finishedAt))
+	testutil.FailErr(t, "name unpresented completion", err)
+	_, err = questionledgers.ArbitratePresentation(ctx, tx, occ, "coord-1", questionledgers.Claimant{Kind: questionledgers.ClaimantAmbient, ID: claimID})
+	testutil.FailErr(t, "reserve unpresented completion", err)
 	for i := 0; i < 4; i++ {
 		if _, err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
 			Kind: "notice", TaskID: "job-1", Round: 1, SourceRecordID: fmt.Sprintf("after-pin-%d", i),
@@ -344,6 +365,11 @@ func TestEpochResetLowerOpaqueIDReusedSeqAndScopedRetention(t *testing.T) {
 	if pinnedStill != 1 {
 		_ = tx.Rollback()
 		t.Fatalf("reserved event global_seq=%d was dropped by pruning", pinnedEv.GlobalSeq)
+	}
+	var unpresentedStill int
+	testutil.FailErr(t, "count unpresented completion", tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE global_seq = ?`, unpresented.GlobalSeq).Scan(&unpresentedStill))
+	if unpresentedStill != 1 {
+		t.Fatal("the completion still to be presented was dropped by pruning")
 	}
 	if err := tx.Commit(); err != nil {
 		testutil.FailErr(t, "commit", err)

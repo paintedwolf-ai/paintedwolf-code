@@ -113,7 +113,6 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.presentations = newTaskPresenter(b.storage.Database)
 	b.sessions.Manager.Coordinator.Scans.Presentations = b.presentations
 	b.sessions.Manager.Coordinator.Scans.ScanLookup = b.scanning.Store.Reads.Get
-	b.sessions.Manager.Coordinator.Scans.Redeliver = guidanceRedeliver(b.sessions.Manager.Coordinator.Guidance)
 
 	b.events.BindWorkers(b.workerRuntime.Tasks)
 	b.workerRuntime.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: b.workflows.Manager.Policy, Tasks: b.workflows.Manager.Fanout})

@@ -123,8 +123,13 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 
 // DeliverPending records every kick queued for the turn, oldest first,
 // so a turn opened for one fact also sees the facts that waited before it.
-func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
+func (m *Service) DeliverPending(ctx context.Context, sessionID string) (err error) {
 	kicks := m.kicks
+	defer func() {
+		if err != nil {
+			kicks.DeliveryFailed(sessionID)
+		}
+	}()
 	baseCleared := m.cleared(ctx, sessionID)
 	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
 	renderCtx, ok, err := m.renderContext(ctx, sessionID)
@@ -189,8 +194,11 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 			return err
 		}
 		if m.onKickAdmittedErr != nil && msg.ID != "" {
+			// The committed message is the delivery. Its record is made again
+			// from that message, so a failure here never fails the turn.
 			if err := m.onKickAdmittedErr(ctx, sessionID, kickID, stagedSubject, msg.ID, claim); err != nil {
-				return err
+				slog.WarnContext(ctx, "delivered guidance not settled", "session_id", sessionID, "kick_id", kickID, "message_id", msg.ID, "error", err)
+				kicks.ReleasePresentation()
 			}
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
@@ -230,7 +238,12 @@ func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, 
 		CreatedAt:    time.Now().UTC(),
 	}
 	rows := []api.Message{kickMsg}
-	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
+	err := m.transcript.Append(ctx, sessionID, rows...)
+	if claim.OccurrenceKey != "" && errors.Is(err, store.ErrDuplicateMessageID) {
+		// The transcript already holds this presentation.
+		return rows[0], nil
+	}
+	if err != nil {
 		return api.Message{}, err
 	}
 	return rows[0], nil

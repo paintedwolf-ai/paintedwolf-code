@@ -19,12 +19,17 @@ type kickQueueItem struct {
 	meta      kickMeta
 	batchSeq  int
 	hasSeq    bool
+	// undelivered marks a kick whose delivery failed: it stays queued for the
+	// next turn, and its presentation may be taken over.
+	undelivered bool
 }
 
 type sessionKickQueue struct {
 	mu     sync.Mutex
 	staged *kickQueueItem
 	items  []kickQueueItem
+	// released reports a carried presentation claim that ended undelivered.
+	released func()
 }
 
 // MaxQueuedGuidance bounds one session's queued kicks; the oldest is evicted.
@@ -72,14 +77,20 @@ func (item kickQueueItem) covers(other kickQueueItem) bool {
 
 func (q *sessionKickQueue) pushLocked(item kickQueueItem) {
 	if q.staged != nil && q.staged.covers(item) {
+		// A turn may be rendering the staged kick, so it is replaced, not edited.
+		merged := *q.staged
+		q.mergeLocked(&merged, item)
+		q.staged = &merged
 		return
 	}
-	for _, existing := range q.items {
-		if existing.covers(item) {
+	for i := range q.items {
+		if q.items[i].covers(item) {
+			q.mergeLocked(&q.items[i], item)
 			return
 		}
 	}
 	if len(q.items) >= MaxQueuedGuidance {
+		q.releaseLocked(q.items[0])
 		q.items = q.items[1:]
 	}
 	q.items = append(q.items, item)
@@ -113,64 +124,56 @@ func (q *sessionKickQueue) has(kickID string) bool {
 
 const processFinishedKickID = "coordinator-process-finished"
 
-func (q *sessionKickQueue) clear() {
+// clear withdraws every kick but a process exit, which outlives the turn.
+func (q *sessionKickQueue) clear() []kickQueueItem {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	var kept []kickQueueItem
 	if q.staged != nil && q.staged.kickID == processFinishedKickID {
 		item := *q.staged
 		item.lease = 0
-		kept = append(kept, item)
-	}
-	q.staged = nil
-	for _, item := range q.items {
-		if item.kickID == processFinishedKickID {
-			kept = append(kept, item)
-		}
-	}
-	q.items = kept
-}
-
-func (q *sessionKickQueue) dropKickID(kickID string) {
-	if kickID == "" {
-		return
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.staged != nil && q.staged.kickID == kickID {
+		q.items = append([]kickQueueItem{item}, q.items...)
 		q.staged = nil
 	}
-	if len(q.items) == 0 {
-		return
+	return q.dropLocked(func(item kickQueueItem) bool { return item.kickID != processFinishedKickID })
+}
+
+func (q *sessionKickQueue) dropKickID(kickID string) []kickQueueItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.dropLocked(func(item kickQueueItem) bool { return item.kickID == kickID })
+}
+
+func (q *sessionKickQueue) dropKickSubject(kickID, subject string) []kickQueueItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.dropLocked(func(item kickQueueItem) bool { return item.kickID == kickID && item.subject == subject })
+}
+
+func (q *sessionKickQueue) dropForBatchSeq(seq int) []kickQueueItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.dropLocked(func(item kickQueueItem) bool { return item.hasSeq && item.batchSeq == seq })
+}
+
+func (q *sessionKickQueue) dropBeforeBatchSeq(liveSeq int) []kickQueueItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.dropLocked(func(item kickQueueItem) bool {
+		return item.hasSeq && item.batchSeq > 0 && item.batchSeq < liveSeq
+	})
+}
+
+// dropLocked withdraws the kicks that match and returns them.
+func (q *sessionKickQueue) dropLocked(match func(kickQueueItem) bool) []kickQueueItem {
+	var dropped []kickQueueItem
+	if q.staged != nil && match(*q.staged) {
+		dropped = append(dropped, *q.staged)
+		q.staged = nil
 	}
 	kept := q.items[:0]
 	for _, item := range q.items {
-		if item.kickID == kickID {
-			continue
-		}
-		kept = append(kept, item)
-	}
-	q.items = kept
-}
-
-func (q *sessionKickQueue) dropKickSubject(kickID, subject string) bool {
-	if kickID == "" || subject == "" {
-		return false
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	dropped := false
-	if q.staged != nil && q.staged.kickID == kickID && q.staged.subject == subject {
-		q.staged = nil
-		dropped = true
-	}
-	if len(q.items) == 0 {
-		return dropped
-	}
-	kept := q.items[:0]
-	for _, item := range q.items {
-		if item.kickID == kickID && item.subject == subject {
-			dropped = true
+		if match(item) {
+			dropped = append(dropped, item)
 			continue
 		}
 		kept = append(kept, item)
@@ -179,52 +182,11 @@ func (q *sessionKickQueue) dropKickSubject(kickID, subject string) bool {
 	return dropped
 }
 
-func (q *sessionKickQueue) dropForBatchSeq(seq int) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.staged != nil && q.staged.hasSeq && q.staged.batchSeq == seq {
-		q.staged = nil
-	}
-	if len(q.items) == 0 {
-		return
-	}
-	kept := q.items[:0]
-	for _, item := range q.items {
-		if item.hasSeq && item.batchSeq == seq {
-			continue
-		}
-		kept = append(kept, item)
-	}
-	q.items = kept
-}
-
-func (q *sessionKickQueue) dropBeforeBatchSeq(liveSeq int) {
-	if liveSeq <= 0 {
-		return
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.staged != nil && q.staged.hasSeq && q.staged.batchSeq > 0 && q.staged.batchSeq < liveSeq {
-		q.staged = nil
-	}
-	if len(q.items) == 0 {
-		return
-	}
-	kept := q.items[:0]
-	for _, item := range q.items {
-		if item.hasSeq && item.batchSeq > 0 && item.batchSeq < liveSeq {
-			continue
-		}
-		kept = append(kept, item)
-	}
-	q.items = kept
-}
-
 func (k *KickEngine) sessionKickQueue(sessionID string) *sessionKickQueue {
 	if v, ok := k.kickQueues.Load(sessionID); ok {
 		return v.(*sessionKickQueue)
 	}
-	q := &sessionKickQueue{}
+	q := &sessionKickQueue{released: k.ReleasePresentation}
 	actual, _ := k.kickQueues.LoadOrStore(sessionID, q)
 	return actual.(*sessionKickQueue)
 }
@@ -236,50 +198,50 @@ func (item kickQueueItem) observed() bool {
 // KickSkip reports queued guidance whose live obligation has cleared.
 type KickSkip func(kickID, subject string) bool
 
-func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) string {
+// cleared reports a kick whose fact was observed or whose obligation ended.
+func (item kickQueueItem) cleared(skip KickSkip) bool {
+	return item.observed() || (skip != nil && skip(item.kickID, item.subject))
+}
+
+// stage picks the kick the turn delivers next and returns those it withdrew.
+func (q *sessionKickQueue) stage(skip KickSkip, leases *atomic.Uint64) (string, []kickQueueItem) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	var dropped []kickQueueItem
 	if q.staged != nil {
-		if !q.staged.observed() && (skip == nil || !skip(q.staged.kickID, q.staged.subject)) {
-			return q.staged.kickID
+		if !q.staged.cleared(skip) {
+			return q.staged.kickID, nil
 		}
+		dropped = append(dropped, *q.staged)
 		q.staged = nil
 	}
 	for len(q.items) > 0 {
 		item := q.items[0]
 		q.items = q.items[1:]
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
+		if item.cleared(skip) {
+			dropped = append(dropped, item)
 			continue
 		}
 		item.lease = leases.Add(1)
 		q.staged = &item
-		return item.kickID
+		return item.kickID, dropped
 	}
-	return ""
+	return "", dropped
 }
 
-// prune drops skipped kicks and lists the rest in delivery order.
-func (q *sessionKickQueue) prune(skip KickSkip) []string {
+// prune withdraws skipped kicks and lists the rest in delivery order.
+func (q *sessionKickQueue) prune(skip KickSkip) ([]string, []kickQueueItem) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	dropped := q.dropLocked(func(item kickQueueItem) bool { return item.cleared(skip) })
 	var ids []string
 	if q.staged != nil {
-		if q.staged.observed() || (skip != nil && skip(q.staged.kickID, q.staged.subject)) {
-			q.staged = nil
-		} else {
-			ids = append(ids, q.staged.kickID)
-		}
+		ids = append(ids, q.staged.kickID)
 	}
-	kept := q.items[:0]
 	for _, item := range q.items {
-		if item.observed() || (skip != nil && skip(item.kickID, item.subject)) {
-			continue
-		}
-		kept = append(kept, item)
 		ids = append(ids, item.kickID)
 	}
-	q.items = kept
-	return ids
+	return ids, dropped
 }
 
 func (q *sessionKickQueue) stageEager(item kickQueueItem, leases *atomic.Uint64) {
@@ -299,12 +261,14 @@ func (q *sessionKickQueue) stagedItem() *kickQueueItem {
 	return q.staged
 }
 
-func (q *sessionKickQueue) dropStaged(item *kickQueueItem) {
+func (q *sessionKickQueue) dropStaged(item *kickQueueItem) []kickQueueItem {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.staged == item {
-		q.staged = nil
+	if q.staged != item {
+		return nil
 	}
+	q.staged = nil
+	return []kickQueueItem{*item}
 }
 
 func (q *sessionKickQueue) pendingClaim(lease uint64) (string, PresentationClaim) {

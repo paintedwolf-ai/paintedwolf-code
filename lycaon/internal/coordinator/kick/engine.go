@@ -57,6 +57,7 @@ type KickEngine struct {
 	kickQueues   sync.Map // sessionID -> *sessionKickQueue
 	policyQueues sync.Map // sessionID -> *policyQueue
 	nextLease    atomic.Uint64
+	claims       atomic.Pointer[PresentationClaims]
 }
 
 // SetPromptEngine installs kick rendering.
@@ -141,7 +142,7 @@ func (k *KickEngine) DropPendingKicksForBatchSeq(sessionID string, batchSeq int)
 	if k == nil || strings.TrimSpace(sessionID) == "" || batchSeq <= 0 {
 		return
 	}
-	k.sessionKickQueue(sessionID).dropForBatchSeq(batchSeq)
+	k.retire(sessionID, k.sessionKickQueue(sessionID).dropForBatchSeq(batchSeq))
 }
 
 // DropPendingKicksBeforeBatchSeq removes stale batch kicks.
@@ -149,7 +150,7 @@ func (k *KickEngine) DropPendingKicksBeforeBatchSeq(sessionID string, liveSeq in
 	if k == nil || strings.TrimSpace(sessionID) == "" || liveSeq <= 0 {
 		return
 	}
-	k.sessionKickQueue(sessionID).dropBeforeBatchSeq(liveSeq)
+	k.retire(sessionID, k.sessionKickQueue(sessionID).dropBeforeBatchSeq(liveSeq))
 }
 
 // DropKickID removes matching queued and staged kicks.
@@ -162,7 +163,7 @@ func (k *KickEngine) DropKickID(sessionID, kickID string) {
 	if sessionID == "" || kickID == "" {
 		return
 	}
-	k.sessionKickQueue(sessionID).dropKickID(kickID)
+	k.retire(sessionID, k.sessionKickQueue(sessionID).dropKickID(kickID))
 }
 
 // DropKickSubject removes queued and staged kicks matching both kickID and subject.
@@ -176,7 +177,9 @@ func (k *KickEngine) DropKickSubject(sessionID, kickID, subject string) bool {
 	if sessionID == "" || kickID == "" || subject == "" {
 		return false
 	}
-	return k.sessionKickQueue(sessionID).dropKickSubject(kickID, subject)
+	dropped := k.sessionKickQueue(sessionID).dropKickSubject(kickID, subject)
+	k.retire(sessionID, dropped)
+	return len(dropped) > 0
 }
 
 // ClearPending drops queued and staged kicks.
@@ -184,7 +187,7 @@ func (k *KickEngine) ClearPending(sessionID string) {
 	if k == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	k.sessionKickQueue(sessionID).clear()
+	k.retire(sessionID, k.sessionKickQueue(sessionID).clear())
 	k.policyQueue(sessionID).clear()
 }
 
@@ -193,7 +196,9 @@ func (k *KickEngine) ForgetSession(sessionID string) {
 	if k == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	k.kickQueues.Delete(sessionID)
+	if value, ok := k.kickQueues.LoadAndDelete(sessionID); ok {
+		k.retire(sessionID, value.(*sessionKickQueue).clear())
+	}
 	k.policyQueues.Delete(sessionID)
 }
 
@@ -220,7 +225,9 @@ func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) st
 	if k == nil {
 		return ""
 	}
-	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
+	id, dropped := k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
+	k.retire(sessionID, dropped)
+	return id
 }
 
 // StagedSubject returns the subject of the currently staged kick, if any.
@@ -241,7 +248,9 @@ func (k *KickEngine) PendingKickIDsUnless(sessionID string, skip KickSkip) []str
 	if k == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
-	return k.sessionKickQueue(sessionID).prune(skip)
+	ids, dropped := k.sessionKickQueue(sessionID).prune(skip)
+	k.retire(sessionID, dropped)
+	return ids
 }
 
 // RenderPendingNudge renders a staged nudge and returns its lease.
@@ -255,12 +264,12 @@ func (k *KickEngine) RenderPendingNudge(ctx context.Context, sessionID string, l
 		return "", 0, false, nil
 	}
 	if item.observed() {
-		queue.dropStaged(item)
+		k.retire(sessionID, queue.dropStaged(item))
 		return "", 0, false, nil
 	}
 	if item.deferred {
 		if item.hasSeq && live.BatchSeq > 0 && item.batchSeq > 0 && item.batchSeq < live.BatchSeq {
-			queue.dropStaged(item)
+			k.retire(sessionID, queue.dropStaged(item))
 			return "", 0, false, nil
 		}
 		var text string
