@@ -21,11 +21,8 @@ fix: >-
 instead: ''
 x-paintedwolf-reasons:
   fact: paintedwolf.database_reason
-  values: [missing, recovery, stale, uncertain, unreadable] # codegen:DatabaseErrorKind.state_unverified
+  values: [recovery, stale, uncertain, unreadable] # codegen:DatabaseErrorKind.state_unverified
   words:
-    missing:
-      cause: The database or a part of it that the command needs was not there.
-      fix: Report the failed step and any confirmed effects.
     recovery:
       cause: The saved database requires recovery.
       fix: Running it again does not help. Report that the saved database is damaged and that a new chat starts with a new one.

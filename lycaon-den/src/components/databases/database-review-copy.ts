@@ -35,7 +35,7 @@ export const databaseReviewReasonCopy: Record<DatabaseReviewReason, string> = {
   binding_changed: "Other code would mean something else after the change.",
   incomplete_recheck: "The changed source could not be analyzed in full.",
   preview_too_large: "The change is too large to review.",
-  cannot_validate_source: "The source could not be read while the proposal was made.",
+  cannot_validate_source: "The source changed or could not be read while the proposal was made.",
   destination_scope: "This chat may not change one of the files.",
   destination_read_only: "One of the files is read-only. Make it writable, then apply the proposal again.",
   destination_too_large: "One of the files is larger than the editing limit.",

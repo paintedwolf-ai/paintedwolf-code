@@ -1382,7 +1382,6 @@
       ],
       "groups": {
         "state_unverified": [
-          "missing",
           "recovery",
           "stale",
           "uncertain",
