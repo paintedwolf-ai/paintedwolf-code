@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -23,7 +24,7 @@ func TestPeerFindingsOfferOnlyReadableRelation(t *testing.T) {
 	} {
 		reader := makeBoardScanReader(t, func(p *sandbox.ToolProfile) {
 			p.Records = []recordrelations.Kind{kind}
-		}, 1, nil)
+		}, "", projectroot.RootRef{ID: "root", Label: "app", Variable: "app", Path: "/work/app"})
 		block, err := inject.RenderWorkerLegInject(t.Context(), promptstest.InjectRenderer(t), reader, "sess", leg)
 		testutil.FailErr(t, "render worker leg", err)
 		if !strings.Contains(block, leg.SiblingNotes[0].Summary) {

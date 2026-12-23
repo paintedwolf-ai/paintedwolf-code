@@ -59,14 +59,14 @@ func ValidateCallArguments(qualifiedName string, args, schema map[string]any, tc
 	}
 	if _, err := json.Marshal(args); err != nil {
 		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
-			"tool": qualifiedName, "reason": "arguments cannot be encoded as JSON",
+			"tool": qualifiedName, "reason": "arguments_not_json",
 		})
 	}
 	if schema != nil {
 		if err := ValidateToolArgs(schema, args); err != nil {
 			var invalid *jsonschema.ValidationError
 			if !errors.As(err, &invalid) {
-				return &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, Data: map[string]any{"tool": qualifiedName, "reason": err.Error()}}
+				return toolrejection.OwnerFailure(qualifiedName, tc.Invocation.Contract.Owner, err)
 			}
 			diag := argdiag.Diagnose(schema, args, ValidateToolArgs)
 			data := map[string]any{
