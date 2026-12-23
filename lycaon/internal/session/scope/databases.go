@@ -110,8 +110,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if err != nil {
 		return nil
 	}
-	// Validate the Git binding before entering the short registry guard.
-	// Never run Git while holding an attachment or publication lock.
+	// Validate the Git binding first: the registry repeats its reading when a
+	// folder changes, and Git must run once.
 	var checkout map[string]string
 	if bound {
 		refs, err := m.Roots(ctx, sess)
@@ -127,8 +127,9 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if assignment.id != "" {
 		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
 	}
-	// Registry callbacks serialize access. A captured frame may lose a
-	// physical checkout but never regain it or follow a different directory.
+	// A captured frame may lose a physical checkout but never regain it or
+	// follow a different directory. No lock is held while a folder is read.
+	var rootsMu sync.Mutex
 	roots := make(map[string]os.FileInfo)
 	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
@@ -162,6 +163,8 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 					info = found
 				}
 			}
+			rootsMu.Lock()
+			defer rootsMu.Unlock()
 			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
 				info = nil
 			}

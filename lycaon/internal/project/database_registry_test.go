@@ -201,6 +201,54 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 	}
 }
 
+// A folder that does not answer must not hold up any folder change. Each view
+// and delivery here changes folders itself, which waits forever under a lock it
+// shares.
+func TestDatabaseInventoryLeavesOtherFolderChangesFree(t *testing.T) {
+	ctx := t.Context()
+	registry := project.NewSQLRegistry(testdbfixture.Open(t, "project.db"))
+	create := func() *project.Project {
+		p, err := registry.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "src"}}})
+		testutil.FailErr(t, "create", err)
+		return p
+	}
+	attach := func(id, label string) {
+		_, err := registry.AttachRoot(ctx, id, project.AttachRootParams{Path: t.TempDir(), Label: label})
+		testutil.FailErr(t, "attach "+label, err)
+	}
+	p, other := create(), create()
+	observations := 0
+	view := func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+		observations++
+		if observations == 1 {
+			attach(p.ID, "lib")
+		}
+		return func(root project.Root) (string, bool, bool) { return root.ID, true, false }, nil
+	}
+	registryFor := func(actor string) workspace.Registry {
+		return registry.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "chat", Actor: actor}, view)
+	}
+	peer, ok := registryFor("coordinator").(interface {
+		WithPeer(context.Context, workspace.Registry, func(workspace.Inventory, workspace.Inventory) error) error
+	})
+	if !ok {
+		t.Fatal("registry cannot project two actors")
+	}
+	deliveries := 0
+	err := peer.WithPeer(ctx, registryFor("worker"), func(a, b workspace.Inventory) error {
+		deliveries++
+		attach(other.ID, "lib")
+		if len(a.Roots) != 2 || len(b.Roots) != 2 || a.Generation != b.Generation {
+			t.Fatalf("delivered a reading the attachment overtook: %+v %+v", a.Roots, b.Roots)
+		}
+		return nil
+	})
+	testutil.FailErr(t, "deliver", err)
+	if deliveries != 1 || observations != 4 {
+		t.Fatalf("deliveries=%d observations=%d, want 1 delivery after one repeated reading", deliveries, observations)
+	}
+}
+
 func TestDatabaseInventoryChecksActorOncePerDelivery(t *testing.T) {
 	ctx := t.Context()
 	registry := project.NewSQLRegistry(testdbfixture.Open(t, "project.db"))
