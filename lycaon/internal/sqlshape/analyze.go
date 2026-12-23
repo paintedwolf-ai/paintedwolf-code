@@ -100,7 +100,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	// Resolve catalog specs for every read relation (preserving schema identity).
-	specs, hasClockRel, hasGeneratedRel := resolveCatalogSpecs(req, readOrder, readSchemas, readRelNames, catalog, &rc)
+	specs, hasClockRel, hasGeneratedRel := resolveCatalogSpecs(req, readOrder, readCols, readSchemas, readRelNames, catalog, &rc)
 
 	// Strict-grammar parse for keyed, occurrence, or clock/temporal statements.
 	ast, strictErr := ParseStrict(tokens)
@@ -141,7 +141,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	// Judgments 2 & 3: Observability and mode shape checks.
 	if ast != nil {
-		checkAST(req, ast, specs, catalog, analysis, &rc)
+		checkAST(req, ast, specs, catalog, auth, analysis, &rc)
 	} else {
 		checkFullSQL(req, tokens, specs, readCols, analysis, &rc)
 	}
@@ -242,6 +242,7 @@ func databaseIdentityForSchema(req AnalyzeRequest, schema string) string {
 func resolveCatalogSpecs(
 	req AnalyzeRequest,
 	readOrder []string,
+	readCols map[string]map[string]bool,
 	readSchemas map[string]string,
 	readRelNames map[string]string,
 	catalog CatalogView,
@@ -290,8 +291,8 @@ func resolveCatalogSpecs(
 		if !spec.Immutable {
 			allImmutable = false
 		}
-		if len(spec.ClockColumns) > 0 {
-			hasClockRel = true
+		for _, clock := range spec.ClockColumns {
+			hasClockRel = hasClockRel || readCols[key][strings.ToLower(clock.Column)]
 		}
 		if spec.Generated {
 			hasGeneratedRel = true
@@ -369,18 +370,13 @@ func collectRevisionInputs(req AnalyzeRequest, readOrder []string, readSchemas m
 			continue
 		}
 		dbID := databaseIdentityForSchema(req, readSchemas[key])
-		if spec.QuestionRelation && len(fixedKinds[key]) > 0 {
-			for _, k := range fixedKinds[key] {
-				if ks, exists := spec.Kinds[k]; exists {
-					for _, inp := range ks.RevisionInputs {
-						add(dbID, inp)
-					}
-				}
-			}
-			continue
-		}
 		for _, inp := range spec.RevisionInputs {
 			add(dbID, inp)
+		}
+		for _, k := range fixedKinds[key] {
+			for _, inp := range spec.Kinds[k].RevisionInputs {
+				add(dbID, inp)
+			}
 		}
 	}
 	return out

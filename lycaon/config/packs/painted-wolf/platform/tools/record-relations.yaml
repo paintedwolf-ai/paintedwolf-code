@@ -945,6 +945,33 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: clock, contract: clock, clock_column: running_ms }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
+      kinds:
+        - kind: worker
+          revision_inputs:
+            - { store: main, table: worker_jobs, contract: transactional }
+            - { store: main, table: worker_rounds, contract: transactional }
+            - { store: main, table: workers, contract: transactional }
+            - { store: main, table: worker_results, contract: transactional }
+            - { store: main, table: worker_result_dispositions, contract: transactional }
+            - { store: main, table: event_log_state, contract: transactional }
+            - { store: main, table: event_log_visibility_epochs, contract: transactional }
+            - { store: main, table: task_visible_watermarks, contract: transactional }
+        - kind: scan
+          inapplicable_columns: [accounted]
+          revision_inputs:
+            - { store: main, table: code_scans, contract: transactional }
+            - { store: main, table: session_scan_bindings, contract: transactional }
+            - { store: main, table: task_event_watermarks, contract: transactional }
+            - { store: main, table: event_log_state, contract: transactional }
+            - { store: main, table: event_log_visibility_epochs, contract: transactional }
+            - { store: main, table: task_visible_watermarks, contract: transactional }
   events:
     database: records
     kind: session
@@ -954,6 +981,17 @@ relations:
     persistable: false
     completeness: ledger_window
     reader: none
+    watch:
+      kind: occurrence
+      revision_scope: session
+      occurrence_key: seq
+      epoch: epoch
+      since_open: { event_value: decision_opened, state_relation: requirements, state_key: requirement_id, open_state: open }
+      revision_inputs:
+        - { store: main, table: event_log, contract: transactional }
+        - { store: main, table: event_log_state, contract: transactional }
+        - { store: main, table: event_log_visible_seq, contract: transactional }
+        - { store: main, table: event_log_visibility_epochs, contract: transactional }
   requirements:
     database: records
     kind: session
@@ -963,6 +1001,33 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
+      kinds:
+        - kind: workers_idle
+          revision_inputs:
+            - { store: main, table: worker_jobs, contract: transactional }
+            - { store: main, table: worker_outcome_deliveries, contract: transactional }
+        - kind: scans_settled
+          revision_inputs:
+            - { store: main, table: code_scans, contract: transactional }
+            - { store: main, table: session_scan_bindings, contract: transactional }
+        - kind: user_input
+          revision_inputs:
+            - { store: main, table: workflow_runs, contract: transactional }
+        - kind: decision
+          revision_inputs:
+            - { store: main, table: worker_decision_log, contract: transactional }
+        - kind: promotion
+          revision_inputs:
+            - { store: main, table: worker_jobs, contract: transactional }
+            - { store: main, table: worker_rounds, contract: transactional }
+            - { store: main, table: workers, contract: transactional }
+            - { store: main, table: worker_results, contract: transactional }
+            - { store: main, table: worker_result_dispositions, contract: transactional }
   worker_details:
     database: records
     kind: coordination
@@ -972,6 +1037,17 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_jobs, contract: transactional }
+        - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: workers, contract: transactional }
+        - { store: main, table: worker_results, contract: transactional }
+        - { store: main, table: worker_result_dispositions, contract: transactional }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   scan_details:
     database: records
     kind: session
@@ -981,6 +1057,18 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: code_scans, contract: transactional }
+        - { store: main, table: session_scan_bindings, contract: transactional }
+        - { store: main, table: task_event_watermarks, contract: transactional }
+        - { store: main, table: scan_run_facts, contract: transactional }
+        - { store: main, table: scan_finding_sets, contract: transactional }
+        - { store: main, table: scan_finding_entries, contract: transactional }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   decision_details:
     database: records
     kind: coordination
@@ -990,6 +1078,13 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: session
+      revision_inputs:
+        - { store: main, table: worker_decision_log, contract: transactional }
+      keys:
+        - { columns: [id], stability: stable, disclosure: retained }
   elapsed:
     database: records
     kind: session
@@ -999,6 +1094,11 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: state
+      revision_scope: project
+      revision_inputs:
+        - { store: clock, contract: clock, clock_column: ms }
   calendar:
     database: records
     kind: session
@@ -1008,3 +1108,11 @@ relations:
     persistable: false
     completeness: delivery_only
     reader: none
+    watch:
+      kind: occurrence
+      revision_scope: project
+      occurrence_key: seq
+      epoch: epoch
+      coalesce: newest
+      revision_inputs:
+        - { store: clock, contract: clock, generated: true }

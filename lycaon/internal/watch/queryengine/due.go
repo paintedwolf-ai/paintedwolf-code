@@ -7,91 +7,61 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
-// ComputeDueTime calculates the earliest future wall-clock instant at which
-// any recorded clock comparison changes truth for any row produced in this
-// evaluation (SD21 §8). It evaluates all recorded comparisons, including those
-// nested inside OR branches, never relying on SQLite xBestIndex.
-func ComputeDueTime(
-	comparisons []sqlshape.ClockComparison,
-	clockRows []Row,
-	nextGenerated *time.Time,
-	nowWall time.Time,
-	nowMono time.Duration,
-	subAnchor time.Time,
-) (time.Time, bool) {
-	var earliest time.Time
-	consider := func(t time.Time) {
-		if t.IsZero() || !t.After(nowWall) {
-			return
-		}
-		if earliest.IsZero() || t.Before(earliest) {
-			earliest = t
-		}
+// ComputeDueTime returns the earliest instant after the snapshot at which time
+// alone can change the statement's result: a value that was read reaches one it
+// is compared with, or a generated relation has its next row. The comparisons
+// include those inside OR.
+func ComputeDueTime(comparisons []sqlshape.ClockComparison, snap EvalSnapshot) (time.Time, bool) {
+	due := snap.NextGenerated
+	if due.IsZero() {
+		due = snap.GeneratedUntil
 	}
-
-	if nextGenerated != nil {
-		consider(nextGenerated.UTC())
-	}
-
 	for _, cmp := range comparisons {
-		thresholdMS, ok := paramAsDurationMS(cmp.Value)
+		target, ok := changesAt(cmp)
 		if !ok {
 			continue
 		}
-		// For > thresholdMS, truth flips 1ms after thresholdMS (or next millisecond);
-		// for >= thresholdMS, truth flips at thresholdMS.
-		targetMS := thresholdMS
-		if cmp.Op == ">" || cmp.Op == "<=" {
-			targetMS = thresholdMS + 1
-		}
-		if targetMS < 0 {
-			continue
-		}
-		targetDur := time.Duration(targetMS) * time.Millisecond
-
-		// Subscription-scoped elapsed relation (no stored instant on rows).
-		if cmp.StoredInstantColumn == "" && cmp.Clock == sqlshape.ClockWall {
-			if !subAnchor.IsZero() {
-				consider(subAnchor.Add(targetDur).UTC())
+		for _, value := range snap.ClockValues {
+			if value.Relation != cmp.Relation || value.Column != cmp.Column || value.Ms >= target {
+				continue
 			}
-			continue
-		}
-
-		// Row-backed clock columns (e.g. process_details.quiet_ms on monotonic clock).
-		for _, r := range clockRows {
-			switch cmp.Clock {
-			case sqlshape.ClockWall:
-				if r.StoredWall != nil && !r.StoredWall.IsZero() {
-					consider(r.StoredWall.Add(targetDur).UTC())
-				}
-			case sqlshape.ClockMonotonic:
-				if r.StoredMono != nil {
-					elapsed := nowMono - *r.StoredMono
-					if elapsed < targetDur {
-						remaining := targetDur - elapsed
-						consider(nowWall.Add(remaining).UTC())
-					}
-				}
+			at := snap.WallClock.Add(time.Duration(target-value.Ms) * time.Millisecond)
+			if due.IsZero() || at.Before(due) {
+				due = at
 			}
 		}
 	}
-
-	if earliest.IsZero() {
-		return time.Time{}, false
-	}
-	return earliest.UTC(), true
+	return due.UTC(), !due.IsZero()
 }
 
-func paramAsDurationMS(v sqlshape.ParamValue) (int64, bool) {
-	switch v.Type {
+// neverDue refuses a statement over a generated relation that has no row now
+// and none as far ahead as the search goes.
+func neverDue(snap EvalSnapshot) *sqlshape.Refusal {
+	if snap.GeneratedUntil.IsZero() || !snap.NextGenerated.IsZero() || len(snap.Rows) > 0 {
+		return nil
+	}
+	return &sqlshape.Refusal{Reason: sqlshape.RefusalNeverDue, HorizonDays: int(math.Ceil(snap.GeneratedUntil.Sub(snap.WallClock).Hours() / 24))}
+}
+
+// changesAt returns the first whole millisecond value at which a comparison
+// with a growing value gives its other answer.
+func changesAt(cmp sqlshape.ClockComparison) (int64, bool) {
+	var limit float64
+	switch cmp.Value.Type {
 	case sqlshape.ParamInteger:
-		return v.Int64, true
+		limit = float64(cmp.Value.Int64)
 	case sqlshape.ParamReal:
-		if math.IsNaN(v.Float64) || math.IsInf(v.Float64, 0) {
-			return 0, false
-		}
-		return int64(math.Ceil(v.Float64)), true
+		limit = cmp.Value.Float64
 	default:
 		return 0, false
 	}
+	if cmp.Op == ">" || cmp.Op == "<=" {
+		limit = math.Floor(limit) + 1
+	}
+	limit = math.Ceil(limit)
+	// A longer time does not fit a duration, and no watch lives that long.
+	if math.IsNaN(limit) || math.Abs(limit) > float64(math.MaxInt64/int64(time.Millisecond)) {
+		return 0, false
+	}
+	return int64(limit), true
 }

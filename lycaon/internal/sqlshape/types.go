@@ -63,14 +63,6 @@ const (
 	ContractClock         SourceContract = "clock"
 )
 
-// ClockKind identifies whether a clock column reads wall or monotonic time.
-type ClockKind string
-
-const (
-	ClockWall      ClockKind = "wall"
-	ClockMonotonic ClockKind = "monotonic"
-)
-
 // RevisionScope is the visibility/ordering scope of a watchable relation.
 type RevisionScope string
 
@@ -229,9 +221,7 @@ type RevisionInput struct {
 
 // ClockColumnSpec declares a column whose value is computed from the host clock.
 type ClockColumnSpec struct {
-	Column              string    `json:"column"`
-	Clock               ClockKind `json:"clock"`
-	StoredInstantColumn string    `json:"stored_instant_column,omitempty"`
+	Column string `json:"column"`
 }
 
 // KeySpec declares one unique key on a relation.
@@ -244,9 +234,7 @@ type KeySpec struct {
 // KindSpec describes one kind value of a question relation (tasks, events, requirements).
 type KindSpec struct {
 	Kind                string          `json:"kind"`
-	Roles               []string        `json:"roles,omitempty"`
 	RevisionInputs      []RevisionInput `json:"revision_inputs,omitempty"`
-	ApplicableColumns   map[string]bool `json:"applicable_columns,omitempty"`
 	InapplicableColumns []string        `json:"inapplicable_columns,omitempty"`
 }
 
@@ -263,11 +251,10 @@ type RelationSpec struct {
 	RevisionScope      RevisionScope
 	RevisionInputs     []RevisionInput
 	Generated          bool
-	SubscriptionScoped bool
 	CoalesceNewest     bool
 	OccurrenceKey      string
 	EpochColumn        string
-	SupportsSinceOpen  bool
+	SinceOpen          *SinceOpenSpec
 	Keys               []KeySpec
 	SnapshotScoped     []string
 	ClockColumns       []ClockColumnSpec
@@ -277,6 +264,15 @@ type RelationSpec struct {
 	QuestionRelation   bool
 	Kinds              map[string]KindSpec
 	Columns            []string
+}
+
+// SinceOpenSpec names the occurrences that a watch from the open ones replays:
+// those of EventKind whose StateKey is the key of a StateRelation row in OpenState.
+type SinceOpenSpec struct {
+	EventKind     string
+	StateKey      string
+	StateRelation string
+	OpenState     string
 }
 
 // TargetCheckResult reports whether a bound target is permitted for a relation.
@@ -295,23 +291,10 @@ type DeliveryEffect struct {
 // to storage or relation-reader implementations.
 type CatalogView interface {
 	LookupRelation(schema, name string) (RelationSpec, bool)
-	// ResolveIDKind resolves an `id = ?` bound value on a question relation to its kind.
-	// Returning ("", false) signals target_unbound.
-	ResolveIDKind(relation string, id ParamValue) (string, bool)
 	// CheckTarget validates a bound target for relations requiring named targets.
 	CheckTarget(relation string, target ParamValue) TargetCheckResult
 	// DeliveryEffects returns the relations/kinds written by deliveries to destination.
 	DeliveryEffects(destination string) []DeliveryEffect
-	// ValidateCalendarNeverDue reports whether a calendar query has any due instant
-	// within the watch horizon; optional (nil or returning true admits).
-	HasCalendarDueInstant(predicates []CalendarPredicate, horizonDays int) bool
-}
-
-// CalendarPredicate captures one column equality/predicate on a generated calendar relation.
-type CalendarPredicate struct {
-	Column string
-	Op     string
-	Value  ParamValue
 }
 
 // AuthorizerFacts holds the structured facts SQLite's authorizer reported while
@@ -325,7 +308,13 @@ type AuthorizerFacts struct {
 	Schemas      []string
 	Withheld     []string
 	Removed      []string
+	// IDKinds holds, by IDKey, the kind of each row that the recipient sees
+	// under an ID the statement binds. It is nil until the IDs are looked up.
+	IDKinds map[string]string
 }
+
+// IDKey names one bound ID of a question relation.
+func IDKey(relation string, id ParamValue) string { return relation + ":" + FormatSQLLiteral(id) }
 
 // AuthorizerRead is one (schema, relation, column) reported by SQLITE_READ.
 type AuthorizerRead struct {
@@ -336,12 +325,10 @@ type AuthorizerRead struct {
 
 // ClockComparison is one admitted clock comparison recorded by the analyzer.
 type ClockComparison struct {
-	Relation            string     `json:"relation"`
-	Column              string     `json:"column"`
-	Op                  string     `json:"op"`
-	Value               ParamValue `json:"value"`
-	Clock               ClockKind  `json:"clock"`
-	StoredInstantColumn string     `json:"stored_instant_column,omitempty"`
+	Relation string     `json:"relation"`
+	Column   string     `json:"column"`
+	Op       string     `json:"op"`
+	Value    ParamValue `json:"value"`
 }
 
 // AnalyzeRequest is the complete input to Analyze.
@@ -356,7 +343,6 @@ type AnalyzeRequest struct {
 	Params         []ParamValue
 	Standing       bool
 	Destination    string
-	HorizonDays    int
 	ReAdmission    bool
 	ExpectedParams int // if > 0, overrides placeholder count check when already counted
 }
@@ -385,5 +371,8 @@ type Analysis struct {
 	OrderByColumns      []string
 	HasLimit            bool
 	ProjectedColumns    []string
-	CalendarPredicates  []CalendarPredicate
+	// Generated names the generated relation that the statement reads, and
+	// GeneratedZone the zone it fixes.
+	Generated     string
+	GeneratedZone string
 }

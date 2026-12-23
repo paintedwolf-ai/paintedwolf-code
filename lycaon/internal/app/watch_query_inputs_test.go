@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"fmt"
 	"maps"
 	"os"
@@ -15,10 +16,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -88,36 +92,50 @@ func TestWatchedRelationsDeclareTheTablesTheyRead(t *testing.T) {
 
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range watchedSources(t) {
 		readers := tc.Host.RecordReaders
 		if relation.Database != recordrelations.RecordsDatabase {
 			readers = tc.Host.RootRecordReaders(proj.Roots[0].ID, "")
 		}
 		// A schema change makes every open connection compile its cached
 		// statements again.
-		_, err := app.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE recompile_for_%s (x)`, relation.Name))
+		_, err := app.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE recompile_for_%s (x)`, strings.ReplaceAll(relation.String(), "/", "_")))
 		testutil.FailErr(t, "change schema", err)
 
+		request := recordrelations.Request{}
+		if own := len(relation.spec.Kinds[relation.kind].RevisionInputs) > 0; own {
+			request.Equal = map[string]any{"kind": relation.kind}
+		}
 		reads.set(true)
-		rows, _, err := readers.ReadRows(ctx, relation.Name, recordrelations.Request{})
+		rows, _, err := readers.ReadRows(ctx, relation.Name, request)
 		reads.set(false)
-		testutil.FailErr(t, "read "+string(relation.Name), err)
+		testutil.FailErr(t, "read "+relation.String(), err)
 
 		declared, transactional := map[string]bool{}, false
-		for _, input := range relation.Watch.RevisionInputs {
+		for _, input := range relation.inputs {
 			declared[input.Table] = true
-			transactional = transactional || input.Contract == recordrelations.WatchContractTransactional
+			transactional = transactional || input.Contract == sqlshape.ContractTransactional
 		}
 		if transactional && len(rows) == 0 {
-			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation.Name)
+			t.Errorf("%s: no rows; its reader did not reach everything it reads", relation)
 		}
 		for _, table := range slices.Sorted(maps.Keys(reads.tables)) {
 			if declared[table] || slices.Contains(identityTables, table) || !hostTable(t, app, table) {
 				continue
 			}
-			t.Errorf("%s reads %s and does not declare it as a revision input", relation.Name, table)
+			t.Errorf("%s reads %s and does not declare it as a revision input", relation, table)
 		}
 	}
+}
+
+// questions writes to the question ledgers.
+func questions(t *testing.T, store *db.Store, write func(*sql.Tx) error) {
+	t.Helper()
+	tx, err := store.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+	testutil.FailErr(t, "write ledger", write(tx))
+	testutil.FailErr(t, "commit", tx.Commit())
 }
 
 func hostTable(t *testing.T, app *ServeApp, name string) bool {
@@ -152,6 +170,12 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
 		VALUES ('worker-watched-job', 2, 'watched-next', 'local', 'round-watched-next', ?1, 'work')`, at)
 	exec(`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES ('watched-child', 'watched-next', '{"decision_id":"d-1","question":"which?"}', ?1)`, at)
+	questions(t, app.DB, func(tx *sql.Tx) error {
+		_, err := questionledgers.RecordDecisionOpenedTx(t.Context(), tx, questionledgers.DecisionOpenInput{
+			DecisionID: "d-1", ParentSessionID: sess.ID, ChildSessionID: "watched-child", JobID: "watched-next", Question: "which?", Round: 2,
+		})
+		return err
+	})
 	for seq, role := range []string{"coordinator", "worker"} {
 		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
 			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, 2, 'text', 0, 'message-' || ?1, ?4)`,

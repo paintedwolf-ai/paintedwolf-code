@@ -195,7 +195,6 @@ type EventKindSpec struct {
 	HasRequirementState bool
 	HasReason           bool
 	IsVerification      bool
-	SinceOpenTarget     string
 }
 
 // eventCatalog is the single authoritative catalog of closed event kinds,
@@ -234,7 +233,6 @@ var eventCatalog = map[string]EventKindSpec{
 		HasTaskID:           true,
 		HasRequirementID:    true,
 		HasRequirementState: true,
-		SinceOpenTarget:     "decision",
 	},
 	"worker_blocked": {
 		Kind:                "worker_blocked",

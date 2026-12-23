@@ -294,16 +294,13 @@ func renderWatch(w *recordrelations.Watch) string {
 	if len(w.RevisionInputs) > 0 {
 		parts := make([]string, len(w.RevisionInputs))
 		for i, inp := range w.RevisionInputs {
-			parts[i] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, ClockKind: %q, StoredInstant: %q, Generated: %t}",
-				inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.ClockKind, inp.StoredInstant, inp.Generated)
+			parts[i] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, Generated: %t}",
+				inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.Generated)
 		}
 		fields = append(fields, "RevisionInputs: []WatchRevisionInput{"+strings.Join(parts, ", ")+"}")
 	}
 	if w.Coalesce != "" {
 		fields = append(fields, fmt.Sprintf("Coalesce: %q", w.Coalesce))
-	}
-	if w.SubscriptionScoped {
-		fields = append(fields, "SubscriptionScoped: true")
 	}
 	if w.RevisionScope != "" {
 		fields = append(fields, fmt.Sprintf("RevisionScope: %q", w.RevisionScope))
@@ -318,8 +315,8 @@ func renderWatch(w *recordrelations.Watch) string {
 		fields = append(fields, fmt.Sprintf("Retention: %d", w.Retention))
 	}
 	if w.SinceOpen != nil {
-		fields = append(fields, fmt.Sprintf("SinceOpen: &WatchSinceOpen{EventValue: %q, StateRelation: %q, StateKey: %q}",
-			w.SinceOpen.EventValue, w.SinceOpen.StateRelation, w.SinceOpen.StateKey))
+		fields = append(fields, fmt.Sprintf("SinceOpen: &WatchSinceOpen{EventValue: %q, StateRelation: %q, StateKey: %q, OpenState: %q}",
+			w.SinceOpen.EventValue, w.SinceOpen.StateRelation, w.SinceOpen.StateKey, w.SinceOpen.OpenState))
 	}
 	if len(w.Keys) > 0 {
 		parts := make([]string, len(w.Keys))
@@ -338,13 +335,13 @@ func renderWatch(w *recordrelations.Watch) string {
 			if len(ke.RevisionInputs) > 0 {
 				ip := make([]string, len(ke.RevisionInputs))
 				for j, inp := range ke.RevisionInputs {
-					ip[j] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, ClockKind: %q, StoredInstant: %q, Generated: %t}",
-						inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.ClockKind, inp.StoredInstant, inp.Generated)
+					ip[j] = fmt.Sprintf("{Store: %q, Table: %q, Contract: %q, ClockColumn: %q, Generated: %t}",
+						inp.Store, inp.Table, inp.Contract, inp.ClockColumn, inp.Generated)
 				}
 				inps = "[]WatchRevisionInput{" + strings.Join(ip, ", ") + "}"
 			}
-			parts[i] = fmt.Sprintf("{Kind: %q, Roles: %s, RevisionInputs: %s, PermissionKind: %q, InapplicableColumns: %s}",
-				ke.Kind, strs(ke.Roles), inps, ke.PermissionKind, strs(ke.InapplicableColumns))
+			parts[i] = fmt.Sprintf("{Kind: %q, RevisionInputs: %s, InapplicableColumns: %s}",
+				ke.Kind, inps, strs(ke.InapplicableColumns))
 		}
 		fields = append(fields, "Kinds: []WatchKindEntry{"+strings.Join(parts, ", ")+"}")
 	}

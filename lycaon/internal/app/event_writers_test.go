@@ -176,7 +176,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 		},
 		Notify: workers.RoundNotice,
 		After:  time.Minute,
-		Now:    func() time.Time { return now },
+		Clock:  questionrelations.Clock{Now: now},
 	}
 	quiet.Check(ctx)
 	now = now.Add(time.Minute)

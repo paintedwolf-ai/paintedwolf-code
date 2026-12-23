@@ -38,13 +38,8 @@ type ReaderContext struct {
 	Tx     *sql.Tx
 	Reach  recordrelations.Reach
 	Guards GuardFacts
-	Now    func() time.Time
-	// ElapsedSince, when non-zero, is the subscription's stored registration
-	// or last-fire instant for elapsed.ms. Zero means a one-shot read (ms = 0).
-	ElapsedSince time.Time
-	// DefaultZone is the resolved IANA zone name for calendar reads without a
-	// zone constraint. Empty or "Local" falls back to "UTC".
-	DefaultZone string
+	// Clock is the statement's one reading of time. A zero Now reads it here.
+	Clock Clock
 	// Release, when non-nil, is invoked by BindReaders after the relation read.
 	// It does nothing while Tx belongs to the statement.
 	Release func()
@@ -57,10 +52,10 @@ func (rc ReaderContext) release() {
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
-	if rc.Now != nil {
-		return rc.Now().UTC()
+	if rc.Clock.Now.IsZero() {
+		return time.Now().UTC()
 	}
-	return time.Now().UTC()
+	return rc.Clock.Now.UTC()
 }
 
 func (rc ReaderContext) sessionID() string {

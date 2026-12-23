@@ -5,24 +5,14 @@ import (
 )
 
 type stubCatalog struct {
-	rels        map[string]RelationSpec
-	idKinds     map[string]string
-	permitted   map[string]bool
-	effects     map[string][]DeliveryEffect
-	calendarDue bool
+	rels      map[string]RelationSpec
+	permitted map[string]bool
+	effects   map[string][]DeliveryEffect
 }
 
 func (s *stubCatalog) LookupRelation(_, name string) (RelationSpec, bool) {
 	spec, ok := s.rels[name]
 	return spec, ok
-}
-
-func (s *stubCatalog) ResolveIDKind(rel string, id ParamValue) (string, bool) {
-	if id.Type != ParamText {
-		return "", false
-	}
-	k, ok := s.idKinds[rel+":"+id.Text]
-	return k, ok
 }
 
 func (s *stubCatalog) CheckTarget(rel string, target ParamValue) TargetCheckResult {
@@ -37,17 +27,8 @@ func (s *stubCatalog) DeliveryEffects(dest string) []DeliveryEffect {
 	return s.effects[dest]
 }
 
-func (s *stubCatalog) HasCalendarDueInstant(_ []CalendarPredicate, _ int) bool {
-	return s.calendarDue
-}
-
 func testCatalog() *stubCatalog {
 	return &stubCatalog{
-		calendarDue: true,
-		idKinds: map[string]string{
-			"tasks:task-1": "worker",
-			"tasks:scan-1": "scan",
-		},
 		permitted: map[string]bool{
 			"endpoint_readiness:http://localhost:3000/health": true,
 		},
@@ -76,16 +57,16 @@ func testCatalog() *stubCatalog {
 				},
 			},
 			"events": {
-				Name:              "events",
-				Watchable:         true,
-				Kind:              RelationOccurrence,
-				RevisionScope:     ScopeSession,
-				OccurrenceKey:     "seq",
-				EpochColumn:       "epoch",
-				SupportsSinceOpen: true,
-				QuestionRelation:  true,
-				Columns:           []string{"seq", "epoch", "kind", "task_id", "requirement_id"},
-				RevisionInputs:    []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}},
+				Name:             "events",
+				Watchable:        true,
+				Kind:             RelationOccurrence,
+				RevisionScope:    ScopeSession,
+				OccurrenceKey:    "seq",
+				EpochColumn:      "epoch",
+				SinceOpen:        &SinceOpenSpec{EventKind: "decision_opened", StateKey: "requirement_id", StateRelation: "requirements", OpenState: "open"},
+				QuestionRelation: true,
+				Columns:          []string{"seq", "epoch", "kind", "task_id", "requirement_id"},
+				RevisionInputs:   []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}},
 				Kinds: map[string]KindSpec{
 					"decision_opened": {Kind: "decision_opened", RevisionInputs: []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}}},
 					"notice":          {Kind: "notice", RevisionInputs: []RevisionInput{{Store: "main", Table: "event_log", Contract: ContractTransactional}}},
@@ -111,13 +92,12 @@ func testCatalog() *stubCatalog {
 				RevisionInputs: []RevisionInput{{Store: "graph", Table: "calls", Contract: ContractObserved}},
 			},
 			"elapsed": {
-				Name:               "elapsed",
-				Watchable:          true,
-				Kind:               RelationState,
-				RevisionScope:      ScopeSession,
-				SubscriptionScoped: true,
-				Columns:            []string{"ms"},
-				ClockColumns:       []ClockColumnSpec{{Column: "ms", Clock: ClockWall}},
+				Name:          "elapsed",
+				Watchable:     true,
+				Kind:          RelationState,
+				RevisionScope: ScopeSession,
+				Columns:       []string{"ms"},
+				ClockColumns:  []ClockColumnSpec{{Column: "ms"}},
 			},
 			"process_details": {
 				Name:          "process_details",
@@ -126,7 +106,7 @@ func testCatalog() *stubCatalog {
 				RevisionScope: ScopeSession,
 				Columns:       []string{"id", "quiet_ms", "ended_at"},
 				Keys:          []KeySpec{{Columns: []string{"id"}, Stability: KeyStable, Disclosure: KeyDisclosureRetained}},
-				ClockColumns:  []ClockColumnSpec{{Column: "quiet_ms", Clock: ClockMonotonic, StoredInstantColumn: "last_write_mono"}},
+				ClockColumns:  []ClockColumnSpec{{Column: "quiet_ms"}},
 				RevisionInputs: []RevisionInput{
 					{Store: "memory", Table: "bgprocess", Contract: ContractTransactional},
 				},
@@ -224,7 +204,7 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 			Params: []ParamValue{TextParam("scan-1")},
 		},
 		cat,
-		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "accounted"}}},
+		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "accounted"}}, IDKinds: map[string]string{IDKey("tasks", TextParam("scan-1")): "scan"}},
 	)
 	if ref == nil || ref.Reason != RefusalColumnNotApplicable {
 		t.Fatalf("got refusal %+v, want column_not_applicable", ref)
@@ -238,7 +218,7 @@ func TestAnalyzeQuestionKindsAndColumnApplicability(t *testing.T) {
 			Params: []ParamValue{TextParam("missing-id")},
 		},
 		cat,
-		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "state"}}},
+		AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "tasks", Column: "id"}, {Schema: "main", Relation: "tasks", Column: "state"}}, IDKinds: map[string]string{}},
 	)
 	if ref == nil || ref.Reason != RefusalTargetUnbound {
 		t.Fatalf("got refusal %+v, want target_unbound", ref)
@@ -411,5 +391,37 @@ func TestAnalyzeChangeKeysSnapshotScopedAndImmutable(t *testing.T) {
 	)
 	if ref != nil {
 		t.Fatalf("immutable joined to mutable should be admitted, got %+v", ref)
+	}
+}
+
+// A calendar watch says at which times of day it is due and in which zone, so
+// its next instant can always be found.
+func TestCalendarWatchesNameTheirTimes(t *testing.T) {
+	for statement, want := range map[string]RefusalReason{
+		"SELECT date FROM calendar WHERE time = '09:00'":                                        "",
+		"SELECT date FROM calendar WHERE time IN ('09:00', '17:00') AND zone = 'Europe/Berlin'": "",
+		"SELECT date FROM calendar WHERE is_weekday = 1":                                        RefusalTimeShape,
+		"SELECT date FROM calendar WHERE time = '09:00' OR is_weekday = 1":                      RefusalTimeShape,
+		"SELECT date FROM calendar WHERE time IN ('1','2','3','4','5','6','7','8','9')":         RefusalTimeShape,
+		"SELECT date FROM calendar WHERE time = '09:00' AND zone = 'Nowhere/Land'":              RefusalTimeShape,
+		"SELECT date FROM calendar WHERE time = '09:00' AND zone IN ('UTC', 'Europe/Berlin')":   RefusalTimeShape,
+	} {
+		for _, mode := range []Mode{ModeOccurrence, ModeSatisfied, ModeChange} {
+			analysis, refusal := Analyze(AnalyzeRequest{SQL: statement, Mode: mode}, testCatalog(),
+				AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "calendar", Column: "time"}}})
+			expected := want
+			if mode != ModeOccurrence {
+				expected = RefusalTimeShape
+			}
+			var got RefusalReason
+			if refusal != nil {
+				got = refusal.Reason
+			} else if analysis.Generated != "calendar" {
+				t.Errorf("%s: generated relation %q", statement, analysis.Generated)
+			}
+			if got != expected {
+				t.Errorf("%s in %s mode: refusal %q, want %q", statement, mode, got, expected)
+			}
+		}
 	}
 }

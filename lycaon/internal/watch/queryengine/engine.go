@@ -59,7 +59,6 @@ type PreviewResult struct {
 	Complete          bool                     `json:"complete"`
 	IncompleteReason  string                   `json:"incomplete_reason,omitempty"`
 	FixedKinds        map[string][]string      `json:"fixed_kinds,omitempty"`
-	KnownKeys         map[string]bool          `json:"known_keys,omitempty"`
 	SinceOptions      []sqlshape.Since         `json:"since_options,omitempty"`
 	WorkspaceID       string                   `json:"workspace_id,omitempty"`
 	BaselineID        string                   `json:"baseline_id,omitempty"`
@@ -116,7 +115,6 @@ type Subscription struct {
 	LastEvalID           int64
 	LastBootID           string
 	AnchorTime           time.Time // registration or last elapsed fire instant
-	LastFiredMono        *time.Duration
 	DueAt                *time.Time
 
 	// Mode-specific committed state (SD21 §5).
@@ -310,6 +308,10 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		}, nil
 	}
 
+	if refusal := neverDue(snap); refusal != nil {
+		return PreviewResult{Refusal: refusal}, nil
+	}
+
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
 	for _, inp := range analysis.RevisionInputs {
 		stores = append(stores, StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table})
@@ -349,7 +351,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		res.RowCount = len(snap.Rows)
 		res.SinceOptions = []sqlshape.Since{sqlshape.SinceStart, sqlshape.SinceRetained}
 		for _, rel := range analysis.ReadRelations {
-			if spec, ok := e.catalog.LookupRelation("main", rel); ok && spec.SupportsSinceOpen {
+			if spec, ok := e.catalog.LookupRelation("main", rel); ok && spec.SinceOpen != nil {
 				res.SinceOptions = append(res.SinceOptions, sqlshape.SinceOpen)
 				break
 			}
@@ -359,13 +361,8 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		}
 	}
 
-	if analysis.HasClockInput {
-		if dueAt, ok := ComputeDueTime(analysis.ClockComparisons, snap.ClockRows, snap.NextGeneratedDue, snap.WallClock, snap.MonoClock, tempSub.AnchorTime); ok {
-			res.DueAt = &dueAt
-		}
-	}
-	if known, kErr := e.evaluator.CheckKnownKeys(ctx, route, req, analysis); kErr == nil && len(known) > 0 {
-		res.KnownKeys = known
+	if dueAt, ok := ComputeDueTime(analysis.ClockComparisons, snap); ok {
+		res.DueAt = &dueAt
 	}
 
 	// Duplicate detection: identical normalized condition + typed params + owner + route.
@@ -475,14 +472,15 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 			sub.OccurrenceEpoch = occWM.Epoch
 			switch req.Since {
 			case sqlshape.SinceRetained:
+				sub.ExaminedThrough = occWM.LatestSeq
 				if occWM.OldestRetainedSeq > 0 {
 					sub.ExaminedThrough = occWM.OldestRetainedSeq - 1
-					sub.DeliveredThrough = occWM.OldestRetainedSeq - 1
 				}
+				sub.DeliveredThrough = sub.ExaminedThrough
 			case sqlshape.SinceOpen:
 				sub.ExaminedThrough = occWM.LatestSeq
 				sub.DeliveredThrough = occWM.LatestSeq
-				for _, seq := range occWM.OpenKeys {
+				for _, seq := range occWM.OpenSeqs {
 					sub.PendingOccRows = append(sub.PendingOccRows, Row{
 						OccurrenceEpoch: occWM.Epoch,
 						OccurrenceSeq:   seq,

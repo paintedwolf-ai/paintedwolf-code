@@ -1,6 +1,7 @@
 package queryengine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -69,6 +70,10 @@ func (e *Engine) runReconcilingEval(ctx context.Context, sub *Subscription) (*De
 		sub.Position = snap.Position.Clone()
 		sub.Complete = false
 		return nil, nil, nil, nil
+	}
+
+	if refusal := neverDue(snap); refusal != nil {
+		return nil, nil, refusal, nil
 	}
 
 	sub.Position = snap.Position.Clone()
@@ -538,11 +543,17 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		return &env, retEntry
 	}
 
-	var newRows []Row
+	// A pending occurrence is held by its number only. One that the statement
+	// does not return is not the statement's.
+	pending := map[int64]bool{}
+	for _, r := range sub.PendingOccRows {
+		pending[r.OccurrenceSeq] = true
+	}
+	sub.PendingOccRows = nil
 	maxExamined := sub.ExaminedThrough
 	for _, r := range snap.Rows {
-		if r.OccurrenceSeq > sub.ExaminedThrough {
-			newRows = append(newRows, r)
+		if r.OccurrenceSeq > sub.ExaminedThrough || pending[r.OccurrenceSeq] {
+			sub.PendingOccRows = append(sub.PendingOccRows, r)
 		}
 		if r.OccurrenceSeq > maxExamined {
 			maxExamined = r.OccurrenceSeq
@@ -552,10 +563,7 @@ func (e *Engine) applyOccurrenceEval(sub *Subscription, snap EvalSnapshot, isReg
 		maxExamined = snap.LatestOccurrenceSeq
 	}
 	sub.ExaminedThrough = maxExamined
-
-	if len(newRows) > 0 {
-		sub.PendingOccRows = append(sub.PendingOccRows, newRows...)
-	}
+	slices.SortStableFunc(sub.PendingOccRows, func(a, b Row) int { return cmp.Compare(a.OccurrenceSeq, b.OccurrenceSeq) })
 
 	if len(sub.PendingOccRows) == 0 {
 		if snap.EndOfOutput {
@@ -722,23 +730,10 @@ func (e *Engine) terminateLocked(sub *Subscription, reason TerminalReason) {
 }
 
 func (e *Engine) updateDueTime(sub *Subscription, snap EvalSnapshot) {
-	if !sub.Analysis.HasClockInput {
-		sub.DueAt = nil
-		return
+	sub.DueAt = nil
+	if dueAt, ok := ComputeDueTime(sub.Analysis.ClockComparisons, snap); ok {
+		sub.DueAt = &dueAt
 	}
-	dueAt, ok := ComputeDueTime(
-		sub.Analysis.ClockComparisons,
-		snap.ClockRows,
-		snap.NextGeneratedDue,
-		snap.WallClock,
-		snap.MonoClock,
-		sub.AnchorTime,
-	)
-	if !ok {
-		sub.DueAt = nil
-		return
-	}
-	sub.DueAt = &dueAt
 }
 
 func satisfiedRows(snap EvalSnapshot) ([]Row, bool) {

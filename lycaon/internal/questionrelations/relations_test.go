@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -434,71 +436,65 @@ func TestGrantFilteredEventsHaveNoHiddenGapsAndTaskWatermarksSurvivePruning(t *t
 	}
 }
 
-func TestElapsedAndCalendarTimeRelations(t *testing.T) {
+func TestElapsedCountsFromTheSubscription(t *testing.T) {
 	base := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)
-
-	oneShot := questionrelations.ReadElapsed(questionrelations.ReaderContext{Now: func() time.Time { return base }})
-	if len(oneShot) != 1 || oneShot[0].Ms != 0 {
-		t.Fatalf("one-shot elapsed = %+v, want [{Ms:0}]", oneShot)
-	}
-	sub := questionrelations.ReadElapsed(questionrelations.ReaderContext{
-		Now:          func() time.Time { return base.Add(1500 * time.Millisecond) },
-		ElapsedSince: base,
-	})
-	if len(sub) != 1 || sub[0].Ms != 1500 {
-		t.Fatalf("subscription elapsed = %+v, want [{Ms:1500}]", sub)
-	}
-
-	badShapes := []questionrelations.CalendarQueryShape{
-		{Mode: "change", Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeHasRange: true, Times: []string{"09:00"}},
-		{Mode: "occurrence", TimeUnconstrained: true},
-		{Mode: "occurrence", Zones: []string{"UTC", "Europe/Berlin"}, Times: []string{"09:00"}},
-		{Mode: "occurrence", Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00", "09:00"}},
-	}
-	for i, s := range badShapes {
-		_, _, _, err := questionrelations.ValidateCalendarShape(s, "UTC")
-		var ref *questionrelations.CalendarRefusalError
-		if !errors.As(err, &ref) || ref.Reason != questionrelations.RefusalTimeShape {
-			t.Fatalf("badShapes[%d] err = %v, want time_shape refusal", i, err)
+	for since, want := range map[time.Time]int64{{}: 0, base: 0, base.Add(-1500 * time.Millisecond): 1500, base.Add(time.Second): 0} {
+		rows := questionrelations.ReadElapsed(questionrelations.ReaderContext{Clock: questionrelations.Clock{Now: base, Since: since}})
+		if len(rows) != 1 || rows[0].Ms != want {
+			t.Errorf("elapsed since %v = %+v, want %d", since, rows, want)
 		}
 	}
-	if _, _, _, err := questionrelations.ValidateCalendarShape(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Times: []string{"01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00"},
-	}, "UTC"); err != nil {
-		t.Fatalf("8 time literals should be admitted, got %v", err)
-	}
+}
 
-	gapRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"02:15", "02:45"},
-		DateFilter: func(d string) bool {
-			return d == "2026-03-08"
-		},
-	}, "UTC", time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC), time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate spring-forward gap", err)
+// Over a zone's changes of offset, every wall-clock minute is due exactly once,
+// at the instant the timer rules give it, and consecutive bounds neither repeat
+// nor drop one.
+func TestCalendarMinutesAreDueOnce(t *testing.T) {
+	for zone, around := range map[string]time.Time{
+		"America/New_York":    time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC),
+		"Europe/Berlin":       time.Date(2026, 10, 25, 1, 0, 0, 0, time.UTC),
+		"Australia/Lord_Howe": time.Date(2026, 4, 4, 15, 0, 0, 0, time.UTC),
+		"Pacific/Apia":        time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC),
+		"UTC":                 time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC),
+	} {
+		_, loc, err := questionrelations.Zone(zone)
+		testutil.FailErr(t, zone, err)
+		from, until := around.Add(-30*time.Hour), around.Add(30*time.Hour)
+		read := func(after, until time.Time) []recordrelations.CalendarRow {
+			rows, err := questionrelations.ReadCalendar(questionrelations.ReaderContext{
+				Clock: questionrelations.Clock{Now: until, Zone: zone, After: after, Until: until},
+			}, recordrelations.Request{})
+			testutil.FailErr(t, "read "+zone, err)
+			return rows
+		}
+		whole := read(from, until)
+		first, last := questionrelations.LastDueMinute(loc, from), questionrelations.LastDueMinute(loc, until)
+		if int64(len(whole)) != last-first {
+			t.Errorf("%s: %d minutes became due, want every number from %d to %d", zone, len(whole), first+1, last)
+		}
+		var steps []recordrelations.CalendarRow
+		for at := from; at.Before(until); at = at.Add(17 * time.Minute) {
+			steps = append(steps, read(at, minTime(at.Add(17*time.Minute), until))...)
+		}
+		if !slices.Equal(whole, steps) {
+			t.Errorf("%s: %d minutes in steps, %d at once", zone, len(steps), len(whole))
+		}
+		for i, row := range whole {
+			wall, err := time.Parse("2006-01-02 15:04", row.Date+" "+row.Time)
+			testutil.FailErr(t, "parse row", err)
+			due := watch.ResolveLocalWallMinute(loc, wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute())
+			if row.Seq != first+1+int64(i) || row.At != due.Format(time.RFC3339) || row.Epoch != zone || row.Zone != zone {
+				t.Fatalf("%s: row %d = %+v, due %v", zone, i, row, due)
+			}
+		}
 	}
-	if len(gapRows) != 1 || gapRows[0].Row.Time != "02:45" || gapRows[0].DueAt != time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) {
-		t.Fatalf("spring-forward coalesced row = %+v, want single 02:45 due at 2026-03-08T07:00:00Z", gapRows)
-	}
+}
 
-	fallRows, err := questionrelations.GenerateCalendarOccurrences(questionrelations.CalendarQueryShape{
-		Mode:  "occurrence",
-		Zones: []string{"America/New_York"},
-		Times: []string{"01:30"},
-		DateFilter: func(d string) bool {
-			return d == "2026-11-01"
-		},
-	}, "UTC", time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC), time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), 5)
-	if err != nil {
-		testutil.FailErr(t, "generate fall-back", err)
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
 	}
-	if len(fallRows) != 1 || fallRows[0].DueAt != time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC) {
-		t.Fatalf("fall-back row = %+v, want single fire at first instance 2026-11-01T05:30:00Z", fallRows)
-	}
+	return b
 }
 
 func TestCatalogExcludesInternalReaders(t *testing.T) {

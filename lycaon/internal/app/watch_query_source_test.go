@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -42,7 +44,14 @@ type watchReadFixture struct {
 	catalog   sqlshape.CatalogView
 	evaluator *appWatchQueryEvaluator
 	route     queryengine.RouteContext
+	clock     *steppedClock
 }
+
+// steppedClock moves only when a test moves it.
+type steppedClock struct{ now time.Time }
+
+func (c *steppedClock) Now() time.Time      { return c.now }
+func (c *steppedClock) Mono() time.Duration { return time.Duration(c.now.UnixNano()) }
 
 func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.Readers, kinds ...recordrelations.Kind) *watchReadFixture {
 	t.Helper()
@@ -79,7 +88,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 	}
 
 	f := &watchReadFixture{
-		store: store, boundary: boundary, catalog: queryengine.NewRecordRelationsCatalog(queryengine.CatalogAdapterOptions{}),
+		store: store, boundary: boundary, catalog: newWatchCatalog(), clock: &steppedClock{now: time.Date(2026, 3, 6, 12, 0, 0, 0, time.UTC)},
 		route: queryengine.RouteContext{ProjectID: proj.ID, SessionID: sess.ID, OwnerID: sess.ID, Role: "coordinator", VisibilityFingerprint: watchFingerprint},
 		tools: tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: sess.ID, RootSessionID: sess.ID, Agent: "coordinator"},
@@ -108,7 +117,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 
 func (f *watchReadFixture) newEvaluator() *appWatchQueryEvaluator {
 	return newAppWatchQueryEvaluator(appWatchEvaluatorConfig{
-		hostDB: f.store, catalog: f.catalog,
+		hostDB: f.store, catalog: f.catalog, clock: f.clock,
 		open: func(ctx context.Context, _ queryengine.RouteContext) (*watchSource, error) {
 			return newWatchSource(ctx, f.tools, f.boundary)
 		},
@@ -184,6 +193,59 @@ func subscribableRelations() []recordrelations.Relation {
 	return out
 }
 
+// watchedSource is one relation a session may subscribe to, or one kind of a
+// relation that needs its kind fixed.
+type watchedSource struct {
+	recordrelations.Relation
+	spec   sqlshape.RelationSpec
+	kind   string
+	inputs []sqlshape.RevisionInput
+}
+
+func watchedSources(t *testing.T) []watchedSource {
+	t.Helper()
+	catalog := newWatchCatalog()
+	var out []watchedSource
+	for _, relation := range subscribableRelations() {
+		spec, ok := catalog.LookupRelation("main", string(relation.Name))
+		if !ok {
+			t.Fatalf("no watch contract for %s", relation.Name)
+		}
+		source := watchedSource{Relation: relation, spec: spec, inputs: spec.RevisionInputs}
+		if !spec.QuestionRelation {
+			out = append(out, source)
+		}
+		for _, kind := range slices.Sorted(maps.Keys(spec.Kinds)) {
+			source.kind, source.inputs = kind, slices.Concat(spec.RevisionInputs, spec.Kinds[kind].RevisionInputs)
+			out = append(out, source)
+		}
+	}
+	return out
+}
+
+func (s watchedSource) String() string { return strings.TrimSuffix(string(s.Name)+"/"+s.kind, "/") }
+
+// from is the FROM clause that fixes what a watch of the source has to fix.
+func (s watchedSource) from() string {
+	clause := " FROM " + string(s.Name) + " WHERE "
+	switch {
+	case s.kind != "":
+		return clause + "kind = '" + s.kind + "'"
+	case s.spec.Generated:
+		return clause + "time = 'value of Time'"
+	default:
+		return clause + "1 = 1"
+	}
+}
+
+func (f *watchReadFixture) watch(source watchedSource, columns string) sqlshape.AnalyzeRequest {
+	req := f.request(f.operand(source.Relation), "SELECT "+columns+source.from())
+	if source.spec.Generated {
+		req.Mode = sqlshape.ModeOccurrence
+	}
+	return req
+}
+
 // rowIdentity holds, by row field, the values that make a row the session's own.
 type rowIdentity map[string]string
 
@@ -201,14 +263,18 @@ func oneRowReaders(untrusted bool, during func() ([]recordrelations.Incomplete, 
 				continue
 			}
 			result := field.Type().Out(0)
-			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			field.Set(reflect.MakeFunc(field.Type(), func(args []reflect.Value) []reflect.Value {
 				var gaps []recordrelations.Incomplete
 				var err error
 				if during != nil {
 					gaps, err = during()
 				}
 				rows := reflect.MakeSlice(result, 1, 1)
-				fillRow(rows.Index(0), identity, untrusted)
+				row := maps.Clone(identity)
+				if kind, ok := args[1].Interface().(recordrelations.Request).Equal["kind"].(string); ok {
+					row["Kind"] = kind
+				}
+				fillRow(rows.Index(0), row, untrusted)
 				return []reflect.Value{rows, reflect.ValueOf(gaps), reflect.ValueOf(&err).Elem()}
 			}))
 		}
@@ -250,10 +316,10 @@ func fillRow(row reflect.Value, identity rowIdentity, untrusted bool) {
 // rows for every relation the catalog lets a session subscribe to.
 func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
-	for _, relation := range subscribableRelations() {
-		t.Run(string(relation.Name), func(t *testing.T) {
-			database, statement := f.operand(relation), "SELECT * FROM "+string(relation.Name)
-			snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(database, statement)))
+	for _, relation := range watchedSources(t) {
+		t.Run(relation.String(), func(t *testing.T) {
+			req := f.watch(relation, "*")
+			snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, req))
 			testutil.FailErr(t, "evaluate", err)
 			watched := make([][]sqlshape.ParamValue, len(snap.Rows))
 			for i, row := range snap.Rows {
@@ -262,7 +328,7 @@ func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 					t.Errorf("row persistable = %v, catalog says %v", row.Persistable, relation.Persistable)
 				}
 			}
-			managed := f.managedRows(t, database, statement)
+			managed := f.managedRows(t, req.Database, req.SQL)
 			if len(managed) == 0 || !snap.Complete {
 				t.Fatalf("managed rows = %d, complete = %v; the comparison needs data", len(managed), snap.Complete)
 			}
@@ -277,27 +343,27 @@ func TestWatchAndManagedReadsReturnTheSameRows(t *testing.T) {
 // it cannot be mistaken for an empty relation.
 func TestWatchRefusesRelationsWithoutAnOwner(t *testing.T) {
 	f := newWatchReadFixture(t, noReaders, recordrelations.Kinds...)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range watchedSources(t) {
 		if _, builtin := map[recordrelations.Name]bool{"git_refs": true, "git_status": true}[relation.Name]; builtin {
 			continue
 		}
-		_, refusal := f.admit(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
+		_, refusal := f.admit(t, f.watch(relation, "*"))
 		if refusal == nil || refusal.CatalogReason != sqlshape.NonWatchableWithheld {
-			t.Errorf("%s: refusal = %+v, want withheld", relation.Name, refusal)
+			t.Errorf("%s: refusal = %+v, want withheld", relation, refusal)
 		}
 	}
 }
 
 // A profile's records reach limits its watches exactly as it limits queries.
 func TestWatchKeepsRecordKindsWithheld(t *testing.T) {
-	for _, relation := range subscribableRelations() {
+	for _, relation := range watchedSources(t) {
 		kinds := slices.DeleteFunc(slices.Clone(recordrelations.Kinds), func(kind recordrelations.Kind) bool { return kind == relation.Kind })
 		if relation.Database != recordrelations.RecordsDatabase || relation.Kind == recordrelations.RootKind {
 			continue
 		}
-		t.Run(string(relation.Name), func(t *testing.T) {
+		t.Run(relation.String(), func(t *testing.T) {
 			f := newWatchReadFixture(t, oneRowReaders(false, nil), kinds...)
-			_, refusal := f.admit(t, f.request("$db/records.db", "SELECT * FROM "+string(relation.Name)))
+			_, refusal := f.admit(t, f.watch(relation, "*"))
 			if refusal == nil || refusal.CatalogReason != sqlshape.NonWatchableWithheld {
 				t.Fatalf("refusal = %+v, want withheld", refusal)
 			}
@@ -314,16 +380,16 @@ func TestWatchNeverTreatsAFailedOrPartialReadAsComplete(t *testing.T) {
 		"partial": func() ([]recordrelations.Incomplete, error) { return oneGap(), nil },
 	} {
 		f := newWatchReadFixture(t, oneRowReaders(false, during), recordrelations.Kinds...)
-		for _, relation := range subscribableRelations() {
+		for _, relation := range watchedSources(t) {
 			if relation.Name == "git_refs" || relation.Name == "git_status" {
 				continue
 			}
-			t.Run(name+"/"+string(relation.Name), func(t *testing.T) {
-				statement := "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM " + string(relation.Name) + " WHERE 0 = 1)"
-				if name == "failed" {
-					statement = "SELECT * FROM " + string(relation.Name)
+			t.Run(name+"/"+relation.String(), func(t *testing.T) {
+				req := f.watch(relation, "*")
+				if name == "partial" && !relation.spec.Generated {
+					req.SQL = "SELECT 1 WHERE NOT EXISTS (SELECT 1" + relation.from() + " AND 0 = 1)"
 				}
-				snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(f.operand(relation), statement)))
+				snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, req))
 				if err == nil && snap.Complete {
 					t.Fatalf("complete with %d rows", len(snap.Rows))
 				}
@@ -345,15 +411,15 @@ func TestWatchReportsAFailedRootRead(t *testing.T) {
 // Untrusted rows stay marked through the watch.
 func TestWatchRowsKeepTheirTrust(t *testing.T) {
 	f := newWatchReadFixture(t, oneRowReaders(true, nil), recordrelations.Kinds...)
-	for _, relation := range subscribableRelations() {
+	for _, relation := range watchedSources(t) {
 		if len(relation.Untrusted) == 0 {
 			continue
 		}
-		statement := "SELECT " + relation.Untrusted[0] + " FROM " + string(relation.Name)
-		snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, f.request(f.operand(relation), statement)))
-		testutil.FailErr(t, statement, err)
+		req := f.watch(relation, relation.Untrusted[0])
+		snap, err := f.evaluator.Evaluate(t.Context(), f.route, f.subscription(t, req))
+		testutil.FailErr(t, req.SQL, err)
 		if len(snap.Rows) != 1 || !snap.Rows[0].Untrusted {
-			t.Errorf("%s: rows %+v, want one untrusted row", statement, snap.Rows)
+			t.Errorf("%s: rows %+v, want one untrusted row", req.SQL, snap.Rows)
 		}
 	}
 }
@@ -374,15 +440,18 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), recordrelations.Kinds...)
 	advances := int64(0)
-	for _, relation := range subscribableRelations() {
-		for _, input := range relation.Watch.RevisionInputs {
-			sub := f.subscription(t, f.request(f.operand(relation), "SELECT * FROM "+string(relation.Name)))
+	for _, relation := range watchedSources(t) {
+		for _, input := range relation.inputs {
+			if input.Contract == sqlshape.ContractClock {
+				continue
+			}
+			sub := f.subscription(t, f.watch(relation, "*"))
 			snap, err := f.evaluator.Evaluate(ctx, f.route, sub)
 			testutil.FailErr(t, "evaluate", err)
 			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || !ok {
 				t.Fatalf("%s: unchanged basis = %v, %v", relation.Name, ok, err)
 			}
-			if input.Contract == recordrelations.WatchContractTransactional {
+			if input.Contract == sqlshape.ContractTransactional {
 				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
@@ -414,10 +483,10 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 // other name would never wake.
 func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 	f := newWatchReadFixture(t, noReaders)
-	for _, relation := range subscribableRelations() {
-		for _, input := range relation.Watch.RevisionInputs {
+	for _, relation := range watchedSources(t) {
+		for _, input := range relation.inputs {
 			switch input.Contract {
-			case recordrelations.WatchContractTransactional:
+			case sqlshape.ContractTransactional:
 				var name string
 				err := f.store.QueryRowContext(t.Context(), `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1`, input.Table).Scan(&name)
 				if errors.Is(err, sql.ErrNoRows) {
@@ -425,7 +494,7 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 				} else {
 					testutil.FailErr(t, "schema", err)
 				}
-			case recordrelations.WatchContractObserved:
+			case sqlshape.ContractObserved:
 				if !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool { return slices.Contains(observedStoresForEvent(topic), input.Store) }) {
 					t.Errorf("%s: no event advances %s", relation.Name, input.Store)
 				}

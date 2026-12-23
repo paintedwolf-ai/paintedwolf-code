@@ -19,6 +19,9 @@ const (
 	MaxConcurrentAgentPer = 2
 	MaxConsecutiveSQLFail = 3
 	DefaultHandleLifetime = 7 * 24 * time.Hour
+	// MaxGeneratedDays is how far ahead a generated relation is searched for its
+	// next row. It covers a date that comes once a year.
+	MaxGeneratedDays = 400
 )
 
 // retryDelays is the backoff of an evaluation that did not commit. A read that
@@ -181,9 +184,6 @@ type Row struct {
 	OccurrenceEpoch string                `json:"occurrence_epoch,omitempty"`
 	OccurrenceSeq   int64                 `json:"occurrence_seq,omitempty"`
 	DueInstant      *time.Time            `json:"due_instant,omitempty"`
-	StoredWall      *time.Time            `json:"stored_wall,omitempty"`
-	StoredMono      *time.Duration        `json:"stored_mono,omitempty"`
-	Enrichment      map[string]any        `json:"enrichment,omitempty"`
 }
 
 // BranchResult holds one branch's rows and completeness for UNION/UNION ALL in satisfied mode.
@@ -204,18 +204,26 @@ type EvalSnapshot struct {
 	ViewDigests           map[string]string
 	AttachmentIDs         map[string]string
 	WallClock             time.Time
-	MonoClock             time.Duration
 	// Occurrence metadata at this snapshot.
 	OccurrenceEpoch     string
 	OldestRetainedSeq   int64
 	LatestOccurrenceSeq int64
 	HasMorePages        bool
 	EndOfOutput         bool
-	// Produced clock rows (including rows filtered out by other WHERE predicates)
-	// so due-time calculation covers every produced row (SD21 §8).
-	ClockRows []Row
-	// NextGeneratedDue is the next due instant for a generated relation (calendar).
-	NextGeneratedDue *time.Time
+	// ClockValues holds every value of the clock columns the statement compares,
+	// also those of rows that its other conditions leave out.
+	ClockValues []ClockValue
+	// NextGenerated is when a generated relation next has a row of the
+	// statement. Without one, GeneratedUntil is how far the search went.
+	NextGenerated  time.Time
+	GeneratedUntil time.Time
+}
+
+// ClockValue is one value of a clock column, read at the snapshot's WallClock.
+type ClockValue struct {
+	Relation string
+	Column   string
+	Ms       int64
 }
 
 // OccurrenceWatermark captures an occurrence relation's state at registration.
@@ -223,7 +231,7 @@ type OccurrenceWatermark struct {
 	Epoch             string
 	LatestSeq         int64
 	OldestRetainedSeq int64
-	OpenKeys          []int64 // for --since open
+	OpenSeqs          []int64 // for --since open
 }
 
 // RouteContext identifies the recipient's authority and visibility scope.
@@ -249,9 +257,6 @@ type SourceEvaluator interface {
 	OpenWatermark(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (WatermarkSource, error)
 	Evaluate(ctx context.Context, route RouteContext, sub *Subscription) (EvalSnapshot, error)
 	ValidateBasis(ctx context.Context, route RouteContext, snap EvalSnapshot) (bool, error)
-	// CheckKnownKeys optionally checks whether bound unique key values exist in
-	// the preview snapshot (SD21 §5b).
-	CheckKnownKeys(ctx context.Context, route RouteContext, req sqlshape.AnalyzeRequest, analysis *sqlshape.Analysis) (map[string]bool, error)
 }
 
 // WatermarkSource reads one registration watermark. Read runs inside the

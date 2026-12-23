@@ -77,27 +77,22 @@ var (
 
 // WatchRevisionInput declares one revision input advancing a watchable relation.
 type WatchRevisionInput struct {
-	Store         string        `yaml:"store"`
-	Table         string        `yaml:"table,omitempty"`
-	Contract      WatchContract `yaml:"contract"`
-	ClockColumn   string        `yaml:"clock_column,omitempty"`
-	ClockKind     string        `yaml:"clock_kind,omitempty"` // wall | monotonic
-	StoredInstant string        `yaml:"stored_instant,omitempty"`
-	Generated     bool          `yaml:"generated,omitempty"`
+	Store    string        `yaml:"store"`
+	Table    string        `yaml:"table,omitempty"`
+	Contract WatchContract `yaml:"contract"`
+	// ClockColumn is a duration in milliseconds that the reader counts up to
+	// the evaluation's reading of time.
+	ClockColumn string `yaml:"clock_column,omitempty"`
+	Generated   bool   `yaml:"generated,omitempty"`
 }
 
-// WatchSinceOpen declares how --since open replays open occurrences.
+// WatchSinceOpen declares which occurrences --since open replays: those of one
+// kind whose StateKey names a row of StateRelation in OpenState.
 type WatchSinceOpen struct {
 	EventValue    string `yaml:"event_value"`
 	StateRelation Name   `yaml:"state_relation"`
 	StateKey      string `yaml:"state_key"`
-}
-
-// WatchEnrich declares a presentation-time enrichment link.
-type WatchEnrich struct {
-	Column         string `yaml:"column"`
-	TargetRelation Name   `yaml:"target_relation"`
-	TargetColumn   string `yaml:"target_column"`
+	OpenState     string `yaml:"open_state"`
 }
 
 // WatchKey declares one unique key on a watchable relation.
@@ -110,28 +105,24 @@ type WatchKey struct {
 // WatchKindEntry declares one kind value on a question relation (tasks, events, requirements).
 type WatchKindEntry struct {
 	Kind                string               `yaml:"kind"`
-	Roles               []string             `yaml:"roles,omitempty"`
 	RevisionInputs      []WatchRevisionInput `yaml:"revision_inputs,omitempty"`
-	PermissionKind      Kind                 `yaml:"permission_kind,omitempty"`
 	InapplicableColumns []string             `yaml:"inapplicable_columns,omitempty"`
 }
 
 // Watch is the closed watch: metadata block on a record relation catalog entry.
 type Watch struct {
-	Kind               WatchKind              `yaml:"kind,omitempty"`
-	UnwatchableReason  WatchUnwatchableReason `yaml:"unwatchable_reason,omitempty"`
-	RevisionInputs     []WatchRevisionInput   `yaml:"revision_inputs,omitempty"`
-	Coalesce           string                 `yaml:"coalesce,omitempty"` // "" | "newest"
-	SubscriptionScoped bool                   `yaml:"subscription_scoped,omitempty"`
-	RevisionScope      WatchScope             `yaml:"revision_scope,omitempty"`
-	OccurrenceKey      string                 `yaml:"occurrence_key,omitempty"`
-	Epoch              string                 `yaml:"epoch,omitempty"`
-	Retention          int                    `yaml:"retention,omitempty"`
-	SinceOpen          *WatchSinceOpen        `yaml:"since_open,omitempty"`
-	Enrich             []WatchEnrich          `yaml:"enrich,omitempty"`
-	Keys               []WatchKey             `yaml:"keys,omitempty"`
-	SnapshotScoped     []string               `yaml:"snapshot_scoped,omitempty"`
-	Kinds              []WatchKindEntry       `yaml:"kinds,omitempty"`
+	Kind              WatchKind              `yaml:"kind,omitempty"`
+	UnwatchableReason WatchUnwatchableReason `yaml:"unwatchable_reason,omitempty"`
+	RevisionInputs    []WatchRevisionInput   `yaml:"revision_inputs,omitempty"`
+	Coalesce          string                 `yaml:"coalesce,omitempty"` // "" | "newest"
+	RevisionScope     WatchScope             `yaml:"revision_scope,omitempty"`
+	OccurrenceKey     string                 `yaml:"occurrence_key,omitempty"`
+	Epoch             string                 `yaml:"epoch,omitempty"`
+	Retention         int                    `yaml:"retention,omitempty"`
+	SinceOpen         *WatchSinceOpen        `yaml:"since_open,omitempty"`
+	Keys              []WatchKey             `yaml:"keys,omitempty"`
+	SnapshotScoped    []string               `yaml:"snapshot_scoped,omitempty"`
+	Kinds             []WatchKindEntry       `yaml:"kinds,omitempty"`
 }
 
 func (w *Watch) validate() error {
@@ -166,9 +157,6 @@ func (w *Watch) validate() error {
 		if w.Kind == WatchKindOccurrence && inp.Contract == WatchContractObserved {
 			return errors.New("occurrence relation cannot use observed revision_input")
 		}
-		if inp.Contract == WatchContractClock && inp.ClockKind != "" && inp.ClockKind != "wall" && inp.ClockKind != "monotonic" {
-			return fmt.Errorf("unknown watch clock_kind %q", inp.ClockKind)
-		}
 	}
 	if w.Kind == WatchKindOccurrence {
 		if w.OccurrenceKey == "" || w.Epoch == "" {
@@ -189,9 +177,6 @@ func (w *Watch) validate() error {
 	for _, ke := range w.Kinds {
 		if ke.Kind == "" {
 			return errors.New("watch.kinds entry requires kind")
-		}
-		if ke.PermissionKind != "" && !ValidKind(ke.PermissionKind) {
-			return fmt.Errorf("watch.kinds %q: unknown permission_kind %q", ke.Kind, ke.PermissionKind)
 		}
 	}
 	return nil
@@ -217,10 +202,8 @@ func (w *Watch) namedColumns() []string {
 		cols = append(cols, k.Columns...)
 	}
 	cols = append(cols, w.SnapshotScoped...)
-	for _, e := range w.Enrich {
-		if e.Column != "" {
-			cols = append(cols, e.Column)
-		}
+	if w.SinceOpen != nil {
+		cols = append(cols, w.SinceOpen.StateKey)
 	}
 	for _, ke := range w.Kinds {
 		cols = append(cols, ke.InapplicableColumns...)
