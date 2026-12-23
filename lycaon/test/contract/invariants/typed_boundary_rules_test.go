@@ -164,7 +164,7 @@ func TestTextBoundaryRules(t *testing.T) {
 		catalogPair("rust-error-text-not-discriminator", "lycaon/internal/added/native/src/lib.rs", 2, "lycaon/internal/added/native/src/lib.rs:busy",
 			"fn busy(err: DeviceError) -> bool {\n    err.to_string().contains(\"busy\")\n}\n",
 			"fn busy(err: DeviceError) -> bool {\n    err.code() == Code::Busy\n}\n", map[string]string{
-				crash: "", "lycaon/internal/added/native/Cargo.toml": "", "lycaon-den/src-tauri/src/lib.rs": "",
+				crash: "// device errors\n", "lycaon/internal/added/native/Cargo.toml": "", "lycaon-den/src-tauri/src/lib.rs": "",
 			}),
 	})
 	const rule = "lycaon/config/packs/example/rules/reply.yaml"

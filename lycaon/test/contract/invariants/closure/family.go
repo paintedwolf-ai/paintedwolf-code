@@ -238,7 +238,7 @@ func scannerAssetsLiveWhereTheHostReadsThem(r *invariants.Run) {
 	exists := func(rel string) bool { _, err := os.Stat(r.Path(rel)); return err == nil }
 	for _, f := range r.Tree("lycaon/config/packs/painted-wolf", ".yaml") {
 		if at := strings.Index(f.Text(), "requires_scanners:"); strings.HasSuffix(f.Rel, "extension.yaml") && at >= 0 {
-			r.ReportInput(invariants.TextSite(packs+"/"+f.Rel, f.Text(), at, "requires_scanners"), "stock pack %s ships requires_scanners", f.Rel)
+			r.ReportInput(invariants.TextSite("lycaon/config/packs/painted-wolf/"+f.Rel, f.Text(), at, "requires_scanners"), "stock pack %s ships requires_scanners", f.Rel)
 		}
 	}
 	for _, e := range r.Entries("lycaon/config/packs") {
