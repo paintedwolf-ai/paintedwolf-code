@@ -1,11 +1,13 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -69,6 +71,10 @@ func (root *credentialRoot) takeUnconfirmedLocked() []string {
 		}
 	}
 	clear(root.unconfirmed)
+	// A folder comes before what it holds.
+	slices.SortFunc(paths, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), cmp.Compare(a, b))
+	})
 	return paths
 }
 
@@ -83,7 +89,16 @@ func (s credentialScanner) reread(ctx context.Context, root *credentialRoot, pat
 	defer release()
 	batch := s.newBatch(root, stats)
 	defer func() { err = errors.Join(err, batch.commit()) }()
+	held := make(map[string]bool, len(paths))
 	for _, rel := range paths {
+		held[rel] = root.evidence.Has(rel)
+	}
+	for _, rel := range paths {
+		// Listing its folder can retire a name that still opens: a file system
+		// may take the old spelling of a renamed entry for the new one.
+		if held[rel] && !root.evidence.Has(rel) {
+			continue
+		}
 		if err := s.rereadPath(ctx, root, handle, info, rel, batch); err != nil {
 			return err
 		}
