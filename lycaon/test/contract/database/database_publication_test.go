@@ -60,15 +60,15 @@ func exerciseDatabaseJournal(t *testing.T, tc tools.ToolContext, owner native.Ex
 				defer revoke(false)
 			}
 			var held, released bool
-			enter := func(root string, paths []string) (func(), bool) {
+			enter := func(root string, paths []string) (func(), error) {
 				if root != dir || len(paths) != len(preview.Hunks) || paths[0] != preview.Hunks[0].Path || paths[1] != preview.Hunks[1].Path {
 					t.Fatal("wrong checkpoint targets")
 				}
 				if mode == "history-changed" {
-					return nil, false
+					return nil, workspace.ErrStale
 				}
 				held = true
-				return func() { held = false; released = true }, true
+				return func() { held = false; released = true }, nil
 			}
 			n, unknown, err := owner.PublishDatabaseChanges(tc, entry, enter)(publishCtx, op, preview, bases, func(prepared []string) error {
 				if !held {

@@ -131,7 +131,7 @@ func databaseRoutes() map[string]func(context.Context, Invocation) error {
 			return err
 		},
 		"receipt": func(ctx context.Context, in Invocation) error {
-			in.Args = []string{mainPath}
+			in.Args, in.Binding = []string{mainPath}, "review"
 			_, err := Receipt(ctx, in)
 			return err
 		},

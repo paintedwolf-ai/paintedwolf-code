@@ -130,6 +130,10 @@ func moveTable(t *testing.T, e *workerHistoryTestEnv, table string) {
 	t.Helper()
 	_, err := e.sqlDB.ExecContext(t.Context(), "ALTER TABLE "+table+" RENAME TO "+table+"_moved")
 	testutil.FailErr(t, "move "+table, err)
+	t.Cleanup(func() {
+		_, err := e.sqlDB.ExecContext(context.Background(), "ALTER TABLE "+table+"_moved RENAME TO "+table)
+		testutil.FailErr(t, "restore "+table, err)
+	})
 }
 
 // ledgerTables lists the tables of the chat's private ledger.

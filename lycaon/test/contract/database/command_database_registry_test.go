@@ -610,7 +610,7 @@ func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, 
 	}
 	var journalID string
 	for range 2 {
-		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), bool) { return func() {}, true }))
+		applied, err := owner.Decide(ctx, item.Intent.PlanID, item.Digest, true, revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), error) { return func() {}, nil }))
 		if err != nil || applied.State != "applied" || len(applied.JournalIDs) != 1 {
 			t.Fatalf("bad disposition %+v: %v", applied, err)
 		}

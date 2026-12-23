@@ -18,11 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -173,7 +173,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 }
 
 // namespaceCodes are the refusals whose recovery the live resolver supplies.
-var namespaceCodes = []string{projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseNameUnknownCode, projectpaths.DatabasePrivatePathCode, string(pythonruntime.StopDatabaseProtected)}
+var namespaceCodes = []string{policycode.CommandDatabaseOperandProtected.String(), policycode.CommandDatabaseNameUnknown.String(), policycode.CommandDatabasePrivatePath.String(), policycode.PythonDatabaseProtected.String()}
 
 // observeNamespaceSteps records the next steps each namespace refusal resolved.
 func observeNamespaceSteps(t *testing.T) *[]oar.ResolvedSteps {
@@ -203,17 +203,17 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 		script, code string
 		access       projectpaths.DatabaseAccess
 	}{
-		{`cat "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
-		{`od -c "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
-		{`wc -l "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
-		{`cp "$db/django.db" copy.db`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseCopy},
-		{`tar -cf a.tar "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseCopy},
-		{`rm "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseWrite},
-		{`ls -l "$db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseMetadata},
-		{`realpath "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseResolve},
-		{`cat "$db/djnago.db"`, projectpaths.DatabaseNameUnknownCode, ""},
-		{`sqlite3 "$db/djnago.db" .tables`, projectpaths.DatabaseNameUnknownCode, ""},
-		{`cat ` + toolreach.QuoteProgram([]string{filepath.Join(private, "x.sqlite")}), projectpaths.DatabasePrivatePathCode, ""},
+		{`cat "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseRawRead},
+		{`od -c "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseRawRead},
+		{`wc -l "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseRawRead},
+		{`cp "$db/django.db" copy.db`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseCopy},
+		{`tar -cf a.tar "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseCopy},
+		{`rm "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseWrite},
+		{`ls -l "$db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseMetadata},
+		{`realpath "$db/django.db"`, policycode.CommandDatabaseOperandProtected.String(), projectpaths.DatabaseResolve},
+		{`cat "$db/djnago.db"`, policycode.CommandDatabaseNameUnknown.String(), ""},
+		{`sqlite3 "$db/djnago.db" .tables`, policycode.CommandDatabaseNameUnknown.String(), ""},
+		{`cat ` + toolreach.QuoteProgram([]string{filepath.Join(private, "x.sqlite")}), policycode.CommandDatabasePrivatePath.String(), ""},
 	}
 	type outcome struct {
 		code   string
@@ -257,7 +257,7 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 				}
 				got.calls = append(got.calls, n.runOffered(t, call))
 			}
-			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
+			if tc.code == policycode.CommandDatabaseOperandProtected.String() && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
 			// Verify the live recovery resolver and frozen RedirectPublication
@@ -291,7 +291,7 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 	testutil.FailErr(t, "external launch", err)
 	var launchOut command.ProgramOutcome
 	testutil.FailErr(t, "decode launch", json.Unmarshal([]byte(raw), &launchOut))
-	if launchOut.Refusal == nil || launchOut.Refusal.Code != projectpaths.DatabaseOperandProtectedCode || launchOut.Refusal.Details[string(projectpaths.DatabaseLaunch)] != true || launchOut.CompletedEffects != 0 || launchOut.Refusal.DeliveryFailure != nil {
+	if launchOut.Refusal == nil || launchOut.Refusal.Code != policycode.CommandDatabaseOperandProtected.String() || launchOut.Refusal.Details[string(projectpaths.DatabaseLaunch)] != true || launchOut.CompletedEffects != 0 || launchOut.Refusal.DeliveryFailure != nil {
 		t.Fatalf("external launch: outcome=%+v refusal=%+v", launchOut, launchOut.Refusal)
 	}
 	if len(*steps) != 1 || (*steps)[0].Err != nil || len((*steps)[0].Calls) == 0 {
@@ -380,7 +380,7 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		} {
 			out, err := run("import os\n" + attempt + "\n")
 			refusal, refused := guidance.RefusalFromError(err)
-			if out.Stop == nil || out.Stop.Code != pythonruntime.StopDatabaseProtected || refused && refusal.Code() != string(pythonruntime.StopDatabaseProtected) {
+			if out.Stop == nil || out.Stop.Code != policycode.PythonDatabaseProtected || refused && refusal.Code() != policycode.PythonDatabaseProtected {
 				t.Fatalf("%s %s: stop=%+v err=%v", mode, attempt, out.Stop, err)
 			}
 			if len(*steps) != 1 || (*steps)[0].Err != nil || len((*steps)[0].Calls) == 0 {
