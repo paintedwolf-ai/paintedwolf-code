@@ -312,7 +312,7 @@ func (s *Source) readSummaryHit(ctx context.Context, k key, layout sourceLayout)
 	e := el.Value.(*entry)
 	if e.module.exports.file.Digest != k.file.Digest || e.module.exports.file.Size != k.file.Size {
 		c.mu.Unlock()
-		return nil, true, errSourceChanged
+		return nil, true, ErrSourceChanged
 	}
 	e.refs++
 	c.stats.ModuleHits++
@@ -364,7 +364,7 @@ func (s *Source) readSummaryPass(ctx context.Context, k key, layout sourceLayout
 		return nil, err
 	}
 	if m.exports.file.Digest != k.file.Digest || m.exports.file.Size != k.file.Size {
-		return nil, errSourceChanged
+		return nil, ErrSourceChanged
 	}
 	m.work = max(scratch, analysis)
 	nodes, size := m.sites.nodes, m.exports.file.Size

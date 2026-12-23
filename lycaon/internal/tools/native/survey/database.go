@@ -36,7 +36,8 @@ type DatabaseView struct {
 	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
 	MaxFiles           int
-	files              map[string]databaseCapture
+	files              map[string]*databaseCapture
+	held               *heldText
 	loaded             bool
 	narrow             map[string]error
 	prefixes           map[string]prefixListing
@@ -268,10 +269,9 @@ func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.Fil
 }
 
 func (v *DatabaseView) resetScan() {
-	for _, s := range v.files {
-		s.close()
-	}
-	v.module.close()
+	h := v.heldText()
+	h.drop(v.files)
+	v.module.close(h)
 	v.files = nil
 	v.loaded = false
 	v.catalogProven = false
@@ -310,7 +310,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 		if err != nil {
 			return nil, false, graph.ErrRevoked
 		}
-		v.files = map[string]databaseCapture{}
+		v.files = map[string]*databaseCapture{}
 		v.narrow = map[string]error{}
 		v.prefixes = map[string]prefixListing{}
 		v.draftsAtPin = drafts
@@ -324,15 +324,15 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 	delete(drafts, "go.mod")
 	res := v.collectScan(ctx, sel, drafts, moduleDraft)
 	if res.revoked {
-		res.closeAdded()
+		res.closeAdded(v.heldText())
 		return nil, false, graph.ErrRevoked
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		res.closeAdded()
+		res.closeAdded(v.heldText())
 		return nil, false, ctxErr
 	}
 	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		res.closeAdded()
+		res.closeAdded(v.heldText())
 		if allowDelayedEpochRetry && !v.catalogProven {
 			return nil, true, nil
 		}
@@ -340,7 +340,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 	}
 	if !initial && !v.catalogProven {
 		if verifyErr := v.verifyContinuation(ctx); verifyErr != nil {
-			res.closeAdded()
+			res.closeAdded(v.heldText())
 			return nil, false, verifyErr
 		}
 	}
@@ -380,7 +380,7 @@ func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files 
 
 type scanCollection struct {
 	files         []graph.File
-	added         map[string]databaseCapture
+	added         map[string]*databaseCapture
 	pinModule     bool
 	moduleBlocked bool
 	partial       bool
@@ -388,11 +388,7 @@ type scanCollection struct {
 	walkErr       error
 }
 
-func (c *scanCollection) closeAdded() {
-	for _, s := range c.added {
-		s.close()
-	}
-}
+func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
 
 // admitEntry decides whether a walked entry is a source file this view can
 // list, and otherwise how the walk continues. The walk visits parents before
@@ -416,7 +412,7 @@ func (v *DatabaseView) admitEntry(e sourcecatalog.Entry) (bool, sourcecatalog.Wa
 
 func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
 	res := scanCollection{
-		added:         map[string]databaseCapture{},
+		added:         map[string]*databaseCapture{},
 		pinModule:     moduleDraft.Absent,
 		moduleBlocked: v.module.blocked,
 	}
@@ -443,9 +439,8 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 			res.partial = true
 			return sourcecatalog.WalkStop
 		}
-		draft := drafts[e.Path]
 		delete(drafts, e.Path)
-		item, isNew, err := v.pin(ctx, e.Path, draft)
+		item, isNew, err := v.pin(ctx, e.Path)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
@@ -469,7 +464,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 			res.partial = true
 			continue
 		}
-		source, isNew, err := v.pin(ctx, name, state)
+		source, isNew, err := v.pin(ctx, name)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
 				res.revoked = true
@@ -486,14 +481,14 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 	return res
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState) (databaseCapture, bool, error) {
+func (v *DatabaseView) pin(ctx context.Context, name string) (*databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
 		return item, false, nil
 	}
 	if _, missing := v.narrow[name]; missing {
-		return databaseCapture{}, false, graph.ErrRevoked
+		return nil, false, graph.ErrRevoked
 	}
-	source, err := v.capture(ctx, name, state)
+	source, err := v.captureHeld(ctx, name)
 	return source, err == nil, err
 }
 
@@ -541,7 +536,11 @@ func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if s.oversized || s.file.Size > graph.MaxFileBytes {
 		return nil, graph.ErrOversized
 	}
-	return []byte(s.text), nil
+	text, _, err := v.load(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(text), nil
 }
 
 func (v *DatabaseView) Header(ctx context.Context, f graph.File) ([]byte, error) {
@@ -549,10 +548,18 @@ func (v *DatabaseView) Header(ctx context.Context, f graph.File) ([]byte, error)
 		return nil, err
 	}
 	s := v.files[f.Path]
-	if s.oversized {
-		return append([]byte(nil), s.header...), nil
+	text, header, err := v.load(ctx, s)
+	if err != nil {
+		return nil, err
 	}
-	return []byte(s.text[:min(len(s.text), graph.MaxHeaderBytes)]), nil
+	if s.oversized {
+		return slices.Clone(header), nil
+	}
+	return []byte(text[:min(len(text), graph.MaxHeaderBytes)]), nil
+}
+
+func (v *DatabaseView) load(ctx context.Context, item *databaseCapture) (string, []byte, error) {
+	return v.heldText().load(ctx, item, func() (*databaseCapture, error) { return v.captureLocked(ctx, item.file.Path) })
 }
 
 func (v *DatabaseView) Close() {

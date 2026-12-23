@@ -9,5 +9,7 @@ type InventoryCapture struct {
 	Digest    string
 	Size      int64
 	Oversized bool
-	Close     func()
+	// Work is the working memory the read needed.
+	Work  int64
+	Close func()
 }

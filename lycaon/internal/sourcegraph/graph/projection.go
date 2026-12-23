@@ -31,7 +31,7 @@ func (c *Cache) BeginProjection(ctx context.Context, rootID string, size int64, 
 	if !c.available(rootID) {
 		return nil, nil, ErrRevoked
 	}
-	a, free, err := c.reserveProjection(ctx, rootID, size, budget)
+	a, free, err := c.reserveProjection(ctx, rootID, size, budget, func() error { return nil })
 	if err != nil {
 		return nil, nil, err
 	}

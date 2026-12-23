@@ -175,6 +175,8 @@ func (b *BufferedBytes) Close() {
 	}
 }
 
+const copyChunk = 32 << 10
+
 // ReadWholeInput gathers a genuinely buffered operand using the same capacity
 // owner as file capture. Admission precedes allocation and growth overlap.
 func (e ExecutionRevisions) ReadWholeInput(ctx context.Context, reader io.Reader, maximum int64) (*BufferedBytes, error) {
@@ -186,13 +188,13 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 	if err != nil {
 		return nil, err
 	}
-	release, err := e.reserveWorking(ctx, 32<<10)
+	release, err := e.reserveWorking(ctx, copyChunk)
 	if err != nil {
 		buffer.Close()
 		return nil, err
 	}
 	defer release()
-	var chunk [32 << 10]byte
+	var chunk [copyChunk]byte
 	readLimit := maximum
 	if readLimit < math.MaxInt64 {
 		readLimit++
@@ -305,7 +307,7 @@ func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.T
 		return sourceview.InventoryCapture{}, err
 	}
 	if maxBytes > 0 && int64(len(raw)) > maxBytes {
-		return e.oversizedInventoryHeader(ctx, textfile.SHA256(raw), int64(len(raw)), raw[:min(len(raw), int(max(int64(0), headerBytes)))], release)
+		return e.oversizedInventoryHeader(ctx, textfile.SHA256(raw), int64(len(raw)), copyChunk, raw[:min(len(raw), int(max(int64(0), headerBytes)))], release)
 	}
 	revision, err := publishedSourceRevision(resolved, raw)
 	if err != nil {
@@ -316,18 +318,20 @@ func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.T
 	if err != nil {
 		return sourceview.InventoryCapture{}, err
 	}
+	work := decodeWork(source.Encoding, len(raw))
 	if maxBytes > 0 && int64(len(source.Content)) > maxBytes {
 		prefix := []byte(source.Content[:min(len(source.Content), int(max(int64(0), headerBytes)))])
-		return e.oversizedInventoryHeader(ctx, textfile.StringSHA256(source.Content), int64(len(source.Content)), prefix, source.Close)
+		return e.oversizedInventoryHeader(ctx, textfile.StringSHA256(source.Content), int64(len(source.Content)), work, prefix, source.Close)
 	}
 	return sourceview.InventoryCapture{
 		Text:  source.Content,
 		Size:  int64(len(source.Content)),
+		Work:  work,
 		Close: source.Close,
 	}, nil
 }
 
-func (e ExecutionRevisions) oversizedInventoryHeader(ctx context.Context, digest string, size int64, prefix []byte, releaseFull func()) (sourceview.InventoryCapture, error) {
+func (e ExecutionRevisions) oversizedInventoryHeader(ctx context.Context, digest string, size, work int64, prefix []byte, releaseFull func()) (sourceview.InventoryCapture, error) {
 	header := append([]byte(nil), prefix...)
 	releaseFull()
 	releaseHeader, err := e.reserveCapture(ctx, int64(len(header)))
@@ -339,6 +343,7 @@ func (e ExecutionRevisions) oversizedInventoryHeader(ctx context.Context, digest
 		Digest:    digest,
 		Size:      size,
 		Oversized: true,
+		Work:      work,
 		Close:     releaseHeader,
 	}, nil
 }
@@ -354,7 +359,7 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 			captured = sourceview.InventoryCapture{}
 		}
 	}()
-	working, err := e.reserveWorking(ctx, 32<<10)
+	working, err := e.reserveWorking(ctx, copyChunk)
 	if err != nil {
 		return sourceview.InventoryCapture{}, err
 	}
@@ -366,7 +371,7 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 	}
 	header := make([]byte, 0, headerCap)
 	h := sha256.New()
-	var chunk [32 << 10]byte
+	var chunk [copyChunk]byte
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -395,6 +400,7 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 		Digest:    hex.EncodeToString(h.Sum(nil)),
 		Size:      total,
 		Oversized: true,
+		Work:      copyChunk,
 		Close:     releaseHeader,
 	}, nil
 }

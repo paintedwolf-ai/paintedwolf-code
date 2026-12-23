@@ -365,7 +365,7 @@ func (v *summaryView) projectPass2(ctx context.Context, s *Source, requested dem
 		k := key{s.id.RootID, s.id.Visibility, s.version, ef.file}
 		e, err := s.readSummaryPass(ctx, k, v.layout, true)
 		if err != nil {
-			if errors.Is(err, errSourceChanged) {
+			if errors.Is(err, ErrSourceChanged) {
 				a.gap(ef.file, "calls", "source_changed", "parse", nil, nil, nil)
 				continue
 			}

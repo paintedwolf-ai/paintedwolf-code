@@ -50,7 +50,7 @@ func (p *pass1Stream) releasePending() []File {
 func (p *pass1Stream) consume(ctx context.Context, f File, r acquired) error {
 	if r.err != nil {
 		switch {
-		case errors.Is(r.err, errSourceChanged):
+		case errors.Is(r.err, ErrSourceChanged):
 			return p.v.recordOmission(ctx, p.s, omission{f, "source_changed"})
 		case errors.Is(r.err, ErrLimit):
 			return p.v.recordOmission(ctx, p.s, omission{f, "resource_limit"})

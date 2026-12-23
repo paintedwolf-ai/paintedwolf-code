@@ -209,19 +209,18 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
-	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
+	var data []byte
+	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient, func() (err error) {
+		data, err = v.Read(ctx, k.file)
+		return err
+	})
 	if err != nil {
-		return nil, err
-	}
-	data, err := v.Read(ctx, k.file)
-	if err != nil {
-		done()
 		return nil, err
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
 		done()
-		return nil, errSourceChanged
+		return nil, ErrSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
 		done()
@@ -370,7 +369,10 @@ func (c *Cache) discard(root string) {
 
 var errOwnerCanceled = errors.New("source parse owner canceled")
 var errParse = errors.New("source parse unavailable")
-var errSourceChanged = fmt.Errorf("source file digest changed: %w", ErrRevoked)
+
+// ErrSourceChanged reports that a listed file no longer has the bytes it was
+// listed with. Only that file is left out.
+var ErrSourceChanged = fmt.Errorf("source file digest changed: %w", ErrRevoked)
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {
 	syn, err := p.Parse(ctx, k.file, data)

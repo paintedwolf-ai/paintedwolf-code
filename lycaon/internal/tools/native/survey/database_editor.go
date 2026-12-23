@@ -14,14 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type databaseCapture struct {
-	file      graph.File
-	text      string
-	header    []byte
-	oversized bool
-	close     func()
-}
-
 // Route every draft through the same attached-root and branch checks as an
 // explicit read. Capture metadata before opening text so enumeration never
 // holds an editor lock across a second document operation.
@@ -95,6 +87,7 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 		if source.close == nil {
 			source.close = func() {}
 		}
+		source.work = captured.Work
 		if captured.Oversized {
 			source.oversized = true
 			source.header = captured.Header

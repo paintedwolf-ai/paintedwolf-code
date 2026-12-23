@@ -143,11 +143,18 @@ func AdmitSyntax(ctx context.Context, count int) error {
 	return nil
 }
 
-func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget) (*arena, func(), error) {
+// The parse reservation covers the bytes that read returns, and is at least
+// what reading them takes. read therefore runs first, under the same slot: a
+// file that fits the parse can be read, whether or not its bytes were kept.
+func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget, read func() error) (*arena, func(), error) {
 	select {
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	case c.slots <- struct{}{}:
+	}
+	if err := read(); err != nil {
+		<-c.slots
+		return nil, nil, err
 	}
 	free, err := c.reserveTransient(ctx, root, parseBytes(size), transient)
 	if err != nil {

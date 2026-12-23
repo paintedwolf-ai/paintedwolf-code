@@ -160,13 +160,8 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 		if _, isDraft := v.draftsAtPin[name]; isDraft {
 			continue
 		}
-		fresh, err := v.capture(ctx, name, tools.EditorDocumentState{})
-		if err != nil {
-			return graph.ErrRevoked
-		}
-		fresh.close()
-		if fresh.file != prev.file {
-			return graph.ErrRevoked
+		if err := v.verifyPinned(ctx, name, prev); err != nil {
+			return err
 		}
 	}
 	if err := v.verifyAbsentPaths(); err != nil {
@@ -176,6 +171,21 @@ func (v *DatabaseView) verifyContinuation(ctx context.Context) error {
 		return err
 	}
 	return ctx.Err()
+}
+
+func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned *databaseCapture) error {
+	h := v.heldText()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	fresh, err := v.captureLocked(ctx, name)
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	defer fresh.drop()
+	if fresh.file != pinned.file {
+		return graph.ErrRevoked
+	}
+	return nil
 }
 
 // verifyListings proves that no file has joined a prefix that was listed

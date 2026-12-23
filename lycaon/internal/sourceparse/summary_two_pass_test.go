@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -437,6 +438,21 @@ func TestSummaryDemandOrdersAndPass2RebuildRefusal(t *testing.T) {
 		}
 		if !sawDefChanged || !sawCallChanged {
 			t.Fatalf("callee->combined digest change must record source_changed on both definitions and calls: def=%t call=%t diags=%v", sawDefChanged, sawCallChanged, bothSnap.Tables["diagnostics"])
+		}
+		// In a view that keeps to what it listed, the same order loses no call.
+		pinnedCache := graph.NewCacheWithBudget(&capped{limit: 32 << 10})
+		defer pinnedCache.Close()
+		pinned := graph.NewSourceWithBudget(pinnedCache, view, New(), nil)
+		defer pinned.Close()
+		_, err = pinned.LoadCallee(t.Context(), []string{"calls"}, "a_lib.helper")
+		testutil.FailErr(t, "pinned callee", err)
+		both, err := pinned.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "pinned combined", err)
+		if !slices.ContainsFunc(both.Tables["calls"], func(row []any) bool { return row[2] == "z_use.py" && row[1] == "a_lib.helper" }) {
+			t.Fatal("z_use.py call to a_lib.helper lost in callee->combined")
+		}
+		if !reflect.DeepEqual(both.Tables, refBoth.Tables) {
+			t.Fatalf("callee->combined answers otherwise than combined alone: %v, want %v", both.Tables, refBoth.Tables)
 		}
 		// A call into the changed file resolves or its file says it is incomplete.
 		var sawUserCall bool

@@ -68,21 +68,20 @@ func (s *Source) headerPackage(ctx context.Context, f File) (string, bool, error
 	if !ok {
 		return "", false, nil
 	}
-	a, done, err := s.cache.reserveProjection(ctx, s.id.RootID, MaxHeaderBytes, s.transient)
+	var data []byte
+	var unread bool
+	a, done, err := s.cache.reserveProjection(ctx, s.id.RootID, MaxHeaderBytes, s.transient, func() (err error) {
+		data, err = hv.Header(ctx, f)
+		unread = err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrRevoked)
+		return err
+	})
 	if err != nil {
-		if errors.Is(err, ErrLimit) {
+		if unread || errors.Is(err, ErrLimit) || errors.Is(err, ErrSourceChanged) {
 			return "", false, nil
 		}
 		return "", false, err
 	}
 	defer done()
-	data, err := hv.Header(ctx, f)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrRevoked) {
-			return "", false, err
-		}
-		return "", false, nil
-	}
 	if len(data) > MaxHeaderBytes {
 		data = data[:MaxHeaderBytes]
 	}

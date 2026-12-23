@@ -115,10 +115,15 @@ func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, 
 	return data, nil
 }
 
+// Blob reads again a file that Walk visited.
+func (t *LocalTree) Blob(id string) ([]byte, error) {
+	return t.object(plumbing.NewHash(id), plumbing.BlobObject)
+}
+
 // Walk visits regular files only. Filter every path before opening a blob.
 // Symlinks and submodules are never followed. The traversal is iterative,
 // bounded independently of a user's file selection or tree depth.
-func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(string, []byte) error) error {
+func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool) bool, visit func(name, blob string, data []byte) error) error {
 	type dir struct {
 		path string
 		oid  plumbing.Hash
@@ -174,7 +179,7 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 				if err != nil {
 					return err
 				}
-				if err := visit(name, data); err != nil {
+				if err := visit(name, hash.String(), data); err != nil {
 					return err
 				}
 			case "120000", "160000":
