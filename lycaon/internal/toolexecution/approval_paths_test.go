@@ -139,6 +139,43 @@ func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T
 	}
 }
 
+// Every tool the catalog lets save a result writes that file, whether or not
+// the call carries an owner-bound path projection.
+func TestSaveAsDestinationIsAWriteTargetForEveryProducer(t *testing.T) {
+	t.Parallel()
+	const dest = "@scratch/out/result.json"
+	want := hitl.NativePathTarget{Path: dest, Write: true}
+	producers := 0
+	for name, entry := range approvalCatalog(t).Tools {
+		if !entry.SaveAs {
+			continue
+		}
+		producers++
+		for _, args := range []map[string]any{
+			{"save_as": "out/result.json"},
+			{"save_as": dest, "path_targets": map[string]any{"read": []any{"src"}}},
+			{"save_as": dest, "stdin_from": "input.txt"},
+		} {
+			targets := nativePathTargetsFromArgs(name, args, nil)
+			files := filesFromArgs(name, args, entry.PathArguments, nil)
+			if !slices.Contains(targets, want) {
+				t.Errorf("%s %v: targets = %+v, want %+v", name, args, targets, want)
+			}
+			if len(files) < len(targets) {
+				t.Fatalf("%s %v: files %v omit targets %+v", name, args, files, targets)
+			}
+			for i, target := range targets {
+				if files[i] != target.Path {
+					t.Errorf("%s %v: files %v do not line up with targets %+v", name, args, files, targets)
+				}
+			}
+		}
+	}
+	if producers == 0 {
+		t.Fatal("the catalog declares no save_as producer")
+	}
+}
+
 func approvalCatalog(t *testing.T) *toolschema.Config {
 	t.Helper()
 	cfg, err := toolschema.LoadBundled()

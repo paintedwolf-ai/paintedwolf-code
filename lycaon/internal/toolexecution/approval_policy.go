@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -157,33 +158,34 @@ func filesFromArgs(tool string, args map[string]any, declared []string, native *
 	if args == nil {
 		return nil
 	}
-	appendSaveAs := func(files []string) []string {
-		if dest, ok := saveAsApprovalTarget(tool, args); ok {
-			for _, f := range files {
-				if f == dest {
-					return files
-				}
-			}
-			files = append(files, dest)
-		}
+	// Bound targets come first and in order: the gate pairs files with targets
+	// by position.
+	targets := nativePathTargetsFromArgs(tool, args, native)
+	files := make([]string, 0, len(targets))
+	for _, target := range targets {
+		files = append(files, target.Path)
+	}
+	if ownerPathTargets(tool, args, native) != nil {
 		return files
 	}
-	if tool == toolcontract.ToolCapturePage || args["path_targets"] != nil {
-		if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
-			files := make([]string, 0, len(targets))
-			for _, target := range targets {
-				files = append(files, target.Path)
-			}
-			return appendSaveAs(files)
+	var named []string
+	switch {
+	case toolcontract.IsClass(tool, toolcontract.ClassCommandSurface):
+		named = commandStreamFiles(args)
+	case toolcontract.IsClass(tool, toolcontract.ClassStaticPageTarget):
+		named = staticPageFiles(args)
+	default:
+		named = toolschema.PathArgumentValues(declared, args)
+	}
+	if len(files) == 0 {
+		return named
+	}
+	for _, path := range named {
+		if !slices.Contains(files, path) {
+			files = append(files, path)
 		}
 	}
-	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
-		return appendSaveAs(commandStreamFiles(args))
-	}
-	if toolcontract.IsClass(tool, toolcontract.ClassStaticPageTarget) {
-		return appendSaveAs(staticPageFiles(args))
-	}
-	return appendSaveAs(toolschema.PathArgumentValues(declared, args))
+	return files
 }
 
 // saveAsApprovalTarget extracts and normalizes an optional save_as destination
@@ -207,7 +209,18 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
 // guesses file operands from an argv word or a command's help prose.
+//
+// A save_as destination is a write target of any call that carries one, with
+// or without an owner-bound projection.
 func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcontract.BoundOperation) []hitl.NativePathTarget {
+	targets := ownerPathTargets(tool, args, native)
+	if dest, ok := saveAsApprovalTarget(tool, args); ok {
+		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
+	}
+	return targets
+}
+
+func ownerPathTargets(tool string, args map[string]any, native *toolcontract.BoundOperation) []hitl.NativePathTarget {
 	if tool == toolcontract.ToolCapturePage {
 		return capturePathTargets(args)
 	}
@@ -228,9 +241,6 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 		if path != "" {
 			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
-	}
-	if dest, ok := saveAsApprovalTarget(tool, args); ok {
-		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
 	}
 	return targets
 }
