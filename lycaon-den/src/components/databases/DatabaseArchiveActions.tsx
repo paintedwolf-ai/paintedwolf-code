@@ -117,7 +117,6 @@ export function DatabaseArchiveActions(props: Props) {
       Files and recovery
     </DenButton>
     <Show when={open()}>
-      <p>SQLite files up to 8 MiB. Import accepts unchanged exports from this chat while their source roots remain accessible.</p>
       <Show when={!pending()}>
         <DenInput aria-label="Table to export" value={table()} disabled={busy()} onInput={(event) => setTable(event.currentTarget.value)} />
         <DenButton compact variant="secondary" disabled={busy() || !table()} onClick={() => void inspect("export")}>Review export</DenButton>
@@ -137,10 +136,7 @@ export function DatabaseArchiveActions(props: Props) {
       <Show when={pending()} keyed>{(item) => <>
         <p>{item.request.action} · {row.name} · generation {item.result.generation} · tables {item.result.tables.join(", ")}</p>
         <p>Inputs {item.result.sources.join(", ")} {item.result.source_generation ? `at generation ${item.result.source_generation}` : ""}</p>
-        <Show when={item.result.partial}><p>Coverage is incomplete.</p></Show>
         <Show when={item.request.action === "restore"}><p>Replace {item.result.replaced_rows} current rows with the saved checkpoint.</p></Show>
-        <Show when={item.request.action === "export"}><p>This static file may contain private project data and survives clearing the chat.</p></Show>
-        <Show when={item.request.action === "import"}><p>Create new tables only. Existing names block the copy.</p></Show>
         <DenButton variant="primary" disabled={busy()} onClick={() => void confirm(item)}>
           {uncertain() ? "Check transfer receipt" : `Approve ${item.request.action}`}
         </DenButton>
