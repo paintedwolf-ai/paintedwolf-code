@@ -102,6 +102,12 @@ host_facts:
  - name: paintedwolf.path_denied
    type: bool
    observation: Whether confinement refused a path the call names.
+ - name: paintedwolf.plan_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_row_id
+   type: string
+   diagnostic: true
  - name: paintedwolf.policy_denied
    type: bool
    observation: Whether host policy refused the call before it ran.
@@ -611,6 +617,9 @@ host_facts:
  - name: paintedwolf.database_attach
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_copy
    type: bool
    diagnostic: true
@@ -691,6 +700,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_statement
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_trigger
+   type: string
    diagnostic: true
  - name: paintedwolf.database_uncertain
    type: bool

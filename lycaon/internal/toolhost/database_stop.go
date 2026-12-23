@@ -119,7 +119,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_relation"] = hostOwned.Table
 			data["database_column"] = hostOwned.Column
 		}
-		code = "COMMAND_DATABASE_HOST_OWNED"
+		code = policycode.CommandDatabaseHostOwned
 	case shell.PlanInvalid:
 		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
 			if invalid.Table != "" {
@@ -135,7 +135,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["database_trigger"] = invalid.Trigger
 			}
 		}
-		code = "COMMAND_PLAN_INVALID"
+		code = policycode.CommandPlanInvalid
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }
