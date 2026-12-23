@@ -121,7 +121,7 @@ func TestAdditiveRecordReaderBindersAndRealHostOwners(t *testing.T) {
 		siblingCalled = true
 		return []recordrelations.MessagesRow{{MessageId: "m-1", Role: "user"}}, nil, nil
 	}
-	b.bindCoordinationReaders(ctx, tctx, readers)
+	b.recordReaders().bindCoordination(ctx, tctx, readers)
 
 	if readers.Messages == nil {
 		t.Fatal("coordination binder clobbered sibling Messages reader")
