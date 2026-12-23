@@ -63,6 +63,8 @@ func Resolve(ctx context.Context, in ResolveInput) *EffectiveCatalog {
 	contributing := contributingFixpoint(packs, gates)
 	summaries, diags := summarizePacks(packs, desired, gates, contributing)
 	contributions, kindByID := collectContributions(packs, contributing)
+	contributions, platformDiags := refusePlatformCatalogs(contributions)
+	diags = append(diags, platformDiags...)
 	desired, ownDiags := refuseUnownable(desired, kindByID)
 	diags = append(diags, ownDiags...)
 	desired, contributions, floorDiags := applyProjectFloor(desired, in.Provenance, contributions, kindByID)

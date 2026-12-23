@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -38,11 +39,32 @@ const (
 	Interrupted      ErrorKind = "interrupted"
 	BudgetExceeded   ErrorKind = "budget_exceeded"
 	AlreadyPublished ErrorKind = "already_published"
+	// RecordsReadOnly is a write to a record relation or into the records
+	// database. RecordsFilterRequired is a record read without a value its
+	// relation requires.
+	RecordsReadOnly       ErrorKind = "records_read_only"
+	RecordsFilterRequired ErrorKind = "records_filter_required"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
 // view. Hidden, detached and nonexistent names are indistinguishable.
 var ErrUnknownName = errors.New("no database with that name in this view")
+
+// RecordsWrite returns the object a refused records write named.
+func RecordsWrite(err error) (string, bool) {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) && denied.Records {
+		return denied.Target, true
+	}
+	return "", false
+}
+
+// RecordsFilter returns the relation and the value a record read lacked.
+func RecordsFilter(err error) (*recordrelations.FilterRequiredError, bool) {
+	var missing *recordrelations.FilterRequiredError
+	ok := errors.As(err, &missing)
+	return missing, ok
+}
 
 type StatementError struct {
 	Index int
@@ -81,6 +103,9 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, ErrUnknownName) {
 		return UnknownName
+	}
+	if _, ok := RecordsFilter(err); ok {
+		return RecordsFilterRequired
 	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
@@ -121,6 +146,9 @@ func Kind(err error) ErrorKind {
 func prepareError(tokens []string, err error) error {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) {
+		if denied.Records {
+			return classify(RecordsReadOnly, err)
+		}
 		if denied.ReadOnly {
 			return classify(ReadOnly, err)
 		}
@@ -198,7 +226,7 @@ func Discovery(err error) (string, bool) {
 // replay or extend an earlier committed write in the same batch (for example,
 // a prose-only refusal or a read-only example query).
 func (k ErrorKind) RecoverySafeAfterCommit() bool {
-	return false
+	return k == RecordsReadOnly || k == RecordsFilterRequired
 }
 
 // RecoveryTarget extracts the public relation name, if any, that recovery
@@ -208,8 +236,11 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	if rel, ok := Discovery(err); ok {
 		return rel, true
 	}
+	if missing, ok := RecordsFilter(err); ok {
+		return string(missing.Relation), true
+	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly:
 		return "", true
 	default:
 		return "", false
@@ -230,7 +261,7 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 		return err
 	}
 	obj := s.store.policy.Objects[name]
-	if obj.Kind != schema.Graph && obj.Kind != schema.View {
+	if obj.Kind != schema.Graph && obj.Kind != schema.Record && obj.Kind != schema.View {
 		return &lookupFailure{cause: err}
 	}
 	if col == "*" || obj.Position(col) >= 0 {

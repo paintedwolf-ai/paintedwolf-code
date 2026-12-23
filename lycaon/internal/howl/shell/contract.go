@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -42,10 +43,12 @@ type Broker interface {
 // session, scope and attachment incarnation. Authorize checks historical
 // dependencies by opaque ID, including peers absent from the SQL connection.
 type Lease struct {
-	RootID   string
-	Path     string
-	Source   relation.Source
-	ReadOnly bool
+	RootID string
+	Path   string
+	Source relation.Source
+	// RecordReaders binds the record relations this root serves. Nil binds none.
+	RecordReaders *recordrelations.Readers
+	ReadOnly      bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool

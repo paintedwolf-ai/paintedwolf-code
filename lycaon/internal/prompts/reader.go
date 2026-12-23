@@ -67,6 +67,7 @@ type Reader struct {
 	requestable []string
 	effects     toolcontract.CommandEffects
 	held        map[string]bool
+	reachable   map[string]bool
 	mints       map[string]bool
 	selection   promptunit.Selection
 	facts       map[string]any
@@ -127,6 +128,10 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	reachable := held
+	if len(requestable) > 0 {
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+	}
 	mode := defaultExecutionModeForSurface(surfaceID)
 	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
@@ -144,6 +149,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		requestable: requestable,
 		effects:     effects,
 		held:        held,
+		reachable:   reachable,
 		mints:       evidenceMints(held),
 		selection: promptunit.Selection{
 			Host: hostKind,
@@ -341,7 +347,12 @@ func (r Reader) Requestable() []string { return slices.Clone(r.requestable) }
 func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
 
 // Held returns the reach set: offered tools plus command reach marks.
+// Held returns the tool and command reach set currently held by this reader.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
+
+// Reachable returns the tool and command reach set covering both held and
+// requestable tools once loaded.
+func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {
