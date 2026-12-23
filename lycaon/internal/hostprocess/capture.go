@@ -3,6 +3,7 @@ package hostprocess
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -16,19 +17,12 @@ type CapturedProcess struct {
 	Launch lineage.ID
 }
 
-// CapturedListener is one listening socket and one process holding it.
-type CapturedListener struct {
-	Socket ListeningSocket
-	// Holder is nil when the host could not name the process.
-	Holder *CapturedProcess
-}
-
 // Capture is one observation of the host's processes and listening sockets, so
 // a process and its socket are always read together.
 type Capture struct {
 	At        time.Time
 	Processes []CapturedProcess
-	Listeners []CapturedListener
+	Listeners []PortHolder
 	// Unread counts live processes the host refused to describe.
 	Unread int
 	// ListenersComplete is false when the host withheld sockets.
@@ -37,28 +31,44 @@ type Capture struct {
 
 // CaptureHost observes this host for a session.
 func CaptureHost(ctx context.Context, session string) (Capture, error) {
-	return (&Service{listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect}).Capture(ctx, session)
+	return New().Capture(ctx, session)
 }
 
-// Capture observes the host for a session. A process is the session's own only
-// when the same process stood before and after the walk that found it among the
-// session's descendants: the walk names a number, which the host can reuse.
-// Callers decide what the caller's approval lets them show.
+// Capture observes the host for a session. Callers decide what the caller's
+// approval lets them show.
 func (s *Service) Capture(ctx context.Context, session string) (Capture, error) {
-	capture := Capture{At: time.Now().UTC()}
+	at := time.Now().UTC()
 	table, err := s.listeners(lineage.ListenerQuery{})
 	if err != nil {
 		return Capture{}, err
 	}
-	capture.ListenersComplete = table.Complete
 	pids, err := s.list()
 	if err != nil {
 		return Capture{}, err
 	}
-	observed := make(map[int]*CapturedProcess, len(pids))
+	seen, err := s.attribute(ctx, session, pids)
+	if err != nil {
+		return Capture{}, err
+	}
+	return Capture{At: at, Processes: seen.sorted(), Listeners: seen.holders(table), Unread: seen.unread, ListenersComplete: table.Complete}, nil
+}
+
+// observed is a set of processes read in one pass, with their descent.
+type observed struct {
+	processes map[int]*CapturedProcess
+	// unread counts live processes that could not be described.
+	unread int
+}
+
+// attribute reads the processes at pids and says which the session started. A
+// process is the session's own only when the same process stood before and
+// after the walk that found it among the session's descendants: the walk names
+// a number, which the host can reuse.
+func (s *Service) attribute(ctx context.Context, session string, pids []int) (observed, error) {
+	seen := observed{processes: make(map[int]*CapturedProcess, len(pids))}
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
-			return Capture{}, err
+			return observed{}, err
 		}
 		if pid <= 0 {
 			continue
@@ -66,17 +76,17 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 		process, err := s.inspect(pid)
 		switch {
 		case err == nil:
-			observed[pid] = &CapturedProcess{Process: process}
+			seen.processes[pid] = &CapturedProcess{Process: process}
 		case ProcessExists(pid):
-			capture.Unread++
+			seen.unread++
 		}
 	}
 	launches, err := s.launches(session)
 	if err != nil {
-		return Capture{}, err
+		return observed{}, err
 	}
 	for pid, launch := range launches {
-		before := observed[pid]
+		before := seen.processes[pid]
 		if before == nil {
 			continue
 		}
@@ -84,50 +94,59 @@ func (s *Service) Capture(ctx context.Context, session string) (Capture, error) 
 		if err != nil || !sameProcess(before.Process, after) {
 			// The number changed hands around the walk, so its holder now is
 			// live and its descent unknown.
-			delete(observed, pid)
+			delete(seen.processes, pid)
 			if err == nil {
-				capture.Unread++
+				seen.unread++
 			}
 			continue
 		}
 		after.Owned = true
-		observed[pid] = &CapturedProcess{Process: after, Launch: launch}
+		seen.processes[pid] = &CapturedProcess{Process: after, Launch: launch}
 	}
-	for _, process := range observed {
-		capture.Processes = append(capture.Processes, *process)
-	}
-	slices.SortFunc(capture.Processes, func(a, b CapturedProcess) int { return cmp.Compare(a.PID, b.PID) })
-	for _, listener := range table.Listeners {
-		capture.Listeners = append(capture.Listeners, held(listener, observed)...)
-	}
-	slices.SortStableFunc(capture.Listeners, func(a, b CapturedListener) int {
-		return cmp.Or(cmp.Compare(a.Socket.Port, b.Socket.Port), cmp.Compare(a.Socket.Protocol, b.Socket.Protocol),
-			a.Socket.Address.Compare(b.Socket.Address))
-	})
-	return capture, nil
+	return seen, nil
 }
 
-// held pairs a socket with each captured process that holds it.
-func held(listener lineage.Listener, observed map[int]*CapturedProcess) []CapturedListener {
-	socket := ListeningSocket{Protocol: listener.Protocol, Address: listener.Addr.Addr().Unmap(), Port: int(listener.Addr.Port()), UID: listener.UID}
-	var out []CapturedListener
-	for _, holder := range listener.Holders {
-		process := observed[holder.PID]
-		if process == nil || holder.Started < 0 || process.StartOrder != uint64(holder.Started) {
-			continue
-		}
-		out = append(out, CapturedListener{Socket: socket, Holder: process})
+// sorted lists the processes in PID order.
+func (o observed) sorted() []CapturedProcess {
+	out := make([]CapturedProcess, 0, len(o.processes))
+	for _, pid := range slices.Sorted(maps.Keys(o.processes)) {
+		out = append(out, *o.processes[pid])
 	}
-	if out == nil {
-		out = []CapturedListener{{Socket: socket}}
-	}
-	slices.SortFunc(out, func(a, b CapturedListener) int {
-		if a.Holder == nil || b.Holder == nil {
-			return 0
+	return out
+}
+
+// holders pairs each socket with the processes that held it when the table was
+// read, ordered by port, protocol, address and PID. A holder that exited or
+// whose number was reused since is unknown, never the process now there.
+func (o observed) holders(table lineage.ListenerTable) []PortHolder {
+	var out []PortHolder
+	for _, listener := range table.Listeners {
+		socket := ListeningSocket{Protocol: listener.Protocol, Address: listener.Addr.Addr().Unmap(), Port: int(listener.Addr.Port()), UID: listener.UID}
+		known := false
+		for _, holder := range listener.Holders {
+			process := o.processes[holder.PID]
+			if process == nil || holder.Started < 0 || process.StartOrder != uint64(holder.Started) {
+				continue
+			}
+			known = true
+			out = append(out, PortHolder{Socket: socket, Process: process})
 		}
-		return cmp.Compare(a.Holder.PID, b.Holder.PID)
+		if !known {
+			out = append(out, PortHolder{Socket: socket})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b PortHolder) int {
+		return cmp.Or(cmp.Compare(a.Socket.Port, b.Socket.Port), cmp.Compare(a.Socket.Protocol, b.Socket.Protocol),
+			a.Socket.Address.Compare(b.Socket.Address), cmp.Compare(holderPID(a), holderPID(b)))
 	})
 	return out
+}
+
+func holderPID(h PortHolder) int {
+	if h.Process == nil {
+		return 0
+	}
+	return h.Process.PID
 }
 
 // sameProcess holds across an exec, which keeps the process and its descent but

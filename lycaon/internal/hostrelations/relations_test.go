@@ -33,8 +33,8 @@ func process(pid int, owned bool, available bool) *hostprocess.CapturedProcess {
 // a socket nobody could be named for.
 func source(external bool, calls *int) *Source {
 	mine, other := process(10, true, true), process(20, false, false)
-	socket := func(port int, holder *hostprocess.CapturedProcess) hostprocess.CapturedListener {
-		return hostprocess.CapturedListener{Socket: hostprocess.ListeningSocket{Protocol: "tcp", Address: netip.MustParseAddr("127.0.0.1"), Port: port}, Holder: holder}
+	socket := func(port int, holder *hostprocess.CapturedProcess) hostprocess.PortHolder {
+		return hostprocess.PortHolder{Socket: hostprocess.ListeningSocket{Protocol: "tcp", Address: netip.MustParseAddr("127.0.0.1"), Port: port}, Process: holder}
 	}
 	return &Source{
 		SessionID: "session", External: external, Host: hostos.Host{},
@@ -43,7 +43,7 @@ func source(external bool, calls *int) *Source {
 			return hostprocess.Capture{
 				At: time.Unix(int64(*calls), 0), ListenersComplete: true,
 				Processes: []hostprocess.CapturedProcess{*mine, *other},
-				Listeners: []hostprocess.CapturedListener{socket(4000, mine), socket(5000, other), socket(6000, nil)},
+				Listeners: []hostprocess.PortHolder{socket(4000, mine), socket(5000, other), socket(6000, nil)},
 			}, nil
 		},
 		Runs: func(string) map[string]string { return map[string]string{"launch": "job-1"} },
@@ -179,7 +179,7 @@ func TestOnlyPublicHostFactsReachARow(t *testing.T) {
 	s := &Source{
 		Capture: func(context.Context, string) (hostprocess.Capture, error) {
 			return hostprocess.Capture{ListenersComplete: true, Processes: []hostprocess.CapturedProcess{held},
-				Listeners: []hostprocess.CapturedListener{{Holder: &held}}}, nil
+				Listeners: []hostprocess.PortHolder{{Process: &held}}}, nil
 		},
 		Runs: func(string) map[string]string { return nil },
 		Resources: func(context.Context) (hostresources.Snapshot, error) {

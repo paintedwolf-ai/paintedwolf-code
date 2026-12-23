@@ -182,8 +182,6 @@ func New(t testing.TB, options Options) *Fixture {
 	if options.Publication != nil {
 		publication = options.Publication(dir)
 	}
-	ports, err := hostprocess.New()
-	testutil.FailErr(t, "host process service", err)
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
@@ -193,7 +191,7 @@ func New(t testing.TB, options Options) *Fixture {
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,
 		Progress: progressFacts{owner}, Supervisor: &command.ProgramSupervisor{Interrupter: recorder, Background: background}, Evaluate: commandprogram.Evaluate,
-		Sessions: sessions{}, Ports: ports,
+		Sessions: sessions{}, Ports: hostprocess.New(),
 		Provenance: store.NewSQL(database).Evidence, SourceObserver: sourceDeliveries{fixture: f},
 		Owners: func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 			return command.ProgramOwners{Natives: natives, Input: input, Publication: func(tools.CommandOutputAdmission) commandprogram.OutputPublication { return publication }}, nil

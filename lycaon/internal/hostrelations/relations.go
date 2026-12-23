@@ -144,18 +144,18 @@ func (s *Source) listeningPorts(ctx context.Context, req recordrelations.Request
 	gaps := missing{req: req}
 	rows := []recordrelations.ListeningPortsRow{}
 	for _, l := range c.Listeners {
-		if !s.External && (l.Holder == nil || !l.Holder.Owned) {
+		if !s.External && (l.Process == nil || !l.Process.Owned) {
 			continue
 		}
 		row := recordrelations.ListeningPortsRow{
 			Port: int64(l.Socket.Port), Protocol: string(l.Socket.Protocol), Address: l.Socket.Address.String(),
 			CapturedAt: timelayout.Format(c.At),
 		}
-		if h := l.Holder; h != nil {
+		if h := l.Process; h != nil {
 			row.Pid, row.Incarnation, row.Owned, row.JobId = new(int64(h.PID)), &h.Instance, new(flag(h.Owned)), c.run(*h)
 		}
 		for _, column := range []string{"pid", "incarnation", "owned"} {
-			gaps.note(column, l.Holder == nil)
+			gaps.note(column, l.Process == nil)
 		}
 		rows = append(rows, row)
 	}

@@ -83,14 +83,14 @@ func TestCaptureOwnsAProcessOnlyAcrossTheWalk(t *testing.T) {
 				t.Fatalf("listeners = %+v", got.Listeners)
 			}
 			if tc.absent {
-				if len(got.Processes) != 0 || got.Listeners[0].Holder != nil || got.Unread != 1 {
-					t.Fatalf("a reused PID was attributed or left out unsaid: %+v held by %+v, %d unread", got.Processes, got.Listeners[0].Holder, got.Unread)
+				if len(got.Processes) != 0 || got.Listeners[0].Process != nil || got.Unread != 1 {
+					t.Fatalf("a reused PID was attributed or left out unsaid: %+v held by %+v, %d unread", got.Processes, got.Listeners[0].Process, got.Unread)
 				}
 				return
 			}
 			want := tc.after
 			want.Owned = tc.owned
-			holder := got.Listeners[0].Holder
+			holder := got.Listeners[0].Process
 			if len(got.Processes) != 1 || !sameCaptured(got.Processes[0], want, "launch") || holder == nil || !sameCaptured(*holder, want, "launch") {
 				t.Fatalf("captured %+v holding %+v, want %+v", got.Processes, holder, want)
 			}
@@ -111,7 +111,7 @@ func TestCaptureNeverPairsASocketWithALaterProcess(t *testing.T) {
 	}
 	got, err := host.service().Capture(t.Context(), "session")
 	testutil.FailErr(t, "capture", err)
-	if len(got.Processes) != 1 || !got.Processes[0].Owned || len(got.Listeners) != 1 || got.Listeners[0].Holder != nil {
+	if len(got.Processes) != 1 || !got.Processes[0].Owned || len(got.Listeners) != 1 || got.Listeners[0].Process != nil {
 		t.Fatalf("captured %+v holding %+v", got.Processes, got.Listeners)
 	}
 }
@@ -141,10 +141,10 @@ func TestCaptureReadsTheRunningHost(t *testing.T) {
 		if i < 0 || !sameCaptured(got.Processes[i], want, tc.launch) || !got.Processes[i].Stats.Available {
 			t.Fatalf("process %d captured as %d of %d, want %+v", tc.pid, i, len(got.Processes), want)
 		}
-		j := slices.IndexFunc(got.Listeners, func(l CapturedListener) bool {
-			return l.Socket.Port == tc.port && l.Holder != nil && l.Holder.PID == tc.pid
+		j := slices.IndexFunc(got.Listeners, func(l PortHolder) bool {
+			return l.Socket.Port == tc.port && l.Process != nil && l.Process.PID == tc.pid
 		})
-		if j < 0 || !sameCaptured(*got.Listeners[j].Holder, want, tc.launch) {
+		if j < 0 || !sameCaptured(*got.Listeners[j].Process, want, tc.launch) {
 			t.Fatalf("listener %d of process %d is missing", tc.port, tc.pid)
 		}
 	}
