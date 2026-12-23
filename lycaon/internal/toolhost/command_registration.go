@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -264,6 +265,10 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		exportedEnv = make(map[string]string, len(cmdReq.Env))
 	}
 	maps.Copy(exportedEnv, cmdReq.Env)
+	if layout.SessionOutputDir == "" {
+		// The shell still exports the folder this launch withholds.
+		delete(exportedEnv, projectroot.VirtualOutputLabel)
+	}
 	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, exportedEnv)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
