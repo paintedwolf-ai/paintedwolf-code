@@ -76,7 +76,13 @@ func Lookup(name string) (Relation, bool) {
 // []byte or nil).
 type Request struct {
 	Equal map[string]any
+	// Columns names what the statement reads, so a reader can report a missing
+	// fact only where it was asked for. Nil means the host does not know.
+	Columns map[string]bool
 }
+
+// Reads reports whether the statement may read column.
+func (r Request) Reads(column string) bool { return r.Columns == nil || r.Columns[column] }
 
 // FilterRequiredError reports a read without a value it requires. Column is a
 // required column or table-valued argument.

@@ -73,9 +73,12 @@ const (
 	LedgerWindow      Completeness = "ledger_window"
 	GitHistory        Completeness = "git_history"
 	InventoryRevision Completeness = "inventory_revision"
+	// HostSnapshot is one capture of the host, which can omit facts the
+	// platform withholds.
+	HostSnapshot Completeness = "host_snapshot"
 )
 
-var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision}
+var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision, HostSnapshot}
 
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"

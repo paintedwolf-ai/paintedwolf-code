@@ -592,6 +592,14 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 				}}
 			},
 		},
+		{
+			rule: recordrelations.HostSnapshot, rel: recordrelations.SystemInfo, table: "system_info", col: "os", reason: recordrelations.ReasonUnobserved,
+			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
+				return &recordrelations.Readers{SystemInfo: func(context.Context, recordrelations.Request) ([]recordrelations.SystemInfoRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.SystemInfoRow{{Os: "linux"}}, inc, nil
+				}}
+			},
+		},
 	}
 
 	for _, tc := range cases {

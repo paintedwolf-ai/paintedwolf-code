@@ -527,6 +527,9 @@ type InvocationExecution struct {
 	CredentialStore     bool
 	HostExecution       bool
 	executionPermit     *executionPermit
+	// observesHost carries a call's approved process control to its steps as
+	// sight of the host's processes, never as authority to signal.
+	observesHost        bool
 	currentActionReview *currentActionReview
 }
 

@@ -10,10 +10,14 @@ import (
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/hostprocess"
+	"github.com/lycaon/lycaon/internal/hostrelations"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -36,12 +40,14 @@ type recordReaders struct {
 	security  *security.Runtime
 	workflows *workflows.Runtime
 	costs     cost.CostTracker
+	jobs      *bgprocess.Registry
 }
 
 func (b *serveBuilder) recordReaders() recordReaders {
 	return recordReaders{
 		host: b.execution.Host, git: b.git.mgr, sessions: b.sessions, workers: b.workerRuntime,
 		boards: b.boards, security: b.security, workflows: b.workflows, costs: b.providers.Costs,
+		jobs: b.interactions.Processes,
 	}
 }
 
@@ -52,8 +58,20 @@ func (b *serveBuilder) wireRecordReaders() {
 	}
 	readers := b.recordReaders()
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindCoordination)
+	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindHost)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+}
+
+// bindHost attaches the host as this invocation's approval lets it be seen.
+func (r recordReaders) bindHost(_ context.Context, tctx tools.ToolContext, readers *recordrelations.Readers) {
+	if r.jobs == nil {
+		return
+	}
+	hostrelations.Bind(readers, &hostrelations.Source{
+		SessionID: tctx.Identity.SessionID, External: tctx.ObservesHostProcesses(),
+		Capture: hostprocess.CaptureHost, Runs: r.jobs.RunsByLineage, Host: hostos.Host{},
+	})
 }
 
 // bindGit attaches one visible root's Git history and status, read from

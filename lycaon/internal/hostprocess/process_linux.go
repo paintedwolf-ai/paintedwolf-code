@@ -102,23 +102,6 @@ func linuxProcessStats(fields []string, started uint64) ProcessStats {
 	return stats
 }
 
-func PhysicalMemoryBytes() uint64 {
-	raw, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if value, ok := strings.CutPrefix(line, "MemTotal:"); ok {
-			fields := strings.Fields(value)
-			if len(fields) > 0 {
-				n, _ := strconv.ParseUint(fields[0], 10, 64)
-				return n * 1024
-			}
-		}
-	}
-	return 0
-}
-
 func nativeSignal(kind signalKind) (unix.Signal, bool) {
 	signal, ok := map[signalKind]unix.Signal{
 		signalTerminate: unix.SIGTERM, signalKill: unix.SIGKILL, signalInterrupt: unix.SIGINT,
