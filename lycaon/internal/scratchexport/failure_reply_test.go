@@ -3,8 +3,10 @@ package scratchexport
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -19,6 +21,8 @@ var failureCauses = []error{
 // Every failure keeps the operation's result and carries its code with copy
 // from that code's policy, for a finished and for a running operation.
 func TestEveryFailureReplyCarriesItsPolicyCopy(t *testing.T) {
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load policy copy", err)
 	codes := map[string]bool{}
 	for _, cause := range failureCauses {
 		code := ErrorCode(cause).String()
@@ -44,7 +48,9 @@ func TestEveryFailureReplyCarriesItsPolicyCopy(t *testing.T) {
 			}
 		}
 	}
-	if len(codes) != 20 {
-		t.Fatalf("%d codes covered, want every scratch export code", len(codes))
+	for code := range cfg.HintCodes {
+		if strings.HasPrefix(code, "SCRATCH_EXPORT_") && !codes[code] {
+			t.Errorf("no failure is reported as %s", code)
+		}
 	}
 }

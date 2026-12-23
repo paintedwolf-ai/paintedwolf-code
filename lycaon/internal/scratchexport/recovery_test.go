@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scratch"
@@ -170,6 +171,25 @@ func TestOversizeRepliesNeverLoseTheOutcome(t *testing.T) {
 		if _, there := f.saved("out.txt"); there {
 			t.Fatal("an export that was refused is on disk")
 		}
+	}
+}
+
+// A failure that could be kept nowhere is reported as such to the caller, so
+// that the next call for it is not a surprise.
+func TestFailureThatCannotBeKeptIsReported(t *testing.T) {
+	f := newExportFixture(t)
+	f.outcomes.fail.Store(true)
+	pub := f.publisher(4096)
+	pub.reached = func(stage string) {
+		if stage == "after_failed_outcome" {
+			intents := filepath.Join(f.at.meta, intentsSubdir)
+			testutil.FailErr(t, "remove the intents", os.RemoveAll(intents))
+			testutil.FailErr(t, "block the intents", os.WriteFile(intents, nil, 0o600))
+		}
+	}
+	_, err := pub.Publish(t.Context(), f.request("inv", "missing/out.txt", "content"))
+	if !errors.Is(err, ErrParentMissing) || !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("err = %v, want the refusal and the write that kept it from being recorded", err)
 	}
 }
 
