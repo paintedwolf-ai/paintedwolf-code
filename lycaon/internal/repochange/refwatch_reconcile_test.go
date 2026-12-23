@@ -204,3 +204,103 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 		}
 	}
 }
+
+// A stream can repeat changes that were made before the watch began. Whatever
+// the repository already held then is not a change, in the main checkout and in
+// a linked one.
+func TestNoticesOlderThanTheWatchReportNoGitChange(t *testing.T) {
+	common := filepath.Join(t.TempDir(), "main", ".git")
+	common, err := filepath.EvalSymlinks(makeDir(t, common))
+	testutil.FailErr(t, "resolve git folder", err)
+	linked := filepath.Join(filepath.Dir(filepath.Dir(common)), "side")
+	admin := filepath.Join(common, "worktrees", "side")
+	for path, content := range map[string]string{
+		filepath.Join(common, "HEAD"):                          "ref: refs/heads/main\n",
+		filepath.Join(common, "index"):                         "index",
+		filepath.Join(common, "packed-refs"):                   "# pack-refs\n",
+		filepath.Join(common, "logs", "HEAD"):                  "commit: seed\n",
+		filepath.Join(common, "logs", "refs", "heads", "main"): "commit: seed\n",
+		filepath.Join(common, "refs", "heads", "main"):         strings.Repeat("a", 40) + "\n",
+		filepath.Join(common, "refs", "heads", "feat", "one"):  strings.Repeat("b", 40) + "\n",
+		filepath.Join(admin, "HEAD"):                           "ref: refs/heads/feat/one\n",
+		filepath.Join(admin, "index"):                          "index",
+		filepath.Join(admin, "commondir"):                      "../..\n",
+		filepath.Join(admin, "gitdir"):                         filepath.Join(linked, ".git") + "\n",
+		filepath.Join(admin, "logs", "HEAD"):                   "checkout: moving\n",
+		filepath.Join(linked, ".git"):                          "gitdir: " + admin + "\n",
+	} {
+		makeDir(t, filepath.Dir(path))
+		testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte(content), 0o600))
+	}
+	for name, root := range map[string]string{"main checkout": filepath.Dir(common), "linked checkout": linked} {
+		t.Run(name, func(t *testing.T) {
+			var reported []string
+			replaying := ""
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+				if ev.ProjectDir == root {
+					reported = append(reported, replaying)
+				}
+			}))
+			refs := &refObserver{root: root, physicalRoot: root}
+			t.Cleanup(refs.close)
+			register := func(string) addOutcome { return addRegistered }
+			refs.arm(register)
+			if !refs.contains(filepath.Join(common, "refs", "heads", "main")) {
+				t.Fatal("the repository's branches are not followed")
+			}
+			testutil.FailErr(t, "walk git folder", filepath.WalkDir(common, func(path string, _ os.DirEntry, err error) error {
+				if err != nil || !refs.contains(path) {
+					return err
+				}
+				for _, name := range []string{path, path + ".lock"} {
+					replaying = name
+					refs.observe(t.Context(), fsnotify.Event{Name: name, Op: fsnotify.Create | fsnotify.Write | fsnotify.Remove}, register)
+					refs.mu.Lock()
+					if refs.timer != nil {
+						reported = append(reported, name)
+						refs.timer.Stop()
+						refs.finish()
+						refs.timer = nil
+					}
+					refs.mu.Unlock()
+				}
+				return nil
+			}))
+			if len(reported) != 0 {
+				t.Fatalf("reported as changed: %v", reported)
+			}
+		})
+	}
+}
+
+// A linked checkout that is added, switched and removed is reported each time,
+// also when only its folder is announced.
+func TestLinkedCheckoutChangesAreReported(t *testing.T) {
+	f := newGitWatchFixture(t)
+	moved := make(chan struct{}, 8)
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir == f.root && ev.Kind == HeadMoved {
+			moved <- struct{}{}
+		}
+	}))
+	admin := filepath.Join(f.gitDir, "worktrees", "side")
+	head := filepath.Join(admin, "HEAD")
+	report := func(step string, ev fsnotify.Event) {
+		t.Helper()
+		f.watcher.refs.observe(t.Context(), ev, func(string) addOutcome { return addRegistered })
+		testutil.Receive(t, step+" is reported", moved)
+	}
+	makeDir(t, admin)
+	testutil.FailErr(t, "write linked HEAD", os.WriteFile(head, []byte("ref: refs/heads/one\n"), 0o600))
+	report("adding", fsnotify.Event{Name: filepath.Dir(admin), Op: fsnotify.Create})
+	testutil.FailErr(t, "switch linked checkout", os.WriteFile(head, []byte("ref: refs/heads/two\n"), 0o600))
+	report("switching", fsnotify.Event{Name: head + ".lock", Op: fsnotify.Rename})
+	testutil.FailErr(t, "remove linked checkout", os.RemoveAll(admin))
+	report("removing", fsnotify.Event{Name: admin, Op: fsnotify.Remove})
+}
+
+func makeDir(t *testing.T, path string) string {
+	t.Helper()
+	testutil.FailErr(t, "make "+path, os.MkdirAll(path, 0o700))
+	return path
+}
