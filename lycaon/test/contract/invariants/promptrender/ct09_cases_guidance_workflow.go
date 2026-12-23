@@ -199,7 +199,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 // the stock recipients bound to their phases, over the review verdicts the
 // run records per review-loop evidence key (runstate.StampReviewVerdict): none,
 // either key alone, or both.
-func securityPhaseKickCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	wfReg, err := workflowdef.RegistryFromDirs("")
 	if err != nil {
 		return nil, err
@@ -222,7 +222,7 @@ func securityPhaseKickCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			if err != nil {
 				return nil, err
 			}
-			for _, ev := range phaseEvents(m, p, b, anchorReg) {
+			for _, ev := range phaseEvents(ctx, m, p, b, anchorReg) {
 				if slices.Contains(kicks, ev.render) {
 					recipients[ev.render] = append(recipients[ev.render], byBinding[b.Key()]...)
 				}
@@ -246,7 +246,7 @@ func securityPhaseKickCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			unit: "guidance/" + kick, recipient: interactions.RecipientCoordinator, knobs: knobs,
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				cr := reps[knobValue[int](knobs, set, "rep")]
-				data := maps.Clone(phaseKickVariants()[0])
+				data := maps.Clone(phaseKickVariants(ctx)[0])
 				delete(data, "review_verdict")
 				switch verdicts[knobValue[int](knobs, set, "verdicts")] {
 				case "both":

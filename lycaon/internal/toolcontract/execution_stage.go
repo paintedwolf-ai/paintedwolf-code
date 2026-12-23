@@ -5,6 +5,7 @@ package toolcontract
 // canonical projections of that same stage and connected pipeline, not evidence.
 // The retaining execution caller meters and freezes these values for its lifetime.
 type ExecutionStage struct {
+	DatabaseBatch       DatabaseBatch `json:"-"`
 	ExecutionID         string
 	OperationID         string
 	Argv                []string

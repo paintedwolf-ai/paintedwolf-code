@@ -46,8 +46,9 @@ var tinyPNG = []byte{
 func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wire.Session, string, string, string, string) {
 	t.Helper()
 	database := testdbfixture.Open(t, "worker_workspace_http.db")
-	queue := worker.NewSQLServices(database, 1).Queue
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)

@@ -181,6 +181,9 @@ func (b agentBatchPlanner) replayAgentBatch(ctx context.Context, batch []*agentA
 func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *agentAcceptance) error {
 	s := b.s
 	d := item.document
+	if item.input.RetainDraft && (!d.Dirty || item.input.Pin == nil || item.input.ReviewedRevision != d.Revision) {
+		return ErrRevisionConflict
+	}
 	item.previous = d.Revision
 	d.Draft, d.plannedEdits = item.plan.content, item.plan.edits
 	d.Dirty = d.Draft != d.BaseContent || d.EOL != d.BaseEOL || d.MixedEOL != d.BaseMixedEOL
@@ -190,14 +193,14 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 	if err := s.prepareTextTransition(ctx, d, item.previous, textActor{kind: actorAgent}, item.input.OperationID); err != nil {
 		return err
 	}
-	if d.Dirty && d.Diverged {
+	if d.Dirty && (d.Diverged || item.input.RetainDraft) {
 		var err error
 		item.held, err = s.prepareRetainedAgentEdit(ctx, d, item.input)
 		if err != nil {
 			return err
 		}
 	}
-	if d.Dirty && !d.Diverged {
+	if d.Dirty && !d.Diverged && !item.input.RetainDraft {
 		in := item.input
 		mutation, err := s.prepareSaveMutation(ctx, d, in.OperationID, saveActor{Origin: api.SourceChangeOriginAgent,
 			SessionID: strings.TrimSpace(in.SessionID), Turn: in.Turn, ToolCallID: strings.TrimSpace(in.ToolCallID), ToolName: strings.TrimSpace(in.ToolName)})
@@ -212,7 +215,7 @@ func (b agentBatchPlanner) prepareAgentAcceptance(ctx context.Context, item *age
 func (b agentBatchPlanner) commitAgentAcceptance(ctx context.Context, tx *sql.Tx, item *agentAcceptance) error {
 	s := b.s
 	d := item.document
-	if d.Dirty && d.Diverged {
+	if d.Dirty && (d.Diverged || item.input.RetainDraft) {
 		held, err := item.held.CommitTx(ctx, tx)
 		if err != nil {
 			return err
