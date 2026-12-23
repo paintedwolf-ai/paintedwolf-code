@@ -23,6 +23,10 @@ func (r externalReconciler) documentsMoved(ctx context.Context, ids []string) {
 			slog.WarnContext(ctx, "read moved editor document", "document_id", id, "err", err)
 		default:
 			s.changed(ctx, d, false)
+			// A move between file systems is a copy, so the entry is another one.
+			if p, err := s.projectBranch(ctx, d.ProjectID, d.BranchID); err == nil {
+				s.noteEntry(ctx, p, d)
+			}
 		}
 	}
 	r.forgetDocuments(ctx, removed)

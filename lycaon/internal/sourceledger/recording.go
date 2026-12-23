@@ -414,6 +414,9 @@ func updateLineAttributionWithState(
 	fileID, effectID string,
 	isNewFile bool,
 ) error {
+	if in.Origin == api.SourceChangeOriginExternal && in.Op == api.SourceChangeOpRename && in.AfterSHA256 == in.BeforeSHA256 {
+		return nil
+	}
 	if in.Origin == api.SourceChangeOriginExternal || in.Op == api.SourceChangeOpDelete {
 		if isNewFile {
 			return nil

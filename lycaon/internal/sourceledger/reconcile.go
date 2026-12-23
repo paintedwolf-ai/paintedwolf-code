@@ -84,7 +84,7 @@ func (s *Inventory) hasTrackingCheckpoint(ctx context.Context, projectID string)
 
 // recordObservation rechecks the observed head before committing its drift.
 func (s *Inventory) recordObservation(ctx context.Context, projectID string, head db.SourceBranchHeads, after *observedFile, transactionID string, cause observationCause) (bool, error) {
-	prepared, err := s.prepareObservation(ctx, projectID, head, after, transactionID, cause)
+	prepared, err := s.prepareObservation(ctx, projectID, pathDrift{head: head, observed: after}, transactionID, cause)
 	if err != nil {
 		return false, err
 	}
@@ -114,10 +114,12 @@ func (s *Inventory) commitObservation(ctx context.Context, prepared *preparedObs
 type preparedObservation struct {
 	projectID string
 	head      db.SourceBranchHeads
+	movedTo   *MovedTo
 	recording PreparedRecording
 }
 
-func (s *Inventory) prepareObservation(ctx context.Context, projectID string, head db.SourceBranchHeads, after *observedFile, transactionID string, cause observationCause) (*preparedObservation, error) {
+func (s *Inventory) prepareObservation(ctx context.Context, projectID string, drift pathDrift, transactionID string, cause observationCause) (*preparedObservation, error) {
+	head, after := drift.head, drift.observed
 	op := api.SourceChangeOpWrite
 	var afterBytes []byte
 	afterSHA := ""
@@ -159,15 +161,21 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 		}(),
 		OperationID: transactionID,
 	})
+	if drift.movedTo != nil {
+		in = movedInput(in, *drift.movedTo)
+	}
 	recording, err := s.writer.prepare(ctx, []RecordInput{in})
 	if err != nil {
 		return nil, err
 	}
-	return &preparedObservation{projectID: projectID, head: head, recording: recording}, nil
+	return &preparedObservation{projectID: projectID, head: head, movedTo: drift.movedTo, recording: recording}, nil
 }
 
 func (p *preparedObservation) commit(ctx context.Context, tx *sql.Tx, scope MutationObservationScope) (bool, error) {
 	if scope != nil && scope.Pending(sourcebranch.ID(p.head.BranchID), p.head.RootID, p.head.Path) {
+		return false, nil
+	}
+	if scope != nil && p.movedTo != nil && scope.Pending(p.movedTo.BranchID, p.movedTo.RootID, p.movedTo.Path) {
 		return false, nil
 	}
 	current, err := db.New(tx).GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: p.projectID, BranchID: p.head.BranchID, FileID: p.head.FileID})

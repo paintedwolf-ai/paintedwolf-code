@@ -134,6 +134,7 @@ func (w semanticRewinder) reconcileRewoundDocument(ctx context.Context, p *proje
 		}
 		return err
 	}
+	s.noteEntry(ctx, p, d)
 	if d.BaseSHA256 == read.SHA256 {
 		if d.Diverged || d.Absent {
 			previous := d.Revision

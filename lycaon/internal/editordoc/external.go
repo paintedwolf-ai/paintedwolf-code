@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 )
@@ -110,7 +114,21 @@ func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *projec
 		}
 		fileID = tracked.FileID
 	}
+	s.noteEntry(ctx, p, d)
 	return s.reconcileObservedDocument(ctx, d, read, unsupported != nil, fileID)
+}
+
+// noteEntry records which file system entry the document's text came from or
+// went to. The source ledger finds the file by it after an outside move.
+func (r externalReconciler) noteEntry(ctx context.Context, p *project.Project, d *Document) {
+	identity, err := fspath.EntryIdentity(filepath.Join(rootPath(p, d.RootID), filepath.FromSlash(d.Path)))
+	if err != nil {
+		return // Without an entry there is nothing to follow.
+	}
+	entry := db.EditorDocumentEntry{ID: d.ID, RootID: d.RootID, Path: d.Path, EntryIdentity: identity}
+	if err := db.SetEditorDocumentEntry(ctx, r.s.store.db, entry); err != nil {
+		slog.WarnContext(ctx, "note editor document entry", "document_id", d.ID, "err", err)
+	}
 }
 
 // markAbsent records that the path has no file; the draft and saved base stay.

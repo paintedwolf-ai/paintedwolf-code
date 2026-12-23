@@ -56,7 +56,8 @@ func placeEditorDocument(ctx context.Context, q *Queries, move EditorDocumentMov
 		return err
 	}
 	_, err = q.db.ExecContext(ctx, `UPDATE editor_documents SET branch_id=?, root_id=?, path=?, file_id=COALESCE(NULLIF(?,''),file_id),
- revision=revision+1, updated_at=? WHERE id=?`, move.ToBranchID, move.ToRootID, document.target, head.FileID, at, document.id)
+ absent=CASE WHEN ? THEN 0 ELSE absent END, revision=revision+1, updated_at=? WHERE id=?`,
+		move.ToBranchID, move.ToRootID, document.target, head.FileID, head.ContentSha256 != "", at, document.id)
 	return err
 }
 
