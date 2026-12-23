@@ -173,6 +173,7 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 	}
 	stateFetchStatus(a.Tctx, res.Status)
 	noteRetrievedFrom(a.Tctx, res.URL)
+	a.Tctx.KeepResult(res.Text, res.URL)
 	if a.SaveAs != "" {
 		var fallback string
 		if a.Offset > 0 && a.Limit > 0 {

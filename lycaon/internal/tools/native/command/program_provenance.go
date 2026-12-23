@@ -53,6 +53,8 @@ type opProvenanceTracker struct {
 	// networkURLs are destinations an external process of the op reached;
 	// what it read from them may be in any stream it wrote.
 	networkURLs []string
+	// writtenPaths are files the op itself wrote from whatever it read.
+	writtenPaths []string
 }
 
 type opTrackerContextKey struct{}
@@ -193,6 +195,14 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if r == nil || tracker == nil {
 		return
 	}
+	if flow.Source == "" {
+		tracker.mu.Lock()
+		for _, file := range flow.Files {
+			tracker.writtenPaths = appendUniqueProvenanceStrings(tracker.writtenPaths, r.normalizeProvenancePath("", file))
+		}
+		tracker.mu.Unlock()
+		return
+	}
 	source := r.normalizeProvenancePath("", flow.Source)
 	if source == "" {
 		return
@@ -269,6 +279,7 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	exchanges := append([]evidence.ExchangeProvenance(nil), tracker.exchanges...)
 	readPaths := append([]string(nil), tracker.readPaths...)
 	networkURLs := append([]string(nil), tracker.networkURLs...)
+	writtenPaths := append([]string(nil), tracker.writtenPaths...)
 	tracker.mu.Unlock()
 
 	var opExternalURLs []string
@@ -311,6 +322,16 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		streamURLs = urls
 	}
 	streamURLs = appendUniqueProvenanceStrings(streamURLs, networkURLs...)
+	if len(writtenPaths) > 0 {
+		// What went into these files is not known, so they get every source the op had.
+		sources := appendUniqueProvenanceStrings(slices.Clone(streamURLs), opExternalURLs...)
+		sources = appendUniqueProvenanceStrings(sources, r.pipedExternalURLs()...)
+		for _, path := range writtenPaths {
+			if len(sources) > 0 {
+				r.addCustodyFile(path, sources)
+			}
+		}
+	}
 	if len(streamURLs) > 0 {
 		if outWrote {
 			r.routeExternalStream(outClass, streamURLs)

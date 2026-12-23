@@ -187,6 +187,9 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
+		// The provider's own words come from outside even when it found no page.
+		tctx.KeepResult(string(out), append([]string{SearchToolName}, hitURLs...)...)
+		tctx.ShortenReply(inlineFullMaxBytes)
 		if saveAs != "" {
 			return publishSearch(ctx, tctx, saveAs, string(out), query, period, result, hitURLs)
 		}

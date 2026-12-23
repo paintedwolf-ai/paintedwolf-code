@@ -127,8 +127,35 @@ type ToolInvocationOut struct {
 	SourceRun *SourceRunCapture
 	// RetrievedFrom is the final retrieval host after redirects.
 	RetrievedFrom string
+	// KeptResult is the whole result the host keeps as a session file, however
+	// much of it the reply shows.
+	KeptResult *KeptResult
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+}
+
+// KeptResult is a tool's whole result and the sources its text came from. A
+// source is an address, or a name for one that has no address.
+type KeptResult struct {
+	Text    string
+	Sources []string
+	// ReplyBytes, when positive, is the longest reply that is shown whole. A
+	// longer one is shortened, because the file has the rest.
+	ReplyBytes int
+}
+
+// KeepResult hands the host the whole result to keep as a session file.
+func (tc ToolContext) KeepResult(text string, sources ...string) {
+	if tc.Effects.Out != nil && text != "" {
+		tc.Effects.Out.KeptResult = &KeptResult{Text: text, Sources: sources}
+	}
+}
+
+// ShortenReply limits the reply of a kept result to maxBytes.
+func (tc ToolContext) ShortenReply(maxBytes int) {
+	if tc.Effects.Out != nil && tc.Effects.Out.KeptResult != nil {
+		tc.Effects.Out.KeptResult.ReplyBytes = maxBytes
+	}
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.

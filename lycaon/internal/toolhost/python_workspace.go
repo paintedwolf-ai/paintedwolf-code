@@ -32,6 +32,12 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			Dir:      dir,
 			ReadOnly: entry.ReadOnly,
 		}
+		cfg.OnRead = func(readCtx context.Context, rel string) {
+			evidence.ReportContentFlow(readCtx, evidence.ContentFlow{Source: filepath.Join(dir, filepath.FromSlash(rel))})
+		}
+		cfg.OnWrite = func(writeCtx context.Context, rel string) {
+			evidence.ReportContentFlow(writeCtx, evidence.ContentFlow{Files: []string{filepath.Join(dir, filepath.FromSlash(rel))}})
+		}
 		if entry.Kind == projectpaths.PythonMountProject {
 			cfg = bindPythonRootPolicy(ctx, boundary, tc, cfg)
 		}
@@ -42,13 +48,10 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			scratchExport := tc.Host.ScratchExport
 			out := tc.Effects.Out
 			var sources []string
-			cfg.AdmitPath = func(readCtx context.Context, rel string, write, directory bool) error {
+			cfg.AdmitPath = func(_ context.Context, rel string, write, directory bool) error {
 				if write || directory || strings.TrimSpace(rel) == "" {
 					return nil
 				}
-				evidence.ReportContentFlow(readCtx, evidence.ContentFlow{
-					Source: filepath.Join(cleanScratch, filepath.FromSlash(rel)),
-				})
 				if scratchExport == nil || metaDir == "" || sessionID == "" {
 					return nil
 				}

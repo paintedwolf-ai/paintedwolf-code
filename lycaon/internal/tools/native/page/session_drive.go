@@ -1,6 +1,7 @@
 package page
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -117,6 +118,8 @@ func snapshotHandlerWith(pages *pagesession.Registry, live LivePreview, capture 
 		result := universalResult(in.ID, out, in.Caption)
 		result.LivePages = pages.List(tctx.Identity.SessionID)
 		payload, _ := literaljson.Marshal(result)
+		kept, _ := literaljson.MarshalIndent(result, "", "  ")
+		tctx.KeepResult(string(kept), cmp.Or(strings.TrimSpace(out.FinalURL), "page:"+in.ID))
 		if saveAs != "" {
 			var urls []string
 			if u := strings.TrimSpace(out.FinalURL); u != "" {

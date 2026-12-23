@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -27,6 +28,10 @@ type toolOutputFitMeta struct {
 	toolCallID       string
 	occurrenceKey    string
 	sessionOutputDir string
+	// kept is the file this result already has, if its tool keeps it.
+	kept *outputviews.View
+	// sources are where the result came from when it came from outside.
+	sources []string
 }
 
 // toolWireDataHeaderBytes is the exact byte length of the "Data from tool:\n"
@@ -186,9 +191,12 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	toolCtx tools.ToolContext,
 	run *toolInvocation,
 ) (singleToolOutcome, bool) {
+	kept := l.keepResult(ctx, sess, tc, toolCtx, run)
 	frameSource := ""
+	var sources []string
 	if toolOrigin.IsExternallyAuthored() {
 		frameSource = retrievalSourceLabel(tc.Name, run.captures.retrievedFrom)
+		sources = []string{frameSource}
 	}
 	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
 	if tooloutput.IsOverlayPromoteTool(tc.Name) {
@@ -201,6 +209,8 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 			toolCallID:       tc.ID,
 			occurrenceKey:    toolCtx.Invocation.ID,
 			sessionOutputDir: toolCtx.Host.SessionOutputDir,
+			kept:             kept,
+			sources:          sources,
 		},
 	}
 	probe := *l.Tools

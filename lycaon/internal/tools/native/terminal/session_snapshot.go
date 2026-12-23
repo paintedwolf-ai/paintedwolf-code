@@ -221,6 +221,8 @@ func captureTerminalSnapshot(
 	}
 	payload.Receipt = terminalReceipt(SnapshotToolName, tctx, id, int64(res.Screen.CursorRow), terminalSnapshotBytes(payload))
 	payload.Receipt.Truncated = payload.Coverage.Truncated
+	kept, _ := literaljson.MarshalIndent(payload, "", "  ")
+	tctx.KeepResult(string(kept), "terminal:"+id)
 	return payload, nil
 }
 

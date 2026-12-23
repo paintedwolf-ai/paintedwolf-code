@@ -87,6 +87,7 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 	}
 	raw, _ := literaljson.Marshal(receipt)
 	noteRetrievedFrom(a.Tctx, live.URL)
+	a.Tctx.KeepResult(string(raw), live.URL)
 	if strings.TrimSpace(a.SaveAs) != "" {
 		if err := refusedRequest(ctx); err != nil {
 			return "", nil, err

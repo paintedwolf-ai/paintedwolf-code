@@ -145,6 +145,9 @@ type ToolsDeps struct {
 	ResolveEvidenceHandleFull   func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	OutputViews                 OutputViewPublisher
+	// RecordResultOrigin records which sources the text of a kept result came
+	// from, under the file's path, where every later copy finds them.
+	RecordResultOrigin func(ctx context.Context, sess *api.Session, path string, sources []string) error
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows. Required.
 	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)

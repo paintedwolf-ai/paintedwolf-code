@@ -53,7 +53,8 @@ func WithExchangeProvenanceObserver(ctx context.Context, fn func(ExchangeProvena
 }
 
 // ContentFlow is stored content an operation delivered: Source is what it
-// read, and Files, when set, now hold content derived from it.
+// read, and Files, when set, now hold content derived from it. Files without a
+// Source hold content derived from anything the operation read.
 type ContentFlow struct {
 	Source string
 	Files  []string
@@ -72,7 +73,7 @@ func WithContentFlowObserver(ctx context.Context, fn func(ContentFlow)) context.
 
 // ReportContentFlow notifies any observer attached to ctx.
 func ReportContentFlow(ctx context.Context, flow ContentFlow) {
-	if ctx == nil || flow.Source == "" {
+	if ctx == nil || (flow.Source == "" && len(flow.Files) == 0) {
 		return
 	}
 	if fn, ok := ctx.Value(contentFlowObserverKey{}).(func(ContentFlow)); ok && fn != nil {

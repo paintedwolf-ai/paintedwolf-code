@@ -281,6 +281,9 @@ func (l *toolInvocations) publishOutputViewForSpill(
 	overlayPromote bool,
 	out tooloutput.WireSpillOutcome,
 ) (*outputviews.View, string) {
+	if meta.kept != nil {
+		return meta.kept, ""
+	}
 	if out.SpillPath == "" || l.Deps.OutputViews == nil || sess == nil || strings.TrimSpace(meta.sessionOutputDir) == "" {
 		return nil, ""
 	}
@@ -288,9 +291,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 	if overlayPromote {
 		origin = "overlay_promote"
 	}
-	published, viewErr := l.Deps.OutputViews.Publish(ctx, outputviews.PublishRequest{
-		SessionID:      sess.ID,
-		ProjectID:      sess.ProjectID,
+	published, viewErr := l.publishView(ctx, sess, outputviews.PublishRequest{
 		OccurrenceKey:  meta.occurrenceKey,
 		ToolName:       tool,
 		ToolCallID:     meta.toolCallID,
@@ -302,7 +303,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 		OriginalBytes:  int64(out.OriginalBytes),
 		Origin:         origin,
 		OutputDir:      meta.sessionOutputDir,
-	})
+	}, meta.sources)
 	if viewErr != nil {
 		reason := "unavailable"
 		if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
@@ -321,13 +322,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 // outputViewPreview adds the retained view's facts to a structured preview.
 // It reports false when they cannot fit with the preview.
 func outputViewPreview(preview string, view outputviews.View, maxBytes int) (string, bool) {
-	injected := tooloutput.InjectOutputView(preview, tooloutput.OutputViewMetadata{
-		OutputPath:     view.OutputPath,
-		Representation: string(view.Representation),
-		Complete:       view.Complete,
-		RetainedBytes:  view.RetainedBytes,
-		OriginalBytes:  view.OriginalBytes,
-	})
+	injected := tooloutput.InjectOutputView(preview, outputViewMetadata(view))
 	if maxBytes <= 0 || len(injected) <= maxBytes {
 		return injected, true
 	}

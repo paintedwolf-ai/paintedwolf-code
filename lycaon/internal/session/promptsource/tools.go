@@ -3,6 +3,7 @@ package promptsource
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -118,6 +119,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		}
 		return handle, patched, err
 	}
+	deps.RecordResultOrigin = m.recordResultOrigin
 	deps.RecordSourceRunEvidence = m.Verification.RecordSourceRunEvidence
 	deps.PolicyCode = m.Catalog.PolicyCode
 
@@ -141,6 +143,26 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	}
 
 	return deps
+}
+
+// recordResultOrigin records the sources of a kept result as the custody of its
+// file, for the session and its chat, unless they are on record already.
+func (m *Tools) recordResultOrigin(ctx context.Context, sess *api.Session, path string, sources []string) error {
+	projectDir, err := m.Workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return err
+	}
+	known, err := m.EvidenceStore.ExternalCustodyURLsForPaths(ctx, sess.ID, projectDir, []string{path})
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(sources, func(source string) bool { return !slices.Contains(known, source) }) {
+		return nil
+	}
+	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{
+		SessionID: sess.ID, ChatSessionID: sessiontree.RootID(ctx, m.SessionStore, sess.ID), ProjectDir: projectDir,
+	}, evidence.ProgramHTTPProvenance{ObservedURLs: sources, CustodyPaths: []string{path}})
+	return err
 }
 
 // shareCustodyWithChat records in the chat's ledger the external custody a

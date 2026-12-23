@@ -61,6 +61,18 @@ func IsSessionOutputResultPath(path string) bool {
 	return leaf == "body.txt" || leaf == "body.json"
 }
 
+// NameOutputView names a kept result's path in the reply: as a field of a JSON
+// object, and on a last line of its own otherwise. Text that only contains JSON
+// is somebody's content and is not edited.
+func NameOutputView(content string, meta OutputViewMetadata) string {
+	if json.Valid([]byte(content)) {
+		if named := InjectOutputView(content, meta); named != content {
+			return named
+		}
+	}
+	return strings.TrimRight(content, "\n") + "\noutput_path: " + meta.OutputPath + "\n"
+}
+
 // InjectOutputView sets output_path and its representation, completeness, and
 // retained length on the JSON object body while preserving handle prefix and
 // host banner suffix.

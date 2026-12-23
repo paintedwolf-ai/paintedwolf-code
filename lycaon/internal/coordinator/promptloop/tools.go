@@ -66,6 +66,8 @@ type toolCaptures struct {
 	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
 	retrievedFrom string
+	// keptResult is the whole result the host keeps as a session file.
+	keptResult *tools.KeptResult
 	// sourceReads is the project text the handler returned.
 	sourceReads []agentpresence.Read
 }
@@ -501,6 +503,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,
+		keptResult:    out.KeptResult,
 		sourceReads:   out.SourceReads,
 	}
 }

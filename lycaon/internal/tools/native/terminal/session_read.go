@@ -144,6 +144,11 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 	}
 	out.Receipt = terminalReceipt(ReadToolName, tctx, id, res.StartCursor, res.BytesReturned)
 	out.Receipt.Truncated = out.Truncated
+	if out.Text != "" {
+		// The read moved the position, so nothing else returns this page again.
+		kept, _ := literaljson.MarshalIndent(out, "", "  ")
+		tctx.KeepResult(string(kept), "terminal:"+id)
+	}
 	return out, nil
 }
 
