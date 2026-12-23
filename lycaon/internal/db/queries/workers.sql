@@ -692,12 +692,13 @@ SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
 -- name: RecordWorkerStopRequested :execrows
--- A coordinator stop always advances stop_requested_seq to the current message
+-- A stop of the worker always advances stop_requested_seq to the current message
 -- sequence so an instruction sent before this stop does not restart the worker.
+-- A person's stop leaves a stop the coordinator already asked for as its own.
 UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
     stop_requested_seq = next_message_seq - 1,
-    stopped_by_coordinator = 1,
+    stopped_by_coordinator = MAX(stopped_by_coordinator, CAST(sqlc.arg(by_coordinator) AS INTEGER)),
     updated_at = sqlc.arg(requested_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 

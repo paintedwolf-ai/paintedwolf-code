@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,7 +20,7 @@ func (e *workerHistoryTestEnv) stopWorker(workerID string) *httptest.ResponseRec
 }
 
 // However a stop is ordered with the settlement of the round it interrupts,
-// nothing of the worker is left to run.
+// nothing of the worker is left to run and the coordinator still has to be told.
 func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 	personStops := func(t *testing.T, h *roundHistory, open string) {
 		rec := h.env.stopWorker(h.worker.WorkerID)
@@ -72,6 +73,11 @@ func TestStopLeavesNothingOfTheWorkerToRun(t *testing.T) {
 				}
 				if job, ok := h.env.queue.Get(open); !ok || job.Status != wire.WorkerStatusCanceled {
 					t.Fatalf("stopped job = %+v, want canceled", job)
+				}
+				summary, err := h.env.records.ReadStateSummary(t.Context(), h.coord, h.worker.WorkerID)
+				testutil.FailErr(t, "state summary", err)
+				if !slices.Contains(summary.UnaccountedJobs, open) {
+					t.Fatalf("unaccounted jobs = %v, want %s: the coordinator did not ask for this stop", summary.UnaccountedJobs, open)
 				}
 				if rec := h.env.stopWorker(h.worker.WorkerID); rec.Code != http.StatusConflict {
 					t.Fatalf("stop of a stopped worker = %d, want %d: %s", rec.Code, http.StatusConflict, rec.Body.String())

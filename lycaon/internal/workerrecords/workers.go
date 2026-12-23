@@ -463,7 +463,7 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 	})
 }
 
-// RequestStop records a stop request on the worker's row and returns the job
+// RequestStop records the actor's stop on the worker's row and returns the job
 // ID of its unsettled round as read in the same transaction, or empty when
 // the worker currently has no unsettled round.
 func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (string, error) {
@@ -480,10 +480,14 @@ func (s *Store) RequestStop(ctx context.Context, actor Actor, workerID string) (
 	if err != nil {
 		return "", err
 	}
-	now := s.stamp()
+	var byCoordinator int64
+	if actor.Role == RoleCoordinator {
+		byCoordinator = 1
+	}
 	if _, err := q.RecordWorkerStopRequested(ctx, db.RecordWorkerStopRequestedParams{
-		RequestedAt: now,
-		ID:          w.ID,
+		RequestedAt:   s.stamp(),
+		ByCoordinator: byCoordinator,
+		ID:            w.ID,
 	}); err != nil {
 		return "", err
 	}
