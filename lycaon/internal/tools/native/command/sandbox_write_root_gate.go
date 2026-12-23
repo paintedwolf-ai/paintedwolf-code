@@ -21,6 +21,8 @@ type SandboxWriteRootAsk struct {
 	ToolCallID      string
 	ExecutionID     string
 	ProjectDir      string
+	// Roots are the action's attached folders.
+	Roots []string
 	// ToolName is the argv-running tool.
 	ToolName          string
 	Command           string
@@ -76,6 +78,8 @@ type SandboxReadPathAsk struct {
 	ToolCallID      string
 	ExecutionID     string
 	ProjectDir      string
+	// Roots are the action's attached folders.
+	Roots []string
 	// ToolName is the argv-running tool.
 	ToolName           string
 	Command            string

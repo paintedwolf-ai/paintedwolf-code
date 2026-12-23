@@ -94,7 +94,7 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
 }
 
-func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, root string) (settings.ApprovalRule, bool) {
+func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, path string, roots []string) (settings.ApprovalRule, bool) {
 	if r == nil || r.approvals == nil {
 		return settings.ApprovalRule{}, false
 	}
@@ -104,7 +104,7 @@ func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projec
 		scope = llm.SettingsScopeProject
 	}
 	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluateWriteRootRuleLayers(layers, root)
+	return settings.EvaluateWritePathRuleLayers(layers, path, roots)
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {

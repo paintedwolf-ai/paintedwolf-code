@@ -1,8 +1,10 @@
 package settings
 
 import (
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
@@ -63,6 +65,34 @@ func EvaluateWriteRootRule(rules []ApprovalRule, root string) (ApprovalRule, boo
 		}
 	}
 	return winningRule(matches)
+}
+
+// EvaluateWritePathRuleLayers answers for a path that a call asks to write: the
+// rule for exactly that path, or the file rule that holds it in an attached
+// folder. A deny wins.
+func EvaluateWritePathRuleLayers(layers ApprovalRuleLayers, path string, roots []string) (ApprovalRule, bool) {
+	exact, exactOK := EvaluateWriteRootRuleLayers(layers, path)
+	if exactOK && exact.Effect == ApprovalEffectDeny {
+		return exact, true
+	}
+	layer, pattern := launchFileRules(layers).FileRule(path, roots)
+	effect := ApprovalEffectAsk
+	switch layer {
+	case confine.FloorRuleRefused:
+		effect = ApprovalEffectDeny
+	case confine.FloorRuleReviewed:
+		if exactOK {
+			return exact, true
+		}
+	default:
+		return exact, exactOK
+	}
+	for _, rule := range slices.Concat(layers.Device, layers.Project) {
+		if rule.Category == ApprovalCategoryPath && rule.Effect == effect && strings.TrimSpace(rule.Pattern) == pattern {
+			return rule, true
+		}
+	}
+	return exact, exactOK
 }
 
 // EvaluateWriteRootRuleLayers preserves deny precedence across policy layers.

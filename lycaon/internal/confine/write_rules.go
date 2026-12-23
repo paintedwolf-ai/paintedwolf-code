@@ -73,6 +73,25 @@ func (w WriteRules) Empty() bool {
 	return w.Folders == "" && len(w.Refused) == 0 && len(w.Reviewed) == 0
 }
 
+// FileRule returns the rule that holds path in an attached folder and whether
+// a review may open it. A path no file rule names has no layer.
+func (w WriteRules) FileRule(path string, roots []string) (FloorLayer, string) {
+	specs := slices.DeleteFunc(writeRuleSpecs(Confinement{Roots: roots, WriteRules: w}), func(spec HardDenyWriteSpec) bool {
+		return spec.Folder
+	})
+	var rules FilesystemRules
+	rules.add(denySpecRule(specs, FloorRuleReviewed))
+	rules.add(denySpecRule(specs, FloorRuleRefused))
+	if err := rules.compilePatterns(); err != nil {
+		return "", ""
+	}
+	verdict := rules.Verdict(AccessWrite, path)
+	if verdict.Allowed || verdict.Rule == "" {
+		return "", ""
+	}
+	return verdict.Layer, verdict.Rule
+}
+
 // Admits reports whether a process started under w may keep running under
 // next: it can change nothing that next refuses.
 func (w WriteRules) Admits(next WriteRules) bool {

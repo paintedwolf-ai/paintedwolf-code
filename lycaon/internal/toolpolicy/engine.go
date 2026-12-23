@@ -249,7 +249,6 @@ func (e *engine) LaunchWriteRules(ctx context.Context, sess *api.Session, initia
 	}
 	_, outcome, err := e.reachedEffectOutcome(ctx, sess, toolcontract.ReachedEffect{InitiatingTool: initiatingTool, Effects: mutation})
 	return rules.LaunchWriteRulesOf(outcome, err)
-
 }
 
 func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {

@@ -90,8 +90,9 @@ type Subject struct {
 	Requested string   // agent's spelling, when different from Path
 	Folder    bool     // true when the request names a folder
 	Access    Access   // read or write
-	Rungs     []string // Path, then each strict parent to "/"; just [Path] when Exact
+	Rungs     []string // Path, then each strict parent to "/"; just [Path] when Exact or Alone
 	Exact     bool     // true for key material or credential store (D5)
+	Alone     bool     // true when an ask rule opens this path and nothing beside it
 	Create    []string // missing entries to create on approval, shallowest first (D7)
 }
 
@@ -238,6 +239,13 @@ func BoundaryRefusalSubject(path string, access Access, folder bool) (Subject, e
 		Access: access,
 		Folder: folder,
 	})
+}
+
+// OnlyThis narrows a decision to the path itself: the rule that asked still
+// asks about every other path in its folder.
+func (s Subject) OnlyThis() Subject {
+	s.Alone, s.Rungs = true, buildRungs(s.Path, true)
+	return s
 }
 
 // CreationIsFile reports whether entry in s.Create is the target file itself

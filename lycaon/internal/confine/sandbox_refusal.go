@@ -42,7 +42,7 @@ type SandboxRefusal struct {
 // ReviewsDirectoryCreation reports when a known mkdir can receive ordinary exact-folder review.
 func (r SandboxRefusal) ReviewsDirectoryCreation() bool {
 	return r.CreatesDirectory && r.Recovery == RecoverWriteRoot &&
-		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline)
+		(r.Layer == FloorOutsideWriteRoots || r.Layer == FloorBaseline || r.Layer == FloorRuleReviewed)
 }
 
 const (

@@ -3,6 +3,7 @@ package settings
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -20,22 +21,37 @@ func (g *RuleApprovalGate) LaunchWriteRules(ctx context.Context, projectID, proj
 	cfg := g.store.EffectiveConfig(ref)
 	asks := !confine.BypassEnabled() && (cfg.NeverAsk == nil || !*cfg.NeverAsk)
 	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, scope, ref)
+	out := launchFileRules(layers)
+	for _, rule := range slices.Concat(layers.Device, layers.Project) {
+		if rule.Category != ApprovalCategoryTool || strings.TrimSpace(rule.Pattern) != ToolClassWrite {
+			continue
+		}
+		switch rule.Effect {
+		case ApprovalEffectDeny:
+			out.Folders = cmp.Or(out.Folders, "tool: "+ToolClassWrite)
+		case ApprovalEffectAsk:
+			out.Asked = cmp.Or(out.Asked, "tool: "+ToolClassWrite)
+		}
+	}
+	if !asks {
+		out.Reviewed, out.Asked = nil, ""
+	}
+	return out
+}
+
+// launchFileRules collects the rules that name files.
+func launchFileRules(layers ApprovalRuleLayers) confine.WriteRules {
 	var out confine.WriteRules
-	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
-		for _, rule := range rules {
-			pattern := strings.TrimSpace(rule.Pattern)
-			deny, ask := rule.Effect == ApprovalEffectDeny, rule.Effect == ApprovalEffectAsk && asks
-			switch {
-			case pattern == "" || !deny && !ask:
-			case rule.Category == ApprovalCategoryTool && pattern == ToolClassWrite && deny:
-				out.Folders = cmp.Or(out.Folders, "tool: "+pattern)
-			case rule.Category == ApprovalCategoryTool && pattern == ToolClassWrite:
-				out.Asked = cmp.Or(out.Asked, "tool: "+pattern)
-			case rule.Category == ApprovalCategoryPath && deny:
-				out.Refused = append(out.Refused, pattern)
-			case rule.Category == ApprovalCategoryPath:
-				out.Reviewed = append(out.Reviewed, pattern)
-			}
+	for _, rule := range slices.Concat(layers.Device, layers.Project) {
+		pattern := strings.TrimSpace(rule.Pattern)
+		if rule.Category != ApprovalCategoryPath || pattern == "" {
+			continue
+		}
+		switch rule.Effect {
+		case ApprovalEffectDeny:
+			out.Refused = append(out.Refused, pattern)
+		case ApprovalEffectAsk:
+			out.Reviewed = append(out.Reviewed, pattern)
 		}
 	}
 	return out
