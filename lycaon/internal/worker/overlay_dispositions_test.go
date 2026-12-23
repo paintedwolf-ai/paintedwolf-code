@@ -361,11 +361,12 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
+		Cancel:     f.svcs.Queue.Cancel,
 	}
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)), ComposePrompt: testComposePrompt,
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,

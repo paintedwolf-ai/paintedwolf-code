@@ -54,9 +54,18 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err != nil {
 				return err
 			}
-			n, err := q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
-				MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-			})
+			existingMerge := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(worker.MergeStatus)))
+			var n int64
+			if update.Status == api.WorkerMergeStatusOrphaned && existingMerge == "" {
+				// Not-yet-delivered stacked children have no merge_status yet; orphan them directly.
+				n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
+				})
+			} else {
+				n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
+					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
+				})
+			}
 			if err != nil {
 				return err
 			}
@@ -93,6 +102,53 @@ func (s *SQLStore) LaterRounds(ctx context.Context, jobID string) ([]string, boo
 		return nil, false, err
 	}
 	return pending, running > 0, nil
+}
+
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID, returning its job ID when so.
+func (s *SQLStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	checkpointID = strings.TrimSpace(checkpointID)
+	if sessionID == "" || checkpointID == "" || s == nil || s.queries == nil {
+		return "", false, nil
+	}
+	workers, err := s.queries.ListSessionWorkers(ctx, sessionID)
+	if err != nil {
+		return "", false, err
+	}
+	for _, w := range workers {
+		rounds, err := s.queries.ListWorkerRounds(ctx, w.ID)
+		if err != nil {
+			return "", false, err
+		}
+		for _, r := range rounds {
+			if strings.TrimSpace(r.CheckpointID) != checkpointID {
+				continue
+			}
+			job, err := s.queries.GetWorkerJob(ctx, r.JobID)
+			if err != nil {
+				if db.IsNoRows(err) {
+					continue
+				}
+				return "", false, err
+			}
+			status := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus)))
+			if status.IsRefused() {
+				return r.JobID, true, nil
+			}
+			disps, err := s.queries.ListWorkerResultDispositions(ctx, w.ID)
+			if err != nil {
+				return "", false, err
+			}
+			resultID := strings.TrimSpace(r.ResultID)
+			for _, d := range disps {
+				if strings.TrimSpace(d.ResultID) == resultID && strings.TrimSpace(d.ChangeState) == "rejected" {
+					return r.JobID, true, nil
+				}
+			}
+		}
+	}
+	return "", false, nil
 }
 
 // CommitPromotion finalizes one landed promotion under its lease.
@@ -229,6 +285,9 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if commit.CarriedJobs != nil && len(ancestors) > 0 {
+		*commit.CarriedJobs = append([]string(nil), ancestors...)
 	}
 	s.notify()
 	delivery.DeliverCommitted()

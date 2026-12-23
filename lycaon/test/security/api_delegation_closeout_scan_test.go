@@ -54,14 +54,16 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	_, err = sqlDB.ExecContext(
 		ctx,
 		`INSERT INTO worker_jobs (id, project_id, workspace_path, parent_session_id, child_session_id, agent_type, prompt, brief, execution_target, status, created_at)
-		 VALUES (?, ?, ?, 'sess-closeout', 'child-closeout', 'implementer', 'fixture', 'fixture', 'local', 'complete', ?)`,
+		 VALUES (?, ?, ?, 'sess-closeout', 'child-closeout', 'implementer', 'fixture', 'fixture', 'local', 'running', ?)`,
 		jobID, testdbseed.DefaultProjectID, projectDir, now,
 	)
-	testutil.FailErr(t, "insert settled plan job", err)
+	testutil.FailErr(t, "insert plan job", err)
 	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "round-leg-1"}, planned.WorkerID, workerrecords.RoundSpec{
 		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "AdmitRound", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, jobID)
+	testutil.FailErr(t, "finish plan job", err)
 	_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-closeout-1', ?, 'complete', ?)`, jobID, now)
 	testutil.FailErr(t, "insert worker_results", err)
 	_, err = db.New(sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})

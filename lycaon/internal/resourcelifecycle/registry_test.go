@@ -211,3 +211,44 @@ func TestRegistryTrackedListsReleaseOrder(t *testing.T) {
 		t.Fatalf("Tracked on an unknown scope = %v, want none", got)
 	}
 }
+
+func TestRegistryResetRunsDisposalRulesAndLeavesScopeOpen(t *testing.T) {
+	registry := New()
+	scope := SessionScope("worker-child-1")
+	var releaseRuns, disposalRuns int
+	testutil.FailErr(t, "register release", registry.Register(ScopeSession, "approvals", 10, func(context.Context, Scope) error {
+		releaseRuns++
+		return nil
+	}))
+	testutil.FailErr(t, "register disposal", registry.RegisterDisposal(ScopeSession, "bgprocess", 20, func(context.Context, Scope) error {
+		disposalRuns++
+		return nil
+	}))
+
+	// Round 1: tracked resource + Reset runs both release and disposal rules.
+	trackedRuns := 0
+	testutil.FailErr(t, "track round 1", registry.Track(scope, "r1", 15, func(context.Context, Scope) error {
+		trackedRuns++
+		return nil
+	}))
+	testutil.FailErr(t, "reset after round 1", registry.Reset(t.Context(), scope))
+	if releaseRuns != 1 || disposalRuns != 1 || trackedRuns != 1 {
+		t.Fatalf("after round 1 reset: release=%d disposal=%d tracked=%d", releaseRuns, disposalRuns, trackedRuns)
+	}
+
+	// Round 2: scope remains open; Track and Reset work again.
+	testutil.FailErr(t, "track round 2", registry.Track(scope, "r2", 15, func(context.Context, Scope) error {
+		trackedRuns++
+		return nil
+	}))
+	testutil.FailErr(t, "reset after round 2", registry.Reset(t.Context(), scope))
+	if releaseRuns != 2 || disposalRuns != 2 || trackedRuns != 2 {
+		t.Fatalf("after round 2 reset: release=%d disposal=%d tracked=%d", releaseRuns, disposalRuns, trackedRuns)
+	}
+
+	// Deleting the session (Dispose) still closes the scope permanently.
+	testutil.FailErr(t, "dispose session", registry.Dispose(t.Context(), scope))
+	if err := registry.Track(scope, "r3", 15, func(context.Context, Scope) error { return nil }); err == nil {
+		t.Fatal("Track succeeded after Dispose")
+	}
+}
