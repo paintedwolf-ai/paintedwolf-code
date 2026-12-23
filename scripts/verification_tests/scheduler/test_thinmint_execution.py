@@ -368,6 +368,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
 
         p1 = self._popen_cli(["run", "--name", "thinmint", "--label", "LC03", "--", "go", "test", "./..."], env=env1)
         p2 = self._popen_cli(["run", "--name", "thinmint", "--label", "LC04", "--", "go", "test", "./pkg/a"], env=env2)
+        completed = False
         try:
             _wait_for(lambda: ready1.exists() and ready2.exists(), procs=(p1, p2))
             status = self._status()
@@ -384,12 +385,15 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             # Ensure command lines / env never leak into status
             status_text = json.dumps(status)
             self.assertNotIn("TM_RECORD", status_text)
-        finally:
             gate.write_text("go")
-            _stop_proc(p1)
-            _stop_proc(p2)
-        self.assertEqual(p1.returncode, 0)
-        self.assertEqual(p2.returncode, 0)
+            self.assertEqual(p1.wait(), 0)
+            self.assertEqual(p2.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate.write_text("go")
+                _stop_proc(p1)
+                _stop_proc(p2)
 
         d1 = json.loads(rec1.read_text())
         d2 = json.loads(rec2.read_text())
@@ -411,6 +415,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
         p1 = self._popen_cli(["run", "--name", "thinmint", "--label", "T1", "--", "go", "test", "./..."], env=env_tm)
         p2 = None
         p3 = None
+        completed = False
         try:
             _wait_for(ready_tm.exists, procs=(p1,))
             p2 = self._popen_cli(["run", "--name", "thinmint-exclusive", "--label", "T2", "--", "go", "test", "./..."], env=env_ex)
@@ -450,12 +455,19 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             self.assertEqual(t3_running["state"], "queued")
             self.assertEqual(t3_running["blocking_ticket"], op_t2["ticket"])
             self.assertEqual(t3_running["lock_source"], "explicit_measurement")
-        finally:
-            gate_tm.write_text("go")
+
+            # Release #2 so both #2 and #3 complete cleanly.
             gate_ex.write_text("go")
-            _stop_proc(p1)
-            _stop_proc(p2)
-            _stop_proc(p3)
+            self.assertEqual(p2.wait(), 0)
+            self.assertEqual(p3.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_tm.write_text("go")
+                gate_ex.write_text("go")
+                _stop_proc(p1)
+                _stop_proc(p2)
+                _stop_proc(p3)
         self.assertEqual(self._status()["runs"], [])
 
     def test_scan_execution_and_rejected_commands_take_no_lease(self):
@@ -688,17 +700,22 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             ["run", "--name", "thinmint", "--label", "DUP", "--", "go", "test", "./..."],
             env={**self.base_env, "TM_READY": str(ready_b), "TM_GATE": str(gate_b)},
         )
+        completed = False
         try:
-            _wait_for(lambda: ready_a.exists() and ready_b.exists(), procs=(pa, pb))
+            # pa exits intentionally with code 7 right after writing ready_a, so only watch pb here.
+            _wait_for(lambda: ready_a.exists() and ready_b.exists(), procs=(pb,))
             self.assertEqual(pa.wait(), 7)
             status = self._status()
             self.assertEqual(len(status["runs"]), 1)
             self.assertEqual(status["runs"][0]["label"], "DUP")
-        finally:
             gate_b.write_text("go")
-            _stop_proc(pa)
-            _stop_proc(pb)
-        self.assertEqual(pb.returncode, 0)
+            self.assertEqual(pb.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_b.write_text("go")
+                _stop_proc(pa)
+                _stop_proc(pb)
         self.assertEqual(self._status()["runs"], [])
 
     def test_inherited_quarter_cap_sibling_isolation_ambiguous_custody_and_native_passthrough(self):
@@ -810,6 +827,7 @@ class ThinmintRunExecutionTests(unittest.TestCase):
             ["run", "--name", "thinmint", "--label", "SURVIVE", "--", "go", "test", "./..."],
             env={**self.base_env, "TM_READY": str(ready_peer), "TM_GATE": str(gate_peer)},
         )
+        completed = False
         try:
             _wait_for(lambda: ready_cancel.exists() and ready_peer.exists(), procs=(pc, pp))
             pc.send_signal(signal.SIGTERM)
@@ -819,12 +837,15 @@ class ThinmintRunExecutionTests(unittest.TestCase):
                 lambda: [r.get("label") for r in self._status()["runs"]] == ["SURVIVE"],
                 procs=(pp,),
             )
-        finally:
-            gate_cancel.write_text("go")
             gate_peer.write_text("go")
-            _stop_proc(pc)
-            _stop_proc(pp)
-        self.assertEqual(pp.returncode, 0)
+            self.assertEqual(pp.wait(), 0)
+            completed = True
+        finally:
+            if not completed:
+                gate_cancel.write_text("go")
+                gate_peer.write_text("go")
+                _stop_proc(pc)
+                _stop_proc(pp)
         self.assertEqual(self._status()["runs"], [])
 
 
