@@ -36,9 +36,9 @@ type MessageFraming struct {
 // MessageFramingSource returns the framing of the pack in force.
 type MessageFramingSource func(ctx context.Context) (MessageFraming, error)
 
-// SetMessageFraming gives the store its framing source. Call it before the
-// store is shared.
-func (s *Store) SetMessageFraming(source MessageFramingSource) { s.framing = source }
+// SetFraming tells messages how the pack in force frames them. Call it before
+// the store is shared.
+func (m *Messages) SetFraming(source MessageFramingSource) { m.framing = source }
 
 func (source MessageFramingSource) inForce(ctx context.Context) (MessageFraming, error) {
 	if source == nil {

@@ -29,7 +29,8 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 		testdbseed.DefaultProjectID, ts, ts, ts)
 	testutil.FailErr(t, "insert child", err)
 
-	q := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	q := services.Queue
 	records := recordstest.New(t, sqlDB)
 	worker.SetSettlementContinuation(q, records, nil)
 
@@ -42,7 +43,7 @@ func newOrderedFixture(t *testing.T) (*db.Store, *worker.SQLQueue, *workerrecord
 	testutil.FailErr(t, "create worker", err)
 
 	svc := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: q, Decisions: decisions{}},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    func(context.Context, string) error { return nil },
 		Cancel:     q.Cancel,
@@ -143,7 +144,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				}
 
 				// Verify the stored message's round equals receipt.Round (I17).
-				msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
+				msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
 				testutil.FailErr(t, "history", err)
 				if len(msgs) != 1 {
 					t.Fatalf("messages = %+v, want 1", msgs)
@@ -226,7 +227,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 
 	var completeErr error
 	svc.Reader.Jobs = &settlingOnSecondGetReader{
-		jobs: q,
+		jobs: svc.Reader.Jobs,
 		settle: func() {
 			_, completeErr = q.Complete(t.Context(), claimed, api.WorkerResult{
 				Status:           string(api.WorkerSummaryStatusComplete),
@@ -254,7 +255,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" {
 		t.Fatalf("receipt = %+v, want started round 2 job-2", receipt)
 	}
-	msgs, err := records.History(t.Context(), coord, workerID, 0, 10)
+	msgs, err := records.Messages.History(t.Context(), coord, workerID, 0, 10)
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 1 || msgs[0].RoundOrdinal != 2 || msgs[0].Seq != receipt.InstructionSeq {
 		t.Fatalf("stored messages = %+v, want round 2 seq %d", msgs, receipt.InstructionSeq)

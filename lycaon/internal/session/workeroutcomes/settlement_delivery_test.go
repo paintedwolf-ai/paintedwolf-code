@@ -94,7 +94,8 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 		testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 
-	q := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	q := services.Queue
 	records := recordstest.New(t, sqlDB)
 	worker.SetSettlementContinuation(q, records, nil)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
@@ -114,7 +115,7 @@ func newDeliveryFixture(t *testing.T, delivery workeroutcomes.SummaryDelivery) *
 		SessionStore:    repos.Sessions,
 		TranscriptStore: repos.Transcript,
 		EvidenceStore:   repos.Evidence,
-		Tasks:           q,
+		Tasks:           services.Tasks,
 		Limits:          stubLimits{},
 		Verification:    stubVerification{},
 		Resources:       res,

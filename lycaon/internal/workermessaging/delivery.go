@@ -68,7 +68,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		}
 		return out, nil
 	}
-	pending, err := d.Records.PendingCoordinatorMessageWorkers(ctx, actor)
+	pending, err := d.Records.Messages.PendingCoordinatorMessageWorkers(ctx, actor)
 	if err != nil {
 		return assembly.MessageDelivery{}, err
 	}
@@ -109,7 +109,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 
 // collectOutstanding adds one worker's page to out and returns the bytes it takes.
 func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.Actor, workerID, workerName string, opts workerrecords.OutstandingOptions, out *assembly.MessageDelivery) (int, error) {
-	page, err := d.Records.ListOutstanding(ctx, actor, workerID, opts)
+	page, err := d.Records.Messages.ListOutstanding(ctx, actor, workerID, opts)
 	if err != nil {
 		return 0, err
 	}
@@ -145,7 +145,7 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 	for _, item := range pending {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: item.WorkerID, Seq: item.Seq})
 	}
-	_, err := d.Records.RecordReads(ctx, actor, refs, workerrecords.ReadSourcePresented, responseID)
+	_, err := d.Records.Messages.RecordReads(ctx, actor, refs, workerrecords.ReadSourcePresented, responseID)
 	return err
 }
 

@@ -53,7 +53,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	testutil.FailErr(t, "start round 2", err)
 
 	// AdmitRound records no read.
-	reads, err := f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
+	reads, err := f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after AdmitRound", err)
 	if len(reads) != 0 {
 		t.Fatalf("AdmitRound recorded reads: %+v", reads)
@@ -89,7 +89,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	eng.BeginPromptTurn(workerSess.ID)
 	_, err = eng.BuildCompletionMessages(t.Context(), workerSess, []api.Message{{Role: api.MessageRoleUser, Content: "work"}}, nil)
 	testutil.FailErr(t, "failed request assembly", err)
-	reads, err = f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
+	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after failed request", err)
 	if len(reads) != 0 {
 		t.Fatalf("failed request recorded reads: %+v", reads)
@@ -97,7 +97,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 
 	// 2. Engine stop (fresh engine instance) drops pending state; nothing recorded.
 	eng = newEngine()
-	reads, err = f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
+	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after engine stop", err)
 	if len(reads) != 0 {
 		t.Fatalf("engine stop recorded reads: %+v", reads)
@@ -115,7 +115,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	testutil.FailErr(t, "append in-flight", err)
 
 	testutil.FailErr(t, "commit response 1", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-1"))
-	reads, err = f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
+	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-1", err)
 	if len(reads) != 1 {
 		t.Fatalf("reads after resp-1 = %+v, want only opening seq %d", reads, start.InstructionSeq)
@@ -135,7 +135,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	testutil.FailErr(t, "request 2 assembly", err)
 	testutil.FailErr(t, "commit response 2", eng.CommitTurnContext(t.Context(), workerSess.ID, "resp-2"))
 
-	reads, err = f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
+	reads, err = f.records.Messages.Reads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
 	testutil.FailErr(t, "reads after resp-2", err)
 	if len(reads) != 2 {
 		t.Fatalf("reads after resp-2 = %+v, want 2 rows", reads)
@@ -161,7 +161,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	testutil.FailErr(t, "append worker note 2", err)
 	// Commit records only wMsg1 (wMsg2 arrived after assembly).
 	testutil.FailErr(t, "commit coord resp-1", eng.CommitTurnContext(t.Context(), coordSess.ID, "coord-resp-1"))
-	coordReads, err := f.records.MessageReads(t.Context(), f.coord, f.alphaID, f.coord.SessionID)
+	coordReads, err := f.records.Messages.Reads(t.Context(), f.coord, f.alphaID, f.coord.SessionID)
 	testutil.FailErr(t, "coord reads", err)
 	if len(coordReads) != 1 || coordReads[wMsg1.Seq].Ref != "coord-resp-1" {
 		t.Fatalf("coord reads = %+v, want only seq %d (not %d)", coordReads, wMsg1.Seq, wMsg2.Seq)

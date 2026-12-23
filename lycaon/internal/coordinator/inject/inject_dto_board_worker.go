@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -89,6 +90,7 @@ type BoardInjectData struct {
 	RootOmittedCount  int
 	WorkersOmitted    int
 	Lines             []BoardLineView
+	ScanCoverageQuery string
 }
 
 const (
@@ -107,6 +109,10 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		lineBudget = boardMultiRootDataBudget
 	}
 	orientLines, _ := packboard.FormatInjectBodyScoped(snap, scope, omitDelegation, now, lineBudget)
+	var scanCoverageQuery string
+	if snap.Scans != nil && snap.Scans.CurrentAssessment != nil && packboard.ScanLimitationCount(snap.Scans.CurrentAssessment.WarningSummary) > 0 {
+		scanCoverageQuery = packboard.ScanCoverageQuery(scannedRootOperand(reader), snap.Scans.CurrentAssessment.AssessmentID)
+	}
 	nowLine := packboard.FormatNowLine(now)
 	lines := make([]BoardLineView, 0, len(orientLines))
 	for i, text := range orientLines {
@@ -148,7 +154,29 @@ func BuildBoardInjectData(reader prompts.Reader, snap api.BoardSnapshot, scope p
 		RootOmittedCount:  rootOmittedCount,
 		WorkersOmitted:    workersOmitted,
 		Lines:             lines,
+		ScanCoverageQuery: scanCoverageQuery,
 	}
+}
+
+// scannedRootOperand is the reader's database operand for the active root,
+// which is the root a board reports scans of. It is empty when the reader may
+// not read that root's scan records.
+func scannedRootOperand(reader prompts.Reader) string {
+	if !reader.CanReadRecordRelation(recordrelations.ScanCoverage) {
+		return ""
+	}
+	facts, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return ""
+	}
+	roots, _ := facts["workspace_roots"].([]map[string]any)
+	for _, row := range roots {
+		if row["is_active"] == true {
+			claim, _ := row["database"].(prompts.DatabaseClaim)
+			return claim.Operand
+		}
+	}
+	return ""
 }
 
 func boardRootViews(roots []api.BoardOrientationRoot) ([]BoardOrientationRootView, int) {
@@ -214,6 +242,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"root_omitted_count":  data.RootOmittedCount,
 		"workers_omitted":     data.WorkersOmitted,
 		"lines":               lines,
+		"scan_coverage_query": data.ScanCoverageQuery,
 	}
 	return prompts.Vars(data.Reader, occurrence)
 }

@@ -43,7 +43,7 @@ func (r *Runtime) DecodeCompleteLeg(ctx context.Context, args map[string]any, tc
 // worker's result values before settlement. Both complete_leg and non-tool
 // delivery callers invoke it directly.
 func (r *Runtime) SubmitWorkerDelivery(ctx context.Context, sub WorkerDeliverySubmission) (*wire.WorkerReportAcceptance, error) {
-	task, ok := r.Queue.Lookup(ctx, sub.WorkerJobID)
+	task, ok := r.Tasks.Lookup(ctx, sub.WorkerJobID)
 	if !ok {
 		return nil, fmt.Errorf("worker job %q unavailable", sub.WorkerJobID)
 	}

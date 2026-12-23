@@ -12,11 +12,13 @@ groups:
       modernc.org/sqlite:
         urgency: high
         urgency_reason: |
-          The single SQL driver: pure Go, FTS5, no CGO. It stores sessions, ledgers, and
-          history.
-        friction: moderate
+          This pure Go driver serves session storage, ledgers, history and untrusted workspace
+          SQL. FTS5 is built in.
+        friction: high
         friction_reason: |
-          Verify with `./task test:integration` (randomized SQLite lifecycle properties) and
+          Reapply and review [the driver patch](../../third_party/README.md#sqlite-driver)
+          at every upgrade. Verify workspace SQL limits and ordinary connection behavior
+          alongside randomized lifecycle properties in `./task test:integration` and
           `./task test:stress`.
       filippo.io/age:
         urgency: critical

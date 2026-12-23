@@ -32,7 +32,7 @@ func TestBodyLimitRefusesOversizedUTF8AndStoresNothing(t *testing.T) {
 	if r2.Seq != 2 {
 		t.Fatalf("receipt = %+v", r2)
 	}
-	stored, err := f.store.History(t.Context(), f.coord, w.WorkerID, 0, 10)
+	stored, err := f.store.Messages.History(t.Context(), f.coord, w.WorkerID, 0, 10)
 	testutil.FailErr(t, "history after exact-limit sends", err)
 	if len(stored) != 2 || stored[0].Body != exactMultiByte || stored[1].Body != exactASCII {
 		t.Fatalf("stored messages did not preserve whole bodies: count=%d", len(stored))
@@ -101,7 +101,7 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 
 	// ListOutstanding with a budget smaller than the first message's framed size
 	// returns nothing with More=true and records no read.
-	tiny, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxMessageBodyBytes})
+	tiny, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxMessageBodyBytes})
 	testutil.FailErr(t, "tiny budget", err)
 	if len(tiny.Messages) != 0 || !tiny.More {
 		t.Fatalf("tiny budget page = %+v, want empty with More=true", tiny)
@@ -132,7 +132,7 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 
 	// Two 8 KiB messages with their framing exceed MaxHistoryPageBytes (16 KiB),
 	// so page 1 lists only the first message and never exceeds the budget.
-	page1, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	page1, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "page 1", err)
 	if len(page1.Messages) != 1 || !page1.More {
 		t.Fatalf("page1 len=%d more=%v, want 1 with more", len(page1.Messages), page1.More)
@@ -140,10 +140,10 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	if got := pageBytes(recordstest.StockFraming(t).Worker, page1.Messages); got > workerrecords.MaxHistoryPageBytes {
 		t.Fatalf("page1 framed bytes = %d > %d", got, workerrecords.MaxHistoryPageBytes)
 	}
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "record page 1", err)
 
-	page2, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	page2, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "page 2", err)
 	if len(page2.Messages) != 1 || page2.More {
 		t.Fatalf("page2 len=%d more=%v, want 1 without more", len(page2.Messages), page2.More)
