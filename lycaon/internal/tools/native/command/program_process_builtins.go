@@ -125,7 +125,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 			return readResult(1), nil
 		}
 		var out strings.Builder
-		writePsCustomFormat(&out, parsed, visible, statuses, ownedByPID, jobs)
+		writePsCustomFormat(ctx, &out, parsed, visible, statuses, ownedByPID, jobs)
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
 		}

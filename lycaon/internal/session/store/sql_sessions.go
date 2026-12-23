@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -370,6 +371,7 @@ func (s *sqlSessions) Delete(ctx context.Context, id string) error {
 	for _, treeID := range treeIDs {
 		invalidateUntrusted(core, treeID)
 		invalidateSecretExposure(core, treeID)
+		evidence.ClearUncreditedRecords(treeID)
 	}
 	reclaimUnreferencedSpills(ctx, core, spillRefs)
 	core.outbox.Notify()

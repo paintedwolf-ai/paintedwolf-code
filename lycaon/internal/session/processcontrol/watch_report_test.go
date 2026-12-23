@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -70,6 +71,7 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 			service.HandleHeldCallSettled(sessID, h)
 			settledCh <- h
 		},
+		processruns.Discard,
 	)
 	t.Cleanup(func() { _ = heldReg.Close(context.Background()) })
 	service.Held = heldReg

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -158,7 +159,7 @@ func TestBackgroundPreviewPreservesUTF8AndMostRecentOutput(t *testing.T) {
 
 func TestSilentRunningProcessSerializesEmptyChunksAcrossEndpoints(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	svc := &Service{Background: bg, Held: heldcall.New(nil, nil)}
+	svc := &Service{Background: bg, Held: heldcall.New(nil, nil, processruns.Discard)}
 	handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 		SessionID: "s", ProjectID: "p", Mode: bgprocess.JobModeBackground, Runner: hostcmd.NewRunner(),
 		Request: hostcmd.Request{
@@ -202,7 +203,7 @@ func TestHandleSubjectResolvesHeldAndUnknownHandles(t *testing.T) {
 	if got := nilSvc.HandleSubject("s", "h"); got != "" {
 		t.Fatalf("nil service = %q", got)
 	}
-	held := heldcall.New(nil, nil)
+	held := heldcall.New(nil, nil, processruns.Discard)
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	svc := &Service{Background: bg, Held: held}
 	exe, err := os.Executable()

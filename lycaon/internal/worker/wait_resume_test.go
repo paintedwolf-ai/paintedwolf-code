@@ -47,7 +47,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 			if !parked {
 				t.Fatal("worker claim was not parked")
 			}
-			if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+			if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
 				t.Fatalf("parked task = %+v", task)
 			}
 
@@ -66,7 +66,7 @@ func TestSQLQueueParksAndResumesWorkerWait(t *testing.T) {
 			if resumed != 1 {
 				t.Fatalf("resumed workers = %d, want 1", resumed)
 			}
-			if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusPending {
+			if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusPending {
 				t.Fatalf("resumed task = %+v", task)
 			}
 
@@ -150,7 +150,7 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	if !parked {
 		t.Fatal("worker claim was not parked")
 	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusWaiting {
 		t.Fatalf("parked task = %+v", task)
 	}
 
@@ -170,7 +170,7 @@ func TestSQLQueueCanceledWaitCannotResume(t *testing.T) {
 	if resumed != 0 {
 		t.Fatalf("canceled worker resumed %d times", resumed)
 	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("canceled worker = %+v", task)
 	}
 }

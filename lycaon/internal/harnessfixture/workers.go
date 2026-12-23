@@ -81,6 +81,7 @@ type Workers struct {
 	sessions   sessionstore.SessionRepository
 	transcript sessionstore.TranscriptRepository
 	queue      worker.WorkerQueue
+	tasks      worker.WorkerTasks
 	branches   *worker.BranchService
 	verify     VerifyWorker
 	read       ReadWorker
@@ -89,15 +90,15 @@ type Workers struct {
 	locks      sync.Map
 }
 
-func NewWorkers(root string, sessions *sessionstore.Repositories, queue worker.WorkerQueue, branches *worker.BranchService, verify VerifyWorker, read ReadWorker, decisions sessiondecisions.Store, fallback worker.WorkerExecutor) (*Workers, error) {
-	if !configdir.IsHarnessChannel() || sessions == nil || queue == nil || branches == nil || verify == nil || read == nil || decisions == nil || fallback == nil {
+func NewWorkers(root string, sessions *sessionstore.Repositories, queue worker.WorkerQueue, tasks worker.WorkerTasks, branches *worker.BranchService, verify VerifyWorker, read ReadWorker, decisions sessiondecisions.Store, fallback worker.WorkerExecutor) (*Workers, error) {
+	if !configdir.IsHarnessChannel() || sessions == nil || queue == nil || tasks == nil || branches == nil || verify == nil || read == nil || decisions == nil || fallback == nil {
 		return nil, fmt.Errorf("scripted workers require an isolated harness and worker services")
 	}
 	root = filepath.Join(root, "worker-scripts")
 	if err := os.MkdirAll(filepath.Join(root, "outcomes"), 0o700); err != nil {
 		return nil, err
 	}
-	return &Workers{root: root, sessions: sessions.Sessions, transcript: sessions.Transcript, queue: queue, branches: branches, verify: verify, read: read, decisions: decisions, fallback: fallback}, nil
+	return &Workers{root: root, sessions: sessions.Sessions, transcript: sessions.Transcript, queue: queue, tasks: tasks, branches: branches, verify: verify, read: read, decisions: decisions, fallback: fallback}, nil
 }
 
 // Install binds the fixture's scripts to the prepared children and the parent.
@@ -149,7 +150,7 @@ func (w *Workers) Execute(ctx context.Context, task api.WorkerTask, run worker.W
 		return api.WorkerResult{}, err
 	}
 	if task.ChildSessionID == "" {
-		if current, ok := w.queue.Get(task.ID); ok && current != nil && current.ParentSessionID == task.ParentSessionID {
+		if current, ok := w.tasks.Get(task.ID); ok && current != nil && current.ParentSessionID == task.ParentSessionID {
 			task.ChildSessionID = current.ChildSessionID
 		}
 	}

@@ -30,6 +30,8 @@ func (l *stageLease) OnRefusal(fn func()) {
 	l.listeners = append(l.listeners, fn)
 }
 
+func (l *stageLease) LineageID() string { return "" }
+
 func (l *stageLease) refuse(target string) {
 	l.mu.Lock()
 	l.refusals = append(l.refusals, confine.SandboxRefusal{Operation: "network-bind", Target: target, Count: 1, Recovery: confine.RecoverHostExecution})

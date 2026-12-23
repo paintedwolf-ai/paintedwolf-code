@@ -134,10 +134,14 @@ type Service struct {
 	members func(session string) (map[int]struct{}, error)
 	// listeners reads the host's listening sockets and their holders.
 	listeners func(lineage.ListenerQuery) (lineage.ListenerTable, error)
+	// launches is members with the launch each process descends from.
+	launches func(session string) (map[int]lineage.ID, error)
+	list     func() ([]int, error)
+	inspect  func(pid int) (Process, error)
 }
 
 func New() (*Service, error) {
-	s := &Service{members: lineage.SessionMembers, listeners: lineage.Listeners}
+	s := &Service{members: lineage.SessionMembers, listeners: lineage.Listeners, launches: lineage.SessionLaunches, list: listPIDs, inspect: inspect}
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, fmt.Errorf("process reference key: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,10 +35,7 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 	if err != nil {
 		return inject.Machine{ProfileID: profileID}
 	}
-	projectDir, _ := m.workspace.ActivePath(ctx, sess)
-	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
-	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
-	reach := m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
+	snapshot, reach := m.HostResources(ctx, sess, profileID)
 	loaded, _ := m.effectiveSkillsForReach(ctx, sess.ProjectID, roots, reach, snapshot)
 	loaded = m.SkillSelector(ctx, sess).Select(loaded)
 	return inject.Machine{
@@ -46,6 +44,15 @@ func (m *Service) compileMachine(ctx context.Context, sess *api.Session, profile
 		Surface:    m.promptSurface(ctx, sess, loaded, snapshot, reach, m.MutationCapable(ctx, sess, profileID), observe),
 		ReadRoots:  SkillReadRoots(loaded),
 	}
+}
+
+// HostResources is the host-resource snapshot of a session and what its
+// profile can do with it.
+func (m *Service) HostResources(ctx context.Context, sess *api.Session, profileID string) (hostresources.Snapshot, hostresources.Reach) {
+	projectDir, _ := m.workspace.ActivePath(ctx, sess)
+	project := hostresources.ProjectContext{ID: sess.ProjectID, Dir: projectDir}
+	snapshot := m.hostResourceSnapshot(ctx, project, m.workspace.SettingsRoots(ctx, sess))
+	return snapshot, m.hostResourceReach(ctx, sess, profileID, snapshot.Routes)
 }
 
 func (m *Service) hostResourceSnapshot(
@@ -144,6 +151,46 @@ func (m *Service) EffectiveApprovalPosture(ctx context.Context, sess *api.Sessio
 // without mutating posture-change baselines.
 func (m *Service) ProjectApprovalPosture(ctx context.Context, sess *api.Session) gate.Posture {
 	return m.effectiveApprovalPosture(ctx, sess, false)
+}
+
+// RecordKindRules resolves the effective deny/ask record-kind rules for sess
+// from the host's approval store.
+func (m *Service) RecordKindRules(ctx context.Context, sess *api.Session) (denied, asked map[recordrelations.Kind]bool) {
+	if m == nil || sess == nil || m.approvals == nil {
+		return nil, nil
+	}
+	var projectDir string
+	if m.workspace != nil {
+		projectDir, _ = m.workspace.ActivePath(ctx, sess)
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = sess.WorkspacePath
+	}
+	cfg := m.approvals.EffectiveConfig(settings.ProjectRef{ID: sess.ProjectID, Dir: projectDir})
+	if len(cfg.Rules) == 0 {
+		return nil, nil
+	}
+	for kind := range recordrelations.AllKinds() {
+		switch settings.EvaluateRecordsRules(cfg.Rules, kind) {
+		case settings.ApprovalEffectDeny:
+			if denied == nil {
+				denied = make(map[recordrelations.Kind]bool)
+			}
+			denied[kind] = true
+		case settings.ApprovalEffectAsk:
+			if asked == nil {
+				asked = make(map[recordrelations.Kind]bool)
+			}
+			asked[kind] = true
+		}
+	}
+	return denied, asked
+}
+
+// DeniedRecordKinds returns the record kinds denied by policy rules for sess.
+func (m *Service) DeniedRecordKinds(ctx context.Context, sess *api.Session) map[recordrelations.Kind]bool {
+	denied, _ := m.RecordKindRules(ctx, sess)
+	return denied
 }
 
 // CommandExternalHidden reports whether the explicit external selector is hidden.
