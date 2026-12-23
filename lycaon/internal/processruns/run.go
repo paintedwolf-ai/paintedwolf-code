@@ -52,7 +52,10 @@ type Reason string
 
 const (
 	ReasonStoppedByAgent Reason = "stopped_by_agent"
-	ReasonStoppedByHost  Reason = "stopped_by_host"
+	ReasonStoppedByUser  Reason = "stopped_by_user"
+	ReasonTimedOut       Reason = "timed_out"
+	ReasonRootDetached   Reason = "root_detached"
+	ReasonAppQuit        Reason = "app_quit"
 	ReasonSessionEnded   Reason = "session_ended"
 	ReasonHostRestarted  Reason = "host_restarted"
 	// Start failures.

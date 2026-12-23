@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/exec"
@@ -17,7 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-const runSession = "session"
+const (
+	runSession = "session"
+	// overrunScript outlives the limit startRun gives it. Programs have no limit.
+	overrunScript = "exec sleep 61"
+)
 
 // runLedger records what a registry commits and what was visible at that moment.
 type runLedger struct {
@@ -92,8 +97,12 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 			},
 		})
 	}
+	var limit time.Duration
+	if script == overrunScript {
+		limit = time.Millisecond
+	}
 	return registry.StartPipeline(t.Context(), bgprocess.PipelineSpec{
-		SessionID: runSession, Mode: bgprocess.JobMode(launch), Runner: hostcmd.NewRunner(),
+		Timeout: limit, SessionID: runSession, Mode: bgprocess.JobMode(launch), Runner: hostcmd.NewRunner(),
 		Request: hostcmd.Request{
 			Launch: exec.HostLaunch("run record test"), ProjectDir: t.TempDir(), BeforeStart: prepare,
 			Stages: []exec.Stage{{Name: "/bin/sh", Args: []string{"-c", script}}},
@@ -124,17 +133,22 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 		{"succeeds", "exit 0", wait, processruns.Exited(true)},
 		{"fails", "exit 3", wait, processruns.Exited(false)},
 		{"killed", "kill -KILL $$", wait, processruns.Exited(false)},
+		{"times out", overrunScript, wait, processruns.Stopped(processruns.ReasonTimedOut)},
 		{"stopped by the agent", "exec sleep 60", stop(bgprocess.TerminationStoppedByAgent), processruns.Stopped(processruns.ReasonStoppedByAgent)},
-		{"stopped by a person", "exec sleep 60", stop(bgprocess.TerminationStoppedByUser), processruns.Stopped(processruns.ReasonStoppedByHost)},
+		{"stopped by a person", "exec sleep 60", stop(bgprocess.TerminationStoppedByUser), processruns.Stopped(processruns.ReasonStoppedByUser)},
+		{"folder detached", "exec sleep 60", stop(bgprocess.TerminationRootDetached), processruns.Stopped(processruns.ReasonRootDetached)},
 		{"chat deleted", "exec sleep 60", func(t *testing.T, registry *bgprocess.Registry, _ string) {
 			testutil.FailErr(t, "dispose session", registry.Lifecycle.DisposeSession(t.Context(), runSession, bgprocess.TerminationChatDeleted))
 		}, processruns.Stopped(processruns.ReasonSessionEnded)},
 		{"app quits", "exec sleep 60", func(t *testing.T, registry *bgprocess.Registry, _ string) {
 			testutil.FailErr(t, "close registry", registry.Lifecycle.Close(t.Context()))
-		}, processruns.Stopped(processruns.ReasonStoppedByHost)},
+		}, processruns.Stopped(processruns.ReasonAppQuit)},
 	}
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		for _, ending := range endings {
+			if launch == "program" && ending.script == overrunScript {
+				continue
+			}
 			t.Run(launch+"/"+ending.name, func(t *testing.T) {
 				ledger, registry := newRunLedger(t)
 				handle, err := startRun(t, registry, launch, ending.script, nil)

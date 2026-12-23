@@ -609,7 +609,7 @@ func (r *Registry) Close(ctx context.Context) error {
 	r.closed = true
 	for _, state := range r.sessions {
 		for _, c := range state.calls {
-			c.cancelFor(processruns.ReasonStoppedByHost)
+			c.cancelFor(processruns.ReasonAppQuit)
 		}
 	}
 	r.mu.Unlock()
