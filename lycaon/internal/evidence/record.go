@@ -14,6 +14,10 @@ type Record struct {
 	// MintedWith is the handle on the message that delivered this record, when
 	// one result was recorded under several handles.
 	MintedWith string `json:"-"`
+	// MintedIn is the session of MintedWith when another session delivered it.
+	MintedIn string `json:"-"`
+	// Program is the command program that recorded this while it ran.
+	Program string `json:"-"`
 	// HeldCall is the held call that settled with this result, which no message
 	// delivered.
 	HeldCall string `json:"-"`

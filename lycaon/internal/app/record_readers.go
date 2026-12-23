@@ -69,7 +69,7 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 		ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx),
 		Stopping: func(heldID string) bool {
 			status, err := r.calls.Status(tctx.Identity.SessionID, heldID)
-			return err == nil && status.Running && status.Stopped
+			return err == nil && status.Stopped
 		},
 	})
 }

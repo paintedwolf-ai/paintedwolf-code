@@ -58,6 +58,8 @@ func programProvenanceRecords(roots evidence.CitationRoots, prov evidence.Progra
 		evidence.BuildProgramCustodyReplacementRecord(roots, prov),
 	} {
 		if rec.Kind != "" {
+			rec.Program, rec.HeldCall = strings.TrimSpace(prov.ProgramID), prov.HeldCall
+			rec.MintedIn, rec.MintedWith = prov.MintedIn, prov.MintedWith
 			recs = append(recs, rec)
 		}
 	}

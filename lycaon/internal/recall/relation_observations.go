@@ -27,7 +27,7 @@ type observation struct {
 	sha, rootID, agentType, workerID       string
 	legID, runID, messageID, createdAt     string
 	outcome, code                          string
-	heldCall, mintedWith                   string
+	heldCall, mintedWith, deliveredIn      string
 	exitCode                               sql.NullInt64
 
 	untrusted, truncated, verified bool
@@ -56,32 +56,41 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 	where, args = append(append(where, "TRUE"), pushed...), append(args, pushedArgs...)
 	rows, err := r.db.QueryContext(ctx, `
 		WITH recorded AS MATERIALIZED (
-			SELECT er.*, COALESCE(json_extract(er.line_ranges,'$.minted_with'), er.handle) AS delivered_as, s.agent_type, w.id AS worker_id, w.leg_id, w.workflow_run_id AS worker_run_id
+			SELECT er.*, COALESCE(json_extract(er.line_ranges,'$.minted_with'), er.handle) AS delivered_as,
+				COALESCE(json_extract(er.line_ranges,'$.minted_in'), er.session_id) AS delivered_in, json_extract(er.line_ranges,'$.program') AS program,
+				s.root_session_id, s.agent_type, w.id AS worker_id, w.leg_id, w.workflow_run_id AS worker_run_id
 			FROM evidence_records er JOIN sessions s ON s.id = er.session_id
 			LEFT JOIN workers w ON w.child_session_id = er.session_id
 			WHERE `+strings.Join(where, " AND ")+`
 		), held AS MATERIALIZED (
 			SELECT m.session_id, h.value AS handle, MIN(m.ord), m.id, m.ts, m.workflow_run_id, NULLIF(m.tool_result_json,'') AS result
 			FROM messages m, json_each(COALESCE(NULLIF(m.evidence_handles_json,''),'[]')) h
-			WHERE m.role = 'tool' AND m.search_visible AND m.session_id IN (SELECT session_id FROM recorded)
+			WHERE m.role = 'tool' AND m.search_visible AND m.session_id IN (SELECT delivered_in FROM recorded)
 			GROUP BY m.session_id, h.value
+		), program AS MATERIALIZED (
+			SELECT json_extract(NULLIF(m.tool_result_json,''),'$.command_program.id') AS program, MIN(m.ord), m.id, m.ts, m.workflow_run_id,
+				m.tool_result_json AS result
+			FROM messages m JOIN sessions f ON f.id = m.session_id
+			WHERE m.role = 'tool' AND m.search_visible AND f.root_session_id IN (SELECT root_session_id FROM recorded WHERE program IS NOT NULL)
+			GROUP BY 1
 		), projected AS MATERIALIZED (
 			SELECT session_id, handle, MAX(tombstoned) AS removed, MIN(CASE WHEN tombstoned THEN ts END) AS ts,
 				MAX(CASE WHEN tombstoned THEN 0 ELSE COALESCE(verified,0) END) AS verified
-			FROM evidence_index WHERE handle != '' AND session_id IN (SELECT session_id FROM recorded)
+			FROM evidence_index WHERE handle != '' AND session_id IN (SELECT delivered_in FROM recorded)
 			GROUP BY session_id, handle
 		)
 		SELECT r.handle, r.session_id, r.project_id, r.kind, r.fidelity,
-			COALESCE(NULLIF(r.source_tool,''), json_extract(held.result,'$.tool'), ''), r.path, r.url, r.line_ranges,
+			COALESCE(NULLIF(r.source_tool,''), json_extract(COALESCE(held.result,program.result),'$.tool'), ''), r.path, r.url, r.line_ranges,
 			r.content_blob_sha256, r.root_id, COALESCE(r.agent_type,''), COALESCE(r.worker_id,''), COALESCE(r.leg_id,''),
-			COALESCE(held.workflow_run_id, r.worker_run_id, ''), COALESCE(held.id,''), COALESCE(held.ts, p.ts, ''),
-			COALESCE(json_extract(held.result,'$.outcome'),''), COALESCE(json_extract(held.result,'$.codes[0]'),''),
-			json_extract(held.result,'$.command_program.status_code'),
+			COALESCE(held.workflow_run_id, program.workflow_run_id, r.worker_run_id, ''), COALESCE(held.id, program.id, ''), COALESCE(held.ts, program.ts, p.ts, ''),
+			COALESCE(json_extract(COALESCE(held.result,program.result),'$.outcome'),''), COALESCE(json_extract(COALESCE(held.result,program.result),'$.codes[0]'),''),
+			json_extract(COALESCE(held.result,program.result),'$.command_program.status_code'),
 			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0),
-			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),'')
+			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),''), r.delivered_in
 		FROM recorded r
-		LEFT JOIN held ON held.session_id = r.session_id AND held.handle = r.delivered_as
-		LEFT JOIN projected p ON p.session_id = r.session_id AND p.handle = r.delivered_as
+		LEFT JOIN held ON held.session_id = r.delivered_in AND held.handle = r.delivered_as
+		LEFT JOIN program ON program.program = r.program
+		LEFT JOIN projected p ON p.session_id = r.delivered_in AND p.handle = r.delivered_as
 		ORDER BY r.session_id, r.ordinal, r.handle`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read recorded results: %w", err)
@@ -97,7 +106,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.fidelity, &o.tool, &o.path, &o.url, &o.spans,
 			&o.sha, &o.rootID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.messageID, &o.createdAt,
 			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified,
-			&o.heldCall, &o.mintedWith); err != nil {
+			&o.heldCall, &o.mintedWith, &o.deliveredIn); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.

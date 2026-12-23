@@ -27,12 +27,13 @@ type Runtime struct {
 	Preview   *preview.Controller
 	publisher *events.Publisher
 	resources ResourceLifetime
+	runs      *processruns.Store
 }
 
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
 	return &Runtime{publisher: publisher, resources: resources}
 }
-func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), runs processruns.Recorder, cleanup func(string, int, func(context.Context, string) error) error) error {
+func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), runs *processruns.Store, cleanup func(string, int, func(context.Context, string) error) error) error {
 	var publishProcess bgprocess.StreamPublisher
 	var publishProject bgprocess.ProjectBackgroundPublisher
 	if r.publisher != nil {
@@ -52,6 +53,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 		defer cancel()
 		return processes.Lifecycle.Close(closeCtx)
 	})
+	r.runs = runs
 	r.Calls = heldcall.New(r.publisher.PublishProcess, settled, runs)
 	calls := r.Calls
 	r.resources.Track("held-calls", 49, func(ctx context.Context) error {
@@ -72,7 +74,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 	return nil
 }
 func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool, objectives ...progress.Store) error {
-	if err := heldtools.Register(reg, r.Calls); err != nil {
+	if err := heldtools.Register(reg, r.Calls, r.runs); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
 	if err := native.RegisterTerminalSessionTools(reg, r.Processes); err != nil {

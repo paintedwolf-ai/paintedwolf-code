@@ -386,6 +386,10 @@ func TestHeldCallsNameTheirRecordedResult(t *testing.T) {
 	}
 	end(t, runs, done, processruns.Exited(true))
 	start(t, runs, "held-worker", workerSession)
+	late := start(t, runs, "held-late", coordinatorSession)
+	beaten := processruns.Exited(false)
+	beaten.Reason = processruns.ReasonStoppedByAgent
+	end(t, runs, late, beaten)
 
 	rows, gaps := tr.held(t, tr.readers)
 	got := map[string]string{}
@@ -396,6 +400,7 @@ func TestHeldCallsNameTheirRecordedResult(t *testing.T) {
 		"held-running": "running   0 false ",
 		"held-stopped": "stopped canceled  1 true ",
 		"held-refused": `settled failed ["SURVEY_GLOB_INVALID"] 0 true `,
+		"held-late":    "settled failed  1 true ",
 		"held-done":    "settled succeeded  0 true " + result,
 	}
 	if !maps.Equal(got, want) || len(gaps) != 0 {
@@ -549,4 +554,39 @@ func TestMessagesMatchHistory(t *testing.T) {
 			t.Errorf("parts of message %d = %q, history record %q", i, got, want)
 		}
 	}
+}
+
+// What a program or another session's result records on the side lives and goes
+// with the call that made it.
+func TestSideRecordsFollowTheirCall(t *testing.T) {
+	tr := newTranscript(t)
+	anchor := api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Content: "fetch"}
+	testutil.FailErr(t, "append prompt", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, anchor))
+	_, workerHandle := tr.deliver(t, workerSession, "read", `{"path":"notes.txt","content":"first"}`)
+	record := func(prov evidence.ProgramHTTPProvenance) string {
+		t.Helper()
+		handle, err := tr.st.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: coordinatorSession, ProjectDir: tr.dataDir}, prov)
+		testutil.FailErr(t, "record provenance", err)
+		return coordinatorSession + "/" + handle
+	}
+	program := record(evidence.ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}})
+	shared := record(evidence.ProgramHTTPProvenance{CustodyPaths: []string{"notes.txt"}, MintedIn: workerSession, MintedWith: workerHandle})
+	undelivered := record(evidence.ProgramHTTPProvenance{ProgramID: "program-2", ObservedURLs: []string{"https://example.com/b"}})
+	testutil.FailErr(t, "append program result", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, api.Message{
+		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "done",
+		ToolResult: &api.ToolResult{Tool: "command", ToolCallID: uuid.NewString(), Content: "done", Outcome: api.ToolResultOutcomeCompleted,
+			CommandProgram: &api.CommandProgramReceipt{ID: "program-1", State: api.CommandProgramStateCompleted}},
+	}))
+	expect := func(when string, want map[string]string) {
+		t.Helper()
+		rows := tr.observations(t, nil)
+		for key, resolution := range want {
+			if rows[key].Resolution != resolution {
+				t.Errorf("%s %s = %q, want %q", when, key, rows[key].Resolution, resolution)
+			}
+		}
+	}
+	expect("delivered", map[string]string{program: "available", shared: "available", undelivered: "unknown"})
+	tr.rewind(t, anchor.ID)
+	expect("rewound", map[string]string{program: "removed", shared: "available", undelivered: "unknown"})
 }
