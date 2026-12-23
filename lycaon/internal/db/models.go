@@ -353,13 +353,13 @@ type CodeScans struct {
 type CommandCompletions struct {
 	SessionID    string `json:"session_id"`
 	Handle       string `json:"handle"`
+	Attempt      int64  `json:"attempt"`
 	OccurrenceID string `json:"occurrence_id"`
 	Outcome      string `json:"outcome"`
 	Code         string `json:"code"`
 	Digest       string `json:"digest"`
 	FinishedAt   string `json:"finished_at"`
 	PublishedAt  string `json:"published_at"`
-	Observed     int64  `json:"observed"`
 }
 
 type CommandInvocations struct {
@@ -1400,22 +1400,23 @@ type PersonActions struct {
 }
 
 type ProcessRuns struct {
-	Handle      string         `json:"handle"`
-	Attempt     int64          `json:"attempt"`
-	SessionID   string         `json:"session_id"`
-	Incarnation string         `json:"incarnation"`
-	Mode        string         `json:"mode"`
-	Command     string         `json:"command"`
-	StartedAt   string         `json:"started_at"`
-	Phase       string         `json:"phase"`
-	EndedAt     sql.NullString `json:"ended_at"`
-	Outcome     sql.NullString `json:"outcome"`
-	SubState    sql.NullString `json:"sub_state"`
-	Reason      sql.NullString `json:"reason"`
-	Failure     sql.NullString `json:"failure"`
-	ExitCode    sql.NullInt64  `json:"exit_code"`
-	Signal      sql.NullString `json:"signal"`
-	Refusals    int64          `json:"refusals"`
+	Handle       string         `json:"handle"`
+	Attempt      int64          `json:"attempt"`
+	SessionID    string         `json:"session_id"`
+	Incarnation  string         `json:"incarnation"`
+	Mode         string         `json:"mode"`
+	Backgrounded int64          `json:"backgrounded"`
+	Command      string         `json:"command"`
+	StartedAt    string         `json:"started_at"`
+	Phase        string         `json:"phase"`
+	EndedAt      sql.NullString `json:"ended_at"`
+	Outcome      sql.NullString `json:"outcome"`
+	SubState     sql.NullString `json:"sub_state"`
+	Reason       sql.NullString `json:"reason"`
+	Failure      sql.NullString `json:"failure"`
+	ExitCode     sql.NullInt64  `json:"exit_code"`
+	Signal       sql.NullString `json:"signal"`
+	Refusals     int64          `json:"refusals"`
 }
 
 type ProjectPromotions struct {

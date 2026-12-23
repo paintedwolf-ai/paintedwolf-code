@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -139,6 +140,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	for _, handle := range child.ShownEnds {
+		o.addShownEnd(handle)
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -187,6 +191,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
+	taken.ShownEnds, o.ShownEnds = o.ShownEnds, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	if o.planItemCompleted.Swap(false) {
@@ -238,6 +243,18 @@ func (o *ToolInvocationOut) addSourceDelivery(tag SourceDeliveryTag) {
 		}
 	}
 	o.SourceDeliveries = append(o.SourceDeliveries, tag)
+}
+
+// AddShownEnd records that the result shows how the command ended. Storing the
+// result closes what the session is owed for it.
+func (o *ToolInvocationOut) AddShownEnd(handle string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.addShownEnd(handle) })
+}
+
+func (o *ToolInvocationOut) addShownEnd(handle string) {
+	if handle != "" && !slices.Contains(o.ShownEnds, handle) {
+		o.ShownEnds = append(o.ShownEnds, handle)
+	}
 }
 
 // AddUncreditedRecordRead records one uncredited evidence-relation read reason,

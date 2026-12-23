@@ -36,6 +36,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
 	"RecordDeliveries":      committedEffect,
+	"ShownEnds":             committedEffect,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,

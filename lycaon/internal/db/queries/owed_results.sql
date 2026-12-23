@@ -75,6 +75,9 @@ WHERE owed_results.session_id = sqlc.arg(session_id)
               JOIN worker_rounds first_round ON first_round.worker_id = this_round.worker_id AND first_round.ordinal = 1
               WHERE this_round.job_id = job.id), job.created_at) END
           FROM worker_jobs job WHERE job.id = owed_results.source_id)
+      WHEN 'process' THEN (
+          SELECT run.started_at FROM process_runs run
+          WHERE run.handle = owed_results.source_id AND run.attempt = owed_results.attempt)
       END;
 
 -- Whether the session was ever owed the job's result: a job its coordinator

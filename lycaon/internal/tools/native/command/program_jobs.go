@@ -500,9 +500,6 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		}()
 	}
 	_, _, waitErr := j.Registry.Lifecycle.Wait(ctx, j.SessionID, handle)
-	if waitErr == nil {
-		j.Registry.Observe(j.SessionID, handle)
-	}
 	j.mu.Lock()
 	outcome, ok := j.results[handle]
 	if ok {
@@ -522,11 +519,12 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if !ok {
 		return toolcontract.ProducerResult{}, fmt.Errorf("job %s settled without an outcome", handle)
 	}
+	var tc tools.ToolContext
+	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
+		tc = binding.origin.ToolContext
+	}
+	tc.Effects.Out.AddShownEnd(handle)
 	if registrar != nil {
-		var tc tools.ToolContext
-		if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
-			tc = binding.origin.ToolContext
-		}
 		if tc.Identity.SessionID == "" {
 			tc.Identity.SessionID = j.SessionID
 		}

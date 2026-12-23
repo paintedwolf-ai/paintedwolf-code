@@ -5,20 +5,15 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
-)
 
-// TaskState is a run's place in the shared task vocabulary.
-type TaskState string
-
-const (
-	TaskRunning TaskState = "running"
-	TaskDone    TaskState = "done"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // Task is one handle's row, read from its current attempt.
 type Task struct {
 	ID             string
-	State          TaskState
+	State          questionledgers.TaskState
 	SubState       SubState
 	Outcome        Outcome
 	Reason         Reason
@@ -73,7 +68,7 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 	defer func() { _ = rows.Close() }()
 	var tasks []Task
 	for rows.Next() {
-		task := Task{State: TaskRunning}
+		task := Task{State: questionledgers.TaskRunning}
 		var ended bool
 		if err := rows.Scan(&task.ID, &task.CurrentAttempt, &ended, &task.SubState, &task.Outcome, &task.Reason); err != nil {
 			return nil, fmt.Errorf("read process task: %w", err)
@@ -82,7 +77,7 @@ func Tasks(ctx context.Context, tx *sql.Tx, sessionID string, live map[string]Li
 			ended, task.SubState, task.Outcome, task.Reason = true, end.SubState, end.Outcome, end.Reason
 		}
 		if ended {
-			task.State = TaskDone
+			task.State = questionledgers.TaskDone
 		}
 		tasks = append(tasks, task)
 	}
@@ -146,4 +141,37 @@ func ReadDetails(ctx context.Context, tx *sql.Tx, sessionID string, live map[str
 		all = append(all, d)
 	}
 	return all, rows.Err()
+}
+
+// EndedAttempt is one attempt's terminal record.
+type EndedAttempt struct {
+	End
+	Mode    string
+	Command string
+}
+
+// ReadEnded reads one attempt that has ended.
+func ReadEnded(ctx context.Context, conn db.DBTX, handle string, attempt int) (EndedAttempt, error) {
+	var (
+		run      EndedAttempt
+		exitCode sql.NullInt64
+		endedAt  string
+	)
+	err := conn.QueryRowContext(ctx, `
+		SELECT mode, command, ended_at, sub_state, outcome, COALESCE(reason, ''), COALESCE(failure, ''),
+			exit_code, COALESCE(signal, ''), refusals
+		FROM process_runs WHERE handle = ? AND attempt = ? AND phase = 'ended'
+	`, handle, attempt).Scan(&run.Mode, &run.Command, &endedAt, &run.SubState, &run.Outcome, &run.Reason, &run.Failure,
+		&exitCode, &run.Signal, &run.Refusals)
+	if err == nil {
+		run.At, err = db.ParseTime(endedAt)
+	}
+	if err != nil {
+		return EndedAttempt{}, fmt.Errorf("read end of %s attempt %d: %w", handle, attempt, err)
+	}
+	if exitCode.Valid {
+		code := int(exitCode.Int64)
+		run.ExitCode = &code
+	}
+	return run, nil
 }

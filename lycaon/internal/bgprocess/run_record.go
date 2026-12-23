@@ -24,7 +24,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, und
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt, Running: underway,
+		StartedAt: proc.startedAt, Running: underway, Backgrounded: !proc.silent,
 	})
 	if err != nil {
 		return err
@@ -117,10 +117,12 @@ func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 		end.ExitCode = &code
 	}
 	end.Signal, end.At = proc.exitSignal, proc.finishedAt
-	confinement := proc.confinementLocked()
+	end.Returned = proc.endReturned
+	confinement, refusalsShown := proc.confinementLocked(), proc.refusalsShown
 	r.jobs.mu.Unlock()
 	refusals := confinement.SettledRefusals(ctx)
 	end.Refusals = len(refusals.Refusals) + refusals.Omitted
+	end.UnshownRefusals = max(0, len(refusals.Refusals)-refusalsShown)
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
@@ -128,6 +130,9 @@ func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	proc.ended = true
 	r.jobs.mu.Unlock()
 	r.recordEnd(ctx, proc, end)
+	r.jobs.mu.Lock()
+	proc.recorded = true
+	r.jobs.mu.Unlock()
 }
 
 // exitReason is what an exit status does not say about a run that ended by

@@ -38,6 +38,10 @@ type Process struct {
 	// the program exits.
 	endMu sync.Mutex
 	ended bool
+	// recorded turns true after the ended record is written or refused.
+	recorded bool
+	// endReturned marks a program whose starting call returned its end.
+	endReturned bool
 
 	processRuntimeState
 	processIOState
@@ -45,37 +49,41 @@ type Process struct {
 }
 
 type processRuntimeState struct {
-	stopped                 bool
-	exitCode                int
-	exitSignal              string
-	hasExit                 bool
-	settledProcesses        int
-	activityState           api.CommandActivityState
-	startedAt               time.Time
-	finishedAt              time.Time
-	timeout                 time.Duration
-	reason                  TerminationReason
-	terminalPublished       bool
-	terminalUnshownRefusals *int
-	stopResultReported      bool
-	discarded               bool
-	done                    chan struct{}
-	cancel                  context.CancelFunc
-	cancelCause             context.CancelCauseFunc
-	onStop                  func(TerminationReason)
-	stopClosed              chan struct{}
-	async                   *exec.AsyncPipeline
+	stopped           bool
+	exitCode          int
+	exitSignal        string
+	hasExit           bool
+	settledProcesses  int
+	activityState     api.CommandActivityState
+	startedAt         time.Time
+	finishedAt        time.Time
+	timeout           time.Duration
+	reason            TerminationReason
+	terminalPublished bool
+	discarded         bool
+	done              chan struct{}
+	cancel            context.CancelFunc
+	cancelCause       context.CancelCauseFunc
+	onStop            func(TerminationReason)
+	stopClosed        chan struct{}
+	async             *exec.AsyncPipeline
 	// personWaits counts open waits on a person; personWaited sums the closed ones.
 	personWaits         int
 	personWaitSince     time.Time
 	personWaited        time.Duration
 	completedPersonWait *time.Duration
-	exitObservation     *ExitObservation
 	programStopCode     string
 }
 
+// exitShownLocked reports whether readers may show the job's exit. A command's
+// exit waits for its ended record, so whoever is shown it finds what the
+// session is owed for it. A terminal has no record.
+func (p *Process) exitShownLocked() bool {
+	return p.hasExit && (p.recorded || p.kind == processKindPTY)
+}
+
 func (p *Process) livenessLocked() api.JobLiveness {
-	if p == nil || p.hasExit || !p.running {
+	if p == nil || p.exitShownLocked() || (!p.running && !p.hasExit) {
 		return ""
 	}
 	if p.livenessUnknown {

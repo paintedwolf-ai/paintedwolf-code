@@ -117,7 +117,6 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		}
 	}
 	if !replayed && len(initialMatches) > 0 {
-		takeOverProcessNotices(s, reg, initialMatches)
 		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
 			s.OfferAmbientWake(reg.Owner.SessionID)
 		}
@@ -137,19 +136,6 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 		receipt.OverlappingStanding = overlaps
 	}
 	return receipt, nil
-}
-
-// takeOverProcessNotices leaves the notice of a command that already finished
-// to the watch that matched it.
-func takeOverProcessNotices(s *Store, reg Registration, initial []MatchInput) {
-	for _, m := range initial {
-		handle, _ := m.Evidence["handle"].(string)
-		if m.SourceKind != ConditionProcessDone || handle == "" {
-			continue
-		}
-		notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-		notifyProcessObserve(s, reg.Owner.SessionID, handle)
-	}
 }
 
 func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterRequest, error) {

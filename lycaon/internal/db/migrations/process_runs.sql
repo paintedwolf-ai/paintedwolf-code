@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS process_runs (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     incarnation TEXT NOT NULL CHECK (incarnation != ''),
     mode TEXT NOT NULL CHECK (mode IN ('awaited', 'background')),
+    -- 1 once the call that started the run can return before its end.
+    backgrounded INTEGER NOT NULL DEFAULT 0 CHECK (backgrounded IN (0, 1)),
     command TEXT NOT NULL,
     started_at TEXT NOT NULL,
     phase TEXT NOT NULL CHECK (phase IN ('starting', 'running', 'ended')),

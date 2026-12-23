@@ -40,6 +40,8 @@ type OwedEntry struct {
 	Standing workerstate.ResultStanding
 	// EarlierRounds are the worker's rounds the same notice accounts for.
 	EarlierRounds []int
+	// Covers lists every row the message accounts for, this one included.
+	Covers []owedresults.Occurrence
 }
 
 // OwedPresenter describes an owed result from the source's own record.
@@ -111,28 +113,30 @@ func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) 
 	return shown, nil
 }
 
-// owedEntry is one message of an opening: the row it describes and every row
-// it accounts for.
-type owedEntry struct {
-	OwedEntry
-	covers []owedresults.Occurrence
-}
-
-// owedEntries gives each worker one entry, for its latest round.
-func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []owedEntry {
-	entries := make([]owedEntry, 0, len(rows))
+// owedEntries gives each worker one entry, for its latest round, and all ended
+// commands one entry together.
+func owedEntries(rows []owedresults.Row, standings map[string]workerstate.ResultStanding) []OwedEntry {
+	entries := make([]OwedEntry, 0, len(rows))
 	byWorker := map[string]int{}
+	commands := -1
 	for _, row := range rows {
+		if row.Kind == owedresults.KindProcess && commands >= 0 {
+			entries[commands].Covers = append(entries[commands].Covers, row.Occurrence)
+			continue
+		}
+		if row.Kind == owedresults.KindProcess {
+			commands = len(entries)
+		}
 		at, seen := byWorker[row.WorkerID]
 		if row.WorkerID == "" || !seen {
 			if row.WorkerID != "" {
 				byWorker[row.WorkerID] = len(entries)
 			}
-			entries = append(entries, owedEntry{OwedEntry: OwedEntry{Row: row}, covers: []owedresults.Occurrence{row.Occurrence}})
+			entries = append(entries, OwedEntry{Row: row, Covers: []owedresults.Occurrence{row.Occurrence}})
 			continue
 		}
 		entry := &entries[at]
-		entry.covers = append(entry.covers, row.Occurrence)
+		entry.Covers = append(entry.Covers, row.Occurrence)
 		earlier := row.Round
 		if row.Round >= entry.Round {
 			earlier, entry.Row = entry.Round, row
@@ -177,12 +181,12 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 	}
 }
 
-func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
+func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) error {
 	msgs := make([]api.Message, 0, len(entries))
 	var shown []func()
 	asked := map[string]bool{}
 	for _, entry := range entries {
-		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry.OwedEntry)
+		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
 		if err != nil {
 			return fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
@@ -203,11 +207,11 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 	}
 	err := m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
 		for i, entry := range entries {
-			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.covers)
+			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.Covers)
 			if err != nil {
 				return err
 			}
-			if len(closed) != len(entry.covers) {
+			if len(closed) != len(entry.Covers) {
 				return errShownElsewhere
 			}
 		}

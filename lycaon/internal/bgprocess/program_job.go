@@ -49,13 +49,13 @@ type ProgramStop struct {
 // ProgramJobResult carries host notice facts separately from command bytes.
 // The producing program collects them before releasing its lifetime hold.
 type ProgramJobResult struct {
-	ExitCode            int
-	ActivityState       api.CommandActivityState
-	ProgramStop         ProgramStop
-	ProgramReceipt      *ProgramReceipt
-	Observation         *confine.Observation
-	FinishedAt          time.Time
-	ExitAlreadyObserved bool
+	ExitCode       int
+	ActivityState  api.CommandActivityState
+	ProgramStop    ProgramStop
+	ProgramReceipt *ProgramReceipt
+	Observation    *confine.Observation
+	FinishedAt     time.Time
+	EndReturned    bool
 	// PersonWait includes any waits before the registry took over the job.
 	PersonWait     *time.Duration
 	ReleaseNotices func()
@@ -121,9 +121,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.jobs.mu.Lock()
 		proc.running, proc.hasExit, proc.exitCode = false, true, exitCode
 		proc.activityState = settled.ActivityState
-		if settled.ExitAlreadyObserved {
-			proc.exitObservationLocked().Observe()
-		}
+		proc.endReturned = settled.EndReturned
 		proc.onStop = nil
 		proc.programStopCode = settled.ProgramStop.Code
 		proc.resources.programStop = settled.ProgramStop

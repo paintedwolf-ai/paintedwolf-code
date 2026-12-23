@@ -63,8 +63,8 @@ func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) Derive
 	}
 }
 
-// ReconcileShellJoin reconciles a shell wait join with the queued notice and any derived watch
-// on commandHandle so no duplicate fallback kick, collected frame, or ambient wake is delivered.
+// ReconcileShellJoin settles the derived watch on a command that a shell wait
+// joined, so the watch does not deliver the same end again.
 func (s *Store) ReconcileShellJoin(ctx context.Context, owner Owner, commandHandle string) error {
 	return reconcileShellJoin(ctx, s, owner, commandHandle)
 }
@@ -79,8 +79,6 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 		return nil
 	}
 	joinReceipt := "shell_wait:" + commandHandle
-	notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
-	notifyProcessObserve(s, owner.SessionID, commandHandle)
 
 	now := s.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)

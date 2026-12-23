@@ -6646,14 +6646,14 @@ END;
 CREATE TABLE IF NOT EXISTS command_completions (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     occurrence_id TEXT NOT NULL CHECK (occurrence_id != ''),
     outcome TEXT NOT NULL CHECK (outcome != ''),
     code TEXT NOT NULL,
     digest TEXT NOT NULL,
     finished_at TEXT NOT NULL,
     published_at TEXT NOT NULL,
-    observed INTEGER NOT NULL DEFAULT 0 CHECK (observed IN (0, 1)),
-    PRIMARY KEY (session_id, handle)
+    PRIMARY KEY (session_id, handle, attempt)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
@@ -6969,6 +6969,8 @@ CREATE TABLE IF NOT EXISTS process_runs (
         -- values:internal/bgprocess.JobMode
         'awaited', 'background'
     )),
+    -- 1 once the call that started the run can return before its end.
+    backgrounded INTEGER NOT NULL DEFAULT 0 CHECK (backgrounded IN (0, 1)),
     command TEXT NOT NULL,
     started_at TEXT NOT NULL,
     phase TEXT NOT NULL CHECK (phase IN (

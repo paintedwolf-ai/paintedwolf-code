@@ -5,6 +5,8 @@ package processruns
 import (
 	"context"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/questionledgers"
 )
 
 // Phase is how far an attempt has come. A started process is running only once
@@ -27,14 +29,14 @@ const (
 	SubStateLost        SubState = "lost"
 )
 
-// Outcome is the attempt's result in the shared task vocabulary.
+// Outcome is the attempt's result, one of the shared task outcomes.
 type Outcome string
 
 const (
-	OutcomeSucceeded Outcome = "succeeded"
-	OutcomeFailed    Outcome = "failed"
-	OutcomeCanceled  Outcome = "canceled"
-	OutcomeLost      Outcome = "lost"
+	OutcomeSucceeded = Outcome(questionledgers.OutcomeSucceeded)
+	OutcomeFailed    = Outcome(questionledgers.OutcomeFailed)
+	OutcomeCanceled  = Outcome(questionledgers.OutcomeCanceled)
+	OutcomeLost      = Outcome(questionledgers.OutcomeLost)
 )
 
 // Reason is the typed cause that an exit status does not carry. A start refused
@@ -71,6 +73,8 @@ type Start struct {
 	StartedAt time.Time
 	// Running records work that is already under way when its handle is made.
 	Running bool
+	// Backgrounded marks a run whose starting call can return before its end.
+	Backgrounded bool
 }
 
 // Run names one attempt of a handle.
@@ -92,6 +96,24 @@ type End struct {
 	Signal   string
 	Refusals int
 	At       time.Time
+	// UnshownRefusals counts the refusals no result or notice has shown.
+	UnshownRefusals int
+	// Returned marks a backgrounded run whose starting call returned its end
+	// after all.
+	Returned bool
+}
+
+// owes reports whether the session that started a backgrounded run is owed this
+// end, and whether it starts a turn. An end a person or the host brought about
+// waits for the next turn.
+func (e End) owes() (owed, startsTurn bool) {
+	switch {
+	case e.Returned, e.SubState == SubStateUnavailable, e.Reason == ReasonSessionEnded:
+		return false, false
+	case e.Reason == ReasonStoppedByAgent:
+		return e.UnshownRefusals > 0, false
+	}
+	return true, e.SubState == SubStateExited || e.Reason == ReasonTimedOut
 }
 
 // Exited ends a run that finished on its own.
@@ -118,6 +140,8 @@ type Recorder interface {
 	Start(ctx context.Context, start Start) (Run, error)
 	// Running records that the attempt's process started.
 	Running(ctx context.Context, run Run) error
+	// Background records that the starting call returned before the run's end.
+	Background(ctx context.Context, run Run) error
 	// End writes the attempt's first terminal record and reports whether this
 	// call wrote it. Later reports, and reports from another boot, write nothing.
 	End(ctx context.Context, run Run, end End) (bool, error)
@@ -132,4 +156,5 @@ func (discard) Start(_ context.Context, start Start) (Run, error) {
 	return Run{Handle: start.Handle, Attempt: 1}, nil
 }
 func (discard) Running(context.Context, Run) error          { return nil }
+func (discard) Background(context.Context, Run) error       { return nil }
 func (discard) End(context.Context, Run, End) (bool, error) { return true, nil }

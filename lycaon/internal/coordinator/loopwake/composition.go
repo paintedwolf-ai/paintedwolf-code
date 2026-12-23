@@ -93,7 +93,7 @@ func (l *LoopEngine) SetDeps(deps LoopDeps) {
 	if l == nil {
 		return
 	}
-	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ObserveProcess: deps.ObserveProcess, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName})
+	l.Subscriptions.setDeps(WaitSubscriptionsDeps{GetSession: deps.GetSession, HostWakeOverlayPromoteDue: deps.HostWakeOverlayPromoteDue, ProcessReport: deps.ProcessReport, ProcessRunning: deps.ProcessRunning, ProcessState: deps.ProcessState, ProcessSubject: deps.ProcessSubject, ScanCycleOpen: deps.ScanCycleOpen, WorkerName: deps.WorkerName})
 	l.Owed.setDeps(deps.OwedResults)
 	l.Deliveries.setDeps(WaitDeliveriesDeps{RunWaitResume: deps.RunWaitResume, OnRecoveredWaitFailure: deps.OnRecoveredWaitFailure})
 	l.Policy.setDeps(HostWakePolicyDeps{DropPendingKicksBeforeBatchSeq: deps.DropPendingKicksBeforeBatchSeq, DropPendingKicksForBatchSeq: deps.DropPendingKicksForBatchSeq, HostWakeActionable: deps.HostWakeActionable, WorkflowSource: deps.WorkflowSource})

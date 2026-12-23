@@ -26,6 +26,8 @@ type Owed struct {
 	// Task reads the settled job.
 	Task func(jobID string) (*api.WorkerTask, bool)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	// Command describes one ended attempt of a command.
+	Command func(ctx context.Context, sessionID, handle string, attempt int) (report string, interrupted bool, err error)
 }
 
 // Bind installs the presenters of the kinds this service describes.
@@ -33,6 +35,7 @@ func (o *Owed) Bind() {
 	o.Guidance.PresentOwed(owedresults.KindWorkerResult, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindWorkerQuestion, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindScan, o.presentScan)
+	o.Guidance.PresentOwed(owedresults.KindProcess, o.presentCommands)
 }
 
 // Ask starts a turn for a session that is owed one.
@@ -63,7 +66,8 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row)
 		case owedresults.KindProcess:
-			continue
+			// The end itself wakes a wait that names the command.
+			result = loopwake.OwedResult{Wake: anchor.ProcessFinished, Subject: row.SourceID, StartsTurn: row.StartsTurn}
 		}
 		if err != nil {
 			return nil, err
@@ -175,6 +179,28 @@ func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery
 		return guidancedelivery.OwedNotice{}, err
 	}
 	return guidancedelivery.OwedNotice{Anchor: anchor.ScanFinished, Envelope: scanFinishedEnvelope(*scan)}, nil
+}
+
+// presentCommands describes every ended command the entry covers.
+func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	if o.Command == nil {
+		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: commands unavailable", entry.SourceID)
+	}
+	reports, interrupted := make([]string, 0, len(entry.Covers)), 0
+	for _, ended := range entry.Covers {
+		report, cut, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
+		if err != nil {
+			return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: %w", ended.SourceID, err)
+		}
+		if cut {
+			interrupted++
+		}
+		reports = append(reports, report)
+	}
+	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: anchor.Envelope{
+		Subject: entry.SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"),
+		Vars: map[string]any{"commands_interrupted": interrupted > 0, "commands_finished": interrupted < len(entry.Covers)},
+	}}, nil
 }
 
 func (o *Owed) task(jobID string) (*api.WorkerTask, error) {

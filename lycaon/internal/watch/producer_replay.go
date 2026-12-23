@@ -58,8 +58,6 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 			return err
 		}
 		if matched {
-			notifyProcessKickTransfer(s, reg.Owner.SessionID, handle)
-			notifyProcessObserve(s, reg.Owner.SessionID, handle)
 			if !req.Repeat {
 				return nil
 			}

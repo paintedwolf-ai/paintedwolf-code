@@ -125,7 +125,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				}
 				out, err := literaljson.Marshal(WaitToolResult{Status: "process_done", Conditions: []awaitstore.Condition{winner}})
 				if err == nil {
-					ObserveProcessWait(tctx.Identity.SessionID, winner, loop.loopDeps().ObserveProcess)
+					showCommandEnds(tctx, winner)
 				}
 				return string(out), err
 			}

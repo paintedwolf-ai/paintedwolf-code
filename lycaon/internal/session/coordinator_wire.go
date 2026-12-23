@@ -119,8 +119,9 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
 	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
-	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Digests: m.Workers.Digests}
+	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Digests: m.Workers.Digests, Command: m.Processes.EndedReport}
 	m.Coordinator.Owed.Bind()
+	m.Processes.SetOwed(m.Coordinator.Owed.Ask)
 	m.Coordinator.Loop.Owed = m.Coordinator.Owed.List
 	m.Coordinator.Loop.JobOwed = m.Coordinator.Guidance.JobOwed
 	m.Coordinator.Workers.Owed = m.Coordinator.Owed

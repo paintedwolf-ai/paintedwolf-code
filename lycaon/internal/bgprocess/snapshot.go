@@ -201,7 +201,6 @@ type RawOutput struct {
 
 // OutputSnapshot combines process output with its confinement.
 type OutputSnapshot struct {
-	ExitObservation   *ExitObservation
 	ProgramStopCode   string
 	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
@@ -220,7 +219,8 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	}
 	chunks, next, truncated := proc.buffer.ReadSince(cursor)
 	r.jobs.mu.Lock()
-	running, hasExit, exitCode, failure := proc.running, proc.hasExit, proc.exitCode, proc.failure
+	hasExit, exitCode, failure := proc.exitShownLocked(), proc.exitCode, proc.failure
+	running := proc.running || (proc.hasExit && !hasExit)
 	liveness := proc.livenessLocked()
 	settledProcesses := 0
 	if hasExit {
@@ -228,11 +228,11 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	}
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
-	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
-	activity := proc.settledActivityLocked()
+	stopCode := proc.programStopCode
+	var activity *api.BackgroundProcessActivity
 	var terminationReason TerminationReason
 	if hasExit {
-		terminationReason = proc.reason
+		activity, terminationReason = proc.settledActivityLocked(), proc.reason
 	}
 	r.jobs.mu.Unlock()
 	out := RawOutput{
@@ -248,7 +248,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ProgramStopCode: stopCode, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.
@@ -480,5 +480,6 @@ func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return proc.running, proc.hasExit, proc.exitCode, proc.reason, proc.livenessLocked()
+	exited := proc.exitShownLocked()
+	return proc.running || (proc.hasExit && !exited), exited, proc.exitCode, proc.reason, proc.livenessLocked()
 }
