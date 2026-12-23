@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +14,67 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
+
+// LiveGitState is a read-only snapshot of a managed view's private Git refs,
+// HEAD, and index digest, used to detect commit-only rounds without importing
+// objects or recording a checkpoint lease.
+type LiveGitState struct {
+	HeadRef            string
+	Refs               map[string]string
+	IndexDigest        string
+	ChangedFromInitial bool
+}
+
+// InspectGitState reads the current private Git state for viewID without
+// mutating the retained object store. ok is false if the view has no
+// initialized private repository.
+func (m *Manager) InspectGitState(ctx context.Context, viewID string) (LiveGitState, bool, error) {
+	view, err := getManagedView(m, viewID)
+	if err != nil {
+		return LiveGitState{}, false, nil //nolint:nilerr // An unmanaged view has no initialized private repository.
+	}
+	view.mu.Lock()
+	repo := view.repos["."]
+	view.mu.Unlock()
+	if repo == nil || repo.metrics.State != StateReady {
+		return LiveGitState{}, false, nil
+	}
+	if err := syncViewGitOverlay(view); err != nil {
+		return LiveGitState{}, true, err
+	}
+	headSym, headOID, _, err := resolveHeadState(repo.privateGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	_, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	if err != nil {
+		return LiveGitState{}, true, err
+	}
+	branches := filterBranchRefs(currentRefs)
+	initialBranches := filterBranchRefs(repo.initialRefs)
+	headRef := headSym
+	if headRef == "" {
+		headRef = headOID
+	}
+	changed := headOID != repo.initialHeadOID || !maps.Equal(branches, initialBranches)
+	return LiveGitState{
+		HeadRef:            headRef,
+		Refs:               branches,
+		IndexDigest:        idxDigest,
+		ChangedFromInitial: changed,
+	}, true, nil
+}
+
+func filterBranchRefs(all map[string]string) map[string]string {
+	branches := make(map[string]string)
+	for ref, oid := range all {
+		if strings.HasPrefix(ref, "refs/tags/") || strings.HasPrefix(ref, "refs/stash") {
+			continue
+		}
+		branches[ref] = oid
+	}
+	return branches
+}
 
 // CaptureCheckpointGitState captures a coherent CheckpointGitState (HEAD, detached HEAD,
 // refs, deleted refs, tags, stashes, index, config) and imports any new private objects
@@ -86,7 +148,7 @@ func captureCheckpointGitState(
 		return nil, err
 	}
 
-	tipOIDs, currentRefs, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
+	tipOIDs, currentRefs, idxDigest, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +220,7 @@ func captureCheckpointGitState(
 		DeletedRefs:  deletedRefs,
 		Tags:         tags,
 		Stashes:      stashes,
+		IndexDigest:  idxDigest,
 		Artifact: CheckpointGitArtifacts{
 			IndexBytes:      idxBytes,
 			ConfigBytes:     cfgBytes,

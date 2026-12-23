@@ -88,7 +88,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
-			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
+			return "", ToolRejectFromError(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
 			if receipt.JobID != "" {
@@ -232,7 +232,7 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		d, err := deps.Ops.Shelve(ctx, coordinatorActor(tctx), op, handle, reason)
 		if err != nil {
-			return "", workerToolReject(ShelveOverlayTool, "", "", err, handle)
+			return "", ToolRejectFromError(ShelveOverlayTool, "", "", err, handle)
 		}
 		raw, err := json.Marshal(map[string]any{"overlay_id": d.ResultID, "status": d.ChangeState, "reason": d.ShelveReason, "accounted": d.AccountedAt != ""})
 		return string(raw), err
@@ -261,7 +261,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Limit:       int(limit),
 		})
 		if err != nil {
-			return "", workerToolReject(WorkerHistoryTool, name, "", err)
+			return "", ToolRejectFromError(WorkerHistoryTool, name, "", err)
 		}
 		rounds := make([]map[string]any, 0, len(page.Rounds))
 		for _, r := range page.Rounds {
@@ -269,6 +269,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 			if r.ResultID != "" {
 				row["overlay_id"] = r.ResultID
 				row["changed"] = r.CheckpointID != ""
+				row["operations"] = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)
 		}
@@ -316,9 +317,9 @@ var agentChangeCodes = map[workerstate.AgentChange]string{
 	workerstate.AgentChangeOpenChanges: "INSTRUCT_WORKER_AGENT_CHANGES_OPEN",
 }
 
-// workerToolReject maps operation errors to typed rejections. Unmapped errors
+// ToolRejectFromError maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
-func workerToolReject(tool, worker, agent string, err error, handle ...string) error {
+func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	switch {
 	case errors.Is(err, workerrecords.ErrWorkerNotFound):
@@ -330,8 +331,17 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	case errors.Is(err, workerops.ErrNoChanges):
 		return &toolrejection.ToolReject{Code: "SHELVE_OVERLAY_NO_CHANGES", Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):
-		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(refusal.View),
+		ops := refusal.View.Ops
+		if refusal.ResultScoped {
+			ops = refusal.ResultOps
+		}
+		data := map[string]any{"tool": tool, "worker": refusal.Worker, "state": string(refusal.View.State), "admitted": admittedOps(ops),
 			"overlay_id": refusal.ChangedResult, "workflow_work_id": refusal.WorkflowWorkID}
+		if refusal.ResultScoped {
+			data["result_change"] = string(refusal.ResultFacts.Change)
+			data["later_round_unsettled"] = refusal.ResultFacts.LaterRoundUnsettled
+			data["promotion_in_flight"] = refusal.ResultFacts.PromotionInFlight
+		}
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
@@ -354,9 +364,9 @@ func workerToolReject(tool, worker, agent string, err error, handle ...string) e
 	return err
 }
 
-func admittedOps(v workerstate.View) []string {
-	out := make([]string, 0, len(v.Ops))
-	for _, op := range v.Ops {
+func admittedOps(ops []workerstate.Operation) []string {
+	out := make([]string, 0, len(ops))
+	for _, op := range ops {
 		out = append(out, string(op))
 	}
 	return out

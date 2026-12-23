@@ -292,6 +292,10 @@ type WorkerMergeResult struct {
 	Error             string                        `json:"error,omitempty"`
 	// Rebased lists children rebased after this overlay lands.
 	Rebased []OverlayRebaseOutcome `json:"rebased,omitempty"`
+	// CarriedJobIDs are the earlier pending jobs of the same worker landed with this result.
+	CarriedJobIDs []string `json:"-"`
+	// CarriedResults are the earlier result handles of the same worker landed with this result.
+	CarriedResults []string `json:"carried_results,omitempty"`
 	// SourceEvidence describes current verification requirements.
 	SourceEvidence *WorkerSourceEvidence `json:"source_evidence,omitempty"`
 }

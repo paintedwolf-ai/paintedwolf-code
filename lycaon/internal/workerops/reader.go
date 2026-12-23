@@ -38,6 +38,7 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, app
 			}
 			return lanes.PromotionUnsettled(ctx, round.JobID)
 		},
+		PromotionInFlight: lanes.PromotionUnsettled,
 		ApprovalWait: func(ctx context.Context, childSessionID string) bool {
 			if approvals == nil {
 				return false

@@ -608,4 +608,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"retired_word", oarcore.TypeString, FactTierHost, ""},
 	{"successor_word", oarcore.TypeString, FactTierHost, ""},
 	{"scratch_available", oarcore.TypeBool, FactTierHost, ""},
+	{"result_change", oarcore.TypeString, FactTierHost, ""},
+	{"later_round_unsettled", oarcore.TypeBool, FactTierHost, ""},
+	{"promotion_in_flight", oarcore.TypeBool, FactTierHost, ""},
 }

@@ -211,12 +211,16 @@ func runCoordinatorInjectRenders(
 				Reader: cr.auth.Reader, WorkersOmitted: 1,
 				Workers: workerroster.Roster{Rows: []workerroster.Row{{
 					Name: "w-solo", Agent: "implementer", State: workerstate.Working, About: "Second round",
-					Result:  &workerroster.Result{Handle: "res-2", Disposition: "open"},
-					Changed: workerroster.Paths{Shown: []string{"a.go"}},
-					Read:    workerroster.Paths{Shown: []string{"a.go"}},
+					Result:                 &workerroster.Result{Handle: "res-2", Disposition: "open"},
+					ResultOps:              workerstate.DeriveResult(workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.ResultFacts{Settled: true, HasCheckpoint: true, Change: workerstate.ResultChangeOpen}),
+					EarlierUnresolvedCount: 1,
+					Changed:                workerroster.Paths{Shown: []string{"a.go"}},
+					Read:                   workerroster.Paths{Shown: []string{"a.go"}},
 				}}}.Vars(),
 			},
 		}
+		// P9 axis: every unique operation set returned by workerstate.DeriveResult × earlier unresolved count (0, 1, 3).
+		tsInputs = append(tsInputs, p9TurnStateMatrixInputs(cr.auth.Reader)...)
 		for tIdx, tsIn := range tsInputs {
 			if tIdx > 0 && !firstOfReader[idx] {
 				continue

@@ -80,8 +80,25 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	lastRound := rounds[last]
 	f.LastResultID = lastRound.ResultID
 	f.LastChange = ChangeState(changes[lastRound.ResultID])
-	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
-		return Facts{}, err
+	for i := last; i >= 0; i-- {
+		r := rounds[i]
+		if r.CheckpointID == "" {
+			continue
+		}
+		if i != last {
+			cs := ChangeState(changes[r.ResultID])
+			if cs == ChangeLanded || cs == ChangeRejected {
+				continue
+			}
+		}
+		unsettled, pErr := state.PromotionUnsettled(ctx, r.JobID)
+		if pErr != nil {
+			return Facts{}, pErr
+		}
+		if unsettled {
+			f.PromotionUnsettled = true
+			break
+		}
 	}
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
