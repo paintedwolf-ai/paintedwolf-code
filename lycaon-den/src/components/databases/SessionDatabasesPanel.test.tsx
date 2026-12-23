@@ -1,7 +1,7 @@
 import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import type { DatabaseArchiveRequest, DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
@@ -108,4 +108,69 @@ it("announces changes from the active database owner and prioritizes lost access
   const alert = await screen.findByRole("alert");
   await waitFor(() => expect(announce).toHaveBeenCalledWith(alert.textContent, "assertive"));
   expect(screen.queryByText(row.name)).toBeNull();
+});
+
+function mountArchive() {
+  const [target, setTarget] = createSignal({ session: sessionId, row: { ...row, plans: [] } });
+  const archive = vi.fn(async (_session: string, request: DatabaseArchiveRequest) => ({
+    generation: request.mode === "inspect" ? request.generation : request.generation + 1,
+    source_generation: 1, digest: "d".repeat(64), tables: ["notes"], sources: ["app.db · files"],
+    partial: false, replaced_rows: 1, image: "",
+  }));
+  const client = stubClient({
+    listSessionDatabases: async () => ({ entries: [{ ...target().row }] }),
+    reviewSessionDatabaseArchive: archive,
+  });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={target().session} revision="1" review={false} />);
+  const refresh = async (change: Partial<SessionDatabase> = {}, session = sessionId) => {
+    setTarget((prior) => ({ session, row: { ...prior.row, ...change } }));
+    flush();
+    await click("Refresh");
+    await screen.findByText(row.name);
+  };
+  return { archive, refresh };
+}
+
+it("keeps an archive review and its operation across refreshes of the reviewed database", async () => {
+  const { archive, refresh } = mountArchive();
+  await click("Databases");
+  await click("Files and recovery");
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  await refresh();
+  const reviewed = archive.mock.calls[0]![1];
+  archive.mockRejectedValueOnce(new Error("reply lost"));
+  await click("Approve restore");
+  await screen.findByRole("button", { name: "Check transfer receipt" });
+  expect(archive.mock.calls[1]).toEqual([sessionId, { ...reviewed, mode: "apply", digest: "d".repeat(64) }]);
+  // The commit may have landed, so the database can come back changed.
+  await refresh({ generation: row.generation + 1 });
+  expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+  await click("Check transfer receipt");
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(3));
+  expect(archive.mock.calls[2]).toEqual([sessionId, { ...reviewed, mode: "check", digest: "d".repeat(64), image: "" }]);
+  await screen.findByRole("button", { name: "Review recovery" });
+  await refresh();
+  expect(screen.queryByRole("button", { name: "Check transfer receipt" })).toBeNull();
+});
+
+it.each<[string, Partial<SessionDatabase>, string]>([
+  ["changed", { generation: row.generation + 1 }, sessionId],
+  ["replaced", { root_id: crypto.randomUUID() }, sessionId],
+  ["opened from another chat", {}, crypto.randomUUID()],
+])("requires a fresh archive review once the database is %s", async (_change, change, session) => {
+  const { archive, refresh } = mountArchive();
+  await click("Databases");
+  await click("Files and recovery");
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  await refresh(change, session);
+  expect(screen.queryByRole("button", { name: /Approve|Check transfer/ })).toBeNull();
+  expect(archive).toHaveBeenCalledTimes(1);
+  if (!screen.queryByRole("button", { name: "Review recovery" })) await click("Files and recovery");
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  expect(archive.mock.calls[1]![0]).toBe(session);
+  expect(archive.mock.calls[1]![1]).toMatchObject({ generation: change.generation ?? row.generation, root_id: change.root_id ?? rootId });
+  expect(archive.mock.calls[1]![1].operation_id).not.toBe(archive.mock.calls[0]![1].operation_id);
 });
