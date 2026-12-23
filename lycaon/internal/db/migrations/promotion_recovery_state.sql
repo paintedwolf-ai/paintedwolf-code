@@ -4,4 +4,3 @@ ALTER TABLE project_promotions ADD COLUMN recovery_code TEXT NOT NULL DEFAULT ''
     -- values:internal/project.PromotionRecoveryCode
     'draft_changed', 'destination_not_empty', 'cleanup_failed', 'removal_conflict', 'step_failed'
 ));
-ALTER TABLE project_promotions DROP COLUMN last_error;
