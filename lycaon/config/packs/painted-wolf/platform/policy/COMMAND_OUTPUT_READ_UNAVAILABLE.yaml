@@ -3,16 +3,16 @@ id: COMMAND_OUTPUT_READ_UNAVAILABLE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.output_call_id, paintedwolf.output_tool, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.output_live, paintedwolf.output_released, paintedwolf.output_tool, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_OUTPUT_READ_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: Saved output is unavailable for this read
-what: '{% if paintedwolf.output_tool %}The saved output behind {{ paintedwolf.path }} is gone. It was the result of {{ paintedwolf.output_tool }} call {{ paintedwolf.output_call_id }}.{% else %}{{ paintedwolf.path }} could not be read from saved output.{% endif %}'
-cause: '{% if paintedwolf.output_tool %}The stored copy of that result is missing or damaged.{% else %}The host could not complete a verified read of the stored copy.{% endif %}'
+what: '{% if paintedwolf.output_released %}The saved output of {{ paintedwolf.output_tool }} at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}{% if paintedwolf.output_tool %}The saved output of {{ paintedwolf.output_tool }} at {{ paintedwolf.path }} is gone.{% else %}{{ paintedwolf.path }} could not be read from saved output.{% endif %}{% endif %}'
+cause: '{% if paintedwolf.output_released %}Saved output has limited room, and the oldest is removed first.{% else %}{% if paintedwolf.output_tool %}The stored copy of that output is missing or damaged.{% else %}The host could not complete a verified read of the stored copy.{% endif %}{% endif %}'
 why: A saved output file shows the exact bytes of a result; other content cannot stand in for it.
-fix: '{% if paintedwolf.output_tool %}Work from what that call returned in this chat. Repeat the call only when its effects are safe to repeat.{% else %}Keep the existing results and read the file again. Do not rerun a program just to recover its output.{% endif %}'
+fix: '{% if paintedwolf.output_live %}Running the program again does not bring this text back. Work from what you have already read of it.{% else %}{% if paintedwolf.output_tool %}Run {{ paintedwolf.output_tool }} again if you still need the result and a repeat is safe.{% else %}Keep the existing results and read the file again. Do not rerun a program just to recover its output.{% endif %}{% endif %}'
 instead: Preserve earlier results
 x-paintedwolf-scenarios:
   - id: unavailable
@@ -21,7 +21,19 @@ x-paintedwolf-scenarios:
       tool: command
   - id: lost
     vars:
-      output_call_id: call_17
       output_tool: command
-      path: '$output/results'
+      path: '$output/results/5f0c/body.txt'
+      tool: command
+  - id: released
+    vars:
+      output_released: true
+      output_tool: fetch_url
+      path: '$output/results/5f0c/body.txt'
+      tool: command
+  - id: released_job
+    vars:
+      output_live: true
+      output_released: true
+      output_tool: command
+      path: '$output/jobs/job-1/output.txt'
       tool: command

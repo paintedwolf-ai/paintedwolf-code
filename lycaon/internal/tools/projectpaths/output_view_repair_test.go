@@ -55,7 +55,7 @@ func TestNativeReadRepairsDeletedAndTamperedResultViewAfterRestart(t *testing.T)
 	testutil.FailErr(t, "store blob", err)
 	sum := sha256.Sum256([]byte(payload))
 
-	mgr := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      sess.ID,
 		ProjectID:      projectID,
@@ -74,7 +74,7 @@ func TestNativeReadRepairsDeletedAndTamperedResultViewAfterRestart(t *testing.T)
 	// Delete derived view and simulate restart with fresh manager.
 	derivedAbs := filepath.Join(ownDirs.Output, filepath.FromSlash(view.RelPath))
 	testutil.FailErr(t, "delete derived view", os.Remove(derivedAbs))
-	restarted := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	restarted := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 
 	ownTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: projectID},

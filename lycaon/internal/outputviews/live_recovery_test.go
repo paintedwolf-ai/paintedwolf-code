@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 func TestLiveEndedRetentionRepairAndInterruptedRestartRecovery(t *testing.T) {
@@ -20,7 +22,7 @@ func TestLiveEndedRetentionRepairAndInterruptedRestartRecovery(t *testing.T) {
 	dataDir := t.TempDir()
 	outputDir := t.TempDir()
 	database := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
-	mgr := New(database, dataDir, DefaultMaxSessionOutputBytes)
+	mgr := New(database, dataDir, DefaultMaxSessionOutputBytes, nil)
 
 	sessA := "live-a7-a"
 	sessB := "live-a7-b"
@@ -47,7 +49,6 @@ func TestLiveEndedRetentionRepairAndInterruptedRestartRecovery(t *testing.T) {
 		Subdir:    scratch.JobOutputsSubdir,
 		HostID:    "job-ended-1",
 		ToolName:  "command",
-		ToolCall:  "call-ended-1",
 		OutputDir: outputDir,
 		Files: []bgprocess.LiveEndedFile{
 			{Leaf: "output.txt", Representation: "text", Content: endedOutput, Complete: true},
@@ -123,31 +124,35 @@ func TestLiveEndedRetentionRepairAndInterruptedRestartRecovery(t *testing.T) {
 	}
 }
 
-// A file that cannot fit is never left behind unverified, and it comes back
-// once it fits.
-func TestFileBeyondTheLimitIsRemovedNotTrusted(t *testing.T) {
+// A file that cannot be verified is never left behind, and it comes back once
+// its text is readable again.
+func TestUnverifiableFileIsRemovedNotTrusted(t *testing.T) {
 	ctx := t.Context()
 	dataDir, outputDir := t.TempDir(), t.TempDir()
 	database := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
 	const sessionID = "live-limit-sess"
 	testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
-	mgr := New(database, dataDir, 120)
+	mgr := New(database, dataDir, DefaultMaxSessionOutputBytes, nil)
 	body := bytes.Repeat([]byte("b"), 60)
 	testutil.FailErr(t, "retain", mgr.RetainLiveEnded(ctx, bgprocess.LiveEndedRetention{
-		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, Subdir: scratch.JobOutputsSubdir, HostID: "job-over", OutputDir: outputDir,
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, Subdir: scratch.JobOutputsSubdir, HostID: "job-over", ToolName: "command", OutputDir: outputDir,
 		Files: []bgprocess.LiveEndedFile{{Leaf: "output.txt", Representation: "text", Content: body, Complete: true}},
 	}))
 	rel := "jobs/job-over/output.txt"
 	abs := filepath.Join(outputDir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir live dir", os.MkdirAll(filepath.Dir(abs), 0o700))
 	testutil.FailErr(t, "tamper live file", os.WriteFile(abs, []byte("tampered"), 0o600))
-	if err := New(database, dataDir, 30).VerifyAndRepairView(ctx, sessionID, outputDir, rel); !errors.Is(err, ErrQuotaExceeded) {
-		t.Fatalf("repair beyond the limit = %v, want ErrQuotaExceeded", err)
+	stored := tooloutput.DiskPath(project.HostDataDir(dataDir, testdbseed.DefaultProjectID), tooloutput.ToolOutputSpillRelPath(string(body)))
+	testutil.FailErr(t, "hide the stored text", os.Rename(stored, stored+".away"))
+	var gone *GoneOutputError
+	if err := mgr.VerifyAndRepairView(ctx, sessionID, outputDir, rel); !errors.As(err, &gone) || gone.Released || !gone.Live || gone.ToolName != "command" {
+		t.Fatalf("read without the stored text = %v, want lost output of a command job", err)
 	}
 	if _, err := os.Lstat(abs); !os.IsNotExist(err) {
 		t.Fatalf("unverified file stayed: %v", err)
 	}
-	testutil.FailErr(t, "repair within the limit", mgr.VerifyAndRepairView(ctx, sessionID, outputDir, rel))
+	testutil.FailErr(t, "restore the stored text", os.Rename(stored+".away", stored))
+	testutil.FailErr(t, "read again", mgr.VerifyAndRepairView(ctx, sessionID, outputDir, rel))
 	restored, err := os.ReadFile(abs)
 	testutil.FailErr(t, "read restored file", err)
 	if !bytes.Equal(restored, body) {

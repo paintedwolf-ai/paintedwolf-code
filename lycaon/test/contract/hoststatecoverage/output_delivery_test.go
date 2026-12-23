@@ -46,7 +46,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	repos := store.NewSQL(db)
 	repos.SetDataDir(data)
 	f := &deliveryFixture{data: workspace, dirs: make(map[bool]scratch.Directories), feedback: policyfeedback.New(),
-		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes)}
+		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes, nil)}
 	f.feedback.SetRenderer(oar.NewRenderer(nil, nil))
 	f.feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
 		DataDir: data, OutputViews: f.views, CommitAdvisoryEvidence: repos.Evidence.CommitAdvisoryDetail,

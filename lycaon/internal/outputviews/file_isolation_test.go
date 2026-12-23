@@ -44,7 +44,6 @@ func retainThreeLiveLeaves(
 		Subdir:    scratch.JobOutputsSubdir,
 		HostID:    jobHostID,
 		ToolName:  "command",
-		ToolCall:  "call-" + jobHostID,
 		OutputDir: f.outputDir,
 		Files: []bgprocess.LiveEndedFile{
 			{Leaf: "output.txt", Representation: "text", Content: outContent, Complete: true},
@@ -95,7 +94,7 @@ func assertDiskFileAbsent(t *testing.T, outputDir, relPath string) {
 
 func TestResultAndLiveFilesStayApart(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 
 	// 1. Publish a result view.
 	resultBody := "shortened result payload\n"
@@ -148,7 +147,7 @@ func TestResultAndLiveFilesStayApart(t *testing.T) {
 func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) {
 	t.Run("tamper_repair_failure_preserves_siblings_on_disk", func(t *testing.T) {
 		f := newFixture(t)
-		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 		_, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-tamper-1")
 
 		outRel := "jobs/job-tamper-1/output.txt"
@@ -176,7 +175,7 @@ func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) 
 
 	t.Run("failed_pending_recovery_preserves_siblings_on_disk", func(t *testing.T) {
 		f := newFixture(t)
-		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 		_, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-recover-1")
 
 		outRel := "jobs/job-recover-1/output.txt"
@@ -184,11 +183,11 @@ func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) 
 		statusRel := "jobs/job-recover-1/status.json"
 		outHostID, _ := lookupViewRow(t, f, outRel)
 
-		// Mark output.txt pending and remove its row mid-recovery so RecoverPending hits affected != 1 cleanup.
-		_, err := f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET placement = 'pending' WHERE host_id = ? AND session_id = ?`, outHostID, f.sessionID)
+		// Mark output.txt pending and remove its row mid-recovery so recovery hits affected != 1 cleanup.
+		_, err := f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET state = 'pending' WHERE host_id = ? AND session_id = ?`, outHostID, f.sessionID)
 		testutil.FailErr(t, "mark output.txt pending", err)
 
-		err = mgr.RecoverPending(t.Context(), func(ctx context.Context, sessionID string) (string, error) {
+		err = mgr.RecoverUnfinished(t.Context(), func(ctx context.Context, sessionID string) (string, error) {
 			if sessionID != f.sessionID {
 				return "", errors.New("unexpected session")
 			}
@@ -198,7 +197,7 @@ func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) 
 			}
 			return f.outputDir, nil
 		})
-		testutil.FailErr(t, "RecoverPending", err)
+		testutil.FailErr(t, "RecoverUnfinished", err)
 
 		// Verify directly on disk BEFORE any rematerialization call.
 		assertDiskFileAbsent(t, f.outputDir, outRel)
@@ -208,7 +207,7 @@ func TestLiveSiblingLeafIsolationOnTamperAndFailedPendingRecovery(t *testing.T) 
 
 	t.Run("guarded_leaf_removal_refuses_substituted_directory", func(t *testing.T) {
 		f := newFixture(t)
-		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 		_, liveNet, liveStatus := retainThreeLiveLeaves(t, mgr, f, "job-guard-1")
 
 		outRel := "jobs/job-guard-1/output.txt"

@@ -21,7 +21,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	}
 	var outputViews *outputviews.Manager
 	if b.storage.Database != nil && b.storage.Directory != "" {
-		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes)
+		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes, b.storage.Sessions)
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
@@ -32,6 +32,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					})
 				}
 			}
+			b.sessions.Manager.ToolPolicy.SetReleasedOutput(outputViews.CountReleased)
 			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
@@ -84,7 +85,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			Name: "session-output-views", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: append([]string(nil), leases.After...),
 			Run: func(ctx context.Context) error {
-				return outputViews.RecoverPending(ctx, b.programOutputDirectory)
+				return outputViews.RecoverUnfinished(ctx, b.programOutputDirectory)
 			},
 		}
 		if err := b.registerRecovery(viewsRecovery); err != nil {

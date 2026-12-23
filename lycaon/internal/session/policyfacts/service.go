@@ -2,11 +2,13 @@ package policyfacts
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -44,6 +46,7 @@ type Service struct {
 	candidateReader            candidateReader
 	optionalReads              optionalReadNotices
 	sourceNav                  *sourcenav.Service
+	releasedOutput             ReleasedOutput
 }
 
 // observeSocketResources names the host resources whose local service each
@@ -59,6 +62,33 @@ func (m *Service) observeSocketResources(ctx context.Context, gc *oar.GuardConte
 func (m *Service) SetSocketResources(source func(ctx context.Context, projectID string, paths []string) []string) {
 	if m != nil {
 		m.socketResources = source
+	}
+}
+
+// ReleasedOutput counts the files under folders of a session's @output that
+// were removed to make room for newer ones.
+type ReleasedOutput func(ctx context.Context, sessionID string, folders []string) (int, error)
+
+// SetReleasedOutput installs the count a listing of @output is stated with.
+func (m *Service) SetReleasedOutput(count ReleasedOutput) {
+	if m != nil {
+		m.releasedOutput = count
+	}
+}
+
+// observeReleasedOutput states what a listed or searched output folder no
+// longer holds, once for the whole call.
+func (m *Service) observeReleasedOutput(ctx context.Context, gc *oar.GuardContext, sessionID string, folders []string) {
+	if len(folders) == 0 || m.releasedOutput == nil {
+		return
+	}
+	removed, err := m.releasedOutput(ctx, sessionID, folders)
+	if err != nil {
+		slog.WarnContext(ctx, "count removed session output", "session_id", sessionID, "error", err)
+		return
+	}
+	if removed > 0 {
+		gc.PutRejectData(policycode.OutputFilesRemoved.String(), map[string]any{"output_files_removed": removed})
 	}
 }
 

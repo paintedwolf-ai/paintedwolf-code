@@ -574,7 +574,11 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM pending_compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
-ORDER BY r.project_id, r.rel_path;
+UNION
+SELECT DISTINCT v.project_id, v.blob_rel_path
+FROM session_output_views v
+JOIN tree t ON t.id = v.session_id
+ORDER BY 1, 2;
 
 -- name: ListSessionSpillRefsFromOrd :many
 SELECT DISTINCT r.project_id, r.rel_path
@@ -593,10 +597,29 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM session_output_views vref
     WHERE vref.project_id = sqlc.arg(target_project_id) AND vref.blob_rel_path = sqlc.arg(target_rel_path)
+      AND vref.state IN ('pending', 'present')
 ) + (
     SELECT COUNT(*) FROM pending_compaction_spill_refs pref
     WHERE pref.project_id = sqlc.arg(target_project_id) AND pref.rel_path = sqlc.arg(target_rel_path)
 ) AS count;
+
+-- name: ListReleasableOutputViews :many
+-- The kept output of a session, oldest first, without the texts its project's
+-- messages and compactions still name.
+SELECT v.host_id, v.occurrence_key, v.retained_bytes
+FROM session_output_views v
+WHERE v.session_id = sqlc.arg(session_id)
+  AND v.state IN ('pending', 'present')
+  AND NOT EXISTS (
+      SELECT 1 FROM message_spill_refs mref
+      WHERE mref.project_id = v.project_id AND mref.rel_path = v.blob_rel_path)
+  AND NOT EXISTS (
+      SELECT 1 FROM compaction_spill_refs cref
+      WHERE cref.project_id = v.project_id AND cref.rel_path = v.blob_rel_path)
+  AND NOT EXISTS (
+      SELECT 1 FROM pending_compaction_spill_refs pref
+      WHERE pref.project_id = v.project_id AND pref.rel_path = v.blob_rel_path)
+ORDER BY v.kept_at, v.host_id;
 
 
 -- name: ListSessionCompactionSpillRefs :many

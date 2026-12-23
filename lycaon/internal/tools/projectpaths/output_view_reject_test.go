@@ -25,8 +25,8 @@ func (f syntheticFailingRepairer) VerifyAndRepairView(context.Context, string, s
 	return f.err
 }
 
-func (f syntheticFailingRepairer) HoldSessionFiles(context.Context, string, string) (func(), error) {
-	return func() {}, f.err
+func (f syntheticFailingRepairer) CountReleased(context.Context, string, []string) (int, error) {
+	return 0, f.err
 }
 
 func (f syntheticFailingRepairer) EnsureSessionViews(context.Context, string, string) error {

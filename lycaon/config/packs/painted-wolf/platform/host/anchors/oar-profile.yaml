@@ -1980,8 +1980,17 @@ host_facts:
  - name: paintedwolf.source_revision
    type: string
    diagnostic: true
- - name: paintedwolf.output_call_id
-   type: string
+ - name: paintedwolf.output_files_removed
+   type: int
+   observation: Files under the folders of the session's output that a call listed or searched which were removed to make room for newer ones.
+   diagnostic: true
+ - name: paintedwolf.output_live
+   type: bool
+   observation: True when the unreadable output came from a job or a terminal, whose text a repeat does not bring back.
+   diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
    diagnostic: true
  - name: paintedwolf.output_tool
    type: string

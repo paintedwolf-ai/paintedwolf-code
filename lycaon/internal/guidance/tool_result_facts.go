@@ -37,6 +37,9 @@ type ToolResultFacts struct {
 	// PythonOutsidePaths records post-activation outside-path denials observed
 	// across one or more Portable Python executions within this tool call.
 	PythonOutsidePaths *PythonOutsidePaths
+	// OutputFolders names the folders of @output that the invocation listed or
+	// searched, relative to it.
+	OutputFolders []string
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
@@ -84,6 +87,14 @@ func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferen
 		if !slices.ContainsFunc(f.PythonUnresolvedPlaces, func(old PythonReferencePlaces) bool { return old.ExecutionID == observation.ExecutionID }) {
 			f.PythonUnresolvedPlaces = append(slices.Clone(f.PythonUnresolvedPlaces), observation)
 		}
+	}
+	return f
+}
+
+// WithOutputFolder records a folder of @output once.
+func (f ToolResultFacts) WithOutputFolder(rel string) ToolResultFacts {
+	if !slices.Contains(f.OutputFolders, rel) {
+		f.OutputFolders = append(slices.Clone(f.OutputFolders), rel)
 	}
 	return f
 }
@@ -271,6 +282,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
+	for _, folder := range other.OutputFolders {
+		next = next.WithOutputFolder(folder)
+	}
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

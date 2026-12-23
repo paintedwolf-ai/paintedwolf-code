@@ -13,43 +13,56 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// Listings and globs over a session whose oldest files made way are complete,
-// for the host's own commands and for programs it starts.
-func TestOutputFolderIsCompleteForListingsAndPrograms(t *testing.T) {
-	const size, results, limit = 1 << 10, 7, 3 << 10
-	for name, source := range map[string]string{
-		"host glob":           `for f in "$output"/results/*/body.json; do echo "$f"; done`,
-		"host cat of a glob":  `cat "$output"/results/*/body.json`,
-		"host find":           `find "$output/results" -type f`,
-		"host search":         `rg -l marker "$output/results"`,
-		"host list elsewhere": `cd "$output/results" && ls -R .`,
-		"started walk":        `external -- /usr/bin/find "$output/results" -type f`,
-		"started with label":  `external -- /bin/sh -c 'cat "$1"/results/*/body.json' sh "$output"`,
+// Whoever looks through the folder is told what it no longer holds; who reads
+// one file that is there is not.
+func TestListingsStateHowManyFilesWereRemoved(t *testing.T) {
+	const size, results, fits = 1 << 10, 7, 3
+	for name, tc := range map[string]struct {
+		source  string
+		removed int
+	}{
+		"host glob":           {`for f in "$output"/results/*/body.json; do echo "$f"; done`, results - fits},
+		"host cat of a glob":  {`cat "$output"/results/*/body.json`, results - fits},
+		"host find":           {`find "$output/results" -type f`, results - fits},
+		"host search":         {`rg -l marker "$output/results"`, results - fits},
+		"host list elsewhere": {`cd "$output/results" && ls -R .`, results - fits},
+		"host list of jobs":   {`ls "$output"/jobs 2>/dev/null || true`, 0},
+		"host read":           {`cat "$output/KEPT"`, 0},
+		"started walk":        {`external -- /usr/bin/find "$output/results" -type f`, results - fits},
+		"started with label":  {`external -- /bin/sh -c 'cat "$1"/results/*/body.json' sh "$output"`, results - fits},
+		"started read":        {`external -- /bin/cat "$output/KEPT"`, 0},
+		"started on a gone":   {`external -- /bin/cat "$output/GONE" || true`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newComposedProgramFixture(t)
 			dataDir := t.TempDir()
-			views := outputviews.New(f.Database, dataDir, limit)
-			f.Context = func(_ string, tc *tools.ToolContext) { tc.Host.SessionOutputViews = views }
+			views := outputviews.New(f.Database, dataDir, fits*size, nil)
+			out := &tools.ToolInvocationOut{}
+			f.Context = func(_ string, tc *tools.ToolContext) {
+				tc.Host.SessionOutputViews = views
+				tc.Effects.Out = out
+			}
+			var first, last outputviews.View
 			for i := range results {
 				line := fmt.Sprintf("marker-%d\n", i)
-				publishTestView(t, f, views, dataDir, fmt.Sprintf("space-%d", i), line+strings.Repeat("x", size-len(line)))
+				view, _ := publishTestView(t, f, views, dataDir, fmt.Sprintf("space-%d", i), line+strings.Repeat("x", size-len(line)))
+				if i == 0 {
+					first = view
+				}
+				last = view
 			}
-			if got := len(outputBodies(t, f.OutputDir)); got >= results {
-				t.Fatalf("all %d files are still there; nothing made way", got)
+			if got := len(outputBodies(t, f.OutputDir)); got != fits {
+				t.Fatalf("%d files are left, want %d", got, fits)
 			}
-			raw, err := f.Call(t, t.Context(), source)
+			raw, err := f.Call(t, t.Context(), strings.NewReplacer("KEPT", last.RelPath, "GONE", first.RelPath).Replace(tc.source))
 			testutil.FailErr(t, "run", err)
-			out := decodeProgramOutcome(t, raw)
-			seen := strings.Count(out.Stdout, "body.json")
-			if strings.Contains(out.Stdout, "marker-") {
-				seen = strings.Count(out.Stdout, "marker-")
+			if outcome := decodeProgramOutcome(t, raw); outcome.Status != 0 {
+				t.Fatalf("status %d, stderr %q", outcome.Status, outcome.Stderr)
 			}
-			if out.Status != 0 || seen != results {
-				t.Fatalf("status %d, %d of %d files, stderr %q, stdout %.400q", out.Status, seen, results, out.Stderr, out.Stdout)
-			}
-			if got := len(outputBodies(t, f.OutputDir)); got*size > limit {
-				t.Fatalf("%d files stay after the program, limit %d bytes", got, limit)
+			removed, err := views.CountReleased(t.Context(), f.Session, out.Facts.OutputFolders)
+			testutil.FailErr(t, "count", err)
+			if removed != tc.removed {
+				t.Fatalf("%d removed files under %q, want %d", removed, out.Facts.OutputFolders, tc.removed)
 			}
 		})
 	}

@@ -1,0 +1,21 @@
+spec_version: "1.0"
+id: OUTPUT_FILES_REMOVED
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts: [paintedwolf.output_files_removed]
+when: paintedwolf.output_files_removed > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:output_files_removed
+message: Older saved output is missing from this listing
+what: 'Older files that $output no longer holds here: {{ paintedwolf.output_files_removed }}.'
+cause: Saved output has limited room, and the oldest files are removed first.
+why: This reply shows or searches only the files that are left.
+fix: Repeat a call whose result you still need when a repeat is safe. A copy made with cp stays.
+instead: Read the results that are already in this chat
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+      output_files_removed: 3

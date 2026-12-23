@@ -2,7 +2,6 @@ package policyfeedback
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -288,7 +287,6 @@ func (m *Service) retainAdvisoryOverflow(
 				ProjectID:      meta.ProjectID,
 				OccurrenceKey:  advisoryOccurrenceKey(meta, decision.Code.String()),
 				ToolName:       meta.ToolName,
-				ToolCallID:     meta.ToolCallID,
 				BlobRelPath:    relPath,
 				BlobSHA256:     sha,
 				Representation: outputviews.RepresentationText,
@@ -299,10 +297,7 @@ func (m *Service) retainAdvisoryOverflow(
 				OutputDir:      meta.SessionOutputDir,
 			})
 			if pubErr != nil {
-				res.unavailableReason = "unavailable"
-				if errors.Is(pubErr, outputviews.ErrQuotaExceeded) {
-					res.unavailableReason = "quota_exceeded"
-				}
+				res.unavailableReason = outputviews.UnavailableReason(pubErr)
 				slog.WarnContext(ctx, "advisory sibling output view unavailable",
 					"code", decision.Code, "session_id", meta.SessionID, "reason", res.unavailableReason, "error", pubErr)
 			} else {

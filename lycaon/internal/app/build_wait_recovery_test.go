@@ -207,7 +207,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 
 	// The wired sink resolves the session output directory and forwards room and
 	// final files to the owner of the output folder.
-	views := outputviews.New(database, stateRoot, 64*1024)
+	views := outputviews.New(database, stateRoot, 64*1024, nil)
 	sink := &appLiveOutputSink{builder: b, outputViews: views}
 	if dir, ok := sink.SessionOutputDir("sess-missing"); ok || dir != "" {
 		t.Fatalf("unknown session SessionOutputDir = (%q, %v), want empty/false", dir, ok)
@@ -227,7 +227,6 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		Subdir:    scratch.JobOutputsSubdir,
 		HostID:    "job-retain",
 		ToolName:  "command",
-		ToolCall:  "call-retain",
 		OutputDir: outDir,
 		Files: []bgprocess.LiveEndedFile{
 			{
@@ -242,25 +241,25 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	// Verify observable retention in session_output_views so dropping the
 	// forwarding call fails the test.
 	var (
-		gotSessionID, gotProjectID, gotToolName, gotToolCall, gotRelPath, gotSHA, gotPlacement string
-		gotRetainedBytes                                                                       int64
-		gotComplete                                                                            int
+		gotSessionID, gotProjectID, gotToolName, gotRelPath, gotSHA, gotState string
+		gotRetainedBytes                                                      int64
+		gotComplete                                                           int
 	)
 	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:output.txt"
 	err = database.QueryRowContext(t.Context(), `
-		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, placement
+		SELECT session_id, project_id, tool_name, rel_path, blob_sha256, retained_bytes, complete, state
 		FROM session_output_views
 		WHERE session_id = ? AND occurrence_key = ?`,
 		"sess-sink", wantOccKey,
-	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotToolCall, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotPlacement)
+	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotState)
 	testutil.FailErr(t, "query retained output view", err)
-	if gotSessionID != "sess-sink" || gotProjectID != "proj-sink" || gotToolName != "command" || gotToolCall != "call-retain" {
-		t.Fatalf("retained view identity = (%q, %q, %q, %q), want (sess-sink, proj-sink, command, call-retain)",
-			gotSessionID, gotProjectID, gotToolName, gotToolCall)
+	if gotSessionID != "sess-sink" || gotProjectID != "proj-sink" || gotToolName != "command" {
+		t.Fatalf("retained view identity = (%q, %q, %q), want (sess-sink, proj-sink, command)",
+			gotSessionID, gotProjectID, gotToolName)
 	}
-	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotPlacement != string(outputviews.PlacementPresent) {
-		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d placement=%s), want (sha=%q bytes=%d complete=1 placement=present)",
-			gotSHA, gotRetainedBytes, gotComplete, gotPlacement, wantSHA, len(retainedBody))
+	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotState != string(outputviews.StatePresent) {
+		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d state=%s), want (sha=%q bytes=%d complete=1 state=present)",
+			gotSHA, gotRetainedBytes, gotComplete, gotState, wantSHA, len(retainedBody))
 	}
 	testutil.FailErr(t, "VerifyAndRepairView", views.VerifyAndRepairView(t.Context(), "sess-sink", outDir, gotRelPath))
 	materialized, err := os.ReadFile(filepath.Join(outDir, gotRelPath))

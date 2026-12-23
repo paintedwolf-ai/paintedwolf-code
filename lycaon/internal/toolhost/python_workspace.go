@@ -45,8 +45,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 				if write {
 					return nil
 				}
-				// The files stay for the program that started this Python run.
-				return projectpaths.PresentPythonOutput(readCtx, ctx, tc, rel)
+				return projectpaths.PresentPythonOutput(readCtx, tc, rel)
 			}
 		}
 		if entry.Kind == projectpaths.PythonMountScratch {

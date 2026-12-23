@@ -42,8 +42,8 @@ func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, 
 	return f.err
 }
 
-func (f failingOutputViewRepairer) HoldSessionFiles(context.Context, string, string) (func(), error) {
-	return func() {}, f.err
+func (f failingOutputViewRepairer) CountReleased(context.Context, string, []string) (int, error) {
+	return 0, f.err
 }
 
 func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, string) error {
@@ -55,7 +55,7 @@ func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, s
 
 func publishRecoveryTestView(t *testing.T, f *programtest.Fixture, dataDir, occurrenceKey, payload string) (outputviews.View, string) {
 	t.Helper()
-	return publishTestView(t, f, outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes), dataDir, occurrenceKey, payload)
+	return publishTestView(t, f, outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil), dataDir, occurrenceKey, payload)
 }
 
 func publishTestView(t *testing.T, f *programtest.Fixture, mgr *outputviews.Manager, dataDir, occurrenceKey, payload string) (outputviews.View, string) {
@@ -161,7 +161,7 @@ func TestOutputViewsActualInstalledReaderAfterRestart(t *testing.T) {
 	testutil.FailErr(t, "chmod derived", os.Chmod(derivedAbs, 0o600))
 	testutil.FailErr(t, "tamper derived", os.WriteFile(derivedAbs, []byte(strings.Repeat("Z", len(payload))), 0o444))
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	rawExtTamper, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
 	testutil.FailErr(t, "run external /bin/cat on tampered view after restart", err)
@@ -174,7 +174,7 @@ func TestOutputViewsActualInstalledReaderAfterRestart(t *testing.T) {
 	// `external -- /bin/cat "$output/..."` through production external dispatch.
 	testutil.FailErr(t, "delete derived view", os.Remove(derivedAbs))
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	rawExtDelete, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
 	testutil.FailErr(t, "run external /bin/cat on deleted view after restart", err)
@@ -220,7 +220,7 @@ func TestOutputViewsActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 	// 1. Direct `python` caller after deleting derived view and restarting manager.
 	testutil.FailErr(t, "delete derived before direct python", os.Remove(derivedAbs))
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	pyCode := `import json, os; d = json.load(open(` + pythonViewPath(t, view) + `)); print(d["status"], d["count"])`
 	rawPy, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyCode}, runner.Run)
@@ -245,7 +245,7 @@ def test_read_repaired_output_view():
 `
 	testutil.FailErr(t, "seed pytest output view probe", os.WriteFile(filepath.Join(f.Dir, "test_output_view.py"), []byte(probe), 0o600))
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	rawCmdPy, err := f.Call(t, t.Context(), `output="$output" pytest -s -q test_output_view.py`)
 	testutil.FailErr(t, "run embedded Python (pytest) via command", err)
@@ -418,7 +418,7 @@ func TestOutputViewsSameSessionOutputAuthorityRemoval(t *testing.T) {
 			Host: tools.InvocationHost{
 				SessionScratchDir:  f.ScratchDir,
 				SessionOutputDir:   outDir,
-				SessionOutputViews: outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes),
+				SessionOutputViews: outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil),
 			},
 		}
 	}
@@ -433,7 +433,7 @@ d = json.load(open(` + pythonViewPath(t, view) + `))
 print("out=" + d["status"])
 print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().strip())`
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	rawDirectOK, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": okCode}, runner.Run)
 	testutil.FailErr(t, "direct Python with output authority", err)
@@ -461,7 +461,7 @@ print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().
 	// Direct Python on same session with revoked output authority.
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputDir = ""
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	}
 	rawDirectRevoked, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": probeCode}, runner.Run)
 	testutil.FailErr(t, "direct Python after output authority removal", err)

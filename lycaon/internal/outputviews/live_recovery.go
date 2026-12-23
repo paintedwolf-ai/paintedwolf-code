@@ -44,50 +44,54 @@ func (m *Manager) RetainLiveEnded(ctx context.Context, req bgprocess.LiveEndedRe
 }
 
 func (m *Manager) retainLiveLocked(ctx context.Context, space *sessionSpace, req bgprocess.LiveEndedRetention) error {
-	var total int64
-	for _, f := range req.Files {
-		total += int64(len(f.Content))
-	}
-	held := space.running[req.HostID]
-	space.running[req.HostID] = max(held, total)
-	if err := m.makeRoomLocked(ctx, space, req.SessionID, req.OutputDir, "", 0); err != nil {
-		if held == 0 {
-			delete(space.running, req.HostID)
-		} else {
-			space.running[req.HostID] = held
-		}
-		return err
-	}
-	if err := m.commitLiveRows(ctx, req); err != nil {
+	replaced, err := m.commitLiveRows(ctx, space.runningBytes(req.HostID), req)
+	if err != nil {
 		return err
 	}
 	delete(space.running, req.HostID)
+	m.afterCommitLocked(ctx, req.SessionID, req.OutputDir)
+	m.reclaimTexts(context.WithoutCancel(ctx), req.ProjectID, replaced...)
 	return nil
 }
 
-func (m *Manager) commitLiveRows(ctx context.Context, req bgprocess.LiveEndedRetention) error {
+// commitLiveRows returns the texts that the job's earlier rows named.
+func (m *Manager) commitLiveRows(ctx context.Context, running int64, req bgprocess.LiveEndedRetention) (replaced []string, err error) {
 	store := blobstore.Store{Root: project.HostDataDir(m.dataDir, req.ProjectID)}
 	bound := bytebound.Materialization(tooloutput.DefaultMaxSpillFileBytes)
 	releasePin := bloblifecycle.AcquirePublication(m.dataDir)
 	defer releasePin()
+	var total int64
 	blobs := make([]string, len(req.Files))
+	occurrences := make([]string, len(req.Files))
 	for i, f := range req.Files {
+		total += int64(len(f.Content))
+		occurrences[i] = liveOccurrence(req.Subdir, req.HostID, f.Leaf)
 		blobs[i] = tooloutput.ToolOutputSpillRelPath(string(f.Content))
 		if _, err := store.PutAt(ctx, blobs[i], bytes.NewReader(f.Content), bound); err != nil {
-			return fmt.Errorf("%w: retain live ended blob: %w", ErrOutputViewUnavailable, err)
+			return nil, fmt.Errorf("%w: retain live ended blob: %w", ErrOutputViewUnavailable, err)
 		}
 	}
 
 	tx, err := m.database.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := placementTime()
+	if err := m.admitLocked(ctx, tx, req.SessionID, occurrences, running, total); err != nil {
+		return nil, err
+	}
+	now := keptNow()
 	for i, f := range req.Files {
 		relPath, err := (scratch.LiveOutputFile{Subdir: req.Subdir, HostID: req.HostID, Leaf: f.Leaf}).Path()
 		if err != nil {
-			return err
+			return nil, err
+		}
+		earlier, found, err := lookupByOccurrenceTx(ctx, tx, req.SessionID, occurrences[i])
+		if err != nil {
+			return nil, err
+		}
+		if found && earlier.BlobRelPath != blobs[i] {
+			replaced = append(replaced, earlier.BlobRelPath)
 		}
 		rep := RepresentationText
 		if Representation(f.Representation) == RepresentationJSON {
@@ -96,10 +100,10 @@ func (m *Manager) commitLiveRows(ctx context.Context, req bgprocess.LiveEndedRet
 		size := int64(len(f.Content))
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO session_output_views (
-				host_id, session_id, project_id, occurrence_key, tool_name, tool_call_id,
+				host_id, session_id, project_id, occurrence_key, tool_name,
 				rel_path, blob_rel_path, blob_sha256, representation, complete,
-				retained_bytes, original_bytes, origin, placement, placed_at, created_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'present', ?, ?)
+				retained_bytes, original_bytes, origin, state, kept_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'present', ?)
 			ON CONFLICT(session_id, occurrence_key) DO UPDATE SET
 				blob_rel_path = excluded.blob_rel_path,
 				blob_sha256 = excluded.blob_sha256,
@@ -107,17 +111,17 @@ func (m *Manager) commitLiveRows(ctx context.Context, req bgprocess.LiveEndedRet
 				complete = excluded.complete,
 				retained_bytes = excluded.retained_bytes,
 				original_bytes = excluded.original_bytes,
-				placement = 'present',
-				placed_at = excluded.placed_at`,
-			uuid.NewString(), req.SessionID, req.ProjectID, liveOccurrence(req.Subdir, req.HostID, f.Leaf), req.ToolName, req.ToolCall,
+				state = 'present',
+				kept_at = excluded.kept_at`,
+			uuid.NewString(), req.SessionID, req.ProjectID, occurrences[i], req.ToolName,
 			relPath, blobs[i], contentSHA256(f.Content), rep, f.Complete,
-			size, size, "live_"+req.Subdir, now, now,
+			size, size, "live_"+req.Subdir, now,
 		); err != nil {
-			return err
+			return nil, err
 		}
 		m.verified.Forget(req.SessionID, relPath)
 	}
-	return tx.Commit()
+	return replaced, tx.Commit()
 }
 
 func liveOccurrence(subdir, hostID, leaf string) string {
@@ -172,11 +176,11 @@ func (m *Manager) EndLive(ctx context.Context, job bgprocess.LiveFiles, reason s
 	if len(kept) > 0 {
 		delete(space.running, job.HostID)
 		status := kept[0]
-		if status.Placement != PlacementPresent || m.intact(status, job.OutputDir, false) {
+		if status.State != StatePresent || m.intact(status, job.OutputDir, false) {
 			return nil
 		}
 		// The rows were committed before the status file was replaced.
-		return m.placeLocked(ctx, space, status, job.OutputDir)
+		return m.placeLocked(ctx, status, job.OutputDir)
 	}
 	var projectID string
 	err = m.database.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, job.SessionID).Scan(&projectID)

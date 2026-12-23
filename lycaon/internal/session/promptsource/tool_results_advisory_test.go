@@ -172,7 +172,7 @@ func newEnrichAdvisoryHarness(t *testing.T) *enrichAdvisoryHarness {
 
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build secret matcher", err)
-	views := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	views := outputviews.New(sqlDB, dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	fbSvc := policyfeedback.New()
 	fbSvc.SetRenderer(oar.NewRenderer(nil, nil))
 	fbSvc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{

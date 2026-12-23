@@ -48,7 +48,6 @@ type LiveEndedRetention struct {
 	Subdir    string // scratch.JobOutputsSubdir or scratch.TerminalOutputsSubdir
 	HostID    string
 	ToolName  string
-	ToolCall  string
 	OutputDir string
 	Files     []LiveEndedFile
 }
@@ -365,7 +364,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	finishedAt := proc.finishedAt
 	confinement := proc.confinementLocked()
 	originTool := proc.originTool
-	toolCallID := proc.toolCallID
 	hasOutput, lastActivity := proc.buffer.Activity()
 	r.jobs.mu.Unlock()
 
@@ -458,7 +456,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			Subdir:    files.Subdir,
 			HostID:    files.HostID,
 			ToolName:  originTool,
-			ToolCall:  toolCallID,
 			OutputDir: outputDir,
 			Files:     allFiles,
 		}); err != nil {

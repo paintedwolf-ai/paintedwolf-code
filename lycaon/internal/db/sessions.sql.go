@@ -147,6 +147,7 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM session_output_views vref
     WHERE vref.project_id = ?1 AND vref.blob_rel_path = ?2
+      AND vref.state IN ('pending', 'present')
 ) + (
     SELECT COUNT(*) FROM pending_compaction_spill_refs pref
     WHERE pref.project_id = ?1 AND pref.rel_path = ?2
@@ -1927,6 +1928,54 @@ func (q *Queries) ListQueuedUserPromptSubmissionsBySession(ctx context.Context, 
 	return items, nil
 }
 
+const listReleasableOutputViews = `-- name: ListReleasableOutputViews :many
+SELECT v.host_id, v.occurrence_key, v.retained_bytes
+FROM session_output_views v
+WHERE v.session_id = ?1
+  AND v.state IN ('pending', 'present')
+  AND NOT EXISTS (
+      SELECT 1 FROM message_spill_refs mref
+      WHERE mref.project_id = v.project_id AND mref.rel_path = v.blob_rel_path)
+  AND NOT EXISTS (
+      SELECT 1 FROM compaction_spill_refs cref
+      WHERE cref.project_id = v.project_id AND cref.rel_path = v.blob_rel_path)
+  AND NOT EXISTS (
+      SELECT 1 FROM pending_compaction_spill_refs pref
+      WHERE pref.project_id = v.project_id AND pref.rel_path = v.blob_rel_path)
+ORDER BY v.kept_at, v.host_id
+`
+
+type ListReleasableOutputViewsRow struct {
+	HostID        string `json:"host_id"`
+	OccurrenceKey string `json:"occurrence_key"`
+	RetainedBytes int64  `json:"retained_bytes"`
+}
+
+// The kept output of a session, oldest first, without the texts its project's
+// messages and compactions still name.
+func (q *Queries) ListReleasableOutputViews(ctx context.Context, sessionID string) ([]ListReleasableOutputViewsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReleasableOutputViews, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReleasableOutputViewsRow
+	for rows.Next() {
+		var i ListReleasableOutputViewsRow
+		if err := rows.Scan(&i.HostID, &i.OccurrenceKey, &i.RetainedBytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecovery :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
@@ -2718,7 +2767,11 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM pending_compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
-ORDER BY r.project_id, r.rel_path
+UNION
+SELECT DISTINCT v.project_id, v.blob_rel_path
+FROM session_output_views v
+JOIN tree t ON t.id = v.session_id
+ORDER BY 1, 2
 `
 
 type ListSessionTreeSpillRefsRow struct {

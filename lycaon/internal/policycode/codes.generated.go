@@ -301,6 +301,7 @@ var (
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
 	OutboundSecretDenied                        = Code{"OUTBOUND_SECRET_DENIED", api.ToolResultUiVisibilityBenign}
 	OutboundSecretScreenFailed                  = Code{"OUTBOUND_SECRET_SCREEN_FAILED", api.ToolResultUiVisibilityBenign}
+	OutputFilesRemoved                          = Code{"OUTPUT_FILES_REMOVED", api.ToolResultUiVisibilityBenign}
 	OverlayBaseMissing                          = Code{"OVERLAY_BASE_MISSING", api.ToolResultUiVisibilityBenign}
 	OverlayBaseNotPending                       = Code{"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign}
 	OverlayDispositionRequiredBeforeCloseout    = Code{"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}

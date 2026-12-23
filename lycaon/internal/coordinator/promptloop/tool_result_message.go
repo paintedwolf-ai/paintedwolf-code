@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -293,7 +292,6 @@ func (l *toolInvocations) publishOutputViewForSpill(
 		ProjectID:      sess.ProjectID,
 		OccurrenceKey:  meta.occurrenceKey,
 		ToolName:       tool,
-		ToolCallID:     meta.toolCallID,
 		BlobRelPath:    out.SpillPath,
 		BlobSHA256:     out.RetainedSHA256,
 		Representation: outputviews.Representation(out.Representation),
@@ -304,10 +302,7 @@ func (l *toolInvocations) publishOutputViewForSpill(
 		OutputDir:      meta.sessionOutputDir,
 	})
 	if viewErr != nil {
-		reason := "unavailable"
-		if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
-			reason = "quota_exceeded"
-		}
+		reason := outputviews.UnavailableReason(viewErr)
 		spillWireLog.Warn("session output view unavailable",
 			"tool", tool,
 			"session_id", sess.ID,

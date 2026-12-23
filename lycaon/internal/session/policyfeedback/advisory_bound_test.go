@@ -72,7 +72,7 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build production secret matcher", err)
 
-	views := outputviews.New(sqlDB, dataDir, maxSessionBytes)
+	views := outputviews.New(sqlDB, dataDir, maxSessionBytes, nil)
 	recallSvc := recall.NewService(sqlDB, dataDir)
 	svc := policyfeedback.New()
 	svc.SetRenderer(oar.NewRenderer(nil, nil))
@@ -458,7 +458,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 
 	// Restart: fresh outputviews.Manager and recall.Service after deleting derived file.
 	testutil.FailErr(t, "remove derived file to simulate restart", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(rel))))
-	restartedViews := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	restartedViews := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	testutil.FailErr(t, "repair derived view after restart", restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel))
 	repairedBytes, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(rel)))
 	testutil.FailErr(t, "read repaired view", err)
@@ -524,7 +524,7 @@ func verifySameSessionGrantLossAndIsolation(
 		t.Fatalf("permitted scratch control failed after same-session output grant loss: %v", err)
 	}
 	// Verify grant loss holds across restart (fresh Manager) while derived file still exists on disk.
-	postGrantLossViews := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	postGrantLossViews := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkReaderTC(false, postGrantLossViews), outPath); err == nil {
 		t.Fatalf("expected native ResolveRead after restart to still refuse %s without output grant", outPath)
 	}

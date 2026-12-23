@@ -509,7 +509,7 @@
       "branch_instruction": "Preserve earlier results",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "{% if paintedwolf.output_tool %}The saved output behind {{ paintedwolf.path }} is gone. It was the result of {{ paintedwolf.output_tool }} call {{ paintedwolf.output_call_id }}.{% else %}{{ paintedwolf.path }} could not be read from saved output.{% endif %}"
+      "summary": "{% if paintedwolf.output_released %}The saved output of {{ paintedwolf.output_tool }} at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}{% if paintedwolf.output_tool %}The saved output of {{ paintedwolf.output_tool }} at {{ paintedwolf.path }} is gone.{% else %}{{ paintedwolf.path }} could not be read from saved output.{% endif %}{% endif %}"
     },
     "COMMAND_OUTPUT_SCREEN_LIMIT": {
       "category": "recoverable",
@@ -1712,6 +1712,12 @@
       "category": "recoverable",
       "emit": "guard:outbound_secret",
       "summary": "{% if paintedwolf.python_http_request %}The host could not screen and authorize the requests payload.{% else %}The outbound {{ paintedwolf.surface }} secret screen failed at {{ paintedwolf.fault_stage }}; the protected send did not proceed.{% endif %}"
+    },
+    "OUTPUT_FILES_REMOVED": {
+      "branch_instruction": "Read the results that are already in this chat",
+      "category": "informational",
+      "emit": "guard:output_files_removed",
+      "summary": "Older files that $output no longer holds here: {{ paintedwolf.output_files_removed }}."
     },
     "OVERLAY_BASE_MISSING": {
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
@@ -3335,7 +3341,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "{% if paintedwolf.output_path %}The host saved the first {{ paintedwolf.retained_bytes }} of {{ paintedwolf.original_bytes }} output bytes (incomplete text prefix) to {{ paintedwolf.output_path }} at the {{ paintedwolf.cap }}-byte spill cap.{% else %}{% if paintedwolf.output_unavailable_reason %}Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained at the {{ paintedwolf.cap }}-byte spill cap, and the output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% else %}The host saved the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes to {{ paintedwolf.spill_path }} at the {{ paintedwolf.cap }}-byte spill cap. Native utilities read that host path directly; an installed program cannot open it.{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.output_path %}The host saved the first {{ paintedwolf.retained_bytes }} of {{ paintedwolf.original_bytes }} output bytes (incomplete text prefix) to {{ paintedwolf.output_path }} at the {{ paintedwolf.cap }}-byte spill cap.{% else %}{% if paintedwolf.output_unavailable_reason %}Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained at the {{ paintedwolf.cap }}-byte spill cap, and they have no file in $output because {% if paintedwolf.output_unavailable_reason == \"space_in_use\" %}this chat still refers to the older output that fills its space{% else %}{% if paintedwolf.output_unavailable_reason == \"quota_exceeded\" %}it is larger than the space for saved output{% else %}the file could not be written{% endif %}{% endif %}.{% else %}The host saved the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes to {{ paintedwolf.spill_path }} at the {{ paintedwolf.cap }}-byte spill cap. Native utilities read that host path directly; an installed program cannot open it.{% endif %}{% endif %}"
     },
     "TOOL_OUTPUT_SPILL_CAP_EXCEEDED": {
       "branch_instruction": "Preserve completed work; recover only the observations still needed",
@@ -3354,7 +3360,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "Tool output was shortened for the inline budget.{% if paintedwolf.output_path %} Complete retained {{ paintedwolf.output_representation }} output is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.output_unavailable_reason %} Output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% if paintedwolf.spill_path %} Legacy retained spill is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% endif %}{% else %}{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes). Native utilities read that host path directly; an installed program cannot open it.{% else %} No retained output file is available for the omitted output.{% endif %}{% endif %}{% endif %}"
+      "summary": "Tool output was shortened for the inline budget.{% if paintedwolf.output_path %} Complete retained {{ paintedwolf.output_representation }} output is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.output_unavailable_reason %} It has no file in $output because {% if paintedwolf.output_unavailable_reason == \"space_in_use\" %}this chat still refers to the older output that fills its space{% else %}{% if paintedwolf.output_unavailable_reason == \"quota_exceeded\" %}it is larger than the space for saved output{% else %}the file could not be written{% endif %}{% endif %}.{% if paintedwolf.spill_path %} Legacy retained spill is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% endif %}{% else %}{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes). Native utilities read that host path directly; an installed program cannot open it.{% else %} No retained output file is available for the omitted output.{% endif %}{% endif %}{% endif %}"
     },
     "TOOL_OWNER_FAILED": {
       "category": "recoverable",

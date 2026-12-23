@@ -154,10 +154,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
 			return hostcmd.SourceIdentity{}, err
 		}
-		// The terminal outlives this call, and its output files with it.
-		ctx, outputFiles := projectpaths.WithOutputFiles(ctx)
-		if err := projectpaths.HoldOutputForLaunch(ctx, tctx, in.Command); err != nil {
-			outputFiles.Close()
+		if err := projectpaths.PresentOutputInCommand(ctx, tctx, in.Command); err != nil {
 			egressLease.Close(ctx)
 			return "", err
 		}
@@ -166,11 +163,9 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			req, hostRunner, in.WinSize, facts,
 		)
 		if err != nil {
-			outputFiles.Close()
 			egressLease.Close(ctx)
 			return "", mapTerminalLifecycleReject(err, "")
 		}
-		bg.Lifecycle.OnExit(tctx.Identity.SessionID, handle, outputFiles.Close)
 		ledgerCtx := context.WithoutCancel(ctx)
 		bg.Lifecycle.OnExit(tctx.Identity.SessionID, handle, func() {
 			hosts := egressLease.Close(ledgerCtx)

@@ -2,38 +2,49 @@ package outputviews
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
-// Placement says where a view's file is. The row and the stored copy stay
-// through every placement.
-type Placement string
+// State says what is kept of a view. The row stays through every state.
+type State string
 
-// Placements of a view's file.
+// States of a view.
 const (
-	// PlacementPending marks a bound view whose file was not written yet.
-	PlacementPending Placement = "pending"
-	// PlacementPresent marks a file that lies in @output and takes up room.
-	PlacementPresent Placement = "present"
-	// PlacementMadeWay marks a file removed to make room; a read brings it back.
-	PlacementMadeWay Placement = "made_way"
+	// StatePending marks a bound view whose file is not written yet.
+	StatePending State = "pending"
+	// StatePresent marks a view whose file lies in @output.
+	StatePresent State = "present"
+	// StateReleasing marks a view given up for newer ones whose file and text may still be on disk.
+	StateReleasing State = "releasing"
+	// StateReleased marks a view of which only the row is left.
+	StateReleased State = "released"
 )
 
-// sessionSpace accounts for one session's @output: the files of ended results
-// and jobs are rows, the files of running jobs are reservations here. Its lock
-// covers every change to either.
+// Kept reports a view whose text the store still holds for it.
+func (s State) Kept() bool { return s == StatePending || s == StatePresent }
+
+// TextReclaimer removes stored texts of a project that nothing refers to.
+type TextReclaimer interface {
+	ReclaimSpills(ctx context.Context, projectID string, relPaths ...string)
+}
+
+// sessionSpace accounts for one session's @output: ended results and jobs are
+// rows, the files of running jobs are reservations here. Its lock covers every
+// change to either.
 type sessionSpace struct {
 	mu      sync.Mutex
 	users   int
 	running map[string]int64
-	// holds counts programs for which every file must stay.
-	holds int
 }
 
 func (s *sessionSpace) runningBytes(except string) int64 {
@@ -58,7 +69,7 @@ func (m *Manager) lockSpace(sessionID string) (*sessionSpace, func()) {
 
 	space.mu.Lock()
 	return space, func() {
-		idle := len(space.running) == 0 && space.holds == 0
+		idle := len(space.running) == 0
 		space.mu.Unlock()
 		m.spaceMu.Lock()
 		space.users--
@@ -75,47 +86,101 @@ func (m *Manager) runningLimit() int64 {
 	return m.maxSessionBytes - min(tooloutput.DefaultMaxSpillFileBytes, m.maxSessionBytes/2)
 }
 
-// makeRoomLocked removes the files placed longest ago until need more bytes
-// fit. The file of hostID, which is about to be replaced, does not count.
-func (m *Manager) makeRoomLocked(ctx context.Context, space *sessionSpace, sessionID, outputDir, hostID string, need int64) error {
-	if need+space.runningBytes("") > m.maxSessionBytes {
-		return fmt.Errorf("%w: %d bytes beside %d of running jobs exceed %d", ErrQuotaExceeded, need, space.runningBytes(""), m.maxSessionBytes)
+// admitLocked makes room in tx for need more bytes beside running ones. The
+// rows of replaced occurrences do not count: they are about to be rewritten.
+func (m *Manager) admitLocked(ctx context.Context, tx *sql.Tx, sessionID string, replaced []string, running, need int64) error {
+	allowed := m.maxSessionBytes - running - need
+	if allowed < 0 {
+		return fmt.Errorf("%w: %d bytes beside %d of running jobs exceed %d", ErrQuotaExceeded, need, running, m.maxSessionBytes)
 	}
-	if space.holds > 0 {
-		return nil
-	}
-	present, err := m.listViews(ctx, `session_id = ? AND placement = 'present' AND host_id <> ? ORDER BY placed_at, host_id`, sessionID, hostID)
+	left, err := releaseOldest(ctx, tx, sessionID, replaced, allowed)
 	if err != nil {
 		return err
 	}
-	used := need + space.runningBytes("")
-	for _, view := range present {
-		used += view.RetainedBytes
+	if left > allowed {
+		return fmt.Errorf("%w: %d bytes beside %d that messages name exceed %d", ErrSpaceInUse, need, left, m.maxSessionBytes)
 	}
-	var stuck error
-	for _, view := range present {
-		if used <= m.maxSessionBytes {
-			return nil
-		}
-		if err := m.removeTamperedDerived(view, outputDir); err != nil {
-			stuck = errors.Join(stuck, err)
-			continue
-		}
-		if err := m.setPlacement(ctx, view, PlacementMadeWay); err != nil {
-			return err
-		}
-		used -= view.RetainedBytes
-	}
-	if used <= m.maxSessionBytes {
-		return nil
-	}
-	return errors.Join(ErrQuotaExceeded, stuck)
+	return nil
 }
 
-// setPlacement records where view's file is now.
-func (m *Manager) setPlacement(ctx context.Context, view View, placement Placement) error {
-	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET placement = ?, placed_at = ? WHERE host_id = ? AND session_id = ?`,
-		placement, placementTime(), view.HostID, view.SessionID)
+// releaseOldest gives up the views kept longest ago until at most allowed
+// bytes are left, and returns what is left. A text that a message or a
+// compaction names would stay on disk, so its view stays and keeps counting.
+// A program that is already running may miss a file it has not opened yet.
+func releaseOldest(ctx context.Context, tx *sql.Tx, sessionID string, except []string, allowed int64) (int64, error) {
+	encoded, err := json.Marshal(append([]string{}, except...))
+	if err != nil {
+		return 0, err
+	}
+	var left int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views
+		WHERE session_id = ? AND occurrence_key NOT IN (SELECT value FROM json_each(?))`, sessionID, string(encoded)).Scan(&left); err != nil {
+		return 0, fmt.Errorf("count the session's output: %w", err)
+	}
+	if left <= allowed {
+		return left, nil
+	}
+	oldest, err := db.New(tx).ListReleasableOutputViews(ctx, sessionID)
+	if err != nil {
+		return 0, fmt.Errorf("list the session's oldest output: %w", err)
+	}
+	for _, view := range oldest {
+		if left <= allowed {
+			break
+		}
+		if view.RetainedBytes == 0 || slices.Contains(except, view.OccurrenceKey) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE session_output_views SET state = 'releasing', retained_bytes = 0 WHERE host_id = ?`, view.HostID); err != nil {
+			return 0, err
+		}
+		left -= view.RetainedBytes
+	}
+	return left, nil
+}
+
+// finishReleasesLocked removes the files and texts of the session's views that
+// were given up. What fails stays marked for the next release or start.
+func (m *Manager) finishReleasesLocked(ctx context.Context, sessionID, outputDir string) error {
+	views, err := m.listViews(ctx, `session_id = ? AND state = 'releasing'`, sessionID)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, view := range views {
+		failed = errors.Join(failed, m.finishReleaseLocked(ctx, view, outputDir))
+	}
+	return failed
+}
+
+func (m *Manager) finishReleaseLocked(ctx context.Context, view View, outputDir string) error {
+	if err := m.removeFile(view, outputDir); err != nil {
+		return fmt.Errorf("remove released output %s: %w", view.RelPath, err)
+	}
+	if err := m.setState(ctx, view, StateReleased); err != nil && !errors.Is(err, ErrOutputViewNotFound) {
+		return err
+	}
+	m.reclaimTexts(ctx, view.ProjectID, view.BlobRelPath)
+	return nil
+}
+
+// afterCommitLocked finishes what a committed change gave up. The change
+// stands whatever comes of it, even when the caller has stopped waiting.
+func (m *Manager) afterCommitLocked(ctx context.Context, sessionID, outputDir string) {
+	if err := m.finishReleasesLocked(context.WithoutCancel(ctx), sessionID, outputDir); err != nil {
+		slog.WarnContext(ctx, "released session output is still on disk", "session_id", sessionID, "error", err)
+	}
+}
+
+func (m *Manager) reclaimTexts(ctx context.Context, projectID string, relPaths ...string) {
+	if m.texts != nil && len(relPaths) > 0 {
+		m.texts.ReclaimSpills(ctx, projectID, relPaths...)
+	}
+}
+
+func (m *Manager) setState(ctx context.Context, view View, state State) error {
+	res, err := m.database.ExecContext(ctx, `UPDATE session_output_views SET state = ? WHERE host_id = ? AND session_id = ?`,
+		state, view.HostID, view.SessionID)
 	if err != nil {
 		return err
 	}
@@ -129,80 +194,27 @@ func (m *Manager) setPlacement(ctx context.Context, view View, placement Placeme
 	return nil
 }
 
-// placementTime sorts as text in the order of time.
-func placementTime() string {
+// keptNow sorts as text in the order of time.
+func keptNow() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
-// placeLocked writes view's file from its stored copy, after making room.
-func (m *Manager) placeLocked(ctx context.Context, space *sessionSpace, view View, outputDir string) error {
-	if err := m.makeRoomLocked(ctx, space, view.SessionID, outputDir, view.HostID, view.RetainedBytes); err != nil {
-		return err
+// CountReleased returns how many files under folders, paths relative to the
+// session's @output, were given up for newer ones.
+func (m *Manager) CountReleased(ctx context.Context, sessionID string, folders []string) (int, error) {
+	if m == nil || m.database == nil || len(folders) == 0 {
+		return 0, nil
 	}
-	if err := m.materializeViewLocked(ctx, view, outputDir); err != nil {
-		return err
-	}
-	err := m.setPlacement(ctx, view, PlacementPresent)
-	if errors.Is(err, ErrOutputViewNotFound) {
-		// The session was deleted meanwhile; no row owns the file.
-		return errors.Join(err, m.removeTamperedDerived(view, outputDir))
-	}
-	return err
-}
-
-// HoldSessionFiles brings back every file of the session and keeps them all
-// until release, whatever their size. The error names the first file whose
-// stored copy is gone; the other files are in place even then.
-func (m *Manager) HoldSessionFiles(ctx context.Context, sessionID, outputDir string) (release func(), err error) {
-	if m == nil || m.database == nil || sessionID == "" || outputDir == "" {
-		return func() {}, nil
-	}
-	space, unlock := m.lockSpace(sessionID)
-	space.holds++
-	unlock()
-	var once sync.Once
-	release = func() {
-		once.Do(func() { m.releaseHold(context.WithoutCancel(ctx), sessionID, outputDir) })
-	}
-	views, err := m.listViews(ctx, `session_id = ? ORDER BY host_id`, sessionID)
+	encoded, err := json.Marshal(folders)
 	if err != nil {
-		return release, err
+		return 0, err
 	}
-	var lost error
-	for _, view := range views {
-		if err := ctx.Err(); err != nil {
-			return release, err
-		}
-		err := m.presentView(ctx, sessionID, outputDir, view.RelPath, false)
-		var gone *LostOutputError
-		switch {
-		case err == nil, errors.Is(err, ErrOutputViewNotFound):
-		case errors.As(err, &gone) && fileAbsent(view, outputDir):
-			if lost == nil {
-				lost = err
-			}
-		default:
-			return release, err
-		}
-	}
-	if repairer := m.commandRepairer(); repairer != nil {
-		if err := repairer.EnsureCommandOutputViews(ctx, sessionID, outputDir); err != nil {
-			return release, err
-		}
-	}
-	return release, lost
-}
-
-func (m *Manager) releaseHold(ctx context.Context, sessionID, outputDir string) {
-	space, unlock := m.lockSpace(sessionID)
-	defer unlock()
-	space.holds--
-	if space.holds > 0 {
-		return
-	}
-	if err := m.makeRoomLocked(ctx, space, sessionID, outputDir, "", 0); err != nil {
-		slog.WarnContext(ctx, "session output stays above its limit", "session_id", sessionID, "error", err)
-	}
+	var count int
+	err = m.database.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_output_views
+		WHERE session_id = ? AND state IN ('releasing', 'released') AND EXISTS (
+			SELECT 1 FROM json_each(?) WHERE value = '' OR substr(rel_path, 1, length(value) + 1) = value || '/')`,
+		sessionID, string(encoded)).Scan(&count)
+	return count, err
 }
 
 // ReserveLive grants a running job up to want bytes for its files. The files
@@ -210,16 +222,28 @@ func (m *Manager) releaseHold(ctx context.Context, sessionID, outputDir string) 
 func (m *Manager) ReserveLive(ctx context.Context, sessionID, hostID, outputDir string, want int64) (int64, error) {
 	space, unlock := m.lockSpace(sessionID)
 	defer unlock()
-	grant := max(0, min(want, m.runningLimit()-space.runningBytes(hostID)))
-	previous, had := space.running[hostID]
-	space.running[hostID] = grant
-	if err := m.makeRoomLocked(ctx, space, sessionID, outputDir, "", 0); err != nil {
-		space.running[hostID] = previous
-		if !had {
-			delete(space.running, hostID)
-		}
+	others := space.runningBytes(hostID)
+	grant := max(0, min(want, m.runningLimit()-others))
+	if held, ok := space.running[hostID]; ok && grant <= held {
+		space.running[hostID] = grant
+		return grant, nil
+	}
+	tx, err := m.database.BeginTx(ctx, nil)
+	if err != nil {
 		return 0, err
 	}
+	defer func() { _ = tx.Rollback() }()
+	allowed := m.maxSessionBytes - others - grant
+	left, err := releaseOldest(ctx, tx, sessionID, nil, allowed)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	grant = max(0, grant-max(0, left-allowed))
+	space.running[hostID] = grant
+	m.afterCommitLocked(ctx, sessionID, outputDir)
 	return grant, nil
 }
 

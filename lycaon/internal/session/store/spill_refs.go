@@ -114,6 +114,19 @@ func spillPathsForMessage(msg api.Message) []string {
 	return paths
 }
 
+// ReclaimSpills removes the stored texts that nothing refers to any more. One
+// that cannot go yet goes with the project's next session read.
+func (r *Repositories) ReclaimSpills(ctx context.Context, projectID string, relPaths ...string) {
+	if r == nil || r.core == nil {
+		return
+	}
+	var refs []messageSpillRef
+	for _, relPath := range relPaths {
+		refs = appendSpillRef(refs, projectID, relPath)
+	}
+	reclaimUnreferencedSpills(ctx, r.core, refs)
+}
+
 func reclaimUnreferencedSpills(ctx context.Context, s *sqlCore, refs []messageSpillRef) {
 	lifecycle := bloblifecycle.ForDevice(s.dataDir)
 	if !lifecycle.TryLock() {

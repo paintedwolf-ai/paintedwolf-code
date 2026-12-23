@@ -1,21 +1,27 @@
 package outputviews_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const spaceBody = 1 << 10
@@ -26,7 +32,7 @@ func (f *outputViewFixture) publishResult(t *testing.T, mgr *outputviews.Manager
 	rel, sha := f.putRetainedBlob(t, body)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID: f.sessionID, ProjectID: f.projectID, OccurrenceKey: fmt.Sprintf("result-%d", n),
-		ToolName: "command", ToolCallID: fmt.Sprintf("call-%d", n), BlobRelPath: rel, BlobSHA256: sha, Representation: "text",
+		ToolName: "fetch_url", BlobRelPath: rel, BlobSHA256: sha, Representation: "text",
 		Complete: true, RetainedBytes: spaceBody, OriginalBytes: spaceBody, Origin: "tool_result", OutputDir: f.outputDir,
 	})
 	testutil.FailErr(t, "publish result", err)
@@ -56,74 +62,218 @@ func (f *outputViewFixture) endedJob(handle string, size int) bgprocess.LiveEnde
 	}
 }
 
-// However many results a session makes, each gets its file and each stays
-// readable, while the folder never outgrows its limit.
-func TestEveryResultStaysReadableWithinTheLimit(t *testing.T) {
-	const limit = 4 * spaceBody
+// However many results a session makes, each gets its file, the newest stay,
+// and the ones given up say so.
+func TestNewResultsReplaceTheOldest(t *testing.T) {
+	const fits = 4
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, limit)
-	views := make([]outputviews.View, 9)
-	bodies := make([]string, len(views))
-	for i := range views {
-		views[i], bodies[i] = f.publishResult(t, mgr, i)
-		assertDiskFileBytes(t, f.outputDir, views[i].RelPath, []byte(bodies[i]))
-		if got := f.bytesOnDisk(t); got > limit {
-			t.Fatalf("%d bytes after result %d, limit %d", got, i, limit)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, fits*spaceBody, f.sessions)
+	var kept []int
+	views := map[int]outputviews.View{}
+	for _, n := range []int{0, 1, 2, 3, 4, 1, 5, 6, 0, 7, 8, 7, 9} {
+		view, body := f.publishResult(t, mgr, n)
+		views[n] = view
+		assertDiskFileBytes(t, f.outputDir, view.RelPath, []byte(body))
+		kept = append(slices.DeleteFunc(kept, func(old int) bool { return old == n }), n)
+		kept = kept[max(0, len(kept)-fits):]
+		for seen, view := range views {
+			err := mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, view.RelPath)
+			var gone *outputviews.GoneOutputError
+			switch {
+			case slices.Contains(kept, seen):
+				testutil.FailErr(t, fmt.Sprintf("read result %d after %d", seen, n), err)
+			case !errors.As(err, &gone) || !gone.Released || gone.Live || gone.ToolName != "fetch_url":
+				t.Fatalf("read of result %d, given up before %d, = %v", seen, n, err)
+			default:
+				assertDiskFileAbsent(t, f.outputDir, view.RelPath)
+			}
+		}
+		if got := f.bytesOnDisk(t); got != int64(len(kept))*spaceBody {
+			t.Fatalf("%d bytes on disk after result %d, want %d results", got, n, len(kept))
+		}
+		removed, err := mgr.CountReleased(t.Context(), f.sessionID, []string{"results"})
+		testutil.FailErr(t, "count", err)
+		if removed != len(views)-len(kept) {
+			t.Fatalf("%d files counted as removed after result %d, want %d", removed, n, len(views)-len(kept))
 		}
 	}
-	for i := range views {
-		testutil.FailErr(t, "read again", mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, views[i].RelPath))
-		assertDiskFileBytes(t, f.outputDir, views[i].RelPath, []byte(bodies[i]))
-		if got := f.bytesOnDisk(t); got > limit {
-			t.Fatalf("%d bytes after reading result %d, limit %d", got, i, limit)
+	for folder, want := range map[string]int{"": len(views) - fits, "jobs": 0, filepath.Dir(views[2].RelPath): 1, filepath.Dir(views[9].RelPath): 0} {
+		if got, err := mgr.CountReleased(t.Context(), f.sessionID, []string{folder}); err != nil || got != want {
+			t.Fatalf("removed files under %q = %d, %v; want %d", folder, got, err, want)
 		}
 	}
 }
 
-// While files are held, all are there, new ones included; afterwards the
-// folder returns to its limit.
-func TestHeldFilesAreCompleteUntilReleased(t *testing.T) {
-	const limit = 4 * spaceBody
+// nameInMessage appends a tool message that names a stored text.
+func (f *outputViewFixture) nameInMessage(t *testing.T, sessionID, rel string) {
+	t.Helper()
+	testutil.FailErr(t, "append message", f.sessions.Transcript.AppendMessages(t.Context(), sessionID, api.Message{
+		Role: api.MessageRoleTool, Content: "full output: " + rel, ToolResult: &api.ToolResult{Content: rel, Outcome: api.ToolResultOutcomeCompleted},
+	}))
+}
+
+// A text that a message names stays readable and keeps its room. When such
+// texts fill the space, a new one is refused and nothing is given up for it.
+func TestNamedTextsKeepTheirRoom(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, limit)
-	for i := range 6 {
-		f.publishResult(t, mgr, i)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, 2*spaceBody, f.sessions)
+	named, _ := f.publishResult(t, mgr, 0)
+	f.nameInMessage(t, f.sessionID, named.BlobRelPath)
+	other, _ := f.publishResult(t, mgr, 1)
+	last, _ := f.publishResult(t, mgr, 2)
+	testutil.FailErr(t, "read the named result", mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, named.RelPath))
+	assertDiskFileAbsent(t, f.outputDir, other.RelPath)
+
+	f.nameInMessage(t, f.sessionID, last.BlobRelPath)
+	body := "refused"
+	rel, sha := f.putRetainedBlob(t, body)
+	_, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
+		SessionID: f.sessionID, ProjectID: f.projectID, OccurrenceKey: "refused", BlobRelPath: rel, BlobSHA256: sha, Representation: "text",
+		Complete: true, RetainedBytes: int64(len(body)), OriginalBytes: int64(len(body)), OutputDir: f.outputDir,
+	})
+	if !errors.Is(err, outputviews.ErrSpaceInUse) || errors.Is(err, outputviews.ErrQuotaExceeded) {
+		t.Fatalf("publish beside named texts = %v, want ErrSpaceInUse", err)
 	}
-	first, err := mgr.HoldSessionFiles(t.Context(), f.sessionID, f.outputDir)
-	testutil.FailErr(t, "hold", err)
-	second, err := mgr.HoldSessionFiles(t.Context(), f.sessionID, f.outputDir)
-	testutil.FailErr(t, "hold twice", err)
-	f.publishResult(t, mgr, 6)
-	first()
-	first()
-	if got := f.bytesOnDisk(t); got != 7*spaceBody {
-		t.Fatalf("%d bytes while held, want all 7 results", got)
-	}
-	second()
-	if got := f.bytesOnDisk(t); got != limit {
-		t.Fatalf("%d bytes after release, want %d", got, limit)
+	for _, view := range []outputviews.View{named, last} {
+		testutil.FailErr(t, "read after the refusal", mgr.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, view.RelPath))
 	}
 }
 
-// A file that is gone together with its stored copy is reported with the call
-// that made it, and the other files are held all the same.
-func TestLostFileNamesItsCall(t *testing.T) {
+// A stop after the release was committed leaves neither file nor text.
+func TestInterruptedReleaseIsFinishedAtStartup(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, 4*spaceBody)
-	lost, _ := f.publishResult(t, mgr, 0)
-	kept, body := f.publishResult(t, mgr, 1)
-	_, blob := lookupViewRow(t, f, lost.RelPath)
-	testutil.FailErr(t, "remove stored copy", os.Remove(tooloutput.DiskPath(project.HostDataDir(f.dataDir, f.projectID), blob)))
-	for _, view := range []outputviews.View{lost, kept} {
-		testutil.FailErr(t, "remove file", os.Remove(filepath.Join(f.outputDir, filepath.FromSlash(view.RelPath))))
+	view, _ := f.publishResult(t, outputviews.New(f.sqlDB, f.dataDir, 4*spaceBody, f.sessions), 0)
+	f.ageStoredTexts(t)
+	_, err := f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET state = 'releasing', retained_bytes = 0 WHERE host_id = ?`, view.HostID)
+	testutil.FailErr(t, "stop after the commit", err)
+	restarted := outputviews.New(f.sqlDB, f.dataDir, 4*spaceBody, f.sessions)
+	testutil.FailErr(t, "recover", restarted.RecoverUnfinished(t.Context(), func(context.Context, string) (string, error) { return f.outputDir, nil }))
+	assertDiskFileAbsent(t, f.outputDir, view.RelPath)
+	if left := f.storedTexts(t); len(left) != 0 {
+		t.Fatalf("released texts still stored: %v", left)
 	}
-	release, err := mgr.HoldSessionFiles(t.Context(), f.sessionID, f.outputDir)
-	defer release()
-	var gone *outputviews.LostOutputError
-	if !errors.As(err, &gone) || gone.ToolName != "command" || gone.ToolCallID != "call-0" {
-		t.Fatalf("hold = %v, want the lost result of call-0", err)
+	var gone *outputviews.GoneOutputError
+	if err := restarted.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, view.RelPath); !errors.As(err, &gone) || !gone.Released {
+		t.Fatalf("read after recovery = %v, want released", err)
 	}
-	assertDiskFileBytes(t, f.outputDir, kept.RelPath, []byte(body))
+}
+
+func (f *outputViewFixture) storedTexts(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(project.HostDataDir(f.dataDir, f.projectID), tooloutput.ToolOutputSpillDir))
+	if !errors.Is(err, fs.ErrNotExist) {
+		testutil.FailErr(t, "list stored texts", err)
+	}
+	texts := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		texts = append(texts, tooloutput.ToolOutputSpillDir+"/"+entry.Name())
+	}
+	slices.Sort(texts)
+	return texts
+}
+
+// ageStoredTexts puts every stored text past the time in which a text that
+// nothing names yet is left alone.
+func (f *outputViewFixture) ageStoredTexts(t *testing.T) {
+	t.Helper()
+	settled := time.Now().Add(-time.Hour)
+	for _, rel := range f.storedTexts(t) {
+		testutil.FailErr(t, "age "+rel, os.Chtimes(tooloutput.DiskPath(project.HostDataDir(f.dataDir, f.projectID), rel), settled, settled))
+	}
+}
+
+func (f *outputViewFixture) namedTexts(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.sqlDB.QueryContext(t.Context(), `
+		SELECT blob_rel_path FROM session_output_views WHERE state IN ('pending', 'present')
+		UNION SELECT rel_path FROM message_spill_refs
+		UNION SELECT rel_path FROM compaction_spill_refs`)
+	testutil.FailErr(t, "list named texts", err)
+	defer func() { _ = rows.Close() }()
+	named := []string{}
+	for rows.Next() {
+		var rel string
+		testutil.FailErr(t, "scan named text", rows.Scan(&rel))
+		named = append(named, rel)
+	}
+	testutil.FailErr(t, "read named texts", rows.Err())
+	slices.Sort(named)
+	return named
+}
+
+// After any order of keeping, releasing, compacting and deleting, the disk
+// holds exactly the texts that a session file, a message or a compaction names.
+func TestStoredTextsAreExactlyTheNamedOnes(t *testing.T) {
+	const limit = 3 * spaceBody
+	for seed := range uint64(6) {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			f := newFixture(t)
+			mgr := outputviews.New(f.sqlDB, f.dataDir, limit, f.sessions)
+			random := rand.New(rand.NewPCG(seed, 0))
+			sessions := []string{f.sessionID}
+			generation := 0
+			for step := range 60 {
+				f.ageStoredTexts(t)
+				which := random.IntN(len(sessions))
+				session := sessions[which]
+				dirs, err := f.folders.Ensure(session)
+				testutil.FailErr(t, "session folders", err)
+				body := strings.Repeat(string(rune('a'+random.IntN(12))), spaceBody)
+				rel, sha := f.putRetainedBlob(t, body)
+				action := "keep"
+				switch pick := random.IntN(12); {
+				case pick < 6:
+					_, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
+						SessionID: session, ProjectID: f.projectID, OccurrenceKey: fmt.Sprintf("step-%d", step), ToolName: "fetch_url",
+						BlobRelPath: rel, BlobSHA256: sha, Representation: "text", Complete: true,
+						RetainedBytes: spaceBody, OriginalBytes: spaceBody, Origin: "tool_result", OutputDir: dirs.Output,
+					})
+					if errors.Is(err, outputviews.ErrSpaceInUse) {
+						// The reply then names the stored text itself.
+						f.nameInMessage(t, session, rel)
+						err = nil
+					}
+					testutil.FailErr(t, "keep", err)
+				case pick < 8:
+					action = "end a job"
+					err := mgr.RetainLiveEnded(t.Context(), bgprocess.LiveEndedRetention{
+						SessionID: session, ProjectID: f.projectID, Subdir: scratch.JobOutputsSubdir, HostID: fmt.Sprintf("job-%d", random.IntN(2)), OutputDir: dirs.Output,
+						Files: []bgprocess.LiveEndedFile{{Leaf: "output.txt", Representation: "text", Content: []byte(body), Complete: true}},
+					})
+					if errors.Is(err, outputviews.ErrSpaceInUse) {
+						f.nameInMessage(t, session, rel)
+						err = nil
+					}
+					testutil.FailErr(t, "end a job", err)
+				case pick < 9:
+					action = "name in a message"
+					f.nameInMessage(t, session, rel)
+				case pick < 11:
+					action = "compact"
+					generation++
+					testutil.FailErr(t, "compact", f.sessions.Compaction.PutCompactionView(t.Context(), session, store.CompactionView{
+						Generation: generation, Messages: []api.Message{{Role: api.MessageRoleTool, Content: rel, ToolResult: &api.ToolResult{Content: rel}}},
+					}))
+				default:
+					action = "delete and start anew"
+					testutil.FailErr(t, "delete session", f.sessions.Sessions.Delete(t.Context(), session))
+					testutil.FailErr(t, "remove folders", f.folders.Remove(session))
+					fresh, err := f.sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: f.projectID}, f.projectID)
+					testutil.FailErr(t, "create session", err)
+					sessions[which] = fresh.ID
+					f.nameInMessage(t, fresh.ID, rel)
+					if len(sessions) < 2 {
+						second, err := f.sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{ProjectID: f.projectID}, f.projectID)
+						testutil.FailErr(t, "create second session", err)
+						sessions = append(sessions, second.ID)
+					}
+				}
+				if stored, named := f.storedTexts(t), f.namedTexts(t); !slices.Equal(stored, named) {
+					t.Fatalf("after step %d (%s): stored %v, named %v", step, action, stored, named)
+				}
+			}
+		})
+	}
 }
 
 // Running jobs share their part of the folder. A job that used its grant to
@@ -131,7 +281,7 @@ func TestLostFileNamesItsCall(t *testing.T) {
 func TestRunningJobsLeaveRoomForResults(t *testing.T) {
 	const limit = 4 * spaceBody
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, limit)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, limit, nil)
 	first, err := mgr.ReserveLive(t.Context(), f.sessionID, "job-1", f.outputDir, spaceBody)
 	testutil.FailErr(t, "reserve", err)
 	second, err := mgr.ReserveLive(t.Context(), f.sessionID, "job-2", f.outputDir, 10*limit)
@@ -153,7 +303,7 @@ func TestRunningJobsLeaveRoomForResults(t *testing.T) {
 func TestReserveWhileJobsEndNeverOverbooks(t *testing.T) {
 	const limit = 8 * spaceBody
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, limit)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, limit, nil)
 	for round := range 10 {
 		ending, next := fmt.Sprintf("job-%d", round), fmt.Sprintf("job-%d", round+1)
 		held, err := mgr.ReserveLive(t.Context(), f.sessionID, ending, f.outputDir, 2*spaceBody)
@@ -164,7 +314,7 @@ func TestReserveWhileJobsEndNeverOverbooks(t *testing.T) {
 		testutil.FailErr(t, "reserve beside an ending job", err)
 		testutil.FailErr(t, "retain", <-retained)
 		var present int64
-		testutil.FailErr(t, "sum present files", f.sqlDB.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views WHERE session_id = ? AND placement = 'present'`, f.sessionID).Scan(&present))
+		testutil.FailErr(t, "sum present files", f.sqlDB.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(retained_bytes), 0) FROM session_output_views WHERE session_id = ?`, f.sessionID).Scan(&present))
 		if present+grant > limit {
 			t.Fatalf("round %d: %d bytes of files beside a grant of %d, limit %d", round, present, grant, limit)
 		}
@@ -174,7 +324,7 @@ func TestReserveWhileJobsEndNeverOverbooks(t *testing.T) {
 
 func TestUnreadableStoreIsNotAnEmptyFolder(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, 4*spaceBody)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, 4*spaceBody, nil)
 	_, err := f.sqlDB.ExecContext(t.Context(), `ALTER TABLE session_output_views RENAME TO unreadable_views`)
 	testutil.FailErr(t, "make the store unreadable", err)
 	if grant, err := mgr.ReserveLive(t.Context(), f.sessionID, "job", f.outputDir, spaceBody); err == nil {
@@ -190,7 +340,7 @@ func TestInterruptedJobKeepsWhatItWrote(t *testing.T) {
 	for name, status := range map[string]string{"live status": string(live), "cut status": `{"schema_`, "no status": ""} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+			mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 			for leaf, content := range map[string]string{"output.txt": "partial\n", "status.json": status} {
 				if content != "" {
 					testutil.FailErr(t, "seed "+leaf, scratch.PublishLiveOutputFile(f.outputDir, scratch.LiveOutputFile{Subdir: scratch.JobOutputsSubdir, HostID: "job", Leaf: leaf}, strings.NewReader(content)))

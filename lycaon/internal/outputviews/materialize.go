@@ -21,7 +21,8 @@ import (
 
 // VerifyAndRepairView verifies that relPath under outputDir belongs to
 // sessionID, matches its durable digest, and is read-only. A file that is
-// missing, made way or was tampered with comes back from its stored copy.
+// missing or was tampered with comes back from its stored text; a released one
+// has none.
 func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir, relPath string) error {
 	if m == nil || m.database == nil {
 		return nil
@@ -35,7 +36,7 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 	_, isResult := scratch.ParseResultOutputRel(relPath)
 	_, isLive := scratch.ParseLiveOutputRel(relPath)
 	if isResult || isLive {
-		err := m.presentView(ctx, sessionID, outputDir, relPath, true)
+		err := m.presentView(ctx, sessionID, outputDir, relPath)
 		if isLive && errors.Is(err, ErrOutputViewNotFound) {
 			// The files of a running job get rows when it ends.
 			return nil
@@ -48,11 +49,11 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 	return nil
 }
 
-func (m *Manager) presentView(ctx context.Context, sessionID, outputDir, relPath string, reread bool) error {
+func (m *Manager) presentView(ctx context.Context, sessionID, outputDir, relPath string) error {
 	if sessionID == "" || outputDir == "" {
 		return ErrOutputViewUnavailable
 	}
-	space, unlock := m.lockSpace(sessionID)
+	_, unlock := m.lockSpace(sessionID)
 	defer unlock()
 	view, found, err := m.lookupByRelPath(ctx, sessionID, relPath)
 	if err != nil {
@@ -61,34 +62,39 @@ func (m *Manager) presentView(ctx context.Context, sessionID, outputDir, relPath
 	if !found {
 		return ErrOutputViewNotFound
 	}
-	if m.intact(view, outputDir, reread) {
-		if view.Placement == PlacementPresent {
-			if !reread {
-				return nil
-			}
-			// A file in use is the last to make way.
-			return m.setPlacement(ctx, view, PlacementPresent)
-		}
-		if err := m.makeRoomLocked(ctx, space, sessionID, outputDir, view.HostID, view.RetainedBytes); err != nil {
-			return err
-		}
-		return m.setPlacement(ctx, view, PlacementPresent)
+	if !view.State.Kept() {
+		return &GoneOutputError{ToolName: view.ToolName, Released: true, Live: view.live(), Err: ErrOutputViewUnavailable}
 	}
-	if err := m.placeLocked(ctx, space, view, outputDir); err != nil {
-		if errors.Is(err, ErrOutputViewNotFound) {
-			return err
-		}
-		return errors.Join(err, m.withdrawFileLocked(context.WithoutCancel(ctx), view, outputDir))
+	if !m.intact(view, outputDir, true) {
+		return m.placeLocked(ctx, view, outputDir)
+	}
+	if view.State == StatePending {
+		return m.setState(ctx, view, StatePresent)
 	}
 	return nil
 }
 
-// withdrawFileLocked leaves no file behind that could not be verified.
-func (m *Manager) withdrawFileLocked(ctx context.Context, view View, outputDir string) error {
-	if err := m.removeTamperedDerived(view, outputDir); err != nil {
-		return err
+// placeLocked writes view's file from its stored text. No file stays behind
+// that could not be verified.
+func (m *Manager) placeLocked(ctx context.Context, view View, outputDir string) error {
+	err := m.materializeViewLocked(ctx, view, outputDir)
+	if err == nil && view.State != StatePresent {
+		err = m.setState(ctx, view, StatePresent)
 	}
-	return m.setPlacement(ctx, view, PlacementMadeWay)
+	if err == nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	err = errors.Join(err, m.removeFile(view, outputDir))
+	if view.State == StatePresent {
+		err = errors.Join(err, m.setState(ctx, view, StatePending))
+	}
+	return err
+}
+
+func (v View) live() bool {
+	_, live := scratch.ParseLiveOutputRel(v.RelPath)
+	return live
 }
 
 // EnsureSessionViews brings the output of the session's commands up to date
@@ -120,7 +126,7 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 		if ctx.Err() != nil {
 			return err
 		}
-		return &LostOutputError{ToolName: view.ToolName, ToolCallID: view.ToolCallID, Err: err}
+		return &GoneOutputError{ToolName: view.ToolName, Live: isLive, Err: err}
 	}
 	defer func() { _ = spool.Close() }()
 
@@ -185,17 +191,8 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 	return spool, nil
 }
 
-func fileAbsent(view View, outputDir string) bool {
-	_, err := os.Lstat(filepath.Join(outputDir, filepath.FromSlash(view.RelPath)))
-	return errors.Is(err, fs.ErrNotExist)
-}
-
-func (m *Manager) removeTamperedDerived(view View, outputDir string) error {
+func (m *Manager) removeFile(view View, outputDir string) error {
 	m.verified.Forget(view.SessionID, view.RelPath)
-	return m.removeDerivedFiles(view, outputDir)
-}
-
-func (m *Manager) removeDerivedFiles(view View, outputDir string) error {
 	if parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath); isLive {
 		return scratch.RemoveLiveOutputFile(outputDir, parsedLive)
 	}

@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,8 +33,6 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
-	ctx, outputFiles := projectpaths.EnsureOutputFiles(ctx)
-	defer outputFiles.Close()
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
 	defer func() {

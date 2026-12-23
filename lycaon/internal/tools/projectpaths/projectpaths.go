@@ -528,27 +528,12 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 }
 
 func outputUnavailable(display string, err error) *toolrejection.ToolReject {
-	data := map[string]any{"path": display, "reason": outputViewUnavailableReason(err)}
-	var lost *outputviews.LostOutputError
-	if errors.As(err, &lost) && lost.ToolName != "" && lost.ToolCallID != "" {
-		data["output_tool"], data["output_call_id"] = lost.ToolName, lost.ToolCallID
+	data := map[string]any{"path": display, "reason": outputviews.UnavailableReason(err)}
+	var gone *outputviews.GoneOutputError
+	if errors.As(err, &gone) {
+		data["output_tool"], data["output_released"], data["output_live"] = gone.ToolName, gone.Released, gone.Live
 	}
 	return &toolrejection.ToolReject{Code: policycode.CommandOutputReadUnavailable, Data: data}
-}
-
-func outputViewUnavailableReason(err error) string {
-	switch {
-	case errors.Is(err, outputviews.ErrOutputViewNotFound), errors.Is(err, os.ErrNotExist):
-		return "not_found"
-	case errors.Is(err, outputviews.ErrQuotaExceeded):
-		return "quota_exceeded"
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return "canceled"
-	case errors.Is(err, outputviews.ErrOutputViewUnavailable):
-		return "unavailable"
-	default:
-		return "repair_failed"
-	}
 }
 
 // sessionRel selects the host directory that owns an operand's exact path.

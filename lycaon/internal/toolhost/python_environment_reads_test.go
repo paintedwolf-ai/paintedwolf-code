@@ -606,7 +606,7 @@ func TestRetainedOutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
 	outputDir := f.OutputDir
 	metaDir := t.TempDir()
 	stateRoot := t.TempDir()
-	views := outputviews.New(f.Database, stateRoot, 2<<20)
+	views := outputviews.New(f.Database, stateRoot, 2<<20, nil)
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(2<<20), nil)
 
 	// 1. Produce a REAL @output artifact with external custody through the

@@ -28,6 +28,7 @@ One rule, keyed to the session's attached folders, resolves every path, so the m
 
 - A bare relative path resolves in the session folder.
 - Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- One session keeps at most 256 MiB in `@output`. New output replaces the oldest, file and stored text together; what a message or compaction still names stays and counts. A removed path is refused with the tool that made it, and a call that lists or searches the folder states how many files are missing.
 - Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
 - Absolute paths are accepted; prompts never print them.
 

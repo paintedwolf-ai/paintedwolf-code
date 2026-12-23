@@ -340,6 +340,7 @@ var stock = map[string]Code{
 	"ORCHESTRATE_POSTURE_NO_PLAN_WRITER":               {"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal},
 	"OUTBOUND_SECRET_DENIED":                           {"OUTBOUND_SECRET_DENIED", api.ToolResultUiVisibilityBenign},
 	"OUTBOUND_SECRET_SCREEN_FAILED":                    {"OUTBOUND_SECRET_SCREEN_FAILED", api.ToolResultUiVisibilityBenign},
+	"OUTPUT_FILES_REMOVED":                             {"OUTPUT_FILES_REMOVED", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_BASE_MISSING":                             {"OVERLAY_BASE_MISSING", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_BASE_NOT_PENDING":                         {"OVERLAY_BASE_NOT_PENDING", api.ToolResultUiVisibilityBenign},
 	"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT":     {"OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign},

@@ -139,6 +139,9 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	if child.PlanItemCompleted() {
 		o.MarkPlanItemCompleted()
 	}
+	for _, folder := range child.Facts.OutputFolders {
+		o.Facts = o.Facts.WithOutputFolder(folder)
+	}
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
@@ -177,6 +180,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
+	taken.Facts.OutputFolders, o.Facts.OutputFolders = o.Facts.OutputFolders, nil
 	if o.planItemCompleted.Swap(false) {
 		taken.MarkPlanItemCompleted()
 	}

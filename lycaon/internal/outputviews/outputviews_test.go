@@ -45,6 +45,7 @@ func newFixture(t *testing.T) *outputViewFixture {
 	projectID := testdbseed.DefaultProjectID
 	testdbseed.InsertProjectRoot(t, sqlDB, projectID, dataDir)
 	sqlStore := store.NewSQL(sqlDB)
+	sqlStore.SetDataDir(dataDir)
 	sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
 		Posture:   api.SessionPostureBuild,
 		ProjectID: projectID,
@@ -80,7 +81,7 @@ func (f *outputViewFixture) putRetainedBlob(t *testing.T, payload string) (relPa
 
 func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 
 	jsonBody := "{\n  \"items\": [1, 2, 3]\n}"
 	blobRel, blobSHA := f.putRetainedBlob(t, jsonBody)
@@ -90,7 +91,6 @@ func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 		ProjectID:      f.projectID,
 		OccurrenceKey:  "inv-1",
 		ToolName:       "find",
-		ToolCallID:     "../provider/call:weird",
 		BlobRelPath:    blobRel,
 		BlobSHA256:     blobSHA,
 		Representation: "json",
@@ -154,7 +154,7 @@ func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 
 	// Simulate process restart: delete derived file, open fresh manager on same DB.
 	testutil.FailErr(t, "delete derived view", os.Remove(abs))
-	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	restoreAllFiles(t, restarted, f)
 
 	restoredBytes, err := os.ReadFile(abs)
@@ -211,7 +211,7 @@ func TestQuotaFailureMissingBlobCrossSessionAndConcurrentReads(t *testing.T) {
 	}
 
 	// Normal publish succeeds.
-	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,
@@ -278,7 +278,7 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 	body := "pending-recovery-payload\n"
 	blobRel, blobSHA := f.putRetainedBlob(t, body)
 
-	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,
@@ -297,11 +297,11 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 	// Simulate crash between DB commit and materialization.
 	abs := filepath.Join(f.outputDir, filepath.FromSlash(view.RelPath))
 	testutil.FailErr(t, "remove derived file", os.Remove(abs))
-	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET placement = 'pending' WHERE host_id = ?`, view.HostID)
-	testutil.FailErr(t, "reset placement", err)
+	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET state = 'pending' WHERE host_id = ?`, view.HostID)
+	testutil.FailErr(t, "reset state", err)
 
-	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
-	testutil.FailErr(t, "recover pending views", restarted.RecoverPending(t.Context(), func(_ context.Context, sid string) (string, error) {
+	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
+	testutil.FailErr(t, "recover pending views", restarted.RecoverUnfinished(t.Context(), func(_ context.Context, sid string) (string, error) {
 		if sid != f.sessionID {
 			return "", errors.New("unexpected session")
 		}
@@ -316,7 +316,7 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 
 func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes, nil)
 	body := "retry-after-missing-blob\n"
 	sum := sha256.Sum256([]byte(body))
 	blobRel := tooloutput.ToolOutputSpillRelPath(body)
@@ -325,7 +325,6 @@ func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 		ProjectID:      f.projectID,
 		OccurrenceKey:  "occ-retry",
 		ToolName:       "read",
-		ToolCallID:     "call-retry",
 		BlobRelPath:    blobRel,
 		BlobSHA256:     hex.EncodeToString(sum[:]),
 		Representation: "text",
@@ -396,7 +395,7 @@ func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 			t.Fatalf("concurrent retries diverged: %+v vs %+v", v, first)
 		}
 	}
-	testutil.FailErr(t, "count bindings after retry", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM session_output_views WHERE session_id = ? AND occurrence_key = ? AND placement = 'present'`, f.sessionID, req.OccurrenceKey).Scan(&rows))
+	testutil.FailErr(t, "count bindings after retry", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM session_output_views WHERE session_id = ? AND occurrence_key = ? AND state = 'present'`, f.sessionID, req.OccurrenceKey).Scan(&rows))
 	if rows != 1 {
 		t.Fatalf("expected 1 present binding, got %d", rows)
 	}

@@ -218,11 +218,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	// Open a socket scope for the whole program call so sockets captured during
 	// the call-level capability review remain retained through every child step.
 	ctx, programSocketScope := socketref.WithScope(ctx)
-	ctx, outputFiles := projectpaths.WithOutputFiles(ctx)
-	outputFiles.NoteSource(ctx, tc, source)
 	// The plan and frame stay alive while & jobs still run under supervision;
 	// they are released when the program settles.
-	release := func() { outputFiles.Close(); programSocketScope.Close(); _ = snapshot.Close(); _ = parsed.Close() }
+	release := func() { programSocketScope.Close(); _ = snapshot.Close(); _ = parsed.Close() }
 	defer func() {
 		if !handedOff {
 			release()

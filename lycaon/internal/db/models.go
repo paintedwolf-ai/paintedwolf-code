@@ -1696,7 +1696,6 @@ type SessionOutputViews struct {
 	ProjectID      string `json:"project_id"`
 	OccurrenceKey  string `json:"occurrence_key"`
 	ToolName       string `json:"tool_name"`
-	ToolCallID     string `json:"tool_call_id"`
 	RelPath        string `json:"rel_path"`
 	BlobRelPath    string `json:"blob_rel_path"`
 	BlobSha256     string `json:"blob_sha256"`
@@ -1705,9 +1704,8 @@ type SessionOutputViews struct {
 	RetainedBytes  int64  `json:"retained_bytes"`
 	OriginalBytes  int64  `json:"original_bytes"`
 	Origin         string `json:"origin"`
-	Placement      string `json:"placement"`
-	PlacedAt       string `json:"placed_at"`
-	CreatedAt      string `json:"created_at"`
+	State          string `json:"state"`
+	KeptAt         string `json:"kept_at"`
 }
 
 type SessionProgress struct {
