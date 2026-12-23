@@ -260,7 +260,7 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 		for i, action := range []i9BetweenAction{i9BetweenNormal, i9BetweenNoOpRound, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals} {
 			t.Run(fmt.Sprintf("between-%d", action), func(t *testing.T) {
 				between := []i9BetweenAction{action, action}
-				seed := uint64(100 + i) //nolint:gosec // A small loop index.
+				seed := uint64(100 + i)
 				seq := executeI9Sequence(t, seed, initial, rounds, between, true)
 				finalOnly := executeI9Sequence(t, seed, initial, rounds, between, false)
 				assertTreeByteIdentical(t, "sequential vs final-only", finalOnly, seq)
