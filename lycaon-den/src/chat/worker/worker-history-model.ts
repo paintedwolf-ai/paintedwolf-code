@@ -90,12 +90,12 @@ export function workerRoundDisposition(round: WorkerHistoryRound): WorkerDisposi
   return workerDispositionPresentation(round);
 }
 
-/** Says how far the worker may go without its coordinator; a closed worker goes nowhere. */
+/** Says how far a working worker may go without its coordinator; one that stopped waits to be instructed. */
 export function workerResultsAheadLabel(
   history: Pick<WorkerHistoryResponse, "state" | "results_ahead"> | undefined,
 ): string | undefined {
   const ahead = history?.results_ahead;
-  if (ahead === undefined || history?.state === WORKER_STATE.CLOSED) return undefined;
+  if (ahead === undefined || history?.state !== WORKER_STATE.WORKING) return undefined;
   if (ahead === 0) return "Waits for the coordinator after each result";
   return ahead === 1
     ? "Can continue on its own while up to 1 result waits for the coordinator"

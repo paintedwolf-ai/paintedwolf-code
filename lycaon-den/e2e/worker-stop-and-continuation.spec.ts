@@ -44,6 +44,9 @@ webE2e("a worker carries on by itself until a person stops it", async ({ page, r
     const row = page.getByTestId("workers-tab-row");
     await expect(row).toHaveCount(1);
     await expect(row).toHaveAttribute("data-job-id", open.id);
+    await row.locator("button.den-workers-tab-select").click();
+    const drawer = page.getByTestId("worker-transcript");
+    await expect(drawer.getByTestId("worker-results-ahead")).toBeVisible();
     const stop = page.getByTestId(`workers-tab-stop-${open.id}`);
     await expect(stop).toBeVisible();
     await stop.click();
@@ -54,12 +57,10 @@ webE2e("a worker carries on by itself until a person stops it", async ({ page, r
     expect(again.worker_name).toBe(WORKER);
     expect(await rounds(request)).toHaveLength(3);
 
-    await row.locator("button.den-workers-tab-select").click();
-    const drawer = page.getByTestId("worker-transcript");
     await expect(drawer.getByTestId("worker-history-round")).toHaveCount(3, { timeout: 30_000 });
     await expect(drawer.getByTestId("worker-round-started-by")).toHaveCount(2);
     await expect(drawer.getByTestId("worker-round-next")).toHaveCount(2);
-    await expect(drawer.getByTestId("worker-results-ahead")).toBeVisible();
+    await expect(drawer.getByTestId("worker-results-ahead")).toHaveCount(0);
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }

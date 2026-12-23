@@ -443,7 +443,7 @@ describe("WorkerHistorySection", () => {
     expect(badges("worker-round-next")).toEqual(["Continued in round 2", "Stopped: results waiting", undefined]);
   });
 
-  it.each([["working", true], ["idle", true], ["closed", false]] as const)("says how far a %s worker may go only while it can go on", async (state, shown) => {
+  it.each([["working", true], ["idle", false], ["closed", false]] as const)("says how far a %s worker may go only while it is working", async (state, shown) => {
     setLycaonClientForTest({
       getWorkerHistory: vi.fn().mockResolvedValue({
         worker_id: "rec-1", name: "reviewer-alpha", agent_type: "reviewer", state, results_ahead: 8, messages: [],
