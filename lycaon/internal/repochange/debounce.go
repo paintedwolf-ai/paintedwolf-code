@@ -1,9 +1,7 @@
 package repochange
 
 import (
-	"cmp"
 	"context"
-	"slices"
 	"sync"
 	"time"
 )
@@ -48,14 +46,10 @@ type debounceEntry struct {
 
 // newDebouncer returns a coalescing Notify helper. delay ≤ 0 uses DefaultDebounce.
 func newDebouncer(delay time.Duration) *debouncer {
-	return newStreamDebouncer(delay, sharedBus)
-}
-
-func newStreamDebouncer(delay time.Duration, bus *eventBus) *debouncer {
 	if delay <= 0 {
 		delay = DefaultDebounce
 	}
-	return &debouncer{delay: delay, bus: bus, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}}
+	return &debouncer{delay: delay, bus: sharedBus, pending: map[string]*debounceEntry{}, active: map[*debounceEntry]struct{}{}}
 }
 
 func (d *debouncer) currentDelay() time.Duration {
@@ -68,16 +62,11 @@ func (d *debouncer) currentDelay() time.Duration {
 func UseDebounce(ctx context.Context, delay time.Duration) (restore func()) {
 	flushCtx := context.WithoutCancel(ctx)
 	set := func(next time.Duration) {
-		reg := processWatchers()
-		for _, d := range []*debouncer{reg.debounce, reg.credDebounce} {
-			if d == nil {
-				continue
-			}
-			d.flush(flushCtx)
-			d.mu.Lock()
-			d.delay = next
-			d.mu.Unlock()
-		}
+		d := processWatchers().debounce
+		d.flush(flushCtx)
+		d.mu.Lock()
+		d.delay = next
+		d.mu.Unlock()
 	}
 	previous := processWatchers().debounce.currentDelay()
 	set(delay)
@@ -160,7 +149,7 @@ func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarna
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
-		first := d.bus.epochs.begin(key, done)
+		first := d.bus.epochs.advance(key)
 		flushCtx := context.WithoutCancel(ctx)
 		var opening OpeningProvenance
 		if incarnation != 0 {
@@ -221,7 +210,7 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
-		first := d.bus.epochs.begin(key, done)
+		first := d.bus.epochs.advance(key)
 		// Preserve context values after the mutating call returns.
 		flushCtx := context.WithoutCancel(ctx)
 		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, cause: cause, firstEpoch: first, epoch: first}
@@ -304,7 +293,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	defer func() {
 		d.mu.Lock()
 		delete(d.active, ent)
-		d.bus.epochs.finish(key, ent.firstEpoch, ent.done)
+		close(ent.done)
 		d.mu.Unlock()
 	}()
 	first := ent.firstEpoch.Value
@@ -373,99 +362,6 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 		}
 	}
 	return pending
-}
-
-const (
-	// maxPendingInspectEntries and maxPendingInspectPaths bound the work done
-	// under the debouncer lock when a reader asks for pending changes. Past
-	// them the reader reconciles as if the changes were unknown, so the values
-	// trade lock hold time against extra reconciliation and never correctness.
-	maxPendingInspectEntries = 64
-	maxPendingInspectPaths   = 256
-)
-
-// PendingDebounceChangesByKey reports whether every generation in (since, live]
-// on the shared worktree stream is contiguously accounted for by active
-// debounced bursts with explicit, non-collapsed, non-resync path changes. Uses
-// a pre-resolved physical key so no filesystem I/O runs under locks.
-func PendingDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().debounce.pendingChangesAfterByKey(key, since, CurrentEpochByKey)
-}
-
-// PendingCredentialDebounceChangesByKey is the credential-only stream
-// counterpart of PendingDebounceChangesByKey.
-func PendingCredentialDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().credDebounce.pendingChangesAfterByKey(key, since, CurrentCredentialEpochByKey)
-}
-
-func (d *debouncer) pendingChangesAfterByKey(key string, since Epoch, currentEpoch func(string) Epoch) (Epoch, []WorktreeChange, bool) {
-	if key == "" {
-		return Epoch{}, nil, false
-	}
-	live := currentEpoch(key)
-	if since == live {
-		return live, nil, true
-	}
-	if d == nil || since.BootID == "" || since.BootID != live.BootID || live.Value < since.Value {
-		return live, nil, false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	// Re-read live under d.mu (no filesystem calls) so no new debounced burst
-	// can advance epoch without also being present in d.active.
-	live = currentEpoch(key)
-	if since == live {
-		return live, nil, true
-	}
-	if since.BootID != live.BootID || live.Value < since.Value {
-		return live, nil, false
-	}
-	type span struct {
-		first uint64
-		last  uint64
-		ent   *debounceEntry
-	}
-	var spans []span
-	totalPaths := 0
-	for ent := range d.active {
-		if ent.root != key {
-			continue
-		}
-		if ent.epoch.BootID != since.BootID || ent.epoch.Value <= since.Value {
-			continue
-		}
-		if ent.collapsed || ent.resyncEpoch.Value != 0 || ent.epochGap || ent.afterGap || len(ent.changes) == 0 {
-			return live, nil, false
-		}
-		totalPaths += len(ent.changes)
-		if len(spans) >= maxPendingInspectEntries || totalPaths > maxPendingInspectPaths {
-			return live, nil, false
-		}
-		spans = append(spans, span{first: ent.firstEpoch.Value, last: ent.epoch.Value, ent: ent})
-	}
-	if len(spans) == 0 {
-		return live, nil, false
-	}
-	slices.SortFunc(spans, func(a, b span) int {
-		return cmp.Compare(a.first, b.first)
-	})
-	covered := since.Value
-	out := make([]WorktreeChange, 0, totalPaths)
-	for _, sp := range spans {
-		if sp.first > covered+1 {
-			return live, nil, false
-		}
-		if sp.last > covered {
-			covered = sp.last
-		}
-		for path, kind := range sp.ent.changes {
-			out = append(out, WorktreeChange{Path: path, Kind: kind})
-		}
-	}
-	if covered < live.Value {
-		return live, nil, false
-	}
-	return live, out, true
 }
 
 // retire seals new bursts and settles every accepted delivery.

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -27,7 +26,7 @@ func tb09SyntheticToken(label string) string {
 //     `credential index path leaves root` and never reads or leaks outside bytes.
 //  2. A symlink inside the project root targeting an outside credential file is
 //     never followed and never leaks outside bytes.
-//  3. When a mixed watcher event contains an escaping path alongside an in-root
+//  3. When a step holds an escaping path alongside an in-root
 //     `.env` update, the index fails closed (`root.ready = false`) rather than
 //     silently admitting unverified state, and the next `admission` barrier
 //     reconciles and restores fresh in-root credential screening evidence.
@@ -81,20 +80,20 @@ func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
 		}
 	}
 
-	// Mixed watcher event (valid in-root .env update + escaping path) fails closed,
+	// Mixed step (valid in-root .env update + escaping path) fails closed,
 	// marks root unready, and the next admission barrier reconciles fresh in-root evidence.
 	testutil.FailErr(t, "rotate in-root .env", os.WriteFile(inRootEnv, []byte("INROOT_KEY="+inRootCanaryV2+"\n"), 0o600))
 	mixed := credentialStep{paths: []string{".env", "../escape/.env"}}
 	err := files.index.apply(ctx, credRoot, mixed)
 	if err == nil || !strings.Contains(err.Error(), "credential index path leaves root") {
-		t.Fatalf("mixed escape watcher step error = %v, want 'credential index path leaves root'", err)
+		t.Fatalf("mixed escape step error = %v, want 'credential index path leaves root'", err)
 	}
 	files.index.mu.Lock()
-	files.index.settle(credRoot, mixed, repochange.CredentialWatchCoverage{}, err)
+	files.index.settle(credRoot, mixed, err)
 	ready := credRoot.ready
 	files.index.mu.Unlock()
 	if ready {
-		t.Fatal("credential index stayed ready after a watcher path escaped its root")
+		t.Fatal("credential index stayed ready after a path escaped its root")
 	}
 
 	// Next admission barrier reconciles the unready root and captures the rotated in-root canary.
