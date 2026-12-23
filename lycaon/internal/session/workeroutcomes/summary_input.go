@@ -19,7 +19,9 @@ type SummaryInput struct {
 	ResultHandle    string
 	NextRound       int
 	NextRefused     api.WorkerRoundNextRefused
+	Provenance      api.WorkerResultProvenance
 	JobID           string
+	Attempt         int
 	AgentType       string
 	ChildSessionID  string
 	ParentSessionID string

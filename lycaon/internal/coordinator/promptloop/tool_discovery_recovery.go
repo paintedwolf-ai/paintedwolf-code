@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,7 +33,7 @@ func (l *toolInvocations) addToolDiscovery(ctx context.Context, sessionID string
 	data["tool_discovery_status"] = page.Status
 	data["tool_discovery_has_more"] = page.NextNeed != ""
 	// Intrinsic refusal feedback is first, including when escalation appends feedback.
-	if !transcript.ToolFeedbackFitsFirst(api.ToolFeedback{Code: "TOOL_NOT_OFFERED", Details: data}) {
+	if !transcript.ToolFeedbackFitsFirst(api.ToolFeedback{Code: policycode.ToolNotOffered.String(), Details: data}) {
 		delete(data, "discovery")
 		delete(data, "tool_discovery_status")
 		delete(data, "tool_discovery_has_more")

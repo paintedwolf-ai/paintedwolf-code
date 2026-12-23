@@ -12,6 +12,7 @@ anchors:
     trigger_class: tool_rejection
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         failed_leaves: { type: "string[]", required: true }
@@ -27,6 +28,7 @@ anchors:
     trigger_class: workflow_event
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         coordinator_brief: { type: string }
@@ -40,6 +42,7 @@ anchors:
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep]
     envelope:
       vars:
         completed_ago: { type: string }
@@ -48,13 +51,6 @@ anchors:
         batch_phase: { type: string }
         pending_overlays: { type: int }
         partial_workers: { type: int }
-        leg_id: { type: string }
-        round: { type: int }
-        result_id: { type: string }
-        leg_finished: { type: bool }
-        leg_status: { type: string }
-        next_round: { type: int }
-        next_refused: { type: string }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -65,6 +61,7 @@ anchors:
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep]
     envelope:
       vars:
         completed_ago: { type: string }
@@ -85,6 +82,7 @@ anchors:
     trigger_class: workflow_event
     surface: phase
     planes: [inform]
+    loop_wake: [inform, nudge]
     envelope:
       vars:
         gate_obligations: { type: "object[]" }
@@ -135,6 +133,7 @@ anchors:
     trigger_class: phase_on_enter
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         pending_feedback: { type: object }
@@ -148,6 +147,7 @@ anchors:
     trigger_class: workflow_event
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars: {}
 
@@ -236,6 +236,7 @@ anchors:
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars:
         worker: { type: string }
@@ -257,7 +258,7 @@ anchors:
 
   - id: worker.prerequisite.blocked
     title: Worker prerequisite blocked
-    description: A waiting worker's prerequisite can no longer be met because its producer was closed or its changes were rejected; the worker keeps waiting until the coordinator replaces or withdraws it.
+    description: A waiting worker's prerequisite cannot proceed because its producer failed, was closed, had its changes rejected, or has shelved changes; the worker keeps waiting until the coordinator acts.
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
@@ -273,6 +274,7 @@ anchors:
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars: {}
 
@@ -631,6 +633,12 @@ anchors:
         verify_required: { type: bool }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        workers: { type: "object[]" }
+        workers_omitted: { type: int }
+        has_admitted_result_changes: { type: bool }
+        result_admits_promote: { type: bool }
+        result_admits_reject: { type: bool }
+        result_admits_shelve: { type: bool }
 
   - id: inject.command_jobs
     title: Live handles inject
@@ -666,6 +674,18 @@ anchors:
         has_needs_reply: { type: bool, required: true }
         more: { type: bool, required: true }
 
+  - id: inject.worker_charter
+    title: Worker charter inject
+    description: >-
+      A worker's standing brief and optional coordinator supplement, rendered
+      through the pack's shared charter template.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        charter: { type: "object[]", required: true }
+
   - id: inject.worker_round
     title: Worker round inject
     description: >-
@@ -688,21 +708,21 @@ anchors:
         results_ahead: { type: int, required: true }
         unhandled_results: { type: int, required: true }
         next_result_reaches_limit: { type: bool, required: true }
-        delivered_result: { type: string }
-        prior_leg_status: { type: string }
-        has_carried_subscriptions: { type: bool, required: true }
-        carried_subscription_count: { type: int, required: true }
         carried_subscriptions: { type: "string[]" }
 
   - id: inject.worker_continuation
     title: Worker continuation entry
     description: >-
-      Host-authored opening entry for a worker round admitted at settlement
-      as a continuation. The round frame carries the standing brief, delivered
-      result, and opening instructions.
+      Host-authored opening entry for a worker round admitted at settlement,
+      either as a continuation after a partial result or for a waiting
+      instruction from the coordinator. The round frame carries the standing
+      brief, delivered result, and opening instructions.
     trigger_class: assembly_inject
     surface: worker
     planes: [inform]
+    envelope:
+      vars:
+        started_by: { type: string, required: true, description: "How the round started: continuation or instruction." }
 
   - id: inject.source_changes
     title: Source change brief inject
@@ -884,6 +904,16 @@ anchors:
   - id: credential.assignment
     title: Credential assignment
     description: One literal credential assignment observed on a completed tool call. Rules decide quality policy from measured material and provenance.
+    trigger_class: post_tool
+    surface: coordinator
+    planes: [block]
+    envelope:
+      vars:
+        tool: { type: string }
+
+  - id: credential.reference_publication
+    title: Published credential references
+    description: One aggregate of unresolved credential references in a tool's published files and delivered streams, including stopped runs.
     trigger_class: post_tool
     surface: coordinator
     planes: [block]

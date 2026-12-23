@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type { SearchHit, SearchResponse } from "../../api/types.ts";
 import type { SearchMatchOptions } from "../../api/http-capabilities/search.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSearchQueryLint } from "../../api/vocab-groups.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { lintSearchQuery, lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
@@ -11,6 +12,7 @@ import { createSourceSearchRefresh } from "../../search/source-search-refresh.ts
 import { createSearchRefresh, searchNeedsRefinement, searchWarming } from "../../search/search-refresh.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { createDebounced } from "../../ui/debounced.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Options = {
   originProjectId: () => string | null;
@@ -157,11 +159,7 @@ export function createSearchResultsController(options: Options) {
       }
       // Failed queries clear retained results.
       setSearchFrame({ pages: [], index: 0 });
-      if (
-        err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
-      ) {
+      if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint(lintFromApiError(err));
       } else {
         setSearchFailed(true);
@@ -232,7 +230,7 @@ export function createSearchResultsController(options: Options) {
       if (
         generation === searchGeneration &&
         err instanceof LycaonApiError &&
-        err.code === "cursor_generation_expired"
+        err.code === API_ERROR_CODE.CURSOR_GENERATION_EXPIRED
       ) {
         setLoadingPage(false);
         await runSearch(options.query());

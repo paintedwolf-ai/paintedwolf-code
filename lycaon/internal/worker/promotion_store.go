@@ -103,6 +103,15 @@ func (p *PromotionStore) LaterRounds(ctx context.Context, jobID string) ([]strin
 	return p.store.LaterRounds(ctx, jobID)
 }
 
+// RejectedCheckpointAncestor reports whether checkpointID belongs to a rejected
+// or orphaned result in sessionID.
+func (p *PromotionStore) RejectedCheckpointAncestor(ctx context.Context, sessionID, checkpointID string) (string, bool, error) {
+	if p == nil || p.store == nil {
+		return "", false, fmt.Errorf("promotion store not configured")
+	}
+	return p.store.RejectedCheckpointAncestor(ctx, sessionID, checkpointID)
+}
+
 // CommitPromotion finalizes one landed promotion under its lease.
 func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error {
 	if p == nil || p.store == nil {

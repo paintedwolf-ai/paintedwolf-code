@@ -131,20 +131,22 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	worker.SetSettlementContinuation(r.Queue, r.Records, r.checkSettlementAdmission)
 	r.Executor.SettlementRounds = r.Records
 	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Coordinator.Loading != nil {
-		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(func(jobID string) (string, bool) {
-			readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			round, ok, err := r.Records.RoundByJob(readCtx, jobID)
-			if err != nil || !ok {
-				return "", false
-			}
-			brief := strings.TrimSpace(round.Brief)
-			return brief, brief != ""
-		})
+		deps.Sessions.Manager.Coordinator.Loading.SetWorkerBriefs(r.lookupWorkerBrief)
 	}
 
 	if err := r.configureWorkflow(deps); err != nil {
 		return err
 	}
 	return r.wireWorkerContext(deps)
+}
+
+func (r *Runtime) lookupWorkerBrief(jobID string) (string, bool) {
+	readCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
+	if err != nil || !ok {
+		return "", false
+	}
+	brief := strings.TrimSpace(round.Brief)
+	return brief, brief != ""
 }

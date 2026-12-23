@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 
+from .records import launch_observation
 from .app import InstalledApp
 from .conversation_gui import (
     approvals_and_mcp_protected_gui,
@@ -166,8 +167,8 @@ def restart_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
         and captures_ok
     )
     observations = {
-        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
-        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'first_launch': launch_observation(h1, rev1, pid1),
+        'second_launch': launch_observation(h2, rev2, pid2),
         'process_restarted': process_restarted,
         'pre_restart_session_id': session_id,
         'pre_restart_turn_completed': pre_turn_completed,

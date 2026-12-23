@@ -52,6 +52,7 @@ import type {
   CreateSessionRequest,
   UpdateSessionRequest,
   WorkerHistoryResponse,
+  WorkerStopResponse,
   WorkerTask,
   WorkerListResponse,
 } from "../types.ts";
@@ -80,6 +81,7 @@ export interface SessionsClient {
   ): Promise<SessionListPage>;
   resolveMessageNavigation(sessionId: string, req: import("../types.ts").ResolveMessageNavigationRequest, signal?: AbortSignal): Promise<import("../types.ts").MessageNavigationResponse>;
   restoreWorkerWorkspace(sessionId: string, workspaceKey: string, signal?: AbortSignal): Promise<import("../types.ts").RestoreWorkerWorkspaceResponse>;
+  getWorkerJobWorkspace(sessionId: string, jobId: string, signal?: AbortSignal): Promise<import("../types.ts").WorkerWorkspaceDescriptor>;
   listSessionMessages(
     sessionId: string,
     opts?: {
@@ -191,6 +193,7 @@ export interface SessionsClient {
     opts?: { signal?: AbortSignal },
   ): Promise<WorkerHistoryResponse>;
   cancelWorker(id: string): Promise<void>;
+  stopWorker(workerId: string): Promise<WorkerStopResponse>;
   getBoard(projectId: string, sessionId: string): Promise<BoardView>;
   listSessionBackgroundProcesses(sessionId: string): Promise<BackgroundProcess[]>;
   getSessionBackgroundProcessOutput(
@@ -231,6 +234,8 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
       j(`/v1/sessions/${sessionId}/navigation`, { ...jsonRequest("POST", req), signal }),
     restoreWorkerWorkspace: (sessionId, workspaceKey, signal) =>
       j(`/v1/sessions/${sessionId}/worker-workspaces/${encodeURIComponent(workspaceKey)}/restore`, { method: "POST", signal }),
+    getWorkerJobWorkspace: (sessionId, jobId, signal) =>
+      j(`/v1/sessions/${sessionId}/workers/${encodeURIComponent(jobId)}/workspace`, { signal }),
     listSessionMessages: (sessionId, opts) =>
       j(
         `/v1/sessions/${sessionId}/messages${formatQuery({
@@ -402,6 +407,7 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
         opts?.signal ? { signal: opts.signal } : undefined,
       ),
     cancelWorker: (id) => j(`/v1/workers/${id}/cancel`, { method: "POST" }),
+    stopWorker: (workerId) => j(`/v1/workers/${workerId}/stop`, { method: "POST" }),
 
     getBoard: (projectId, sessionId) =>
       j(

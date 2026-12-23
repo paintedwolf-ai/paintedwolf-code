@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,12 +26,12 @@ func TestArgumentDecoderBoundaryDistinctions(t *testing.T) {
 		nilArgs   bool
 		outcome   string
 	}{
-		{name: "absent", raw: "", malformed: false, truncated: false, nilArgs: true, outcome: providerwire.ToolArgsOutcomeAbsent},
-		{name: "json-null", raw: "null", malformed: true, truncated: false, nilArgs: true, outcome: providerwire.ToolArgsOutcomeNull},
-		{name: "literal-empty-object", raw: "{}", malformed: false, truncated: false, nilArgs: false, outcome: providerwire.ToolArgsOutcomeEmptyObject},
-		{name: "malformed-json", raw: "{", malformed: true, truncated: false, nilArgs: true, outcome: providerwire.ToolArgsOutcomeMalformed},
-		{name: "truncated-json", raw: "{", lengthCap: true, malformed: false, truncated: true, nilArgs: true, outcome: providerwire.ToolArgsOutcomeTruncated},
-		{name: "valid-object", raw: `{"command":"pwd"}`, malformed: false, truncated: false, nilArgs: false, outcome: providerwire.ToolArgsOutcomeObject},
+		{name: "absent", raw: "", malformed: false, truncated: false, nilArgs: true, outcome: observability.ToolArgsOutcomeAbsent},
+		{name: "json-null", raw: "null", malformed: true, truncated: false, nilArgs: true, outcome: observability.ToolArgsOutcomeNull},
+		{name: "literal-empty-object", raw: "{}", malformed: false, truncated: false, nilArgs: false, outcome: observability.ToolArgsOutcomeEmptyObject},
+		{name: "malformed-json", raw: "{", malformed: true, truncated: false, nilArgs: true, outcome: observability.ToolArgsOutcomeMalformed},
+		{name: "truncated-json", raw: "{", lengthCap: true, malformed: false, truncated: true, nilArgs: true, outcome: observability.ToolArgsOutcomeTruncated},
+		{name: "valid-object", raw: `{"command":"pwd"}`, malformed: false, truncated: false, nilArgs: false, outcome: observability.ToolArgsOutcomeObject},
 	}
 
 	for _, tc := range cases {

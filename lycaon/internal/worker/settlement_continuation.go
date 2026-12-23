@@ -57,21 +57,27 @@ func (e *ClaimRefusalError) Error() string {
 	return "continuation round refused at claim: " + string(e.Refusal)
 }
 
-// RenderWorkerContinuationEntry renders the host continuation opening entry
-// through the worker-continuation pack template.
+// RenderWorkerContinuationEntry renders the host opening entry for a
+// settlement-admitted round through the worker-continuation pack template.
 func RenderWorkerContinuationEntry(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
 	sessionID string,
+	startedBy api.WorkerRoundStartedBy,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
+	if startedBy != api.WorkerRoundStartedByContinuation && startedBy != api.WorkerRoundStartedByInstruction {
+		return "", fmt.Errorf("invalid settlement started_by %q", startedBy)
+	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, reader, nil)
+	}, renderer, reader, map[string]any{
+		"started_by": string(startedBy),
+	})
 	if err != nil {
 		return "", err
 	}
@@ -88,7 +94,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	q *db.Queries,
-	jobID, _ string,
+	jobID string,
 	result api.WorkerResult,
 	mergeStatus api.WorkerMergeStatus,
 	overlayPath, checkpointID, completedAt string,
@@ -115,20 +121,45 @@ func (s *SQLStore) settleWorkerRoundTx(
 
 	legStatus := ""
 	if result.CompletionReport != nil {
-		legStatus = strings.TrimSpace(result.CompletionReport.LegStatus)
+		legStatus = string(result.CompletionReport.LegStatus)
 	}
 	changedFiles := mergeStatus == api.WorkerMergeStatusPending
 	resultSealed := !changedFiles || checkpointID != "" || overlayPath != ""
 
+	unhandled, err := q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
+
+	var opening workerrecords.OutstandingPage
+	var postStopCount int
+	if s.records != nil {
+		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
+		if err != nil {
+			return settlementOutcome{}, err
+		}
+		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
+			postStop, err := s.records.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
+			if err != nil {
+				return settlementOutcome{}, err
+			}
+			postStopCount = len(postStop.Messages)
+		}
+	}
+
 	facts := workerstate.SettlementFacts{
-		JobCanceled:             settledRow.CancelRequestedAt.Valid || result.Status == string(api.WorkerStatusCanceled),
+		JobCanceled:             settledRow.CancelRequestedAt.Valid || settledRow.Status == string(api.WorkerStatusCanceled) || result.Status == string(api.WorkerStatusCanceled),
 		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
 		Provenance:              api.WorkerResultProvenance(strings.TrimSpace(string(result.Provenance))),
 		LegStatus:               legStatus,
-		OutstandingInstructions: 0,
+		OutstandingInstructions: len(opening.Messages),
+		PostStopInstructions:    postStopCount,
 		WorkerClosed:            w.ClosedAt.Valid,
+		StopRequested:           w.StopRequestedAt.Valid,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
+		ResultsAhead:            int(w.ResultsAhead),
+		UnhandledResults:        int(unhandled),
 	}
 
 	pre := workerstate.DecideSettlement(facts)
@@ -160,6 +191,15 @@ func (s *SQLStore) settleWorkerRoundTx(
 		}); err != nil {
 			return settlementOutcome{}, err
 		}
+		// The coordinator knows how a round it stopped itself ended. A refused
+		// instruction is news to it.
+		if facts.JobCanceled && w.StoppedByCoordinator != 0 && decision.Refused == "" {
+			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
+				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
+			}); err != nil {
+				return settlementOutcome{}, err
+			}
+		}
 		return settlementOutcome{nextRefused: decision.Refused}, nil
 	}
 
@@ -190,14 +230,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 	if strings.TrimSpace(roundRow.ReviewSubjectJson) != "" {
 		reviewSubject = json.RawMessage(roundRow.ReviewSubjectJson)
 	}
-	target := string(nextTask.ExecutionTarget)
-	if target == "" {
-		target = roundRow.ExecutionTarget
-	}
 	receipt, err := s.records.AdmitRoundTx(ctx, tx, hostActor, "settlement:"+jobID, w.ID, workerrecords.RoundSpec{
 		JobID:           nextJobID,
 		StartedBy:       decision.StartedBy,
-		ExecutionTarget: target,
+		ExecutionTarget: string(nextTask.ExecutionTarget),
 		ReviewSubject:   reviewSubject,
 	})
 	if err != nil {
@@ -219,10 +255,6 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		cp.Paths = append([]string(nil), settled.Scope.Paths...)
 		scopeCopy = &cp
 	}
-	target := settled.ExecutionTarget
-	if target == "" {
-		target = api.ExecutionTargetLocal
-	}
 	next := api.WorkerTask{
 		ID:              nextJobID,
 		ProjectID:       settled.ProjectID,
@@ -235,7 +267,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID string) api.Worker
 		WorkflowRunID:   settled.WorkflowRunID,
 		WorkflowPhase:   settled.WorkflowPhase,
 		WorkflowWorkID:  settled.WorkflowWorkID,
-		ExecutionTarget: target,
+		ExecutionTarget: settled.ExecutionTarget,
 		RunnerID:        settled.RunnerID,
 		AgentType:       settled.AgentType,
 		Status:          api.WorkerStatusPending,

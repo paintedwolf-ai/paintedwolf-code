@@ -8,12 +8,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
+	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
 func TestProbeGrepBatchReadsEachCandidateOnce(t *testing.T) {
@@ -121,5 +124,34 @@ func TestProbeFindCapBoundsSampleNotCoverage(t *testing.T) {
 	testutil.FailErr(t, "find probe", err)
 	if total != 100 || len(records) != 10 {
 		t.Fatalf("total=%d sample=%d, want exact count 100 and sample 10", total, len(records))
+	}
+}
+
+// Survey probes refuse patterns, globs and roots they cannot search with the
+// code the caller receives.
+func TestSurveyProbesRefuseWithTheirCode(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(root, "a.go"), []byte("package a\n"), 0o644))
+	grep := func(path, pattern string) error {
+		_, _, _, err := ProbeGrepRecords(t.Context(), nativefixture.Boundary(t), sourcecatalog.New(), nativefixture.Context(root), path, pattern, "probe", 5)
+		return err
+	}
+	find := func(path, glob string) error {
+		_, _, err := ProbeFindRecords(t.Context(), nativefixture.Boundary(t), sourcecatalog.New(), nativefixture.Context(root), path, glob, "probe", 5)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		code policycode.Code
+	}{
+		"grep pattern over the length bound": {grep(".", strings.Repeat("a", safecmd.GrepMaxPatternLen+1)), policycode.GrepMatchBudget},
+		"grep nested repeat":                 {grep(".", "(a+)+b"), policycode.GrepMatchBudget},
+		"grep missing root":                  {grep("missing", "package"), policycode.GrepPathNotFound},
+		"find missing root":                  {find("missing", "*.go"), policycode.FindPathNotFound},
+		"find invalid glob":                  {find(".", "[a"), policycode.SurveyGlobInvalid},
+	} {
+		if reject := toolrejection.AsToolReject(tc.err); reject == nil || reject.Code != tc.code {
+			t.Errorf("%s: err = %v, want %v", name, tc.err, tc.code)
+		}
 	}
 }

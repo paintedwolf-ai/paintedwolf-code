@@ -1,0 +1,10 @@
+# Which outline form a file read produced. This file is the only definition:
+# the Go constants, the OpenAPI enum and Den's type derive from it, and the
+# outline analyzer stamps one value on every result.
+name: OutlineKind
+go_const_prefix: OutlineKind
+values:
+  - id: symbols
+    comment: "is a definition outline with line numbers."
+  - id: log_digest
+    comment: "is a log record digest."

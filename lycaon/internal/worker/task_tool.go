@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -72,8 +73,8 @@ var taskToolLog = observability.LazyComponent("task_tool")
 
 // RegisterTaskTool registers task(agent_type, brief, files?) for coordinator spawns.
 func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
-	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil {
-		return fmt.Errorf("registry, queue, agents, worker records, reviews and plan required")
+	if reg == nil || deps.Queue == nil || deps.Agents == nil || deps.WorkerRecords == nil || deps.Reviews == nil || deps.Plan == nil || deps.ComposePrompt == nil {
+		return fmt.Errorf("registry, queue, agents, worker records, reviews, plan and compose prompt required")
 	}
 	identityResolver := deps.IdentityResolver()
 	return reg.Register("task", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
@@ -96,7 +97,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		agentType := identity.AgentType
 		if _, err := deps.Agents.Get(agentType); err != nil {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKER_TYPE_UNAVAILABLE",
+				Code: policycode.WorkerTypeUnavailable,
 				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
 			}
 		}
@@ -108,7 +109,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
 		normalizedScope := identity.Scope
 		scopePtr := &normalizedScope
@@ -131,13 +131,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		jobID := uuid.NewString()
 		if !projScope.HasRoots && !prompts.AgentRunsWithoutWorkspace(agentType) {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKER_WORKSPACE_REQUIRED",
+				Code: policycode.WorkerWorkspaceRequired,
 				Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required"},
 			}
 		}
 		if agentdef.DeclaresAny(agentType, agentdef.CapabilityExternal) && deps.WebSearchEnabled != nil && !deps.WebSearchEnabled() {
 			return "", &toolrejection.ToolReject{
-				Code: "WEB_SEARCH_DISABLED",
+				Code: policycode.WebSearchDisabled,
 				Data: map[string]any{"agent_type": agentType},
 			}
 		}
@@ -146,7 +146,6 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			AfterWorkers:    after,
 			ParentSessionID: tctx.Identity.SessionID,
 			AgentType:       agentType,
-			Prompt:          prompt,
 			Brief:           brief.Goal,
 			Scope:           scopePtr,
 			Files:           files,
@@ -159,23 +158,19 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			Status:          api.WorkerStatusHeld,
 			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
 		}
-		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
-			return "", err
-		}
 		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
 				return "", err
 			}
 		}
-		if deps.ComposePrompt != nil {
-			composed, err := deps.ComposePrompt(ctx, tctx, agentType, brief, &task)
-			if err != nil {
-				return "", err
-			}
-			task.Prompt = composed
-		} else if taskIncludesLinkedCheckout(tctx, projScope, task) {
-			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
+		composed, err := deps.ComposePrompt(ctx, tctx, agentType, brief, &task)
+		if err != nil {
+			return "", err
+		}
+		task.Prompt = composed
+		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
+			return "", err
 		}
 
 		task.SourceArgsDigest = sourceDigest
@@ -192,7 +187,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 			var active *ReviewAssignmentActiveError
 			if errors.As(err, &active) {
-				return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
+				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
 			}
 			return "", err
 		}
@@ -201,19 +196,23 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
+		var reviewedStoppedWorker string
 		if subject != nil {
 			if err := deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), *subject); err != nil {
 				return "", err
+			}
+			if checker, ok := deps.Reviews.(interface {
+				WorkerStoppedWithWorkLeft(context.Context, workerrecords.Actor, string) (string, bool, error)
+			}); ok {
+				if name, stopped, _ := checker.WorkerStoppedWithWorkLeft(ctx, coordinatorActor(tctx), subject.ResultID); stopped {
+					reviewedStoppedWorker = name
+				}
 			}
 		}
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err
 		}
-		effectiveResultsAhead := workerrecords.DefaultResultsAhead
-		if plannedWorker != nil {
-			effectiveResultsAhead = plannedWorker.ResultsAhead
-		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName, effectiveResultsAhead)
+		return taskEnqueueOutput(tctx, projScope, task, workerName, reviewedStoppedWorker)
 	})
 }
 
@@ -239,7 +238,7 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string, resultsAhead int64) (string, error) {
+func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker, reviewedStoppedWorker string) (string, error) {
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -262,7 +261,10 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		"status":             "enqueued",
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
-		"results_ahead":      resultsAhead,
+	}
+	if reviewedStoppedWorker != "" {
+		out["reviewed_worker"] = reviewedStoppedWorker
+		out["worker_stopped_with_work_left"] = true
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"

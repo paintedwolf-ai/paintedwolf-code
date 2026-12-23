@@ -2,13 +2,18 @@ package repochange
 
 import (
 	"context"
+	"errors"
+	"os"
+	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 )
 
-// platformWatcher is the fsnotify surface the registry needs, so macOS can use
+var errAnchoredWatchUnsupported = errors.New("identity-bound watch registration unsupported by backend")
+
+// PlatformWatcher is the fsnotify surface the registry needs, so macOS can use
 // recursive FSEvents instead of kqueue's descriptor-per-entry watches.
-type platformWatcher interface {
+type PlatformWatcher interface {
 	Add(string) error
 	Remove(string) error
 	Close() error
@@ -17,6 +22,27 @@ type platformWatcher interface {
 	EventChannel() <-chan fsnotify.Event
 	ResyncChannel() <-chan struct{}
 	ErrorChannel() <-chan error
+}
+
+// WatcherFactoryForTest returns nil for roots using the platform stream.
+var WatcherFactoryForTest atomic.Pointer[func(string) PlatformWatcher]
+
+func openPlatformWatcher(root string) (PlatformWatcher, error) {
+	if factory := WatcherFactoryForTest.Load(); factory != nil {
+		if w := (*factory)(root); w != nil {
+			return w, nil
+		}
+	}
+	return newPlatformWatcher(root)
+}
+
+// anchoredPlatformWatcher installs a directory watch bound directly to an
+// already-open root-confined directory handle, eliminating path-resolution
+// races between ancestor verification and kernel watch installation.
+// replaced reports true when an existing watch on path was bound to a different
+// underlying directory object and had to be replaced.
+type anchoredPlatformWatcher interface {
+	AddAnchored(path string, dir *os.File) (replaced bool, err error)
 }
 
 // SettleStatus reports the outcome of a watcher barrier and debouncer delivery.
@@ -31,10 +57,11 @@ const (
 	// event can be in flight and none can be proven delivered; any locally
 	// notified bursts for the root were still expedited and delivered.
 	SettleUnwatched
-	// SettleUnproven means a watcher exists for the root, but no sentinel
-	// barrier covers every stream (e.g. a cross-volume root, secondary
-	// FSEvents stream, or faulted stream). Authoritative callers must verify
-	// admitted content directly; ordinary callers may fall back to WaitQuiet.
+	// SettleUnproven means a watcher exists for the root and in-process
+	// delivery succeeded, but the platform stream cannot prove causal
+	// filesystem order (e.g. macOS FSEvents, cross-volume root, secondary
+	// stream, or faulted stream). Callers requiring exactness must verify
+	// admitted content directly rather than trusting incremental deltas.
 	SettleUnproven
 	// SettleUnsettled means the barrier or expedited delivery wait timed out
 	// or was canceled before settling; authoritative callers must fail closed.

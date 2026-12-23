@@ -15,6 +15,7 @@ import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { WebResearchCredentialField } from "./WebResearchCredentialField.tsx";
 import type { ProviderCardDraft } from "./WebResearchProvidersPanel.tsx";
+import { WEB_RESEARCH_PROVIDER_KIND } from "../../../api/vocab.generated.ts";
 
 type Props = {
   meta: WebResearchProviderMeta;
@@ -29,11 +30,11 @@ type Props = {
 };
 
 function showsEndpoint(meta: WebResearchProviderMeta): boolean {
-  return meta.kind === "keyless_endpoint";
+  return meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS_ENDPOINT;
 }
 
 function showsExtraFields(meta: WebResearchProviderMeta): boolean {
-  return meta.kind === "keyed_extra";
+  return meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED_EXTRA;
 }
 
 export function WebResearchProviderCard(props: Props) {

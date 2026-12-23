@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -29,10 +30,28 @@ var ErrTreeCursor = errors.New("catalog continuation is invalid")
 
 type treeScanner interface{ Scan(...any) error }
 
+// treeRow addresses a node's stored columns in treeColumns order. Reading,
+// writing and change detection all use it, so a stored field is compared
+// exactly when it is written.
+func treeRow(n *TreeNode, modified *int64) []any {
+	return []any{&n.Path, &n.Parent, &n.Name, &n.Depth, &n.IsDir, &n.IsSymlink, &n.IsVCSRoot, &n.Size, &n.Mode, modified, &n.Files, &n.Bytes, &n.Children, &n.Representative, &n.Boundary, &n.Pruned}
+}
+
+// treeValues is the node's stored column values in treeColumns order.
+func treeValues(n TreeNode) []any {
+	modified := n.Modified.UnixNano()
+	fields := treeRow(&n, &modified)
+	values := make([]any, len(fields))
+	for i, field := range fields {
+		values[i] = reflect.ValueOf(field).Elem().Interface()
+	}
+	return values
+}
+
 func scanTreeNode(row treeScanner) (TreeNode, error) {
 	var n TreeNode
 	var modified int64
-	err := row.Scan(&n.Path, &n.Parent, &n.Name, &n.Depth, &n.IsDir, &n.IsSymlink, &n.IsVCSRoot, &n.Size, &n.Mode, &modified, &n.Files, &n.Bytes, &n.Children, &n.Representative, &n.Boundary, &n.Pruned)
+	err := row.Scan(treeRow(&n, &modified)...)
 	n.Modified = time.Unix(0, modified).UTC()
 	return n, err
 }

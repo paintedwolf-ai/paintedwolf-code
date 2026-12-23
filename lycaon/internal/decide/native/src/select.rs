@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceChoice;
 use crate::engine::{Engine, EngineOptions, Prepared, millis};
-use crate::error::{Error, Result};
+use crate::error::{Error, MeasureFailureKind, Result};
 use crate::protocol::ProbeReport;
 
 const VERDICT_FILE: &str = "devices.json";
@@ -46,6 +46,8 @@ struct Measured {
     device: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     probe_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure_kind: Option<MeasureFailureKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -110,6 +112,7 @@ fn choose_from(prepared: &Prepared, opts: &EngineOptions, candidates: &[DeviceCh
                 Some(engine) => Some(engine),
                 None => {
                     if let Some(m) = measured.iter_mut().find(|m| m.device == device) {
+                        m.failure_kind = Some(MeasureFailureKind::LoadFailed);
                         m.error = Some("measured, but did not load in the engine".into());
                     }
                     None
@@ -181,6 +184,7 @@ fn measure(
             measured.push(Measured {
                 device,
                 probe_ms: None,
+                failure_kind: Some(MeasureFailureKind::CrashDuringLoad),
                 error: Some("the engine died while loading it".into()),
             });
             continue;
@@ -193,7 +197,9 @@ fn measure(
         let started = Instant::now();
         let result = match &opts.probe_exe {
             Some(exe) => probe_in_child(exe, choice, opts, ceiling),
-            None => Engine::on(prepared, choice, opts).and_then(|e| e.probe_within(ceiling)),
+            None => Engine::on(prepared, choice, opts)
+                .and_then(|e| e.probe_within(ceiling))
+                .map_err(|e| (MeasureFailureKind::DeviceUnavailable, e)),
         };
         match result {
             Ok(elapsed) => {
@@ -205,11 +211,21 @@ fn measure(
                 if qualifies(elapsed, opts.qualify) && best.is_none_or(|t| elapsed < t) {
                     best = Some(elapsed);
                 }
-                measured.push(Measured { device, probe_ms: Some(millis(elapsed)), error: None });
+                measured.push(Measured {
+                    device,
+                    probe_ms: Some(millis(elapsed)),
+                    failure_kind: None,
+                    error: None,
+                });
             }
-            Err(e) => {
+            Err((kind, e)) => {
                 eprintln!("bialy: {device} unavailable: {e}");
-                measured.push(Measured { device, probe_ms: None, error: Some(e.to_string()) });
+                measured.push(Measured {
+                    device,
+                    probe_ms: None,
+                    failure_kind: Some(kind),
+                    error: Some(e.to_string()),
+                });
             }
         }
     }
@@ -222,7 +238,7 @@ fn probe_in_child(
     choice: DeviceChoice,
     opts: &EngineOptions,
     ceiling: Option<Duration>,
-) -> Result<Duration> {
+) -> std::result::Result<Duration, (MeasureFailureKind, Error)> {
     let mut command = Command::new(exe);
     command
         .arg("probe")
@@ -245,8 +261,12 @@ fn probe_in_child(
     if let Some(path) = &opts.metallib {
         command.arg("--metallib").arg(path);
     }
-    let fail = |why: String| Error::Device(format!("{choice} probe {why}"));
-    let mut child = command.spawn().map_err(|e| fail(format!("did not start: {e}")))?;
+    let fail = |kind: MeasureFailureKind, why: String| {
+        (kind, Error::Device(format!("{choice} probe {why}")))
+    };
+    let mut child = command
+        .spawn()
+        .map_err(|e| fail(MeasureFailureKind::ProbeSpawnFailed, format!("did not start: {e}")))?;
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -254,10 +274,18 @@ fn probe_in_child(
             Ok(None) if started.elapsed() > PROBE_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(fail(format!("took longer than {} s", PROBE_TIMEOUT.as_secs())));
+                return Err(fail(
+                    MeasureFailureKind::ProbeTimeout,
+                    format!("took longer than {} s", PROBE_TIMEOUT.as_secs()),
+                ));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(fail(format!("could not be waited on: {e}"))),
+            Err(e) => {
+                return Err(fail(
+                    MeasureFailureKind::ProbeWaitFailed,
+                    format!("could not be waited on: {e}"),
+                ));
+            }
         }
     };
     let mut stdout = String::new();
@@ -266,10 +294,11 @@ fn probe_in_child(
         let _ = out.read_to_string(&mut stdout);
     }
     if !status.success() {
-        return Err(fail(format!("exited with {status}")));
+        return Err(fail(MeasureFailureKind::ProbeExited, format!("exited with {status}")));
     }
-    let report: ProbeReport = serde_json::from_str(stdout.trim())
-        .map_err(|e| fail(format!("reported {:?}: {e}", stdout.trim())))?;
+    let report: ProbeReport = serde_json::from_str(stdout.trim()).map_err(|e| {
+        fail(MeasureFailureKind::ProbeInvalidReport, format!("reported {:?}: {e}", stdout.trim()))
+    })?;
     Ok(Duration::from_secs_f64(report.probe_ms / 1000.0))
 }
 
@@ -291,7 +320,8 @@ fn no_capable_device(measured: &[Measured]) -> Error {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    Error::NoCapableDevice(summary)
+    let failures = measured.iter().filter_map(|m| m.failure_kind).collect();
+    Error::NoCapableDevice { summary, failures }
 }
 
 /// The running executable's size and modification time: a rebuilt or updated engine measures
@@ -398,12 +428,12 @@ mod tests {
         let mut opts = options(&dir, &cache, Some(Duration::from_millis(1)));
         opts.probe_exe = Some(fake_probe(&dir, r#"echo '{"probe_ms": 5.0}'"#));
         let err = auto(&opts).unwrap_err();
-        assert!(matches!(err, Error::NoCapableDevice(ref m) if m.contains("cpu")), "{err}");
+        assert!(matches!(err, Error::NoCapableDevice { ref summary, .. } if summary.contains("cpu")), "{err}");
         let verdict = read(&cache.join(VERDICT_FILE)).unwrap();
         assert!(verdict.chosen.is_none());
 
         // The remembered refusal holds until something it was measured against changes.
-        assert!(matches!(auto(&opts).unwrap_err(), Error::NoCapableDevice(_)));
+        assert!(matches!(auto(&opts).unwrap_err(), Error::NoCapableDevice { .. }));
         let relaxed = EngineOptions { qualify: Some(Duration::from_millis(10)), ..opts };
         assert!(auto(&relaxed).is_ok());
     }
@@ -439,12 +469,18 @@ mod tests {
         let mut opts = options(&dir, &cache, Some(Duration::from_secs(60)));
         opts.probe_exe = Some(fake_probe(&dir, "kill -SEGV $$"));
         let err = auto(&opts).unwrap_err();
-        assert!(matches!(err, Error::NoCapableDevice(ref m) if m.contains("probe exited")), "{err}");
+        assert!(
+            matches!(err, Error::NoCapableDevice { ref failures, .. } if failures.contains(&MeasureFailureKind::ProbeExited)),
+            "{err}"
+        );
         // A fresh cache, or the remembered refusal would answer.
         opts.cache_dir = Some(dir.join("cache-garbled"));
         opts.probe_exe = Some(fake_probe(&dir, "echo not json"));
         let err = auto(&opts).unwrap_err();
-        assert!(matches!(err, Error::NoCapableDevice(ref m) if m.contains("reported")), "{err}");
+        assert!(
+            matches!(err, Error::NoCapableDevice { ref failures, .. } if failures.contains(&MeasureFailureKind::ProbeInvalidReport)),
+            "{err}"
+        );
     }
 
     #[test]
@@ -461,7 +497,7 @@ mod tests {
         let next = auto(&opts);
         let verdict = read(&cache.join(VERDICT_FILE)).unwrap();
         let record = verdict.measured.iter().find(|m| m.device == device).unwrap();
-        assert!(record.error.as_deref().is_some_and(|e| e.contains("died")), "{record:?}");
+        assert_eq!(record.failure_kind, Some(MeasureFailureKind::CrashDuringLoad), "{record:?}");
         assert_ne!(verdict.chosen.as_deref(), Some(device.as_str()));
         assert_eq!(next.is_ok(), verdict.chosen.is_some());
         assert!(!cache.join(LOADING_FILE).exists());
@@ -470,8 +506,18 @@ mod tests {
     #[test]
     fn the_refusal_names_every_candidate() {
         let err = no_capable_device(&[
-            Measured { device: "vulkan:0".into(), probe_ms: Some(812.0), error: None },
-            Measured { device: "cpu".into(), probe_ms: None, error: Some("boom".into()) },
+            Measured {
+                device: "vulkan:0".into(),
+                probe_ms: Some(812.0),
+                failure_kind: None,
+                error: None,
+            },
+            Measured {
+                device: "cpu".into(),
+                probe_ms: None,
+                failure_kind: Some(MeasureFailureKind::DeviceUnavailable),
+                error: Some("boom".into()),
+            },
         ]);
         assert_eq!(err.to_string(), "no device meets the speed requirement: vulkan:0 812.0 ms, cpu failed (boom)");
     }

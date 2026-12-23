@@ -27,13 +27,8 @@ func (m *Service) PromptAuthor(ctx context.Context, in promptinput.Input) (strin
 }
 
 func MessageID(in promptinput.Input) string {
-	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+	if id := in.SubmissionMessageID(); id != "" {
 		return id
-	}
-	if len(in.SubmissionIDs) > 0 {
-		if id := strings.TrimSpace(in.SubmissionIDs[0]); id != "" {
-			return id
-		}
 	}
 	return uuid.NewString()
 }
@@ -58,7 +53,7 @@ func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in p
 	} else if stored, getErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID); getErr == nil && stored.ID != "" {
 		msg = stored
 	}
-	if m.workflows != nil && in.Recovery == nil && api.IsUserInstructionMessage(msg) {
+	if m.workflows != nil && !in.IsRecoveryTurn() && api.IsUserInstructionMessage(msg) {
 		if err := m.workflows.Feedback.TryResolveUserFeedback(ctx, sessionID, msg.ID, msg.AuthorPersonID, msg.Content); err != nil {
 			return api.Message{}, fmt.Errorf("resolve user feedback from continuation: %w", err)
 		}

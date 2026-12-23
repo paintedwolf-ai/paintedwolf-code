@@ -56,6 +56,12 @@ func (d CloseoutDraft) HasAnswer() bool {
 	return citationmd.Narrative(d.Parsed) != "" && !IsBareJSONResponse(d.Parsed.Source)
 }
 
+// IsBlockedVerificationReport reports whether the draft carries a valid
+// blocked verification assessment.
+func (d CloseoutDraft) IsBlockedVerificationReport() bool {
+	return d.Verification.Valid() && d.Verification.Method == verification.Blocked
+}
+
 // IsBareJSONResponse reports a response that is one JSON object or array and
 // nothing else. JSON meant for the reader goes in a fence, which stays literal.
 func IsBareJSONResponse(text string) bool {
@@ -228,8 +234,7 @@ func KnownEvidenceKind(ev evidence.Ledger) func(string) bool {
 // path segments that match one.
 func KnownLedgerPath(roots evidence.CitationRoots, ev evidence.Ledger) func(string) bool {
 	return func(name string) bool {
-		key := evidence.LedgerPathKey(roots, name, ev.ByPath)
-		return (key != "" && len(ev.ByPath[key]) > 0) || len(evidence.PathsEndingIn(ev, name)) > 0
+		return evidence.LedgerPathKey(roots, name, ev.ByPath) != "" || len(evidence.PathsEndingIn(ev, name)) > 0
 	}
 }
 
@@ -237,7 +242,7 @@ func KnownLedgerPath(roots evidence.CitationRoots, ev evidence.Ledger) func(stri
 // and final segments matching one active record bind to it. Two or more matches bind
 // to nothing: the candidates come back, and the path as written.
 func resolveWrittenPath(roots evidence.CitationRoots, ev evidence.Ledger, path string) (string, []string) {
-	if key := evidence.LedgerPathKey(roots, path, ev.ByPath); key != "" && len(ev.ByPath[key]) > 0 {
+	if evidence.LedgerPathKey(roots, path, ev.ByPath) != "" {
 		return path, nil
 	}
 	matches := evidence.PathsEndingIn(ev, path)

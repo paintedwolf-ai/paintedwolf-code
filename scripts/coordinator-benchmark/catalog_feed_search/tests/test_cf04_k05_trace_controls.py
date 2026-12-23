@@ -16,6 +16,8 @@ from catalog_feed_search.families import cf04_k05_trace as trace
 
 
 def _trace_text(root, *, stat_files=False):
+    # Match the resolved descriptor paths reported by strace -y through a symlinked temp root.
+    root = root.resolve()
     directories = [root, *(p for p in root.rglob("*") if p.is_dir())]
     reads = [f"41 getdents64(7<{d}>, 0x1, 8192) = 64" for d in directories]
     if stat_files:
@@ -40,8 +42,11 @@ def _write_index(path, files):
 class TestK05TraceControls(unittest.TestCase):
     def test_streamed_trace_preserves_scoping_and_interleaved_syscalls(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "fixture"
-            root.mkdir()
+            target = Path(tmp) / "fixture"
+            target.mkdir()
+            alias = Path(tmp) / "alias"
+            alias.symlink_to(target, target_is_directory=True)
+            root = alias.resolve()
             path = Path(tmp) / "capture"
             unknown = trace.parse_strace_fixture_ops_file(path, root)
             self.assertEqual(unknown["status"], "unknown")
@@ -57,7 +62,7 @@ class TestK05TraceControls(unittest.TestCase):
                 f"45 getdents64(9<{root}-other>, 0x1, 8192) = 0",
             ))
             path.write_text(data)
-            observed = trace.parse_strace_fixture_ops_file(path, root, known_file_rels={"entry.txt"})
+            observed = trace.parse_strace_fixture_ops_file(path, alias, known_file_rels={"entry.txt"})
             self.assertEqual(observed, trace.parse_strace_fixture_ops(data, root, known_file_rels={"entry.txt"}))
             self.assertEqual(observed["distinct_directories_read"], 1)
             self.assertEqual(observed["per_file_metadata_reads"], 1)

@@ -1,4 +1,5 @@
 import { LycaonApiError } from "../api/http.ts";
+import { isApiErrorCodeFeedbackClosed } from "../api/vocab-groups.generated.ts";
 import type { WorkflowFeedbackMeta } from "../api/types.ts";
 
 /** Presentation state for a workflow / ask_user question card. */
@@ -63,16 +64,9 @@ export function workflowFeedbackChickletDetail(
   return p || undefined;
 }
 
-/** Structured wire codes when the ask latch is gone or was never a live choice ask. */
-const FEEDBACK_GONE_CODES = new Set([
-  "feedback_not_pending",
-  "decision_not_pending",
-  "not_choice_phase",
-]);
-
 /** True when resolve failed because the coordinator→human latch cannot accept this submit. */
 export function isFeedbackNoLongerPendingError(err: unknown): boolean {
-  return err instanceof LycaonApiError && Boolean(err.code && FEEDBACK_GONE_CODES.has(err.code));
+  return err instanceof LycaonApiError && isApiErrorCodeFeedbackClosed(err.code);
 }
 
 /** Display string for a successful card submit (optimistic / stamp echo). */

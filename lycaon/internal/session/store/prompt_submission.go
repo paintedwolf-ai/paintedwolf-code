@@ -24,27 +24,14 @@ var ErrPromptSubmissionAuthorship = errors.New("prompt submission authorship doe
 // ErrPromptAttachmentRetained reports an active history reference.
 var ErrPromptAttachmentRetained = errors.New("prompt attachment is retained")
 
-// PromptSubmissionStatus is the durable lifecycle of one admitted turn.
-type PromptSubmissionStatus string
-
-const (
-	PromptSubmissionQueued      PromptSubmissionStatus = "queued"
-	PromptSubmissionRunning     PromptSubmissionStatus = "running"
-	PromptSubmissionComplete    PromptSubmissionStatus = "complete"
-	PromptSubmissionFailed      PromptSubmissionStatus = "failed"
-	PromptSubmissionInterrupted PromptSubmissionStatus = "interrupted"
-	// PromptSubmissionCanceled is terminal without a claim.
-	PromptSubmissionCanceled PromptSubmissionStatus = "canceled"
-)
+// AllPromptSubmissionStatuses returns every PromptSubmissionStatus.
+func AllPromptSubmissionStatuses() []PromptSubmissionStatus {
+	return AllPromptSubmissionStatusValues()
+}
 
 // Terminal reports whether no further receipt transition is valid.
 func (s PromptSubmissionStatus) Terminal() bool {
-	switch s {
-	case PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled:
-		return true
-	default:
-		return false
-	}
+	return s.IsTerminal()
 }
 
 // PromptSubmissionOrigin determines recovery behavior for an admitted turn.
@@ -83,6 +70,7 @@ func (o PromptSubmissionOrigin) Valid() bool {
 
 // PromptSubmission is the receipt written before asynchronous prompt work begins.
 type PromptSubmission struct {
+	Admission         *SubmissionAdmission `json:"-"`
 	Mode              *api.SessionMode
 	ID                string
 	SessionID         string
@@ -219,4 +207,12 @@ func (s *sqlCore) promptSubmissionFromValues(
 		out.CompletedAt = &value
 	}
 	return &out, nil
+}
+
+// SubmissionAdmission binds the initiating operation to a new prompt receipt.
+// Hooks are transient and never persisted in the submission journal.
+type SubmissionAdmission struct {
+	Eligible     func(context.Context) bool
+	BeforeCommit func(context.Context, *sql.Tx) error
+	AfterCommit  func() error
 }

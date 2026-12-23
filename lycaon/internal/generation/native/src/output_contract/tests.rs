@@ -235,11 +235,29 @@ fn maximum_catalog_and_output_length_keep_bounded_header_storage() {
 fn rejected_header_diagnostics_do_not_expose_ordinary_tokens() {
     let mut envelope = Envelope::fixture();
     envelope.consume(100).unwrap();
-    let ordinary = envelope.consume(123456).unwrap_err().to_string();
-    assert!(ordinary.contains("non-control token"));
-    assert!(!ordinary.contains("123456"));
-    let control = envelope.consume(101).unwrap_err().to_string();
-    assert!(control.contains("control token 101"));
+    let ordinary = envelope.consume(123456).unwrap_err();
+    assert!(
+        matches!(
+            ordinary,
+            Error::InvalidOutputToken {
+                kind: crate::error::InvalidOutputToken::NonControl,
+                ..
+            }
+        ),
+        "{ordinary}"
+    );
+    assert!(!ordinary.to_string().contains("123456"));
+    let control = envelope.consume(101).unwrap_err();
+    assert!(
+        matches!(
+            control,
+            Error::InvalidOutputToken {
+                kind: crate::error::InvalidOutputToken::Control(101),
+                ..
+            }
+        ),
+        "{control}"
+    );
 }
 
 #[test]

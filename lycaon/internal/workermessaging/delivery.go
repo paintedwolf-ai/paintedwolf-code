@@ -16,12 +16,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Recipient labels for the two directions.
-const (
-	RecipientCoordinator = "coordinator"
-	RecipientWorker      = "worker"
-)
-
 // Line and byte bounds across one coordinator or worker request; any remaining
 // messages stay queued for later requests.
 const (
@@ -31,8 +25,9 @@ const (
 
 // Delivery prepares and commits message pages through the worker records.
 type Delivery struct {
-	Records              *workerrecords.Store
-	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) []string
+	Records *workerrecords.Store
+	// CarriedSubscriptions lists the subscriptions a round has running.
+	CarriedSubscriptions func(ctx context.Context, childSessionID, jobID string) ([]string, error)
 }
 
 var _ assembly.MessageDeliveryRecorder = (*Delivery)(nil)
@@ -62,7 +57,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
-		out := assembly.MessageDelivery{Recipient: RecipientWorker}
+		out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
 		_, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
 			Limit:                workerrecords.MaxPageMessages,
 			MaxBytes:             maxCoordinatorBytes,
@@ -77,7 +72,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 	if err != nil {
 		return assembly.MessageDelivery{}, err
 	}
-	out := assembly.MessageDelivery{Recipient: RecipientCoordinator}
+	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
 	usedBytes := 0
 	for i, w := range pending {
 		remLines := maxCoordinatorLines - len(out.Lines)
@@ -86,9 +81,19 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 			out.More = true
 			break
 		}
+		sep := 0
+		if len(out.Lines) > 0 {
+			sep = 1
+		}
+		avail := remBytes - sep
+		if avail <= 0 {
+			out.More = true
+			break
+		}
 		remWorkers := len(pending) - i
 		lineQuota := max(1, remLines/remWorkers)
-		byteQuota := max(1, remBytes/remWorkers)
+		byteQuota := min(max(1, remBytes/remWorkers), avail)
+		prevMore := out.More
 		addedBytes, err := d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
 			Limit:    lineQuota,
 			MaxBytes: byteQuota,
@@ -96,7 +101,19 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
-		usedBytes += addedBytes
+		if addedBytes == 0 && byteQuota < avail {
+			out.More = prevMore
+			addedBytes, err = d.collectOutstanding(ctx, actor, w.ID, w.Name, workerrecords.OutstandingOptions{
+				Limit:    lineQuota,
+				MaxBytes: avail,
+			}, &out)
+			if err != nil {
+				return assembly.MessageDelivery{}, err
+			}
+		}
+		if addedBytes > 0 {
+			usedBytes += sep + addedBytes
+		}
 	}
 	return out, nil
 }
@@ -109,11 +126,21 @@ func (d *Delivery) collectOutstanding(ctx context.Context, actor workerrecords.A
 	if page.More {
 		out.More = true
 	}
+	if len(page.Messages) == 0 {
+		return 0, nil
+	}
+	framedName := ""
+	if out.Recipient == inject.RecipientCoordinator {
+		framedName = workerName
+	}
 	addedBytes := 0
-	for _, m := range page.Messages {
-		addedBytes += len(m.Body) + len(m.ArtifactRef)
+	for i, m := range page.Messages {
+		if i > 0 {
+			addedBytes++
+		}
+		addedBytes += workerrecords.FramedMessageBytes(m, framedName)
 		out.Lines = append(out.Lines, inject.WorkerMessageLine{
-			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, NeedsReply: m.NeedsReply,
+			Worker: workerName, Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), NeedsReply: m.NeedsReply,
 			Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
@@ -132,7 +159,7 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID, responseID str
 		return nil
 	}
 	role := workerrecords.RoleCoordinator
-	if pending[0].Recipient == RecipientWorker {
+	if pending[0].Recipient == inject.RecipientWorker {
 		role = workerrecords.RoleWorker
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}
@@ -171,16 +198,23 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 		},
 	}
 	if d.CarriedSubscriptions != nil {
-		out.Frame.CarriedSubscriptions = d.CarriedSubscriptions(ctx, sess.ID, strings.TrimSpace(workercontext.Job(ctx)))
+		jobID := strings.TrimSpace(workercontext.Job(ctx))
+		if jobID == "" {
+			jobID = strings.TrimSpace(frame.JobID)
+		}
+		out.Frame.CarriedSubscriptions, err = d.CarriedSubscriptions(ctx, sess.ID, jobID)
+		if err != nil {
+			return assembly.WorkerRoundDelivery{}, false, err
+		}
 	}
 	for _, m := range frame.Instructions {
 		out.Frame.Instructions = append(out.Frame.Instructions, inject.WorkerMessageLine{
-			Seq: m.Seq, ReplyToSeq: m.ReplyToSeq, Body: m.Body, ArtifactRef: m.ArtifactRef,
+			Seq: m.Seq, ReplyToSeq: m.ReplyTarget(), Body: m.Body, ArtifactRef: m.ArtifactRef,
 		})
 		out.Pending = append(out.Pending, assembly.PendingMessageRead{
 			WorkerID:  frame.WorkerID,
 			Seq:       m.Seq,
-			Recipient: RecipientWorker,
+			Recipient: inject.RecipientWorker,
 		})
 	}
 	return out, true, nil

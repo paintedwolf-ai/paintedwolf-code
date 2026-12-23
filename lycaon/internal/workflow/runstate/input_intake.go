@@ -22,6 +22,9 @@ func NextPendingIntakeKey(def workflowdef.PhaseDef, vars map[string]any) (string
 }
 
 func IntakeDecisionReceived(vars map[string]any, key string) bool {
+	if choice, ok := DotPathString(vars, "intake."+key); ok && strings.TrimSpace(choice) != "" {
+		return true
+	}
 	bucket, _ := vars["user_decision"].(map[string]any)
 	if bucket == nil {
 		return false
@@ -76,12 +79,6 @@ func LatchIntakeKey(vars map[string]any, key string) (map[string]any, error) {
 
 func SetIntakeDecision(vars map[string]any, key, choice string) map[string]any {
 	vars = SetHostVar(vars, "intake."+key, choice)
-	switch key {
-	case "change_size":
-		vars = SetHostVar(vars, "artifact.plan.scope", choice)
-	case "breaking_change":
-		vars = SetHostVar(vars, "artifact.plan.breaking", choice)
-	}
 	return SetDecisionChoice(vars, key, choice, "")
 }
 

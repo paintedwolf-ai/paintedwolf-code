@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/stream"
@@ -263,8 +264,8 @@ func TestFinalizeWithoutReportFailsWithItsReason(t *testing.T) {
 		provenance api.WorkerResultProvenance
 		code       string
 	}{
-		{"report missing", false, api.WorkerResultProvenanceReportMissing, workercompletion.WorkerCompletionReportMissingCode},
-		{"spend limit", true, api.WorkerResultProvenanceSpendLimit, workercompletion.WorkerSpendLimitReachedCode},
+		{"report missing", false, api.WorkerResultProvenanceReportMissing, policycode.WorkerCompletionReportMissing.String()},
+		{"spend limit", true, api.WorkerResultProvenanceSpendLimit, policycode.WorkerSpendLimitReached.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver := &stubSummaryResolver{msgs: msgs}
@@ -289,7 +290,7 @@ func TestFinalizeWorkerSummaryNoProseFails(t *testing.T) {
 	}
 	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(context.Background(), resolver, resolver, "child", "path-explorer", finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{Pipeline: sessionTestOARPipeline(t)}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if out.Status != string(api.WorkerSummaryStatusFailed) || out.HintCode != workercompletion.WorkerCompletionReportMissingCode {
+	if out.Status != string(api.WorkerSummaryStatusFailed) || out.HintCode != policycode.WorkerCompletionReportMissing.String() {
 		t.Fatalf("out = %+v", out)
 	}
 	if out.Summary != "" {

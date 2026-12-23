@@ -13,8 +13,13 @@ def select_model(current, provider, model):
         raise ValueError("harness model selection requires a provider and model")
     selection = {"provider_id": provider, "model": model}
     pool_selection = current.get("agent_pool", {}).get("selection") or "first"
-    return {"coordinator": selection.copy(), "lite": selection.copy(),
-            "agent_pool": {"selection": pool_selection, "models": [selection.copy()]}}
+    return routing_policy(selection, selection, [selection], pool_selection=pool_selection)
+
+
+def routing_policy(coordinator, lite, models, *, pool_selection="first"):
+    """Project the selected routes without changing order or sharing mutable model rows."""
+    return {"coordinator": coordinator.copy(), "lite": lite.copy(),
+            "agent_pool": {"selection": pool_selection, "models": [model.copy() for model in models]}}
 
 
 def configure(project, provider, model, request):

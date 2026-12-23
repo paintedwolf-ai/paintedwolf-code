@@ -103,6 +103,9 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 	return nil
 }
 func (s *stubMergeStore) ClearWorkerWorkspace(context.Context, string) error { return nil }
+func (s *stubMergeStore) RejectedCheckpointAncestor(context.Context, string, string) (string, bool, error) {
+	return "", false, nil
+}
 
 // tb11ApprovalGate requires human tool_approval on every evaluated action so the
 // real toolexecution.Executor -> hitl.Checkpoints -> ResolveApprovalOption ->
@@ -304,7 +307,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 	testutil.FailErr(t, "seed app.go", os.WriteFile(filepath.Join(editRoot, "app.go"), []byte("line1\nline2\n"), 0o644))
 	proj := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: editRoot, IsPrimary: true}}}
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
-	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj})
+	editSvc := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, fixedProjectRoots{p: proj}, documentcore.New)
 	t.Cleanup(func() { _ = editSvc.Close(context.Background()) })
 
 	doc, ok, err := editSvc.OpenText(ctx, projectID, sourcebranch.Trunk, rootID, "app.go")

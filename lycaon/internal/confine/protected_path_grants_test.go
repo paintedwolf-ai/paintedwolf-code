@@ -225,12 +225,12 @@ func TestProfileReadDeniesKeyMaterialWithGrantPunch(t *testing.T) {
 // approvals as plain overlay roots.
 func TestSplitTaskOverlayRoutesProtectedPaths(t *testing.T) {
 	prevStores := credentialStorePathsSource.Load()
-	prevFloor := keyMaterialPathsSource.Load()
+	prevFloor := keyMaterialSource.Load()
 	SetCredentialStorePathsSource(func() []string { return credentialStorePathFixture })
-	SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh/"} })
+	SetKeyMaterialSource(func() KeyMaterial { return KeyMaterial{Paths: []string{"~/.ssh/"}} })
 	t.Cleanup(func() {
 		credentialStorePathsSource.Store(prevStores)
-		keyMaterialPathsSource.Store(prevFloor)
+		keyMaterialSource.Store(prevFloor)
 	})
 
 	home, err := os.UserHomeDir()

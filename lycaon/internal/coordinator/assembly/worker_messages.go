@@ -23,12 +23,12 @@ type MessageDeliveryRecorder interface {
 type PendingMessageRead struct {
 	WorkerID  string
 	Seq       int64
-	Recipient string
+	Recipient inject.WorkerMessageRecipient
 }
 
 // MessageDelivery is one request's outstanding message slice.
 type MessageDelivery struct {
-	Recipient string
+	Recipient inject.WorkerMessageRecipient
 	Lines     []inject.WorkerMessageLine
 	More      bool
 	Pending   []PendingMessageRead
@@ -76,7 +76,10 @@ func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.
 	if err != nil || !ok {
 		return api.Message{}, false, err
 	}
-	block := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, delivery.Frame)
+	block, err := inject.RenderWorkerRoundBlock(ctx, e.deps.Injects, sess.ID, delivery.Frame)
+	if err != nil {
+		return api.Message{}, false, err
+	}
 	if block.Header == "" {
 		return api.Message{}, false, nil
 	}
@@ -87,6 +90,6 @@ func (e *turnContextAssembler) workerRoundInject(ctx context.Context, sess *api.
 		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
 		ContextPinned: true,
 		Origin:        api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		ContentParts: inject.WorkerMessagesParts(block, "worker"),
+		ContentParts: inject.WorkerMessagesParts(block, inject.RecipientWorker),
 	}, true, nil
 }

@@ -33,7 +33,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
 
 	f := newMultiWorkerMessagingFixture(t)
-	// Settle alpha's initial round so we can start a fresh round with StartRound.
+	// Settle alpha's initial round so we can start a fresh round with AdmitRound.
 	now := timelayout.Format(time.Now().UTC())
 	_, err = f.sqlDB.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-a1', 'job-alpha-1', 'complete', ?)`, now)
 	testutil.FailErr(t, "insert result", err)
@@ -51,11 +51,11 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 	})
 	testutil.FailErr(t, "start round 2", err)
 
-	// StartRound records no read.
+	// AdmitRound records no read.
 	reads, err := f.records.MessageReads(t.Context(), f.alpha, f.alphaID, f.alpha.SessionID)
-	testutil.FailErr(t, "reads after StartRound", err)
+	testutil.FailErr(t, "reads after AdmitRound", err)
 	if len(reads) != 0 {
-		t.Fatalf("StartRound recorded reads: %+v", reads)
+		t.Fatalf("AdmitRound recorded reads: %+v", reads)
 	}
 
 	_, file, _, ok := runtime.Caller(0)

@@ -68,7 +68,17 @@ type ImplementSessionState struct {
 	PendingOverlayIDs []string
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
-	WorkersInFlight     int
+	// WorkerReadUnknown is true when the parent worker reading failed or
+	// required dependencies were unavailable; consumers must never treat this
+	// as established idle.
+	WorkerReadUnknown bool
+	// WorkerGeneration carries the observed durable monotonic parent generation.
+	WorkerGeneration int64
+	// HasWakeablePendingOverlay is true when a worker with no round running or
+	// queued has open changes waiting to land (including earlier parts).
+	HasWakeablePendingOverlay bool
+	WorkersInFlight           int
+	WorkersAsking             int
 	// WorkersDelivered counts workers whose result awaits the coordinator.
 	WorkersDelivered int
 	// DeliveredJobIDs lists the result job IDs for delivered workers awaiting the coordinator.
@@ -84,6 +94,9 @@ type ImplementSessionState struct {
 	BatchReadyForSynthesis bool
 	// OpenRepairSinceUserIntent is true when a failed or partial worker leg needs repair.
 	OpenRepairSinceUserIntent bool
+	// WorkersNeedingCoordinatorNames lists the names of workers that currently
+	// need the coordinator (derived from worker records, decision 064).
+	WorkersNeedingCoordinatorNames []string
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -135,9 +148,10 @@ func settledNonContinuingSummary(msg api.Message) bool {
 		return true
 	case api.WorkerSummaryStatusPartial:
 		return meta.NextRound <= 0 || meta.NextRefused != ""
-	default:
-		return false
+	case api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld,
+		api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
 	}
+	return false
 }
 
 // LatestTerminalWorkerAgentType returns agent_type from the newest settled

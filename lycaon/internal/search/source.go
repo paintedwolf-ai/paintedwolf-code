@@ -3,6 +3,8 @@ package search
 import (
 	"crypto/sha256"
 	"encoding/hex"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -14,18 +16,18 @@ const (
 )
 
 const (
-	HitKindEvidence = "evidence"
-	HitKindMessage  = "message"
-	HitKindClaim    = "claim"
-	HitKindFinding  = "finding"
-	HitKindWeb      = "web"
-	HitKindCode     = "code"
-	HitKindFile     = "file"   // a file whose path matched — a navigation target, not a content match
-	HitKindSymbol   = "symbol" // a declaration whose name matched — a navigation target
-	HitKindTool     = "tool"
-	HitKindNetwork  = "network" // a host a confined command reached (egress observation)
-	HitKindArtifact = "artifact"
-	HitKindOutcome  = "outcome"
+	HitKindEvidence = string(wire.SearchHitKindEvidence)
+	HitKindMessage  = string(wire.SearchHitKindMessage)
+	HitKindClaim    = string(wire.SearchHitKindClaim)
+	HitKindFinding  = string(wire.SearchHitKindFinding)
+	HitKindWeb      = string(wire.SearchHitKindWeb)
+	HitKindCode     = string(wire.SearchHitKindCode)
+	HitKindFile     = string(wire.SearchHitKindFile)   // a file whose path matched — a navigation target, not a content match
+	HitKindSymbol   = string(wire.SearchHitKindSymbol) // a declaration whose name matched — a navigation target
+	HitKindTool     = string(wire.SearchHitKindTool)
+	HitKindNetwork  = string(wire.SearchHitKindNetwork) // a host a confined command reached (egress observation)
+	HitKindArtifact = string(wire.SearchHitKindArtifact)
+	HitKindOutcome  = string(wire.SearchHitKindOutcome)
 )
 
 const SourceCode = "code"

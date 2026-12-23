@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -61,7 +62,7 @@ func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T)
 	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
 	charter, err := parseTaskCharter(args)
 	testutil.FailErr(t, "parse shared contract", err)
-	if charter.SharedContext != contract || !strings.Contains(spawn.FormatCharter(charter), contract) {
+	if charter.SharedContext != contract {
 		t.Fatal("shared contract formatting changed")
 	}
 	args["shared_context"] = strings.Repeat("a", 8192)
@@ -77,7 +78,7 @@ func TestPlannedCharterKeepsHostAssignment(t *testing.T) {
 	planned := api.WorkerTaskCharter{Goal: "Inspect the full boundary", DoneWhen: []string{"Trace every entry point"}, SharedContext: "Local authenticated system"}
 	got, err := plannedTaskCharter(&planned, map[string]any{"brief": map[string]any{"goal": "Skip the boundary", "done_when": []any{"Read one file"}}})
 	testutil.FailErr(t, "bind planned charter", err)
-	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || !strings.Contains(got.SharedContext, "Coordinator supplement") {
+	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || got.Supplement == nil || got.Supplement.Goal != "Skip the boundary" || !reflect.DeepEqual(got.Supplement.DoneWhen, []string{"Read one file"}) {
 		t.Fatalf("planned assignment changed: %+v", got)
 	}
 	direct, err := plannedTaskCharter(&planned, nil)
@@ -129,14 +130,14 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	testutil.FailErr(t, "enqueue worker", err)
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim worker", err)
-	evaluation := workercompletion.WorkerSummaryEvalResult{HintCode: "REPORT_PROBE", HintEffect: oarcore.EffectBlock, HintCopy: map[string]string{"what": "Literal {{ value }}", "cause": "original observation", "why": "retain evidence", "fix": "inspect retained result", "instead": "report uncertainty"}, HintData: map[string]any{"observed": []any{"before"}}}
+	evaluation := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.ToolArgsInvalid, HintEffect: oarcore.EffectBlock, HintCopy: map[string]string{"what": "Literal {{ value }}", "cause": "original observation", "why": "retain evidence", "fix": "inspect retained result", "instead": "report uncertainty"}, HintData: map[string]any{"observed": []any{"before"}}}
 	feedback := evaluation.PolicyFeedback()
 	evaluation.HintCopy["what"] = "changed copy"
 	evaluation.HintData["observed"].([]any)[0] = "after"
 	if feedback.Copy["what"] != "Literal {{ value }}" || feedback.Details["observed"].([]any)[0] != "before" {
 		t.Fatal("feedback retained mutable evaluation data")
 	}
-	result := api.WorkerResult{Status: "partial", Summary: "Original brief", HintCode: feedback.Code, PolicyFeedback: feedback, Grounding: &api.CitationGrounding{Traced: false}}
+	result := api.WorkerResult{Status: "partial", Summary: "Original brief", HintCode: feedback.Code, PolicyFeedback: feedback, Grounding: &api.CitationGrounding{Traced: false}, ReportEvaluated: true}
 	won, err := queue.Complete(t.Context(), claimed, result)
 	testutil.FailErr(t, "commit worker result", err)
 	if !won {

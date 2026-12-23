@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanhints "github.com/lycaon/lycaon/internal/scan/hints"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -95,7 +96,7 @@ func CountUnmappedSAST(findings []api.SecurityFinding) int {
 		if scanfindings.FindingKind(f) != api.FindingKindSAST {
 			continue
 		}
-		if hintCode(f) == "SCAN_FINDING_UNMAPPED" {
+		if hintCode(f) == scanhints.DefaultUnmappedHintCode {
 			n++
 		}
 	}

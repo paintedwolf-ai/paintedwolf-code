@@ -139,7 +139,9 @@ export const API_OPERATIONS = {
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
   deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
-  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}" },
+  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
+    {"name":"revision","type":"integer","required":true,"minimum":1},
+  ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
   detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
     {"name":"force","type":"boolean"},
@@ -345,7 +347,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
-  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
+  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", imageMediaTypes: ["image/avif","image/bmp","image/gif","image/jpeg","image/png","image/svg+xml","image/vnd.microsoft.icon","image/webp","image/x-icon"], query: [
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
@@ -369,6 +371,9 @@ export const API_OPERATIONS = {
   ] },
   getProjectTrust: { method: "GET", path: "/v1/projects/{id}/trust" },
   getProjectWatch: { method: "GET", path: "/v1/projects/{id}/watches/{watch_id}" },
+  getProjectWatchSnapshot: { method: "GET", path: "/v1/projects/{id}/watches", query: [
+    {"name":"owner","type":"string","enum":["agent","person","all"]},
+  ] },
   getReviewSettings: { method: "GET", path: "/v1/settings/review", query: [
     {"name":"project_id","type":"string"},
   ] },
@@ -412,6 +417,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string","required":true},
     {"name":"worker","type":"string","required":true,"minLength":1},
   ] },
+  getWorkerJobWorkspace: { method: "GET", path: "/v1/sessions/{id}/workers/{worker_id}/workspace" },
   getWorkflowRun: { method: "GET", path: "/v1/workflow-runs/{id}" },
   getWorkflowRunReport: { method: "GET", path: "/v1/workflow-runs/{id}/report" },
   holdProjectManagedSecret: { method: "POST", path: "/v1/projects/{id}/secrets/{secret_id}/hold" },
@@ -485,6 +491,7 @@ export const API_OPERATIONS = {
   listMcpRecipes: { method: "GET", path: "/v1/mcp/recipes", query: [
     {"name":"project_id","type":"string"},
   ] },
+  listModelRuleWarnings: { method: "GET", path: "/v1/model-rule-warnings" },
   listProjectArtifacts: { method: "GET", path: "/v1/projects/{id}/artifacts", query: [
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
@@ -524,7 +531,8 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
   ] },
   listProjectSourceSymbols: { method: "GET", path: "/v1/projects/{id}/source/symbols", query: [
-    {"name":"path","type":"string","required":true},
+    {"name":"file_id","type":"string"},
+    {"name":"path","type":"string"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
@@ -544,9 +552,6 @@ export const API_OPERATIONS = {
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"mark_user_edits","type":"boolean"},
     {"name":"session_id","type":"string"},
-  ] },
-  listProjectWatches: { method: "GET", path: "/v1/projects/{id}/watches", query: [
-    {"name":"owner","type":"string","enum":["agent","person","all"]},
   ] },
   listProjects: { method: "GET", path: "/v1/projects", query: [
     {"name":"cursor","type":"string"},
@@ -795,6 +800,7 @@ export const API_OPERATIONS = {
   stopBackgroundProcess: { method: "POST", path: "/v1/sessions/{id}/background/{process_id}/stop" },
   stopHomeStart: { method: "POST", path: "/v1/home-starts/{launch_id}/stop" },
   stopProjectBackgroundProcess: { method: "POST", path: "/v1/projects/{id}/background/{process_id}/stop" },
+  stopWorker: { method: "POST", path: "/v1/workers/{id}/stop" },
   streamSession: { method: "GET", path: "/v1/sessions/{id}/stream", query: [
     {"name":"message","type":"string"},
   ] },
@@ -1030,6 +1036,7 @@ export type OperationPathParameters = {
   getProjectSourceWalkSummary: { id: string | number; };
   getProjectTrust: { id: string | number; };
   getProjectWatch: { id: string | number; watch_id: string | number; };
+  getProjectWatchSnapshot: { id: string | number; };
   getReviewSettings: Record<string, never>;
   getSecretIgnoreCandidate: { id: string | number; candidate_id: string | number; };
   getSecurityScannersSettings: Record<string, never>;
@@ -1053,6 +1060,7 @@ export type OperationPathParameters = {
   getWebResearchSettings: Record<string, never>;
   getWorkerChanges: { id: string | number; };
   getWorkerHistory: Record<string, never>;
+  getWorkerJobWorkspace: { id: string | number; worker_id: string | number; };
   getWorkflowRun: { id: string | number; };
   getWorkflowRunReport: { id: string | number; };
   holdProjectManagedSecret: { id: string | number; secret_id: string | number; };
@@ -1081,6 +1089,7 @@ export type OperationPathParameters = {
   listMcpProviderTools: { provider_id: string | number; };
   listMcpProviders: Record<string, never>;
   listMcpRecipes: Record<string, never>;
+  listModelRuleWarnings: Record<string, never>;
   listProjectArtifacts: { id: string | number; };
   listProjectBackgroundProcesses: { id: string | number; };
   listProjectFindingIgnores: { id: string | number; };
@@ -1094,7 +1103,6 @@ export type OperationPathParameters = {
   listProjectSourceSymbols: { id: string | number; };
   listProjectSourceVersions: { id: string | number; };
   listProjectSourceWalk: { id: string | number; };
-  listProjectWatches: { id: string | number; };
   listProjects: Record<string, never>;
   listProviderKinds: Record<string, never>;
   listProviders: Record<string, never>;
@@ -1208,6 +1216,7 @@ export type OperationPathParameters = {
   stopBackgroundProcess: { id: string | number; process_id: string | number; };
   stopHomeStart: { launch_id: string | number; };
   stopProjectBackgroundProcess: { id: string | number; process_id: string | number; };
+  stopWorker: { id: string | number; };
   streamSession: { id: string | number; };
   submitEditorDocumentUpdate: { id: string | number; document_id: string | number; };
   subscribeEvents: Record<string, never>;

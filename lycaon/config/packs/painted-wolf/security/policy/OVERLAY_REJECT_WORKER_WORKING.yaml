@@ -15,9 +15,13 @@ what: '{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The
 cause: 'Each round continues from the worker''s earlier changes, so the running round already contains these.'
 why: 'Rejecting them now would leave the running round''s result holding changes that were rejected.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: 'Branch on Code; reject once the worker has no round running'
+instead: 'Branch on Code; stop the worker, then reject'
 x-paintedwolf-scenarios:
   - id: default
     vars:
       overlay_id: result-1
       worker: parser-fix
+  - id: unnamed_worker
+    vars:
+      overlay_id: result-1
+      worker: ''

@@ -60,7 +60,7 @@ stateDiagram-v2
     closed --> pre_dispatch: next visible human request
 ```
 
-Host wakes and worker completions belong to the existing batch. An open repair condition (failed verification, a worker that stopped with work left, a merge problem) routes back to investigation. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
+Host wakes and worker completions belong to the existing batch. A partial worker or merge problem routes back to investigation. Failed verification calls for repair unless the coordinator can report the blocker at synthesis. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
 
 ---
 
@@ -68,13 +68,9 @@ Host wakes and worker completions belong to the existing batch. An open repair c
 
 `task` creates a worker with a role, a session-unique name, a brief and a read or write scope. It may wait on named sibling workers, stack onto a pending write result, or start a read-only reviewer bound to one exact result.
 
-Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. A worker may deliver a part (`partial`) when it is useful to review on its own and carry on in a host-started continuation round until the brief is complete, bounded by `results_ahead` (default 8 unhandled results). Background processes from the previous round end at the round boundary, while the worker's active subscriptions carry into the continuation round. A worker stops when it delivers `complete` or `blocked`, reaches its `results_ahead` limit (`next_refused`), fails, or is stopped. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
+Each round is one job on the worker's child session and workspace; every claim appends a fenced attempt. Transient failures retry within a bounded policy; other failures settle the round at once. An idle worker keeps its conversation and workspace, so follow-on work goes back to the worker that knows the area.
 
-**Stopping** records durable stop intent on the worker so no further automatic round is admitted and any running round settles cleanly.
-
-**What needs the coordinator:** a worker that delivered a part and continued in `next_round` carries on by itself and does not need the coordinator to send it on; the coordinator may review or land the part when useful and instruct the worker if its direction should change. The coordinator needs to step in when a worker is `blocked`, stopped with work left (including a `next_refused` bound or policy stop), failed, or asking a question.
-
-**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker no later than its next model call; any instruction the worker has not been shown before it delivers opens its next round, so instructions never go unapplied. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
+**Collaboration** never blocks the sender: a worker messages the coordinator, and an instruction reaches a working worker before its next model call or starts a new round for an idle one. **Obligation** blocks: a worker's decision request suspends it in `asking` with its workspace held, and the coordinator's answer resumes the same round. Instructions are refused while a worker is asking, so the question is answered rather than bypassed.
 
 Which worker tools reach the coordinator, and whether the sender keeps working, is declared once by the catalog's `chat_item` (`note` or `question`) in [`tool-presentation.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml). The spawn roster and each worker's assignment list its check-ins from that field and the worker's resolved tools. The person follows the exchange in the [worker drawer](den.md#worker-drawer).
 
@@ -99,15 +95,30 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker's latest round settles `complete` with no next round admitted and no open or shelved changes remain; a part, blocked, failed, or held upstream never releases it. A continuing part does not wake the coordinator; a completion or stop that needs the coordinator wakes it.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. A completion can wake the coordinator directly or join an all-workers-idle resume.
 
-Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
+The host checks live worker state at delivery. A completion counts as presented once a model response commits with its result notice or a completed worker summary on the admitted batch resume. An omitted sibling remains eligible for its own wake. Presentation leaves acknowledgements, open decisions and pending changes independent.
 
-The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`.
+The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`. A committed review verdict accounts only for the worker results it accepts and leaves their changes unlanded.
 
 ## Decisions and human checkpoints
 
 The coordinator reaches the person through a tool checkpoint, `ask_user` or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
+
+## Awaiting a person vs. host-managed continuation
+
+Painted Wolf Code separates holds that require a person, waits that the host owns, and ordinary settled idle:
+
+| State | Owner | What holds the session |
+|---|---|---|
+| **Awaiting a person (pending decision)** | Person | An explicit `ask_user` prompt, a tool approval checkpoint (including an approval raised by a worker), or a workflow gate. The host cannot satisfy these on its own; only the person's decision releases them. |
+| **Host-managed continuation** | Host | Any runnable, running or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. An approval-waiting worker also stays outstanding for the host's round accounting, though the approval itself remains owned by the person. |
+| **Ordinary settled idle** | None (settled) | All required work, worker rounds, overlays and report eligibility checks have passed. No action is required from the person unless they choose to start new work. |
+
+- **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. Whole-set waits (`all_workers_idle`) stay armed until every outstanding round and pending delivery settles, while waking immediately with a dedicated reason if a worker asks for a decision or a dependent faces a failed producer.
+- **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
+- **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
+- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint, workflow gate or host-owned observation; the completion stays owed and drains once the person resolves a pending user decision or the host-owned trigger releases.
 
 ## Worker result boundary
 
@@ -115,7 +126,7 @@ A worker returns one bounded result, never its transcript. The host commits the 
 
 ## Synthesis
 
-The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and verification and grounding obligations pass. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
+The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and grounding and other closeout gates pass. Verification must pass for a successful closeout. A blocked report may leave a failed verification row open only when a host receipt confirms that failure on the current source. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
 
 ## Invariants
 

@@ -34,6 +34,7 @@ const (
 type RoundFrame struct {
 	WorkerID     string
 	Ordinal      int64
+	JobID        string
 	StartedBy    api.WorkerRoundStartedBy
 	Charter      api.WorkerTaskCharter
 	Instructions []Message
@@ -60,24 +61,28 @@ type RoundFrame struct {
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
+	for i := range f.Instructions {
+		f.Instructions[i].ReplyTo = append([]int64(nil), f.Instructions[i].ReplyTo...)
+	}
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
 	f.Charter = normalizeCharter(f.Charter)
 	return f
 }
 
 type roundFrameRevKey struct {
-	WorkerID        string
-	UpdatedAt       string
-	Charter         string
-	NextRoundOrd    int64
-	NextMessageSeq  int64
-	RoundOrdinal    int64
-	StartedBy       string
-	PrepGeneration  int64
-	PrepCreatedAt   string
-	PriorResultID   string
-	PriorSettledAt  string
-	PriorChange     string
+	WorkerID         string
+	UpdatedAt        string
+	Charter          string
+	NextRoundOrd     int64
+	NextMessageSeq   int64
+	RoundOrdinal     int64
+	RoundJobID       string
+	StartedBy        string
+	PrepGeneration   int64
+	PrepCreatedAt    string
+	PriorResultID    string
+	PriorSettledAt   string
+	PriorChange      string
 	DeliveredResult  string
 	PriorLegStatus   string
 	ResultsAhead     int64
@@ -201,6 +206,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		NextRoundOrd:     w.NextRoundOrdinal,
 		NextMessageSeq:   w.NextMessageSeq,
 		RoundOrdinal:     current.Ordinal,
+		RoundJobID:       current.JobID,
 		StartedBy:        current.StartedBy,
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
@@ -246,6 +252,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	frame := RoundFrame{
 		WorkerID:         w.ID,
 		Ordinal:          current.Ordinal,
+		JobID:            current.JobID,
 		StartedBy:        api.WorkerRoundStartedBy(current.StartedBy),
 		Charter:          w.Charter,
 		PriorChange:      rev.PriorChange,
@@ -260,11 +267,15 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	if len(rows) > 0 {
-		frame.Instructions = make([]Message, 0, len(rows))
-		for _, r := range rows {
-			frame.Instructions = append(frame.Instructions, messageFromRow(r))
-		}
+	openings := make([]Message, 0, len(rows))
+	for _, r := range rows {
+		openings = append(openings, messageFromRow(r))
+	}
+	if err := attachReplyMetadata(ctx, s.q, w.ID, openings); err != nil {
+		return RoundFrame{}, false, err
+	}
+	if len(openings) > 0 {
+		frame.Instructions = openings
 	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
@@ -296,6 +307,10 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	return frame, true, nil
 }
 
+// frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
+// frame's instruction list ("Instructions this round:\n").
+const frameInstructionsHeaderBytes = len("Instructions this round:\n")
+
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
 // rounds of the worker whose child session the actor runs in, oldest first.
 func (s *Store) EarlierResults(ctx context.Context, actor Actor) ([]string, error) {
@@ -321,5 +336,5 @@ func resultLegStatus(raw string) string {
 	if err := json.Unmarshal([]byte(raw), &res); err != nil || res.CompletionReport == nil {
 		return ""
 	}
-	return strings.TrimSpace(res.CompletionReport.LegStatus)
+	return string(res.CompletionReport.LegStatus)
 }

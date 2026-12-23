@@ -1,5 +1,7 @@
 package tools
 
+import "github.com/lycaon/lycaon/internal/toolcontract"
+
 // SchemaActivation is the per-session set of loaded schemas: request_tools
 // writes it and the prompt loop offers what it holds. The coordinator's turn
 // load ledger implements it.
@@ -18,7 +20,7 @@ func HideSkillsReadWhenEmpty(metas []ToolMeta, skillCount int) []ToolMeta {
 	}
 	out := make([]ToolMeta, 0, len(metas))
 	for _, meta := range metas {
-		if meta.Name == "skills_read" {
+		if meta.Name == toolcontract.ToolSkillsRead {
 			continue
 		}
 		out = append(out, meta)

@@ -7,19 +7,34 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Invariant I1: DecideSettlement matches every row of the settlement
-// architecture table.
-func TestDecideSettlementArchitectureTable(t *testing.T) {
-	noNext := workerstate.SettlementDecision{}
-	admitCont := workerstate.SettlementDecision{AdmitNext: true, StartedBy: api.WorkerRoundStartedByContinuation}
-	admitInst := workerstate.SettlementDecision{AdmitNext: true, StartedBy: api.WorkerRoundStartedByInstruction}
+type settlementRow struct {
+	name  string
+	facts workerstate.SettlementFacts
+	want  workerstate.SettlementDecision
+}
 
-	// Explicit rows of the architecture's settlement decision table.
-	rows := []struct {
-		name  string
-		facts workerstate.SettlementFacts
-		want  workerstate.SettlementDecision
-	}{
+var (
+	noNext    = workerstate.SettlementDecision{}
+	admitCont = workerstate.SettlementDecision{AdmitNext: true, StartedBy: api.WorkerRoundStartedByContinuation}
+	admitInst = workerstate.SettlementDecision{AdmitNext: true, StartedBy: api.WorkerRoundStartedByInstruction}
+)
+
+func checkSettlementRows(t *testing.T, rows []settlementRow) {
+	t.Helper()
+	for _, tc := range rows {
+		t.Run(tc.name, func(t *testing.T) {
+			got := workerstate.DecideSettlement(tc.facts)
+			if got != tc.want {
+				t.Fatalf("DecideSettlement(%+v) = %+v, want %+v", tc.facts, got, tc.want)
+			}
+		})
+	}
+}
+
+// A delivered round is followed by what the worker's own verdict and its
+// outstanding instructions call for.
+func TestDecideSettlementFollowsTheWorkersReport(t *testing.T) {
+	checkSettlementRows(t, []settlementRow{
 		{
 			name:  "partial_delivered_clean_admits_continuation",
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial"},
@@ -55,6 +70,18 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "blocked", OutstandingInstructions: 1},
 			want:  admitInst,
 		},
+		{
+			name:  "unknown_leg_status_stops",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "", OutstandingInstructions: 1},
+			want:  noNext,
+		},
+	})
+}
+
+// A round the host, a failure or a cancellation ended is followed by nothing,
+// whatever report it holds.
+func TestDecideSettlementHostEndingsAdmitNothing(t *testing.T) {
+	checkSettlementRows(t, []settlementRow{
 		{
 			name:  "canceled_with_partial_report_never_admits",
 			facts: workerstate.SettlementFacts{JobCanceled: true, Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", OutstandingInstructions: 1},
@@ -105,6 +132,13 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", WorkerClosed: true, Refusal: api.WorkerRoundNextRefusedSpendLimit},
 			want:  noNext,
 		},
+	})
+}
+
+// A round the verdict calls for is refused for a recorded reason, in a fixed
+// order, and only a round without a coordinator act is bound by results_ahead.
+func TestDecideSettlementRecordsRefusals(t *testing.T) {
+	checkSettlementRows(t, []settlementRow{
 		{
 			name:  "unsealed_changes_refused_result_unsealed_over_policy",
 			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", ChangedFiles: true, ResultSealed: false, Refusal: api.WorkerRoundNextRefusedSpendLimit},
@@ -131,18 +165,79 @@ func TestDecideSettlementArchitectureTable(t *testing.T) {
 			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedWriteOverlap},
 		},
 		{
-			name:  "unknown_leg_status_stops",
-			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "", OutstandingInstructions: 1},
+			name:  "results_waiting_when_unhandled_exceeds_results_ahead",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", ResultsAhead: 2, UnhandledResults: 3},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedResultsWaiting},
+		},
+		{
+			name:  "results_ahead_equal_to_unhandled_still_admits",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", ResultsAhead: 2, UnhandledResults: 2},
+			want:  admitCont,
+		},
+		{
+			name:  "outstanding_instruction_bypasses_results_waiting",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", OutstandingInstructions: 1, ResultsAhead: 0, UnhandledResults: 5},
+			want:  admitCont,
+		},
+		{
+			name:  "policy_refusal_precedes_results_waiting",
+			facts: workerstate.SettlementFacts{Provenance: api.WorkerResultProvenanceCompleteLeg, LegStatus: "partial", Refusal: api.WorkerRoundNextRefusedSpendLimit, ResultsAhead: 0, UnhandledResults: 5},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedSpendLimit},
+		},
+	})
+}
+
+// A round ended by a stop is followed only by instructions sent after the stop.
+func TestDecideSettlementStoppedRound(t *testing.T) {
+	checkSettlementRows(t, []settlementRow{
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceStopped, PostStopInstructions: 1},
+			want:  admitInst,
+		},
+		{
+			name:  "canceled_by_stop_with_closeout_and_post_stop_instruction_admits_instruction",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceCancelCompleteLeg, LegStatus: "partial", PostStopInstructions: 1},
+			want:  admitInst,
+		},
+		{
+			name:  "canceled_by_stop_with_only_pre_stop_instructions_stops",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, Provenance: api.WorkerResultProvenanceStopped, OutstandingInstructions: 2, PostStopInstructions: 0},
 			want:  noNext,
 		},
-	}
+		{
+			name:  "canceled_without_stop_requested_never_admits",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: false, PostStopInstructions: 1},
+			want:  noNext,
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_closed_worker_stops",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, WorkerClosed: true},
+			want:  noNext,
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_records_refusal",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, Refusal: api.WorkerRoundNextRefusedSpendLimit},
+			want:  workerstate.SettlementDecision{Refused: api.WorkerRoundNextRefusedSpendLimit},
+		},
+		{
+			name:  "canceled_by_stop_with_post_stop_instruction_bypasses_results_waiting",
+			facts: workerstate.SettlementFacts{JobCanceled: true, StopRequested: true, PostStopInstructions: 1, ResultsAhead: 0, UnhandledResults: 5},
+			want:  admitInst,
+		},
+	})
+}
 
-	for _, tc := range rows {
-		t.Run(tc.name, func(t *testing.T) {
-			got := workerstate.DecideSettlement(tc.facts)
-			if got != tc.want {
-				t.Fatalf("DecideSettlement(%+v) = %+v, want %+v", tc.facts, got, tc.want)
-			}
+func TestDecideSettlementAllWireRefusalsStop(t *testing.T) {
+	for _, ref := range api.AllWorkerRoundNextRefusedValues() {
+		got := workerstate.DecideSettlement(workerstate.SettlementFacts{
+			Provenance: api.WorkerResultProvenanceCompleteLeg,
+			LegStatus:  "partial",
+			Refusal:    ref,
 		})
+		want := workerstate.SettlementDecision{Refused: ref}
+		if got != want {
+			t.Fatalf("DecideSettlement(refusal=%q) = %+v, want %+v", ref, got, want)
+		}
 	}
 }

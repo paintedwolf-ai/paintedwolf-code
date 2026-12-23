@@ -1,0 +1,11 @@
+# WatchRunWatchState — projected state of the standing watch that owns a run.
+# Must match WatchState.person_owned plus deleted.
+name: WatchRunWatchState
+go_const_prefix: WatchRunWatchState
+description: Projected state of the standing watch that owns a watch run (WatchState.person_owned plus deleted).
+values:
+  - id: enabled
+  - id: paused
+  - id: disabled
+  - id: completed
+  - id: deleted

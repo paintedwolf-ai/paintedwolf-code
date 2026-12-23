@@ -143,18 +143,18 @@ func (q *SQLQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.Worker
 		if q.store.settlementCheck != nil && q.store.records != nil {
 			admitted, recErr := q.store.records.AdmittedBySettlement(ctx, task.ID)
 			if recErr != nil {
-				if _, retryErr := q.Retry(ctx, task, recErr); retryErr != nil {
+				if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: recErr}); retryErr != nil {
 					return nil, errors.Join(recErr, fmt.Errorf("retry continuation claim after record error: %w", retryErr))
 				}
-				return nil, recErr
+				continue
 			}
 			if admitted {
 				refusal, checkErr := recheckContinuationAdmission(ctx, q.store, task)
 				if checkErr != nil {
-					if _, retryErr := q.Retry(ctx, task, checkErr); retryErr != nil {
+					if _, retryErr := q.Retry(ctx, task, &claimAdmissionError{err: checkErr}); retryErr != nil {
 						return nil, errors.Join(checkErr, fmt.Errorf("retry refused continuation claim: %w", retryErr))
 					}
-					return nil, checkErr
+					continue
 				}
 				if refusal != "" {
 					if _, failErr := q.Fail(ctx, task, &ClaimRefusalError{Refusal: refusal}); failErr != nil {
@@ -191,10 +191,17 @@ func recheckContinuationAdmission(ctx context.Context, store *SQLStore, task *ap
 
 // Cancel aborts or settles a canceled worker.
 func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := q.CancelTransition(ctx, jobID, result)
+	return err
+}
+
+// CancelTransition aborts or settles a canceled worker and reports whether this
+// call won the cancellation transition.
+func (q *SQLQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
 	if err := q.StopExecution(ctx, jobID); err != nil {
-		return err
+		return false, err
 	}
-	return q.FinishCanceled(ctx, jobID, result)
+	return finishCanceledTransition(ctx, q, jobID, result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
@@ -221,7 +228,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	var interruptErr error
-	if task.ChildSessionID != "" || task.Status == api.WorkerStatusRunning || task.Status == api.WorkerStatusWaiting {
+	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
 		q.mu.Lock()
 		onCancel := q.onRunningCancel
 		q.mu.Unlock()
@@ -271,12 +278,12 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool,
 	return won, err
 }
 
-// RequestWorkerStopByJob handles a cancellation that raced with settlement of
+// requestWorkerStopByJob handles a cancellation that raced with settlement of
 // jobID: if jobID settled and admitted a next round, it records stop_requested_at
 // on the worker row, fences the worker's current unsettled round in the same
 // transaction, and returns that unsettled round's job ID. If jobID did not
 // admit a next round, raced is false and the worker row is untouched.
-func (q *SQLQueue) RequestWorkerStopByJob(ctx context.Context, jobID string) (unsettledJobID string, raced bool, err error) {
+func requestWorkerStopByJob(ctx context.Context, q *SQLQueue, jobID string) (unsettledJobID string, raced bool, err error) {
 	err = q.Branches.retryOnFullDisk(func() error {
 		return q.store.inTx(ctx, func(queries *db.Queries, _ *sql.Tx) error {
 			round, rErr := queries.GetWorkerRoundByJob(ctx, jobID)
@@ -329,7 +336,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if err != nil {
 				return err
 			}
-			if job.Status != "running" || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
 			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{
@@ -344,8 +351,13 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := finishCanceledTransition(ctx, q, jobID, result)
+	return err
+}
+
+func finishCanceledTransition(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
-		return err
+		return false, err
 	}
 	if result == nil {
 		q.mu.Lock()
@@ -353,7 +365,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		q.mu.Unlock()
 		result = cancellationResultForJob(ctx, q, jobID, deps)
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	return finalizeCanceled(ctx, q, jobID, result)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -387,29 +399,34 @@ func (q *SQLQueue) Hold(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+func finalizeCanceled(ctx context.Context, q *SQLQueue, jobID string, result *api.WorkerResult) (bool, error) {
 	// Read the workspace before the cancel clears it.
 	task, ok := q.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
 	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
+		return false, fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
-		return nil
+		return false, nil
 	}
 	kept := q.Branches.keptCheckpoint(ctx, task)
+	q.Branches.recordStoppedChanges(ctx, task, kept, result)
 	var won bool
+	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, next, err = q.store.cancelJob(ctx, jobID, result, kept)
 		return err
 	}); err != nil {
-		return err
+		return false, err
 	}
 	if !won {
-		return nil
+		return false, nil
 	}
 	if kept == "" {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
-	return nil
+	if next.nextJobID != "" {
+		q.changes.byID(ctx, next.nextJobID)
+	}
+	return true, nil
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -143,7 +144,7 @@ func TestSedGNUForms(t *testing.T) {
 	if h.read("gnu") != "p\np\n" {
 		t.Fatalf("gnu %q", h.read("gnu"))
 	}
-	modes := map[string]string{"sed p": "stream-script", "sed -i p f": "-i", "sed -I x p f": "-i", "sed 'w out'": "w-command", "sort -o x": "-o", "uniq a b": "OUTPUT-supplied", "uniq": "stdin-input-only", "tac": ""}
+	modes := map[string]string{"sed p": "stream-script", "sed -i p f": "-i", "sed -I x p f": "-i", "sed 'w out'": "w-command", "sort -o x": "-o", "uniq a b": "OUTPUT-supplied", "uniq": "stdin-input-only", "tac": "always"}
 	for source, mode := range modes {
 		words := strings.Fields(strings.ReplaceAll(source, "'", ""))
 		if source == "sed 'w out'" {
@@ -278,7 +279,7 @@ func TestInPlacePublicationConflictIsTyped(t *testing.T) {
 	_, err = stage.Write([]byte("b\n"))
 	testutil.FailErr(t, "stage", err)
 	err = inv.settleStage(stage, nil)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandRevisionConflict {
 		t.Fatalf("err = %v", err)
 	}
 	if h.read("f") != "moved\n" {
@@ -376,7 +377,7 @@ func TestSedPreparedOwnerParsesInlineOnceAndPropagatesResourceRefusals(t *testin
 		release()
 		reject := toolrejection.AsToolReject(prepErr)
 		var memLimit *toolcontract.ProgramMemoryLimitError
-		if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "evaluation_memory_bytes" || !errors.As(prepErr, &memLimit) {
+		if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "evaluation_memory_bytes" || !errors.As(prepErr, &memLimit) {
 			t.Fatalf("%s: expected COMMAND_LIMIT_EXCEEDED (evaluation_memory_bytes), got %v", src, prepErr)
 		}
 		if tight.InUse().Working != 0 {
@@ -399,7 +400,7 @@ func TestSedPreparedOwnerParsesInlineOnceAndPropagatesResourceRefusals(t *testin
 		release()
 		reject := toolrejection.AsToolReject(prepErr)
 		var budgetErr *textsearch.BudgetError
-		if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "regex_pattern_bytes" || !errors.As(prepErr, &budgetErr) {
+		if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "regex_pattern_bytes" || !errors.As(prepErr, &budgetErr) {
 			t.Fatalf("%s: expected COMMAND_LIMIT_EXCEEDED (regex_pattern_bytes), got %v", src, prepErr)
 		}
 		if h.memory.InUse().Working != 0 {

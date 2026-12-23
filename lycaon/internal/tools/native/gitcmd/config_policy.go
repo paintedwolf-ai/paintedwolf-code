@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -17,7 +18,7 @@ func validateConfigOverrides(commandName, expectedForm string, configs []string)
 		if allowed := allowedConfig[strings.ToLower(key)]; allowed == nil || !allowed(value) {
 			return &toolrejection.ToolReject{
 				NoFallback: true,
-				Code:       "COMMAND_OPTION_UNSUPPORTED",
+				Code:       policycode.CommandOptionUnsupported,
 				Data: map[string]any{
 					"command":       commandName,
 					"word":          kv,

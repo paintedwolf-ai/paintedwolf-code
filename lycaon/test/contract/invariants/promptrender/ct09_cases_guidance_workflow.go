@@ -13,9 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
@@ -51,7 +51,7 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 		indexKnob("blueprint", []string{"blueprint_approval", "blueprint_approval.status == \"approved\""}, []string{"none", "approved", "invalid"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"no", "yes"}),
 		indexKnob("request", []string{"request", "request.text", "request.source"}, []string{"none", "status", "text"}),
-		indexKnob("roster", []string{"excluded_agents"}, []string{"none", "web-off", "web-off-coordinator"}),
+		indexKnob("roster", []string{"excluded_agents", "agent.code", "agent.declared_lanes"}, []string{"none", "web-off-coordinator", "no-workspace", "repo-empty", "lane-mismatch"}),
 		indexKnob("feedback", []string{"pending_feedback", "pending_feedback.prompt"}, []string{"none", "open", "prompt"}),
 		indexKnob("report", []string{"report_document_enabled", "report_rating"}, []string{"none", "unrated", "rated"}),
 		indexKnob("advance", []string{"phase_exit.coordinator_advances"}, []string{"host", "coordinator"}),
@@ -134,11 +134,20 @@ func activeWorkflowCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 				runCtx.Request = &api.WorkflowRequestState{Status: "active", Text: "Draft the plan", Source: "user", Sequence: 1}
 			}
 			var roster *inject.AgentRoster
-			// The declared rosters name agents ResolveAgentRoster excludes with web
-			// search off: a non-worker and an external-source worker.
-			declared := [][]string{nil, {"skeptic", "web-researcher"}, {"skeptic", "web-researcher", "coordinator"}}[knobValue[int](knobs, set, "roster")]
-			if declared != nil {
-				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, declared, cr.state.RootCount, false, false)
+			// Each arm resolves through ResolveAgentRoster so every exclusion
+			// code in active-workflow.md renders from the real producer.
+			switch knobValue[int](knobs, set, "roster") {
+			case 1:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"skeptic", "web-researcher", "coordinator"}, cr.state.RootCount, false, false)
+				roster = &r
+			case 2:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "web-researcher"}, 0, false, true)
+				roster = &r
+			case 3:
+				r := inject.ResolveAgentRoster(cr.state.TurnProfile.SurfaceID, []string{"implementer", "repo-researcher"}, 1, true, true)
+				roster = &r
+			case 4:
+				r := inject.ResolveAgentRoster(spawn.SurfaceImplementDispatch, []string{"implementer", "plan-writer"}, 1, false, true)
 				roster = &r
 			}
 			switch knobValue[int](knobs, set, "feedback") {
@@ -348,26 +357,24 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 // workerTaskFinishedCases queue the worker-finished kick with the result
 // notice workerroster.Source.ResultNotice describes: the worker and its leg
 // status, the result handle when the round named one, the changed paths
-// workerTaskFinishedCases render the worker-task-finished kick over the
-// Cartesian product of leg_status, disposition, next_round / next_refused (from
-// workerstate.AllNextRefusals), changed paths, and roster counts on stock
-// coordinators through RenderPendingNudge.
+// (bounded, with an omitted count) and the instructions the round never
+// received. They render on stock coordinators through RenderPendingNudge and
+// RenderPendingNudgeParts.
 func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	// A device-owned coordinator profile keeps every stock pack, so its
-	// readers receive this kick too.
+	// readers receive this kick too. Preserve offered vs requestable vs
+	// unavailable distinctions for every gated tool on the surface.
 	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
-		return offers(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait")
+		return toolReachKey(cr.auth, "promote_overlay", "instruct_worker", "preview_overlay", "worker_history", "update_progress", "wait", "answer_decision", "task")
 	})
-	legStatuses := []string{"complete", "partial", "blocked"}
-	nextLabels := make([]string, 0, 2+len(workerstate.AllNextRefusals))
-	nextLabels = append(nextLabels, "none", "next_round")
-	for _, ref := range workerstate.AllNextRefusals {
-		nextLabels = append(nextLabels, "refused:"+string(ref))
-	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_has_preview_overlay", "profile_has_worker_history", "profile_has_update_progress", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
-		indexKnob("leg_status", []string{"worker_result.leg_status"}, legStatuses),
-		indexKnob("next_outcome", []string{"worker_result.next_round", "worker_result.next_refused"}, nextLabels),
+		repKnob([]string{
+			"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_can_request.instruct_worker",
+			"profile_has_preview_overlay", "profile_has_worker_history", "profile_can_request.worker_history",
+			"profile_has_update_progress", "profile_has_wait", "profile_can_request.wait",
+			"profile_has_answer_decision", "profile_can_request.answer_decision",
+			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
+		}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"absent", "none", "pending", "landed"}),
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
@@ -376,23 +383,19 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		// independently (guidancedelivery.kickRenderContext). One knob covers
 		// all four combinations so sweepSettings witnesses both together.
 		indexKnob("roster", []string{"pending_overlays", "partial_workers"}, []string{"none", "pending", "partial", "both"}),
+		// Coupled wait-resumption states: active siblings and open worker
+		// decisions each pair with an interrupted wait lease independently.
+		indexKnob("wait_resume", []string{"siblings_in_flight", "can_resume_wait", "last_worker_decision_request", "decision_pending"}, []string{"none", "siblings", "siblings-resume", "decision", "decision-resume"}),
+		// Delivery mode exercises the unsplit path (RenderPendingNudge), the
+		// split instruction/data path (RenderPendingNudgeParts), and a real
+		// grouped-action suppression with data.
+		indexKnob("delivery", []string{"split_parts", "suppress_group_action"}, []string{"unsplit", "split", "split-suppressed"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/coordinator-worker-task-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			notice := map[string]any{
-				"worker":          "impl-1",
-				"leg_status":      legStatuses[knobValue[int](knobs, set, "leg_status")],
-				"changed":         []string(nil),
-				"changed_omitted": 0,
-			}
-			switch idx := knobValue[int](knobs, set, "next_outcome"); {
-			case idx == 1:
-				notice["next_round"] = 2
-			case idx >= 2:
-				notice["next_refused"] = string(workerstate.AllNextRefusals[idx-2])
-			}
+			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "changed": []string(nil), "changed_omitted": 0}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
 			}
@@ -419,77 +422,52 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 3:
 				pending, partial = 1, 1
 			}
-			engine := &kick.KickEngine{}
-			engine.SetPromptEngine(e.s.Engine())
-			engine.QueueDeferred("sess-finished", "coordinator-worker-task-finished", kick.WithVars(map[string]any{"worker_result": notice}))
-			engine.TakePendingKickIDUnless("sess-finished", nil)
-			text, _, _, err := engine.RenderPendingNudge(ctx, "sess-finished", kick.CoordinatorKickRenderContext{
-				Reader: cr.auth.Reader, PendingOverlays: pending, PartialWorkers: partial,
-				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
-			})
-			if err != nil {
-				return guidanceRender{}, err
+			var workersInFlight int
+			var canResumeWait, decisionPending bool
+			opts := []kick.KickOption{kick.WithVars(map[string]any{"worker_result": notice})}
+			switch knobValue[int](knobs, set, "wait_resume") {
+			case 1:
+				workersInFlight = 1
+			case 2:
+				workersInFlight, canResumeWait = 1, true
+			case 3:
+				decisionPending = true
+				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
+					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
+				}, "impl-1"))
+			case 4:
+				decisionPending, canResumeWait = true, true
+				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
+					Question: "Use v2?", Options: []string{"yes", "no"}, BlockerClass: api.WorkerBlockerDecision,
+				}, "impl-1"))
 			}
-			return coordinatorRender(text, cr), nil
-		},
-	}}, nil
-}
-
-// legFinishedCases render coordinator-leg-finished over leg_status, next_round,
-// every refusal in workerstate.AllNextRefusals, progress closure, and gate
-// advancement on stock coordinators.
-func legFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	reps := catalogRepsBy(e.cReps, func(cr coordRep) string {
-		return offers(cr.auth, "update_progress", "recall", "workflow_advance")
-	})
-	legStatuses := []string{"complete", "partial", "blocked"}
-	nextLabels := make([]string, 0, 2+len(workerstate.AllNextRefusals))
-	nextLabels = append(nextLabels, "none", "next_round")
-	for _, ref := range workerstate.AllNextRefusals {
-		nextLabels = append(nextLabels, "refused:"+string(ref))
-	}
-	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_update_progress", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
-		indexKnob("leg_status", []string{"leg_status"}, legStatuses),
-		indexKnob("next_outcome", []string{"next_round", "next_refused"}, nextLabels),
-		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{0, 1}},
-		{Name: "advance", Facts: []string{"advance_when_gate_met"}, Values: []any{"", "coordinator"}, Labels: []string{"host", "coordinator"}},
-	}
-	return []guidanceCase{{
-		unit: "guidance/coordinator-leg-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
-		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
-			cr := reps[knobValue[int](knobs, set, "rep")]
-			advance := knobValue[string](knobs, set, "advance")
-			if advance == "coordinator" && !slices.Contains(cr.auth.Offered, "workflow_advance") {
+			delivery := knobValue[int](knobs, set, "delivery")
+			suppress := delivery == 2
+			// Unresolved decisions are never suppressed by sibling kicks.
+			if suppress && decisionPending {
 				return guidanceRender{}, nil
 			}
-			vars := map[string]any{
-				"leg_id":     "leg-1",
-				"round":      1,
-				"result_id":  "res-1",
-				"leg_status": legStatuses[knobValue[int](knobs, set, "leg_status")],
-			}
-			switch idx := knobValue[int](knobs, set, "next_outcome"); {
-			case idx == 1:
-				vars["next_round"] = 2
-			case idx >= 2:
-				vars["next_refused"] = string(workerstate.AllNextRefusals[idx-2])
-			}
 			engine := &kick.KickEngine{}
 			engine.SetPromptEngine(e.s.Engine())
-			engine.QueueDeferred("sess-leg-finished", "coordinator-leg-finished", kick.WithVars(vars))
-			engine.TakePendingKickIDUnless("sess-leg-finished", nil)
-			openItems := knobValue[int](knobs, set, "progress_open")
-			text, _, _, err := engine.RenderPendingNudge(ctx, "sess-leg-finished", kick.CoordinatorKickRenderContext{
-				Reader:               cr.auth.Reader,
-				ProgressClosureArmed: openItems > 0,
-				ProgressOpenItems:    openItems,
-				AdvanceWhenGateMet:   advance,
-			})
+			engine.QueueDeferred("sess-finished", "coordinator-worker-task-finished", opts...)
+			engine.TakePendingKickIDUnless("sess-finished", nil)
+			rc := kick.CoordinatorKickRenderContext{
+				Reader: cr.auth.Reader, WorkersInFlight: workersInFlight, PendingOverlays: pending, PartialWorkers: partial,
+				DecisionPending: decisionPending, CanResumeWait: canResumeWait, SuppressGroupAction: suppress,
+				ProgressClosureArmed: true, ProgressOpenItems: knobValue[int](knobs, set, "progress_open"),
+			}
+			if delivery == 0 {
+				text, _, _, err := engine.RenderPendingNudge(ctx, "sess-finished", rc)
+				if err != nil {
+					return guidanceRender{}, err
+				}
+				return coordinatorRender(text, cr), nil
+			}
+			rendered, _, _, err := engine.RenderPendingNudgeParts(ctx, "sess-finished", rc)
 			if err != nil {
 				return guidanceRender{}, err
 			}
-			return coordinatorRender(text, cr), nil
+			return coordinatorRender(rendered.Text, cr), nil
 		},
 	}}, nil
 }

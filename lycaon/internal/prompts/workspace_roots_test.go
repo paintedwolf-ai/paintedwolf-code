@@ -110,3 +110,37 @@ func TestRootsChangedKickData_BoundsRows(t *testing.T) {
 		t.Fatalf("after_omitted_count = %d", got)
 	}
 }
+
+func TestRootsChangedKickData_ReservesActiveRootBeyondCap(t *testing.T) {
+	roots := make([]projectroot.RootRef, pongoplain.MaxCollectionItems+2)
+	for i := range roots {
+		roots[i] = projectroot.RootRef{
+			ID:        fmt.Sprintf("root-%d", i),
+			Label:     fmt.Sprintf("root-%d", i),
+			Variable:  fmt.Sprintf("root_%d", i),
+			Path:      fmt.Sprintf("/tmp/root-%d", i),
+			IsPrimary: i == 0,
+		}
+	}
+	active := roots[len(roots)-1]
+	data := prompts.RootsChangedKickData(projectroot.DiffRoots(roots[:1], roots), roots, active.ID)
+	after := data["after"].([]map[string]any)
+	if len(after) != pongoplain.MaxCollectionItems {
+		t.Fatalf("after count = %d want %d", len(after), pongoplain.MaxCollectionItems)
+	}
+	if got := data["after_omitted_count"].(int); got != 2 {
+		t.Fatalf("after_omitted_count = %d want 2", got)
+	}
+	last := after[len(after)-1]
+	if last["id"] != active.ID || last["is_active"] != true {
+		t.Fatalf("last row = %+v want %s active", last, active.ID)
+	}
+	for i := range pongoplain.MaxCollectionItems - 1 {
+		if after[i]["id"] != roots[i].ID || after[i]["is_active"] != false {
+			t.Fatalf("after[%d] = %+v want %s inactive", i, after[i], roots[i].ID)
+		}
+	}
+	if activeRoot, _ := data["active_root"].(map[string]any); activeRoot["id"] != active.ID {
+		t.Fatalf("active_root = %+v want id %s", activeRoot, active.ID)
+	}
+}

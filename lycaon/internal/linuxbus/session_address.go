@@ -28,13 +28,6 @@ type SocketAddress struct {
 	Abstract bool
 }
 
-func (a SocketAddress) dialAddress() string {
-	if a.Abstract {
-		return "\x00" + a.Path
-	}
-	return a.Path
-}
-
 // Session is the explicit session bus selection for this process.
 type Session struct {
 	Source SessionSource

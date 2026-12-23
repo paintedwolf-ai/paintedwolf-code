@@ -74,6 +74,8 @@ sys.stdout.buffer.flush()
             def call(self, method, **fields):
                 if method == "begin":
                     assert fields["request"]["output_contract"] == {"allowed_tools": ["command"]}
+                    assert fields["request"]["checkpoint_tokens"] == 2
+                    assert fields["request"]["max_new_tokens"] == 10
                     return {"reused_prefix_tokens": 2}
                 return {"progress": {"generated_tokens": 1, "token": None,
                                      "stop_reason": "eos"}}

@@ -20,14 +20,14 @@ func TestCostLedgerIncludesUtilitiesUnknownCallsAndRetainedRollups(t *testing.T)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO llm_call_rollups(provider_id,model,caller,day,call_count,prompt_tokens,estimated_nano_usd,priced_count,pricing_source)
  VALUES ('cloud','candidate','worker','2026-09-11',2,200,80000000,2,'live')`)
 	testutil.FailErr(t, "seed cost rollup", err)
-	if _, err := ReadCost(t.Context(), capture); err == nil {
+	if _, err := ReadCost(t.Context(), filepath.Join(capture, "store.db")); err == nil {
 		t.Fatal("uncheckpointed cost capture accepted")
 	}
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint cost capture", err)
 	before, err := os.ReadFile(filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "read original capture", err)
-	result, err := ReadCost(t.Context(), capture)
+	result, err := ReadCost(t.Context(), filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "read cost ledger", err)
 	var count, nano int64
 	var unknown, utility, rate bool
@@ -52,13 +52,13 @@ func TestCostLedgerIncludesUtilitiesUnknownCallsAndRetainedRollups(t *testing.T)
 
 func TestCostLedgerDistinguishesMissingStoreAndEmptyStore(t *testing.T) {
 	capture := t.TempDir()
-	if _, err := ReadCost(t.Context(), capture); err == nil {
+	if _, err := ReadCost(t.Context(), filepath.Join(capture, "store.db")); err == nil {
 		t.Fatal("missing cost store accepted")
 	}
 	database := testdbfixture.OpenPath(t, filepath.Join(capture, "store.db"))
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint empty cost capture", err)
-	result, err := ReadCost(t.Context(), capture)
+	result, err := ReadCost(t.Context(), filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "read empty cost ledger", err)
 	if len(result.Buckets) != 0 {
 		t.Fatalf("empty ledger = %+v", result)
@@ -76,7 +76,7 @@ func TestCostLedgerKeepsUnpricedRollupsInMixedBuckets(t *testing.T) {
 	testutil.FailErr(t, "seed unknown rollup", err)
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint mixed capture", err)
-	result, err := ReadCost(t.Context(), capture)
+	result, err := ReadCost(t.Context(), filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "read mixed cost ledger", err)
 	if len(result.Buckets) != 1 {
 		t.Fatalf("cost buckets = %+v", result.Buckets)

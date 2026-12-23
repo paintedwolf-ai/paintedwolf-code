@@ -184,4 +184,68 @@ export default [
       code: `import { test } from "@playwright/test"; test("seed", async ({ page }) => { await page.getByTestId("chat-composer").click(); });`,
     },
   },
+  {
+    name: "composer-uses-focus-regions",
+    message: "Check focus-region state via activeElementInFocusRegion / isFocusRegionMounted instead of DOM queries or findController.isOpen.",
+    files: ["src/components/chatview/Composer.tsx"],
+    syntax: [
+      "CallExpression[callee.property.name='querySelector'][arguments.0.value='.den-settings-panel']",
+      "CallExpression[callee.property.name='closest'][arguments.0.value='[data-testid=\"find-bar\"]']",
+      "MemberExpression[object.name='findController'][property.name='isOpen']",
+    ],
+    seed: {
+      file: "src/components/chatview/Composer.tsx",
+      code: `export const open = () => document.querySelector(".den-settings-panel") != null;`,
+    },
+  },
+  {
+    name: "no-direct-set-active-project",
+    message: "Switch projects through beginStageSwitch / commitStageScope, never setActiveProject.",
+    files: [SRC],
+    ignores: ["src/**/*.test.{ts,tsx}", "src/shell/invariants/**"],
+    syntax: ["Identifier[name='setActiveProject']"],
+    seed: {
+      file: "src/components/shell/Shell.tsx",
+      code: `export const switchProj = (setActiveProject: (id: string) => void) => setActiveProject("p1");`,
+    },
+  },
+  {
+    name: "no-local-active-project-let",
+    message: "The app connection holds active-project authority; do not declare a mutable let activeProjectId.",
+    files: ["src/platform/connection/app-connection.ts"],
+    syntax: ["VariableDeclaration[kind='let'] > VariableDeclarator[id.name='activeProjectId']"],
+    seed: {
+      file: "src/platform/connection/app-connection.ts",
+      code: `let activeProjectId: string | null = null; export { activeProjectId };`,
+    },
+  },
+  {
+    name: "projects-registry-single-owner",
+    message: "Only platform/connection/app-connection.ts and connection-reconcile.ts may reference projectsRegistry; UI reads ProjectsStore.",
+    files: [SRC],
+    ignores: [
+      "src/platform/connection/app-connection.ts",
+      "src/platform/connection/connection-reconcile.ts",
+      "src/**/*.test.{ts,tsx}",
+      "src/shell/invariants/**",
+    ],
+    syntax: ["Identifier[name='projectsRegistry']"],
+    seed: {
+      file: "src/components/shell/Shell.tsx",
+      code: `export const read = (projectsRegistry: unknown) => projectsRegistry;`,
+    },
+  },
+  {
+    name: "no-app-state-projects-cache",
+    message: "app-state.ts must not keep a duplicate projects list or setProjects setter.",
+    files: ["src/store/app-state.ts"],
+    syntax: [
+      "Identifier[name='setProjects']",
+      "TSPropertySignature[key.name='projects'] TSTypeReference[typeName.name='Project']",
+    ],
+    seed: {
+      file: "src/store/app-state.ts",
+      code: `export const setProjects = () => undefined;`,
+    },
+  },
 ];

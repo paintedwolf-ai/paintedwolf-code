@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -11,6 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// knownExecutionTarget reports whether target is a declared execution target.
+func knownExecutionTarget(target string) bool {
+	return slices.Contains(api.AllExecutionTargetValues(), api.ExecutionTarget(target))
+}
 
 // Round is one stored round.
 type Round struct {
@@ -60,14 +67,16 @@ func validRoundStartedBy(b api.WorkerRoundStartedBy) bool {
 type RoundSpec struct {
 	JobID               string                   `json:"job_id"`
 	StartedBy           api.WorkerRoundStartedBy `json:"started_by,omitempty"`
-	InstructionFirstSeq int64           `json:"instruction_first_seq,omitempty"`
-	InstructionLastSeq  int64           `json:"instruction_last_seq,omitempty"`
-	ExecutionTarget     string          `json:"execution_target"`
-	ReviewSubject       json.RawMessage `json:"review_subject,omitempty"`
-	Instruction         string          `json:"instruction,omitempty"`
-	Goal                string          `json:"goal,omitempty"`
-	AgentType           string          `json:"agent_type,omitempty"`
-	ScopeMode           string          `json:"scope_mode,omitempty"`
+	InstructionFirstSeq int64                    `json:"instruction_first_seq,omitempty"`
+	InstructionLastSeq  int64                    `json:"instruction_last_seq,omitempty"`
+	ExecutionTarget     string                   `json:"execution_target"`
+	ReviewSubject       json.RawMessage          `json:"review_subject,omitempty"`
+	Instruction         string                   `json:"instruction,omitempty"`
+	Goal                string                   `json:"goal,omitempty"`
+	AgentType           string                   `json:"agent_type,omitempty"`
+	ScopeMode           string                   `json:"scope_mode,omitempty"`
+	// Observed is the round the sender last saw, as on MessageSpec.
+	Observed *int64 `json:"-"`
 }
 
 // RoundReceipt names an admitted round and, when admission wrote a starting
@@ -91,11 +100,11 @@ func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
 			spec.StartedBy = api.WorkerRoundStartedByDispatch
 		}
 	}
-	if !validRoundStartedBy(spec.StartedBy) || spec.JobID == "" || (spec.ExecutionTarget != "local" && spec.ExecutionTarget != "runner") ||
+	if !validRoundStartedBy(spec.StartedBy) || spec.JobID == "" || !knownExecutionTarget(spec.ExecutionTarget) ||
 		(len(spec.ReviewSubject) > 0 && !json.Valid(spec.ReviewSubject)) {
 		return RoundSpec{}, ErrInvalidRound
 	}
-	if (spec.AgentType == "") != (spec.ScopeMode == "") || (spec.ScopeMode != "" && spec.ScopeMode != "read" && spec.ScopeMode != "write") {
+	if (spec.AgentType == "") != (spec.ScopeMode == "") || (spec.ScopeMode != "" && spec.ScopeMode != ScopeRead && spec.ScopeMode != ScopeWrite) {
 		return RoundSpec{}, ErrInvalidProfile
 	}
 	if spec.Instruction != "" {
@@ -141,24 +150,44 @@ func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID,
 	return s.admitRoundWithQueries(ctx, s.q.WithTx(tx), actor, opID, workerID, spec)
 }
 
+// AdmissionRefused reports an admission the records turned down, so the round
+// was not recorded and its job has none. A storage error does not say that.
+func AdmissionRefused(err error) bool {
+	var moved *RoundMovedError
+	if errors.As(err, &moved) {
+		return true
+	}
+	return errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
+		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound)
+}
+
 func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	w, err := admissionWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return RoundReceipt{}, err
+	}
+	if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
+		return RoundReceipt{}, err
+	}
+	if spec.Instruction != "" {
+		if err := checkMessageSize(Message{Seq: w.NextMessageSeq, Body: spec.Instruction}, ""); err != nil {
+			return RoundReceipt{}, err
+		}
 	}
 	if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 		return RoundReceipt{}, ErrRoundUnsettled
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
-	job, err := q.GetWorkerJobBinding(ctx, spec.JobID)
+	job, err := q.GetWorkerJob(ctx, spec.JobID)
 	if db.IsNoRows(err) {
 		return RoundReceipt{}, ErrJobBinding
 	}
 	if err != nil {
 		return RoundReceipt{}, err
 	}
-	if job.ParentSessionID != w.SessionID || (job.ChildSessionID != "" && w.ChildSessionID.Valid && job.ChildSessionID != w.ChildSessionID.String) {
+	child := db.StringFromNull(job.ChildSessionID)
+	if db.StringFromNull(job.ParentSessionID) != w.SessionID || (child != "" && w.ChildSessionID.Valid && child != w.ChildSessionID.String) {
 		return RoundReceipt{}, ErrJobBinding
 	}
 	if _, err := q.GetWorkerRoundByJob(ctx, spec.JobID); err == nil {
@@ -166,14 +195,16 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	} else if !db.IsNoRows(err) {
 		return RoundReceipt{}, err
 	}
+	// Nothing settles a round admitted after its job ended.
+	if jobEnded(job) {
+		return RoundReceipt{}, ErrJobEnded
+	}
 	if spec.Instruction == "" && spec.InstructionLastSeq >= w.NextMessageSeq {
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	now := s.stamp()
-	if actor.Role == RoleCoordinator {
-		if _, err := q.ClearWorkerStopRequested(ctx, db.ClearWorkerStopRequestedParams{UpdatedAt: now, ID: w.ID}); err != nil {
-			return RoundReceipt{}, err
-		}
+	if _, err := q.ClearWorkerStopRequested(ctx, db.ClearWorkerStopRequestedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+		return RoundReceipt{}, err
 	}
 	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
@@ -190,7 +221,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	}
 	var opening OutstandingPage
 	if spec.Instruction == "" {
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -220,7 +251,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
-		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, w.ChildSessionID.String, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes)
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
 		if err != nil {
 			return RoundReceipt{}, err
 		}
@@ -233,6 +264,15 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 	}
 	return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID, InstructionSeq: seq}, nil
+}
+
+func jobEnded(job db.WorkerJobs) bool {
+	switch api.WorkerStatus(job.Status) {
+	case api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		return true
+	case api.WorkerStatusPending, api.WorkerStatusHeld, api.WorkerStatusRunning, api.WorkerStatusWaiting:
+	}
+	return job.CancelRequestedAt.Valid
 }
 
 func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID string) (db.Workers, error) {
@@ -350,11 +390,61 @@ func (s *Store) AdmittedBySettlement(ctx context.Context, jobID string) (bool, e
 	return n != 0, nil
 }
 
-// LatestRoundJob is the job of the latest round of the worker that ran jobID,
-// or jobID itself when it ran no worker round: a long-lived producer is ready
-// on its latest round.
-func (s *Store) LatestRoundJob(ctx context.Context, jobID string) (string, error) {
-	return s.q.LatestRoundJobForJob(ctx, strings.TrimSpace(jobID))
+// SettlementRoundStartedBy reports whether jobID's round was admitted by an
+// earlier round's settlement and, if so, what started it (continuation or
+// instruction).
+func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
+	admitted, err := s.AdmittedBySettlement(ctx, jobID)
+	if err != nil || !admitted {
+		return "", false, err
+	}
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return round.StartedBy, true, nil
+}
+
+// ProducerState describes the assignment facts of the worker that ran a
+// prerequisite job: its latest round job, whether that round is unsettled,
+// whether any settled result still has changes open or shelved, and the change
+// state of its latest settled result that changed anything.
+type ProducerState struct {
+	LatestJobID          string
+	LatestRoundUnsettled bool
+	HasUnlandedChanges   bool
+	LatestChangedState   string
+}
+
+// Facts combines the state with its latest round job, which is what decides
+// whether the assignment is ready for dependents.
+func (p ProducerState) Facts(latest *api.WorkerTask) api.WorkerAssignmentFacts {
+	return api.WorkerAssignmentFacts{
+		LatestJob:            latest,
+		LatestRoundUnsettled: p.LatestRoundUnsettled,
+		HasUnlandedChanges:   p.HasUnlandedChanges,
+		LatestChangedState:   p.LatestChangedState,
+	}
+}
+
+// ProducerStateForJob reads the assignment state of the worker that ran jobID,
+// or jobID itself with empty/false flags when it ran no worker round.
+func (s *Store) ProducerStateForJob(ctx context.Context, jobID string) (ProducerState, error) {
+	return ProducerStateFromQueries(ctx, s.q, jobID)
+}
+
+// ProducerStateFromQueries reads ProducerState directly through db.Queries.
+func ProducerStateFromQueries(ctx context.Context, q *db.Queries, jobID string) (ProducerState, error) {
+	row, err := q.ProducerAssignmentStateForJob(ctx, strings.TrimSpace(jobID))
+	if err != nil {
+		return ProducerState{}, err
+	}
+	return ProducerState{
+		LatestJobID:          row.LatestJobID,
+		LatestRoundUnsettled: row.LatestRoundUnsettled != 0,
+		HasUnlandedChanges:   row.HasUnlandedChanges != 0,
+		LatestChangedState:   row.LatestChangedState,
+	}, nil
 }
 
 // JobNames are what a coordinator calls a job: its worker and, once its round

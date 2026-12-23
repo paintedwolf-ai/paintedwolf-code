@@ -1,0 +1,8 @@
+# SourceWorktreeState: stored in source_worktrees.state.
+name: SourceWorktreeState
+go_package: lycaon/internal/db
+go_const_prefix: SourceWorktreeState
+description: Whether a source worktree is in use.
+values:
+  - id: active
+  - id: retired

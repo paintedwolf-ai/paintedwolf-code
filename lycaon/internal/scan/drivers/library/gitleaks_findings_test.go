@@ -9,7 +9,7 @@ import (
 )
 
 func TestFilterGitleaksFindingsPrefersExistingRuleOverVendorDuplicate(t *testing.T) {
-	profile, err := secretmatch.BuildScannerProfile(secretmatch.Bundled())
+	profile, err := secretmatch.BuildScannerProfile()
 	testutil.FailErr(t, "BuildScannerProfile", err)
 	const secret = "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"
 	line := "GROQ_API_KEY=" + secret

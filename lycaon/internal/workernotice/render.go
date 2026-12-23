@@ -29,9 +29,14 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	}
 	var context map[string]any
 	var capacityErr *adapter.WorkspaceCapacityError
+	var claimRefusal *worker.ClaimRefusalError
 	if errors.As(err, &capacityErr) {
 		context = map[string]any{
 			"reason": "capacity_preflight", "required": humanBytes(capacityErr.Required), "available": humanBytes(capacityErr.Available),
+		}
+	} else if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		context = map[string]any{
+			"next_refused": string(claimRefusal.Refusal),
 		}
 	}
 	copy := r.catalog.RenderWire(code, context)

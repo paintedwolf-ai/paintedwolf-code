@@ -63,10 +63,13 @@ func NewCounter(encoding string) (Counter, error) {
 	return Counter{codec: actual.(tokenizer.Codec)}, nil
 }
 
+// MethodEstimated names a measurement made without the model's tokenizer.
+const MethodEstimated = "estimated"
+
 // Method names the measurement rather than implying a provider billing count.
 func (c Counter) Method() string {
 	if c.codec == nil {
-		return "estimated"
+		return MethodEstimated
 	}
 	return c.codec.GetName()
 }

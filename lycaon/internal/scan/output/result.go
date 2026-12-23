@@ -33,6 +33,15 @@ type Result struct {
 	ResultSpillBytes int `json:"result_spill_bytes,omitempty"`
 }
 
+// SecurityCategories tags a security scanner and its findings with the
+// primary category first, as required by scanner selection.
+func SecurityCategories(primary api.ScanCategory) []api.ScanCategory {
+	if !primary.IsSlot() {
+		return nil
+	}
+	return []api.ScanCategory{primary, api.ScanCategorySecurity}
+}
+
 // CoverageForResult combines engine gaps with the structured source admission facts.
 func CoverageForResult(result *Result, sourceQuality, admissionMode string) api.ScanCoverageStatus {
 	if result == nil {

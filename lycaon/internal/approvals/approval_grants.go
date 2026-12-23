@@ -10,17 +10,21 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // ApprovalGrants maps active host authority to the revoke-management wire shape.
-// One-use permits (scope=once) are never listed.
+// One-use permits (scope=once) and internal-only categories without a wire
+// representation are never listed.
 func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 	now := time.Now().UTC()
 	out := make([]wire.ApprovalGrant, 0, len(grants))
 	for _, grant := range grants {
 		if grant.Scope == hitl.ApprovalGrantScopeOnce {
+			continue
+		}
+		spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category)
+		if !ok || spec.WireCategory == "" {
 			continue
 		}
 		grantedAt := grant.GrantedAt.UTC()
@@ -33,7 +37,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			ElevatedEffects: hitl.ElevatedGrantEffects(grant),
 			ID:              grant.ID,
 			Scope:           wire.ApprovalGrantScope(grant.Scope),
-			Category:        wire.ApprovalGrantCategory(grant.Predicate.Category),
+			Category:        spec.WireCategory,
 			Title:           grant.Title,
 			Coverage:        grant.Coverage,
 			GrantedAt:       grantedAt,
@@ -55,28 +59,28 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 
 func populateGrantSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	switch grant.Predicate.Category {
-	case string(settings.ApprovalCategoryPath):
+	case hitl.ApprovalGrantCategoryPath:
 		populatePathSubject(row, grant)
-	case string(settings.ApprovalCategoryLocalPort):
+	case hitl.ApprovalGrantCategoryLocalPort:
 		populateLocalPortSubject(row, grant)
-	case string(settings.ApprovalCategorySocketPath), hitl.ApprovalGrantCategorySocketCapability:
+	case hitl.ApprovalGrantCategorySocketPath, hitl.ApprovalGrantCategorySocketCapability:
 		annotateSocketGrant(row, grant)
 	case hitl.ApprovalGrantCategoryDirectIP:
 		populateDirectIPSubject(row, grant)
-	case string(settings.ApprovalCategoryHost):
+	case hitl.ApprovalGrantCategoryHost:
 		populateHostSubject(row, grant)
 	case hitl.ApprovalGrantCategoryActionSet:
 		populateActionSetSubject(row, grant)
-	case string(settings.ApprovalCategoryHostResource):
+	case hitl.ApprovalGrantCategoryHostResource:
 		populateHostResourceSubject(row, grant)
-	case string(settings.ApprovalCategorySecret), string(settings.ApprovalCategorySecretRedact):
+	case hitl.ApprovalGrantCategorySecret, hitl.ApprovalGrantCategorySecretRedact:
 		populateSecretSubject(row, grant)
 	case hitl.ApprovalGrantCategoryPackageCoordinate:
 		label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
 		row.Subject = wire.ApprovalSubject{
 			Kind:    wire.ApprovalSubjectKindPackageSet,
 			Title:   label,
-			Targets: []wire.ApprovalTarget{{Kind: "package", Label: label}},
+			Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKindPackage, Label: label}},
 		}
 	case hitl.ApprovalGrantCategoryExecutionCapability:
 		populateExecutionCapabilitySubject(row, grant)
@@ -85,7 +89,7 @@ func populateGrantSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 		row.Subject = wire.ApprovalSubject{
 			Kind:    wire.ApprovalSubjectKindAction,
 			Title:   label,
-			Targets: []wire.ApprovalTarget{{Kind: grant.Predicate.Category, Label: label}},
+			Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKind(grant.Predicate.Category), Label: label}},
 		}
 	}
 }
@@ -99,26 +103,34 @@ func populatePathSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	if grant.Predicate.Path != nil {
 		p = *grant.Predicate.Path
 	}
+	displayPath := strings.TrimSpace(grant.ApprovedPath)
+	if displayPath == "" {
+		displayPath = p.Path
+	}
 	kind := wire.ApprovalSubjectKindPathAccess
-	summary := pathScopeSummary(p.Path, p.Tree)
+	summary := pathScopeSummary(displayPath, p.Tree)
 	if p.Access == pathgrant.AccessWrite && p.Tree {
 		if _, err := os.Lstat(p.Path); err != nil {
 			row.Unavailable = true
 		}
 	}
-	label := fallbackLabel(p.Path, grant.Title)
+	label := fallbackLabel(displayPath, grant.Title)
+	details := map[string]any{
+		"path":   displayPath,
+		"access": string(p.Access),
+		"tree":   p.Tree,
+	}
+	if p.Path != "" && p.Path != displayPath {
+		details["resolved_path"] = p.Path
+	}
 	row.Subject = wire.ApprovalSubject{
 		Kind:    kind,
 		Title:   label,
 		Summary: summary,
 		Targets: []wire.ApprovalTarget{{
-			Kind:  "path",
-			Label: label,
-			Details: map[string]any{
-				"path":   p.Path,
-				"access": string(p.Access),
-				"tree":   p.Tree,
-			},
+			Kind:    wire.ApprovalTargetKindPath,
+			Label:   label,
+			Details: details,
 		}},
 	}
 }
@@ -137,7 +149,7 @@ func populateLocalPortSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant)
 		Kind:    wire.ApprovalSubjectKindLocalPort,
 		Title:   label,
 		Summary: localPortSummary(grant.Predicate.LocalPort, label),
-		Targets: []wire.ApprovalTarget{{Kind: "local_port", Label: label, Details: details}},
+		Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKindLocalPort, Label: label, Details: details}},
 	}
 }
 
@@ -188,7 +200,7 @@ func populateDirectIPSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) 
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindDirectIP,
 		Title:   hitl.DirectNetworkTitle,
-		Targets: []wire.ApprovalTarget{{Kind: "direct_ip", Label: targetLabel, Details: details}},
+		Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKindDirectIP, Label: targetLabel, Details: details}},
 	}
 }
 
@@ -211,7 +223,7 @@ func populateHostSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 		Kind:    wire.ApprovalSubjectKindDestinationSet,
 		Title:   label,
 		Summary: summary,
-		Targets: []wire.ApprovalTarget{{Kind: "destination", Label: label, Details: details}},
+		Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKindDestination, Label: label, Details: details}},
 	}
 }
 
@@ -228,7 +240,7 @@ func populateActionSetSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant)
 		Kind:  wire.ApprovalSubjectKindActionSet,
 		Title: label,
 		Targets: []wire.ApprovalTarget{{
-			Kind:    "action_set",
+			Kind:    wire.ApprovalTargetKindActionSet,
 			Label:   label,
 			Details: map[string]any{"action_count": count},
 		}},
@@ -239,12 +251,12 @@ func populateHostResourceSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGra
 	ids := splitResourceIDs(grant.Predicate.Pattern)
 	targets := make([]wire.ApprovalTarget, 0, max(1, len(ids)))
 	for _, id := range ids {
-		targets = append(targets, wire.ApprovalTarget{Kind: "host_resource", Label: id})
+		targets = append(targets, wire.ApprovalTarget{Kind: wire.ApprovalTargetKindHostResource, Label: id})
 	}
 	title := strings.Join(ids, ", ")
 	if len(targets) == 0 {
 		title = fallbackLabel(grant.Predicate.Pattern, grant.Title)
-		targets = append(targets, wire.ApprovalTarget{Kind: "host_resource", Label: title})
+		targets = append(targets, wire.ApprovalTarget{Kind: wire.ApprovalTargetKindHostResource, Label: title})
 	}
 	row.Subject = wire.ApprovalSubject{
 		Kind:    wire.ApprovalSubjectKindAction,
@@ -261,15 +273,15 @@ func populateSecretSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	targets := make([]wire.ApprovalTarget, 0, max(1, len(grant.SecretNames))+len(grant.SecretRecipients))
 	for _, name := range grant.SecretNames {
 		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			targets = append(targets, wire.ApprovalTarget{Kind: "secret", Label: trimmed})
+			targets = append(targets, wire.ApprovalTarget{Kind: wire.ApprovalTargetKindSecret, Label: trimmed})
 		}
 	}
 	if len(targets) == 0 {
-		targets = append(targets, wire.ApprovalTarget{Kind: "secret", Label: title})
+		targets = append(targets, wire.ApprovalTarget{Kind: wire.ApprovalTargetKindSecret, Label: title})
 	}
 	for _, recipient := range hitl.WireSecretRecipients(grant.SecretRecipients) {
 		targets = append(targets, wire.ApprovalTarget{
-			Kind:  "secret_recipient",
+			Kind:  wire.ApprovalTargetKindSecretRecipient,
 			Label: recipient.Label,
 			Details: map[string]any{
 				"surface": recipient.Surface,
@@ -330,7 +342,7 @@ func populateExecutionCapabilitySubject(row *wire.ApprovalGrant, grant hitl.Appr
 	row.Subject = wire.ApprovalSubject{
 		Kind:    kind,
 		Title:   label,
-		Targets: []wire.ApprovalTarget{{Kind: string(kind), Label: label}},
+		Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKind(kind), Label: label}},
 	}
 }
 
@@ -342,7 +354,6 @@ func secretGrantPattern(count int) string {
 }
 
 func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
-	row.Category = wire.ApprovalGrantCategorySocketPath
 	approved := strings.TrimSpace(grant.ApprovedPath)
 	resolved := strings.TrimSpace(grant.ResolvedPath)
 	if approved == "" {
@@ -378,7 +389,7 @@ func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 		Kind:  wire.ApprovalSubjectKindSocketSet,
 		Title: label,
 		Targets: []wire.ApprovalTarget{{
-			Kind:  "socket",
+			Kind:  wire.ApprovalTargetKindSocket,
 			Label: label,
 			Details: map[string]any{
 				"approved_path": approved,

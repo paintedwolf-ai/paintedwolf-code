@@ -24,6 +24,7 @@ import (
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -56,6 +57,7 @@ func newCheckpointTestSession(t *testing.T) (*Host, string, string, *sessionstor
 	mgr := newTestManagerWithStore(t, st)
 	mgr.SetProjectRegistry(project.NewSQLRegistry(database))
 	ledger := sourceledger.New(database, filepath.Join(mgr.Workspace.DataDir, "source-content"), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	mgr.SetSourceLedger(ledger, ledger, tools.SourceHistory{Files: ledger.History, Comparison: ledger.Comparisons, Git: ledger.Git, Authorship: ledger.Walk}, ledger.Commands, ledger.Git, ledger.Checkpoints, ledger.Inventory)
 	mutations := projectsource.NewSourceMutationService(database, ledger)
 	mgr.ToolContext.SetSourceMutations(mutations)
@@ -94,7 +96,7 @@ func TestPromptOpensCheckpointForTheVisibleUserMessage(t *testing.T) {
 	if len(anchors) != 1 {
 		t.Fatalf("visible user messages = %d, want 1", len(anchors))
 	}
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchors[0])
 	testutil.FailErr(t, "load checkpoint for the anchor", err)
 	if man.AnchorMessageID != anchors[0] {
@@ -118,7 +120,7 @@ func TestPrimaryMutationCapturesPreTurnBytesIntoTheOpenAnchor(t *testing.T) {
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "foo.go")
 	testutil.FailErr(t, "simulate the write", os.WriteFile(filepath.Join(dir, "foo.go"), []byte("after"), 0o644))
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
 	entry, ok := man.Paths["foo.go"]
@@ -151,7 +153,7 @@ func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-alpha", "foo.go")
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "notes.md")
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
 	if entry := man.Paths["foo.go"]; entry.RootID != "root-alpha" {
@@ -183,7 +185,7 @@ func TestEachPromptOpensItsOwnAnchorAndOlderAnchorsKeepTheirBytes(t *testing.T) 
 	if len(anchors) != 2 {
 		t.Fatalf("anchors = %d, want 2", len(anchors))
 	}
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	for i, want := range []string{"v1", "v2"} {
 		man, err := store.Load(t.Context(), sessionID, anchors[i])
 		testutil.FailErr(t, "load anchor", err)
@@ -211,7 +213,7 @@ func TestUnderCapTurnLeavesTheCheckpointComplete(t *testing.T) {
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "foo.go")
 
-	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Load(t.Context(), sessionID, anchor)
+	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints).Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load manifest", err)
 	if man.Truncated {
 		t.Fatal("an ordinary turn must not be reported as truncated")
@@ -327,12 +329,17 @@ var implementSurfaceUniverse = []string{
 func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	empty := surface.ImplementSessionState{}
 
-	// Open progress keeps synthesis unreachable.
+	// Open progress keeps synthesis unreachable and blocks report eligibility on open progress.
 	if workeroutcomes.BatchReadyForSynthesis(empty, nil, openPlanFixture, false, false) {
 		t.Fatal("an open plan must keep the synthesis surface unreachable (G5 gates entry on AllTerminal)")
 	}
-	if !workeroutcomes.SynthesisBlockedOnlyByOpenProgress(empty, nil, openPlanFixture, false, false) {
-		t.Fatal("an otherwise-ready batch with an open plan must be the blocked-only-by-open-progress wrap-up moment")
+	openDecision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Inputs:           workeroutcomes.ParentReading{Known: true}.EligibilityInputs(1, "", ""),
+		Progress:         openPlanFixture,
+		SurfaceMayFinish: true,
+	})
+	if openDecision.Eligible || openDecision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
+		t.Fatalf("open plan must block report eligibility on open_progress, got %+v", openDecision)
 	}
 	if !workeroutcomes.BatchReadyForSynthesis(empty, nil, terminalPlanFixture, false, false) {
 		t.Fatal("a terminal plan with all other gates satisfied must reach the synthesis surface")
@@ -348,7 +355,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 			progress.RowSpec{Label: "review"},
 		)
 
-		_, block := rejectCloseout(t, mgr, sess, surfaceID, true)
+		_, block := rejectCloseout(t, mgr, sess, surfaceID)
 
 		reachableWhileOpen := guard.SurfaceFinishesWithUserProse(surfaceID) &&
 			surfaceID != spawn.SurfaceImplementSynthesis
@@ -401,7 +408,7 @@ func TestManualCompactionDoesNotHoldSessionStopAdmission(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.KeepRecentMessages = 1
 	cfg.ChunkTokenThreshold = 1000000
-	cfg.TargetTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 	mgr, st := newCompactionManager(t, cfg)
 	started := make(chan struct{})
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, cancelableCompactionSummary{started: started}))

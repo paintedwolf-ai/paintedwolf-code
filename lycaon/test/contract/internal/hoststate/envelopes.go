@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"gopkg.in/yaml.v3"
 )
 
@@ -324,15 +323,16 @@ func sampleObjectForVar(name string, index int) map[string]any {
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
 	case "worker_result":
 		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
-		legStatuses := []string{"complete", "partial", "blocked"}
 		obj := map[string]any{
 			"id":            "worker_result-" + suffix,
 			"worker":        "impl-" + suffix,
-			"leg_status":    legStatuses[index%len(legStatuses)],
+			"leg_status":    "complete",
 			"result_handle": "res-" + suffix,
 			"disposition":   pair.disposition,
 			"acknowledged":  pair.acknowledged,
 		}
+		// Today's coordinator-worker-task-finished template reads worker_result.changed
+		// as a path list; BR01 replaces it with the bounded changed summary object.
 		if pair.disposition != "none" {
 			obj["changed"] = []string{"src/file" + suffix + ".go"}
 		}
@@ -364,40 +364,10 @@ var workerResultDispositionStates = []workerResultDispositionState{
 }
 
 func workerResultSampleObjects() []any {
-	out := make([]any, 0, 1+len(workerResultDispositionStates)+2+len(workerstate.AllNextRefusals))
+	out := make([]any, 0, 1+len(workerResultDispositionStates))
 	out = append(out, nil)
 	for i := range workerResultDispositionStates {
 		out = append(out, sampleObjectForVar("worker_result", i))
-	}
-	out = append(out, map[string]any{
-		"id":            "worker_result-next-round",
-		"worker":        "impl-cont",
-		"leg_status":    "partial",
-		"result_handle": "res-cont",
-		"disposition":   "pending",
-		"acknowledged":  false,
-		"next_round":    2,
-		"changed":       []string{"src/part.go"},
-	})
-	out = append(out, map[string]any{
-		"id":            "worker_result-blocked",
-		"worker":        "impl-blocked",
-		"leg_status":    "blocked",
-		"result_handle": "res-blocked",
-		"disposition":   "none",
-		"acknowledged":  false,
-	})
-	for i, ref := range workerstate.AllNextRefusals {
-		out = append(out, map[string]any{
-			"id":            fmt.Sprintf("worker_result-refused-%d", i+1),
-			"worker":        "impl-refused",
-			"leg_status":    "partial",
-			"result_handle": fmt.Sprintf("res-refused-%d", i+1),
-			"disposition":   "pending",
-			"acknowledged":  false,
-			"next_refused":  string(ref),
-			"changed":       []string{"src/part.go"},
-		})
 	}
 	return out
 }

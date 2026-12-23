@@ -47,7 +47,11 @@ SET status = 'canceled', result_json = ?1, error = NULL, failure_json = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?4 AND status IN ('pending', 'running', 'waiting', 'held')
+WHERE id = ?4 AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type CancelWorkerJobParams struct {
@@ -103,27 +107,59 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(?7 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
-    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
-      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
       AND NOT EXISTS (
         SELECT 1 FROM worker_outcome_deliveries delivery
         WHERE delivery.worker_job_id = prev_job.id
@@ -315,6 +351,40 @@ func (q *Queries) FailWorkerJob(ctx context.Context, arg FailWorkerJobParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const getFollowingUnfinishedRoundJob = `-- name: GetFollowingUnfinishedRoundJob :one
+WITH RECURSIVE following(worker_id, next_round) AS (
+    SELECT origin.worker_id, origin.next_round FROM worker_rounds origin WHERE origin.job_id = ?1
+    UNION ALL
+    SELECT r.worker_id, r.next_round
+    FROM following f
+    JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+    JOIN worker_jobs j ON j.id = r.job_id
+    WHERE j.status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+)
+SELECT r.job_id
+FROM following f
+JOIN worker_rounds r ON r.worker_id = f.worker_id AND r.ordinal = f.next_round
+JOIN worker_jobs j ON j.id = r.job_id
+WHERE j.status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
+`
+
+// The first round without an outcome that a settled round led to, passing
+// through rounds that ended before they ran.
+func (q *Queries) GetFollowingUnfinishedRoundJob(ctx context.Context, jobID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getFollowingUnfinishedRoundJob, jobID)
+	var job_id string
+	err := row.Scan(&job_id)
+	return job_id, err
 }
 
 const getLandedChangeIDByWorkerJobID = `-- name: GetLandedChangeIDByWorkerJobID :one
@@ -532,6 +602,20 @@ func (q *Queries) GetWorkerJobBySourceToolCall(ctx context.Context, arg GetWorke
 		&i.MergeLeaseExpiresAt,
 	)
 	return i, err
+}
+
+const hasWorkerOutcomeDelivery = `-- name: HasWorkerOutcomeDelivery :one
+SELECT EXISTS(
+    SELECT 1 FROM worker_outcome_deliveries
+    WHERE worker_job_id = ?
+)
+`
+
+func (q *Queries) HasWorkerOutcomeDelivery(ctx context.Context, workerJobID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasWorkerOutcomeDelivery, workerJobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const holdWorkerJob = `-- name: HoldWorkerJob :execrows
@@ -818,30 +902,97 @@ const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites 
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN ('failed', 'canceled') THEN 'failed'
+        WHEN origin.job_id IS NULL AND (
+            upstream.status IN (
+                -- codegen:WorkerStatus.unsuccessful:start
+                'failed', 'canceled'
+                -- codegen:WorkerStatus.unsuccessful:end
+            )
+            OR (upstream.status =
+                -- codegen:WorkerStatus=complete:start
+                'complete'
+                -- codegen:WorkerStatus=complete:end
+                AND COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+                'complete', 'open'
+                -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+            ))
+        ) THEN 'failed'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'rejected' THEN 'rejected'
+        WHEN origin.job_id IS NOT NULL AND state.latest_changed_state = 'shelved' THEN 'shelved'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-JOIN worker_jobs upstream ON upstream.id = dependency.prerequisite_id
 LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
-    upstream.status IN ('failed', 'canceled') OR
+    upstream.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+    ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open') OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN ('rejected', 'aborted', 'orphaned'))
+      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+        ) OR
+      (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+        AND upstream.merge_status IN (
+          -- codegen:WorkerMergeStatus.refused:start
+          'orphaned', 'rejected'
+          -- codegen:WorkerMergeStatus.refused:end
+      ))
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
-    producer.closed_at IS NOT NULL OR
-    EXISTS (
-      SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
-      WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
-        AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN ('rejected', 'orphaned')
-    )
+    (producer.closed_at IS NOT NULL
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
+    ) OR
+    (state.latest_round_unsettled = 0 AND (
+      state.latest_changed_state = 'rejected'
+      OR (upstream.status =
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        AND COALESCE(json_extract(upstream.result_json, '$.status'), '') IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+        )
+        AND state.latest_changed_state = 'shelved')
+    ))
   ))
 )
 ORDER BY consumer.id
@@ -853,9 +1004,11 @@ type ListBlockedWorkerPrerequisitesRow struct {
 	Reason        string `json:"reason"`
 }
 
-// A job-only producer that failed, or whose changes are gone, can never be
-// met. A long-lived producer can be instructed again, so only closing it, or
-// a rejection of its latest round's changes with no round after, ends it.
+// A job-only producer that failed, canceled, stopped partial, or whose changes
+// were rejected/orphaned cannot supply its dependent. A long-lived producer is
+// reported when closed while not ready, when its latest round is settled and
+// its latest result that changed anything was rejected/orphaned, or when its
+// latest round settled complete/open and its latest changed result is shelved.
 func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlockedWorkerPrerequisitesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listBlockedWorkerPrerequisites)
 	if err != nil {
@@ -960,7 +1113,11 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
-  AND (status IN ('pending', 'waiting', 'held') OR
+  AND (status IN (
+      -- codegen:WorkerStatus.unleased:start
+      'pending', 'waiting', 'held'
+      -- codegen:WorkerStatus.unleased:end
+  ) OR
        (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < ?1)))
 ORDER BY created_at, id LIMIT 256
 `
@@ -1134,7 +1291,11 @@ func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendi
 const listPendingWorkerOutcomeIDs = `-- name: ListPendingWorkerOutcomeIDs :many
 SELECT id FROM worker_jobs
 WHERE (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
 )
   AND NOT EXISTS (
@@ -1147,6 +1308,92 @@ LIMIT 256
 
 func (q *Queries) ListPendingWorkerOutcomeIDs(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingWorkerOutcomeIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWorkerOutcomeIDsByParent = `-- name: ListPendingWorkerOutcomeIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = ?1
+  AND parent_session_id = ?2
+  AND (
+    status IN (
+      -- codegen:WorkerStatus.terminal:start
+      'complete', 'failed', 'canceled'
+      -- codegen:WorkerStatus.terminal:end
+    ) OR
+    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_outcome_deliveries delivery
+    WHERE delivery.worker_job_id = worker_jobs.id
+  )
+ORDER BY completed_at, created_at, id
+`
+
+type ListPendingWorkerOutcomeIDsByParentParams struct {
+	ProjectID       string         `json:"project_id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+func (q *Queries) ListPendingWorkerOutcomeIDsByParent(ctx context.Context, arg ListPendingWorkerOutcomeIDsByParentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingWorkerOutcomeIDsByParent, arg.ProjectID, arg.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWorkerOverlayIDsByParent = `-- name: ListPendingWorkerOverlayIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = ?1
+  AND parent_session_id = ?2
+  AND status = 'complete'
+  AND merge_status = 'pending'
+  AND workspace_relpath IS NOT NULL
+  AND workspace_relpath != ''
+ORDER BY created_at, id
+`
+
+type ListPendingWorkerOverlayIDsByParentParams struct {
+	ProjectID       string         `json:"project_id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+func (q *Queries) ListPendingWorkerOverlayIDsByParent(ctx context.Context, arg ListPendingWorkerOverlayIDsByParentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingWorkerOverlayIDsByParent, arg.ProjectID, arg.ParentSessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1262,7 +1509,11 @@ const listReadyWaitingWorkerJobIDs = `-- name: ListReadyWaitingWorkerJobIDs :man
 SELECT DISTINCT wl.worker_job_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
-WHERE wl.status IN ('resolved', 'timed_out')
+WHERE wl.status IN (
+    -- codegen:WaitLeaseStatus.woken:start
+    'resolved', 'timed_out'
+    -- codegen:WaitLeaseStatus.woken:end
+)
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
 ORDER BY wl.worker_job_id
@@ -1606,9 +1857,18 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 }
 
 const listWorkerDependents = `-- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
+SELECT DISTINCT dependency.worker_job_id FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND consumer.status = 'pending'
+WHERE consumer.status = 'pending'
+  AND (
+    dependency.prerequisite_id = ?1
+    OR EXISTS (
+      SELECT 1 FROM worker_rounds target
+      JOIN worker_rounds sibling ON sibling.worker_id = target.worker_id
+      WHERE target.job_id = ?1
+        AND sibling.job_id = dependency.prerequisite_id
+    )
+  )
 ORDER BY dependency.worker_job_id
 `
 
@@ -2013,27 +2273,59 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(?1 AS INTEGER))
   AND NOT EXISTS (
     SELECT 1 FROM worker_prerequisites dependency
-    -- A long-lived producer is ready on its latest round, not the one named.
-    JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-        JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-        WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+    -- A long-lived producer is ready on its assignment: latest round settled,
+    -- complete or open, no open or shelved changes, and its latest result that
+    -- changed anything was landed.
+    LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+    LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+    JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+          AND COALESCE(upstream.merge_status, '') NOT IN (
+          -- codegen:WorkerMergeStatus.available:start
+          'merged', 'aborted'
+          -- codegen:WorkerMergeStatus.available:end
+          ))
+        OR COALESCE(state.latest_round_unsettled, 0) != 0
+        OR COALESCE(state.has_unlanded_changes, 0) != 0
+        OR COALESCE(state.latest_changed_state, '') NOT IN ('',
+          -- codegen:ChangeState=landed:start
+          'landed'
+          -- codegen:ChangeState=landed:end
+          ))
   )
   AND NOT EXISTS (
     SELECT 1 FROM worker_rounds cur
-    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.ordinal < cur.ordinal
     JOIN worker_jobs prev_job ON prev_job.id = prev.job_id
     WHERE cur.job_id = worker_jobs.id
-      AND prev_job.status IN ('complete', 'failed', 'canceled')
+      AND prev_job.status IN (
+          -- codegen:WorkerStatus.terminal:start
+          'complete', 'failed', 'canceled'
+          -- codegen:WorkerStatus.terminal:end
+      )
       AND NOT EXISTS (
         SELECT 1 FROM worker_outcome_deliveries delivery
         WHERE delivery.worker_job_id = prev_job.id
@@ -2205,7 +2497,11 @@ func (q *Queries) RenewWorkerJobMergeClaim(ctx context.Context, arg RenewWorkerJ
 
 const requestWorkerCancellation = `-- name: RequestWorkerCancellation :execrows
 UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
-WHERE id = ?2 AND status IN ('pending', 'running', 'waiting', 'held')
+WHERE id = ?2 AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type RequestWorkerCancellationParams struct {
@@ -2292,7 +2588,11 @@ func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) 
 const setLiveWorkerJobMergeStatus = `-- name: SetLiveWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ? AND merge_status IN ('pending', 'rebasing')
+WHERE id = ? AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+)
 `
 
 type SetLiveWorkerJobMergeStatusParams struct {
@@ -2495,20 +2795,30 @@ func (q *Queries) WorkerJobHasParentSession(ctx context.Context, jobID string) (
 }
 
 const workerPrerequisiteStates = `-- name: WorkerPrerequisiteStates :many
-SELECT dependency.prerequisite_id AS id, upstream.status, upstream.scope_json, upstream.result_json, upstream.merge_status
+SELECT dependency.prerequisite_id AS id,
+       upstream.status,
+       upstream.scope_json,
+       upstream.result_json,
+       upstream.merge_status,
+       CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
+       CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
+       CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
 FROM worker_prerequisites dependency
-JOIN worker_jobs upstream ON upstream.id = COALESCE((SELECT latest.job_id FROM worker_rounds origin
-    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
-    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
+LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
+LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id
+JOIN worker_jobs upstream ON upstream.id = COALESCE(NULLIF(state.latest_job_id, ''), dependency.prerequisite_id)
 WHERE dependency.worker_job_id = ? ORDER BY dependency.prerequisite_id
 `
 
 type WorkerPrerequisiteStatesRow struct {
-	ID          string         `json:"id"`
-	Status      string         `json:"status"`
-	ScopeJson   sql.NullString `json:"scope_json"`
-	ResultJson  sql.NullString `json:"result_json"`
-	MergeStatus sql.NullString `json:"merge_status"`
+	ID                   string         `json:"id"`
+	Status               string         `json:"status"`
+	ScopeJson            sql.NullString `json:"scope_json"`
+	ResultJson           sql.NullString `json:"result_json"`
+	MergeStatus          sql.NullString `json:"merge_status"`
+	LatestRoundUnsettled int64          `json:"latest_round_unsettled"`
+	HasUnlandedChanges   int64          `json:"has_unlanded_changes"`
+	LatestChangedState   string         `json:"latest_changed_state"`
 }
 
 func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID string) ([]WorkerPrerequisiteStatesRow, error) {
@@ -2526,6 +2836,9 @@ func (q *Queries) WorkerPrerequisiteStates(ctx context.Context, workerJobID stri
 			&i.ScopeJson,
 			&i.ResultJson,
 			&i.MergeStatus,
+			&i.LatestRoundUnsettled,
+			&i.HasUnlandedChanges,
+			&i.LatestChangedState,
 		); err != nil {
 			return nil, err
 		}

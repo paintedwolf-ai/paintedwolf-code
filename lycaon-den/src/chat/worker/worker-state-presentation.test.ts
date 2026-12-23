@@ -31,6 +31,18 @@ function boardWorker(overrides: Partial<BoardWorker> = {}): BoardWorker {
 }
 
 describe("worker-state-presentation", () => {
+  it("uses typed wait facts for badges and only then displays the parked reason", () => {
+    const running = worker({ status: "running" });
+    const stale = worker({ ...running, parked_reason: "old wait" });
+    const active = boardWorker({ state: "working" });
+    const withText = { ...active, parked_reason: "older wait" };
+    expect(workerStateBadgeLabel(stale, withText)).toBe(workerStateBadgeLabel(running, active));
+    expect(workerFactActivityLine(stale, withText)).toBe(workerFactActivityLine(running, active));
+    const parked = boardWorker({ ...withText, reason: "parked" });
+    expect(workerStateBadgeLabel(running, parked)).toBe(workerStateBadgeLabel(worker({ status: "waiting" })));
+    expect(workerFactActivityLine(running, parked)).toContain(withText.parked_reason);
+  });
+
   it("projects all worker states and badge labels without treating change ops as execution", () => {
     expect(workerStateBadgeLabel(undefined, undefined)).toBeUndefined();
     expect(workerStateBadgeLabel(worker({ status: "failed" }))).toBe("Failed");

@@ -9,17 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Tool IDs required by host leaveability rules.
-const (
-	ToolWorkflowAdvance = "workflow_advance"
-	ToolAskUser         = "ask_user"
-	ToolWait            = "wait"
-	ToolSubmitVerdict   = "submit_verdict"
 )
 
 // ValidateBlueprintWritePhases checks that authoring phases can write.
@@ -100,8 +93,7 @@ func blueprintConsumed(m workflowdef.Manifest) bool {
 			return true
 		}
 		for _, conditionID := range collectPhaseConditionIDs(phase) {
-			switch conditionID {
-			case "blueprint_materialized", "options_selection_valid", "plan_stub_valid":
+			if vocabulary.PropertiesOf(conditionID).ConsumesBlueprint {
 				return true
 			}
 		}
@@ -140,16 +132,16 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		seen[tool] = struct{}{}
 		out = append(out, tool)
 	}
-	if workflowdef.EffectiveAdvancePolicy(m, p) == workflowdef.AdvanceWhenGateMetCoordinator {
-		add(ToolWorkflowAdvance)
+	if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
+		add(toolcontract.ToolWorkflowAdvance)
 	}
 	if PhaseImpliesHITLTools(p) {
-		add(ToolAskUser)
-		add(ToolWait)
+		add(toolcontract.ToolAskUser)
+		add(toolcontract.ToolWait)
 	}
 	// Review loops leave through a recorded verdict.
 	if p.ReviewLoop != nil {
-		add(ToolSubmitVerdict)
+		add(toolcontract.ToolSubmitVerdict)
 	}
 	return out
 }
@@ -159,7 +151,7 @@ func TerminalStampValid(p workflowdef.PhaseDef) bool {
 	if !p.Terminal {
 		return true
 	}
-	return strings.TrimSpace(p.CompleteWhen) == "orchestration_complete"
+	return strings.TrimSpace(p.CompleteWhen) == vocabulary.OrchestrationComplete
 }
 
 // ValidateResolvedSurfaceTools checks the tools needed to leave a surface.
@@ -175,15 +167,15 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 		}
 		field := fmt.Sprintf("phases[%s]", p.ID)
 		switch tool {
-		case ToolWorkflowAdvance:
+		case toolcontract.ToolWorkflowAdvance:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"),
 				field+".advance",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case ToolAskUser, ToolWait:
+		case toolcontract.ToolAskUser, toolcontract.ToolWait:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
 				field+".gates",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case ToolSubmitVerdict:
+		case toolcontract.ToolSubmitVerdict:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"),
 				field+".review_loop",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
@@ -197,7 +189,7 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 // ValidateGatedCloseoutAsk requires a human-input path for gated closeout.
 func ValidateGatedCloseoutAsk(p workflowdef.PhaseDef, surfaceID string, surfaceTools []string) []api.ComposeValidationError {
 	surfaceID = strings.TrimSpace(surfaceID)
-	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, ToolAskUser) {
+	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, toolcontract.ToolAskUser) {
 		return nil
 	}
 	return []api.ComposeValidationError{workflowdiag.EmitDefault(
@@ -253,7 +245,7 @@ func ValidateReportPhaseSurfaceExit(m workflowdef.Manifest, p workflowdef.PhaseD
 		// Unknown surfaces and catalog load failures have their own diagnostics.
 		return nil
 	}
-	if exit == surface.ExitReport {
+	if exit == surfacecatalog.ExitReport {
 		return nil
 	}
 	return []api.ComposeValidationError{workflowdiag.EmitDefault(

@@ -24,9 +24,9 @@ func ResolveObservation(roots CitationRoots, ev Ledger, handle string, triple Tr
 			paths[path] = []string{handle}
 		}
 		path := LedgerPathKey(roots, triple.Path, paths)
-		if path == "" || len(paths[path]) == 0 {
+		if path == "" {
 			out.Reason = VerifyReasonSourcePath
-			out.Path = NormalizeResolvePath(roots.ProjectDir, triple.Path)
+			out.Path = NormalizeResolvePath(roots, triple.Path)
 			return out
 		}
 		out.Path = path

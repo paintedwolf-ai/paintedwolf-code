@@ -4,7 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -14,14 +15,14 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 	stops := &tools.GrepStops{}
 	e.run.tc.Effects.GrepStops = stops
 	stateGrepStops(e)
-	if e.callTC.Effects.Out.Facts.HasCode(toolrejection.GrepStoppedFilesCode) {
+	if e.callTC.Effects.Out.Facts.HasCode(policycode.GrepStoppedFiles) {
 		t.Fatal("a program with no stops carried the feedback")
 	}
 	stops.Add(tools.GrepSearch{SearchedFiles: 3})
-	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "a", Line: 4, RecordBytes: 9, Resource: "evaluation_memory_bytes", LinesEmitted: 2}}, SearchedFiles: 3, MatchedFiles: 1, PatternLiteral: true})
+	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "a", Line: 4, RecordBytes: 9, Resource: "evaluation_memory_bytes", Memory: true, LinesEmitted: 2}}, SearchedFiles: 3, MatchedFiles: 1, PatternLiteral: true})
 	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "b", Line: 1, Resource: "regex_work_steps"}}, SearchedFiles: 2, MatchedFiles: 2})
 	stateGrepStops(e)
-	details := e.callTC.Effects.Out.Facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details
+	details := e.callTC.Effects.Out.Facts.FeedbackFor(policycode.GrepStoppedFiles).Details
 	inputs, _ := details["grep_stopped_inputs"].([]string)
 	if details["grep_input_path"] != "a" || details["grep_stop_line"] != 4 || details["grep_record_bytes"] != int64(9) ||
 		details["grep_stop_memory"] != true || details["grep_lines_emitted_before_stop"] != 2 || details["grep_pattern_literal"] != true ||

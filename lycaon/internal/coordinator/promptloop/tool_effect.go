@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -9,7 +10,7 @@ func toolWorkflowAdvanced(tool string, facts guidance.ToolResultFacts) bool {
 	if facts.WorkflowAdvanced != nil {
 		return *facts.WorkflowAdvanced
 	}
-	return tool != "update_progress"
+	return tool != toolcontract.ToolUpdateProgress
 }
 
 // advancesRepetitionContext distinguishes material progress from bookkeeping.
@@ -31,10 +32,9 @@ func (out *batchProgressOutcome) observe(advanced bool, result *api.ToolResult) 
 	if result == nil {
 		return
 	}
-	switch result.Outcome {
-	case api.ToolResultOutcomeRejected, api.ToolResultOutcomeError:
+	if result.Outcome.IsUnsuccessful() {
 		out.Blocked = true
-	default:
+	} else {
 		out.Advanced = out.Advanced || advanced
 	}
 }

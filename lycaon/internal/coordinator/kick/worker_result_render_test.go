@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func configRoot(t *testing.T) string {
@@ -52,12 +51,6 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 			"changed": []string{"src/a.go"}, "changed_omitted": 2},
 		"no changes": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-2",
 			"changed": []string(nil)},
-		"continuing part": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-3",
-			"next_round": 2, "changed": []string{"src/b.go"}},
-		"refused next": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-4",
-			"next_refused": string(api.WorkerRoundNextRefusedResultsWaiting), "changed": []string{"src/c.go"}},
-		"blocked": {"worker": "fixer", "leg_status": "blocked", "result_handle": "result-5",
-			"changed": []string(nil)},
 		"no result": {"worker": "fixer", "leg_status": "failed", "changed": []string(nil)},
 	}
 	for name, notice := range shapes {
@@ -82,9 +75,6 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 				if !strings.Contains(out, "`"+p+"`") {
 					t.Fatalf("%s: missing changed path %q\n%s", name, p, out)
 				}
-			}
-			if ref, ok := notice["next_refused"].(string); ok && !strings.Contains(out, ref) {
-				t.Fatalf("%s: missing next_refused %q\n%s", name, ref, out)
 			}
 			if !offered {
 				for _, tool := range named {

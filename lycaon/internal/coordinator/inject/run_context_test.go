@@ -3,6 +3,7 @@ package inject
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,7 @@ func TestActiveWorkflowInjectRendersFlowBrief(t *testing.T) {
 		PhaseExit: &PhaseExitView{
 			Kind:                "proof",
 			CoordinatorAdvances: true,
+			AdvancesOnGates:     true,
 			OpenGates:           []string{"evidence_passed:plan_review"},
 		},
 	}
@@ -123,7 +125,8 @@ func TestActiveWorkflowInjectAutoAdvancePhaseOmitsAdvanceCall(t *testing.T) {
 			{ID: "build", Gates: []WorkflowGateState{{ID: "child_run_complete", Satisfied: false}}},
 		},
 		PhaseExit: &PhaseExitView{
-			Kind: "invoke",
+			Kind:            "invoke",
+			AdvancesOnGates: true,
 		},
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
@@ -141,18 +144,46 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 		FanoutPlan: "1. **scout** — Inspect the workflow runtime",
 		Phases: []WorkflowPhaseRow{{
 			ID:    "execute",
-			Gates: []WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}},
+			Gates: []WorkflowGateState{{ID: "phase_list_dormant_gate", Dormant: true}},
 		}},
 		PhaseExit: &PhaseExitView{
-			Kind:         "proof",
-			DormantGates: []string{"worker_cycle_ready"},
+			Kind:            "proof",
+			AdvancesOnGates: true,
+			DormantGates:    []string{"exit_dormant_gate"},
 		},
 	}
-	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"call `task`", "with its `workflow_work_id`", "all_workers_idle", "Inspect the workflow runtime", "dormant"} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("missing %q in:\n%s", want, block)
+	data := BuildActiveWorkflowInjectData(CoordinatorTurnFrame{RunContext: runCtx, Runtime: snap})
+	if data.FanoutPlan != snap.FanoutPlan {
+		t.Fatalf("FanoutPlan = %q, want %q", data.FanoutPlan, snap.FanoutPlan)
+	}
+	if data.PhaseExit == nil || data.PhaseExit.Kind != "proof" {
+		t.Fatalf("PhaseExit = %+v, want kind=proof", data.PhaseExit)
+	}
+	if !slices.Equal(data.PhaseExit.DormantGates, []string{"exit_dormant_gate"}) || len(data.PhaseExit.OpenGates) != 0 {
+		t.Fatalf("PhaseExit gates = dormant:%v open:%v, want dormant:[exit_dormant_gate] open:[]", data.PhaseExit.DormantGates, data.PhaseExit.OpenGates)
+	}
+	if len(data.UnsatisfiedGateLeaves) != 0 {
+		t.Fatalf("UnsatisfiedGateLeaves = %v, want empty for dormant phase gate", data.UnsatisfiedGateLeaves)
+	}
+
+	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
+	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "exit_dormant_gate"} {
+		if !strings.Contains(withExit, want) {
+			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}
+	}
+	if strings.Contains(withExit, "phase_list_dormant_gate") {
+		t.Fatalf("unexpected phase_list_dormant_gate in:\n%s", withExit)
+	}
+
+	snapWithoutExit := snap
+	snapWithoutExit.PhaseExit = &PhaseExitView{Kind: "proof"}
+	withoutExit := renderTestActiveWorkflow(t, runCtx, snapWithoutExit, nil, nil)
+	if strings.Contains(withoutExit, "phase_list_dormant_gate") {
+		t.Fatalf("unexpected phase_list_dormant_gate without dormant exit:\n%s", withoutExit)
+	}
+	if strings.Contains(withoutExit, "exit_dormant_gate") {
+		t.Fatalf("unexpected exit_dormant_gate without dormant exit:\n%s", withoutExit)
 	}
 }
 
@@ -220,10 +251,13 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 	block, err := RenderActiveWorkflowInject(context.Background(), renderer, testCoordReader(t), "sess-inject-test", frame, nil, nil, nil)
 	testutil.FailErr(t, "RenderActiveWorkflowInject failed", err)
 
-	var allowedLine string
+	var allowedLine, unavailableLine string
 	for _, line := range strings.Split(block, "\n") {
 		if strings.Contains(line, "**allowed_agents**") {
 			allowedLine = line
+		}
+		if strings.Contains(line, "**unavailable this turn**") {
+			unavailableLine = line
 		}
 	}
 	if allowedLine == "" {
@@ -233,8 +267,11 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 		if strings.Contains(allowedLine, "`"+ex.Name+"`") {
 			t.Fatalf("excluded agent %q advertised as allowed: %s", ex.Name, allowedLine)
 		}
-		if !strings.Contains(block, "`"+ex.Name+"` ("+ex.Code+")") {
-			t.Fatalf("excluded agent %q not disclosed with code %q in:\n%s", ex.Name, ex.Code, block)
+		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
+			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)
+		}
+		if strings.Contains(unavailableLine, ex.Code) {
+			t.Fatalf("unavailable line exposed internal code %q:\n%s", ex.Code, unavailableLine)
 		}
 	}
 }

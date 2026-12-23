@@ -178,6 +178,7 @@ func TestFinishPromptExecutionKeepsUserTurnBusyWhileWaitIsArmed(t *testing.T) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone},
 		[]string{"command-1"},
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldExplicitWait,
 	)
 	loop.Waits.MarkWaitCalled(sess.ID)
 	mgr.Runner.Settlement.Begin(sess.ID, "")

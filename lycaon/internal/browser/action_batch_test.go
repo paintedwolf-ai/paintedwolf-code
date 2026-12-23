@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -37,7 +38,7 @@ func TestActionBatchPreservesCompletedPrefix(t *testing.T) {
 				return nil
 			})
 			var rej *browserengine.RejectError
-			if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FAILED" {
+			if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFailed {
 				t.Fatalf("batch error = %v", err)
 			}
 			if calls != 3 || len(results) != 2 || rej.Data["index"] != 2 {
@@ -66,13 +67,13 @@ func TestActionBatchBoundsBeforeEffects(t *testing.T) {
 		return nil, nil
 	}, nil)
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTIONS_BOUNDS" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionsBounds {
 		t.Fatalf("bounds error = %v", err)
 	}
 }
 
 func TestActionBatchObserverFailureKeepsItsMeaning(t *testing.T) {
-	want := browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", nil)
+	want := browserengine.Reject(policycode.CaptureOutputOversized, nil)
 	results, err := runActionBatch([]CaptureAction{{Type: "click"}}, func(CaptureAction) (json.RawMessage, error) {
 		return json.RawMessage(`{"ok":true}`), nil
 	}, func(CaptureAction, json.RawMessage) error { return want })

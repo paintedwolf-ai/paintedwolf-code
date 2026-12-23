@@ -29,6 +29,7 @@ type CriteriaEvaluator func(
 
 // SQLQueue persists admitted worker rounds and their outcomes.
 type SQLQueue struct {
+	ParentReads       *ParentReadStore
 	Branches          *BranchService
 	maxRunning        int
 	defaultTarget     api.ExecutionTarget
@@ -120,7 +121,8 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	changes := &jobChanges{store: store}
 	runnable := newRunnableSignal()
 	q := &SQLQueue{
-		db: database, store: store, changes: changes, runnable: runnable,
+		ParentReads: &ParentReadStore{store: store},
+		db:          database, store: store, changes: changes, runnable: runnable,
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal,
 		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
 	}
