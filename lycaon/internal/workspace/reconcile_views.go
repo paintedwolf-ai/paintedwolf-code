@@ -314,7 +314,14 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, jobID, root str
 // whichever adapter selection now chooses. It reports false when no checkpoint could apply, so
 // the caller's other rebuild source still gets its turn.
 func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error) {
-	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	journalID := jobID
+	coord, journal, err := m.recoveryCoordinatorForJob(journalID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if errors.Is(err, os.ErrNotExist) {
+		if branchID := jobIDForBranch(root); branchID != "" && branchID != journalID {
+			journalID = branchID
+			coord, journal, err = m.recoveryCoordinatorForJob(journalID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		return false, nil
 	}
@@ -344,7 +351,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		if err != nil {
 			return false, err
 		}
-		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
+		viewID := fmt.Sprintf("%s-%s", journalID, uuid.NewString()[:8])
 		runtimeDir := filepath.Join(m.branchRoot, adapterRuntimeDirName, projectKey)
 		req := adapter.PrepareRequest{
 			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
@@ -354,7 +361,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			HiddenNames: m.hiddenEngineNames(),
 		}
 		result, _, err := m.RebuildWorkerWorkspaceFromCheckpoint(ctx, root, coord, recovery.RecoverRequest{
-			WorkerID: jobID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
+			WorkerID: journalID, ExpectedTaskID: journal.TaskID, ExpectedProjectID: journal.ProjectID, NewViewID: viewID,
 			Adapter: choice.Adapter, PrepareReq: req,
 		})
 		if errors.As(err, &overrun) && choice.CopyBudget != nil {
@@ -376,10 +383,10 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			}
 		}
 		if choice.Facts.PreparationKind == adapter.PreparationMounted {
-			if err := m.adoptRecoveredMountedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+			if err := m.adoptRecoveredMountedView(ctx, root, journalID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
 				return false, err
 			}
-		} else if err := m.adoptRecoveredMaterializedView(ctx, root, jobID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
+		} else if err := m.adoptRecoveredMaterializedView(ctx, root, journalID, journal.ProjectID, choice.Adapter, result.PreparedView); err != nil {
 			return false, err
 		}
 		parkIdleView(result.PreparedView)

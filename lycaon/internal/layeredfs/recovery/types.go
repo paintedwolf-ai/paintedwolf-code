@@ -105,6 +105,7 @@ type LandingReceipt struct {
 	ProjectID         string                                  `json:"project_id"`
 	ParentCheckpoints []string                                `json:"parent_checkpoints,omitempty"`
 	PromotedDigests   map[string]checkpoint.TargetObservation `json:"promoted_digests"`
+	TargetRoots       map[string]string                       `json:"target_roots,omitempty"`
 	ImportedRefs      map[string]string                       `json:"imported_refs,omitempty"`
 	LandedAt          time.Time                               `json:"landed_at"`
 }

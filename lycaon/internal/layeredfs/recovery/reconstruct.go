@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -171,7 +172,7 @@ func applyCheckpointToView(ctx context.Context, c *Coordinator, view *adapter.Pr
 	groupPrimary := make(map[string]layeredfs.QualifiedPath)
 	for _, e := range entries {
 		if err := applySingleEntryToView(c, view, e, groupPrimary); err != nil {
-			return err
+			return fmt.Errorf("restore %s: %w", e.Path.Rel, err)
 		}
 	}
 	return restorePrivateGitToView(ctx, c, view, m)
@@ -206,20 +207,11 @@ func applySingleEntryToView(
 	core := view.Core
 	matPath := materializedPathForRoot(view, e.Path)
 
-	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		_ = core.Unlink(e.Path, e.Base.Kind == layeredfs.EntryDirectory)
-		_ = core.Unlink(e.Path, false)
-		if matPath != "" {
-			_ = os.RemoveAll(matPath)
-		}
-		return nil
+	if err := removeOtherKindFromView(core, e, matPath); err != nil {
+		return err
 	}
-	if e.DirectoryReplaced {
-		_ = core.Unlink(e.Path, true)
-		_ = core.Unlink(e.Path, false)
-		if matPath != "" {
-			_ = os.RemoveAll(matPath)
-		}
+	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
+		return nil
 	}
 	ensureParentDirsInCore(core, e.Path, matPath)
 
@@ -258,6 +250,44 @@ func applySingleEntryToView(
 		_ = core.SetXattr(e.Path, k, v, false)
 	}
 	return nil
+}
+
+// removeOtherKindFromView clears e's path wherever the view holds another kind of entry there.
+// The view's project files can differ from the base e was recorded against, so what is held
+// decides, not e's record of its base.
+func removeOtherKindFromView(core *layeredfs.Core, e checkpoint.ManifestEntry, matPath string) error {
+	want := e.Kind
+	if e.Deleted {
+		want = layeredfs.EntryAbsent
+	}
+	held, err := core.Lstat(e.Path)
+	if err != nil && !pathMissing(err) {
+		return err
+	}
+	if err == nil && held.Kind != want {
+		if err := core.RemoveAll(e.Path); err != nil {
+			return err
+		}
+	}
+	if matPath == "" {
+		return nil
+	}
+	info, err := os.Lstat(matPath)
+	if pathMissing(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if want != layeredfs.EntryAbsent && info.IsDir() == (want == layeredfs.EntryDirectory) && (info.Mode()&fs.ModeSymlink != 0) == (want == layeredfs.EntrySymlink) {
+		return nil
+	}
+	return os.RemoveAll(matPath)
+}
+
+// pathMissing includes a path whose parent is not a directory.
+func pathMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func applyRegularEntryToView(

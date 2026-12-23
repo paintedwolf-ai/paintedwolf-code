@@ -23,14 +23,14 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 			task = loaded
 		}
 	}
-	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
+	layeredDiverges, hasPrevCP, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
 	switch {
 	case strings.TrimSpace(result.Status) == "needs_decision":
 		return task, "", false
 	case layeredHandled && layeredDiverges:
 		return task, api.WorkerMergeStatusPending, false
 	case layeredHandled:
-		return task, api.WorkerMergeStatusAborted, true
+		return task, api.WorkerMergeStatusAborted, !hasPrevCP
 	case session.OverlayAwaitingPromote(ctx, task):
 		return task, api.WorkerMergeStatusPending, false
 	case b.overlayDivergesFromProject(ctx, task):

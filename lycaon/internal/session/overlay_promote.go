@@ -113,7 +113,7 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return nil, err
 	} else if hasCheckpoint {
-		return checkpointManifestChangedPaths(manifest, roots), nil
+		return CheckpointManifestChangedPaths(manifest, roots), nil
 	}
 	if task.WorkspaceRoot == "" {
 		return nil, nil
@@ -266,7 +266,7 @@ func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.R
 		return nil
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, ""); err == nil && hasCheckpoint {
-		return checkpointManifestChangedPaths(manifest, roots)
+		return CheckpointManifestChangedPaths(manifest, roots)
 	}
 	overlay := strings.TrimSpace(task.WorkspaceRoot)
 	if overlay == "" || !OverlayWorkspaceAvailable(task) {
@@ -348,7 +348,7 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return nil, err
 	} else if hasCheckpoint {
-		return checkpointManifestChangedEntries(manifest, roots), nil
+		return CheckpointManifestChangedEntries(manifest, roots), nil
 	}
 	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
 	if err != nil {
@@ -357,7 +357,8 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	return workercompletion.ChangedEntriesFromPaths(paths), nil
 }
 
-func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
+// CheckpointManifestChangedPaths returns the filtered promote candidate paths of manifest.
+func CheckpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projectroot.RootRef) []string {
 	changed := make([]string, 0, len(manifest.Entries))
 	for _, e := range manifest.Entries {
 		if rel := QualifyCheckpointPath(e.Path, roots); rel != "" {
@@ -370,7 +371,8 @@ func checkpointManifestChangedPaths(manifest checkpoint.Manifest, roots []projec
 	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
 }
 
-func checkpointManifestChangedEntries(manifest checkpoint.Manifest, roots []projectroot.RootRef) []workercompletion.ChangedEntry {
+// CheckpointManifestChangedEntries returns the filtered changed entries of manifest.
+func CheckpointManifestChangedEntries(manifest checkpoint.Manifest, roots []projectroot.RootRef) []workercompletion.ChangedEntry {
 	entries := make([]workercompletion.ChangedEntry, 0, len(manifest.Entries))
 	for _, e := range manifest.Entries {
 		rel := QualifyCheckpointPath(e.Path, roots)
