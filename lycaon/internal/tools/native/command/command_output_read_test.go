@@ -289,12 +289,12 @@ func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
 			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		}
 	}
-	tool := &CommandOutputTool{Registry: registry}
+	run := tools.WithSaveAs(commandOutputToolName, (&CommandOutputTool{Registry: registry}).Run)
 	args := func(dest string) map[string]any {
 		return map[string]any{"handle": handle, "cursor": 0.0, "save_as": dest}
 	}
 
-	_, err = tool.Run(t.Context(), args("../escape.json"), toolCtx("refused"))
+	_, err = run(t.Context(), args("../escape.json"), toolCtx("refused"))
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code.String() != "SCRATCH_EXPORT_INVALID_DESTINATION" {
 		t.Fatalf("invalid destination err = %v", err)
 	}
@@ -302,7 +302,7 @@ func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
 		t.Fatalf("job state changed: known=%v running=%v", known, running)
 	}
 
-	saved, err := tool.Run(t.Context(), args("out.json"), toolCtx("saved"))
+	saved, err := run(t.Context(), args("out.json"), toolCtx("saved"))
 	testutil.FailErr(t, "save command output", err)
 	var summary struct {
 		Saved struct {
@@ -320,12 +320,12 @@ func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
 		t.Fatalf("saved response = %s", body)
 	}
 
-	replayed, err := tool.Run(t.Context(), args("out.json"), toolCtx("saved"))
+	replayed, err := run(t.Context(), args("out.json"), toolCtx("saved"))
 	testutil.FailErr(t, "replay occurrence", err)
 	if replayed != saved {
 		t.Fatalf("replay = %s, want %s", replayed, saved)
 	}
-	_, err = tool.Run(t.Context(), args("out.json"), toolCtx("collides"))
+	_, err = run(t.Context(), args("out.json"), toolCtx("collides"))
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code.String() != "SCRATCH_EXPORT_DESTINATION_EXISTS" {
 		t.Fatalf("colliding destination err = %v", err)
 	}
@@ -387,7 +387,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		return !reg.HasRunning("sess-cmd")
 	})
 
-	tool := &CommandOutputTool{Registry: reg}
+	run := tools.WithSaveAs(commandOutputToolName, (&CommandOutputTool{Registry: reg}).Run)
 	tc := tools.ToolContext{
 		Invocation: tools.Invocation{ID: "inv-cmd-1"},
 		Identity:   tools.InvocationIdentity{SessionID: "sess-cmd", ToolCallID: "call-cmd-1"},
@@ -401,7 +401,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 		},
 	}
 
-	raw, err := tool.Run(ctx, map[string]any{
+	raw, err := run(ctx, map[string]any{
 		"handle":  handle,
 		"cursor":  0,
 		"save_as": "cmd-out.json",
@@ -439,7 +439,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 	}
 
 	// Same-occurrence replay returns identical response without re-consuming.
-	replay, err := tool.Run(ctx, map[string]any{
+	replay, err := run(ctx, map[string]any{
 		"handle":  handle,
 		"cursor":  0,
 		"save_as": "cmd-out.json",
@@ -453,7 +453,7 @@ func TestCommandOutputSaveAsPreservesTruncationRefusalsExitAndReplays(t *testing
 	tightTC := tc
 	tightTC.Invocation.ID = "inv-cmd-tight"
 	tightTC.Host.MaxToolSpillBytes = 16
-	fallback, err := tool.Run(ctx, map[string]any{
+	fallback, err := run(ctx, map[string]any{
 		"handle":  handle,
 		"cursor":  0,
 		"save_as": "cmd-tight.json",

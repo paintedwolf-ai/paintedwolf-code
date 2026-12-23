@@ -388,8 +388,8 @@ func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session
 	return toolName == "write" && s.writeVisible
 }
 
-func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
-	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) (bool, error) {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible, nil
 }
 
 func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
@@ -440,50 +440,112 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	validDest, err := scratch.NormalizeDestination("out.json")
 	testutil.FailErr(t, "normalize dest", err)
 
-	// 1. Invalid destination rejected.
-	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", scratch.Destination{RelPath: "../escape.json"}); err == nil {
-		t.Fatal("expected invalid destination rejection")
-	}
-	// 2. Ask-mode root session denied.
+	// 1. Ask-mode root session denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 3. Worker whose own row says Agent and write is visible, but effective root
+	// 2. Worker whose own row says Agent and write is visible, but effective root
 	// is Ask -> must be denied via ResolveEffectiveMode.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 4. Worker under Agent root with visible write, but real read-only worker_jobs
+	// 3. Worker under Agent root with visible write, but real read-only worker_jobs
 	// scope -> must be denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-ro-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> denied.
+	// 4. Worker under Agent root without a worker_jobs row -> denied.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-missing-job", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 6. Worker with unwired policy fails closed.
+	// 5. Worker with unwired policy fails closed.
 	if err := b.scratchWrites().authorize(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 7. Worker under Agent root with real writable scope -> allowed.
+	// 6. Worker under Agent root with real writable scope -> allowed.
 	if err := withPolicy(b, policy).authorize(ctx, "sess-worker-rw-scope", validDest); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
-	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> allowed.
+	// 7. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> allowed.
 	if err := b.scratchWrites().authorize(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator with unwired policy err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if err := withPolicy(b, policy).authorize(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
-	// 9. Unavailable authority (missing session) fails closed and creates zero
+	// 8. A session that does not exist is denied, and the check creates zero
 	// scratch directories under stateRoot.
 	if err := b.scratchWrites().authorize(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
 	}
 	if _, statErr := os.Stat(enginepaths.ScratchRootUnder(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("authorize must not provision scratch directories: %v", statErr)
+	}
+}
+
+type unreadableSessions struct {
+	sessionstore.SessionRepository
+	err error
+}
+
+func (s unreadableSessions) Get(context.Context, string) (*api.Session, error) { return nil, s.err }
+
+type unreadableWritePolicy struct {
+	stubAppWritePolicy
+	err error
+}
+
+func (p unreadableWritePolicy) IsScratchWriteAllowed(context.Context, *api.Session, string) (bool, error) {
+	return false, p.err
+}
+
+// Every stored fact the check needs, read with a fault, gives that fault and
+// never a refusal.
+func TestScratchWriteAuthorityKeepsAFaultApartFromARefusal(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "authz.db"))
+	closed := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "closed.db"))
+	testutil.FailErr(t, "close database", closed.Close())
+	testdbseed.InsertProject(t, database, "proj")
+	testdbseed.InsertSession(t, database, "root", "proj")
+	for id, scope := range map[string]string{"worker": `{"mode":"write"}`, "damaged": `{"mode":`} {
+		_, err := database.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, mode, started, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj', NULL, 0, posture, 'root', 'root', owner_person_id, 'implementer', created_at, updated_at, activity_at
+			FROM sessions WHERE id = 'root'`, id)
+		testutil.FailErr(t, "insert worker "+id, err)
+		_, err = database.ExecContext(ctx, `
+			INSERT INTO worker_jobs (
+				id, project_id, parent_session_id, child_session_id, agent_type, status,
+				prompt, brief, files_json, scope_json, created_at
+			) VALUES (?, 'proj', 'root', ?, 'implementer', 'running', 'p', 'b', '[]', ?, '2026-01-01T00:00:00Z')`, "job-"+id, id, scope)
+		testutil.FailErr(t, "insert task of "+id, err)
+	}
+	dest, err := scratch.NormalizeDestination("out.json")
+	testutil.FailErr(t, "normalize", err)
+	intact := scratchWriteAuthority{database: database, sessions: sessionstore.NewSQL(database), policy: stubAppWritePolicy{writeVisible: true}}
+	testutil.FailErr(t, "authorize with every fact readable", intact.authorize(ctx, "worker", dest))
+
+	unread := errors.New("database unavailable")
+	for name, tc := range map[string]struct {
+		session string
+		fault   func(*scratchWriteAuthority)
+	}{
+		"root mode": {session: "worker", fault: func(a *scratchWriteAuthority) { a.sessions = sessionstore.NewSQL(closed) }},
+		"session": {session: "worker", fault: func(a *scratchWriteAuthority) {
+			a.sessions = &sessionstore.Repositories{Sessions: unreadableSessions{SessionRepository: a.sessions.Sessions, err: unread}}
+		}},
+		"policy": {session: "worker", fault: func(a *scratchWriteAuthority) { a.policy = unreadableWritePolicy{err: unread} }},
+		"task":   {session: "worker", fault: func(a *scratchWriteAuthority) { a.database = closed }},
+		"scope":  {session: "damaged", fault: func(*scratchWriteAuthority) {}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			authority := intact
+			tc.fault(&authority)
+			if err := authority.authorize(ctx, tc.session, dest); err == nil || errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+				t.Fatalf("unreadable %s: %v, want its fault", name, err)
+			}
+		})
 	}
 }
 

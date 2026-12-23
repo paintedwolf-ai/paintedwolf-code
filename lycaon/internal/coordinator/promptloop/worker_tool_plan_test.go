@@ -731,8 +731,8 @@ func (s stubWorkerPolicy) IsOperationVisible(_ context.Context, _ *api.Session, 
 	return false
 }
 
-func (s stubWorkerPolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
-	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+func (s stubWorkerPolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) (bool, error) {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible, nil
 }
 
 func TestApplySaveAsProjectionGating(t *testing.T) {
@@ -978,14 +978,11 @@ type stubScratchWritePolicy struct {
 	allowProfile map[string]bool
 }
 
-func (s stubScratchWritePolicy) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
-	if sess == nil || sess.Mode != api.SessionModeAgent {
-		return false
+func (s stubScratchWritePolicy) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) (bool, error) {
+	if sess == nil || sess.Mode != api.SessionModeAgent || !s.allowProfile[profileID] {
+		return false, nil
 	}
-	if !s.allowProfile[profileID] {
-		return false
-	}
-	return s.IsOperationVisible(ctx, sess, "write")
+	return s.IsOperationVisible(ctx, sess, "write"), nil
 }
 
 func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReader(t *testing.T) {

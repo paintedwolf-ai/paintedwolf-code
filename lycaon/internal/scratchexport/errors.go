@@ -51,6 +51,9 @@ var (
 	ErrCleanupFailed = errors.New("scratch export staged temp cleanup failed")
 	// ErrWriteNotAuthorized marks a save_as request the session may not write to scratch.
 	ErrWriteNotAuthorized = errors.New("scratch export write is not authorized under current posture")
+	// ErrAuthorityUnavailable marks a permission check the host could not make. It
+	// decides nothing: the export stays open and is asked about again.
+	ErrAuthorityUnavailable = errors.New("whether the session may write to scratch could not be read")
 	// ErrScratchUnavailable marks a save_as request in a call without a session scratch folder.
 	ErrScratchUnavailable = errors.New("session scratch is unavailable for export")
 	// ErrOperationUnfinished marks a call that ended before it had a result to save.

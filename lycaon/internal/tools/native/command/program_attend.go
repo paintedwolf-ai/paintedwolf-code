@@ -211,7 +211,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	run := e.run
 	programID := run.root.Identity.ProgramID
-	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	pendingDest := strings.TrimSpace(run.tc.Execution.SaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
 		if err := persistPendingVerify(callCtx, r, run); err != nil {
@@ -243,7 +243,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	if pendingPersistErr != nil {
-		run.tc.Execution.PendingSaveAs = ""
+		run.tc.Execution.SaveAs = ""
 	}
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {

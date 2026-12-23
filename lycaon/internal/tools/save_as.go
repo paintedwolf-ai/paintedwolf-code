@@ -44,29 +44,57 @@ func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 	return "", fmt.Errorf("%w: trusted invocation identity (invocation.id or message_id+tool_call_id) is required", scratchexport.ErrInvalidDestination)
 }
 
+// WithSaveAs takes the first steps of save_as for the tool name: it refuses a
+// destination that cannot be written and answers a call that already exported
+// from its record. next runs only for a call that still has work to do, and
+// finds the destination in tc.Execution.SaveAs.
+func WithSaveAs(name string, next ToolHandler) ToolHandler {
+	return func(ctx context.Context, args map[string]any, tc ToolContext) (string, error) {
+		raw, asked, err := SaveAsArg(args)
+		if err != nil {
+			return "", err
+		}
+		tc.Execution.SaveAs = ""
+		if asked {
+			dest, recorded, err := PreflightSaveAs(ctx, tc, name, raw)
+			if err != nil {
+				return "", err
+			}
+			if recorded != nil {
+				return FormatReplayedSaveAs(recorded)
+			}
+			tc.Execution.SaveAs = dest.RelPath
+		}
+		return next(ctx, args, tc)
+	}
+}
+
 // PreflightSaveAs checks a save_as request before its tool runs. A call that
 // already exported returns its recorded outcome, and its tool must not run again.
-func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratch.DestinationEffect, *scratchexport.ExportOutcome, error) {
+func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratch.Destination, *scratchexport.ExportOutcome, error) {
+	refuse := func(err error) (scratch.Destination, *scratchexport.ExportOutcome, error) {
+		return scratch.Destination{}, nil, MapSaveAsReject(rawDest, err)
+	}
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
-		return scratch.DestinationEffect{}, nil, &toolrejection.ToolReject{
+		return refuse(&toolrejection.ToolReject{
 			Code:         policycode.SessionScratchUnavailable,
 			BeforeEffect: true,
 			Data:         map[string]any{"path": scratchexport.SafeScratchDestDisplay(rawDest)},
-		}
+		})
 	}
 	if tc.Source.AskMode || tc.Source.ReadOnly {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
+		return refuse(fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
 	}
 	if toolName != "" && len(tc.Turn.TurnOfferedToolSchemas) > 0 {
 		if !offeredSchemaAllowsSaveAs(tc.Turn.TurnOfferedToolSchemas[toolName]) {
-			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
+			return refuse(fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
 		}
 	}
 	invID, err := TrustedSaveAsInvocationID(tc)
 	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return refuse(err)
 	}
-	dest, replayedOutcome, replayed, replayErr := tc.Host.ScratchExport.LookupReplay(
+	dest, recorded, replayed, err := tc.Host.ScratchExport.LookupReplay(
 		ctx,
 		tc.Identity.SessionID,
 		invID,
@@ -75,22 +103,11 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		rawDest,
 		tc.Host.AuthorizeScratchWrite,
 	)
-	if replayErr != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, replayErr)
+	if err != nil {
+		return refuse(err)
 	}
 	if replayed {
-		effect, effErr := scratch.BuildDestinationEffect(toolName, dest.RelPath)
-		if effErr != nil {
-			return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, effErr)
-		}
-		if tc.Effects.Out != nil {
-			tc.Effects.Out.mu.Lock()
-			copied := effect
-			tc.Effects.Out.SaveAsEffect = &copied
-			tc.Effects.Out.mu.Unlock()
-		}
-		out := replayedOutcome
-		return effect, &out, nil
+		return dest, &recorded, nil
 	}
 	dest, err = tc.Host.ScratchExport.Preflight(
 		ctx,
@@ -100,19 +117,9 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		tc.Host.AuthorizeScratchWrite,
 	)
 	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
+		return refuse(err)
 	}
-	effect, err := scratch.BuildDestinationEffect(toolName, dest.RelPath)
-	if err != nil {
-		return scratch.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
-	}
-	if tc.Effects.Out != nil {
-		tc.Effects.Out.mu.Lock()
-		copied := effect
-		tc.Effects.Out.SaveAsEffect = &copied
-		tc.Effects.Out.mu.Unlock()
-	}
-	return effect, nil, nil
+	return dest, nil, nil
 }
 
 // FormatReplayedSaveAs renders the reply the recorded call gave.

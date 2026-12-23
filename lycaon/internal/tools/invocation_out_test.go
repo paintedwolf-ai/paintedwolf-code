@@ -61,7 +61,6 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceRun":             outerEnvelope,
 	"RetrievedFrom":         outerEnvelope,
 	"CardFacts":             outerEnvelope,
-	"SaveAsEffect":          outerEnvelope,
 }
 
 func sourceTarget(path string) api.NavigationTarget {

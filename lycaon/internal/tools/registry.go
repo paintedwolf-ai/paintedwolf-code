@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -130,8 +129,6 @@ type ToolInvocationOut struct {
 	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
-	// SaveAsEffect records the normalized scratch export destination validated before execution.
-	SaveAsEffect *scratch.DestinationEffect
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
@@ -442,11 +439,9 @@ type InvocationDirect struct {
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
 	VerificationCheck bool
-	// PendingSaveAs carries the preflighted, normalized relative scratch
-	// destination for an in-flight verify program so parked/backgrounded
-	// completion and restart recovery settle write-once against the original
-	// authorized occurrence.
-	PendingSaveAs       string
+	// SaveAs is the checked destination of a save_as call, relative to session
+	// scratch. It is empty when the result is not saved.
+	SaveAs              string
 	ProcessReview       ProcessReviewer
 	ProcessControl      bool
 	CredentialStore     bool

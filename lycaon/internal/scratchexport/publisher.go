@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -254,15 +255,25 @@ func authorizeDestination(ctx context.Context, destRel string, authorize WriteAu
 		return scratch.Destination{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
 	}
 	err = authorize(ctx, dest)
+	var settled refusal
 	switch {
 	case err == nil:
 		return dest, nil
 	case ctx.Err() != nil:
 		// A stopped check has not been answered; it is no denial.
 		return scratch.Destination{}, ctx.Err()
+	case errors.As(err, &settled):
+		return scratch.Destination{}, settled.cause
 	case errors.Is(err, ErrWriteNotAuthorized):
 		return scratch.Destination{}, err
 	default:
-		return scratch.Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+		slog.WarnContext(ctx, "scratch export: read whether the session may write", "error", err)
+		return scratch.Destination{}, fmt.Errorf("%w: %w", ErrAuthorityUnavailable, err)
 	}
 }
+
+// refusal answers the permission check of an export that its caller has given
+// up, for the reason it was given up.
+type refusal struct{ cause error }
+
+func (r refusal) Error() string { return r.cause.Error() }

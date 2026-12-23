@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -47,19 +48,37 @@ func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, tool
 // surface admit scratch writes under both profile/surface policy and session
 // rules.
 type ScratchWriteAuthority interface {
-	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool
+	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) (bool, error)
 }
 
 // IsScratchWriteAllowed resolves whether sess and profileID (with any
 // coordinator surface carried on ctx) are authorized to write session scratch
-// exports. Fails closed (returns false) when eng is nil or does not implement
-// ScratchWriteAuthority.
-func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
+// exports. An engine without ScratchWriteAuthority allows none. An error means
+// that the policy could not be read, which is no refusal.
+func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) (bool, error) {
 	auth, ok := eng.(ScratchWriteAuthority)
 	if !ok || auth == nil {
-		return false
+		return false, nil
 	}
 	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
+}
+
+// SessionMayWriteScratch asks IsScratchWriteAllowed for the tool profile sess
+// runs under. workerAgent, when set, is the agent a worker's turn runs as.
+func SessionMayWriteScratch(ctx context.Context, eng Engine, sess *api.Session, workerAgent string) (bool, error) {
+	if sess == nil {
+		return false, nil
+	}
+	profileID := toolcontract.CoordinatorProfileID
+	if sess.IsWorkerChild() {
+		agent := strings.TrimSpace(workerAgent)
+		if agent == "" {
+			agent = strings.TrimSpace(sess.AgentType)
+		}
+		// An agent the catalog does not know has no profile, so it may write nothing.
+		profileID, _ = agentdef.ToolProfileFor(agent)
+	}
+	return IsScratchWriteAllowed(ctx, eng, sess, profileID)
 }
 
 // NativeOperationRuleEvaluator evaluates project rules for a reached native effect operation.
@@ -234,18 +253,28 @@ func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, tool
 	if e == nil || sess == nil {
 		return false
 	}
-	_, outcome, err := e.checkInvocation(ctx, sess, toolName, nil, func() (policyFacts, error) {
+	admitted, err := e.admitsOperation(ctx, sess, toolName)
+	return err == nil && admitted
+}
+
+// admitsOperation keeps a policy that could not be read apart from one that
+// refuses. What a guard returns is its refusal.
+func (e *engine) admitsOperation(ctx context.Context, sess *api.Session, toolName string) (bool, error) {
+	if e.evaluatePreInvoke(ctx, sess, toolName, nil) != nil {
+		return false, nil
+	}
+	_, outcome, err := e.checkRules(ctx, sess, toolName, nil, func() (policyFacts, error) {
 		return capturePolicyFacts(ctx, e.deps, sess)
 	})
-	return err == nil && (outcome == nil || outcome.Allowed)
+	return err == nil && (outcome == nil || outcome.Allowed), err
 }
 
 // IsScratchWriteAllowed checks both profile/surface scratch write authority
 // (command mutation effect AND no explicit write denial) and session-level
-// operation visibility. Fails closed on missing lister or unresolved policy.
-func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+// admission of the write operation. A missing lister or profile allows none.
+func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) (bool, error) {
 	if e == nil || sess == nil || sess.Mode != api.SessionModeAgent || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
-		return false
+		return false, nil
 	}
 	if strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
@@ -254,16 +283,16 @@ func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, p
 		ProfileScratchWriteAllowed(context.Context, platform.ToolFilter) bool
 	})
 	if !ok {
-		return false
+		return false, nil
 	}
 	filter := platform.ToolFilter{
 		ProfileID: profileID,
 		SurfaceID: coordinatorSurfaceFromContext(ctx),
 	}
 	if !source.ProfileScratchWriteAllowed(ctx, filter) {
-		return false
+		return false, nil
 	}
-	return e.IsOperationVisible(ctx, sess, "write")
+	return e.admitsOperation(ctx, sess, "write")
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.
@@ -274,6 +303,10 @@ func (e *engine) checkInvocation(ctx context.Context, sess *api.Session, tool st
 	if err := e.evaluatePreInvoke(ctx, sess, tool, args); err != nil {
 		return rules.EvalContext{}, nil, err
 	}
+	return e.checkRules(ctx, sess, tool, args, capture)
+}
+
+func (e *engine) checkRules(ctx context.Context, sess *api.Session, tool string, args map[string]any, capture func() (policyFacts, error)) (rules.EvalContext, *rules.RuleOutcome, error) {
 	if e.deps.Rules == nil {
 		return rules.EvalContext{}, nil, nil
 	}

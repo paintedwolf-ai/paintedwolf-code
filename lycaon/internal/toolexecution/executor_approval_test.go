@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -805,8 +807,14 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "r1",
 		},
-		Host: tools.InvocationHost{SessionScratchDir: scratchDir},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchDir,
+			SessionScratchExportMetaDir: t.TempDir(),
+			ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
+			AuthorizeScratchWrite:       func(context.Context, scratch.Destination) error { return nil },
+		},
 	}
+	testutil.FailErr(t, "make the destination folder", os.Mkdir(filepath.Join(scratchDir, "sub"), 0o700))
 
 	denyGate := &saveAsRecordingGate{deny: true}
 	denyAudit := &recordingAuthzLedger{}
@@ -884,20 +892,14 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 	}
 
 	if !scratch.SaveAsConflict(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"},
-		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "@scratch/sub/spec.txt"},
+		map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"},
+		map[string]any{"url": "https://b.test", "save_as": "@scratch/sub/spec.txt"},
 	) {
 		t.Fatalf("SaveAsConflict must separate sibling calls that share one same normalized save_as destination")
 	}
-	if !scratch.SaveAsConflict(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"},
-		"read", map[string]any{"path": "@scratch/sub/spec.txt"},
-	) {
-		t.Fatalf("SaveAsConflict must separate a save_as writer from a sibling reader of the same scratch path")
-	}
 	if scratch.SaveAsConflict(
-		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "a.txt"},
-		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "b.txt"},
+		map[string]any{"url": "https://a.test", "save_as": "a.txt"},
+		map[string]any{"url": "https://b.test", "save_as": "b.txt"},
 	) {
 		t.Fatalf("SaveAsConflict should allow distinct normalized save_as destinations")
 	}
@@ -991,22 +993,10 @@ func TestSaveAsInvalidDestinationsRejectedBeforeApprovalAndSerializedInBatch(t *
 			t.Fatalf("invalid save_as %q invoked producer", bad)
 		}
 		if !scratch.SaveAsConflict(
-			"fetch_url", map[string]any{"url": "https://a.test", "save_as": bad},
-			"fetch_url", map[string]any{"url": "https://b.test", "save_as": "other.txt"},
+			map[string]any{"url": "https://a.test", "save_as": bad},
+			map[string]any{"url": "https://b.test", "save_as": "other.txt"},
 		) {
 			t.Fatalf("SaveAsConflict allowed invalid save_as %q in parallel with valid sibling", bad)
-		}
-		if !strings.HasPrefix(bad, "@output/") {
-			ref := bad
-			if !strings.HasPrefix(ref, "@scratch/") {
-				ref = "@scratch/" + bad
-			}
-			if !scratch.SaveAsConflict(
-				"fetch_url", map[string]any{"url": "https://a.test", "save_as": "other.txt"},
-				"read", map[string]any{"path": ref},
-			) {
-				t.Fatalf("SaveAsConflict allowed invalid @scratch ref %q in parallel with save_as writer", ref)
-			}
 		}
 	}
 }

@@ -27,20 +27,7 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		rawURL, _ := args["url"].(string)
 		offset := intArg(args, "offset")
 		limit := intArg(args, "limit")
-		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-		if saveErr != nil {
-			return "", saveErr
-		}
-		if hasSaveAs {
-			effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, FetchURLToolName, saveAs)
-			if err != nil {
-				return "", err
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		// Each remote host requires its own egress decision.
 		contest, _ := args["unredact"].(string)
 		dial := toolEgress{image: "fetch_url", origin: deps.addressOrigin(ctx, tctx, rawURL)}

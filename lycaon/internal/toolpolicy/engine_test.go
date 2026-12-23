@@ -413,20 +413,26 @@ func (unsupportedEngineStub) EvaluateInvoke(context.Context, *api.Session, strin
 
 func TestIsScratchWriteAllowed(t *testing.T) {
 	sess := &api.Session{ID: "sess-scratch-write", Mode: api.SessionModeAgent}
-	if IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly") {
+	allowed := func(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
+		t.Helper()
+		ok, err := IsScratchWriteAllowed(ctx, eng, sess, profileID)
+		testutil.FailErr(t, "scratch write policy", err)
+		return ok
+	}
+	if allowed(t.Context(), nil, sess, "explore_readonly") {
 		t.Fatal("nil engine must fail closed")
 	}
-	if IsScratchWriteAllowed(t.Context(), unsupportedEngineStub{}, sess, "explore_readonly") {
+	if allowed(t.Context(), unsupportedEngineStub{}, sess, "explore_readonly") {
 		t.Fatal("engine without ScratchWriteAuthority must fail closed")
 	}
 	plainEng := NewEngine(EngineDeps{ToolLister: listInvoker{}})
-	if IsScratchWriteAllowed(t.Context(), plainEng, sess, "explore_readonly") {
+	if allowed(t.Context(), plainEng, sess, "explore_readonly") {
 		t.Fatal("lister without ProfileScratchWriteAllowed must fail closed")
 	}
 	lister := &scratchWriteListInvoker{allowed: true}
 	eng := NewEngine(EngineDeps{ToolLister: lister})
 	ctx := WithCoordinatorSurface(t.Context(), "implement_routing")
-	if !IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+	if !allowed(ctx, eng, sess, "coordinator") {
 		t.Fatal("expected allowed lister to permit scratch write")
 	}
 	if lister.gotFilter.ProfileID != "coordinator" || lister.gotFilter.SurfaceID != "implement_routing" {
@@ -434,29 +440,42 @@ func TestIsScratchWriteAllowed(t *testing.T) {
 	}
 	// ReplaceCoordinatorSurface with blank string clears an inherited ambient surface.
 	clearedCtx := ReplaceCoordinatorSurface(WithCoordinatorSurface(t.Context(), "implement_investigate"), "")
-	if !IsScratchWriteAllowed(clearedCtx, eng, sess, "coordinator") {
+	if !allowed(clearedCtx, eng, sess, "coordinator") {
 		t.Fatal("expected allowed lister call to execute with cleared surface")
 	}
 	if lister.gotFilter.SurfaceID != "" {
 		t.Fatalf("ReplaceCoordinatorSurface(blank) leaked ambient surface %q", lister.gotFilter.SurfaceID)
 	}
 	lister.allowed = false
-	if IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+	if allowed(ctx, eng, sess, "coordinator") {
 		t.Fatal("denied lister must fail closed")
 	}
-	// Session-level rule denial still overrides an allowed profile.
+	// A rule or a guard that refuses the write overrides an allowed profile.
 	lister.allowed = true
-	engDenyRule := NewEngine(EngineDeps{
-		ToolLister: lister,
-		Rules:      perToolRuleEvaluator{deny: map[string]policycode.Code{"write": policycode.WriteScopeDenied}},
-	})
-	if IsScratchWriteAllowed(ctx, engDenyRule, sess, "coordinator") {
-		t.Fatal("rule-denied write must fail closed")
+	for name, deps := range map[string]EngineDeps{
+		"rule":  {Rules: perToolRuleEvaluator{deny: map[string]policycode.Code{"write": policycode.WriteScopeDenied}}},
+		"guard": {PreInvoke: func(context.Context, *api.Session, string, map[string]any) error { return errors.New("guard rejected") }},
+	} {
+		deps.ToolLister = lister
+		if allowed(ctx, NewEngine(deps), sess, "coordinator") {
+			t.Fatalf("a %s that refuses the write must win", name)
+		}
 	}
 	// Ask mode fails closed.
 	askSess := &api.Session{ID: "sess-ask", Mode: api.SessionModeAsk}
-	if IsScratchWriteAllowed(ctx, eng, askSess, "coordinator") {
+	if allowed(ctx, eng, askSess, "coordinator") {
 		t.Fatal("Ask mode must fail closed")
+	}
+	// A policy that could not be read allows nothing and says so.
+	unread := errors.New("database unavailable")
+	for name, deps := range map[string]EngineDeps{
+		"rules":     {Rules: staticRuleEvaluator{err: unread}},
+		"workflows": {Rules: perToolRuleEvaluator{}, Workflows: func(context.Context, string) (WorkflowSnapshot, error) { return WorkflowSnapshot{}, unread }},
+	} {
+		deps.ToolLister = lister
+		if ok, err := IsScratchWriteAllowed(ctx, NewEngine(deps), sess, "coordinator"); ok || !errors.Is(err, unread) {
+			t.Fatalf("unreadable %s: allowed=%t, err=%v", name, ok, err)
+		}
 	}
 }
 

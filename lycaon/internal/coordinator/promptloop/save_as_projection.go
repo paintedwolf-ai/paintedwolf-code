@@ -2,11 +2,11 @@ package promptloop
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -57,7 +57,7 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 // NEVER infers scratch write authority merely because a command or python
 // reader is callable, NEVER lets profile-less operation visibility override an
 // explicit profile or surface restriction, and fails closed when policy is nil
-// or unresolved.
+// or unresolved. A policy that could not be read withholds save_as and is logged.
 func (l *promptContext) hasTurnScratchWriteAuthority(
 	ctx context.Context,
 	sess *api.Session,
@@ -66,7 +66,11 @@ func (l *promptContext) hasTurnScratchWriteAuthority(
 	if sess == nil || sess.Mode != api.SessionModeAgent || l == nil || l.Deps.Policy == nil {
 		return false
 	}
-	return toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID)
+	allowed, err := toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID)
+	if err != nil {
+		slog.WarnContext(ctx, "save_as withheld: scratch write policy could not be read", "session_id", sess.ID, "error", err)
+	}
+	return allowed
 }
 
 // wrapTurnScratchWriteAuthorizer narrows toolCtx.Host.AuthorizeScratchWrite
@@ -74,31 +78,21 @@ func (l *promptContext) hasTurnScratchWriteAuthority(
 // execution refuses save_as on read-only surfaces (such as implement_routing),
 // write-denied profiles (such as explore_readonly), or missing/unresolved
 // policy even if a stale save_as argument reaches preflight without
-// TurnOfferedToolSchemas.
+// TurnOfferedToolSchemas. A policy that could not be read returns its error.
 func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, toolCtx *tools.ToolContext) {
 	if toolCtx == nil || toolCtx.Host.AuthorizeScratchWrite == nil {
 		return
 	}
-	profileID := ""
-	if sess != nil {
-		profileID = prompts.CoordinatorProfileID
-		if sess.IsWorkerChild() {
-			agent := strings.TrimSpace(toolCtx.Identity.Agent)
-			if agent == "" {
-				agent = strings.TrimSpace(sess.AgentType)
-			}
-			if resolved, err := prompts.ToolProfileForAgent(agent); err == nil {
-				profileID = resolved
-			} else {
-				profileID = ""
-			}
-		}
-	}
+	agent := toolCtx.Identity.Agent
 	turnSurface := strings.TrimSpace(toolCtx.Turn.TurnSurfaceID)
 	prevAuth := toolCtx.Host.AuthorizeScratchWrite
 	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratch.Destination) error {
 		checkCtx := toolpolicy.ReplaceCoordinatorSurface(authCtx, turnSurface)
-		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID) {
+		allowed, err := toolpolicy.SessionMayWriteScratch(checkCtx, pol, sess, agent)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return scratchexport.ErrWriteNotAuthorized
 		}
 		return prevAuth(checkCtx, dest)

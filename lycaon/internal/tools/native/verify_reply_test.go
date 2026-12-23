@@ -75,7 +75,7 @@ func TestSavedCheckReplySaysHowTheCheckEnded(t *testing.T) {
 					call.Host.SessionScratchDir, call.Host.SessionScratchExportMetaDir = scratchDir, metaDir
 					call.Host.ScratchExport, call.Host.AuthorizeScratchWrite = svc, allow
 					call.Host.MaxToolSpillBytes = 1 << 20
-					return verify.Run(ctx, args, call)
+					return tools.WithSaveAs("verify", verify.Run)(ctx, args, call)
 				})
 				testutil.FailErr(t, "run the check", err)
 				if path != "call" {

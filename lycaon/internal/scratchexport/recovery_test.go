@@ -44,27 +44,59 @@ func TestRecoveryAsksBeforeAFileBecomesVisible(t *testing.T) {
 	}
 }
 
-// A stop while recovery asks for permission is no answer: the next start asks
-// again.
-func TestRecoveryStoppedWhileAskingDecidesNothing(t *testing.T) {
-	f := newExportFixture(t)
-	pub := f.publisher(4096)
-	f.publishUntilCrash(pub, f.request("inv", "out.txt", "content"), "after_ready_intent")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	err := pub.Recover(ctx, f.at.meta, f.at.scratch, testSession, func(context.Context, string, scratch.Destination) error {
-		cancel()
-		return ErrWriteNotAuthorized
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("stopped recovery = %v", err)
+// A permission check that did not finish is no answer, whether recovery was
+// stopped or the check failed: nothing is decided, and the next start asks again.
+func TestRecoveryWithoutAnAnswerDecidesNothing(t *testing.T) {
+	unread := errors.New("database unavailable")
+	for name, tc := range map[string]struct {
+		stop         bool
+		answer, want error
+	}{
+		"stopped":      {stop: true, answer: ErrWriteNotAuthorized, want: context.Canceled},
+		"check failed": {answer: unread, want: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExportFixture(t)
+			pub := f.publisher(4096)
+			f.publishUntilCrash(pub, f.request("inv", "out.txt", "content"), "after_ready_intent")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err := pub.Recover(ctx, f.at.meta, f.at.scratch, testSession, func(context.Context, string, scratch.Destination) error {
+				if tc.stop {
+					cancel()
+				}
+				return tc.answer
+			})
+			if !errors.Is(err, tc.want) || errors.Is(err, ErrWriteNotAuthorized) {
+				t.Fatalf("recovery = %v, want %v", err, tc.want)
+			}
+			if _, found := f.outcome("inv"); found {
+				t.Fatal("recovery without an answer recorded an outcome")
+			}
+			if _, there := f.saved("out.txt"); there {
+				t.Fatal("recovery without an answer made the file visible")
+			}
+			f.recoverSession(pub, allowRecovery)
+			if content, _ := f.saved("out.txt"); content != "content" {
+				t.Fatalf("content after the next start = %q", content)
+			}
+		})
 	}
-	if _, found := f.outcome("inv"); found {
-		t.Fatal("a stopped recovery recorded an outcome")
-	}
-	f.recoverSession(pub, allowRecovery)
-	if content, _ := f.saved("out.txt"); content != "content" {
-		t.Fatalf("content after the next start = %q", content)
+}
+
+// Whoever refuses an export that stopped just before its file became visible,
+// the record gives the reason of the refusal.
+func TestRefusalOfAnInterruptedExportKeepsItsReason(t *testing.T) {
+	for _, cause := range []error{ErrOperationUnfinished, ErrInvalidFormat, ErrWriteNotAuthorized} {
+		f := newExportFixture(t)
+		pub := f.publisher(4096)
+		req := f.request("inv", "out.txt", "content")
+		f.publishUntilCrash(pub, req, "after_ready_intent")
+		outcome, err := (&Service{Publisher: pub}).Refuse(t.Context(), req, cause)
+		testutil.FailErr(t, "refuse", err)
+		if _, there := f.saved("out.txt"); there || outcome.Succeeded || outcome.ErrorCode != ErrorCode(cause).String() {
+			t.Fatalf("refused for %v: file there=%t, outcome %+v", cause, there, outcome)
+		}
 	}
 }
 

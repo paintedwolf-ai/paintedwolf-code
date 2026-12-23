@@ -43,20 +43,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", err
 	}
-	saveAs, hasSaveAs, err := tools.SaveAsArg(args)
-	if err != nil {
-		return "", err
-	}
-	if hasSaveAs {
-		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, commandOutputToolName, saveAs)
-		if preErr != nil {
-			return "", preErr
-		}
-		if replayed != nil {
-			return tools.FormatReplayedSaveAs(replayed)
-		}
-		saveAs = effect.RelPath
-	}
+	saveAs := tctx.Execution.SaveAs
 	snapshot, err := t.Registry.Output.ReadCommandOutput(ctx, tctx.Identity.SessionID, handle, cursor)
 	if err != nil {
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
@@ -82,7 +69,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
-	if hasSaveAs {
+	if saveAs != "" {
 		origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: commandOutputToolName}
 		meta := commandOutputSaveAsMetadata(handle, cursor, payload)
 		facts := tools.SingleJSONExportFacts{

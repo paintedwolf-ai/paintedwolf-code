@@ -92,20 +92,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 	if err := reg.Register("web_search", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		query, _ := args["query"].(string)
 		limit := intArg(args, "limit")
-		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-		if saveErr != nil {
-			return "", saveErr
-		}
-		if hasSaveAs {
-			effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs)
-			if err != nil {
-				return "", err
-			}
-			if replayed != nil {
-				return tools.FormatReplayedSaveAs(replayed)
-			}
-			saveAs = effect.RelPath
-		}
+		saveAs := tctx.Execution.SaveAs
 		rawPeriod, _ := args["period"].(string)
 		period, err := ParsePeriod(rawPeriod)
 		if err != nil {
@@ -200,7 +187,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
-		if hasSaveAs {
+		if saveAs != "" {
 			return publishSearch(ctx, tctx, saveAs, string(out), query, period, result, hitURLs)
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil

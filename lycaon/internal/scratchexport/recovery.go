@@ -118,6 +118,9 @@ func (p *Publisher) settleReady(ctx context.Context, at exportFolders, intent Pu
 			if cause != nil && ctx.Err() != nil {
 				return ExportOutcome{}, false, ctx.Err()
 			}
+			if errors.Is(cause, ErrAuthorityUnavailable) {
+				return ExportOutcome{}, false, cause
+			}
 		case staged:
 			cause = fmt.Errorf("%w: the staged file changed", ErrProvenanceMismatch)
 		default:

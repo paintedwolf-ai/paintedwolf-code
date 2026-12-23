@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -160,6 +161,9 @@ func (r *DefaultRegistry) RegisterDefinition(def Definition) error {
 		return err
 	}
 	name := def.Meta.Name
+	if scratchexport.ToolSupportsSaveAs(name) {
+		def.Handler = WithSaveAs(name, def.Handler)
+	}
 	def.Meta = cloneToolMeta(def.Meta)
 	def.Contract = def.Contract.Clone()
 	r.mu.Lock()

@@ -26,12 +26,12 @@ type RunningProgramResult struct {
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
 	run := e.run
-	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	pendingDest := strings.TrimSpace(run.tc.Execution.SaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
 		if persistErr := persistPendingVerify(ctx, r, run); persistErr != nil {
 			pendingPersistErr = persistErr
-			run.tc.Execution.PendingSaveAs = ""
+			run.tc.Execution.SaveAs = ""
 		}
 	}
 	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
@@ -111,7 +111,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 				var settledSaveAs string
-				if content, contentErr := ending.content(); contentErr == nil && strings.TrimSpace(run.tc.Execution.PendingSaveAs) != "" {
+				if content, contentErr := ending.content(); contentErr == nil && strings.TrimSpace(run.tc.Execution.SaveAs) != "" {
 					settledSaveAs = settlePendingVerify(context.WithoutCancel(ctx), r, run, content)
 				}
 				settled := ending.jobResult(run)
@@ -288,7 +288,7 @@ func persistPendingVerify(ctx context.Context, r *ProgramRuntime, run *programRu
 		SessionID:    run.tc.Identity.SessionID,
 		InvocationID: invID,
 		ProgramID:    run.root.Identity.ProgramID,
-		DestRel:      run.tc.Execution.PendingSaveAs,
+		DestRel:      run.tc.Execution.SaveAs,
 		ScratchDir:   run.tc.Host.SessionScratchDir,
 		MetaDir:      run.tc.Host.SessionScratchExportMetaDir,
 		SpillCeiling: int64(run.tc.Host.MaxToolSpillBytes),
@@ -312,7 +312,7 @@ func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun
 		SessionID:      run.tc.Identity.SessionID,
 		InvocationID:   invID,
 		ProgramID:      run.root.Identity.ProgramID,
-		DestRel:        run.tc.Execution.PendingSaveAs,
+		DestRel:        run.tc.Execution.SaveAs,
 		ScratchDir:     run.tc.Host.SessionScratchDir,
 		MetaDir:        run.tc.Host.SessionScratchExportMetaDir,
 		SpillCeiling:   int64(run.tc.Host.MaxToolSpillBytes),

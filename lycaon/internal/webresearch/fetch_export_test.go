@@ -170,15 +170,12 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	}
 
 	// 6. Full extracted document export (no offset/limit) saves full body with no inline body,
-	// records normalized SaveAsEffect on Effects.Out, and replays cleanly on the same tc.Invocation.ID!
+	// and replays cleanly on the same tc.Invocation.ID!
 	rawOut, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
-	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "$scratch/full.txt" {
-		t.Fatalf("expected normalized SaveAsEffect recorded on Effects.Out, got %+v", baseCtx.Effects.Out.SaveAsEffect)
-	}
 	if strings.Contains(rawOut, "line-of-extracted-document-content") {
 		t.Fatalf("inline response leaked exported body: %s", rawOut)
 	}

@@ -92,7 +92,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 
 	// 1. Preflight traversal refusal rejects before executing verify (0 persistent execution records).
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tool.Run)
+	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tools.WithSaveAs("verify", tool.Run))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ScratchExportInvalidDestination {
 		t.Fatalf("traversal err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
@@ -104,7 +104,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// 2. Single synchronous verify run exports JSON to scratch while preserving
 	// out.SourceRun execution receipt and conservative CustodyMixed (opaque subprocess).
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
+	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify save_as", err)
 	if capturedInvID == "" {
 		t.Fatalf("expected programtest to mint a host tc.Invocation.ID")
@@ -139,7 +139,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// bounded response without re-executing verify (persistent count stays 1) or recreating the file.
 	testutil.FailErr(t, "remove verify.json", os.Remove(filepath.Join(scratchDir, "verify.json")))
 	replayInvID = capturedInvID
-	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
+	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify save_as replay", err)
 	if replayed != raw {
 		t.Fatalf("replayed verify response differed:\ngot:  %s\nwant: %s", replayed, raw)
@@ -157,7 +157,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// response without re-executing verify (persistent count increments only once).
 	execBeforeLate := countExecutions()
 	replayInvID, curMaxSpill, curOut = "", 16, &tools.ToolInvocationOut{}
-	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify late publication failure must preserve original outcome", err)
 	if !strings.Contains(lateRaw, "verify-ok") || !strings.Contains(lateRaw, `"export_error"`) {
 		t.Fatalf("late publication failure lost original verify result or export_error: %s", lateRaw)
@@ -186,7 +186,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// Replay of the late-failed occurrence returns the recorded bounded outcome
 	// without re-executing verify.
 	replayInvID = capturedInvID
-	lateReplayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	lateReplayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tools.WithSaveAs("verify", tool.Run))
 	testutil.FailErr(t, "verify late failure replay", err)
 	if lateReplayed != lateRaw {
 		t.Fatalf("replayed late failure differed:\ngot:  %s\nwant: %s", lateReplayed, lateRaw)
@@ -205,7 +205,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		DeclaredCommand: func(string) string { return "sleep 5 &" },
 	}
 	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
-	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, bgTool.Run)
+	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, tools.WithSaveAs("verify", bgTool.Run))
 	testutil.FailErr(t, "background verify save_as", err)
 	var bgEnv struct {
 		ProgramID     string `json:"program_id"`
@@ -383,7 +383,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 				}
 				return nil
 			}
-			return verifyTool.Run(runCtx, callArgs, tc)
+			return tools.WithSaveAs("verify", verifyTool.Run)(runCtx, callArgs, tc)
 		})
 		return out, capturedInvID, err
 	}

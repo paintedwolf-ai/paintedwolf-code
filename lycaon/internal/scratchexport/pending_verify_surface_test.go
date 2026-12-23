@@ -10,16 +10,67 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type surfaceCtxKey struct{}
 
 type stubVerifyOriginLookup struct {
 	argsDigest string
+	err        error
 }
 
 func (s stubVerifyOriginLookup) VerifyReceiptOrigin(_ context.Context, _, _ string) (string, string, bool, error) {
-	return "verify", s.argsDigest, true, nil
+	return "verify", s.argsDigest, s.err == nil, s.err
+}
+
+// A finished check whose save cannot be looked up says so as a fault of the
+// host, never as a missing permission. Once the lookup works, it is saved.
+func TestPendingSaveSurvivesALookupThatFails(t *testing.T) {
+	ctx := t.Context()
+	unread := errors.New("database unavailable")
+	for name, broken := range map[string]func(*PendingVerifyCoordinator){
+		"folders": func(c *PendingVerifyCoordinator) {
+			c.SessionDirs = func(context.Context, string) (string, string, bool, error) { return "", "", false, unread }
+		},
+		"receipt": func(c *PendingVerifyCoordinator) { c.OriginLookup = stubVerifyOriginLookup{err: unread} },
+		"permission": func(c *PendingVerifyCoordinator) {
+			c.AuthorizeWrite = func(context.Context, string, scratch.Destination) error { return unread }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExportFixture(t)
+			coord := PendingVerifyCoordinator{
+				Service:        &Service{Publisher: f.publisher(4096)},
+				OriginLookup:   stubVerifyOriginLookup{argsDigest: "digest"},
+				SessionDirs:    func(context.Context, string) (string, string, bool, error) { return f.at.scratch, f.at.meta, true, nil },
+				AuthorizeWrite: func(context.Context, string, scratch.Destination) error { return nil },
+			}
+			testutil.FailErr(t, "bind the save", coord.PersistPending(ctx, PersistPendingRequest{
+				SessionID: testSession, InvocationID: "inv", ProgramID: "prog", DestRel: "check.json", ScratchDir: f.at.scratch, MetaDir: f.at.meta,
+			}))
+			settle := func(c PendingVerifyCoordinator) (reply struct {
+				Verdict string         `json:"verdict"`
+				Saved   *SavedSummary  `json:"saved"`
+				Error   *exportFailure `json:"export_error"`
+			}) {
+				raw := c.SettleByProgramID(ctx, testSession, "prog", "inv", SettledCheck{Raw: `{"verdict":"pass"}`})
+				testutil.FailErr(t, "decode reply", json.Unmarshal([]byte(raw), &reply))
+				return reply
+			}
+			faulty := coord
+			broken(&faulty)
+			if got := settle(faulty); got.Verdict != "pass" || got.Error == nil || got.Error.Code != ErrorCode(ErrAuthorityUnavailable).String() {
+				t.Fatalf("reply while the lookup fails: %+v", got)
+			}
+			if _, found := f.outcome("inv"); found {
+				t.Fatal("a failed lookup was recorded as the outcome")
+			}
+			if got := settle(coord); got.Saved == nil || got.Error != nil {
+				t.Fatalf("reply once the lookup works: %+v", got)
+			}
+		})
+	}
 }
 
 func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {

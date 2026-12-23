@@ -30,23 +30,10 @@ type VerifyTool struct {
 }
 
 func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-	saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-	if saveErr != nil {
-		return "", saveErr
-	}
-	if hasSaveAs {
-		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tc, "verify", saveAs)
-		if preErr != nil {
-			return "", preErr
-		}
-		if replayed != nil {
-			return tools.FormatReplayedSaveAs(replayed)
-		}
-		saveAs = effect.RelPath
-	}
+	saveAs := tc.Execution.SaveAs
 	if item, ok := args["objective_id"].(string); ok && item != "" {
 		raw, err := t.verifyObjective(ctx, item, args, tc)
-		if err != nil || !hasSaveAs {
+		if err != nil || saveAs == "" {
 			return raw, err
 		}
 		return publishVerifySaveAs(ctx, tc, saveAs, raw)
@@ -75,11 +62,8 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 		program["command"] = declared
 	}
 	tc.Execution.VerificationCheck = true
-	if hasSaveAs {
-		tc.Execution.PendingSaveAs = saveAs
-	}
 	raw, err := t.Programs.Run(ctx, "verify", program, tc)
-	if err != nil || !hasSaveAs {
+	if err != nil || saveAs == "" {
 		return raw, err
 	}
 	return publishVerifySaveAs(ctx, tc, saveAs, raw)

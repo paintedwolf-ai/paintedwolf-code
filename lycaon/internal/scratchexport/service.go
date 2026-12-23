@@ -117,7 +117,7 @@ func (s *Service) Refuse(ctx context.Context, req ServiceRequest, cause error) (
 		return ExportOutcome{}, err
 	}
 	defer unlock()
-	refuse := func(context.Context, scratch.Destination) error { return cause }
+	refuse := func(context.Context, scratch.Destination) error { return refusal{cause} }
 	outcome, settled, err := s.Publisher.settleRecorded(ctx, at, intent.SessionID, intent.InvocationID, refuse)
 	if settled {
 		return outcome, nil

@@ -3,16 +3,15 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"strings"
+	"errors"
+	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,7 +21,6 @@ type scratchWriteAuthority struct {
 	database *db.Store
 	sessions *sessionstore.Repositories
 	policy   toolpolicy.Engine
-	tasks    *worker.SQLQueue
 }
 
 func (b *serveBuilder) scratchWrites() scratchWriteAuthority {
@@ -30,61 +28,53 @@ func (b *serveBuilder) scratchWrites() scratchWriteAuthority {
 	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Guards != nil {
 		authority.policy = b.sessions.Manager.Coordinator.Guards.Policy()
 	}
-	if b.workerRuntime != nil {
-		authority.tasks = b.workerRuntime.Queue
-	}
 	return authority
 }
 
 // authorize requires an Agent mode root and an offered write. A worker also
-// needs a task with write scope.
-func (a scratchWriteAuthority) authorize(ctx context.Context, sessionID string, dest scratch.Destination) error {
-	if _, err := scratch.NormalizeDestination(dest.RelPath); err != nil {
-		return err
-	}
+// needs a task with write scope. ErrWriteNotAuthorized is the only refusal: any
+// other error means that the answer could not be read.
+func (a scratchWriteAuthority) authorize(ctx context.Context, sessionID string, _ scratch.Destination) error {
 	if a.sessions == nil || a.sessions.Sessions == nil {
 		return scratchexport.ErrWriteNotAuthorized
 	}
-	rootAuth, err := a.sessions.ResolveEffectiveMode(ctx, sessionID)
-	if err != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != wire.SessionModeAgent {
-		return scratchexport.ErrWriteNotAuthorized
+	if err := toolcontext.RequireAgentRoot(ctx, a.sessions, sessionID); err != nil {
+		return err
 	}
 	sess, err := a.sessions.Sessions.Get(ctx, sessionID)
-	if err != nil || sess == nil {
+	switch {
+	case errors.Is(err, sessionstore.ErrSessionNotFound):
 		return scratchexport.ErrWriteNotAuthorized
+	case err != nil:
+		return fmt.Errorf("read session: %w", err)
 	}
-	profileID := prompts.CoordinatorProfileID
-	if sess.IsWorkerChild() {
-		resolved, pErr := prompts.ToolProfileForAgent(sess.AgentType)
-		if pErr != nil {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		profileID = resolved
+	allowed, err := toolpolicy.SessionMayWriteScratch(ctx, a.policy, sess, "")
+	if err != nil {
+		return fmt.Errorf("read scratch write policy: %w", err)
 	}
-	if !toolpolicy.IsScratchWriteAllowed(ctx, a.policy, sess, profileID) {
-		return scratchexport.ErrWriteNotAuthorized
+	if allowed && sess.IsWorkerChild() {
+		allowed, err = a.workerHasWriteScope(ctx, sessionID)
 	}
-	if sess.IsWorkerChild() {
-		if !toolpolicy.IsOperationVisible(ctx, a.policy, sess, "write") {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		if a.database == nil {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		job, jobErr := db.New(a.database).GetLatestWorkerJobByChildSession(ctx, sql.NullString{String: sessionID, Valid: true})
-		if jobErr != nil || strings.TrimSpace(job.ID) == "" || !job.ScopeJson.Valid || strings.TrimSpace(job.ScopeJson.String) == "" {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		var scope wire.TaskScope
-		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson.String), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-		if a.tasks != nil {
-			task, found, taskErr := a.tasks.ReadTask(ctx, job.ID)
-			if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
-				return scratchexport.ErrWriteNotAuthorized
-			}
-		}
+	if err == nil && !allowed {
+		err = scratchexport.ErrWriteNotAuthorized
 	}
-	return nil
+	return err
+}
+
+func (a scratchWriteAuthority) workerHasWriteScope(ctx context.Context, sessionID string) (bool, error) {
+	if a.database == nil {
+		return false, nil
+	}
+	job, err := db.New(a.database).GetLatestWorkerJobByChildSession(ctx, sql.NullString{String: sessionID, Valid: true})
+	if db.IsNoRows(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read worker task: %w", err)
+	}
+	var scope wire.TaskScope
+	if err := db.UnmarshalJSON(job.ScopeJson, &scope); err != nil {
+		return false, fmt.Errorf("read scope of worker task %q: %w", job.ID, err)
+	}
+	return scope.Normalized().IsWrite(), nil
 }

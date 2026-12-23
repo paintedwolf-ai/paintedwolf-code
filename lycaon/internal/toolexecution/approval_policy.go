@@ -193,7 +193,7 @@ func filesFromArgs(tool string, args map[string]any, declared []string, native *
 // for pre-invoke approval, grant matching, and audit recording using the shared
 // scratchexport destination contract. Invalid destinations never gain an
 // accepted target identity.
-func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
+func saveAsApprovalTarget(args map[string]any) (string, bool) {
 	if args == nil {
 		return "", false
 	}
@@ -201,11 +201,8 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 	if !ok || raw == "" {
 		return "", false
 	}
-	effect, err := scratch.BuildDestinationEffect(tool, raw)
-	if err != nil || effect.NormalizedPath == "" {
-		return "", false
-	}
-	return effect.NormalizedPath, true
+	dest, err := scratch.NormalizeDestination(raw)
+	return dest.DisplayPath, err == nil
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -215,7 +212,7 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 // or without an owner-bound projection.
 func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcontract.BoundOperation) []hitl.NativePathTarget {
 	targets := ownerPathTargets(tool, args, native)
-	if dest, ok := saveAsApprovalTarget(tool, args); ok {
+	if dest, ok := saveAsApprovalTarget(args); ok {
 		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
 	}
 	return targets

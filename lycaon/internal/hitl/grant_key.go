@@ -131,8 +131,8 @@ func grantIdentityArgs(tool string, args map[string]any) map[string]any {
 		out["capability_request"] = canonicalCapabilityRequest(request)
 	}
 	if rawSaveAs, ok := out[scratch.SaveAsArgName].(string); ok {
-		if effect, err := scratch.BuildDestinationEffect(tool, rawSaveAs); err == nil {
-			out[scratch.SaveAsArgName] = effect.NormalizedPath
+		if dest, err := scratch.NormalizeDestination(rawSaveAs); err == nil {
+			out[scratch.SaveAsArgName] = dest.DisplayPath
 		}
 	}
 	return out
