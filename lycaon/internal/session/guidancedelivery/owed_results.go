@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -204,22 +205,13 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
-		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, notice.Envelope, view)
-		for cut := 0; err == nil && limit > 0 && len(rendered.Text) > limit && notice.Shortened != nil; {
-			longer := len(rendered.Text)
-			cut += longer - limit
-			var envelope anchor.Envelope
-			envelope, entries[i].Covers = notice.Shortened(cut)
-			rendered, err = m.anchors.Render(ctx, sessionID, notice.Anchor, envelope, view)
-			if len(rendered.Text) >= longer && len(entries[i].Covers) == 1 {
-				break
-			}
-		}
+		msg, shows, err := m.owedMessage(ctx, sessionID, notice, view, limit)
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
-		msg := hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
-		msg.WorkerID = notice.WorkerJob
+		if shows != nil {
+			entries[i].Covers = shows
+		}
 		msgs = append(msgs, msg)
 		if notice.Shown != nil {
 			shown = append(shown, notice.Shown)
@@ -244,6 +236,36 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 		done()
 	}
 	return nil
+}
+
+// owedMessage renders the notice within limit, when the notice can leave
+// something out. shows names the rows a shortened message still accounts for.
+func (m *Service) owedMessage(ctx context.Context, sessionID string, notice OwedNotice, view kick.CoordinatorKickRenderContext, limit int) (msg api.Message, shows []owedresults.Occurrence, err error) {
+	render := func(envelope anchor.Envelope) error {
+		rendered, err := m.anchors.Render(ctx, sessionID, notice.Anchor, envelope, view)
+		if err != nil {
+			return err
+		}
+		msg = hostKickMessage(uuid.NewString(), notice.Anchor.String(), rendered.Text, rendered.Parts, time.Now().UTC())
+		msg.WorkerID = notice.WorkerJob
+		return nil
+	}
+	if err := render(notice.Envelope); err != nil || limit <= 0 || notice.Shortened == nil {
+		return msg, nil, err
+	}
+	for cut := 0; !transcript.ProjectsWithin(msg, limit); {
+		size := transcript.ProjectedBytes(msg)
+		cut += size - limit
+		var envelope anchor.Envelope
+		envelope, shows = notice.Shortened(cut)
+		if err := render(envelope); err != nil {
+			return msg, nil, err
+		}
+		if len(shows) == 1 && transcript.ProjectedBytes(msg) >= size {
+			break
+		}
+	}
+	return msg, shows, nil
 }
 
 func withoutSources(rows []owedresults.Row, sources map[owedresults.Kind][]string) []owedresults.Row {
