@@ -29,7 +29,7 @@ func orderProject(t *testing.T) string {
 	}
 	padding := strings.Repeat("# "+strings.Repeat("x", 1<<10)+"\n", 95)
 	write("go.mod", "module example.org/app\ngo 1.25.0\nrequire example.org/lib v1.2.3\n")
-	write("app.go", "package main\nimport \"example.org/lib/api\"\nvar _ = api.Value\n")
+	write("app.go", "package main\nimport \"example.org/lib\"\nvar _ = lib.Value\n")
 	for i := range 20 {
 		write(fmt.Sprintf("m%02d.py", i), fmt.Sprintf("def shared(): pass\ndef removed_%d(): pass\n%s", i, padding))
 	}
@@ -90,6 +90,9 @@ func TestDatabaseAnswersIgnoreEarlierQueries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			enough := ask(t, 64<<20, q)
+			if name == "package evidence" && !strings.Contains(enough, "v1.2.3") {
+				t.Fatalf("no evidence of the required package: %s", enough)
+			}
 			// Room for a few files, and for a few beside an open repository.
 			for _, state := range []int64{400 << 10, 1400 << 10} {
 				want := ask(t, state, q)
