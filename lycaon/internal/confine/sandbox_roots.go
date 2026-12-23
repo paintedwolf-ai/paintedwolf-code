@@ -56,10 +56,9 @@ func SandboxRoots(req Request) ([]SandboxRoot, bool) {
 			if !rules.Verdict(AccessRead, path).Allowed {
 				continue
 			}
-			for _, access := range []FilesystemAccess{AccessRead, AccessWrite} {
-				if rules.Verdict(access, path).Allowed {
-					out = append(out, SandboxRoot{Path: path, Access: access, Source: opened.source})
-				}
+			out = append(out, SandboxRoot{Path: path, Access: AccessRead, Source: opened.source})
+			if rules.Verdict(AccessWrite, path).Allowed {
+				out = append(out, SandboxRoot{Path: path, Access: AccessWrite, Source: opened.source})
 			}
 		}
 	}

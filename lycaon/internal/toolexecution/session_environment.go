@@ -31,19 +31,20 @@ func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.Too
 	routes := confine.SupportedRoutes()
 	var out []capabilitygrants.Standing
 	for _, field := range toolcontract.CapabilityRequestFields() {
+		capability, _ := toolcontract.CapabilityForRequestField(field)
 		standing := capabilitygrants.Standing{Field: field, State: capabilitygrants.StateRequestable, Scope: live[field]}
-		if held[field] {
+		if held&capability != 0 {
 			standing.Scope = capabilitygrants.WiderScope(hitl.ApprovalGrantScopeOnce, standing.Scope)
 		}
 		if standing.Scope != "" {
 			standing.State = capabilitygrants.StateGranted
 		}
-		if !routeSupports(routes, field) || standing.Scope == "" && !slices.Contains(offered, field) {
+		if !routeSupports(routes, capability) || standing.Scope == "" && !slices.Contains(offered, field) {
 			standing.State, standing.Scope = capabilitygrants.StateUnsupported, ""
 			out = append(out, standing)
 			continue
 		}
-		verdict, err := e.executionVerdict(ctx, tc, field)
+		verdict, err := e.executionVerdict(ctx, tc, capability)
 		if err != nil {
 			return nil, err
 		}
@@ -60,41 +61,46 @@ func (e *ProcessAuthority) CapabilityStandings(ctx context.Context, tc tools.Too
 
 // executionVerdict is policy's answer to a command that requests one
 // execution capability, or nil for a field whose answer needs a target.
-func (e *ProcessAuthority) executionVerdict(ctx context.Context, tc tools.ToolContext, field string) (*hitl.ApprovalResult, error) {
-	tc.Execution.ProcessControl = field == "process_control"
-	tc.Execution.CredentialStore = field == "credential_store"
-	tc.Execution.HostExecution = field == "host_execution"
+func (e *ProcessAuthority) executionVerdict(ctx context.Context, tc tools.ToolContext, capability toolcontract.Capability) (*hitl.ApprovalResult, error) {
+	tc.Execution.ProcessControl = capability == toolcontract.CapabilityProcessControl
+	tc.Execution.CredentialStore = capability == toolcontract.CapabilityCredentialStore
+	tc.Execution.HostExecution = capability == toolcontract.CapabilityHostExecution
 	if !tc.Execution.ProcessControl && !tc.Execution.CredentialStore && !tc.Execution.HostExecution {
 		return nil, nil
 	}
 	return e.Approvals.evaluatePreSpawn(ctx, e.executionCapabilityAction(ctx, "command", map[string]any{}, tc))
 }
 
-// callCapabilities names the fields this call's own boundary already carries.
-func callCapabilities(tc tools.ToolContext, req confine.Request) map[string]bool {
-	return map[string]bool{
-		"host_resources":   len(tc.Host.HostResources) > 0,
-		"socket_paths":     len(req.SocketGrants) > 0,
-		"process_control":  req.ProcessControl || tc.ObservesHostProcesses(),
-		"credential_store": req.CredentialStore,
-		"host_execution":   req.HostExecution,
-		"direct_ip":        req.Egress == confine.EgressDirectIP,
-		"local_listen":     req.LocalListen,
-		"loopback_connect": req.LoopbackConnect,
-		"write_root":       len(req.GrantedWriteRoots)+len(req.GrantedWriteFiles) > 0,
-		"read_path":        len(req.GrantedReadRoots)+len(req.GrantedReadFiles) > 0,
+// callCapabilities gathers the capabilities this call's own boundary carries.
+func callCapabilities(tc tools.ToolContext, req confine.Request) toolcontract.Capability {
+	var held toolcontract.Capability
+	carry := func(present bool, capability toolcontract.Capability) {
+		if present {
+			held |= capability
+		}
 	}
+	carry(len(tc.Host.HostResources) > 0, toolcontract.CapabilityHostResource)
+	carry(len(req.SocketGrants) > 0, toolcontract.CapabilitySocket)
+	carry(req.ProcessControl || tc.ObservesHostProcesses(), toolcontract.CapabilityProcessControl)
+	carry(req.CredentialStore, toolcontract.CapabilityCredentialStore)
+	carry(req.HostExecution, toolcontract.CapabilityHostExecution)
+	carry(req.Egress == confine.EgressDirectIP, toolcontract.CapabilityDirectIP)
+	carry(req.LocalListen, toolcontract.CapabilityLocalListen)
+	carry(req.LoopbackConnect, toolcontract.CapabilityLoopbackConnect)
+	carry(len(req.GrantedWriteRoots)+len(req.GrantedWriteFiles) > 0, toolcontract.CapabilityWriteRoot)
+	carry(len(req.GrantedReadRoots)+len(req.GrantedReadFiles) > 0, toolcontract.CapabilityReadPath)
+	return held
 }
 
-// routeSupports reports whether this platform's boundary can carry a field.
+// routeSupports reports whether this platform's boundary can carry a capability.
 // Only host execution runs without one.
-func routeSupports(routes confine.RouteSupport, field string) bool {
-	switch field {
-	case "host_execution":
+func routeSupports(routes confine.RouteSupport, capability toolcontract.Capability) bool {
+	switch capability {
+	case toolcontract.CapabilityHostExecution:
 		return true
-	case "socket_paths":
+	case toolcontract.CapabilitySocket:
 		return routes.UnixSocketGrants
-	case "direct_ip":
+	case toolcontract.CapabilityDirectIP:
 		return routes.DirectIP
 	default:
 		return routes.ProcessSandbox
