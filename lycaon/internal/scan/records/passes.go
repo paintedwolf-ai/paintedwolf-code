@@ -212,7 +212,7 @@ func openCounts(scans []api.CodeScan) (map[string]int64, bool) {
 		if s.Status != api.CodeScanStatusComplete {
 			continue
 		}
-		if s.DetailPrunedAt != "" && s.FindingsCount > 0 {
+		if countsUnchecked(s) {
 			return nil, false
 		}
 		if len(s.Findings) == 0 {
