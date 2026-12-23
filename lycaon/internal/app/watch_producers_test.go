@@ -129,7 +129,8 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	reg.Authority.Roots[0] = root
 	reg.Owner.SessionID = "child-prod-1"
 	checkSource(reg, watch.AuthorityReasonJobMismatch)
-	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
+	services := worker.NewSQLServices(database, 1)
+	b.workerRuntime.Queue, b.workerRuntime.Tasks = services.Queue, services.Tasks
 	reg.Owner.Kind = watch.OwnerJob
 	reg.Owner.WorkerJobID = "job-p1"
 	checkSource(reg, watch.AuthorityReasonJobUnavailable)

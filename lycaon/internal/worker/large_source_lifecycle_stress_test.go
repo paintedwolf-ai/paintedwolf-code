@@ -80,7 +80,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != name {
 		t.Fatal("checkpoint scope differs from the single authored file")
 	}
-	service := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
+	service := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
 	started = time.Now()
 	result, err := service.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
 	t.Logf("promotion elapsed=%s", time.Since(started))
@@ -129,7 +129,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 		t.Fatalf("checkpoint entries = %d, published = %v, want >= %d", len(manifest.Entries), published, fileCount)
 	}
 
-	service := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
+	service := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: testbaseline.DataDir(t, fixture.db), Workspace: fixture.manager}
 
 	p1Start := time.Now()
 	prev1, err := service.PreviewForSession(t.Context(), "", completed.ID, "", nil)

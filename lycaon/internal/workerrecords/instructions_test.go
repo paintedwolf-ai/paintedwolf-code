@@ -29,12 +29,12 @@ func TestUnshownInstructionsOpenTheNextRound(t *testing.T) {
 	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, "job-1", "")
 
-	outstanding, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	outstanding, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "outstanding between rounds", err)
 	if len(outstanding.Messages) != 1 || outstanding.Messages[0].Seq != m1.Seq || outstanding.Messages[0].Body != "check the encoder too" {
 		t.Fatalf("outstanding = %+v", outstanding.Messages)
 	}
-	page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
+	page, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
 	testutil.FailErr(t, "page between rounds", err)
 	if len(page.Messages) != 0 {
 		t.Fatalf("stopped worker got a page: %+v", page.Messages)
@@ -47,7 +47,7 @@ func TestUnshownInstructionsOpenTheNextRound(t *testing.T) {
 		t.Fatalf("start = %+v", start)
 	}
 	// AdmitRound records no read; both opening instructions stay outstanding until read.
-	readsBefore, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	readsBefore, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after start", err)
 	if len(readsBefore) != 0 {
 		t.Fatalf("AdmitRound recorded reads: %+v", readsBefore)
@@ -59,19 +59,19 @@ func TestUnshownInstructionsOpenTheNextRound(t *testing.T) {
 	}
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("follow-up"), w.WorkerID, workerrecords.MessageSpec{Body: "keep the old test name"})
 	testutil.FailErr(t, "queue follow-up", err)
-	page, err = f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
+	page, err = f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
 	testutil.FailErr(t, "round 2 page", err)
 	if len(page.Messages) != 1 || page.Messages[0].Body != "keep the old test name" || page.Messages[0].RoundOrdinal != 2 {
 		t.Fatalf("round 2 page = %+v", page.Messages)
 	}
-	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+	_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{
 		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: start.InstructionSeq},
 		{WorkerID: w.WorkerID, Seq: page.Messages[0].Seq},
 	}, workerrecords.ReadSourcePresented, "resp-r2")
 	testutil.FailErr(t, "record round 2 reads", err)
 	f.settle(t, "job-2", "")
-	remaining, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	remaining, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "round 2 remaining outstanding", err)
 	if len(remaining.Messages) != 0 {
 		t.Fatalf("delivered instructions still outstanding: %+v", remaining.Messages)

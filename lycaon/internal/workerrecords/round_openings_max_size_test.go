@@ -136,7 +136,7 @@ func TestMaxSizeInstructionBacklogDrains(t *testing.T) {
 
 	opened := map[int64]int{}
 	for delivered := 0; ; delivered++ {
-		rem, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
+		rem, err := f.store.Messages.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{
 			Limit: workerrecords.MaxPageMessages, MaxBytes: 1 << 20,
 		})
 		testutil.FailErr(t, "list remaining", err)
@@ -153,12 +153,12 @@ func TestMaxSizeInstructionBacklogDrains(t *testing.T) {
 			opened[inst.Seq]++
 			refs = append(refs, workerrecords.MessageRef{WorkerID: w.WorkerID, Seq: inst.Seq})
 		}
-		_, err = f.store.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
+		_, err = f.store.Messages.RecordReads(t.Context(), child, refs, workerrecords.ReadSourcePresented, "resp-"+jobID)
 		testutil.FailErr(t, "record reads", err)
 		f.settle(t, jobID, "")
 	}
 
-	reads, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
+	reads, err := f.store.Messages.Reads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "final reads", err)
 	for _, seq := range sent {
 		if _, read := reads[seq]; !read || opened[seq] != 1 {

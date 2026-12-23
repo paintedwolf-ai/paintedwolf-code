@@ -143,7 +143,7 @@ func TestCrossSessionDenial(t *testing.T) {
 	wantErr(t, "message", err, workerrecords.ErrWorkerNotFound)
 	_, err = f.store.AccountResult(t.Context(), f.other, op("x-account"), "result-1")
 	wantErr(t, "account", err, workerrecords.ErrResultNotFound)
-	_, err = f.store.History(t.Context(), f.other, w.WorkerID, 0, 10)
+	_, err = f.store.Messages.History(t.Context(), f.other, w.WorkerID, 0, 10)
 	wantErr(t, "history", err, workerrecords.ErrWorkerNotFound)
 
 	self, err := f.store.Self(t.Context(), child)

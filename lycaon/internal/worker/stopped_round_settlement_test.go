@@ -61,7 +61,7 @@ func (f *settlementFixture) assertStopRecordedAt(t *testing.T, wantSeq int64) {
 
 func (f *settlementFixture) assertOutstanding(t *testing.T, want ...int64) {
 	t.Helper()
-	out, err := f.records.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
+	out, err := f.records.Messages.ListOutstanding(t.Context(), f.child, f.worker.WorkerID, workerrecords.OutstandingOptions{
 		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
 	})
 	testutil.FailErr(t, "outstanding", err)
@@ -197,7 +197,7 @@ func TestStoppedWorkerStaysStopped(t *testing.T) {
 		f.requestStop(t)
 		f.fence(t)
 		after := f.instruct(t, "after-stop", "screened after stop")
-		testutil.FailErr(t, "block instruction", f.records.RecordBlock(t.Context(), f.child, f.worker.WorkerID, after, workerrecords.BlockReasonScreened))
+		testutil.FailErr(t, "block instruction", f.records.Messages.RecordBlock(t.Context(), f.child, f.worker.WorkerID, after, workerrecords.BlockReasonScreened))
 		testutil.FailErr(t, "finish canceled", f.q.FinishCanceled(t.Context(), "job-1", nil))
 
 		f.assertNoNextRound(t, "")

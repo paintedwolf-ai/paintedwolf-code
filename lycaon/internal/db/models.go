@@ -1395,6 +1395,7 @@ type Projects struct {
 	StorageTier           string         `json:"storage_tier"`
 	PromotionResidualCode string         `json:"promotion_residual_code"`
 	PromotionResidualPath string         `json:"promotion_residual_path"`
+	SourceHistoryEpoch    string         `json:"source_history_epoch"`
 }
 
 type PromptAttachmentAdmissions struct {
@@ -1580,6 +1581,20 @@ type ScanIgnoreState struct {
 	AppliedAt     string `json:"applied_at"`
 }
 
+type ScanPassRootProofs struct {
+	PassID            string `json:"pass_id"`
+	RootID            string `json:"root_id"`
+	Incarnation       string `json:"incarnation"`
+	Operation         string `json:"operation"`
+	ResultDigest      string `json:"result_digest"`
+	InventoryRevision string `json:"inventory_revision"`
+	Audience          string `json:"audience"`
+	Complete          int64  `json:"complete"`
+	Withheld          int64  `json:"withheld"`
+	ProofDigest       string `json:"proof_digest"`
+	RecordedAt        string `json:"recorded_at"`
+}
+
 type ScanRunFacts struct {
 	ScanID                string `json:"scan_id"`
 	BaseSnapshotID        string `json:"base_snapshot_id"`
@@ -1656,12 +1671,14 @@ type SecurityAssessments struct {
 }
 
 type SecurityFullPasses struct {
-	ID            string `json:"id"`
-	CanonicalPath string `json:"canonical_path"`
-	ScannersJson  string `json:"scanners_json"`
-	Trigger       string `json:"trigger"`
-	RequestedAt   string `json:"requested_at"`
-	StartedAt     string `json:"started_at"`
+	ID                string `json:"id"`
+	CanonicalPath     string `json:"canonical_path"`
+	ScannersJson      string `json:"scanners_json"`
+	Trigger           string `json:"trigger"`
+	RequestedAt       string `json:"requested_at"`
+	StartedAt         string `json:"started_at"`
+	RequiredRootsJson string `json:"required_roots_json"`
+	StartOrder        int64  `json:"start_order"`
 }
 
 type SessionDeleteReclamations struct {
@@ -1944,6 +1961,8 @@ type SourceEffects struct {
 	Ordinal         int64          `json:"ordinal"`
 	WalkVisible     int64          `json:"walk_visible"`
 	CreatedTs       string         `json:"created_ts"`
+	Epoch           string         `json:"epoch"`
+	ChangeClass     string         `json:"change_class"`
 }
 
 type SourceFileRequests struct {

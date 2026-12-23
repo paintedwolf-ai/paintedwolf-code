@@ -60,7 +60,7 @@ func TestQueueWorkflowAdmissionContract(t *testing.T) {
 
 			q := NewSQLServices(testdbfixture.Open(t, "store.db"), 1).Queue
 			q.SetWorkflowDomains(domains)
-			prepare, lookup = q.PrepareEnqueue, q.Get
+			prepare, lookup = q.PrepareEnqueue, q.reads.Get
 
 			task := api.WorkerTask{
 				ID: "job", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,

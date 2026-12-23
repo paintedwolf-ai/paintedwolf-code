@@ -89,7 +89,7 @@ func TestPrerequisitesWaitForPromotedSuccessfulOutput(t *testing.T) {
 			t.Fatalf("claimed a blocked consumer: %+v, %v", claim, err)
 		}
 		for _, blocked := range []string{first, second} {
-			task, ok := q.Get(blocked)
+			task, ok := queueServices.Tasks.Get(blocked)
 			if !ok || task.Status != api.WorkerStatusPending {
 				t.Fatalf("blocked consumer %s: %+v", blocked, task)
 			}
@@ -127,7 +127,7 @@ func TestConsumerCapturesPrimaryAfterProducerPromotion(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", p.ID)
 	q := newTestQueueOnDatabase(database, 2)
 	q.Branches.SetProjectStore(projects)
-	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(q.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
+	q.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(db.DataDir(q.store.db), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 	producer := api.WorkerTask{ProjectID: p.ID, WorkspaceRootID: p.Roots[0].ID, WorkspacePath: canonical, ParentSessionID: "parent", AgentType: "implementer", Prompt: "produce", Brief: "produce", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	id, err := q.Enqueue(t.Context(), producer)
 	testutil.FailErr(t, "enqueue producer", err)
@@ -139,7 +139,7 @@ func TestConsumerCapturesPrimaryAfterProducerPromotion(t *testing.T) {
 		t.Fatalf("premature snapshot: %v", err)
 	}
 	testutil.FailErr(t, "land producer output", os.WriteFile(filepath.Join(canonical, "producer.go"), []byte("package producer\n"), 0600))
-	_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', merge_status='merged' WHERE id=?`, id)
+	_, err = q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', merge_status='merged' WHERE id=?`, id)
 	testutil.FailErr(t, "complete promoted producer", err)
 	branch, err := q.Branches.ClaimWorkerBranch(t.Context(), cid)
 	testutil.FailErr(t, "snapshot ready consumer", err)
@@ -474,7 +474,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 			}
 			return out, err
 		},
-		Jobs: q,
+		Jobs: q.reads,
 		Notify: func(_ context.Context, _, consumer, _, reason string) {
 			notices = append(notices, consumer+":"+reason)
 		},
@@ -715,14 +715,14 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	}
 
 	// 2. PrerequisitePending
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.Get, api.WorkerTask{AfterWorkers: []string{firstJobID}})
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)
 	}
 
-	// 3. WorkerPrerequisiteStates via Queue.Get (jobstate.Reader.FromRow)
-	depTask, ok := q.Get(depID)
+	// 3. WorkerPrerequisiteStates via TaskReads.Get (jobstate.Reader.FromRow)
+	depTask, ok := q.reads.Get(depID)
 	if !ok || len(depTask.Dependencies) != 1 {
 		t.Fatalf("dependent task = %+v, ok=%v", depTask, ok)
 	}
@@ -945,14 +945,14 @@ func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, record
 	if gotReady != wantReady {
 		t.Fatalf("NextPendingWorkerJob ready=%v (id=%q err=%v), want %v", gotReady, row.ID, err, wantReady)
 	}
-	dep, ok := q.Get(depID)
+	dep, ok := q.reads.Get(depID)
 	if !ok || len(dep.Dependencies) != 1 {
 		t.Fatalf("dep = %+v, ok=%v", dep, ok)
 	}
 	if dep.Dependencies[0].State != wantDepState {
 		t.Fatalf("dep.Dependencies[0].State = %q, want %q", dep.Dependencies[0].State, wantDepState)
 	}
-	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.Get, *dep)
+	pending, err := workerops.PrerequisitePending(t.Context(), records.ProducerStateForJob, q.reads.Get, *dep)
 	testutil.FailErr(t, "PrerequisitePending", err)
 	if pending != !wantReady {
 		t.Fatalf("PrerequisitePending = %v, want %v", pending, !wantReady)

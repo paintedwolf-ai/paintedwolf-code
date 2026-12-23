@@ -61,6 +61,7 @@ type scriptedHarness struct {
 	sessions  *store.Repositories
 	parent    *api.Session
 	queue     *worker.SQLQueue
+	tasks     *worker.TaskReads
 	manager   *workspace.Manager
 	ledger    *sourceledger.Store
 	decisions sessiondecisions.Store
@@ -88,7 +89,8 @@ func newScriptedHarness(t *testing.T, files map[string]string) *scriptedHarness 
 	parent, err := h.sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{WorkspaceRootID: attached.Roots[0].ID}, attached.ID)
 	testutil.FailErr(t, "create parent", err)
 	h.parent = parent
-	h.queue = worker.NewSQLServices(database, 8).Queue
+	services := worker.NewSQLServices(database, 8)
+	h.queue, h.tasks = services.Queue, services.Tasks
 	h.ledger = sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{})
 	h.queue.Branches.SetBaselineStore(h.ledger.Baselines)
 	h.queue.Branches.SetProjectStore(h.projects)
@@ -111,7 +113,7 @@ func (h *scriptedHarness) workers() *Workers {
 		body, err := os.ReadFile(filepath.Join(h.root, path))
 		return "read#1", string(body), err
 	}
-	controller, err := NewWorkers(h.data, h.sessions, h.queue, h.queue.Branches, verify, read, h.decisions, h.fallback)
+	controller, err := NewWorkers(h.data, h.sessions, h.queue, h.tasks, h.queue.Branches, verify, read, h.decisions, h.fallback)
 	testutil.FailErr(h.t, "create workers", err)
 	return controller
 }
@@ -143,7 +145,7 @@ func (h *scriptedHarness) outcome(jobID string) Outcome {
 
 func (h *scriptedHarness) promote(jobID string) string {
 	h.t.Helper()
-	service := &worker.MergeService{Queue: h.queue, Branches: h.queue.Branches, Store: worker.NewSQLStore(h.database), Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), SourceLedger: h.ledger, SourceHistory: h.ledger.Walk}
+	service := &worker.MergeService{Queue: h.tasks, Branches: h.queue.Branches, Store: worker.NewSQLStore(h.database), Projects: h.projects, Workspace: h.manager, DataDir: h.t.TempDir(), SourceLedger: h.ledger, SourceHistory: h.ledger.Walk}
 	promoted, err := service.PromoteOverlay(h.t.Context(), h.parent.ID, jobID, api.PromoteOverlayInput{})
 	testutil.FailErr(h.t, "promote", err)
 	if promoted.Status != api.WorkerMergeStatusMerged {
@@ -158,7 +160,7 @@ func TestScriptedContinuationResumesTheSeededChildAndSurvivesRestart(t *testing.
 	h := newScriptedHarness(t, map[string]string{"app.py": "baseline"})
 	setup := Setup{Overlays: []Overlay{{Label: "Change", ResultStatus: "partial", Files: map[string]string{"app.py": "partial"},
 		Script: &WorkerScript{Stages: []WorkerStage{{Kind: StageComplete, Files: map[string]string{"app.py": "complete"}, Verify: "checks"}}}}}}
-	evidence, err := Prepare(t.Context(), h.queue, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
+	evidence, err := Prepare(t.Context(), h.queue, h.tasks, h.queue.Branches, h.sessions.Sessions, h.parent, h.attached.Roots[0], h.sessions.Transcript, setup, nil)
 	testutil.FailErr(t, "prepare partial return", err)
 	seed := evidence.Overlays[0]
 	testutil.FailErr(t, "install", h.workers().Install(h.parent.ID, setup, evidence))
@@ -212,7 +214,7 @@ func TestScriptedDispatchIsKeyedByDeclaredScopeAndSettlesOffPlanWork(t *testing.
 	claimed := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, []string{"app.py"})
 	result, err := controller.Execute(t.Context(), *claimed, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "execute planned dispatch", err)
-	bound, ok := h.queue.Get(claimed.ID)
+	bound, ok := h.tasks.Get(claimed.ID)
 	if !ok || bound.ChildSessionID == "" {
 		t.Fatal("dispatch did not bind a child session")
 	}
@@ -254,7 +256,7 @@ func TestScriptedDispatchIsKeyedByDeclaredScopeAndSettlesOffPlanWork(t *testing.
 		t.Fatalf("unplanned dispatch: %v", err)
 	}
 	// Child identity connects the failure receipt to the coordinator's worker summary.
-	if bound, _ := h.queue.Get(unplanned.ID); bound.ChildSessionID == "" || h.outcome(unplanned.ID).ChildSessionID != bound.ChildSessionID {
+	if bound, _ := h.tasks.Get(unplanned.ID); bound.ChildSessionID == "" || h.outcome(unplanned.ID).ChildSessionID != bound.ChildSessionID {
 		t.Fatalf("unplanned dispatch settled without a bound child: %+v", h.outcome(unplanned.ID))
 	}
 	if h.fallback.calls != 0 {
@@ -273,7 +275,7 @@ func TestScriptedDecisionSuspendsThenDeliversTheAnsweredOutcome(t *testing.T) {
 	claimed := h.dispatch("", api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}}, nil)
 	result, err := controller.Execute(t.Context(), *claimed, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "execute decision stage", err)
-	bound, _ := h.queue.Get(claimed.ID)
+	bound, _ := h.tasks.Get(claimed.ID)
 	decision, ok, err := h.decisions.Get(t.Context(), bound.ChildSessionID)
 	testutil.FailErr(t, "load decision", err)
 	if !ok || decision.WorkerID != claimed.ID || result.Status != string(api.WorkerSummaryStatusNeedsDecision) || len(decision.Options) != 2 {
@@ -282,7 +284,7 @@ func TestScriptedDecisionSuspendsThenDeliversTheAnsweredOutcome(t *testing.T) {
 	claimed.ChildSessionID = bound.ChildSessionID
 	completed, err := h.queue.Complete(t.Context(), claimed, result)
 	testutil.FailErr(t, "suspend job", err)
-	held, _ := h.queue.Get(claimed.ID)
+	held, _ := h.tasks.Get(claimed.ID)
 	if !completed || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("job was not held for its decision: %+v", held)
 	}

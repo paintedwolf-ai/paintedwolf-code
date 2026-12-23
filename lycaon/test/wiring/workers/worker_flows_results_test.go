@@ -33,7 +33,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	f.wantPrimary("long.go", "package long\n")
 
 	unread := func() int {
-		n, err := f.h.Workers.Records.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
+		n, err := f.h.Workers.Records.Messages.UnreadCoordinatorCount(f.ctx, f.actor, failed.Worker.ID)
 		testutil.FailErr(t, "unread count", err)
 		return n
 	}
