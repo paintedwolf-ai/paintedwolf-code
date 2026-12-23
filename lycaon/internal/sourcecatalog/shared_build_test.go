@@ -85,7 +85,7 @@ func TestQueuedBuildTakesTheUrgencyOfItsReaders(t *testing.T) {
 						done := make(chan error, 1)
 						read := func() {
 							go func() {
-								_, err := joinBuild(ctx, catalog, "project", []Root{{ID: "root", Path: paths[reader]}})
+								_, err := catalog.Snapshot(ctx, "project", []Root{{ID: "root", Path: paths[reader]}})
 								done <- err
 							}()
 							synctest.Wait()

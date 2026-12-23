@@ -50,7 +50,7 @@ func TestCatalogCoalescesConcurrentColdReaders(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			snapshot, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+			snapshot, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 			if err != nil {
 				errs <- err
 				return
@@ -100,7 +100,7 @@ func TestCatalogSnapshotCancelDoesNotAbortInFlightBuild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		_, err := joinBuild(ctx, catalog, "p1", []Root{{ID: "r1", Path: root}})
+		_, err := catalog.Snapshot(ctx, "p1", []Root{{ID: "r1", Path: root}})
 		errCh <- err
 	}()
 	<-started
@@ -110,7 +110,7 @@ func TestCatalogSnapshotCancelDoesNotAbortInFlightBuild(t *testing.T) {
 	}
 	close(waiterCanceled)
 	close(release)
-	ready, err := joinBuild(context.Background(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	ready, err := catalog.Snapshot(context.Background(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "join surviving catalog build", err)
 	if ready.State != StateReady {
 		t.Fatalf("catalog state = %q, want ready", ready.State)
@@ -153,7 +153,7 @@ func TestCatalogCurrentStartsColdGenerationWithoutWaiting(t *testing.T) {
 		t.Fatal("cold catalog build did not start")
 	}
 	close(release)
-	ready, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	ready, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "join catalog generation", err)
 	if ready.State != StateReady {
 		t.Fatalf("catalog state = %q, want ready", ready.State)
@@ -178,7 +178,7 @@ func TestCatalogSnapshotServesAContinuouslyWrittenRoot(t *testing.T) {
 		}, nil
 	}
 
-	snapshot, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	snapshot, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "snapshot continuously written root", err)
 
 	if snapshot.State != StateReady {
@@ -215,7 +215,7 @@ func TestCatalogSnapshotRebuildsAfterServingAMovingGeneration(t *testing.T) {
 		return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...)}, nil
 	}
 
-	moving, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	moving, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "first snapshot", err)
 	if !moving.Moving {
 		t.Fatal("first snapshot should be moving")
@@ -232,7 +232,7 @@ func TestCatalogSnapshotRebuildsAfterServingAMovingGeneration(t *testing.T) {
 	}
 
 	settled = true
-	pinned, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	pinned, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "second snapshot", err)
 	if pinned.Moving {
 		t.Fatal("snapshot.Moving = true after the tree settled")
@@ -254,9 +254,9 @@ func TestCatalogSharesPerRootGenerationsAcrossRequestShapes(t *testing.T) {
 		return baseBuild(ctx, roots, walkPolicy{})
 	}
 
-	_, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "a", Path: rootA}})
+	_, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "a", Path: rootA}})
 	testutil.FailErr(t, "build single root", err)
-	combined, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "a", Path: rootA}, {ID: "b", Path: rootB}})
+	combined, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "a", Path: rootA}, {ID: "b", Path: rootB}})
 	testutil.FailErr(t, "build combined roots", err)
 	if got := builds.Load(); got != 2 {
 		t.Fatalf("catalog builds = %d, want one build per physical root", got)
@@ -276,7 +276,7 @@ func TestCatalogBuildsSortedListingsAndBreadthFirstDirectories(t *testing.T) {
 	}
 
 	catalog := New()
-	snapshot, err := joinBuild(t.Context(), catalog, "p1", []Root{{ID: "r1", Path: root}})
+	snapshot, err := catalog.Snapshot(t.Context(), "p1", []Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "build catalog", err)
 	listing, ok := snapshot.Listing("r1", ".")
 	if !ok || len(listing) != 3 {
@@ -303,9 +303,9 @@ func TestCatalogSingleRootSnapshotReusesPublishedGeneration(t *testing.T) {
 	catalog := New()
 	roots := []Root{{ID: "r1", Path: root}}
 
-	first, err := joinBuild(t.Context(), catalog, "p1", roots)
+	first, err := catalog.Snapshot(t.Context(), "p1", roots)
 	testutil.FailErr(t, "build catalog", err)
-	second, err := joinBuild(t.Context(), catalog, "p1", roots)
+	second, err := catalog.Snapshot(t.Context(), "p1", roots)
 	testutil.FailErr(t, "read catalog", err)
 	if len(first.Entries) == 0 || len(second.Entries) == 0 {
 		t.Fatal("catalog generation has no entries")
@@ -321,9 +321,9 @@ func TestCatalogCoalescesAndRefreshesInvalidatedGeneration(t *testing.T) {
 	catalog := New()
 	roots := []Root{{ID: "r1", Path: root}}
 
-	first, err := joinBuild(context.Background(), catalog, "p1", roots)
+	first, err := catalog.Snapshot(context.Background(), "p1", roots)
 	testutil.FailErr(t, "build first generation", err)
-	second, err := joinBuild(context.Background(), catalog, "p1", roots)
+	second, err := catalog.Snapshot(context.Background(), "p1", roots)
 	testutil.FailErr(t, "read cached generation", err)
 	if second.Revision != first.Revision {
 		t.Fatalf("cached revision = %d, want %d", second.Revision, first.Revision)
@@ -331,7 +331,7 @@ func TestCatalogCoalescesAndRefreshesInvalidatedGeneration(t *testing.T) {
 
 	testutil.FailErr(t, "write second file", os.WriteFile(filepath.Join(root, "second.txt"), []byte("2"), 0o644))
 	catalog.InvalidateRoot(root)
-	refreshed, err := joinBuild(context.Background(), catalog, "p1", roots)
+	refreshed, err := catalog.Snapshot(context.Background(), "p1", roots)
 	testutil.FailErr(t, "refresh generation", err)
 	if refreshed.Revision <= first.Revision {
 		t.Fatalf("refreshed revision = %d, want > %d", refreshed.Revision, first.Revision)
@@ -347,7 +347,7 @@ func TestCatalogKeepsLastReadyGenerationWhenRefreshFails(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o644))
 	catalog := New()
 	roots := []Root{{ID: "r1", Path: root}}
-	ready, err := joinBuild(t.Context(), catalog, "p1", roots)
+	ready, err := catalog.Snapshot(t.Context(), "p1", roots)
 	testutil.FailErr(t, "build generation", err)
 
 	testutil.FailErr(t, "remove root", os.RemoveAll(root))
@@ -379,14 +379,14 @@ func TestScopedGenerationsDoNotEvictTheWholeRootGeneration(t *testing.T) {
 	catalog.scopedLimit = 2
 
 	wholeRoot := []Root{{ID: "r1", Path: root}}
-	_, err := joinBuild(t.Context(), catalog, "p1", wholeRoot)
+	_, err := catalog.Snapshot(t.Context(), "p1", wholeRoot)
 	testutil.FailErr(t, "build whole-root generation", err)
 	wholeRootKey := rootKey("p1", wholeRoot[0])
 
 	// More scoped tool calls than the scoped pool holds.
 	for i := range 6 {
 		scoped := []Root{{ID: "r1\x00src", Path: filepath.Join(root, "src"), Within: root}}
-		_, err := joinBuild(t.Context(), catalog, "p"+strings.Repeat("x", i+1), scoped)
+		_, err := catalog.Snapshot(t.Context(), "p"+strings.Repeat("x", i+1), scoped)
 		testutil.FailErr(t, "build scoped generation", err)
 	}
 
@@ -415,11 +415,11 @@ func TestByteBudgetTakesFromScopedGenerationsFirst(t *testing.T) {
 	catalog.byteBudget = 1
 
 	scoped := []Root{{ID: "r1\x00src", Path: filepath.Join(root, "src"), Within: root}}
-	_, err := joinBuild(t.Context(), catalog, "p1", scoped)
+	_, err := catalog.Snapshot(t.Context(), "p1", scoped)
 	testutil.FailErr(t, "build scoped generation", err)
 
 	wholeRoot := []Root{{ID: "r1", Path: root}}
-	_, err = joinBuild(t.Context(), catalog, "p1", wholeRoot)
+	_, err = catalog.Snapshot(t.Context(), "p1", wholeRoot)
 	testutil.FailErr(t, "build whole-root generation", err)
 
 	keys := catalog.recordKeys()
@@ -453,7 +453,7 @@ func TestStoppedRefreshLeavesTheRecordStaleNotFailed(t *testing.T) {
 		t.Fatal("a stopped build left the record fresh; nothing would rebuild it")
 	}
 
-	ready, err := joinBuild(t.Context(), catalog, "p1", roots)
+	ready, err := catalog.Snapshot(t.Context(), "p1", roots)
 	testutil.FailErr(t, "rebuild after a stopped refresh", err)
 	if ready.State != StateReady {
 		t.Fatalf("rebuild state = %q, want ready", ready.State)

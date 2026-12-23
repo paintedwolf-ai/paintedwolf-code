@@ -184,6 +184,12 @@ type snapshotOutcome struct {
 	err           error
 }
 
+// Snapshot returns a ready generation, joining an in-flight build when needed.
+func (c *Catalog) Snapshot(ctx context.Context, projectID string, roots []Root) (Snapshot, error) {
+	out := c.snapshot(ctx, projectID, roots, rebuildAlways)
+	return out.snapshot, out.err
+}
+
 // snapshot returns a ready generation under the given rebuild policy.
 func (c *Catalog) snapshot(ctx context.Context, projectID string, roots []Root, policy rebuildPolicy) snapshotOutcome {
 	if c == nil {

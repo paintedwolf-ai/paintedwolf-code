@@ -62,7 +62,7 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "pkg", "main.go"), []byte("package pkg\n"), 0o644))
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
-	_, err := catalog.Observe(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+	_, err := catalog.Snapshot(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 	testutil.FailErr(t, "warm catalog", err)
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
