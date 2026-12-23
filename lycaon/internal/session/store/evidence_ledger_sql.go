@@ -38,6 +38,7 @@ type storedLineRangesPayload struct {
 	MintedIn         string            `json:"minted_in,omitempty"`
 	Program          string            `json:"program,omitempty"`
 	HeldCall         string            `json:"held_call,omitempty"`
+	ResultAt         *int              `json:"result_at,omitempty"`
 }
 
 func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
@@ -63,6 +64,7 @@ func marshalEvidenceLineRanges(rec evidence.Record) (string, error) {
 		MintedIn:         rec.MintedIn,
 		Program:          rec.Program,
 		HeldCall:         rec.HeldCall,
+		ResultAt:         rec.ResultAt,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -101,12 +103,13 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 	rec.ArtifactID = payload.ArtifactID
 	rec.FrameIndex = payload.FrameIndex
 	rec.MintedWith, rec.MintedIn = payload.MintedWith, payload.MintedIn
-	rec.Program, rec.HeldCall = payload.Program, payload.HeldCall
+	rec.Program, rec.HeldCall, rec.ResultAt = payload.Program, payload.HeldCall, payload.ResultAt
 	return nil
 }
 
-// unmarshalEvidenceBody restores rec.Body from its content blob. Missing blob files
-// are tolerated so lost files do not break later turns.
+// unmarshalEvidenceBody restores the lines excerpts verify against from the
+// record's content blob. Missing blob files are tolerated so lost files do not
+// break later turns.
 func (s *sqlCore) unmarshalEvidenceBody(projectID, sha string, rec *evidence.Record) bool {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -141,6 +144,9 @@ func (s *sqlCore) unmarshalEvidenceBody(projectID, sha string, rec *evidence.Rec
 				"project_id", projectID, "handle", rec.Handle, "sha256", sha, "error", err)
 		}
 		return true
+	}
+	if rec.ResultAt != nil {
+		rec.Body, rec.ResultAt = rec.Body[:min(*rec.ResultAt, len(rec.Body))], nil
 	}
 	return false
 }

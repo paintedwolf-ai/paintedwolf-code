@@ -86,21 +86,31 @@ func (r relationReader) rootVisible(id string) bool {
 	return id == "" || roots == nil || roots[id]
 }
 
+// storedBody reads what a result said. resultAt is where that begins in the
+// stored entries.
+func (s *Service) storedBody(projectID, sha string, resultAt int64) ([]string, error) {
+	raw, err := contentblob.Read(contentblob.StoreFor(s.dataDir, projectID), sha)
+	if err != nil {
+		return nil, err
+	}
+	var body []string
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	return body[min(max(resultAt, 0), int64(len(body))):], nil
+}
+
 // recordedLines returns the physical lines of a stored body. retained is false
 // when the bytes were never stored, or are lost.
-func (s *Service) recordedLines(projectID, sha string) (lines []string, retained bool, err error) {
+func (s *Service) recordedLines(projectID, sha string, resultAt int64) (lines []string, retained bool, err error) {
 	if sha == "" {
 		return nil, false, nil
 	}
-	raw, err := contentblob.Read(contentblob.StoreFor(s.dataDir, projectID), sha)
+	body, err := s.storedBody(projectID, sha, resultAt)
 	if errors.Is(err, contentblob.ErrMissing) || errors.Is(err, contentblob.ErrDamaged) {
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
-	}
-	var body []string
-	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, false, err
 	}
 	return physicalLines(body), true, nil

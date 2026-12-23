@@ -1,6 +1,7 @@
 package recall_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -154,7 +155,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 	}
 	var before []taken
 	for i := range 4 {
-		message, handle := tr.deliver(t, coordinatorSession, "fetch_url", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
+		message, handle := tr.deliver(t, coordinatorSession, "command", fmt.Sprintf("result %d\nsecond line\n\nlast of %d\n", i, i))
 		text, gaps := tr.lines(t, handle)
 		if len(text) != 4 || len(gaps) != 0 {
 			t.Fatalf("%s = %q with gaps %v, want its four lines", handle, text, gaps)
@@ -200,7 +201,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 
 	tr.rewind(t, before[2].message)
 	check("a rewind", 2)
-	_, next := tr.deliver(t, coordinatorSession, "fetch_url", "something else\n")
+	_, next := tr.deliver(t, coordinatorSession, "command", "something else\n")
 	if slices.ContainsFunc(before, func(was taken) bool { return was.handle == next }) {
 		t.Errorf("the next result took the earlier handle %s", next)
 	}
@@ -217,7 +218,7 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 // One handle in several reachable sessions is refused until the session is named.
 func TestLinesNeverMixSessions(t *testing.T) {
 	tr := newTranscript(t)
-	_, own := tr.deliver(t, coordinatorSession, "fetch_url", "own\n")
+	_, own := tr.deliver(t, coordinatorSession, "command", "own\n")
 	if text, _ := tr.lines(t, own); !slices.Equal(text, []string{"own"}) {
 		t.Fatalf("own lines = %q", text)
 	}
@@ -225,7 +226,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 	if rows, _, err := tr.readers.ObservationLines(t.Context(), unpinned); err != nil || len(rows) != 1 {
 		t.Fatalf("a handle in one session = %v, %v, want its line", rows, err)
 	}
-	_, other := tr.deliver(t, workerSession, "fetch_url", "worker\n")
+	_, other := tr.deliver(t, workerSession, "command", "worker\n")
 	if other != own {
 		t.Fatalf("worker handle %s differs from %s; the case is not covered", other, own)
 	}
@@ -235,7 +236,7 @@ func TestLinesNeverMixSessions(t *testing.T) {
 		t.Fatalf("a handle in two sessions = %v, want session_id required", err)
 	}
 	// A result in a session this caller cannot reach makes nothing ambiguous.
-	tr.deliver(t, siblingSession, "fetch_url", "sibling\n")
+	tr.deliver(t, siblingSession, "command", "sibling\n")
 	worker := tr.bind(recordrelations.Topology{SessionID: workerSession, WorkerID: "w1", IsWorker: true})
 	rows, _, err := worker.ObservationLines(t.Context(), unpinned)
 	if err != nil || len(rows) != 1 || rows[0].Text != "worker" {
@@ -246,9 +247,9 @@ func TestLinesNeverMixSessions(t *testing.T) {
 // A body is stated incomplete when it was cut or its bytes are gone.
 func TestUnretainedBodyIsStated(t *testing.T) {
 	tr := newTranscript(t)
-	_, whole := tr.deliver(t, coordinatorSession, "fetch_url", "whole\n")
-	_, cut := tr.deliver(t, coordinatorSession, "fetch_url", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
-	_, lost := tr.deliver(t, coordinatorSession, "fetch_url", "lost\n")
+	_, whole := tr.deliver(t, coordinatorSession, "command", "whole\n")
+	_, cut := tr.deliver(t, coordinatorSession, "command", strings.Repeat("line\n", evidence.EvidenceCaptureBodyCapBytes/5+10))
+	_, lost := tr.deliver(t, coordinatorSession, "command", "lost\n")
 	_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET content_blob_sha256 = ? WHERE handle = ?`, strings.Repeat("0", 64), lost)
 	testutil.FailErr(t, "lose body", err)
 	want := map[string]bool{whole: true, cut: false, lost: false}
@@ -266,7 +267,7 @@ func TestUnretainedBodyIsStated(t *testing.T) {
 // it is incomplete.
 func TestHiddenRootWithholdsBody(t *testing.T) {
 	tr := newTranscript(t)
-	_, handle := tr.deliver(t, coordinatorSession, "fetch_url", "shown and hidden\n")
+	_, handle := tr.deliver(t, coordinatorSession, "command", "shown and hidden\n")
 	_, err := tr.db.ExecContext(t.Context(), `UPDATE evidence_records SET root_id = 'shown', path = 'a.go',
 		line_ranges = json_set(line_ranges, '$.path_roots', json('{"secret/b.go":"hidden"}')) WHERE handle = ?`, handle)
 	testutil.FailErr(t, "place result in two roots", err)
@@ -410,9 +411,8 @@ func TestHeldCallsNameTheirRecordedResult(t *testing.T) {
 	if !maps.Equal(got, want) || len(gaps) != 0 {
 		t.Errorf("held calls = %q, gaps %v, want %q", got, gaps, want)
 	}
-	text, _ := tr.lines(t, result)
-	if len(text) == 0 {
-		t.Error("the named result has no lines")
+	if text, gaps := tr.lines(t, result); strings.Join(text, "\n") != body || len(gaps) != 0 {
+		t.Errorf("the named result reads %q with gaps %v, want %q", text, gaps, body)
 	}
 	observed := tr.observations(t, map[string]any{"handle_id": result})[coordinatorSession+"/"+result]
 	if observed.Status != string(api.ToolResultOutcomeCompleted) || observed.CreatedAt != *rows["held-done"].SettledAt {
@@ -439,6 +439,50 @@ func TestHeldCallsNameTheirRecordedResult(t *testing.T) {
 	testutil.FailErr(t, "drop result", err)
 	if _, gaps = tr.held(t, tr.readers); len(gaps) != 1 || gaps[0].Subject != "held-done" {
 		t.Errorf("control: gaps = %v", gaps)
+	}
+}
+
+// What a held call settled with is kept by its record alone, so its lines hold
+// all of it, and excerpts verify against the same part as for a delivered result.
+func TestHeldResultKeepsItsWholeText(t *testing.T) {
+	tr := newTranscript(t)
+	runs := processStore(tr, "boot-1")
+	content := map[string]string{"summarize": `{"task":"the task","digest":"the digest"}`}
+	checked, unkept := 0, 0
+	for i, tool := range evidence.ActiveBinding().DeclaredToolNames() {
+		text := cmp.Or(content[tool], "first\n\nlast")
+		_, delivered := tr.deliver(t, workerSession, tool, text)
+		held := fmt.Sprint("held-", i)
+		run := start(t, runs, held, coordinatorSession)
+		handle, err := tr.st.Evidence.CommitHeldToolResult(t.Context(), coordinatorSession, tr.dataDir, tool, map[string]any{"path": "notes.txt"}, text, held)
+		testutil.FailErr(t, "record held "+tool, err)
+		if handle == "" {
+			continue
+		}
+		end(t, runs, run, processruns.Exited(true))
+		checked++
+		if lines, gaps := tr.lines(t, handle); strings.Join(lines, "\n") != text || len(gaps) != 0 {
+			t.Errorf("held %s reads %q with gaps %v, want %q", tool, lines, gaps, text)
+		}
+		cited := func(session, handle string) []string {
+			ledger, err := tr.st.Evidence.LoadLedger(t.Context(), session)
+			testutil.FailErr(t, "load ledger", err)
+			return ledger.Handles[handle].Body
+		}
+		want := cited(workerSession, delivered)
+		if got := cited(coordinatorSession, handle); !slices.Equal(got, want) {
+			t.Errorf("held %s verifies excerpts against %q, a delivered one against %q", tool, got, want)
+		}
+		if strings.Join(want, "\n") != text {
+			unkept++
+			// Control: a delivered record that keeps only a part says so.
+			if row := tr.observations(t, nil)[workerSession+"/"+delivered]; row.Complete != 0 {
+				t.Errorf("a delivered %s keeps %q and reads as complete", tool, want)
+			}
+		}
+	}
+	if checked == 0 || unkept == 0 {
+		t.Fatalf("checked %d tools, %d of which keep only a part; the case is not covered", checked, unkept)
 	}
 }
 

@@ -339,7 +339,12 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	if err := supersedePathsForRecord(ctx, qtx, sessionID, handle, rec, live); err != nil {
 		return "", content, err
 	}
-	inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, rec)
+	stored := rec
+	if source.heldCall != "" {
+		// No message keeps this result, so its record does.
+		stored = rec.WithResult(patched)
+	}
+	inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, stored)
 	if err != nil {
 		return "", content, err
 	}

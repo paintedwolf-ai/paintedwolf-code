@@ -29,6 +29,8 @@ type observation struct {
 	outcome, code                          string
 	heldCall, mintedWith, deliveredIn      string
 	exitCode                               sql.NullInt64
+	// resultAt is set when the stored body ends with the whole result.
+	resultAt sql.NullInt64
 
 	untrusted, truncated, verified bool
 	// removed: a tombstone names it. hostMade: the host recorded it itself,
@@ -86,7 +88,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 			COALESCE(json_extract(COALESCE(held.result,program.result),'$.outcome'),''), COALESCE(json_extract(COALESCE(held.result,program.result),'$.codes[0]'),''),
 			json_extract(COALESCE(held.result,program.result),'$.command_program.status_code'),
 			r.marks_untrusted, r.truncated, COALESCE(p.removed,0), COALESCE(p.verified,0),
-			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),''), r.delivered_in
+			COALESCE(json_extract(r.line_ranges,'$.held_call'),''), COALESCE(json_extract(r.line_ranges,'$.minted_with'),''), r.delivered_in, json_extract(r.line_ranges,'$.result_at')
 		FROM recorded r
 		LEFT JOIN held ON held.session_id = r.delivered_in AND held.handle = r.delivered_as
 		LEFT JOIN program ON program.program = r.program
@@ -106,7 +108,7 @@ func (r relationReader) recorded(ctx context.Context, req recordrelations.Reques
 		if err := rows.Scan(&o.handle, &o.sessionID, &o.projectID, &o.kind, &o.fidelity, &o.tool, &o.path, &o.url, &o.spans,
 			&o.sha, &o.rootID, &o.agentType, &o.workerID, &o.legID, &o.runID, &o.messageID, &o.createdAt,
 			&o.outcome, &o.code, &o.exitCode, &o.untrusted, &o.truncated, &o.removed, &o.verified,
-			&o.heldCall, &o.mintedWith, &o.deliveredIn); err != nil {
+			&o.heldCall, &o.mintedWith, &o.deliveredIn, &o.resultAt); err != nil {
 			return nil, fmt.Errorf("read recorded result: %w", err)
 		}
 		// A secret exposure marks the session; it is not a result.
@@ -146,8 +148,9 @@ func (r relationReader) readable(o observation) (lines []string, complete bool, 
 	if withheld, err := r.bodyWithheld(o); withheld || err != nil {
 		return nil, false, err
 	}
-	lines, retained, err := r.recordedLines(o.projectID, o.sha)
-	return lines, retained && !o.truncated, err
+	lines, retained, err := r.recordedLines(o.projectID, o.sha, o.resultAt.Int64)
+	whole := o.resultAt.Valid || evidence.Record{SourceTool: o.tool, MintedWith: o.mintedWith, Body: lines, Truncated: o.truncated}.HoldsResult()
+	return lines, retained && whole, err
 }
 
 func (r relationReader) observations(ctx context.Context, req recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
