@@ -323,13 +323,15 @@ relations:
     completeness: delivery_only
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
+      - { field: worker.workerHistoryRound.operations, drop: unhomed }
     watch:
       kind: state
       revision_scope: session
       revision_inputs:
         - { store: main, table: worker_rounds, contract: transactional }
         - { store: main, table: worker_messages, contract: transactional }
-        - { store: main, table: worker_message_deliveries, contract: transactional }
+        - { store: main, table: worker_message_replies, contract: transactional }
+        - { store: main, table: worker_reply_requests, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:
         - { columns: [worker_id, round], stability: stable, disclosure: retained }
