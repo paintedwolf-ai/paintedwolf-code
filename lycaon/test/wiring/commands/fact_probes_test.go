@@ -244,16 +244,17 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 	return programs, unfilled
 }
 
-// exampleProject creates the project an example speaks of. A project's database
-// is named after its folder, so the folder takes the name the example gives.
-func exampleProject(t *testing.T, examples map[string]any) string {
+// nameExampleDatabase gives the session's database the name its example uses. A
+// database is named after its project root.
+func nameExampleDatabase(t *testing.T, s *replaySession, examples map[string]any) {
 	t.Helper()
-	dir := t.TempDir()
-	if database, _ := examples["database_discovery"].(string); database != "" {
-		dir = filepath.Join(dir, strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db"))
-		testutil.FailErr(t, "create example project", os.Mkdir(dir, 0o755))
+	database, _ := examples["database_discovery"].(string)
+	if _, records := examples["records_example"]; database == "" || records {
+		return
 	}
-	return dir
+	name := strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db")
+	_, err := s.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ? WHERE project_id = ?", name, s.project)
+	testutil.FailErr(t, "name example database", err)
 }
 
 // seedExamples makes what the examples name exist: a file when the path has an
@@ -280,7 +281,7 @@ func runToSuccess(t *testing.T, s *replaySession, source string) {
 	t.Helper()
 	result := s.call(t, "command", map[string]any{"command": source})
 	if result.Outcome == wire.ToolResultOutcomeRejected {
-		t.Fatalf("%s refused: %+v", source, result.Feedback)
+		t.Fatalf("%s refused: %s", source, result.Content)
 	}
 	if out := s.h.SettledCommandOutcome(t, s.session, result.Content); out.State != "completed" || out.Status != 0 {
 		t.Fatalf("%s did not succeed: %+v", source, out)
@@ -311,7 +312,8 @@ func TestOfferedProgramsParseAndRun(t *testing.T) {
 			}
 			ran[program.source] = true
 			t.Run(program.source, func(t *testing.T) {
-				s := p.replayAt(t, exampleProject(t, program.examples))
+				s := p.replay(t)
+				nameExampleDatabase(t, s, program.examples)
 				seedExamples(t, s, program.examples)
 				runToSuccess(t, s, program.source)
 			})
