@@ -13,8 +13,15 @@ import (
 // RemoveTree releases managed files only after all archive readers finish.
 // Database deletion commits before the lifecycle lock is acquired.
 func RemoveTree(dataDir, path string) error {
+	return RemoveTreeWithHook(dataDir, path, nil)
+}
+
+// RemoveTreeWithHook removes a managed tree while optionally invoking
+// beforeRemove prior to each individual entry deletion (children before parent).
+func RemoveTreeWithHook(dataDir, path string, beforeRemove func(string) error) error {
 	root := filepath.Clean(dataDir)
-	rel, err := filepath.Rel(root, filepath.Clean(path))
+	clean := filepath.Clean(path)
+	rel, err := filepath.Rel(root, clean)
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return fmt.Errorf("managed cleanup path is outside the data directory")
 	}
@@ -44,7 +51,8 @@ func RemoveTree(dataDir, path string) error {
 		}
 		return err
 	}
-	if err := fseffect.RemoveTreeGuarded(fseffect.Location{Root: root, Rel: rel}, expected); err != nil {
+	removal := fseffect.TreeRemoval{ContinuePastFailures: true, BeforeEntry: beforeRemove}
+	if err := removal.Remove(fseffect.Location{Root: root, Rel: rel}, expected); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
