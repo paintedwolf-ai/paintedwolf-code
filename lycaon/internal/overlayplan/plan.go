@@ -2,7 +2,6 @@ package overlayplan
 
 import (
 	"cmp"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,6 +34,9 @@ type Sources struct {
 	Latest map[string]LatestResult
 	// Roots are the roots a job's paths are spelled against.
 	Roots func(task api.WorkerTask) []projectroot.RootRef
+	// Stored lists the files the host stored a job's result as changing, by root.
+	// When it is nil or holds no list, the plan reads the paths the worker reported.
+	Stored func(task api.WorkerTask) ([]Path, bool)
 	// Lookup loads a job a stacked result builds on. Nil looks among the planned tasks.
 	Lookup func(jobID string) (api.WorkerTask, bool)
 	// Accepts reports whether the promoter can read a stacked result. Nil accepts all.
@@ -124,7 +126,7 @@ func Build(sessionID string, tasks []api.WorkerTask, src Sources) Plan {
 		named := src.Latest[task.ID]
 		entry := Entry{
 			JobID: task.ID, Handle: named.Handle, Worker: named.Worker, AgentType: strings.TrimSpace(task.AgentType),
-			Paths: planPaths(task, src.Roots), unfinished: unfinishedOverlayLeg(task),
+			Paths: src.paths(task), unfinished: unfinishedOverlayLeg(task),
 		}
 		if src.Preview != nil {
 			if snap, ok := src.Preview(task.ID); ok {
@@ -155,8 +157,8 @@ func (p Plan) Wire() api.OverlayMergePlan {
 	}
 	for _, e := range p.Entries {
 		var changed []string
-		for _, at := range e.Paths {
-			changed = append(changed, at.Display)
+		for _, path := range e.Paths {
+			changed = append(changed, path.Display)
 		}
 		slices.Sort(changed)
 		out.Entries = append(out.Entries, api.OverlayMergePlanEntry{
@@ -202,17 +204,27 @@ func unfinishedOverlayLeg(task api.WorkerTask) bool {
 	return false
 }
 
-func planPaths(task api.WorkerTask, rootsOf func(api.WorkerTask) []projectroot.RootRef) []Path {
+func (src Sources) paths(task api.WorkerTask) []Path {
+	var roots []projectroot.RootRef
+	if src.Roots != nil {
+		roots = src.Roots(task)
+	}
+	if src.Stored != nil {
+		if stored, ok := src.Stored(task); ok {
+			stored = slices.Clone(stored)
+			for i, p := range stored {
+				stored[i].Display = projectroot.BaselineDisplayPath(roots, p.RootID, p.Rel)
+			}
+			slices.SortFunc(stored, comparePaths)
+			return stored
+		}
+	}
 	raw := task.TouchedPaths
 	if task.Result != nil && task.Result.ChangeReport != nil && len(task.Result.ChangeReport.ChangedPaths) > 0 {
 		raw = task.Result.ChangeReport.ChangedPaths
 	}
 	if len(raw) == 0 {
 		return nil
-	}
-	var roots []projectroot.RootRef
-	if rootsOf != nil {
-		roots = rootsOf(task)
 	}
 	return ResolvePaths(roots, raw)
 }
@@ -240,13 +252,9 @@ func ResolvePaths(roots []projectroot.RootRef, displays []string) []Path {
 	return out
 }
 
-// sharedPaths finds the files two or more results change. A result's paths
-// include the folders it created; results that only add to one folder share no file.
 func sharedPaths(entries []Entry) []SharedPath {
 	index := map[pathKey]*SharedPath{}
-	fileIn := map[pathKey]bool{}
 	for _, e := range entries {
-		folders := foldersOf(e.Paths)
 		for _, p := range e.Paths {
 			row := index[p.key()]
 			if row == nil {
@@ -254,28 +262,14 @@ func sharedPaths(entries []Entry) []SharedPath {
 				index[p.key()] = row
 			}
 			row.Handles = append(row.Handles, e.Handle)
-			if !folders[p.key()] {
-				fileIn[p.key()] = true
-			}
 		}
 	}
 	var out []SharedPath
-	for key, row := range index {
-		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 && fileIn[key] {
+	for _, row := range index {
+		if row.Handles = idset.UnionSorted(nil, row.Handles); len(row.Handles) > 1 {
 			out = append(out, *row)
 		}
 	}
 	slices.SortFunc(out, func(a, b SharedPath) int { return comparePaths(a.Path, b.Path) })
 	return out
-}
-
-// foldersOf is every folder that holds one of paths.
-func foldersOf(paths []Path) map[pathKey]bool {
-	folders := map[pathKey]bool{}
-	for _, p := range paths {
-		for dir := path.Dir(p.Rel); dir != "." && dir != "/" && !folders[pathKey{p.RootID, dir}]; dir = path.Dir(dir) {
-			folders[pathKey{p.RootID, dir}] = true
-		}
-	}
-	return folders
 }

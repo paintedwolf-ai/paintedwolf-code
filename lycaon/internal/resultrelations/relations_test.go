@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -100,6 +101,9 @@ func newHost(t *testing.T) *host {
 	promotion := promotionstate.New()
 	promotion.SetPlanSources(promotionstate.PlanSources{
 		Latest: roster.LatestResults, Roots: roots, Lookup: h.services.Tasks.Get,
+		Stored: func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool) {
+			return session.StoredPaths(ctx, task, roots(ctx, task))
+		},
 		Accepts: func(task *api.WorkerTask) bool { return session.ResultReadable(context.Background(), task) },
 	})
 	h.source = resultrelations.Sources{

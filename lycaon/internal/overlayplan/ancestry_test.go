@@ -154,9 +154,6 @@ func TestResultsShareOnlyTheFilesBothChange(t *testing.T) {
 		{[]string{"main.go"}, []string{"main.go"}, 1},
 		{[]string{"@two/main.go"}, []string{"@two/main.go"}, 1},
 		{[]string{"main.go"}, []string{"@two/main.go"}, 0},
-		{[]string{"new", "new/a.go"}, []string{"new", "new/b.go"}, 0},
-		{[]string{"new", "new/a.go"}, []string{"new", "new/a.go"}, 1},
-		{[]string{"new", "new/a.go"}, []string{"new"}, 1},
 	} {
 		if got := overlaps(tc.first, tc.second); got != tc.want {
 			t.Fatalf("%s and %s share %d paths, want %d", tc.first, tc.second, got, tc.want)

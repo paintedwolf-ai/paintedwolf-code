@@ -3,6 +3,7 @@ package promotionstate
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -15,10 +16,27 @@ type PlanSources struct {
 	Latest func(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error)
 	// Roots are the roots a job's paths are spelled against.
 	Roots func(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef
+	// Stored lists the files the host stored a settled job's result as changing.
+	Stored func(ctx context.Context, task *api.WorkerTask) ([]overlayplan.Path, bool)
 	// Lookup loads a job a stacked result builds on.
 	Lookup func(jobID string) (*api.WorkerTask, bool)
 	// Accepts reports whether the promoter can read a stacked result.
 	Accepts func(task *api.WorkerTask) bool
+}
+
+// storedKey names one settlement of a job. What the host stored for it never
+// changes, so a session's plans read each pending result's files once.
+type storedKey struct {
+	jobID   string
+	settled time.Time
+}
+
+func settlementOf(task api.WorkerTask) storedKey {
+	key := storedKey{jobID: task.ID}
+	if task.CompletedAt != nil {
+		key.settled = task.CompletedAt.UTC()
+	}
+	return key
 }
 
 // SetPlanSources names the facts merge plans read.
@@ -47,6 +65,22 @@ func (m *Service) Plan(ctx context.Context, sessionID string, tasks []api.Worker
 	}
 	if roots := from.Roots; roots != nil {
 		src.Roots = func(task api.WorkerTask) []projectroot.RootRef { return roots(ctx, &task) }
+	}
+	if stored := from.Stored; stored != nil {
+		known, _ := m.storedPaths.Load(sessionID)
+		pending := map[storedKey][]overlayplan.Path{}
+		defer func() { m.storedPaths.Store(sessionID, pending) }()
+		src.Stored = func(task api.WorkerTask) ([]overlayplan.Path, bool) {
+			key := settlementOf(task)
+			paths, ok := known[key]
+			if !ok {
+				if paths, ok = stored(ctx, &task); !ok {
+					return nil, false
+				}
+			}
+			pending[key] = paths
+			return paths, true
+		}
 	}
 	if lookup := from.Lookup; lookup != nil {
 		src.Lookup = func(jobID string) (api.WorkerTask, bool) {

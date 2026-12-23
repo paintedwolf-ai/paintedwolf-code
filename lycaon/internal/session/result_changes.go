@@ -2,11 +2,13 @@ package session
 
 import (
 	"context"
+	"log/slog"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -70,6 +72,20 @@ func ResultChanges(ctx context.Context, task *api.WorkerTask, roots []projectroo
 	}
 	pairRenames(kept)
 	return kept, true, nil
+}
+
+// StoredPaths lists the files a settled result changes, for the landing plan.
+// ok is false when the host holds no inventory it can read.
+func StoredPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (paths []overlayplan.Path, ok bool) {
+	changes, ok, err := ResultChanges(ctx, task, roots)
+	if err != nil {
+		slog.WarnContext(ctx, "read a result's stored changes", "job_id", task.ID, "error", err)
+		return nil, false
+	}
+	for _, c := range changes {
+		paths = append(paths, overlayplan.Path{RootID: c.RootID, Rel: c.Rel})
+	}
+	return paths, ok
 }
 
 // ResultReadable reports whether the promoter can read what the host stored
