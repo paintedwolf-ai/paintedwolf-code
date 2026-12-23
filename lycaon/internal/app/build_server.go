@@ -358,11 +358,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	})
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
-	var wfVars recordsScaffoldVarsSource
-	if b.workflows != nil && b.workflows.Manager != nil {
-		wfVars = b.workflows.Manager.Policy
-	}
-	b.sessions.Manager.ToolContext.SetRecordReadersForReach(newHostRecordReadersFactory(b.storage.Database, wfVars))
+	b.wireRecordReaders()
 	if b.sessions.Manager.Coordinator.Workers != nil {
 		b.sessions.Manager.Coordinator.Workers.EventsDB = b.storage.Database
 	}

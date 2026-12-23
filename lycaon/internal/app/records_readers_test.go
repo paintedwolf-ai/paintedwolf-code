@@ -28,6 +28,12 @@ func (s *stubScaffoldVars) ScaffoldVarsForSession(context.Context, string) (map[
 	return s.vars, nil
 }
 
+func questionReaders(store *db.Store, vars recordsScaffoldVarsSource, reach recordrelations.Reach) *recordrelations.Readers {
+	readers := &recordrelations.Readers{}
+	newQuestionReadersBinder(store, vars)(reach, readers)
+	return readers
+}
+
 func openHostRecordsTestDB(t *testing.T) *db.Store {
 	t.Helper()
 	store := testdbfixture.Open(t, "store.db")
@@ -41,15 +47,11 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	wf := &stubScaffoldVars{vars: map[string]any{}}
 
-	factory := newHostRecordReadersFactory(store, wf)
-	if factory == nil {
-		t.Fatal("expected non-nil host record readers factory")
-	}
 	reach := recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},
 	}
-	readers := factory(reach)
+	readers := questionReaders(store, wf, reach)
 
 	// 1. Fresh session: workers_idle=met, scans_settled=met, user_input=met.
 	reqs, err := readers.Requirements(ctx, recordrelations.Request{})
@@ -153,8 +155,7 @@ func TestSQ97EventProducersRetainedCheckpointsLegsNoticesAndBlocked(t *testing.T
 	w.PrerequisiteBlocked(ctx, "coord-1", "job-cancel-cp", "job-fail-cp", "failed")
 
 	// Read events through the real host records assembly to verify every producer!
-	factory := newHostRecordReadersFactory(store, &stubScaffoldVars{})
-	readers := factory(recordrelations.Reach{
+	readers := questionReaders(store, &stubScaffoldVars{}, recordrelations.Reach{
 		Topology: recordrelations.Topology{SessionID: "coord-1"},
 		Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.SessionKind: true},
 	})

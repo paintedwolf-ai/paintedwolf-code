@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -123,7 +124,35 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
-		tctx.Host.RecordReadersForReach = m.recordReadersForReach
+		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
+		if m.profiles != nil {
+			tctx.Host.DeniedRecordKinds, tctx.Host.AskedRecordKinds = m.profiles.RecordKindRules(ctx, sess)
+		}
+		visibleRoots := make(map[string]bool, len(tctx.Source.Roots))
+		for _, r := range tctx.Source.Roots {
+			if !r.Outside && strings.TrimSpace(r.ID) != "" {
+				visibleRoots[r.ID] = true
+			}
+		}
+		top := recordrelations.Topology{
+			SessionID:    tctx.Identity.SessionID,
+			IsWorker:     tctx.Identity.WorkerJobID != "" || tctx.Source.WorkerBranchRoot != "",
+			VisibleRoots: visibleRoots,
+		}
+		for _, bindTop := range m.recordTopologyBinders {
+			bindTop(ctx, tctx, &top)
+		}
+		tctx.Host.RecordTopology = &top
+		if len(m.recordReaderBinders) > 0 {
+			readers := tctx.Host.RecordReaders
+			if readers == nil {
+				readers = &recordrelations.Readers{}
+			}
+			for _, bind := range m.recordReaderBinders {
+				bind(ctx, tctx, readers)
+			}
+			tctx.Host.RecordReaders = readers
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

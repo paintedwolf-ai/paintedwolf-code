@@ -20,16 +20,12 @@ type recordsScaffoldVarsSource interface {
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 
-// newHostRecordReadersFactory returns a per-invocation factory that binds the
-// computed question, detail, and time relations onto recordrelations.Readers
-// using the pinned reach, a read-only SQLite snapshot transaction, and real
-// host guard facts (WorkerCycleIsIdle and scaffoldvars.HasPendingUserInput).
-func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaffoldVarsSource) func(recordrelations.Reach) *recordrelations.Readers {
-	if database == nil {
-		return nil
-	}
-	return func(reach recordrelations.Reach) *recordrelations.Readers {
-		readers := &recordrelations.Readers{}
+// newQuestionReadersBinder returns the binder that adds the computed question,
+// detail, and time relations to an invocation's readers, using the pinned
+// reach, a read-only SQLite snapshot transaction, and real host guard facts
+// (WorkerCycleIsIdle and scaffoldvars.HasPendingUserInput).
+func newQuestionReadersBinder(database recordsReadTxDB, workflows recordsScaffoldVarsSource) func(recordrelations.Reach, *recordrelations.Readers) {
+	return func(reach recordrelations.Reach, readers *recordrelations.Readers) {
 		guards := questionrelations.GuardFacts{
 			WorkerCycleIsIdle: workeroutcomes.TxWorkerCycleIsIdle,
 		}
@@ -55,6 +51,5 @@ func newHostRecordReadersFactory(database recordsReadTxDB, workflows recordsScaf
 				Release: func() { _ = tx.Rollback() },
 			}, nil
 		})
-		return readers
 	}
 }

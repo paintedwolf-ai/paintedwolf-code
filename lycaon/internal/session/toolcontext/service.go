@@ -32,27 +32,29 @@ type Projects interface {
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	workspace       *sessionscope.Service
-	limits          *limits.Service
-	profiles        *profiles.Service
-	captures        *checkpointcontrol.Capture
-	execution       *execution.Lifetime
-	projects        Projects
-	loopbackProv    tools.LoopbackEndpointObserver
-	SourceLedger    sourceledger.Recorder
-	outsideReads    sourceledger.ChatFileRecorder
-	history         tools.SourceHistory
-	commands        sourceledger.CommandWindowOpener
-	gitMutations    tools.SourceGitMutations
-	observations    *sourceledger.Inventory
-	sourceMutations sourceeffect.Journal
-	checkoutUsage   tools.CheckoutUsageRecorder
+	sessionStore          Sessions
+	transcriptStore       Transcript
+	workspace             *sessionscope.Service
+	limits                *limits.Service
+	profiles              *profiles.Service
+	captures              *checkpointcontrol.Capture
+	execution             *execution.Lifetime
+	projects              Projects
+	loopbackProv          tools.LoopbackEndpointObserver
+	SourceLedger          sourceledger.Recorder
+	outsideReads          sourceledger.ChatFileRecorder
+	history               tools.SourceHistory
+	commands              sourceledger.CommandWindowOpener
+	gitMutations          tools.SourceGitMutations
+	observations          *sourceledger.Inventory
+	sourceMutations       sourceeffect.Journal
+	checkoutUsage         tools.CheckoutUsageRecorder
 	editorDocuments       tools.EditorDocuments
 	CredentialFiles       tools.CredentialFiles
 	repoProvider          repoinfo.Provider
-	recordReadersForReach func(recordrelations.Reach) *recordrelations.Readers
+	recordTopologyBinders []func(context.Context, tools.ToolContext, *recordrelations.Topology)
+	recordReaderBinders   []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	recordReadersForReach func(recordrelations.Reach, *recordrelations.Readers)
 	dataDir               string
 }
 
@@ -90,6 +92,30 @@ func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.source
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
-func (m *Service) SetRecordReadersForReach(factory func(recordrelations.Reach) *recordrelations.Readers) {
-	m.recordReadersForReach = factory
+
+// AddRecordTopologyBinder registers an additive binder that populates
+// authoritative invocation topology (stable worker, leg, and review assignment
+// authority) without replacing sibling binders.
+func (m *Service) AddRecordTopologyBinder(fn func(context.Context, tools.ToolContext, *recordrelations.Topology)) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordTopologyBinders = append(m.recordTopologyBinders, fn)
+}
+
+// AddRecordReaderBinder registers an additive binder that attaches record
+// relation readers onto the invocation's shared *recordrelations.Readers
+// without replacing sibling readers.
+func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolContext, *recordrelations.Readers)) {
+	if m == nil || fn == nil {
+		return
+	}
+	m.recordReaderBinders = append(m.recordReaderBinders, fn)
+}
+
+// SetRecordReadersForReach installs the binder of the relations whose rows
+// depend on the invocation's pinned reach. It adds them to the readers the
+// other binders attached.
+func (m *Service) SetRecordReadersForReach(bind func(recordrelations.Reach, *recordrelations.Readers)) {
+	m.recordReadersForReach = bind
 }
