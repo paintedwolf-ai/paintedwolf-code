@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -243,23 +244,34 @@ func offeredPrograms(t *testing.T, rule *oar.Rule) (programs []offeredProgram, u
 	return programs, unfilled
 }
 
+// exampleProject creates the project an example speaks of. A project's database
+// is named after its folder, so the folder takes the name the example gives.
+func exampleProject(t *testing.T, examples map[string]any) string {
+	t.Helper()
+	dir := t.TempDir()
+	if database, _ := examples["database_discovery"].(string); database != "" {
+		dir = filepath.Join(dir, strings.TrimSuffix(path.Base(strings.Trim(database, `"`)), ".db"))
+		testutil.FailErr(t, "create example project", os.Mkdir(dir, 0o755))
+	}
+	return dir
+}
+
 // seedExamples makes what the examples name exist: a file when the path has an
-// extension, otherwise a directory with one inside, and a database.
+// extension, otherwise a directory with one inside, and a relation.
 func seedExamples(t *testing.T, s *replaySession, examples map[string]any) {
 	t.Helper()
-	if path, _ := examples["path"].(string); path != "" && path != "." {
-		file := filepath.Join(s.dir, filepath.FromSlash(path))
-		if filepath.Ext(path) == "" {
+	if named, _ := examples["path"].(string); named != "" && named != "." {
+		file := filepath.Join(s.dir, filepath.FromSlash(named))
+		if filepath.Ext(named) == "" {
 			file = filepath.Join(file, "notes.txt")
 		}
 		testutil.FailErr(t, "create example directory", os.MkdirAll(filepath.Dir(file), 0o755))
 		testutil.FailErr(t, "create example file", os.WriteFile(file, []byte(probeNotes), 0o644))
 	}
-	if database, _ := examples["database_discovery"].(string); database != "" {
-		relation, _ := examples["database_relation"].(string)
-		if relation == "" {
-			relation = "notes"
-		}
+	database, _ := examples["database_discovery"].(string)
+	relation, _ := examples["database_relation"].(string)
+	// A record relation is the host's own and exists in every database.
+	if _, records := examples["records_example"]; database != "" && relation != "" && !records {
 		runToSuccess(t, s, "sqlite3 "+database+" 'CREATE TABLE "+relation+"(body TEXT)'")
 	}
 }
@@ -299,7 +311,7 @@ func TestOfferedProgramsParseAndRun(t *testing.T) {
 			}
 			ran[program.source] = true
 			t.Run(program.source, func(t *testing.T) {
-				s := p.replay(t)
+				s := p.replayAt(t, exampleProject(t, program.examples))
 				seedExamples(t, s, program.examples)
 				runToSuccess(t, s, program.source)
 			})
