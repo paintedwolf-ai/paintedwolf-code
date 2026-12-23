@@ -204,17 +204,17 @@ func TestConditionsDeclareTheirReads(t *testing.T) {
 					})
 					read |= reads.seen
 					if reads.failed && (held || err == nil) {
-						t.Errorf("%s = %v, %v after a read failed (%s)", id, held, err, reads.seen)
+						t.Errorf("%s = %v, %v after a read failed (%b)", id, held, err, reads.seen)
 					}
 				}
 			}
 		}
 		if declared := vocabulary.PropertiesOf(declaration).Reads; declared != read {
-			t.Errorf("%s declares reads [%s] and reads [%s]", declaration, declared, read)
+			t.Errorf("%s declares reads %b and reads %b", declaration, declared, read)
 		}
 		covered |= read
 	}
 	if covered != vocabulary.AllReads {
-		t.Errorf("no condition reads [%s]", vocabulary.AllReads&^covered)
+		t.Errorf("no condition reads %b", vocabulary.AllReads&^covered)
 	}
 }
