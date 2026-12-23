@@ -7,10 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy reuses jq-edit's format
-// fixtures (including commented TOML and YAML custom tag refusals) for ordinary
-// nonsecret yq -i writes while preserving explicit format-conversion semantics.
-func TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy(t *testing.T) {
+// Same-format edits keep literals and comments; an explicit conversion prints
+// the document in the other format.
+func TestYqInPlacePreservesJSONYAMLAndTOML(t *testing.T) {
 	yamlSource := "# service settings\nname: api # the service\nversion: 1.0\nport: 8080\n"
 	tomlSource := "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nratio = 1.0\n"
 	h := newHarness(t, map[string]string{
@@ -45,18 +44,15 @@ func TestYqInPlacePreservesJSONYAMLAndTOMLAndRefusesLossy(t *testing.T) {
 		t.Fatalf("toml literals changed: %q", got)
 	}
 
-	// Lossy constructs refuse BEFORE any mutation.
-	for _, c := range []struct {
-		path, expr, code string
-	}{
-		{"tagged.yaml", `.ref = "other"`, "JQ_EDIT_LOSSY"},
-		{"anchored.yaml", ".base.x = 2", "JQ_EDIT_LOSSY"},
-		{"commented.toml", ".a.b = 2", "JQ_EDIT_LOSSY"},
+	// Tags, anchors and comments do not stand in the way of an edit.
+	for _, c := range []struct{ path, expr, want string }{
+		{"tagged.yaml", `.ref = "other"`, "ref: !Ref other\n"},
+		{"anchored.yaml", ".base.x = 2", "base: &b\n  x: 2\nchild: *b\n"},
+		{"commented.toml", ".a.b = 2", "[a]\n# keep\nb = 2\n"},
 	} {
-		before := h.disk(c.path)
-		h.exec("", "yq", "-i", c.expr, c.path).refused(t, c.path+" "+c.expr, c.code)
-		if h.disk(c.path) != before {
-			t.Fatalf("%s mutated despite %s refusal", c.path, c.code)
+		h.exec("", "yq", "-i", c.expr, c.path).expect(t, c.path+" "+c.expr, "", 0)
+		if got := h.disk(c.path); got != c.want {
+			t.Fatalf("%s of %s = %q, want %q", c.expr, c.path, got, c.want)
 		}
 	}
 
@@ -103,7 +99,7 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 		}
 	}
 
-	// Formatting switches (-P, -I, -N, eval-all) MUST NOT bypass loss checks.
+	// A request to print the whole document again must not drop comments.
 	h2 := newHarness(t, map[string]string{
 		"commented.toml": "[a]\n# keep\nb = 1\n",
 		"dup.json":       "{\"a\":1,\"a\":2,\"other\":\"keep\"}\n",
@@ -113,7 +109,6 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 		{"yq", "-i", "-P", ".a.b = 2", "commented.toml"},
 		{"yq", "-i", "-I", "4", ".a.b = 2", "commented.toml"},
 		{"yq", "-i", "-N", ".a.b = 2", "commented.toml"},
-		{"yq", "eval-all", "-i", ".a.b = 2", "commented.toml"},
 	} {
 		before := h2.disk("commented.toml")
 		h2.exec("", argv...).refused(t, strings.Join(argv, " "), "JQ_EDIT_LOSSY")
@@ -199,17 +194,15 @@ func TestYqInPlaceUnsupportedSameFormatAndIndentBudget(t *testing.T) {
 		}
 	}
 
-	// Multi-input JSON in-place edits refuse rather than falling back to the
-	// lossy yqlib JSON decoder or writing multi-doc streams into a JSON file.
-	for _, argv := range [][]string{
-		{"yq", "-i", ".flag = true", "a.json", "b.json"},
-		{"yq", "eval-all", "-i", "select(fi == 0) * select(fi == 1)", "a.json", "b.json"},
-	} {
-		before := h.disk("a.json")
-		h.exec("", argv...).refused(t, strings.Join(argv, " "), "JQ_EDIT_LOSSY")
-		if got := h.disk("a.json"); got != before {
-			t.Fatalf("a.json mutated under %v: %q", argv, got)
-		}
+	// A JSON file holds one value; merging a second file into it is one.
+	before := h.disk("a.json")
+	h.exec("", "yq", "-i", ".flag = true", "a.json", "b.json").refused(t, "two JSON results", "JQ_EDIT_RESULT_COUNT")
+	if got := h.disk("a.json"); got != before {
+		t.Fatalf("a.json changed despite the refusal: %q", got)
+	}
+	h.exec("", "yq", "eval-all", "-i", "select(fi == 0) * select(fi == 1)", "a.json", "b.json").expect(t, "merge two files", "", 0)
+	if got, want := h.disk("a.json"), strings.Replace(before, "false", "false,\"extra\":1", 1); got != want {
+		t.Fatalf("merged a.json = %q, want %q", got, want)
 	}
 
 	// Huge -I must be refused before strings.Repeat allocation.

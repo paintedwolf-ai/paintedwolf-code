@@ -116,8 +116,8 @@ func (inv *invocation) editPythonYq(args *jqArgs, displayPath string, src *sourc
 		return nil
 	}
 	edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: displayPath, Query: args.query, Text: src.text, Variables: variables})
-	if err != nil || edited.Text == src.text {
+	if err != nil || edited == src.text {
 		return err
 	}
-	return inv.publishEdited(src, destination, edited.Text)
+	return inv.publishEdited(src, destination, edited)
 }

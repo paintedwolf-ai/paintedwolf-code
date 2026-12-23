@@ -31,7 +31,7 @@ func (p tomlPath) keys() []string {
 	return keys
 }
 
-// tomlKey is one part of a written key and the path step it states.
+// tomlKeyPart is one part of a written key and the path step it states.
 type tomlKeyPart struct{ step, from, to int }
 
 // tomlStatement is one line of a document: a table header, or a key with its
@@ -64,7 +64,7 @@ type tomlReader struct {
 
 func readTOML(text string) (*tomlDocument, error) {
 	var check map[string]any
-	if _, err := toml.Decode(text, &check); err != nil {
+	if _, err := toml.Decode(strings.TrimPrefix(text, "\ufeff"), &check); err != nil {
 		return nil, err
 	}
 	r := &tomlReader{source: newSource(text), doc: &tomlDocument{root: &Value{Kind: Mapping, Origin: 1}}, ids: 1}

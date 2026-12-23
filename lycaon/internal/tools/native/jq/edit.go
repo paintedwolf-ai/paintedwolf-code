@@ -13,19 +13,11 @@ import (
 // EditRequest is one jq transformation of a structured document's text.
 type EditRequest struct {
 	// Path names the source in rejections.
-	Path   string
-	Format string
-	Query  string
-	Text   string
+	Path  string
+	Query string
+	Text  string
 	// Variables are the program's named values.
 	Variables []Variable
-}
-
-// EditResult is the edited document.
-type EditResult struct {
-	Format    string
-	Text      string
-	Documents int
 }
 
 // queryResult is one query result and the source document that produced it.
@@ -36,14 +28,14 @@ type queryResult struct {
 
 // Edit runs query over the document and changes the text where the results
 // differ from the input. It never writes; the caller lands the text.
-func Edit(ctx context.Context, req EditRequest) (EditResult, error) {
-	doc, err := OpenDocument(req.Path, req.Format, req.Text)
+func Edit(ctx context.Context, req EditRequest) (string, error) {
+	doc, err := OpenDocument(req.Path, "", req.Text)
 	if err != nil {
-		return EditResult{}, err
+		return "", err
 	}
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
 	if err != nil {
-		return EditResult{}, safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
+		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
 			"query": req.Query, "detail": err.Error(),
 		})
 	}
@@ -51,24 +43,20 @@ func Edit(ctx context.Context, req EditRequest) (EditResult, error) {
 	inputs := make([]any, len(source))
 	for i, v := range source {
 		if inputs[i], err = queryValue(v); err != nil {
-			return EditResult{}, doc.Reject(err)
+			return "", doc.Reject(err)
 		}
 	}
 	found, err := runEditQuery(ctx, program, inputs, req)
 	if err != nil {
-		return EditResult{}, err
+		return "", err
 	}
 	results := make([]docedit.Result, len(found))
 	for i, r := range found {
 		if results[i], err = traced(source[r.input], inputs[r.input], r); err != nil {
-			return EditResult{}, doc.Reject(err)
+			return "", doc.Reject(err)
 		}
 	}
-	text, err := doc.Edit(req.Query, source, results, doc.plainValues)
-	if err != nil {
-		return EditResult{}, err
-	}
-	return EditResult{Format: doc.Format(), Text: text, Documents: len(results)}, nil
+	return doc.Edit(req.Query, source, results, doc.plainValues)
 }
 
 func traced(source *docedit.Value, input any, r queryResult) (docedit.Result, error) {

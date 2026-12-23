@@ -9,19 +9,20 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/docedit"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-func runEdit(t *testing.T, path, text, query string) (EditResult, error) {
+func runEdit(t *testing.T, path, text, query string) (string, error) {
 	t.Helper()
 	return Edit(context.Background(), EditRequest{Path: path, Query: query, Text: text})
 }
 
 func mustEdit(t *testing.T, path, text, query string) string {
 	t.Helper()
-	res, err := runEdit(t, path, text, query)
+	got, err := runEdit(t, path, text, query)
 	testutil.FailErr(t, "edit "+path, err)
-	return res.Text
+	return got
 }
 
 func wantReject(t *testing.T, err error, code string) *toolrejection.ToolReject {
@@ -49,7 +50,7 @@ func TestEditJSONPreservesLiteralsOrderAndLayout(t *testing.T) {
 
 func TestEditJSONNewKeysFollowSourceKeys(t *testing.T) {
 	got := mustEdit(t, "a.json", `{"b":1,"a":2}`, `.c = 3 | .aa = 4`)
-	if got != `{"b":1,"a":2,"aa":4,"c":3}` {
+	if got != `{"b":1,"a":2,"c":3,"aa":4}` {
 		t.Fatalf("got %s", got)
 	}
 }
@@ -95,24 +96,26 @@ func TestEditYAMLChangedScalarKeepsItsComment(t *testing.T) {
 	}
 }
 
-func TestEditYAMLRefusesAnchors(t *testing.T) {
-	src := "base: &base\n  image: api\nweb:\n  <<: *base\n"
-	_, err := runEdit(t, "compose.yaml", src, ".web.image = \"x\"")
+// An alias shows what its anchor holds, so an edit there lands when the result
+// changes both; a result that changes one cannot be written.
+func TestEditYAMLFollowsAnchorsOrRefuses(t *testing.T) {
+	src := "base: &base\n  image: api\nweb: *base # shared\nport: 1\n"
+	if got := mustEdit(t, "compose.yaml", src, ".port = 2"); got != strings.Replace(src, "port: 1", "port: 2", 1) {
+		t.Fatalf("an edit elsewhere gave %q", got)
+	}
+	if got := mustEdit(t, "compose.yaml", src, `(.base, .web).image = "x"`); got != strings.Replace(src, "api", "x", 1) && got != "base: &base\n  image: x\nweb: # shared\n  image: x\nport: 1\n" {
+		t.Fatalf("an edit of both gave %q", got)
+	}
+	_, err := runEdit(t, "compose.yaml", src, `del(.base)`)
 	reject := wantReject(t, err, "JQ_EDIT_LOSSY")
-	if reject.Data["kind"] != "anchor" {
-		t.Fatalf("kind = %v", reject.Data["kind"])
+	if reject.Data["line"] == nil {
+		t.Fatalf("the refusal names no place: %v", reject.Data)
 	}
 }
 
-func TestEditYAMLRefusesDroppingATag(t *testing.T) {
-	_, err := runEdit(t, "t.yaml", "ref: !Ref bucket\n", `.ref = "other"`)
-	reject := wantReject(t, err, "JQ_EDIT_LOSSY")
-	if reject.Data["kind"] != "tag" {
-		t.Fatalf("kind = %v", reject.Data["kind"])
-	}
-	got := mustEdit(t, "t.yaml", "ref: !Ref bucket\nn: 1\n", ".n = 2")
-	if !strings.Contains(got, "!Ref bucket") {
-		t.Fatalf("unchanged tag lost:\n%s", got)
+func TestEditYAMLKeepsTagsOfChangedScalars(t *testing.T) {
+	if got := mustEdit(t, "t.yaml", "ref: !Ref bucket\nn: 1\n", `.ref = "other"`); got != "ref: !Ref other\nn: 1\n" {
+		t.Fatalf("got %q", got)
 	}
 }
 
@@ -141,13 +144,12 @@ func TestEditTOMLArrayTablesStaySections(t *testing.T) {
 	}
 }
 
-func TestEditTOMLRefusesCommentsAndNull(t *testing.T) {
-	_, err := runEdit(t, "Cargo.toml", "[package]\n# pinned\nname = \"demo\"\n", `.package.name = "x"`)
-	reject := wantReject(t, err, "JQ_EDIT_LOSSY")
-	if reject.Data["kind"] != "comment" || reject.Data["line"] != 2 {
-		t.Fatalf("data = %v", reject.Data)
+func TestEditTOMLKeepsCommentsAndRefusesNull(t *testing.T) {
+	src := "[package]\n# pinned\nname = \"demo\"\n"
+	if got := mustEdit(t, "Cargo.toml", src, `.package.name = "x"`); got != strings.Replace(src, "demo", "x", 1) {
+		t.Fatalf("got %q", got)
 	}
-	_, err = runEdit(t, "Cargo.toml", "[package]\nname = \"demo\"\n", `.package.name = null`)
+	_, err := runEdit(t, "Cargo.toml", src, `.package.name = null`)
 	wantReject(t, err, "JQ_EDIT_ENCODE")
 }
 
@@ -175,40 +177,33 @@ func TestFormatRecoveryRoutesEveryDecoder(t *testing.T) {
 }
 
 func TestEditFormatSelectionPreservesSourceSemantics(t *testing.T) {
-	for _, tc := range []struct{ input, format, ext string }{
-		{`{"n":1}`, "json", ".json"},
-		{"n: 1\n", "yaml", ".yaml"},
-		{"[record]\nn = 1\n", "toml", ".toml"},
+	for _, tc := range []struct{ input, ext string }{
+		{`{"n":1}`, ".json"},
+		{"n: 1\n", ".yaml"},
+		{"[record]\nn = 1\n", ".toml"},
 	} {
-		for _, req := range []EditRequest{
-			{Path: "input"},
-			{Path: "input" + strings.ToUpper(tc.ext)},
-			{Path: "input.json", Format: strings.ToUpper(tc.format)},
-		} {
-			req.Text = tc.input
-			req.Query = "walk(if type == \"number\" then . + 1 else . end)"
-			got, err := Edit(t.Context(), req)
-			testutil.FailErr(t, "edit "+tc.format, err)
-			if got.Format != tc.format || got.Documents != 1 || got.Text != strings.Replace(tc.input, "1", "2", 1) {
-				t.Fatalf("%+v yielded %+v", req, got)
+		for _, path := range []string{"input", "input" + strings.ToUpper(tc.ext)} {
+			got := mustEdit(t, path, tc.input, "walk(if type == \"number\" then . + 1 else . end)")
+			if want := strings.Replace(tc.input, "1", "2", 1); got != want {
+				t.Fatalf("%s of %q yielded %q", path, tc.input, got)
 			}
 		}
 	}
 }
 
 func TestEditRefusesPartialOutputAndUnsafeFallback(t *testing.T) {
-	deep := strings.Repeat("[", maxDocumentDepth+1) + "0" + strings.Repeat("]", maxDocumentDepth+1)
+	deep := strings.Repeat("[", docedit.MaxDepth+1) + "0" + strings.Repeat("]", docedit.MaxDepth+1)
 	for _, tc := range []struct{ path, text, query, code string }{
 		{"input", deep, ".", "JQ_DOCUMENT_DEPTH"},
-		{"input", "node: &ref 1\ncopy: *ref\n", ".", "JQ_EDIT_LOSSY"},
+		{"input", "a: 1\na: 2\n", ".", "JQ_EDIT_LOSSY"},
 		{"input.json", "n: 1\n", ".", "JQ_PARSE"},
 		{"input", "[", ".", "JQ_PARSE"},
 		{"input.json", "1\n2\n", `if . == 2 then error("refused") else . end`, "JQ_QUERY_ERROR"},
 	} {
 		got, err := runEdit(t, tc.path, tc.text, tc.query)
 		wantReject(t, err, tc.code)
-		if got != (EditResult{}) {
-			t.Fatalf("%s returned partial output %+v", tc.code, got)
+		if got != "" {
+			t.Fatalf("%s returned partial output %q", tc.code, got)
 		}
 	}
 }
@@ -220,7 +215,7 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 	key := func(name string) ScalarPathStep { return ScalarPathStep{Key: name} }
 	index := func(i int) ScalarPathStep { return ScalarPathStep{Index: i, IsIndex: true} }
 	old, other := "old", "other"
-	doc, err := OpenPreservingDocument("cfg.json", "", src)
+	doc, err := OpenDocument("cfg.json", "", src)
 	testutil.FailErr(t, "open document", err)
 	for name, tc := range map[string]struct {
 		path    []ScalarPathStep
@@ -260,39 +255,14 @@ func TestScalarAssignmentAgreesWithItsCheck(t *testing.T) {
 	if text, matched, err := doc.AssignScalar([]ScalarPathStep{key("token")}, "new", &other); err != nil || matched || text != "" {
 		t.Errorf("a different old value matched: %q %t %v", text, matched, err)
 	}
-	if got := doc.Inputs()[0].(map[string]any)["token"]; got != "old" {
+	if got, _ := doc.Values()[0].Member("token"); got.Text != "old" {
 		t.Errorf("an assignment changed the open document: %v", got)
 	}
 
-	stream, err := OpenPreservingDocument("log.jsonl", "", "{\"a\":1}\n{\"a\":2}\n")
+	stream, err := OpenDocument("log.jsonl", "", "{\"a\":1}\n{\"a\":2}\n")
 	testutil.FailErr(t, "open stream", err)
 	_, checkErr := stream.ValidateScalarTarget([]ScalarPathStep{key("a")}, false)
 	wantReject(t, checkErr, "JQ_EDIT_RESULT_COUNT")
 	_, _, err = stream.AssignScalar([]ScalarPathStep{key("a")}, "new", nil)
-	wantReject(t, err, "JQ_EDIT_RESULT_COUNT")
-}
-
-// A bounded encoding is the unbounded one or nothing, at every limit.
-func TestBoundedEncodingNeverReturnsPartOfADocument(t *testing.T) {
-	doc, err := OpenPreservingDocument("cfg.json", "json", "{\"a\": [1, {\"b\": \"x\"}], \"c\": {}, \"d\": []}\n")
-	testutil.FailErr(t, "open document", err)
-	whole, err := doc.EncodeWithIndentLimit(".", doc.Inputs(), "\t", 0)
-	testutil.FailErr(t, "encode without a limit", err)
-	for limit := int64(1); limit <= int64(len(whole)); limit++ {
-		got, err := doc.EncodeWithIndentLimit(".", doc.Inputs(), "\t", limit)
-		if limit == int64(len(whole)) {
-			if err != nil || got != whole {
-				t.Fatalf("limit %d refused the exact size: %q %v", limit, got, err)
-			}
-			break
-		}
-		var over *BudgetExceededError
-		if !errors.As(err, &over) || got != "" || over.Limit != limit || over.Observed <= limit {
-			t.Fatalf("limit %d of %d: text=%q err=%v", limit, len(whole), got, err)
-		}
-	}
-	_, err = doc.EncodeWithIndentLimit(".", nil, "\t", 0)
-	wantReject(t, err, "JQ_EDIT_EMPTY")
-	_, err = doc.EncodeWithIndentLimit(".", []any{1, 2}, "\t", 0)
 	wantReject(t, err, "JQ_EDIT_RESULT_COUNT")
 }

@@ -143,3 +143,8 @@ func (h *harness) disk(name string) string {
 	testutil.FailErr(h.t, "read "+name, err)
 	return string(raw)
 }
+
+func (h *harness) write(name, content string) {
+	h.t.Helper()
+	testutil.FailErr(h.t, "write "+name, os.WriteFile(filepath.Join(h.root, name), []byte(content), 0o644))
+}

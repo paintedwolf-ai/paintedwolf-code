@@ -3,20 +3,10 @@ package query
 import (
 	"strings"
 	"testing"
-
-	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
-// TestYqPreservingLosslessEditsAndRefusals verifies same-format preserving edits:
-//   - Duplicate YAML keys are refused before mutation.
-//   - Explicit leading `---` markers survive same-format YAML edits.
-//   - Filtered multi-document YAML keeps the surviving document's own comments.
-//   - Legitimate no-ops (`.`) succeed without mutating bytes.
-//   - Unsupported metadata-only or key-reordering requests (`sort_keys(.)`,
-//     `line_comment =`, `style = "double"`, `tag = "!custom"`, `anchor = "anc"`)
-//     are refused as JQ_EDIT_LOSSY instead of silently succeeding while dropping
-//     the requested change.
-//   - Duplicate candidate mapping keys are refused rather than collapsed.
+// Comments, styles, tags, anchors and key order that a program asks for are
+// written; duplicate keys are refused before mutation.
 func TestYqPreservingLosslessEditsAndRefusals(t *testing.T) {
 	leadingYAML := "---\n# keep header\nsecond: 2\nfirst: 1\n"
 	multiYAML := "# doc zero comment\nname: first\n---\n# doc one comment\nname: second\n"
@@ -62,23 +52,21 @@ func TestYqPreservingLosslessEditsAndRefusals(t *testing.T) {
 		t.Fatalf("filtered multi-doc lost doc 1 comment or value: %q", gotMulti)
 	}
 
-	// 5. Unsupported metadata / key-order / output-anchor edits are refused instead of silently dropped.
-	for _, tc := range []struct {
-		file string
-		expr string
-	}{
-		{"plain.yaml", `sort_keys(.)`},
-		{"plain.yaml", `.b line_comment = "added"`},
-		{"plain.yaml", `.b style = "double"`},
-		{"plain.yaml", `.b tag = "!custom"`},
-		{"plain.yaml", `.b anchor = "anc"`},
-		{"order.json", `sort_keys(.)`},
+	// 5. What a program sets beside a value is written, and nothing else moves.
+	for _, tc := range []struct{ file, expr, want string }{
+		{"plain.yaml", `sort_keys(.)`, "a: 'quoted'\nb: plain\n"},
+		{"plain.yaml", `.b line_comment = "added"`, "b: plain # added\na: 'quoted'\n"},
+		{"plain.yaml", `.b style = "double"`, "b: \"plain\"\na: 'quoted'\n"},
+		{"plain.yaml", `.b tag = "!custom"`, "b: !custom plain\na: 'quoted'\n"},
+		{"plain.yaml", `.b anchor = "anc"`, "b: &anc plain\na: 'quoted'\n"},
+		{"order.json", `sort_keys(.)`, "{\"a\":2,\"b\":1}\n"},
 	} {
 		before := h.disk(tc.file)
-		h.exec("", "yq", "-i", tc.expr, tc.file).refused(t, tc.file+" "+tc.expr, "JQ_EDIT_LOSSY")
-		if h.disk(tc.file) != before {
-			t.Fatalf("%s mutated despite JQ_EDIT_LOSSY for %q", tc.file, tc.expr)
+		h.exec("", "yq", "-i", tc.expr, tc.file).expect(t, tc.file+" "+tc.expr, "", 0)
+		if got := h.disk(tc.file); got != tc.want {
+			t.Errorf("%s of %s = %q, want %q", tc.expr, tc.file, got, tc.want)
 		}
+		h.write(tc.file, before)
 	}
 
 	// 6. Normal value edit on single-quoted scalar preserves single quotes and key order.
@@ -86,39 +74,5 @@ func TestYqPreservingLosslessEditsAndRefusals(t *testing.T) {
 	gotPlain := h.disk("plain.yaml")
 	if !strings.Contains(gotPlain, "a: 'updated'") || strings.Index(gotPlain, "b: plain") > strings.Index(gotPlain, "a: 'updated'") {
 		t.Fatalf("scalar style or key order lost: %q", gotPlain)
-	}
-}
-
-// TestCandidateOutputRejectsDuplicateKeysAndKeyMetadata verifies that duplicate
-// candidate mapping keys and mapping-key anchors/custom tags are refused rather
-// than silently collapsed or discarded.
-func TestCandidateOutputRejectsDuplicateKeysAndKeyMetadata(t *testing.T) {
-	dup := &yqlib.CandidateNode{
-		Kind: yqlib.MappingNode,
-		Tag:  "!!map",
-		Content: []*yqlib.CandidateNode{
-			{Kind: yqlib.ScalarNode, Tag: "!!str", Value: "k"},
-			{Kind: yqlib.ScalarNode, Tag: "!!int", Value: "1"},
-			{Kind: yqlib.ScalarNode, Tag: "!!str", Value: "k"},
-			{Kind: yqlib.ScalarNode, Tag: "!!int", Value: "2"},
-		},
-	}
-	if err := checkUnsupportedCandidateMetadata("yaml", "dup.yaml", nil, dup); err == nil {
-		t.Fatal("expected duplicate candidate key refusal")
-	}
-	if _, err := candidateNodeToValue(dup); err == nil {
-		t.Fatal("candidateNodeToValue must refuse duplicate mapping keys rather than collapsing them")
-	}
-
-	taggedKey := &yqlib.CandidateNode{
-		Kind: yqlib.MappingNode,
-		Tag:  "!!map",
-		Content: []*yqlib.CandidateNode{
-			{Kind: yqlib.ScalarNode, Tag: "!customKey", Value: "k"},
-			{Kind: yqlib.ScalarNode, Tag: "!!str", Value: "v"},
-		},
-	}
-	if err := checkUnsupportedCandidateMetadata("yaml", "tagged.yaml", nil, taggedKey); err == nil {
-		t.Fatal("expected custom mapping key tag refusal")
 	}
 }

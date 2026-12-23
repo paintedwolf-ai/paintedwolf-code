@@ -90,7 +90,7 @@ func planElements(was, now *Value, text func(int) string) (p plan, ok bool) {
 
 // ambiguous names the refusal of a result that does not say which of two
 // equal elements left.
-const ambiguous = "choice between equal elements"
+const ambiguous = "equal_elements"
 
 func planItems(was, now *Value, alike func(i, j int) bool) (p plan, ok bool) {
 	m := &matching{was: was.Items, now: now.Items, plan: make(plan, len(now.Items)), used: make([]bool, len(was.Items))}

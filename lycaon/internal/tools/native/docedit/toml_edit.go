@@ -406,7 +406,7 @@ func (t *tomlEditor) element(path tomlPath, i int, was, item *Value, j int) erro
 func (t *tomlEditor) arrange(path tomlPath, was, now *Value, pairs plan, region func(int) (int, int)) error {
 	list := t.below(path)
 	if list[len(list)-1]-list[0] != len(list)-1 {
-		return t.unsayableAt("order", path)
+		return t.unsayableAt("key_order", path)
 	}
 	outer := t.changes
 	var out strings.Builder

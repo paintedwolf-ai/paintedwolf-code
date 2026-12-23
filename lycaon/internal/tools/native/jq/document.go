@@ -63,7 +63,9 @@ func OpenDocument(path, explicitFormat, text string) (*Document, error) {
 	return d, nil
 }
 
-func openAs(format, text string) (*docedit.Document, error) { return documentFormats[format].open(text) }
+func openAs(format, text string) (*docedit.Document, error) {
+	return documentFormats[format].open(text)
+}
 
 // openYAML reads a YAML text with yq's reader; its places follow.
 func openYAML(text string) (*docedit.Document, error) {
@@ -175,7 +177,7 @@ func (d *Document) Edit(query string, was []*docedit.Value, results []docedit.Re
 			continued++
 		}
 	}
-	if len(was) == 1 && continued > 1 {
+	if len(was) == 1 && (continued > 1 || d.format == "json" && len(results) > 1) {
 		return "", safecmd.Reject(policycode.JqEditResultCount, map[string]any{"path": d.path, "count": len(results)})
 	}
 	text, err := d.doc.Edit(was, results, read)
