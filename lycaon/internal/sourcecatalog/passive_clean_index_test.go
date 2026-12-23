@@ -248,9 +248,6 @@ func TestPassiveDirtyEditInvalidatesWatchedWarmSnapshot(t *testing.T) {
 
 	// Mutate file and signal invalidation deterministically.
 	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-	// Drain the real edit before signaling the explicit invalidation. A
-	// delayed observer would correctly revoke the rebuilt warm result.
-	settleWatchedChanges(t, root.Path)
 	repochangetest.Touch(t, root.Path)
 	cat.InvalidateRoot(root.Path, "a.go")
 
@@ -611,9 +608,6 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite invalidation racing publication")
 	}
 
-	// Only after rejection, let the real observer finish its own invalidation
-	// before rebuilding. A later observer would correctly revoke recovery.
-	settleWatchedChanges(t, root.Path)
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
 	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-race-pub",
