@@ -240,6 +240,20 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	}
 }
 
+func (sm *Sampler) rebindJobOwner(watchID, fromJobID, toJobID string) {
+	if sm == nil || watchID == "" || toJobID == "" {
+		return
+	}
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for _, gid := range sm.watchToIDs[watchID] {
+		if grp, ok := sm.groupsByID[gid]; ok && grp.owner.WorkerJobID == fromJobID {
+			grp.owner.WorkerJobID = toJobID
+			grp.owner = grp.owner.Normalized()
+		}
+	}
+}
+
 func enqueueDueProbeGroups(s *Store, groupIDs []string) {
 	if s == nil || s.sampler == nil || len(groupIDs) == 0 {
 		return

@@ -29,6 +29,7 @@ const (
 	RoleCoordinator Role = "coordinator"
 	RoleWorker      Role = "worker"
 	RolePerson      Role = "person"
+	RoleHost        Role = "host"
 )
 
 func (r Role) valid() bool {

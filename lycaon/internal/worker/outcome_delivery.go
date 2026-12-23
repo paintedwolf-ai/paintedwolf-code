@@ -20,7 +20,7 @@ type SessionOutcomeBridge struct {
 	State                 WorkerCycleWakeState
 	Closure               ProgressClosureArm
 	Inner                 OutcomeProjection
-	OnJobRetired          func(ctx context.Context, childSessionID, jobID string)
+	OnJobSettled          func(ctx context.Context, childSessionID, jobID string) error
 	OnWorkerWatchTerminal func(ctx context.Context, parentSessionID, jobID, status, summary string) bool
 }
 
@@ -55,8 +55,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobSettled != nil {
+		if err := b.OnJobSettled(ctx, task.ChildSessionID, jobID); err != nil {
+			return fmt.Errorf("settle worker watches for %s: %w", jobID, err)
+		}
 	}
 	watchClaimed := false
 	if b.OnWorkerWatchTerminal != nil {
@@ -99,8 +101,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	if b.OnJobRetired != nil {
-		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	if b.OnJobSettled != nil {
+		if settleErr := b.OnJobSettled(ctx, task.ChildSessionID, jobID); settleErr != nil {
+			return fmt.Errorf("settle worker watches for %s: %w", jobID, settleErr)
+		}
 	}
 	// Explicit cancellation does not wake the coordinator.
 	if !errors.Is(err, context.Canceled) {
@@ -206,6 +210,27 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 	return result
 }
 
+// outcomeAlreadyDelivered re-checks under the parent outcome lock whether
+// jobID's outcome was already acknowledged by a concurrent delivery path.
+func outcomeAlreadyDelivered(ctx context.Context, q WorkerQueue, jobID string) (bool, error) {
+	if q == nil {
+		return false, nil
+	}
+	if sq, ok := q.(*SQLQueue); ok && sq != nil && sq.store != nil {
+		return sq.store.HasOutcomeDelivery(ctx, jobID)
+	}
+	pending, err := q.ListPendingOutcomes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for i := range pending {
+		if pending[i].ID == jobID {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // deliverOutcome projects and acknowledges a committed outcome.
 func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -219,6 +244,13 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
+	}
+	delivered, err := outcomeAlreadyDelivered(ctx, p.Queue, task.ID)
+	if err != nil {
+		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
+	}
+	if delivered {
+		return nil
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:

@@ -1,0 +1,10 @@
+# Inform Binding — host continuation entry for a settlement-admitted round.
+'on': inject.worker_continuation
+effect: inform
+render: worker-continuation
+tier: builtin
+when: 'true'
+invariants:
+  trigger_class: assembly_inject
+  fires_in:
+  - worker execution opening a continuation round

@@ -63,8 +63,12 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 	if err != nil {
 		return SeedResult{}, err
 	}
-	if err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, path, tool); err != nil {
+	outcome, err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, path, tool)
+	if err != nil {
 		return SeedResult{}, err
+	}
+	if !outcome.Admitted() {
+		return SeedResult{}, outcome.ToolError()
 	}
 	runID, phase, err := s.activeRun(ctx, req.Actor.SessionID, tool)
 	if err != nil {

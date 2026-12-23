@@ -12,7 +12,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, user decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
 
 The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
 
@@ -62,15 +62,15 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
 - **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
-- **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
-- **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+- **Files cross one boundary.** Reads use a per-call workspace view pinned at first observation. Writes stay in that view and publish in order through the file-edit path only on exit 0 without a host stop; external changes stop publication as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
+- **Network goes through the native HTTP owner.** `requests` receives the same egress approval and screening as `curl`. Managed secrets appear as references in `os.environ`, resolved only at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
+- **Surface effects apply.** In a read-only turn Python runs code and reads permitted files; writes and network refuse.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+Each call leaves a durable, screened receipt covering files read and changed, conflicts, refusals, network requests, exit and stop. The activity row takes its title from `purpose` and shows how the call ended from host facts only.
 
 ## Tool lifecycle
 
-Dispatch selects one complete definition, freezes it with the arguments and opens a receipt before any check. An admitted call crosses exactly one [subsystem-owner boundary](architecture.md#subsystem-owners), and the receipt settles exactly once: completed, rejected, failed or interrupted. An unknown or unoffered name selects nothing and opens no receipt; once a definition is selected, every path settles it, including a refusal before the owner runs.
+Dispatch selects one complete definition, freezes it with arguments and opens a receipt before any check. An admitted call crosses one [subsystem-owner boundary](architecture.md#subsystem-owners) and settles once: completed, rejected, failed or interrupted. Unknown or unoffered names open no receipt; once selected, every path settles it, including pre-owner refusals.
 
 A settlement the ledger refuses is a host fault: the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, the batch's remaining calls settle as not run, and the turn ends with the `host_fault` notice. No call is left without a result.
 
@@ -80,7 +80,7 @@ Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ri
 
 A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
 
@@ -88,9 +88,9 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
 
-- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
-- **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
+- **Command jobs.** Programs exceeding their foreground wait return `running` with a handle and continue in order; nothing starts early or replays. `command_output` reads retained output and `command_stop` stops the program and its jobs (`stop_requested` is reported apart from `running`). The host stops only processes it launched.
+- **Held calls.** Read-only tools under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait; `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held because effects must settle in their turn; restarts end held calls.
+- **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart it settles as interrupted, never replayed. `watch` registers alternatives while work continues; each match mints a citable `watch_match#N` receipt. A worker's subscriptions last across continuation rounds for the assignment—preserving position, pending matches, expiry and delivery—while blocking waits and process handles end with the round; when no round follows, all registrations retire.
 
 ### Interactive exec (PTY)
 
@@ -116,7 +116,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion checks current evidence, conflicts and syntax health of prepared bytes, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest holds the complete record, and a spill manifest lists omitted paths ([Changed paths](worker-result-contract.md#changed-paths)). A folder `path` selects everything below it to preview or drop; dropped paths report `dropped` and leave the project unchanged. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 
@@ -126,7 +126,7 @@ The host projects scan summary and freshness into the board and workflow. Findin
 
 ### Capability request
 
-Some authority cannot be inferred from a program: an outside write root, a listener, a direct IP route, a named socket, process control, the OS credential store or host execution. The call declares it in `capability_request` before anything starts. Declaring is not receiving: the host checks what the surface can provide, asks where needed and compiles the result into the boundary. A reusable grant matches typed facts, never similar prose or program names ([Authorization](authorization.md)).
+Some authority cannot be inferred from a program: outside write roots, listeners, direct IP routes, named sockets, process control, the OS credential store or host execution. The call declares it in `capability_request` up front. Declaring is not receiving: the host checks surface capability, asks where needed and compiles the grant into the boundary. Reusable grants match typed facts, never prose or program names ([Authorization](authorization.md)).
 
 ### Managed secret references
 
