@@ -187,10 +187,12 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		t.Fatalf("settle round 1 touched %d rows", n)
 	}
 
-	unapplied, err := f.records.NotApplied(t.Context(), f.coord, f.alphaID, 1)
-	testutil.FailErr(t, "not applied", err)
-	if len(unapplied) != 6 || unapplied[0].Seq != 65 || unapplied[5].Seq != 70 {
-		t.Fatalf("unapplied = %+v, want seq 65..70", unapplied)
+	outstanding, err := f.records.ListOutstanding(t.Context(), f.alpha, f.alphaID, workerrecords.OutstandingOptions{
+		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
+	})
+	testutil.FailErr(t, "outstanding after settle", err)
+	if len(outstanding.Messages) != 6 || outstanding.Messages[0].Seq != 65 || outstanding.Messages[5].Seq != 70 {
+		t.Fatalf("outstanding = %+v, want seq 65..70", outstanding.Messages)
 	}
 
 	// Settled worker receives neither round frame nor undelivered round-1 pages.

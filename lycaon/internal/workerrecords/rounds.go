@@ -197,6 +197,17 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}
 		firstSeq, lastSeq = seq, seq
 	}
+	var opening OutstandingPage
+	if spec.Instruction == "" {
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
+		if firstSeq == 0 && len(opening.Messages) > 0 {
+			firstSeq = opening.Messages[0].Seq
+			lastSeq = opening.Messages[len(opening.Messages)-1].Seq
+		}
+	}
 	ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
 	if err != nil {
 		return RoundReceipt{}, err
@@ -218,10 +229,14 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
+		opening, err = listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, 0, sql.NullInt64{}, false, MaxFrameInstructions, MaxFrameInstructionBytes-frameInstructionsHeaderBytes)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
 	}
-	if firstSeq > 0 {
-		if err := q.InsertWorkerRoundOpeningsRange(ctx, db.InsertWorkerRoundOpeningsRangeParams{
-			Round: ordinal, WorkerID: w.ID, FirstSeq: firstSeq, LastSeq: lastSeq,
+	for _, m := range opening.Messages {
+		if err := q.InsertWorkerRoundOpening(ctx, db.InsertWorkerRoundOpeningParams{
+			WorkerID: w.ID, Round: ordinal, Seq: m.Seq,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
@@ -342,6 +357,21 @@ func (s *Store) AdmittedBySettlement(ctx context.Context, jobID string) (bool, e
 		return false, err
 	}
 	return n != 0, nil
+}
+
+// SettlementRoundStartedBy reports whether jobID's round was admitted by an
+// earlier round's settlement and, if so, what started it (continuation or
+// instruction).
+func (s *Store) SettlementRoundStartedBy(ctx context.Context, jobID string) (api.WorkerRoundStartedBy, bool, error) {
+	admitted, err := s.AdmittedBySettlement(ctx, jobID)
+	if err != nil || !admitted {
+		return "", false, err
+	}
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return round.StartedBy, true, nil
 }
 
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,

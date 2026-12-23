@@ -103,12 +103,6 @@ SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
--- name: GetWorkerRound :one
-SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
-       started_by, next_round, next_refused
-FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
-
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
        execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
@@ -148,33 +142,18 @@ SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
-  ON o.worker_id = m.worker_id AND o.round = m.round_ordinal AND o.seq = m.seq
+  ON o.worker_id = m.worker_id AND o.round = sqlc.narg(round_ordinal) AND o.seq = m.seq
 LEFT JOIN worker_message_reads r
   ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
 LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
-  AND (sqlc.narg(round_ordinal) IS NULL OR m.round_ordinal = sqlc.narg(round_ordinal))
+  AND m.seq > sqlc.arg(after_seq)
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
   AND r.seq IS NULL
   AND b.seq IS NULL
 ORDER BY m.seq LIMIT sqlc.arg(page_limit);
-
--- name: ListUnappliedRoundInstructions :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
-       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
-FROM worker_messages m
-LEFT JOIN worker_message_reads r
-  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
-LEFT JOIN worker_message_blocks b
-  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
-WHERE m.worker_id = sqlc.arg(worker_id)
-  AND m.round_ordinal = sqlc.arg(round_ordinal)
-  AND m.recipient_role = 'worker'
-  AND r.seq IS NULL
-  AND b.seq IS NULL
-ORDER BY m.seq;
 
 -- name: InsertWorkerMessageRead :execrows
 INSERT OR IGNORE INTO worker_message_reads (
@@ -201,15 +180,6 @@ INSERT OR IGNORE INTO worker_message_blocks (
 -- name: InsertWorkerRoundOpening :exec
 INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
 VALUES (sqlc.arg(worker_id), sqlc.arg(round), sqlc.arg(seq));
-
--- name: InsertWorkerRoundOpeningsRange :exec
-INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
-SELECT m.worker_id, sqlc.arg(round), m.seq
-FROM worker_messages m
-WHERE m.worker_id = sqlc.arg(worker_id)
-  AND m.recipient_role = 'worker'
-  AND m.seq >= sqlc.arg(first_seq)
-  AND m.seq <= sqlc.arg(last_seq);
 
 -- name: ListWorkerRoundOpeningMessages :many
 SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
@@ -710,9 +680,20 @@ SET results_ahead = sqlc.arg(results_ahead),
 WHERE id = sqlc.arg(id);
 
 -- name: SetWorkerStopRequested :execrows
+-- Host fencing records a stop only if none is recorded yet, preserving any
+-- earlier stop_requested_seq across fencing retries.
 UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
     stop_requested_seq = COALESCE(stop_requested_seq, next_message_seq - 1),
+    updated_at = sqlc.arg(requested_at)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: RecordWorkerStopRequested :execrows
+-- A coordinator stop always advances stop_requested_seq to the current message
+-- sequence so an instruction sent before this stop does not restart the worker.
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
+    stop_requested_seq = next_message_seq - 1,
     updated_at = sqlc.arg(requested_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 

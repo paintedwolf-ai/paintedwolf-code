@@ -17,6 +17,9 @@ type SettlementFacts struct {
 	LegStatus string
 	// OutstandingInstructions is the count of unshown coordinator instructions.
 	OutstandingInstructions int
+	// PostStopInstructions is the count of unshown coordinator instructions
+	// sent after the stop was requested (seq > stop_requested_seq).
+	PostStopInstructions int
 	// WorkerClosed is true when the worker is closed.
 	WorkerClosed bool
 	// StopRequested is true when a stop was requested on the worker.
@@ -45,29 +48,40 @@ type SettlementDecision struct {
 
 // DecideSettlement is the single decision table for what follows a settled
 // worker round. Only a non-canceled, non-failed job with an accepted
-// complete_leg report counts as delivered; cancellation wins over any report.
+// complete_leg report counts as delivered; cancellation wins over any report,
+// except that a round canceled by a stop with one or more outstanding
+// instructions sent after the stop starts a new round with started_by = instruction.
 func DecideSettlement(f SettlementFacts) SettlementDecision {
-	if f.JobCanceled || f.JobFailed || f.StopRequested {
-		return SettlementDecision{}
-	}
-	if f.Provenance != api.WorkerResultProvenanceCompleteLeg {
+	if f.JobFailed {
 		return SettlementDecision{}
 	}
 	var startedBy api.WorkerRoundStartedBy
-	switch f.LegStatus {
-	case "partial":
-		startedBy = api.WorkerRoundStartedByContinuation
-	case "complete", "blocked":
-		if f.OutstandingInstructions > 0 {
-			startedBy = api.WorkerRoundStartedByInstruction
+	hasCoordinatorAct := f.OutstandingInstructions > 0
+	switch {
+	case f.JobCanceled:
+		if !f.StopRequested || f.PostStopInstructions == 0 {
+			return SettlementDecision{}
 		}
+		startedBy = api.WorkerRoundStartedByInstruction
+		hasCoordinatorAct = true
+	case f.StopRequested:
+		return SettlementDecision{}
 	default:
-		return SettlementDecision{}
+		if f.Provenance != api.WorkerResultProvenanceCompleteLeg {
+			return SettlementDecision{}
+		}
+		switch f.LegStatus {
+		case "partial":
+			startedBy = api.WorkerRoundStartedByContinuation
+		case "complete", "blocked":
+			if f.OutstandingInstructions > 0 {
+				startedBy = api.WorkerRoundStartedByInstruction
+			}
+		default:
+			return SettlementDecision{}
+		}
 	}
-	if startedBy == "" {
-		return SettlementDecision{}
-	}
-	if f.WorkerClosed {
+	if startedBy == "" || f.WorkerClosed {
 		return SettlementDecision{}
 	}
 	if f.ChangedFiles && !f.ResultSealed {
@@ -76,7 +90,7 @@ func DecideSettlement(f SettlementFacts) SettlementDecision {
 	if f.Refusal != "" {
 		return SettlementDecision{Refused: f.Refusal}
 	}
-	if f.OutstandingInstructions == 0 && f.UnhandledResults > f.ResultsAhead {
+	if !hasCoordinatorAct && f.UnhandledResults > f.ResultsAhead {
 		return SettlementDecision{Refused: api.WorkerRoundNextRefusedResultsWaiting}
 	}
 	return SettlementDecision{AdmitNext: true, StartedBy: startedBy}

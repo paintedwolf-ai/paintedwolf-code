@@ -57,21 +57,27 @@ func (e *ClaimRefusalError) Error() string {
 	return "continuation round refused at claim: " + string(e.Refusal)
 }
 
-// RenderWorkerContinuationEntry renders the host continuation opening entry
-// through the worker-continuation pack template.
+// RenderWorkerContinuationEntry renders the host opening entry for a
+// settlement-admitted round through the worker-continuation pack template.
 func RenderWorkerContinuationEntry(
 	ctx context.Context,
 	renderer *prompts.InjectRenderer,
 	reader prompts.Reader,
 	sessionID string,
+	startedBy api.WorkerRoundStartedBy,
 ) (string, error) {
 	if renderer == nil {
 		return "", fmt.Errorf("inject renderer not configured")
 	}
+	if startedBy != api.WorkerRoundStartedByContinuation && startedBy != api.WorkerRoundStartedByInstruction {
+		return "", fmt.Errorf("invalid settlement started_by %q", startedBy)
+	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
 		Surface:   "worker",
 		SessionID: sessionID,
-	}, renderer, reader, nil)
+	}, renderer, reader, map[string]any{
+		"started_by": string(startedBy),
+	})
 	if err != nil {
 		return "", err
 	}
@@ -125,12 +131,29 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
+	var opening workerrecords.OutstandingPage
+	var postStopCount int
+	if s.records != nil {
+		opening, err = s.records.ListOutstandingWorkerInstructionsTx(ctx, tx, w.ID, workerrecords.MaxFrameInstructions, workerrecords.MaxFrameInstructionBytes)
+		if err != nil {
+			return settlementOutcome{}, err
+		}
+		if w.StopRequestedAt.Valid && w.StopRequestedSeq.Valid {
+			postStop, err := s.records.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, w.ID, w.StopRequestedSeq.Int64, 1, workerrecords.MaxFrameInstructionBytes)
+			if err != nil {
+				return settlementOutcome{}, err
+			}
+			postStopCount = len(postStop.Messages)
+		}
+	}
+
 	facts := workerstate.SettlementFacts{
-		JobCanceled:             settledRow.CancelRequestedAt.Valid || result.Status == string(api.WorkerStatusCanceled),
+		JobCanceled:             settledRow.CancelRequestedAt.Valid || settledRow.Status == string(api.WorkerStatusCanceled) || result.Status == string(api.WorkerStatusCanceled),
 		JobFailed:               result.Status == string(api.WorkerSummaryStatusFailed),
 		Provenance:              api.WorkerResultProvenance(strings.TrimSpace(string(result.Provenance))),
 		LegStatus:               legStatus,
-		OutstandingInstructions: 0,
+		OutstandingInstructions: len(opening.Messages),
+		PostStopInstructions:    postStopCount,
 		WorkerClosed:            w.ClosedAt.Valid,
 		StopRequested:           w.StopRequestedAt.Valid,
 		ChangedFiles:            changedFiles,

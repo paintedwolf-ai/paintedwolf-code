@@ -207,7 +207,7 @@ func TestDelegateDispatchUsesStartWorkerLabel(t *testing.T) {
 	}
 }
 
-func TestInstructWorkerStartedQueuedAndNotApplied(t *testing.T) {
+func TestInstructWorkerStartedAndQueued(t *testing.T) {
 	baseArgs := map[string]any{"worker": "fixer", "instructions": "Add edge-case tests\nCover empty input"}
 
 	// Started round before completion.

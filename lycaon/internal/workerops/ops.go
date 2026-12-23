@@ -202,16 +202,39 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		in.AgentType = ""
 	}
 	if view.State == workerstate.Working {
-		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{Body: in.Instructions, Goal: in.Goal})
-		if err != nil {
+		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{
+			Body: in.Instructions,
+			Goal: in.Goal,
+		})
+		if err == nil {
+			latest, _ := snap.Latest()
+			if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID == latest.JobID {
+				if err := s.WakeParked(ctx, m.JobID); err != nil {
+					return Receipt{}, err
+				}
+			}
+			return Receipt{
+				Worker:         w.Name,
+				Outcome:        api.WorkerInstructOutcomeQueued,
+				State:          view.State,
+				Round:          m.RoundOrdinal,
+				JobID:          m.JobID,
+				AgentType:      w.AgentType,
+				InstructionSeq: m.Seq,
+			}, nil
+		}
+		if !errors.Is(err, workerrecords.ErrNoRunningRound) {
 			return Receipt{}, err
 		}
-		if snap.Facts.Latest != nil && snap.Facts.Latest.Parked && m.JobID != "" {
-			if err := s.WakeParked(ctx, m.JobID); err != nil {
-				return Receipt{}, err
-			}
+		// Settlement finished and stopped the worker between resolve and
+		// AppendMessage; re-read settled state and start a new round.
+		if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
+			return Receipt{}, err
 		}
-		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: m.RoundOrdinal, JobID: m.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
+		w, view = snap.Worker, snap.View
+		if !view.Admits(workerstate.OpInstruct) {
+			return Receipt{}, refusal(snap, workerstate.OpInstruct)
+		}
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {

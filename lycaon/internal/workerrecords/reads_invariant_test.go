@@ -77,14 +77,16 @@ func TestMessageReadsEnforcementFirstReadStandsAndOutstandingAgreement(t *testin
 	}
 
 	// Hard byte bound: a message larger than MaxBytes is not returned, and More is true.
-	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("x", 500)})
+	bigBody := strings.Repeat("x", 500)
+	big, err := f.store.AppendMessage(t.Context(), f.coord, op("c-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "append big", err)
-	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 100})
+	bigFramed := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: big.Seq, Body: bigBody}, "")
+	bounded, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed - 1})
 	testutil.FailErr(t, "hard byte bound", err)
 	if len(bounded.Messages) != 0 || !bounded.More {
 		t.Fatalf("hard byte bound returned %d messages (more=%v), want 0 (more=true)", len(bounded.Messages), bounded.More)
 	}
-	fit, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 500})
+	fit, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: bigFramed})
 	testutil.FailErr(t, "exact byte bound", err)
 	if len(fit.Messages) != 1 || fit.Messages[0].Seq != big.Seq || fit.More {
 		t.Fatalf("exact byte bound returned %+v", fit)
@@ -302,9 +304,10 @@ func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "bounded", "child-1", "job-1")
 
-	const maxFramedBytes = 8 * 1024
+	const maxFramedBytes = workerrecords.MaxMessageBodyBytes
 	artifactRef := "artifacts/note-001.md"
-	body := strings.Repeat("a", maxFramedBytes-len(artifactRef))
+	overhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 1, Body: "a", ArtifactRef: artifactRef}, "") - 1
+	body := strings.Repeat("a", maxFramedBytes-overhead)
 	rec, err := f.store.AppendMessage(t.Context(), f.coord, op("max-framed"), w.WorkerID, workerrecords.MessageSpec{
 		Body:        body,
 		ArtifactRef: artifactRef,
@@ -320,8 +323,8 @@ func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
 		if len(page.Messages) != 1 || page.Messages[0].Seq != rec.Seq || page.More {
 			t.Fatalf("budget=%d returned len=%d more=%v, want 1 message (seq %d) whole", budget, len(page.Messages), page.More, rec.Seq)
 		}
-		if got := len(page.Messages[0].Body) + len(page.Messages[0].ArtifactRef); got != maxFramedBytes {
-			t.Fatalf("budget=%d returned %d bytes, want %d", budget, got, maxFramedBytes)
+		if got := workerrecords.FramedMessageBytes(page.Messages[0], ""); got != maxFramedBytes {
+			t.Fatalf("budget=%d returned framed %d bytes, want %d", budget, got, maxFramedBytes)
 		}
 	}
 

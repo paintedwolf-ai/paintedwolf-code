@@ -398,8 +398,9 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	}
 	kept := q.Branches.keptCheckpoint(ctx, task)
 	var won bool
+	var next settlementOutcome
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, next, err = q.store.cancelJob(ctx, jobID, result, kept)
 		return err
 	}); err != nil {
 		return err
@@ -411,5 +412,8 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
+	if next.nextJobID != "" {
+		q.changes.byID(ctx, next.nextJobID)
+	}
 	return nil
 }

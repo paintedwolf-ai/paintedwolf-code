@@ -94,7 +94,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		t.Fatalf("paged rounds count=%d pages=%d first=%d last=%d", len(pagedOrdinals), roundPages, pagedOrdinals[0], pagedOrdinals[len(pagedOrdinals)-1])
 	}
 
-	// HistoryBounded enforces byte limits, and never records reads.
+	// HistoryBounded enforces byte limits and never records reads.
 	readsBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
 	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes)
 	testutil.FailErr(t, "history bounded 1", err)
@@ -163,6 +163,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settledRounds int) {
 	t.Helper()
+	child := workerrecords.Actor{SessionID: childID, Role: workerrecords.RoleWorker, PrincipalID: childID}
 	for i := 1; i <= settledRounds; i++ {
 		jobID := fmt.Sprintf("job-%03d", i)
 		resID := fmt.Sprintf("result-%03d", i)
@@ -173,10 +174,12 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 			})
 			testutil.FailErr(t, "admit round 1", err)
 		} else {
-			_, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundSpec{
+			start, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundSpec{
 				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
+			_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
+			testutil.FailErr(t, "read round opening", err)
 		}
 		f.insertResult(t, resID, jobID)
 		cp := ""

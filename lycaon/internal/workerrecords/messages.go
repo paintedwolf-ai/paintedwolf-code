@@ -75,8 +75,9 @@ func messageFromRow(m db.WorkerMessages) Message {
 }
 
 // MessageSpec is a message's content. Sender, recipient and originating
-// round come from the caller's identity and the worker's state. A non-empty
-// Goal updates the worker's standing brief in the same transaction.
+// round come from the caller's identity and the worker's state. When Goal is
+// non-empty on a coordinator instruction, the worker's charter updates in the
+// same transaction as the message.
 type MessageSpec struct {
 	Body        string  `json:"body,omitempty"`
 	ArtifactRef string  `json:"artifact_ref,omitempty"`
@@ -85,7 +86,7 @@ type MessageSpec struct {
 	Goal        string  `json:"goal,omitempty"`
 }
 
-// MessageReceipt names a stored message.
+// MessageReceipt names a stored message and the round it was recorded in.
 type MessageReceipt struct {
 	MessageID    string `json:"message_id"`
 	WorkerID     string `json:"worker_id"`
@@ -125,12 +126,12 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		recipient := RoleWorker
 		framedName := ""
 		var round sql.NullInt64
-		roundJobID := ""
+		var jobID string
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		switch {
 		case err == nil:
 			round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
-			roundJobID = r.JobID
+			jobID = r.JobID
 		case !db.IsNoRows(err):
 			return MessageReceipt{}, err
 		case sd == sideCoordinator:
@@ -180,7 +181,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err := recordMessageReplies(ctx, q, w, actor, seq, spec.NeedsReply, replyTargets, now); err != nil {
 			return MessageReceipt{}, err
 		}
-		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, JobID: roundJobID}, nil
+		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, JobID: jobID}, nil
 	})
 }
 
@@ -247,18 +248,13 @@ type OutstandingOptions struct {
 }
 
 // ListOutstanding lists outstanding messages addressed to the actor's side
-// within a count cap and a hard framed byte bound. A message is outstanding when it is
-// addressed to the recipient, has no read row for the actor's session, and has
-// no block for the actor's session.
+// within a count cap and a hard framed byte bound. A message is outstanding
+// when it is addressed to the recipient, has no read row for the actor's
+// session, and has no block for the actor's session.
 func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID string, opts OutstandingOptions) (OutstandingPage, error) {
 	if err := actor.check(); err != nil {
 		return OutstandingPage{}, err
 	}
-	maxBytes := opts.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = MaxHistoryPageBytes
-	}
-	countCap := min(max(opts.Limit, 1), MaxPageMessages)
 	w, sd, err := loadWorker(ctx, s.q, actor, workerID)
 	if err != nil {
 		return OutstandingPage{}, err
@@ -270,8 +266,8 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 		framedName = w.Name
 	}
 	var round sql.NullInt64
-	excludeOpenings := int64(0)
-	if recipient == RoleWorker {
+	excludeOpenings := false
+	if recipient == RoleWorker && opts.ExcludeRoundOpenings {
 		r, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
 			return OutstandingPage{}, nil
@@ -280,16 +276,60 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 			return OutstandingPage{}, err
 		}
 		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
-		if opts.ExcludeRoundOpenings {
-			excludeOpenings = 1
-		}
+		excludeOpenings = true
 	}
-	rows, err := s.q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
-		WorkerID:        w.ID,
+	return listOutstandingWithQueries(ctx, s.q, w.ID, recipient, framedName, actor.SessionID, 0, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+}
+
+// ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
+// instructions inside a caller-owned transaction using the single definition
+// of outstanding messages.
+func (s *Store) ListOutstandingWorkerInstructionsTx(ctx context.Context, tx *sql.Tx, workerID string, limit, maxBytes int) (OutstandingPage, error) {
+	return s.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, workerID, 0, limit, maxBytes)
+}
+
+// ListOutstandingWorkerInstructionsAfterTx lists a worker's outstanding
+// coordinator instructions with sequence strictly greater than afterSeq inside
+// a caller-owned transaction using the single definition of outstanding messages.
+func (s *Store) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context, tx *sql.Tx, workerID string, afterSeq int64, limit, maxBytes int) (OutstandingPage, error) {
+	q := s.q.WithTx(tx)
+	w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
+	if db.IsNoRows(err) {
+		return OutstandingPage{}, ErrWorkerNotFound
+	}
+	if err != nil {
+		return OutstandingPage{}, err
+	}
+	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, false, limit, maxBytes)
+}
+
+func listOutstandingWithQueries(
+	ctx context.Context,
+	q *db.Queries,
+	workerID string,
+	recipient Role,
+	framedName string,
+	readerSessionID string,
+	afterSeq int64,
+	round sql.NullInt64,
+	excludeOpenings bool,
+	limit, maxBytes int,
+) (OutstandingPage, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxHistoryPageBytes
+	}
+	countCap := min(max(limit, 1), MaxPageMessages)
+	excludeFlag := int64(0)
+	if excludeOpenings {
+		excludeFlag = 1
+	}
+	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
+		WorkerID:        workerID,
 		RecipientRole:   string(recipient),
+		AfterSeq:        afterSeq,
 		RoundOrdinal:    round,
-		ExcludeOpenings: excludeOpenings,
-		ReaderSessionID: actor.SessionID,
+		ExcludeOpenings: excludeFlag,
+		ReaderSessionID: readerSessionID,
 		PageLimit:       int64(countCap + 1),
 	})
 	if err != nil {
@@ -303,7 +343,7 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 	for _, row := range rows {
 		candidates = append(candidates, messageFromRow(row))
 	}
-	if err := attachReplyMetadata(ctx, s.q, w.ID, candidates); err != nil {
+	if err := attachReplyMetadata(ctx, q, workerID, candidates); err != nil {
 		return OutstandingPage{}, err
 	}
 	var page OutstandingPage
@@ -591,47 +631,6 @@ func (s *Store) PendingCoordinatorMessageWorkers(ctx context.Context, actor Acto
 	out := make([]PendingMessageWorker, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, PendingMessageWorker{ID: r.ID, Name: r.Name})
-	}
-	return out, nil
-}
-
-// NotApplied lists the instructions queued for a round that its worker never
-// received before the round ended. They start nothing; the coordinator sees
-// them with the round's result and decides whether to send them again.
-func (s *Store) NotApplied(ctx context.Context, actor Actor, workerID string, ordinal int64) ([]Message, error) {
-	if err := actor.check(); err != nil {
-		return nil, err
-	}
-	w, err := coordinatorWorkerAnyState(ctx, s.q, actor, workerID)
-	if err != nil {
-		return nil, err
-	}
-	r, err := s.q.GetWorkerRound(ctx, db.GetWorkerRoundParams{WorkerID: w.ID, Ordinal: ordinal})
-	if db.IsNoRows(err) {
-		return nil, ErrRoundNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !r.SettledAt.Valid {
-		return nil, nil
-	}
-	readerSessionID := ""
-	if w.ChildSessionID.Valid {
-		readerSessionID = w.ChildSessionID.String
-	}
-	rows, err := s.q.ListUnappliedRoundInstructions(ctx, db.ListUnappliedRoundInstructionsParams{
-		WorkerID: w.ID, RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, ReaderSessionID: readerSessionID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Message, 0, len(rows))
-	for _, m := range rows {
-		out = append(out, messageFromRow(m))
-	}
-	if err := attachReplyMetadata(ctx, s.q, w.ID, out); err != nil {
-		return nil, err
 	}
 	return out, nil
 }

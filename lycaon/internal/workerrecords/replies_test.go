@@ -292,7 +292,6 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 	workerID string,
 	child workerrecords.Actor,
 	step string,
-	roundNum int,
 	running, closed bool,
 ) {
 	t.Helper()
@@ -349,13 +348,6 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 		}
 	}
 
-	for ord := int64(1); ord <= int64(roundNum); ord++ {
-		unapplied, err := f.store.NotApplied(t.Context(), f.coord, workerID, ord)
-		testutil.FailErr(t, step+" not applied", err)
-		for _, msg := range unapplied {
-			m.assertMessage(t, step, fmt.Sprintf("unapplied-r%d", ord), msg)
-		}
-	}
 }
 
 // TestInvariantI16ReplyRequestsCloseOnce runs deterministic generated
@@ -453,7 +445,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 						wantErr(t, "invalid future reply", err, workerrecords.ErrReplyUnknown)
 					}
 				}
-				model.assertAllReadSurfaces(t, f, w.WorkerID, child, fmt.Sprintf("step-%d", step), roundNum, running, false)
+				model.assertAllReadSurfaces(t, f, w.WorkerID, child, fmt.Sprintf("step-%d", step), running, false)
 			}
 
 			if running {
@@ -463,7 +455,7 @@ func TestInvariantI16ReplyRequestsCloseOnce(t *testing.T) {
 			_, err := f.store.Close(t.Context(), f.coord, nextOp(), w.WorkerID, "finished")
 			testutil.FailErr(t, "close", err)
 			model.endWaiting()
-			model.assertAllReadSurfaces(t, f, w.WorkerID, child, "after-close", roundNum, running, true)
+			model.assertAllReadSurfaces(t, f, w.WorkerID, child, "after-close", running, true)
 		})
 	}
 }

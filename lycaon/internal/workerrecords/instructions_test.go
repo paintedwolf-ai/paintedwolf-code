@@ -19,20 +19,20 @@ func TestInstructionsNeedARunningRound(t *testing.T) {
 	wantErr(t, "instruct a stopped worker", err, workerrecords.ErrNoRunningRound)
 }
 
-// The starting instruction travels in the round's prompt, so the round's
-// pages carry only what was queued after it; an instruction that missed its
-// round is not applied and never reaches a later round.
-func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
+// An instruction not shown before its round settles stays outstanding and opens
+// the next round alongside any new instruction; non-opening instructions travel
+// through ListOutstanding(ExcludeRoundOpenings: true).
+func TestUnshownInstructionsOpenTheNextRound(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	_, err := f.store.AppendMessage(t.Context(), f.coord, op("queued"), w.WorkerID, workerrecords.MessageSpec{Body: "check the encoder too"})
+	m1, err := f.store.AppendMessage(t.Context(), f.coord, op("queued"), w.WorkerID, workerrecords.MessageSpec{Body: "check the encoder too"})
 	testutil.FailErr(t, "queue instruction", err)
 	f.settle(t, "job-1", "")
 
-	missed, err := f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 1)
-	testutil.FailErr(t, "not applied", err)
-	if len(missed) != 1 || missed[0].Body != "check the encoder too" {
-		t.Fatalf("not applied = %+v", missed)
+	outstanding, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "outstanding between rounds", err)
+	if len(outstanding.Messages) != 1 || outstanding.Messages[0].Seq != m1.Seq || outstanding.Messages[0].Body != "check the encoder too" {
+		t.Fatalf("outstanding = %+v", outstanding.Messages)
 	}
 	page, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes, ExcludeRoundOpenings: true})
 	testutil.FailErr(t, "page between rounds", err)
@@ -46,11 +46,16 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 	if start.Ordinal != 2 || start.InstructionSeq != 2 {
 		t.Fatalf("start = %+v", start)
 	}
-	// StartRound records no read; the opening instruction stays outstanding until read.
+	// AdmitRound records no read; both opening instructions stay outstanding until read.
 	readsBefore, err := f.store.MessageReads(t.Context(), child, w.WorkerID, child.SessionID)
 	testutil.FailErr(t, "reads after start", err)
 	if len(readsBefore) != 0 {
-		t.Fatalf("StartRound recorded reads: %+v", readsBefore)
+		t.Fatalf("AdmitRound recorded reads: %+v", readsBefore)
+	}
+	frame, ok, err := f.store.RoundFrame(t.Context(), child)
+	testutil.FailErr(t, "round 2 frame", err)
+	if !ok || len(frame.Instructions) != 2 || frame.Instructions[0].Seq != m1.Seq || frame.Instructions[1].Seq != start.InstructionSeq {
+		t.Fatalf("round 2 frame instructions = %+v, want [%d, %d]", frame.Instructions, m1.Seq, start.InstructionSeq)
 	}
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("follow-up"), w.WorkerID, workerrecords.MessageSpec{Body: "keep the old test name"})
 	testutil.FailErr(t, "queue follow-up", err)
@@ -60,15 +65,16 @@ func TestRoundsCarryOnlyTheirOwnInstructions(t *testing.T) {
 		t.Fatalf("round 2 page = %+v", page.Messages)
 	}
 	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{
+		{WorkerID: w.WorkerID, Seq: m1.Seq},
 		{WorkerID: w.WorkerID, Seq: start.InstructionSeq},
 		{WorkerID: w.WorkerID, Seq: page.Messages[0].Seq},
 	}, workerrecords.ReadSourcePresented, "resp-r2")
 	testutil.FailErr(t, "record round 2 reads", err)
 	f.settle(t, "job-2", "")
-	missed, err = f.store.NotApplied(t.Context(), f.coord, w.WorkerID, 2)
-	testutil.FailErr(t, "round 2 not applied", err)
-	if len(missed) != 0 {
-		t.Fatalf("delivered instruction reported not applied: %+v", missed)
+	remaining, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "round 2 remaining outstanding", err)
+	if len(remaining.Messages) != 0 {
+		t.Fatalf("delivered instructions still outstanding: %+v", remaining.Messages)
 	}
 }
 

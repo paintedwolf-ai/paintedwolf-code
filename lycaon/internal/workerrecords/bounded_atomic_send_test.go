@@ -73,22 +73,22 @@ func TestBodyLimitRefusesOversizedUTF8AndStoresNothing(t *testing.T) {
 		t.Fatalf("oversized append recorded an operation: before=%d after=%d", opsBefore, got)
 	}
 
-	// StartRound also enforces the framed limit (accepts exact, refuses +1 and stores nothing).
+	// AdmitRound also enforces the framed limit (accepts exact, refuses +1 and stores nothing).
 	f.settle(t, "job-1", "")
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-over"), w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-2", ExecutionTarget: "local", Instruction: bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes+1, 'x'),
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-over"), w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes+1, 'x'),
 	})
-	wantErr(t, "oversized start round", err, workerrecords.ErrMessageTooLarge)
+	wantErr(t, "oversized admit round", err, workerrecords.ErrMessageTooLarge)
 	if got := countRows(t, f.db, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, w.WorkerID); got != 1 {
-		t.Fatalf("oversized StartRound created a round: count=%d", got)
+		t.Fatalf("oversized AdmitRound created a round: count=%d", got)
 	}
 
 	exactStart := bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes, 'y')
-	started, err := f.store.StartRound(t.Context(), f.coord, op("start-exact"), w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-2", ExecutionTarget: "local", Instruction: exactStart,
+	started, err := f.store.AdmitRound(t.Context(), f.coord, op("start-exact"), w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: exactStart,
 	})
-	testutil.FailErr(t, "exact framed StartRound", err)
+	testutil.FailErr(t, "exact framed AdmitRound", err)
 	if started.Ordinal != 2 || started.InstructionSeq != 3 {
 		t.Fatalf("started = %+v", started)
 	}
@@ -105,37 +105,27 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	_, err = f.store.AppendMessage(t.Context(), f.coord, op("m2"), w.WorkerID, workerrecords.MessageSpec{Body: m2Body})
 	testutil.FailErr(t, "m2", err)
 
-	// OpenPageBounded with a budget smaller than the first message's framed size
-	// returns nothing with More=true and opens no delivery page.
-	tiny, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxMessageBodyBytes-1)
+	// ListOutstanding with a budget smaller than the first message's framed size
+	// returns nothing with More=true and records no read.
+	tiny, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxMessageBodyBytes - 1})
 	testutil.FailErr(t, "tiny budget", err)
-	if tiny.ID != "" || len(tiny.Messages) != 0 || !tiny.More {
+	if len(tiny.Messages) != 0 || !tiny.More {
 		t.Fatalf("tiny budget page = %+v, want empty with More=true", tiny)
 	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_deliveries WHERE worker_id = ?`, w.WorkerID); n != 0 {
-		t.Fatalf("tiny budget opened a delivery row: %d", n)
+	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID); n != 0 {
+		t.Fatalf("tiny budget recorded a read row: %d", n)
 	}
 
-	// Two 8 KiB framed messages plus "\n" separator exceed MaxHistoryPageBytes (16 KiB),
-	// so page 1 delivers only the first message and never exceeds the budget.
-	page1, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "page 1", err)
-	if len(page1.Messages) != 1 || !page1.More {
-		t.Fatalf("page1 len=%d more=%v, want 1 with more", len(page1.Messages), page1.More)
-	}
-	if got := renderedPageBytes(page1.Messages, ""); got > workerrecords.MaxHistoryPageBytes {
-		t.Fatalf("page1 framed bytes = %d > %d", got, workerrecords.MaxHistoryPageBytes)
-	}
-	testutil.FailErr(t, "commit page 1", f.store.CommitPage(t.Context(), child, w.WorkerID, 0, page1.ID))
+	// Settle round 1 with both 8 KiB instructions still unshown and admit round 2:
+	// round 2's opening set keeps only instructions whose framed bytes fit strictly
+	// within MaxFrameInstructionBytes (two 8 KiB framed instructions + header + "\n" exceed 16 KiB).
+	f.settle(t, "job-1", "")
+	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("admit-2"), w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit round 2", err)
 
-	page2, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "page 2", err)
-	if len(page2.Messages) != 1 || page2.More {
-		t.Fatalf("page2 len=%d more=%v, want 1 without more", len(page2.Messages), page2.More)
-	}
-
-	// RoundFrame keeps only instructions whose framed bytes fit strictly within
-	// MaxFrameInstructionBytes (two 8 KiB framed instructions + header + "\n" exceed 16 KiB).
 	frame, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "round frame", err)
 	if !ok || len(frame.Instructions) != 1 || frame.Instructions[0].Seq != 1 {
@@ -144,6 +134,25 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	frameBytes := len("Instructions this round:\n") + renderedPageBytes(frame.Instructions, "")
 	if frameBytes > workerrecords.MaxFrameInstructionBytes {
 		t.Fatalf("frame bytes = %d > %d", frameBytes, workerrecords.MaxFrameInstructionBytes)
+	}
+
+	// Two 8 KiB framed messages plus "\n" separator exceed MaxHistoryPageBytes (16 KiB),
+	// so page 1 lists only the first message and never exceeds the budget.
+	page1, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "page 1", err)
+	if len(page1.Messages) != 1 || !page1.More {
+		t.Fatalf("page1 len=%d more=%v, want 1 with more", len(page1.Messages), page1.More)
+	}
+	if got := renderedPageBytes(page1.Messages, ""); got > workerrecords.MaxHistoryPageBytes {
+		t.Fatalf("page1 framed bytes = %d > %d", got, workerrecords.MaxHistoryPageBytes)
+	}
+	_, err = f.store.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
+	testutil.FailErr(t, "record page 1", err)
+
+	page2, err := f.store.ListOutstanding(t.Context(), child, w.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: workerrecords.MaxHistoryPageBytes})
+	testutil.FailErr(t, "page 2", err)
+	if len(page2.Messages) != 1 || page2.More {
+		t.Fatalf("page2 len=%d more=%v, want 1 without more", len(page2.Messages), page2.More)
 	}
 }
 

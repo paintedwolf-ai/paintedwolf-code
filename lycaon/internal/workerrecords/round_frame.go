@@ -270,7 +270,9 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err := attachReplyMetadata(ctx, s.q, w.ID, openings); err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions = boundRoundInstructions(openings)
+	if len(openings) > 0 {
+		frame.Instructions = openings
+	}
 	if current.Ordinal > 1 {
 		ids, err := s.q.ListRecentSettledWorkerResultIDsBefore(ctx, db.ListRecentSettledWorkerResultIDsBeforeParams{
 			WorkerID: w.ID, BeforeOrdinal: current.Ordinal, PageLimit: MaxFrameEarlierResults,
@@ -304,40 +306,6 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 // frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
 // frame's instruction list ("Instructions this round:\n").
 const frameInstructionsHeaderBytes = len("Instructions this round:\n")
-
-// boundRoundInstructions keeps the round's starting instruction and the newest
-// instructions strictly within count and framed byte limits so instruction
-// bursts never exceed MaxFrameInstructionBytes.
-func boundRoundInstructions(msgs []Message) []Message {
-	if len(msgs) == 0 {
-		return nil
-	}
-	if len(msgs) > MaxFrameInstructions {
-		tail := msgs[len(msgs)-(MaxFrameInstructions-1):]
-		msgs = append([]Message{msgs[0]}, tail...)
-	}
-	first := msgs[0]
-	used := frameInstructionsHeaderBytes + FramedMessageBytes(first, "")
-	if used > MaxFrameInstructionBytes {
-		return nil
-	}
-	if len(msgs) == 1 {
-		return []Message{first}
-	}
-	budget := MaxFrameInstructionBytes - used
-	var tail []Message
-	tailUsed := 0
-	for i := len(msgs) - 1; i >= 1; i-- {
-		sz := 1 + FramedMessageBytes(msgs[i], "")
-		if tailUsed+sz > budget {
-			break
-		}
-		tail = append(tail, msgs[i])
-		tailUsed += sz
-	}
-	slices.Reverse(tail)
-	return append([]Message{first}, tail...)
-}
 
 // EarlierResults lists up to MaxFrameEarlierResults handles of the settled
 // rounds of the worker whose child session the actor runs in, oldest first.
