@@ -18,6 +18,7 @@ func TestImmutableCacheReadEndsWithItsLastCaller(t *testing.T) {
 	t.Parallel()
 	for _, stay := range []bool{true, false} {
 		t.Run(fmt.Sprintf("one stays %t", stay), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				var cache immutableCache[string]
 				finish := make(chan struct{})
