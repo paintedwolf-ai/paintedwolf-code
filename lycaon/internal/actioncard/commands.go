@@ -12,7 +12,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func isCommandTool(tool string) bool { return toolcontract.ProgramResultTool(tool) }
+// isCommandTool includes the retired tools whose stored results are programs.
+func isCommandTool(tool string) bool { return toolcontract.ProgramResultProvenanceTool(tool) }
 
 func init() {
 	for _, name := range toolcontract.ContractNames() {

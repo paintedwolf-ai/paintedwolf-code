@@ -195,20 +195,18 @@ describe("tool-chicklet-titles", () => {
       wantResolvedTitle: string | undefined;
       wantSummaryTitle: string;
     }> = [
-      // edit, replace_lines, and jq_edit map to command, whose declared key is command.
-      // Historical alias calls still surface their recorded subject path via catalog fallback keys.
+      // Each retired tool titles from its own historical entry, not from command.
       { tool: "edit", args: { path: "pkg/foo.go", old_string: "a", new_string: "b" }, wantResolvedTitle: "pkg/foo.go", wantSummaryTitle: "pkg/foo.go" },
       { tool: "replace_lines", args: { path: "pkg/foo.go", start_line: 1, end_line: 2, new_content: "b" }, wantResolvedTitle: "pkg/foo.go", wantSummaryTitle: "pkg/foo.go" },
       { tool: "jq_edit", args: { path: "cfg.json", query: ".a = 1" }, wantResolvedTitle: "cfg.json", wantSummaryTitle: "cfg.json" },
       // Body-only historical alias calls must not promote file bodies into chicklet titles.
       { tool: "edit", args: { old_string: "a", new_string: "b" }, wantResolvedTitle: undefined, wantSummaryTitle: "edit" },
       { tool: "replace_lines", args: { new_content: "secret body" }, wantResolvedTitle: undefined, wantSummaryTitle: "replace_lines" },
-      // code_rewrite has no successor presentation mapping, so it uses FALLBACK_CHICKLET_TITLE_KEYS.
       {
         tool: "code_rewrite",
         args: { path: "pkg/foo.go", pattern: "a", rewrite: "b" },
-        wantResolvedTitle: "pkg/foo.go",
-        wantSummaryTitle: "pkg/foo.go",
+        wantResolvedTitle: "a",
+        wantSummaryTitle: "a",
       },
     ];
     for (const tc of cases) {

@@ -225,7 +225,7 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	writeTypedStringMap(b, "TOOL_TITLE_FORMATS", "ToolTitleFormat", cfg.TitleFormats())
 	b.WriteString("\n")
 
-	b.WriteString("/** Retired tools absent from the live catalog, mapped to their first successor. */\n")
+	b.WriteString("/** Retired tools their first successor presents, mapped to it. */\n")
 	b.WriteString("export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {\n")
 	retiredSuccessors := cfg.RetiredSuccessors(retirements)
 	for _, name := range sortedKeys(retiredSuccessors) {
@@ -479,8 +479,9 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 
 func renderGoSubjectPresentation(b *bytes.Buffer, cfg Config) {
 	b.WriteString("\nvar actionNouns = map[string]string{\n")
-	for _, name := range sortedKeys(cfg.Tools) {
-		if noun := cfg.Tools[name].Noun; noun != "" {
+	entries := cfg.allEntries()
+	for _, name := range sortedKeys(entries) {
+		if noun := entries[name].Noun; noun != "" {
 			fmt.Fprintf(b, "%q: %q,\n", name, noun)
 		}
 	}

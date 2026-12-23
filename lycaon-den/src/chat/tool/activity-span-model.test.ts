@@ -69,11 +69,11 @@ describe("weighted activity headlines", () => {
     expect(span.label).toBe("editing files");
   });
 
-  it("renders historical retired edit receipts using the uncatalogued tool name", () => {
+  it("renders historical retired edit receipts with their own headline", () => {
     const span = spanOf([
       tool(part("h1", "edit", "a.go", { kind: "write" })),
     ]);
-    expect(span.label).toBe("edit");
+    expect(span.label).toBe("editing files");
     expect(span.entries[0]?.kind).toBe("tool");
     if (span.entries[0]?.kind === "tool") {
       expect(span.entries[0].part.status).toBe("completed");

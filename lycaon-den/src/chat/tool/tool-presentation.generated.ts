@@ -93,6 +93,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   capture_page: ["caption", "url", "project_dir"],
   chmod: ["paths", "mode"],
   chown: ["paths", "owner"],
+  code_rewrite: ["pattern", "paths", "path"],
   command: ["command"],
   command_output: [],
   command_stop: [],
@@ -100,6 +101,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   copy: ["copies"],
   delete: ["paths"],
   diff: ["path_a", "path_b"],
+  edit: ["path"],
   extract_archive: ["path", "dest"],
   fanout_plan: ["rationale"],
   fetch_url: ["url"],
@@ -127,6 +129,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   http_request: ["url", "response_path"],
   instruct_worker: ["worker"],
   jq: ["query", "path"],
+  jq_edit: ["path", "dest"],
   list_dir: ["path"],
   measure_page: ["caption", "url", "project_dir", "selectors"],
   message_coordinator: ["text"],
@@ -150,6 +153,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   record_finding: ["summary"],
   reject_overlay: ["reason"],
   render_view: ["caption", "dest"],
+  replace_lines: ["path"],
   request_decision: ["question"],
   request_tools: ["need"],
   restore_version: ["path"],
@@ -167,6 +171,8 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   stat: ["paths"],
   state_start: ["workflow_id", "blueprint_path"],
   submit_verdict: [],
+  summarize: ["task", "path"],
+  survey_repo: ["bundle", "path"],
   task: ["name"],
   terminal_close: [],
   terminal_open: ["command", "cwd"],
@@ -207,7 +213,9 @@ export const TOOL_CARD_KIND = {
 /** Card rendering family — omitted tools render as "generic". */
 export const TOOL_CARD_KINDS: Readonly<Record<string, ToolCardKind>> = {
   command: "command",
+  edit: "write",
   grep: "read",
+  jq_edit: "write",
   python: "command",
   read: "read",
   skills_read: "skill",
@@ -219,10 +227,13 @@ export const TOOL_CARD_KINDS: Readonly<Record<string, ToolCardKind>> = {
 export const TOOL_PATH_ENTRY_KINDS: Readonly<
   Record<string, NavigationEntryKind>
 > = {
+  edit: "file",
   extract_archive: "file",
   jq: "file",
+  jq_edit: "file",
   list_dir: "folder",
   read: "file",
+  replace_lines: "file",
   restore_version: "file",
   write: "file",
 };
@@ -248,6 +259,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   capture_page: "Capture page",
   chmod: "Change permissions",
   chown: "Change owner",
+  code_rewrite: "Rewrite code",
   command: "Run command",
   command_output: "Read command output",
   command_stop: "Stop command",
@@ -255,6 +267,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   copy: "Copy",
   delete: "Delete",
   diff: "Compare files",
+  edit: "Edit file",
   extract_archive: "Extract archive",
   fanout_plan: "Plan fan-out",
   fetch_url: "Fetch page",
@@ -282,6 +295,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   http_request: "HTTP request",
   instruct_worker: "Instruct worker",
   jq: "Query JSON",
+  jq_edit: "Edit JSON",
   list_dir: "List folder",
   measure_page: "Measure page",
   message_coordinator: "Message coordinator",
@@ -308,6 +322,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   record_finding: "Record finding",
   reject_overlay: "Worker changes",
   render_view: "Render view",
+  replace_lines: "Replace lines",
   request_decision: "Decision",
   request_tools: "Request tools",
   restore_version: "Restore version",
@@ -327,7 +342,9 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   state_query: "Workflow state",
   state_start: "Workflow state",
   submit_verdict: "Verdict",
+  summarize: "Summarize",
   surface_note: "Surface note",
+  survey_repo: "Map codebase",
   task: "Start worker",
   terminal_close: "Terminal session",
   terminal_open: "Terminal session",
@@ -472,7 +489,10 @@ export const TOOL_PROGRAM_ACTIVITY_KIND = {
 } as const satisfies Record<string, ToolProgramActivity>;
 
 export const TOOL_PROGRAM_ACTIVITY: Readonly<Record<string, ToolProgramActivity>> = {
+  code_rewrite: "form",
   command: "form",
+  summarize: "form",
+  survey_repo: "form",
   verify: "plain",
 };
 
@@ -538,27 +558,21 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   wait: "wait",
 };
 
-/** Retired tools absent from the live catalog, mapped to their first successor. */
+/** Retired tools their first successor presents, mapped to it. */
 export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
-  code_rewrite: "command",
   decline_worker_budget: "worker_cancel",
   delegate_decompose: "plan_from_blueprint",
   delegate_dispatch: "task",
   delegate_init: "plan_from_blueprint",
   delegate_status: "pack_board",
-  edit: "command",
   extend_worker_budget: "worker_cancel",
   handoff_health: "pack_board",
   handoff_init: "handoff_reserve",
-  jq_edit: "command",
   parse_decomposition: "plan_from_blueprint",
   parse_delegation_plan: "plan_from_blueprint",
   plan_append_review_evidence: "submit_verdict",
-  replace_lines: "command",
   request_budget: "complete_leg",
   state_update: "workflow_advance",
-  summarize: "command",
-  survey_repo: "command",
 };
 
 export type ToolActivityRole =
@@ -618,6 +632,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   capture_page: { headline: "testing the interface", weight: 6, role: "interface_test" },
   chmod: { headline: "managing files", weight: 6, role: "mutation" },
   chown: { headline: "managing files", weight: 6, role: "mutation" },
+  code_rewrite: { headline: "editing files", weight: 6, role: "mutation" },
   command: { headline: "running commands", weight: 3, role: "command" },
   command_output: { headline: "running commands", weight: 3, role: "command" },
   command_stop: { headline: "running commands", weight: 3, role: "command" },
@@ -625,6 +640,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   copy: { headline: "managing files", weight: 6, role: "mutation" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },
   diff: { headline: "comparing changes", weight: 1, role: "investigation" },
+  edit: { headline: "editing files", weight: 6, role: "mutation" },
   extract_archive: { headline: "archiving files", weight: 6, role: "mutation" },
   fanout_plan: { headline: "delegating work", weight: 3, role: "coordination" },
   fetch_url: { headline: "researching", weight: 3, role: "research" },
@@ -652,6 +668,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   http_request: { headline: "connecting to services", weight: 3, role: "endpoint" },
   instruct_worker: { headline: "directing workers", weight: 6, role: "coordination" },
   jq: { headline: "searching codebase", weight: 1, role: "investigation" },
+  jq_edit: { headline: "editing files", weight: 6, role: "mutation" },
   list_dir: { headline: "searching codebase", weight: 1, role: "investigation" },
   measure_page: { headline: "testing the interface", weight: 6, role: "interface_test" },
   message_coordinator: { headline: "messaging the coordinator", weight: 1, role: "coordination" },
@@ -678,6 +695,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   record_finding: { headline: "recording review", weight: 0, role: "coordination" },
   reject_overlay: { headline: "landing worker changes", weight: 6, role: "mutation" },
   render_view: { headline: "creating visuals", weight: 6, role: "inspection" },
+  replace_lines: { headline: "editing files", weight: 6, role: "mutation" },
   request_decision: { headline: "resolving decisions", weight: 6, role: "coordination" },
   request_tools: { headline: "coordinating", weight: 0, role: "coordination" },
   restore_version: { headline: "managing files", weight: 6, role: "mutation" },
@@ -697,7 +715,9 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   state_query: { headline: "managing workflow", weight: 0, role: "coordination" },
   state_start: { headline: "coordinating", weight: 0, role: "coordination" },
   submit_verdict: { headline: "recording review", weight: 3, role: "coordination" },
+  summarize: { headline: "summarizing source", weight: 3, role: "investigation" },
   surface_note: { headline: "coordinating", weight: 0, role: "coordination" },
+  survey_repo: { headline: "mapping codebase", weight: 3, role: "investigation" },
   task: { headline: "delegating work", weight: 6, role: "coordination" },
   terminal_close: { headline: "running commands", weight: 3, role: "command" },
   terminal_open: { headline: "running commands", weight: 3, role: "command" },

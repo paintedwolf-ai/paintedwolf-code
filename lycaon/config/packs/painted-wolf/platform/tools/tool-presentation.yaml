@@ -60,8 +60,11 @@
 #   pair | command_pipeline | recall | wait | page_act.
 #
 # retired_tools declares presentation entries for retired tools in
-# schemas/agent-public-retirements.json that have no successor tool. Retired
-# tools with a successor tool resolve automatically to their first successor.
+# schemas/agent-public-retirements.json whose successor cannot present them:
+# those with no successor tool, and those that became a program of a form tool
+# such as command, whose own entry says nothing about what the old call did.
+# Other retired tools resolve automatically to their first successor. These
+# entries present stored calls only and never offer a tool.
 
 # First matching condition wins, independently of subscription order. Watch
 # matches identify live activity but do not title stored tool cards.
@@ -96,6 +99,26 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  code_rewrite:
+    label: "Rewrite code"
+    title_keys: [pattern, paths, path]
+    program_activity: form
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: pattern
+  edit:
+    label: "Edit file"
+    kind: write
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
+  jq_edit:
+    label: "Edit JSON"
+    kind: write
+    title_keys: [path, dest]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   parse_evaluation:
     label: "Parse evaluation"
     activity: {headline: "analyzing output", salience: supporting, role: investigation}
@@ -105,15 +128,33 @@ retired_tools:
   parse_validate:
     label: "Validate data"
     activity: {headline: "checking work", salience: supporting, role: investigation}
+  replace_lines:
+    label: "Replace lines"
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   state_close:
     label: "Close workflow"
     activity: {headline: "managing workflow", salience: primary, role: coordination}
   state_query:
     label: "Workflow state"
     activity: {headline: "managing workflow", salience: incidental, role: coordination}
+  summarize:
+    label: "Summarize"
+    title_keys: [task, path]
+    program_activity: form
+    activity: {headline: "summarizing source", salience: primary, role: investigation}
+    noun: path
   surface_note:
     label: "Surface note"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  survey_repo:
+    label: "Map codebase"
+    title_keys: [bundle, path]
+    program_activity: form
+    activity: {headline: "mapping codebase", salience: primary, role: investigation}
+    noun: path
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}

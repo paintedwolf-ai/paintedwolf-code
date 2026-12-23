@@ -8,6 +8,7 @@ import { activityCandidate } from "./activity-span-model.ts";
 import { isOutputReadTool } from "./command-activity-facts.ts";
 import { presentedToolName } from "./presented-tool-name.ts";
 import { isDiscoveryRequest } from "./structured/discovery.ts";
+import { toolSchemaNames } from "./tool-catalog-tools.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
 import {
@@ -40,7 +41,7 @@ const RETIREMENTS_PATH = path.resolve(
   "../../../../schemas/agent-public-retirements.json",
 );
 const RETIREMENTS = JSON.parse(readFileSync(RETIREMENTS_PATH, "utf8")) as RetirementDoc;
-const LIVE_TOOLS = Object.keys(TOOL_CHICKLET_TITLE_KEYS).sort();
+const LIVE_TOOLS = toolSchemaNames();
 
 function samplePart(tool: string): ToolPartView {
   return {
@@ -118,7 +119,7 @@ describe("presentation catalog enumeration", () => {
     let ownEntryCount = 0;
 
     for (const [name, retirement] of retiredEntries) {
-      if (Object.hasOwn(TOOL_CHICKLET_TITLE_KEYS, name)) {
+      if (LIVE_TOOLS.includes(name)) {
         liveOverlapCount += 1;
         expect(TOOL_RETIREMENT_SUCCESSORS[name], `live tool ${name} must not redirect`).toBeUndefined();
         expect(presentedToolName(name), `live tool ${name} keeps its own name`).toBe(name);
@@ -132,7 +133,7 @@ describe("presentation catalog enumeration", () => {
         continue;
       }
 
-      if (Array.isArray(retirement) && retirement.length > 0) {
+      if (Array.isArray(retirement) && retirement.length > 0 && TOOL_PROGRAM_ACTIVITY[retirement[0]!] !== "form") {
         successorBackedCount += 1;
         const firstSuccessor = retirement[0]!;
         expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} successor`).toBe(firstSuccessor);
@@ -144,7 +145,7 @@ describe("presentation catalog enumeration", () => {
       }
 
       ownEntryCount += 1;
-      expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} has no successor tool`).toBeUndefined();
+      expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} is not presented by a successor`).toBeUndefined();
       expect(presentedToolName(name), `${name} keeps its own retired entry`).toBe(name);
       expect(classifyToolKind(name), `${name} card kind`).toBe(TOOL_CARD_KINDS[name] ?? "generic");
       expect(TOOL_ACTION_LABELS[name], `${name} declared label`).toBeTruthy();

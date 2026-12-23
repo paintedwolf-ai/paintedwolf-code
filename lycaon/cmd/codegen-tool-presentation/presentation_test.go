@@ -441,26 +441,29 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 				if mapped {
 					t.Errorf("live tool %q should keep its own entry, not map to %q", name, got)
 				}
-			case len(retirement.Successors) > 0:
+			case !cfg.ownsRetiredEntry(retirement):
 				if !mapped || got != retirement.Successors[0] {
 					t.Errorf("retired tool %q mapped to %q (ok=%v), want %q", name, got, mapped, retirement.Successors[0])
 				}
 			default:
 				if mapped {
-					t.Errorf("successor-less retired tool %q should not map in RetiredSuccessors, got %q", name, got)
+					t.Errorf("retired tool %q with its own entry should not map in RetiredSuccessors, got %q", name, got)
 				}
 				if _, declared := cfg.RetiredTools[name]; !declared {
-					t.Errorf("successor-less retired tool %q missing from retired_tools", name)
+					t.Errorf("retired tool %q missing from retired_tools", name)
 				}
 			}
 		}
 	})
 
-	t.Run("rejects missing retired_tools entry for successor-less retired tool", func(t *testing.T) {
-		cfg, schemas, retirements := loadBundled(t)
-		delete(cfg.RetiredTools, "surface_note")
-		if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), "surface_note") {
-			t.Fatalf("expected missing retired_tools entry to fail validation, got: %v", err)
+	t.Run("rejects a missing entry for a retired tool no successor presents", func(t *testing.T) {
+		bundled, _, retirements := loadBundled(t)
+		for name := range bundled.RetiredTools {
+			cfg, schemas, _ := loadBundled(t)
+			delete(cfg.RetiredTools, name)
+			if err := cfg.Validate(schemas, retirements); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("Validate without retired_tools[%q] = %v, want error", name, err)
+			}
 		}
 	})
 

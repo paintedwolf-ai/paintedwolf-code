@@ -1037,12 +1037,12 @@ describe("thinking-activity-label", () => {
           messages: turn("restore_version", { path: "chat-utilities.css" }),
         }),
       ).toBe("Restoring file · chat-utilities.css...");
-      // A retired tool reads as its successor.
+      // A retired tool reads from its own historical entry.
       expect(
         resolveThinkingActivityLabel({
           messages: turn("edit", { path: "chat-utilities.css" }),
         }),
-      ).toBe("Running command...");
+      ).toBe("Writing · chat-utilities.css...");
     });
 
     it("falls back to the standalone verb when no object resolves", () => {

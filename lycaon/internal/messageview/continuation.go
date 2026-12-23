@@ -100,7 +100,7 @@ type ContinuationSource struct {
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
 func (s ContinuationSource) HasRecordedDetail() bool {
-	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
+	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultProvenanceTool(s.Tool) && s.Execution != nil
 }
 
 // IsTerminalReference marks rows that cannot contribute to a summary.
