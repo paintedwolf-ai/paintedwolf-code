@@ -20,27 +20,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// toolWireProjectionBytes measures the exact byte length of msg after
-// transcript.Project (data header, command/source projection, and structured
-// tool_feedback invocation metadata).
-func toolWireProjectionBytes(msg api.Message) int {
-	for _, projected := range transcript.Project([]api.Message{msg}) {
-		if projected.Role == api.MessageRoleTool {
-			return len(projected.Content)
-		}
-	}
-	return len(msg.Content)
-}
-
-// maxProjectionShrink is the multiple of the limit past which a text is
-// shortened without projecting it. Projection saves most by unescaping JSON,
-// which turns at most six bytes into one.
-const maxProjectionShrink = 6
-
-func projectsWithin(msg api.Message, maxBytes int) bool {
-	return len(msg.Content) <= maxProjectionShrink*maxBytes && toolWireProjectionBytes(msg) <= maxBytes
-}
-
 // withResultCode states code on the result the way composing it with that code would.
 func withResultCode(msg api.Message, code policycode.Code, pinned bool) api.Message {
 	if msg.ToolResult == nil || code.IsZero() || slices.Contains(msg.ToolResult.Codes, code.String()) {
@@ -154,7 +133,7 @@ func (l *toolInvocations) clampSurveyRow(ctx context.Context, body string, short
 	for i := range l.outputNotices(ctx, code, nil) {
 		notice := func(clamp surveyreceipt.SessionClamp) outputNotice { return l.outputNotices(ctx, code, clamp.Vars)[i] }
 		clamp, ok := surveyreceipt.ClampSessionToolOutput(body, func(clamp surveyreceipt.SessionClamp) bool {
-			return len(clamp.Output) <= maxProjectionShrink*shorten.maxBytes && shorten.fits(clamp.Output, code, notice(clamp))
+			return shorten.fits(clamp.Output, code, notice(clamp))
 		})
 		if ok {
 			shorten.write(clamp.Output, code, notice(clamp))
@@ -183,7 +162,7 @@ func (s rowShortener) candidate(text string, code policycode.Code, notice output
 
 func (s rowShortener) fits(text string, code policycode.Code, notice outputNotice) bool {
 	_, msg := s.candidate(text, code, notice)
-	return projectsWithin(msg, s.maxBytes)
+	return transcript.ProjectsWithin(msg, s.maxBytes)
 }
 
 func (s rowShortener) write(text string, code policycode.Code, notice outputNotice) {
@@ -229,7 +208,7 @@ func (s rowShortener) text(body string, code policycode.Code, notices []outputNo
 		}
 		const probe = "x"
 		_, msg := s.candidate(probe, code, notice)
-		if room := s.maxBytes - toolWireProjectionBytes(msg) + len(probe); room > 0 {
+		if room := s.maxBytes - transcript.ProjectedBytes(msg) + len(probe); room > 0 {
 			if cut := cutText(body, room); s.fits(cut, code, notice) {
 				s.write(cut, code, notice)
 				return true
@@ -282,5 +261,5 @@ func cutRefusal(row *resultRow, code policycode.Code, maxBytes int) error {
 // oversizedRowError reports a row the model cannot be given. Every session
 // limit leaves room for a refusal, so it means the host broke that rule.
 func oversizedRowError(msg api.Message, maxBytes int) error {
-	return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, toolWireProjectionBytes(msg), maxBytes)
+	return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, transcript.ProjectedBytes(msg), maxBytes)
 }

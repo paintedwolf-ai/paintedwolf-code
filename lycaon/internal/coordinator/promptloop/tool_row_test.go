@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -68,7 +69,7 @@ func TestEveryToolResultIsOneRow(t *testing.T) {
 					origin = api.MessageOriginRetrieval
 				}
 				probe := harness.outcome(t, tool, render(t, 1), origin, captures)
-				room := effective - toolWireProjectionBytes(wholeRow(probe.toolMsg, tool)) + 1
+				room := effective - transcript.ProjectedBytes(wholeRow(probe.toolMsg, tool)) + 1
 				for _, size := range []int{1, room - 20, room - 1, room, room + 1, room + 256, 2 * effective, rowSpillBytes + 1} {
 					for _, secret := range []bool{false, true} {
 						for _, parallel := range []bool{false, true} {
@@ -126,17 +127,17 @@ func rowProblem(t *testing.T, h *rowHarness, composed, shown api.Message, tool s
 		return "the row lost its review binding"
 	case strings.Contains(row.Content, storageBoundarySecret):
 		return "the row holds a secret"
-	case toolWireProjectionBytes(row) > limit:
-		return fmt.Sprintf("the row projects to %d bytes", toolWireProjectionBytes(row))
-	case toolWireProjectionBytes(shown) > limit:
-		return fmt.Sprintf("the model is shown %d bytes", toolWireProjectionBytes(shown))
+	case transcript.ProjectedBytes(row) > limit:
+		return fmt.Sprintf("the row projects to %d bytes", transcript.ProjectedBytes(row))
+	case transcript.ProjectedBytes(shown) > limit:
+		return fmt.Sprintf("the model is shown %d bytes", transcript.ProjectedBytes(shown))
 	case h.st.applySecretStorageOverlays([]api.Message{row})[0].Content != shown.Content:
 		return "reloading history shows another text"
 	case strings.ReplaceAll(shown.Content, storageBoundarySecret, "[REDACTED]") != row.Content:
 		return "the model is shown other text than the row holds"
 	}
 	shortened, refused := hasAnyCode(row.ToolResult, shorteningCodes), hasAnyCode(row.ToolResult, refusalCodes)
-	fits := toolWireProjectionBytes(bound) <= limit
+	fits := transcript.ProjectedBytes(bound) <= limit
 	if fits != (row.Content == whole.Content) || fits == (shortened || refused) {
 		return fmt.Sprintf("fits=%v shortened=%v refused=%v content=%q", fits, shortened, refused, row.Content[:min(len(row.Content), 200)])
 	}
@@ -204,7 +205,7 @@ func TestNoResultEndsTheTurnAtTheSmallestLimit(t *testing.T) {
 							t.Errorf("%s: %v", label, err)
 							continue
 						}
-						if size := toolWireProjectionBytes(shown); size > settings.MinToolResultBytes {
+						if size := transcript.ProjectedBytes(shown); size > settings.MinToolResultBytes {
 							t.Errorf("%s: shown %d bytes", label, size)
 						}
 						row := harness.rows[0]

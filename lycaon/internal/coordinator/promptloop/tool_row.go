@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -66,7 +67,7 @@ func (r *resultRow) write(content string) {
 func (r *resultRow) shown() api.Message { return transientMessageFromStored(r.stored, r.raw) }
 
 func (r *resultRow) within(maxBytes int) bool {
-	return projectsWithin(r.stored, maxBytes) && (r.raw == nil || projectsWithin(r.shown(), maxBytes))
+	return transcript.ProjectsWithin(r.stored, maxBytes) && (r.raw == nil || transcript.ProjectsWithin(r.shown(), maxBytes))
 }
 
 // showStored gives the model the stored text; raw arguments stay for the
@@ -188,7 +189,7 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 	var limit agentpresence.OutputLimit
 	switch {
 	case maxBytes <= 0 || row.within(maxBytes):
-	case projectsWithin(row.stored, maxBytes):
+	case transcript.ProjectsWithin(row.stored, maxBytes):
 		row.showStored()
 	default:
 		fit := l.shortenToolRow(ctx, sessionID, sess, out, row, maxBytes, maxSpillBytes)
@@ -200,7 +201,7 @@ func (l *toolBatch) fitToolRow(ctx context.Context, sessionID string, sess *api.
 				l.refuseToolRow(ctx, sessionID, sess, out, row, l.Tools.refuseOutputDelivery(ctx, sess, call, toolCtx, out.run, fit.reject.Code, fit.reject.Data), st)
 			}
 			row.raw = nil
-			if !projectsWithin(row.stored, maxBytes) {
+			if !transcript.ProjectsWithin(row.stored, maxBytes) {
 				if err := cutRefusal(row, l.Tools.rowCode(ctx, sessionID, row, fit), maxBytes); err != nil {
 					return limit, err
 				}
@@ -280,7 +281,7 @@ func (l *toolBatch) storeToolRow(ctx context.Context, sessionID string, sess *ap
 	*out, *row = fault, resultRow{}
 	row.stored, _ = l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	row.content = messageText(row.stored)
-	if maxBytes, _ := l.toolResultLimits(ctx, sess); maxBytes > 0 && !projectsWithin(row.stored, maxBytes) {
+	if maxBytes, _ := l.toolResultLimits(ctx, sess); maxBytes > 0 && !transcript.ProjectsWithin(row.stored, maxBytes) {
 		if err := cutRefusal(row, policycode.InvocationSettlementRefused, maxBytes); err != nil {
 			return err
 		}
