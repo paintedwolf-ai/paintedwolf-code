@@ -191,8 +191,8 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 
 // reconcileCoreEntries aligns Core's private entries (such as those applied
 // during checkpoint reconstruction before any stat scan) with disk: unlinks
-// private entries absent from disk, and forces a visit for any path with a
-// Core whiteout that is now present on disk.
+// private entries absent from disk or of another kind there, and forces a visit
+// for any path on disk that Core then holds nothing for.
 func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir string, seen map[layeredfs.QualifiedPath]struct{}, visits *[]statVisit) error {
 	if core == nil {
 		return nil
@@ -201,11 +201,20 @@ func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir
 	if err != nil {
 		return err
 	}
-	visited := make(map[layeredfs.QualifiedPath]struct{}, len(*visits))
+	visited := make(map[layeredfs.QualifiedPath]fs.FileInfo, len(*visits))
 	for _, v := range *visits {
-		visited[v.qp] = struct{}{}
+		visited[v.qp] = v.info
+	}
+	diskEntry := func(qp layeredfs.QualifiedPath) (string, fs.FileInfo, error) {
+		full := filepath.Join(workDir, filepath.FromSlash(qp.Rel))
+		if info, ok := visited[qp]; ok {
+			return full, info, nil
+		}
+		info, err := os.Lstat(full)
+		return full, info, err
 	}
 	var missing []layeredfs.ChangeEntry
+	var recreated []layeredfs.QualifiedPath
 	for _, ce := range changes {
 		if ce.Path.RootID != rootID || layeredfs.IsGitMetadataPath(ce.Path.Rel) {
 			continue
@@ -213,21 +222,25 @@ func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir
 		_, onDisk := seen[ce.Path]
 		if ce.Deleted || ce.Kind == layeredfs.EntryAbsent {
 			if onDisk {
-				// Record the Core whiteout in s.synced so baseFor does not seed
-				// s.synced with the pristine base and skip writing the recreated file.
-				s.synced[ce.Path] = layeredfs.BaseCapture{Path: ce.Path, Kind: layeredfs.EntryAbsent}
-				if _, already := visited[ce.Path]; !already {
-					full := filepath.Join(workDir, filepath.FromSlash(ce.Path.Rel))
-					if info, lErr := os.Lstat(full); lErr == nil {
-						_ = s.noteVisit(visits, ce.Path, full, info)
-						visited[ce.Path] = struct{}{}
-					}
-				}
+				recreated = append(recreated, ce.Path)
 			}
 			continue
 		}
 		if !onDisk {
 			missing = append(missing, ce)
+			continue
+		}
+		_, info, err := diskEntry(ce.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, ce)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !entryKindMatchesMode(ce.Kind, info.Mode()) {
+			missing = append(missing, ce)
+			recreated = append(recreated, ce.Path)
 		}
 	}
 	sort.Slice(missing, func(i, j int) bool {
@@ -244,6 +257,26 @@ func (s *statCapture) reconcileCoreEntries(core *layeredfs.Core, rootID, workDir
 		delete(s.synced, ce.Path)
 		delete(s.current, ce.Path)
 	}
+	for _, qp := range recreated {
+		// Record that Core holds nothing here, so baseFor does not seed s.synced
+		// with the pristine base and skip writing the recreated entry.
+		s.synced[qp] = layeredfs.BaseCapture{Path: qp, Kind: layeredfs.EntryAbsent}
+		if _, already := visited[qp]; already {
+			continue
+		}
+		full, info, err := diskEntry(qp)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.noteVisit(visits, qp, full, info); err != nil {
+			return err
+		}
+	}
+	// A directory is applied before what it holds.
+	slices.SortStableFunc(*visits, func(a, b statVisit) int { return cmp.Compare(a.qp.Rel, b.qp.Rel) })
 	return nil
 }
 

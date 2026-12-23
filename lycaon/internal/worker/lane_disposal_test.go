@@ -246,9 +246,16 @@ func TestI9LandingOrderMatchesFinalResultAlone(t *testing.T) {
 	})
 
 	t.Run("directory and file trade places", func(t *testing.T) {
-		initial := map[string][]byte{"f0.txt": []byte("a0\n")}
-		asDir := []i9Op{{kind: i9OpDelete, file: "swap"}, {kind: i9OpMkdirFile, file: "swap/nested.txt", body: "nested\n"}}
-		asFile := []i9Op{{kind: i9OpDelete, file: "swap"}, {kind: i9OpWrite, file: "swap", body: "plain\n"}}
+		// swap is the worker's own; tracked is a project file the second round restores.
+		initial := map[string][]byte{"f0.txt": []byte("a0\n"), "tracked": []byte("t0\n")}
+		asDir := []i9Op{
+			{kind: i9OpDelete, file: "swap"}, {kind: i9OpMkdirFile, file: "swap/nested.txt", body: "nested\n"},
+			{kind: i9OpDelete, file: "tracked"}, {kind: i9OpMkdirFile, file: "tracked/nested.txt", body: "nested\n"},
+		}
+		asFile := []i9Op{
+			{kind: i9OpDelete, file: "swap"}, {kind: i9OpWrite, file: "swap", body: "plain\n"},
+			{kind: i9OpDelete, file: "tracked"}, {kind: i9OpWrite, file: "tracked", body: "t0\n"},
+		}
 		rounds := [][]i9Op{asDir, asFile, asDir}
 		for i, action := range []i9BetweenAction{i9BetweenNormal, i9BetweenNoOpRound, i9BetweenEvictRebuild, i9BetweenRestart, i9BetweenLandAfterNextSeals} {
 			t.Run(fmt.Sprintf("between-%d", action), func(t *testing.T) {
