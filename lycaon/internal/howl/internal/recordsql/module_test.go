@@ -211,7 +211,7 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 			t.Fatalf("%s example called its reader %d times", rel.Name, rec.calls[rel.Name])
 		}
 		got := rec.reqs[rel.Name][0].Equal
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			if got[q.Column] != "x" && got[q.Column] != int64(1) {
 				t.Errorf("%s example did not pass %s: %v", rel.Name, q.Column, got)
 			}
