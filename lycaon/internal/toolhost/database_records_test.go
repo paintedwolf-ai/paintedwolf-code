@@ -341,7 +341,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	testutil.FailErr(t, "call records DDL", err)
 	var recOut command.ProgramOutcome
 	testutil.FailErr(t, "decode records DDL", json.Unmarshal([]byte(rawRec), &recOut))
-	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || recOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if recOut.Status == 0 || recOut.CompletedEffects != 0 || recOut.UncertainEffects != 0 || recOut.Refusal == nil || recOut.Refusal.Code != policycode.CommandRecordsReadOnly.String() || recOut.Refusal.Details["records_write_target"] != "forbidden" || len(*observed) != 0 {
 		t.Fatalf("records live recovery: outcome=%+v refusal=%+v observed=%+v", recOut, recOut.Refusal, *observed)
 	}
 	// Live recovery on writable root.db unknown table points at calls and executes cleanly.
@@ -559,7 +559,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	testutil.FailErr(t, "rootless records DDL", err)
 	var ddlOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless DDL", json.Unmarshal([]byte(rawDDL), &ddlOut))
-	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || ddlOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if ddlOut.Status == 0 || ddlOut.CompletedEffects != 0 || ddlOut.Refusal == nil || ddlOut.Refusal.Code != policycode.CommandRecordsReadOnly.String() || ddlOut.Refusal.Details["records_write_target"] != "forbidden" || len(*observed) != 0 {
 		t.Fatalf("rootless live recovery: outcome=%+v refusal=%+v observed=%+v", ddlOut, ddlOut.Refusal, *observed)
 	}
 
@@ -667,7 +667,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver default scratch DDL", err)
 	var scratchDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode rootless+resolver scratch DDL", json.Unmarshal([]byte(rawScratchDDL), &scratchDDLOut))
-	if scratchDDLOut.Status == 0 || scratchDDLOut.CompletedEffects != 0 || scratchDDLOut.Refusal == nil || scratchDDLOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || scratchDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if scratchDDLOut.Status == 0 || scratchDDLOut.CompletedEffects != 0 || scratchDDLOut.Refusal == nil || scratchDDLOut.Refusal.Code != policycode.CommandRecordsReadOnly.String() || scratchDDLOut.Refusal.Details["records_write_target"] != "forbidden" || len(*observed) != 0 {
 		t.Fatalf("rootless+resolver scratch live recovery: outcome=%+v refusal=%+v observed=%+v", scratchDDLOut, scratchDDLOut.Refusal, *observed)
 	}
 
@@ -684,7 +684,7 @@ func verifyRootlessWithAttachmentResolver(t *testing.T, ctx context.Context, wri
 	testutil.FailErr(t, "rootless+resolver explicit $db cwd DDL", err)
 	var dbDDLOut command.ProgramOutcome
 	testutil.FailErr(t, "decode explicit $db cwd DDL", json.Unmarshal([]byte(rawDBDDL), &dbDDLOut))
-	if dbDDLOut.Status == 0 || dbDDLOut.CompletedEffects != 0 || dbDDLOut.Refusal == nil || dbDDLOut.Refusal.Code != policycode.CommandDatabaseStopped.String() || dbDDLOut.Refusal.Details["database_kind"] != string(shell.ReadOnly) || len(*observed) != 1 || len((*observed)[0].Calls) != 0 {
+	if dbDDLOut.Status == 0 || dbDDLOut.CompletedEffects != 0 || dbDDLOut.Refusal == nil || dbDDLOut.Refusal.Code != policycode.CommandRecordsReadOnly.String() || dbDDLOut.Refusal.Details["records_write_target"] != "forbidden" || len(*observed) != 0 {
 		t.Fatalf("rootless+resolver explicit $db live recovery: outcome=%+v refusal=%+v observed=%+v", dbDDLOut, dbDDLOut.Refusal, *observed)
 	}
 
