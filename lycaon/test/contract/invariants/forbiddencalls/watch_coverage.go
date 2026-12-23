@@ -402,7 +402,6 @@ func isRepochangeType(t types.Type, repochangePkg, name string) bool {
 // epochTrustExemptions compare repochange watch epochs where coverage is checked
 // by an injected callback, by callers, or alongside a fresh directory stat stamp.
 var epochTrustExemptions = []invariants.Exemption{
-	{Key: "internal/app/build_source_nav.go:SnapshotManifest", Reason: "the comparison withholds a first enumeration whose tree moved while it ran and reuses nothing; a file changed after the call began is refused by its own change time, whether or not a watch covered it"},
 	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "compares shared-stream epochs under the root's sampled credential watch coverage; the credential watcher, not the catalog, owns coverage for credential roots"},
 	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
 	{Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
