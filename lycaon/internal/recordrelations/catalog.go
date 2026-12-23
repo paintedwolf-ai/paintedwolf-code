@@ -73,9 +73,10 @@ const (
 	LedgerWindow      Completeness = "ledger_window"
 	GitHistory        Completeness = "git_history"
 	InventoryRevision Completeness = "inventory_revision"
+	CurrentFiles      Completeness = "current_files"
 )
 
-var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision}
+var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision, CurrentFiles}
 
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"

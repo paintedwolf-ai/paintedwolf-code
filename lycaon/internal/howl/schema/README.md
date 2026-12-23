@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 2002492f2fb71b7e0173bf13bd81be1c6d13933a8d396942c1fce936188dfd76
+DDL SHA-256 3e8783576a0cfa28a49d5b138d53487aa87d11656e876458f02bca0ee862c8f4
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -318,7 +318,13 @@ CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner 
 ## scan_findings
 
 ```sql
-CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL, rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, level TEXT NOT NULL, severity TEXT NOT NULL, severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL, rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, ecosystem TEXT, package_name TEXT, package_version TEXT, level TEXT NOT NULL, severity TEXT NOT NULL, severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, artifact_current INTEGER CHECK(artifact_current IN (0,1)), scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+```
+
+## finding_requirements
+
+```sql
+CREATE TABLE finding_requirements(scan_id TEXT NOT NULL, fingerprint TEXT NOT NULL, requirement TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(scan_id,fingerprint,requirement,version));
 ```
 
 ## scan_groups

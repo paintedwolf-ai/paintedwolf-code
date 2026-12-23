@@ -123,7 +123,7 @@ type Provider struct {
 	ScopedScanLimit int
 }
 
-// BindRoot attaches all 11 per-root scan relation readers scoped to scope,
+// BindRoot attaches the per-root scan relation readers scoped to scope,
 // sharing bounded pass-membership work across a single statement context.
 func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, sessionID string) {
 	if readers == nil || p == nil || scope.Readable == nil {
@@ -138,6 +138,9 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	}
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 		return p.readScanFindings(ctx, scope, cache, req)
+	}
+	readers.FindingRequirements = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete, error) {
+		return p.readFindingRequirements(ctx, scope, cache, req)
 	}
 	readers.ScanGroups = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanGroupsRow, []recordrelations.Incomplete, error) {
 		return p.readScanGroups(ctx, scope, cache, sessionID, req)

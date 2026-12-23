@@ -12,7 +12,7 @@
 # evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
 # untrusted     columns that may carry text the host did not write
 # persistable   rows may be copied into a root database
-# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
+# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision | current_files
 # requires      columns a read must pin by equality, each with the relation and
 #               column a host-built example takes a value from (newest by order)
 # fields        fields of the reader's typed result that are not a same-named
@@ -463,7 +463,7 @@ relations:
       - { field: api.AdvisoryRef.cve_ids, drop: derived }
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
-      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.package, column: package_name }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -471,6 +471,15 @@ relations:
       - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
       - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
       - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+  finding_requirements:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: current_files
+    reader: none
   scan_groups:
     database: root
     kind: root

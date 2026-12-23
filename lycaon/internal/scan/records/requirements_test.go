@@ -1,0 +1,83 @@
+package records_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// A dependency finding names its package, says whether its file still has the
+// scanned bytes, and leads to the project's own requirements only while it does.
+func TestDependencyFindingsLeadToRequirements(t *testing.T) {
+	root := t.TempDir()
+	const manifest = "module example.org/shop\n\nrequire example.org/lib v1.2.3\n"
+	const lock = `{"lockfileVersion": 3, "packages": {
+ "": {"dependencies": {"left": "^1.0.0"}},
+ "node_modules/left": {"version": "1.0.0", "dependencies": {"shared": "^1.0.0"}},
+ "node_modules/shared": {"version": "1.0.0"}}}`
+	scanned := map[string]string{"go.mod": manifest, "package-lock.json": lock, "old/package-lock.json": `{"lockfileVersion": 1}`}
+	write := func(path, text string) {
+		t.Helper()
+		file := filepath.Join(root, path)
+		testutil.FailErr(t, "folder", os.MkdirAll(filepath.Dir(file), 0o750))
+		testutil.FailErr(t, path, os.WriteFile(file, []byte(text), 0o600))
+	}
+	for path, text := range scanned {
+		write(path, text)
+	}
+	finding := func(id, path, ecosystem, name, version string) api.SecurityFinding {
+		f := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
+			DriverID: "osv", ToolName: "osv", RuleID: "osv:" + id, Level: api.FindingLevelHigh, Message: id, Kind: api.FindingKindSCA,
+			Locations: []api.SecurityFindingLocation{{URI: path}},
+			Advisory:  &api.AdvisoryRef{OSVID: id, Package: &api.AdvisoryPackageRef{Ecosystem: ecosystem, Name: name, Version: version}},
+		})
+		f.Fingerprints.Primary = id
+		return f
+	}
+	scan := api.CodeScan{ID: "scan-1", CanonicalPath: root, ScannerID: "osv", Status: api.CodeScanStatusComplete, SourceSnapshotID: "snap-1", Findings: []api.SecurityFinding{
+		finding("go", "go.mod", "go", "example.org/lib", "1.2.3"),
+		finding("locked", "package-lock.json", "npm", "shared", "1.0.0"),
+		finding("unread", "old/package-lock.json", "npm", "shared", "1.0.0"),
+	}}
+	provider := &scanrecords.Provider{
+		Coordinator:   &stubCoordinator{scans: map[string]api.CodeScan{"scan-1": scan}},
+		Passes:        &stubPassStore{},
+		ScannedDigest: func(_ context.Context, _, _, path string) string { return textfile.StringSHA256(scanned[path]) },
+	}
+	readers := &recordrelations.Readers{}
+	provider.BindRoot(readers, scanrecords.RootScope{Readable: allPaths, ProjectID: "p", RootID: "r", RootIncarnation: "i", CanonicalPath: root, Audience: "a"}, "s")
+	ask := func(what, sql, want string) {
+		t.Helper()
+		got, err := runSQL(t.Context(), readers, false, sql)
+		testutil.FailErr(t, what, err)
+		if got != want {
+			t.Errorf("%s:\n got %q\nwant %q", what, got, want)
+		}
+	}
+	const packages = "SELECT rule_id, ecosystem, package_name, package_version, line IS NULL, artifact_current FROM scan_findings ORDER BY rule_id"
+	const requirements = "SELECT fingerprint, requirement, version FROM finding_requirements ORDER BY 1, 2"
+	ask("packages", packages, "osv:go|go|example.org/lib|1.2.3|1|1\nosv:locked|npm|shared|1.0.0|1|1\nosv:unread|npm|shared|1.0.0|1|1")
+	ask("requirements", requirements, "locked|left|1.0.0")
+	_, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "requirements", err)
+	if len(gaps) != 1 || gaps[0] != (recordrelations.Incomplete{Reason: recordrelations.ReasonFileUnread, Subject: "old/package-lock.json", Count: 1}) {
+		t.Errorf("gaps = %+v", gaps)
+	}
+
+	write("go.mod", "// A line above it.\n"+manifest)
+	write("package-lock.json", lock+"\n")
+	testutil.FailErr(t, "remove", os.Remove(filepath.Join(root, "old/package-lock.json")))
+	ask("changed files", packages, "osv:go|go|example.org/lib|1.2.3|1|0\nosv:locked|npm|shared|1.0.0|1|0\nosv:unread|npm|shared|1.0.0|1|0")
+	ask("requirements of a changed file", requirements, "")
+
+	provider.ScannedDigest = func(context.Context, string, string, string) string { return "" }
+	ask("scanned bytes that are no longer known", "SELECT count(*) FROM scan_findings WHERE artifact_current IS NULL", "3")
+}

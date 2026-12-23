@@ -247,12 +247,14 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 		return nil, nil, err
 	}
 	var rows []recordrelations.ScanFindingsRow
+	files := newCurrentFiles(scope.CanonicalPath)
+	defer files.close()
 	for _, s := range targetScans {
 		scanRev := s.SourceSnapshotID
 		if scanRev == "" {
 			scanRev = s.HeadSHA
 		}
-		digests := map[string]string{}
+		digests := p.scannedDigests(ctx, scope, s)
 		for _, f := range s.Findings {
 			sev := normalizeSeverity(f.Level)
 			state := "open"
@@ -279,11 +281,8 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 				endLine = loc.EndLine
 				endCol = loc.EndColumn
 			}
-			artifactDigest, known := digests[path]
-			if !known && p.ScannedDigest != nil && path != "" && s.SourceSnapshotID != "" {
-				artifactDigest = p.ScannedDigest(ctx, s.SourceSnapshotID, scope.CanonicalPath, path)
-				digests[path] = artifactDigest
-			}
+			artifactDigest := digests(path)
+			pkg := findingPackage(f)
 			var introducedAt, introducedScanID string
 			if f.History != nil {
 				if !f.History.IntroducedAt.IsZero() {
@@ -306,6 +305,9 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 				RuleId:           f.RuleID,
 				Code:             stringPtr(code),
 				AdvisoryId:       stringPtr(advisoryID),
+				Ecosystem:        stringPtr(pkg.Ecosystem),
+				PackageName:      stringPtr(pkg.Name),
+				PackageVersion:   stringPtr(pkg.Version),
 				Level:            string(f.Level),
 				Severity:         sev,
 				SeverityRank:     severityRank(sev),
@@ -317,6 +319,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, cache 
 				EndLine:          int64Ptr(endLine),
 				EndColumn:        int64Ptr(endCol),
 				ArtifactDigest:   stringPtr(artifactDigest),
+				ArtifactCurrent:  files.current(path, artifactDigest),
 				ScanRevision:     stringPtr(scanRev),
 				Dataflow:         marshalJSONPtr(f.Dataflow),
 				Summary:          f.Message,
