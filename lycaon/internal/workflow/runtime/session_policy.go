@@ -101,15 +101,18 @@ func (m *SessionPolicy) RosterFor(active *api.WorkflowRun, manifest workflowdef.
 }
 
 // CurrentPhase returns the active workflow phase for a session, or empty when none.
-func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) string {
+func (m *SessionPolicy) CurrentPhase(ctx context.Context, sessionID string) (string, error) {
 	if m == nil || sessionID == "" {
-		return ""
+		return "", nil
 	}
 	active, err := m.activeRunForPolicy(ctx, sessionID)
-	if err != nil || active == nil {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("read active workflow run: %w", err)
 	}
-	return active.CurrentPhase
+	if active == nil {
+		return "", nil
+	}
+	return active.CurrentPhase, nil
 }
 
 // ActivePhaseHasReviewLoop reports whether the active phase declares a review_loop.

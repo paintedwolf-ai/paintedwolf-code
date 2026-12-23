@@ -41,9 +41,9 @@ func (r *recordingWorkflowView) AssertSessionRunnable(ctx context.Context, sessi
 	return nil
 }
 
-func (r *recordingWorkflowView) CurrentPhase(ctx context.Context, sessionID string) string {
+func (r *recordingWorkflowView) CurrentPhase(ctx context.Context, sessionID string) (string, error) {
 	r.record("CurrentPhase")
-	return "phase-a"
+	return "phase-a", nil
 }
 
 func (r *recordingWorkflowView) ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error) {

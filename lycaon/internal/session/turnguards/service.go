@@ -65,7 +65,6 @@ type WorkflowPolicy interface {
 	ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool
 	ActiveReviewVerdictPending(ctx context.Context, sessionID string) (bool, error)
 	AllowedAgents(ctx context.Context, sessionID string) []string
-	CurrentPhase(ctx context.Context, sessionID string) string
 	ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error)
 }
 type WorkflowAmbient interface {
