@@ -77,6 +77,9 @@ type ReachPublisher interface {
 // scope and view without launching a synchronous repository walk.
 type ManifestProvider interface {
 	SnapshotManifest(ctx context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool)
+	// AllowReachSummary reports whether the session may still be told about the
+	// files of a manifest it was given.
+	AllowReachSummary(ctx context.Context, manifest navcapture.CaptureManifest) bool
 }
 
 // EvaluateInput binds one post-invoke tool result to its caller, session, turn,

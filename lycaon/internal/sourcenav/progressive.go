@@ -15,18 +15,11 @@ const (
 	publicationInterval     = 100 * time.Millisecond
 )
 
-type summaryAuthority interface {
-	AllowReachSummary(context.Context, navcapture.CaptureManifest) bool
-}
-
 func currentSummary(ctx context.Context, provider ManifestProvider, manifest navcapture.CaptureManifest) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	if checker, ok := provider.(summaryAuthority); ok && !checker.AllowReachSummary(ctx, manifest) {
-		return false
-	}
-	return ctx.Err() == nil
+	return provider.AllowReachSummary(ctx, manifest) && ctx.Err() == nil
 }
 
 func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {

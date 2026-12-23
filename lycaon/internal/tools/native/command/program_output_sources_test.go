@@ -341,6 +341,10 @@ type testAreaManifestProvider struct {
 	manifest navcapture.CaptureManifest
 }
 
+func (testAreaManifestProvider) AllowReachSummary(context.Context, navcapture.CaptureManifest) bool {
+	return true
+}
+
 func (p testAreaManifestProvider) SnapshotManifest(_ context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool) {
 	if rootID == "r1" && viewID == "primary" {
 		return p.manifest, true

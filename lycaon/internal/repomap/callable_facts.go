@@ -268,9 +268,13 @@ func (r *callableReader) boundCallables(root *gotreesitter.Node) []CallableFact 
 }
 
 func (r *callableReader) boundCallable(n *gotreesitter.Node, binding filekind.Binding) (CallableFact, bool) {
-	name := namedPart(r.lang, n, binding.Name)
-	value := namedPart(r.lang, n, binding.Value)
-	if name == nil || name.NamedChildCount() > 0 || value == nil || !slices.Contains(binding.Callables, value.Type(r.lang)) {
+	nameAt, named := locate(r.lang, n, binding.Name)
+	valueAt, valued := locate(r.lang, n, binding.Value)
+	if !named || !valued {
+		return CallableFact{}, false
+	}
+	name, value := nameAt.first, valueAt.first
+	if name.NamedChildCount() > 0 || !slices.Contains(binding.Callables, value.Type(r.lang)) {
 		return CallableFact{}, false
 	}
 	body, ok := r.bodyOf(value)

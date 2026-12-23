@@ -286,6 +286,13 @@ object B { fun run() { two() } }
 ### kotlin own g.kt
 fun A.run() { one() }
 fun B.run() { two() }
+### lua assignment_statement t.lua
+local A = {
+  run = function() return one end,
+}
+local B = {
+  run = function() return two end,
+}
 ### lua function_declaration a.lua
 function a() local function run() one() end end
 function b() local function run() two() end end

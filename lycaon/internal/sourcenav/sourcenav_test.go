@@ -41,6 +41,8 @@ type stubManifests struct {
 	onCall   func(ctx context.Context)
 }
 
+func (stubManifests) AllowReachSummary(context.Context, navcapture.CaptureManifest) bool { return true }
+
 func (s stubManifests) SnapshotManifest(ctx context.Context, _, _ string) (navcapture.CaptureManifest, bool) {
 	if s.onCall != nil {
 		s.onCall(ctx)

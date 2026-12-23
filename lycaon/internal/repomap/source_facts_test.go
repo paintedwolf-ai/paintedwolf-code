@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -79,6 +80,60 @@ func TestQuotedListsAreCallsOnlyWhereTheyRun(t *testing.T) {
 			}
 		}
 		try(nil)
+	}
+}
+
+// A tag query reports every kind of declaration its language has, once, and
+// every form of call. In the cases a declared name starts with decl and a called
+// one with call.
+func TestEveryDeclarationAndCallOfALanguageIsReported(t *testing.T) {
+	raw, err := os.ReadFile("testdata/declarations.txt")
+	testutil.FailErr(t, "read cases", err)
+	declared := regexp.MustCompile(`\b(?:[Dd]ecl|DECL)[A-Z_-][\w-]*`)
+	called := regexp.MustCompile(`\b[Cc]all[A-Z_-][\w-]*`)
+	covered := make(map[string]bool)
+	for _, fixture := range strings.Split("\n"+string(raw), "\n### ")[1:] {
+		head, src, _ := strings.Cut(fixture, "\n")
+		grammar, file, _ := strings.Cut(head, " ")
+		covered[grammar] = true
+		t.Run(grammar, func(t *testing.T) {
+			out := TagsFromBytes(t.Context(), file, []byte(src))
+			if out.Failure != nil {
+				t.Fatalf("parse: %v", out.Failure)
+			}
+			defined := make(map[string]bool)
+			spans := make(map[string]bool)
+			for _, d := range out.Definitions {
+				defined[d.Name] = true
+				span := fmt.Sprint(d.StartByte, d.EndByte, d.Name)
+				if spans[span] {
+					t.Errorf("%s is reported twice for one declaration", d.Name)
+				}
+				spans[span] = true
+			}
+			for _, name := range declared.FindAllString(src, -1) {
+				if !defined[name] {
+					t.Errorf("declaration %s is not reported", name)
+				}
+			}
+			calls := make(map[string]bool)
+			for _, c := range out.Calls {
+				calls[c.Name] = true
+			}
+			for _, name := range called.FindAllString(src, -1) {
+				if !calls[name] {
+					t.Errorf("call of %s is not reported", name)
+				}
+				if defined[name] {
+					t.Errorf("called name %s is reported as a declaration", name)
+				}
+			}
+		})
+	}
+	for _, grammar := range filekind.SupportedLanguages() {
+		if !covered[grammar] {
+			t.Errorf("%s has no case", grammar)
+		}
 	}
 }
 

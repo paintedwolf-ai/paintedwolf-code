@@ -257,7 +257,11 @@ grammars:
       body: [body]
       scopes:
         function_declaration: [name]
+        assignment_statement: [variable_list/name]
       qualified_name: {at: name, are: [dot_index_expression, method_index_expression]}
+      bindings:
+        assignment_statement: {name: variable_list/name, value: expression_list/value, callables: [function_definition], kind: function, statement: [variable_declaration]}
+        field: {name: name, value: value, callables: [function_definition], kind: method}
   - name: move
     structural_navigation: true
     comments: [line_comment, block_comment]
