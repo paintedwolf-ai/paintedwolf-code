@@ -146,32 +146,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if HasAuthorityNotice(msg) {
 			hasNotice = true
 		}
-		if msg.RequestAssembly.ModelProjected {
-			out = append(out, msg)
-			continue
-		}
-		if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
-			msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
-			msg.Role = api.MessageRoleSystem
-		}
-		msg = stripAssistantTransportMarkers(msg)
-		parts := msg.ContentParts
-		if len(parts) == 0 && !msg.Authority.Effective().IsInstruction() {
-			parts = api.MessageTextParts(msg)
-		}
-		parts = projectSourceText(msg, parts)
-		parts = projectCommandResult(msg, parts)
-		if decision := checkpointDecisionParts(msg); len(decision) > 0 {
-			parts = append(append([]api.MessageContentPart(nil), parts...), decision...)
-		}
-		if feedback := toolFeedbackParts(msg); len(feedback) > 0 {
-			parts = append(append([]api.MessageContentPart(nil), parts...), feedback...)
-		}
-		if len(parts) > 0 {
-			msg.Content = ProjectContentParts(msg.Role, parts)
-		}
-		msg.RequestAssembly.ModelProjected = true
-		out = append(out, msg)
+		out = append(out, projectMessage(msg))
 	}
 	if !hasNotice {
 		for i := range out {
@@ -184,6 +159,35 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		out = append([]api.Message{contentAuthorityNoticeMessage(audience)}, out...)
 	}
 	return out
+}
+
+// projectMessage renders one normalized message as the text a model reads.
+func projectMessage(msg api.Message) api.Message {
+	if msg.RequestAssembly.ModelProjected {
+		return msg
+	}
+	if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
+		msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
+		msg.Role = api.MessageRoleSystem
+	}
+	msg = stripAssistantTransportMarkers(msg)
+	parts := msg.ContentParts
+	if len(parts) == 0 && !msg.Authority.Effective().IsInstruction() {
+		parts = api.MessageTextParts(msg)
+	}
+	parts = projectSourceText(msg, parts)
+	parts = projectCommandResult(msg, parts)
+	if decision := checkpointDecisionParts(msg); len(decision) > 0 {
+		parts = append(append([]api.MessageContentPart(nil), parts...), decision...)
+	}
+	if feedback := toolFeedbackParts(msg); len(feedback) > 0 {
+		parts = append(append([]api.MessageContentPart(nil), parts...), feedback...)
+	}
+	if len(parts) > 0 {
+		msg.Content = ProjectContentParts(msg.Role, parts)
+	}
+	msg.RequestAssembly.ModelProjected = true
+	return msg
 }
 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
