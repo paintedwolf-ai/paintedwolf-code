@@ -1,0 +1,257 @@
+package sourcecontracts
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	hostapi "github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcefeed"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// movedDocuments is a project with two folders, whose files can be moved by a
+// person, by the agent and by a program outside the host.
+type movedDocuments struct {
+	srv       *hostapi.Server
+	editors   *editordoc.Service
+	mutations *projectsource.SourceMutationService
+	ledger    *sourceledger.Store
+	project   *project.Project
+}
+
+func newMovedDocuments(t *testing.T) *movedDocuments {
+	t.Helper()
+	repochangetest.Acquire(t)
+	f := &movedDocuments{}
+	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
+	f.ledger = ledger
+	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
+		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		f.mutations = d.Source.SourceMutations
+		f.editors.SetSourcePaths(f.mutations.Paths)
+		d.Source.EditorDocuments = f.editors
+	})
+	roots := make([]project.AttachRootParams, 2)
+	for i, label := range []string{"one", "two"} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "resolve folder", err)
+		roots[i] = project.AttachRootParams{Path: dir, Label: label}
+	}
+	p, err := f.srv.Sources.Workspace.ProjectRegistry.Create(t.Context(), project.CreateParams{Name: "moves", Roots: roots})
+	testutil.FailErr(t, "create project", err)
+	f.project = p
+	contractfixture.StopBackgroundOnCleanup(t, f.srv)
+	return f
+}
+
+func (f *movedDocuments) abs(root int, rel string) string {
+	return filepath.Join(f.project.Roots[root].Path, filepath.FromSlash(rel))
+}
+
+func (f *movedDocuments) seed(t *testing.T, root int, rel, text string) {
+	t.Helper()
+	testutil.FailErr(t, "create folder", os.MkdirAll(filepath.Dir(f.abs(root, rel)), 0o755))
+	testutil.FailErr(t, "write "+rel, os.WriteFile(f.abs(root, rel), []byte(text), 0o644))
+}
+
+// typed opens a file and leaves unsaved text in it.
+func (f *movedDocuments) typed(t *testing.T, root int, rel, text string) *editordoc.Document {
+	t.Helper()
+	d, err := f.editors.Open(t.Context(), f.project, rel, f.project.Roots[root].ID, "", "window", nil)
+	testutil.FailErr(t, "open "+rel, err)
+	d, err = f.editors.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision},
+		Content:         text, EOL: "lf",
+	})
+	testutil.FailErr(t, "type in "+rel, err)
+	return d
+}
+
+func (f *movedDocuments) current(t *testing.T, id string) *editordoc.Document {
+	t.Helper()
+	d, err := f.editors.CurrentSnapshot(t.Context(), f.project.ID, id)
+	testutil.FailErr(t, "read document", err)
+	return d
+}
+
+func (f *movedDocuments) post(t *testing.T, path string, body, out any) {
+	t.Helper()
+	w := contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+path, body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%s status=%d body=%s", path, w.Code, w.Body.String())
+	}
+	testutil.FailErr(t, "decode "+path, json.Unmarshal(w.Body.Bytes(), out))
+}
+
+func (f *movedDocuments) personRenames(t *testing.T, from, to string) {
+	t.Helper()
+	var renamed wire.ProjectSourceLifecycleResponse
+	f.post(t, "/source/rename", wire.RenameProjectSourceRequest{
+		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
+	}, &renamed)
+}
+
+func (f *movedDocuments) personTravels(t *testing.T, direction string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+f.project.ID+"/source/history", nil))
+	var history wire.SourceHistoryState
+	testutil.FailErr(t, "decode history", json.Unmarshal(w.Body.Bytes(), &history))
+	entry := history.Undo
+	if direction == "redo" {
+		entry = history.Redo
+	}
+	if entry == nil {
+		t.Fatalf("nothing to %s: %s", direction, w.Body.String())
+	}
+	var moved wire.SourceHistoryMutationResponse
+	f.post(t, "/source/history/"+direction, wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: entry.ID}, &moved)
+}
+
+func (f *movedDocuments) agentMoves(t *testing.T, fromRoot int, from string, toRoot int, to string) error {
+	t.Helper()
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"read": true, "write": true, "move": true, "copy": true, "delete": true, "mkdir": true},
+	}})
+	roots := make([]projectroot.RootRef, len(f.project.Roots))
+	for i, root := range f.project.Roots {
+		roots[i] = projectroot.RootRef{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary}
+	}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: f.project.ID, Agent: toolprofiles.DefaultToolProfileID, ToolCallID: uuid.NewString()},
+		Source: tools.InvocationSource{Roots: roots, ActiveRootID: roots[0].ID, SourceWorkspaceKind: wire.SourceWorkspaceKindProject,
+			SourceLedger: f.ledger, SourceMutations: f.mutations},
+	}
+	_, err := (&native.MoveTool{Boundary: boundary}).Move(t.Context(), native.MoveInput{
+		Pairs: []native.FilePair{{From: f.abs(fromRoot, from), To: f.abs(toRoot, to)}}, Directories: true,
+	}, tc)
+	return err
+}
+
+// programMoves renames underneath the host and returns once the watcher has
+// published both paths.
+func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, toRoot int, to string) {
+	t.Helper()
+	f.srv.Sources.Watch.EnsureSourceWatch(t.Context(), f.project.ID)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "stop watch", sourcefeed.StopProjectWatch(context.Background(), f.project.ID))
+	})
+	contractfixture.DrainBackground(t, f.srv)
+	seen := make(chan sourcefeed.Address, 1024)
+	defer sourcefeed.SubscribeAll(func(projectID, _ string, notice sourcefeed.Notice) {
+		if projectID == f.project.ID {
+			for _, address := range notice.Changed {
+				seen <- address
+			}
+		}
+	})()
+	testutil.FailErr(t, "create destination folder", os.MkdirAll(filepath.Dir(f.abs(toRoot, to)), 0o755))
+	testutil.FailErr(t, "rename underneath", os.Rename(f.abs(fromRoot, from), f.abs(toRoot, to)))
+	waiting := map[sourcefeed.Address]bool{
+		{RootID: f.project.Roots[fromRoot].ID, Path: from}: true,
+		{RootID: f.project.Roots[toRoot].ID, Path: to}:     true,
+	}
+	for len(waiting) > 0 {
+		select {
+		case address := <-seen:
+			delete(waiting, address)
+		case <-t.Context().Done():
+			t.Fatalf("the watcher never published %v", waiting)
+		}
+	}
+	contractfixture.DrainBackground(t, f.srv)
+}
+
+func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
+	movers := map[string]struct {
+		otherRoot bool
+		move      func(*testing.T, *movedDocuments, string, string)
+		// back is set when the mover ends where it began.
+		back bool
+	}{
+		"person": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.personRenames(t, from, to) }},
+		"undo": {back: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
+			f.personRenames(t, from, to)
+			f.personTravels(t, "undo")
+		}},
+		"redo": {move: func(t *testing.T, f *movedDocuments, from, to string) {
+			f.personRenames(t, from, to)
+			f.personTravels(t, "undo")
+			f.personTravels(t, "redo")
+		}},
+		"agent": {move: func(t *testing.T, f *movedDocuments, from, to string) {
+			testutil.FailErr(t, "agent move", f.agentMoves(t, 0, from, 0, to))
+		}},
+		"agent to the other folder": {otherRoot: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
+			testutil.FailErr(t, "agent move", f.agentMoves(t, 0, from, 1, to))
+		}},
+		"program": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.programMoves(t, 0, from, 0, to) }},
+		"program to the other folder": {otherRoot: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
+			f.programMoves(t, 0, from, 1, to)
+		}},
+	}
+	entries := map[string]struct{ file, from, to, moved string }{
+		"file":             {"a.txt", "a.txt", "b.txt", "b.txt"},
+		"file into folder": {"a.txt", "a.txt", "new/deep/a.txt", "new/deep/a.txt"},
+		"folder":           {"src/in/a.txt", "src", "lib", "lib/in/a.txt"},
+	}
+	for mover, move := range movers {
+		for entry, e := range entries {
+			t.Run(mover+"/"+entry, func(t *testing.T) {
+				f := newMovedDocuments(t)
+				f.seed(t, 0, e.file, "saved\n")
+				f.seed(t, 0, "stays.txt", "saved\n")
+				document := f.typed(t, 0, e.file, "unsaved\n")
+				other := f.typed(t, 0, "stays.txt", "unsaved too\n")
+				move.move(t, f, e.from, e.to)
+
+				root, path := 0, e.moved
+				if move.otherRoot {
+					root = 1
+				}
+				if move.back {
+					path = e.file
+				}
+				got := f.current(t, document.ID)
+				if got.RootID != f.project.Roots[root].ID || got.Path != path || got.Draft != "unsaved\n" || !got.Dirty || got.Absent {
+					t.Fatalf("document is at %s:%s absent=%v dirty=%v draft=%q, its file is at %s:%s", got.RootID, got.Path, got.Absent, got.Dirty, got.Draft, f.project.Roots[root].ID, path)
+				}
+				if stays := f.current(t, other.ID); stays.Path != "stays.txt" || stays.Draft != "unsaved too\n" {
+					t.Fatalf("another document changed: %+v", stays)
+				}
+				_, err := f.editors.Save(t.Context(), f.project, got.ID, "window", uuid.NewString(), "", 0, got.Revision)
+				testutil.FailErr(t, "save after the move", err)
+				saved, err := os.ReadFile(f.abs(root, path))
+				testutil.FailErr(t, "read moved file", err)
+				if string(saved) != "unsaved\n" {
+					t.Fatalf("saved file holds %q", saved)
+				}
+				if root != 0 || path != e.file {
+					if _, err := os.Lstat(f.abs(0, e.file)); !os.IsNotExist(err) {
+						t.Fatalf("the save wrote the old path: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
