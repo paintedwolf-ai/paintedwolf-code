@@ -242,17 +242,17 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
-	unread, err := s.Reader.Records.UnreadCoordinatorCount(ctx, actor, w.ID)
+	unread, err := s.Reader.Records.Messages.UnreadCoordinatorCount(ctx, actor, w.ID)
 	if err != nil {
 		return Row{}, err
 	}
 	row.UnreadMessageCount = unread
-	repliesWaiting, err := s.Reader.Records.RepliesWaitingCount(ctx, actor, w.ID)
+	repliesWaiting, err := s.Reader.Records.Messages.RepliesWaitingCount(ctx, actor, w.ID)
 	if err != nil {
 		return Row{}, err
 	}
 	row.RepliesWaiting = repliesWaiting
-	historyRevision, err := s.Reader.Records.MessageHistoryRevision(ctx, actor, w.ID)
+	historyRevision, err := s.Reader.Records.Messages.HistoryRevision(ctx, actor, w.ID)
 	if err != nil {
 		return Row{}, err
 	}
@@ -422,7 +422,7 @@ func workspaceLabel(ws api.WorkerRosterWorkspaceState) string {
 // about is the latest instruction a worker was started with, else its brief.
 func (s Source) about(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (string, error) {
 	if latest, ok := snap.Latest(); ok && latest.InstructionLastSeq > 0 {
-		msgs, err := s.Reader.Records.History(ctx, actor, snap.Worker.ID, latest.InstructionLastSeq+1, 1)
+		msgs, err := s.Reader.Records.Messages.History(ctx, actor, snap.Worker.ID, latest.InstructionLastSeq+1, 1)
 		if err != nil {
 			return "", err
 		}

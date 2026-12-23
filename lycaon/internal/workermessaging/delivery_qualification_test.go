@@ -96,7 +96,7 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	}
 
 	// Reading history before or during uncommitted delivery never advances unread cursors.
-	hist, err := f.records.History(t.Context(), f.coord, f.alphaID, 20, 10)
+	hist, err := f.records.Messages.History(t.Context(), f.coord, f.alphaID, 20, 10)
 	testutil.FailErr(t, "history alpha", err)
 	if len(hist) != 10 || hist[0].Seq != 19 || hist[9].Seq != 10 {
 		t.Fatalf("history slice = len %d [%d..%d], want 10 [19..10]", len(hist), hist[0].Seq, hist[len(hist)-1].Seq)
@@ -109,7 +109,7 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	}
 
 	// Simulate provider failure (no CommitMessages) + history inspection + coordinator restart.
-	_, err = f.records.History(t.Context(), f.coord, f.betaID, 0, 5)
+	_, err = f.records.Messages.History(t.Context(), f.coord, f.betaID, 0, 5)
 	testutil.FailErr(t, "history beta", err)
 	restartedRecords := workerrecords.New(f.sqlDB)
 	restartedDelivery := &workermessaging.Delivery{Records: restartedRecords}
@@ -187,7 +187,7 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		t.Fatalf("settle round 1 touched %d rows", n)
 	}
 
-	outstanding, err := f.records.ListOutstanding(t.Context(), f.alpha, f.alphaID, workerrecords.OutstandingOptions{
+	outstanding, err := f.records.Messages.ListOutstanding(t.Context(), f.alpha, f.alphaID, workerrecords.OutstandingOptions{
 		Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes,
 	})
 	testutil.FailErr(t, "outstanding after settle", err)

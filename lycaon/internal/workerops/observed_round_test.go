@@ -68,13 +68,13 @@ func (c *observedChain) admit(t *testing.T, jobID string) {
 func (c *observedChain) settle(t *testing.T, leg api.CompletionLegStatus) {
 	t.Helper()
 	claimed := c.claim(t)
-	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
+	msgs, err := c.records.Messages.History(t.Context(), c.coord, c.worker, 0, 20)
 	testutil.FailErr(t, "history", err)
 	refs := make([]workerrecords.MessageRef, 0, len(msgs))
 	for _, m := range msgs {
 		refs = append(refs, workerrecords.MessageRef{WorkerID: c.worker, Seq: m.Seq})
 	}
-	_, err = c.records.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
+	_, err = c.records.Messages.RecordReads(t.Context(), c.child, refs, workerrecords.ReadSourcePresented, "resp-"+claimed.ID)
 	testutil.FailErr(t, "read instructions", err)
 	c.complete(t, claimed, leg)
 }
@@ -111,7 +111,7 @@ func (c *observedChain) instruct(ctx context.Context, observed int64, agent stri
 
 func (c *observedChain) stored(t *testing.T) []workerrecords.Message {
 	t.Helper()
-	msgs, err := c.records.History(t.Context(), c.coord, c.worker, 0, 20)
+	msgs, err := c.records.Messages.History(t.Context(), c.coord, c.worker, 0, 20)
 	testutil.FailErr(t, "history", err)
 	var out []workerrecords.Message
 	for _, m := range msgs {
