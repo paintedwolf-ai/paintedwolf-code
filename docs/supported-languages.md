@@ -107,6 +107,17 @@ a supported grammar stay writable without a verdict. Timeouts live in
 An explicit `syntax_override_reason` skips final validation for one invocation
 and records why; prompts and recovery advice never suggest it.
 
+## What counts as a call
+
+Call notes and the call relations of the workspace database share one rule per
+language, and a test compares them over every supported language. A special
+form, quoted data or the head of a definition is not a call. Creating an object
+is a call; the database names its type but never resolves it to a function of
+that name, except in JavaScript, TypeScript and Vue, where classes and functions
+share their names. Two languages differ on purpose: notes show the calls in HTML
+scripts and the database does not, and the database lists PromQL functions while
+notes do not, since PromQL cannot declare one.
+
 ## Scripts inside HTML and Vue files
 
 One reader lists the scripts, styles and Vue event handlers of a file, and

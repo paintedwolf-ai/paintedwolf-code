@@ -84,28 +84,55 @@ func (u *unit) target(i int) string {
 	}
 
 	j := u.callee(i)
-	target := u.name(j)
+	target := strings.TrimPrefix(u.name(j), "new ")
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
-	if has("apex c_sharp cpp java rust", u.file.Lang) {
-		target = withoutTypeArguments(target)
+	switch u.file.Lang {
+	case "apex", "c_sharp", "cairo", "cpp", "java", "rust":
+		target = withoutArguments(target, '<', '>')
+	case "scala":
+		target = withoutArguments(target, '[', ']')
+	case "solidity":
+		target = withoutArguments(target, '{', '}')
 	}
 	return strings.ReplaceAll(target, "::", ".")
 }
 
-// withoutTypeArguments drops the type arguments written after a callee, as in
-// parse::<u64>.
-func withoutTypeArguments(target string) string {
-	if !strings.HasSuffix(target, ">") {
+// constructs reports a call that creates an object of a type. JavaScript is
+// left out: its classes and functions share one namespace, so the name of the
+// type binds as any other callee does.
+func (u *unit) constructs(i int) bool {
+	if has("javascript typescript vue", u.file.Lang) {
+		return false
+	}
+	const kinds = "object_creation_expression new_expression instance_expression"
+	if has(kinds, u.nodes[i].Kind) {
+		return true
+	}
+	if u.file.Lang == "groovy" {
+		p := u.nodes[i].Parent
+		return p > 0 && u.nodes[p].Kind == "unary_op" && strings.HasPrefix(u.raw(p), "new ")
+	}
+	j := u.callee(i)
+	for j > 0 && u.nodes[j].Kind == "expression" {
+		j = u.first[j]
+	}
+	return j > 0 && has(kinds, u.nodes[j].Kind)
+}
+
+// withoutArguments drops the bracketed arguments written after a callee's
+// name, as the type arguments of parse::<u64>.
+func withoutArguments(target string, open, closing byte) string {
+	if !strings.HasSuffix(target, string(closing)) {
 		return target
 	}
 	depth := 0
 	for i := len(target) - 1; i >= 0; i-- {
 		switch target[i] {
-		case '>':
+		case closing:
 			depth++
-		case '<':
+		case open:
 			if depth--; depth == 0 {
 				return strings.TrimSpace(strings.TrimSuffix(target[:i], "::"))
 			}
@@ -120,7 +147,7 @@ func (u *unit) callee(i int) int {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
 		return -1
 	}
-	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name")
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name", "constructor", "type")
 	if j < 0 && u.first[i] > 0 {
 		j = u.first[i]
 	}
@@ -278,6 +305,10 @@ type callReference struct {
 
 func (d *document) callReference(i int) callReference {
 	c := callReference{target: d.unit.target(i), args: d.unit.args(i)}
+	if d.unit.constructs(i) {
+		c.basis = relation.ReasonConstructorCall
+		return c
+	}
 	recv, member := d.unit.receiver(i)
 	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, d.unit.nodes[i].Kind) {
 		c.target = d.unit.name(recv) + "." + d.unit.name(member)

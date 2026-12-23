@@ -44,18 +44,17 @@ func has(list, name string) bool {
 
 // Judges reports whether some call nodes of a grammar are not calls.
 func Judges(lang string) bool {
-	return special[lang] != "" || lang == "bash" || lang == "julia" || lang == "swift"
+	return special[lang] != "" || has("bash julia swift javascript typescript tsx", lang)
 }
 
 // IsCall reports whether node i, which has a call's node kind, is a call.
 func IsCall(lang string, t Tree, i int) bool {
-	first, parent := t.First(i), t.Parent(i)
+	first := t.First(i)
 	switch lang {
 	case "bash":
 		return !arithmetic(t, i)
 	case "julia":
-		// The left side of a short function definition declares it.
-		return parent <= 0 || t.Kind(parent) != "assignment" || t.First(parent) != i
+		return !juliaHead(t, i)
 	case "swift":
 		// The grammar can parse a trailing closure as a second call of the
 		// call it completes.
@@ -69,7 +68,13 @@ func IsCall(lang string, t Tree, i int) bool {
 			return computedHead(lang, t, i)
 		}
 		return !isSpecial(lang, Head(lang, t, i))
+	case "javascript", "typescript", "tsx", "vue":
+		// import(…) loads a module.
+		return first == 0 || t.Kind(first) != "import"
 	case "cpp":
+		if t.Kind(i) == "new_expression" {
+			return !has("primitive_type sized_type_specifier", t.Kind(first))
+		}
 		name, _, _ := strings.Cut(t.Text(first), "<")
 		return !isSpecial(lang, strings.TrimSpace(name))
 	case "elixir":
@@ -78,6 +83,16 @@ func IsCall(lang string, t Tree, i int) bool {
 		return first == 0 || !Quoted(t, i) && !isSpecial(lang, t.Text(first))
 	}
 	return true
+}
+
+// juliaHead reports the name and parameters of a definition, long or short,
+// which can carry a return type and type constraints.
+func juliaHead(t Tree, i int) bool {
+	p := t.Parent(i)
+	for p > 0 && has("where_expression typed_expression", t.Kind(p)) && t.First(p) == i {
+		i, p = p, t.Parent(p)
+	}
+	return p > 0 && (t.Kind(p) == "signature" || t.Kind(p) == "assignment" && t.First(p) == i)
 }
 
 // elixirHead reports the name and parameters of a definition, which can carry

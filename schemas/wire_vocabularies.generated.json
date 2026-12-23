@@ -3308,6 +3308,7 @@
         "incomplete_package",
         "static_member",
         "template_scope",
+        "constructor_call",
         "unknown_callable",
         "ambiguous_target",
         "candidate_overflow",

@@ -45,7 +45,7 @@ func (t *callTree) add(n *gotreesitter.Node, lang *gotreesitter.Language, parent
 		p.last = i
 	}
 	switch t.nodes[i].kind {
-	case "list", "list_lit", "call", "call_expression", "command":
+	case "list", "list_lit", "call", "call_expression", "new_expression", "command":
 		t.sites[[2]uint32{n.StartByte(), n.EndByte()}] = i
 	default:
 	}

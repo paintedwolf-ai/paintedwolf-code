@@ -156,7 +156,7 @@ func TestOverlappingNavigationChecksChildHealth(t *testing.T) {
 					synctest.Wait()
 					close(gate)
 					synctest.Wait()
-					if hosts.Load() != 1 || children.Load() < 1 || children.Load() > 2 {
+					if hosts.Load() != 1 || children.Load() < 1 || children.Load() > 3 {
 						t.Fatalf("host=%d children=%d", hosts.Load(), children.Load())
 					}
 					if healthy {

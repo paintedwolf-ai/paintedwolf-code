@@ -99,6 +99,7 @@ Every call site without a unique proven callee is listed here instead of in call
 - `incomplete_package` means a package-level name was read while the package or module index was incomplete.
 - `static_member` means a member of a declared class or module that is not exactly one function.
 - `template_scope` means a template event handler, resolved against the component instance rather than the module.
+- `constructor_call` means the call constructs an object of the named type. A function with the name of the type is not its constructor.
 - `unknown_callable` means the only candidate is not a function.
 - `ambiguous_target` means several candidates remain, all listed in call_candidates.
 - `candidate_overflow` means more candidates exist than call_candidates retains.

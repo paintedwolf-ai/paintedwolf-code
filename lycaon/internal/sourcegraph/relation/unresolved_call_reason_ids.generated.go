@@ -63,6 +63,9 @@ const (
 	// ReasonTemplateScope means a template event handler, resolved against the
 	// component instance rather than the module.
 	ReasonTemplateScope UnresolvedCallReason = "template_scope"
+	// ReasonConstructorCall means the call constructs an object of the named type.
+	// A function with the name of the type is not its constructor.
+	ReasonConstructorCall UnresolvedCallReason = "constructor_call"
 	// ReasonUnknownCallable means the only candidate is not a function.
 	ReasonUnknownCallable UnresolvedCallReason = "unknown_callable"
 	// ReasonAmbiguousTarget means several candidates remain, all listed in
@@ -95,6 +98,7 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonIncompletePackage,
 	ReasonStaticMember,
 	ReasonTemplateScope,
+	ReasonConstructorCall,
 	ReasonUnknownCallable,
 	ReasonAmbiguousTarget,
 	ReasonCandidateOverflow,
