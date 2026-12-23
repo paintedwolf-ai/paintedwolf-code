@@ -59,8 +59,8 @@ type SessionSummaryScope struct {
 // queries, per-pass scan inventories, and direct scan-to-pass resolution.
 // In production, *scan.FullPassStore implements this directly.
 type PassStore interface {
-	ListPassesForProject(ctx context.Context, projectID string) ([]PassRecord, error)
-	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]PassRecord, error)
+	ListPassesForProject(ctx context.Context, projectID string) ([]scanbase.PassRecord, error)
+	ListPassesForScope(ctx context.Context, projectID, rootID, incarnation string) ([]scanbase.PassRecord, error)
 	ResolveScanPassForScope(ctx context.Context, projectID, rootID, incarnation, scanID string) (string, bool, error)
 	ListScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
@@ -173,7 +173,7 @@ type resolvedScanPass struct {
 type statementScopeCache struct {
 	mu            sync.Mutex
 	stmt          *recordrelations.StatementScope
-	passes        []PassRecord
+	passes        []scanbase.PassRecord
 	allowedPasses map[string]bool
 	passesLoaded  bool
 	scanPass      map[string]resolvedScanPass
