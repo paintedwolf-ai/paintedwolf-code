@@ -6,8 +6,7 @@ import _ "embed"
 var promotionRecoveryStateSQL []byte
 
 // PromotionRecoveryState records whether a committed promotion already renamed
-// its draft out of place, the typed recovery code for a stopped step, and any
-// preserved unowned draft path left after completion.
+// its draft out of place, and a typed code in place of a stopped step's error text.
 func PromotionRecoveryState() Part {
 	return sqlPart(promotionRecoveryStateSQL, recoveryStorageWriteBytes)
 }

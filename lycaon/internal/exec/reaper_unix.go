@@ -270,7 +270,8 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarnation) []osprocess.Incarnation {
 	targets := append([]osprocess.Incarnation(nil), entry.members...)
 	if witness, ok := aliveGroupWitness(entry, ops.incarnationAlive); ok {
-		for _, inc := range scanReaperSession(entry.leader.PID, witness, ops) {
+		members, _ := scanSession(entry.leader.PID, witness, ops.processTable)
+		for _, inc := range members {
 			targets = appendIncarnation(targets, inc)
 		}
 	}
@@ -283,7 +284,7 @@ func reapGroupEntry(entry *reaperEntry, ops reaperOps, killed []osprocess.Incarn
 		}
 	}
 	for _, member := range targets {
-		if ops.signalMember(member, entry.leader.PID, syscall.SIGKILL) == nil {
+		if ops.signalSessionMember(member, entry.leader.PID, syscall.SIGKILL) == nil {
 			killed = appendIncarnation(killed, member)
 		}
 	}

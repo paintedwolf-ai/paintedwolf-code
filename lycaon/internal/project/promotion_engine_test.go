@@ -81,7 +81,7 @@ func TestPromotionEngineRecoversInterruptedInstall(t *testing.T) {
 	testutil.FailErr(t, "copy stage", workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath))
 	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
 	testutil.FailErr(t, "hash stage", err)
-	_, err = reg.AdvancePromotion(ctx, p.ID, PromotionQueued, PromotionStaged, digest, digest, PromotionRecoveryNone, "")
+	_, err = reg.AdvancePromotion(ctx, p.ID, PromotionQueued, PromotionStaged, digest, digest, PromotionRecoveryNone)
 	testutil.FailErr(t, "mark staged", err)
 	testutil.FailErr(t, "reserve destination", os.Rename(destination, promotion.ReservationPath))
 	testutil.FailErr(t, "install stage", os.Rename(promotion.StagePath, destination))
@@ -140,7 +140,7 @@ func TestPromotionEngineLeavesIntentAndSourceOnStageFailure(t *testing.T) {
 	}
 	got, err := reg.Get(ctx, p.ID)
 	testutil.FailErr(t, "get draft", err)
-	if !got.IsDraft || got.Promotion == nil || got.Promotion.LastError == "" {
+	if !got.IsDraft || got.Promotion == nil || got.Promotion.RecoveryCode != PromotionRecoveryStepFailed {
 		t.Fatalf("failed promotion = %#v", got)
 	}
 	if _, err := os.Stat(got.Roots[0].Path); err != nil {

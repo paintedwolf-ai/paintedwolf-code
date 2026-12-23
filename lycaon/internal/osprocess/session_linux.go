@@ -68,15 +68,6 @@ func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
 	return listSessionMembersWithOps(sid, defaultLinuxSessionOps())
 }
 
-// InSession reports whether inc still names a process belonging to session sid.
-func InSession(inc Incarnation, sid int) bool {
-	if sid <= 0 || inc.PID <= 0 || inc.Start <= 0 {
-		return false
-	}
-	found, status := InspectSessionMember(inc.PID, sid)
-	return status == SessionMemberVerified && found == inc
-}
-
 // InspectSessionMember binds a candidate PID listed in session sid and
 // distinguishes a verified member from a known exit/replacement or an
 // uncertain inspection failure.

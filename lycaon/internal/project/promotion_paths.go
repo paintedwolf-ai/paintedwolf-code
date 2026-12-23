@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 var (
@@ -51,6 +54,29 @@ func dirIsEmpty(dir string) (bool, error) {
 		return false, nil
 	}
 	return true, nil
+}
+
+// leftoverDraft returns the project's old draft path while it holds files that
+// saving the project to a folder did not move. The folder itself is the record.
+func leftoverDraft(p *Project) string {
+	if p.IsDraft || p.Promotion != nil {
+		return ""
+	}
+	base, err := configdir.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	path := enginepaths.DraftWorkspaceUnder(base, p.ID)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		if empty, err := dirIsEmpty(path); err == nil && empty {
+			return ""
+		}
+	}
+	return path
 }
 
 // SamePath reports whether two paths resolve to the same directory.
