@@ -463,9 +463,9 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, rec := range c.records {
-		if rec.building {
-			rec.cancel()
-			pending = append(pending, rec.attempt.done)
+		if rec.build != nil {
+			rec.build.cancel()
+			pending = append(pending, rec.build.done)
 		}
 	}
 

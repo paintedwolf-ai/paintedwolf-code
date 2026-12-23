@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -127,7 +126,7 @@ func TestSnapshotInventoryFallsBackToLiveOnUnresolvedColdRoot(t *testing.T) {
 	scope := sourceInventory{rootPath: dir, catalogRoot: "root", catalogDir: ".", rootID: "root", base: "."}
 	cat := unresolvedInventoryCatalog{
 		Catalog: sourcecatalog.New(),
-		err:     fmt.Errorf("catalog root root: %w: %w", sourcecatalog.ErrRefreshUnresolved, backgroundwork.ErrAcquireTimeout),
+		err:     fmt.Errorf("catalog root root: %w: %w", sourcecatalog.ErrRefreshUnresolved, context.Canceled),
 	}
 
 	inventory, err := snapshotInventory(t.Context(), cat, "proj", root, scope)

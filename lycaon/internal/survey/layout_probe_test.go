@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -130,7 +129,7 @@ func TestLayoutProbeFallsBackToScopedShallowOnUnresolvedColdRoot(t *testing.T) {
 		scope.layoutObserver = stubLayoutObserver{
 			fn: func(_ context.Context, _ string, roots []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
 				return sourcecatalog.Snapshot{State: sourcecatalog.StateWarming, Roots: roots},
-					fmt.Errorf("catalog root %s: %w: %w", roots[0].ID, sourcecatalog.ErrRefreshUnresolved, backgroundwork.ErrSuperseded)
+					fmt.Errorf("catalog root %s: %w: %w", roots[0].ID, sourcecatalog.ErrRefreshUnresolved, context.Canceled)
 			},
 		}
 		records, total, coverage, err := runLayoutProbe(t.Context(), Probe{Label: "layout"}, "pkg", scope, 96)
@@ -151,7 +150,7 @@ func TestLayoutProbeFallsBackToScopedShallowOnUnresolvedColdRoot(t *testing.T) {
 		scope.layoutObserver = stubLayoutObserver{
 			fn: func(_ context.Context, _ string, roots []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
 				return sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Roots: roots},
-					fmt.Errorf("catalog root %s: %w: %w", roots[0].ID, sourcecatalog.ErrRefreshUnresolved, backgroundwork.ErrSuperseded)
+					fmt.Errorf("catalog root %s: %w: %w", roots[0].ID, sourcecatalog.ErrRefreshUnresolved, context.Canceled)
 			},
 		}
 		_, _, coverage, err := runLayoutProbe(t.Context(), Probe{Label: "layout"}, "pkg", scope, 96)

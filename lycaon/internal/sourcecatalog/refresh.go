@@ -22,10 +22,10 @@ import (
 
 type claimResult struct {
 	snapshot Snapshot
-	building bool
-	build    bool
-	attempt  *buildAttempt
-	context  context.Context
+	// build is the build in flight, nil when the record needs none.
+	build *rootBuild
+	// context is set when this claim must run the build.
+	context context.Context
 }
 
 // rebuildPolicy decides whether a claim that would start a build may start one.
@@ -45,60 +45,35 @@ const (
 // snapshotRoot joins discovery without owning its lifetime.
 func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root, policy rebuildPolicy) (Snapshot, error) {
 	key := rootKey(projectID, root)
-	var lastUnresolved error
-	for range maxRootBuildAttempts {
-		claim := c.claim(ctx, key, projectID, []Root{root}, policy)
-		if claim.build {
-			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
-		}
-		if claim.building || claim.build {
-			if !claim.build && c.onJoinWait != nil {
-				c.onJoinWait()
-			}
-			select {
-			case <-ctx.Done():
-				return c.snapshotAfterCancel(key, root, ctx.Err())
-			case <-claim.attempt.done:
-			}
-			if claim.attempt.unresolvedErr != nil {
-				lastUnresolved = claim.attempt.unresolvedErr
-				continue
-			}
-		}
+	claim := c.claim(ctx, key, projectID, []Root{root}, policy)
+	if claim.build == nil {
+		return claim.snapshot, nil
+	}
+	leave := claim.build.readers.Add(backgroundwork.PriorityInteractive)
+	defer leave()
+	if claim.context != nil {
+		go c.runRootBuild(claim.context, projectID, root, key, claim.build) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
+	}
+	select {
+	case <-ctx.Done():
 		published := c.published(key)
-		if published.State == StateFailed {
-			return published, errors.New(published.Error)
-		}
 		if published.State == StateReady {
 			return published, nil
 		}
+		return c.warmingWhenCold(key, root, published), fmt.Errorf("catalog root %s: %w", root.ID, ctx.Err())
+	case <-claim.build.done:
 	}
-	published := c.published(key)
-	if published.State == "" {
-		published.State = StateWarming
-		published.Roots = []Root{root}
-		published.Refreshing = c.refreshing(key)
+	snapshot, err := claim.build.snapshot, claim.build.err
+	if err == nil || (snapshot.State == StateFailed && !buildStopped(err)) {
+		return snapshot, err
 	}
-	if lastUnresolved != nil {
-		return published, fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, lastUnresolved)
-	}
-	return published, fmt.Errorf("catalog root %s: %w", root.ID, ErrRefreshUnresolved)
+	return c.warmingWhenCold(key, root, snapshot), fmt.Errorf("catalog root %s: %w: %w", root.ID, ErrRefreshUnresolved, err)
 }
 
 // runRootBuild detaches admitted walks from request cancellation.
-func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, maxWait time.Duration) {
-	priority := backgroundwork.PriorityInteractive
-	if maxWait > 0 {
-		priority = backgroundwork.PriorityProactive
-	}
+func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root, key string, build *rootBuild) {
 	started := time.Now()
-	snapshot, buildErr := c.buildRoot(
-		ctx,
-		projectID,
-		root,
-		priority,
-		maxWait,
-	)
+	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
 			"root", root.Path, "duration_ms", time.Since(started).Milliseconds(), "err", buildErr)
@@ -110,17 +85,14 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 	c.publish(key, snapshot, buildErr)
 }
 
-func (c *Catalog) snapshotAfterCancel(key string, root Root, err error) (Snapshot, error) {
-	published := c.published(key)
-	if published.State == StateReady {
-		return published, nil
+// warmingWhenCold describes a root that has no generation yet.
+func (c *Catalog) warmingWhenCold(key string, root Root, snapshot Snapshot) Snapshot {
+	if snapshot.State == "" {
+		snapshot.State = StateWarming
+		snapshot.Roots = []Root{root}
+		snapshot.Refreshing = c.refreshing(key)
 	}
-	if published.State == "" {
-		published.State = StateWarming
-		published.Roots = []Root{root}
-		published.Refreshing = c.refreshing(key)
-	}
-	return published, fmt.Errorf("catalog root %s: %w", root.ID, err)
+	return snapshot
 }
 
 // Current returns the last complete generation immediately and starts refresh
@@ -146,11 +118,11 @@ func (c *Catalog) Current(ctx context.Context, projectID string, roots []Root) S
 func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) Snapshot {
 	key := rootKey(projectID, root)
 	claim := c.claim(ctx, key, projectID, []Root{root}, rebuildAlways)
-	if claim.build {
-		go c.runRootBuild(claim.context, projectID, root, key, detachedRefreshMaxWait) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
+	if claim.context != nil {
+		go c.runRootBuild(claim.context, projectID, root, key, claim.build) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 	}
 	out := claim.snapshot
-	out.Refreshing = claim.building || claim.build
+	out.Refreshing = claim.build != nil
 	if out.State == "" {
 		out.State = StateWarming
 		out.Roots = []Root{root}
@@ -158,33 +130,30 @@ func (c *Catalog) currentRoot(ctx context.Context, projectID string, root Root) 
 	return out
 }
 
-// unresolvedBuild reports errors that say nothing about the tree itself.
-func unresolvedBuild(err error) bool {
-	return errors.Is(err, backgroundwork.ErrAcquireTimeout) ||
-		errors.Is(err, backgroundwork.ErrSuperseded) ||
-		errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded)
+// buildStopped reports errors that say nothing about the tree itself.
+func buildStopped(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func (c *Catalog) buildRoot(
 	ctx context.Context,
 	projectID string,
 	root Root,
-	priority backgroundwork.Priority,
-	maxWait time.Duration,
+	readers *backgroundwork.PriorityGroup,
 ) (Snapshot, error) {
-	epoch := repochange.CurrentEpoch(root.Path)
+	// The record admits one build at a time and the walk reads its epoch after
+	// admission, so queued builds have nothing to supersede.
 	ctx, release, err := admitMetadata(ctx, c.Trees.broker, backgroundwork.Request{
-		Key: projectID + ":" + root.ID + ":catalog", Epoch: epoch.Value, MaxWait: maxWait,
 		// Each generation has one metadata lane.
 		Lane:     root.Path,
-		Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+		Priority: backgroundwork.PriorityProactive, Interests: readers,
+		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 	})
 	if err != nil {
 		return Snapshot{Roots: []Root{root}}, err
 	}
 	defer release()
-	epoch = repochange.CurrentEpoch(root.Path)
+	epoch := repochange.CurrentEpoch(root.Path)
 	snapshot, err := c.reconcile(ctx, projectID, root)
 	if err != nil {
 		return snapshot, err
@@ -227,23 +196,21 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 		c.records[key] = rec
 	}
 	rec.lastUsed = now
-	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) ||
+	if rec.build != nil || (!rec.stale && rec.snapshot.State == StateReady) ||
 		(policy == rebuildExceptMoving && rec.snapshot.Moving) {
-		return claimResult{snapshot: rec.snapshot, building: rec.building, attempt: rec.attempt}
+		return claimResult{snapshot: rec.snapshot, build: rec.build}
 	}
-	rec.building = true
-	rec.attempt = &buildAttempt{done: make(chan struct{})}
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	rec.cancel = cancel
+	rec.build = &rootBuild{cancel: cancel, done: make(chan struct{})}
 	c.evictLocked(key)
-	return claimResult{snapshot: rec.snapshot, building: true, build: true, attempt: rec.attempt, context: buildCtx}
+	return claimResult{snapshot: rec.snapshot, build: rec.build, context: buildCtx}
 }
 
 func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.records[key]
-	if rec == nil || !rec.building {
+	if rec == nil || rec.build == nil {
 		return snapshot
 	}
 	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0) {
@@ -263,7 +230,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.stale = true
 		rec.mustAdvanceRevision = true
 	} else if buildErr != nil {
-		if rec.snapshot.State != StateReady && !unresolvedBuild(buildErr) {
+		if rec.snapshot.State != StateReady && !buildStopped(buildErr) {
 			snapshot.State = StateFailed
 			snapshot.Error = buildErr.Error()
 			rec.snapshot = snapshot
@@ -285,11 +252,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
-	var unresolvedErr error
-	if buildErr != nil && unresolvedBuild(buildErr) {
-		unresolvedErr = buildErr
-	}
-	rec.settle(unresolvedErr)
+	rec.settle(buildErr)
 	c.evictLocked(key)
 	return rec.snapshot
 }
@@ -374,7 +337,7 @@ func (c *Catalog) refreshing(key string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.records[key]
-	return rec != nil && rec.building
+	return rec != nil && rec.build != nil
 }
 
 // Observe joins cold or invalidated builds and otherwise serves the completed generation.

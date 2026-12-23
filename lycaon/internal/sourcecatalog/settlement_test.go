@@ -139,81 +139,6 @@ func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 	}
 }
 
-func TestObserveRetriesSupersededInvalidatedBuild(t *testing.T) {
-	t.Parallel()
-	rootPath := t.TempDir()
-	catalog := newSettlementTestCatalog()
-	var builds atomic.Int32
-	attemptStarted := make(chan struct{})
-	releaseAttempt := make(chan struct{})
-	var releaseOnce sync.Once
-	closeRelease := func() { releaseOnce.Do(func() { close(releaseAttempt) }) }
-	t.Cleanup(closeRelease)
-	observeJoined := make(chan struct{})
-	var joinOnce sync.Once
-	catalog.onJoinWait = func() {
-		joinOnce.Do(func() { close(observeJoined) })
-	}
-	catalog.build = func(ctx context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
-		switch builds.Add(1) {
-		case 1:
-			return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{Path: "v1.go"}}}, nil
-		case 2:
-			close(attemptStarted)
-			select {
-			case <-releaseAttempt:
-			case <-ctx.Done():
-				return Snapshot{}, ctx.Err()
-			}
-			return Snapshot{}, backgroundwork.ErrSuperseded
-		default:
-			return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{Path: "v2.go"}}}, nil
-		}
-	}
-
-	roots := []Root{{ID: "root", Path: rootPath}}
-	first, err := catalog.Snapshot(t.Context(), "project", roots)
-	testutil.FailErr(t, "build initial generation", err)
-	if len(first.Entries) != 1 || first.Entries[0].Path != "v1.go" {
-		t.Fatalf("initial entries = %v, want [v1.go]", first.Entries)
-	}
-	catalog.InvalidateRoot(rootPath)
-
-	type obsResult struct {
-		snap Snapshot
-		err  error
-	}
-	obsCh := make(chan obsResult, 1)
-	go func() {
-		snap, err := catalog.Observe(t.Context(), "project", roots)
-		obsCh <- obsResult{snap, err}
-	}()
-
-	select {
-	case <-attemptStarted:
-	case res := <-obsCh:
-		t.Fatalf("Observe returned before invalidated build started: snap={state:%s entries:%v builds:%d} err=%v",
-			res.snap.State, res.snap.Entries, builds.Load(), res.err)
-	case <-t.Context().Done():
-		t.Fatal("invalidated build did not start")
-	}
-	select {
-	case <-observeJoined:
-	case res := <-obsCh:
-		t.Fatalf("Observe returned before joining invalidated build: snap={state:%s entries:%v builds:%d} err=%v",
-			res.snap.State, res.snap.Entries, builds.Load(), res.err)
-	case <-t.Context().Done():
-		t.Fatal("Observe did not join invalidated build")
-	}
-	closeRelease()
-
-	res := <-obsCh
-	testutil.FailErr(t, "observe after superseded invalidated build", res.err)
-	if builds.Load() != 3 || len(res.snap.Entries) != 1 || res.snap.Entries[0].Path != "v2.go" {
-		t.Fatalf("observe after superseded build = {builds:%d entries:%v}, want builds=3 entries=[v2.go]", builds.Load(), res.snap.Entries)
-	}
-}
-
 func TestSettlementBoundsReuseWithoutCompleteWatcherCoverage(t *testing.T) {
 	t.Parallel()
 	rootPath := t.TempDir()
@@ -371,96 +296,74 @@ func TestObserveWithinServesTheCompleteGenerationWhileItIsStale(t *testing.T) {
 	}
 }
 
-func TestObserveExhaustedAdmissionPreservesFreshnessTruth(t *testing.T) {
+func TestUnsettledRefreshNeverPassesForACurrentGeneration(t *testing.T) {
 	t.Parallel()
-
-	t.Run("with_prior_complete_generation", func(t *testing.T) {
-		t.Parallel()
-		rootPath := t.TempDir()
-		catalog := newSettlementTestCatalog()
-		var initialDone atomic.Bool
-		var failedAttempts atomic.Int32
-		catalog.build = func(_ context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
-			if initialDone.CompareAndSwap(false, true) {
-				return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{Path: "v1.go"}}}, nil
+	walkFailed := errors.New("walk permission denied")
+	for _, cause := range []error{context.Canceled, walkFailed} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			t.Parallel()
+			catalog := newSettlementTestCatalog()
+			var builds atomic.Int32
+			catalog.build = func(_ context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
+				if builds.Add(1) == 1 {
+					return Snapshot{State: StateReady, Roots: roots, Entries: []Entry{{Path: "v1.go"}}}, nil
+				}
+				return Snapshot{}, cause
 			}
-			failedAttempts.Add(1)
-			return Snapshot{}, backgroundwork.ErrSuperseded
-		}
+			roots := []Root{{ID: "root", Path: t.TempDir()}}
+			_, err := catalog.Snapshot(t.Context(), "project", roots)
+			testutil.FailErr(t, "build the first generation", err)
+			catalog.InvalidateRoot(roots[0].Path)
 
-		roots := []Root{{ID: "root", Path: rootPath}}
-		first, err := catalog.Snapshot(t.Context(), "project", roots)
-		testutil.FailErr(t, "build initial generation", err)
-		if len(first.Entries) != 1 || first.Entries[0].Path != "v1.go" {
-			t.Fatalf("initial entries = %v, want [v1.go]", first.Entries)
-		}
-		catalog.InvalidateRoot(rootPath)
+			requireUnsettled := func(read string, snapshot Snapshot, err error) {
+				t.Helper()
+				if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, cause) {
+					t.Fatalf("%s error = %v, want ErrRefreshUnresolved wrapping %v", read, err, cause)
+				}
+				if snapshot.State != StateReady || len(snapshot.Entries) != 1 {
+					t.Fatalf("%s lost the last complete generation: %+v", read, snapshot)
+				}
+			}
+			snapshot, err := catalog.Snapshot(t.Context(), "project", roots)
+			requireUnsettled("Snapshot", snapshot, err)
+			if got := builds.Load(); got != 2 {
+				t.Fatalf("one read ran %d builds, want its own answer from one", got-1)
+			}
+			snapshot, err = catalog.Observe(t.Context(), "project", roots)
+			requireUnsettled("Observe", snapshot, err)
 
-		failedAttempts.Store(0)
-		_, err = catalog.Snapshot(t.Context(), "project", roots)
-		if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrSuperseded) {
-			t.Fatalf("Snapshot exhausted error = %v, want ErrRefreshUnresolved wrapping ErrSuperseded", err)
-		}
-		if got := failedAttempts.Load(); got != maxRootBuildAttempts {
-			t.Fatalf("Snapshot exhausted attempts = %d, want %d", got, maxRootBuildAttempts)
-		}
+			served, current, err := catalog.ObserveWithin(t.Context(), "project", roots, time.Hour)
+			testutil.FailErr(t, "observe within a grace", err)
+			if current || served.State != StateReady || len(served.Entries) != 1 {
+				t.Fatalf("ObserveWithin = {current:%t state:%s entries:%d}, want the last generation marked stale", current, served.State, len(served.Entries))
+			}
+		})
+	}
+}
 
-		failedAttempts.Store(0)
-		_, err = catalog.Observe(t.Context(), "project", roots)
-		if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrSuperseded) {
-			t.Fatalf("Observe exhausted error = %v, want ErrRefreshUnresolved wrapping ErrSuperseded", err)
+func TestStoppedColdBuildReportsWarming(t *testing.T) {
+	t.Parallel()
+	catalog := newSettlementTestCatalog()
+	catalog.build = func(context.Context, []Root, walkPolicy) (Snapshot, error) {
+		return Snapshot{}, context.Canceled
+	}
+	roots := []Root{{ID: "root", Path: t.TempDir()}}
+	requireWarming := func(read string, snapshot Snapshot, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("cold %s error = %v, want ErrRefreshUnresolved wrapping the cancellation", read, err)
 		}
-
-		failedAttempts.Store(0)
-		served, current, err := catalog.ObserveWithin(t.Context(), "project", roots, time.Hour)
-		if err != nil {
-			testutil.FailErr(t, "ObserveWithin exhausted with prior complete generation", err)
+		if snapshot.State != StateWarming || len(snapshot.Roots) != 1 || snapshot.Roots[0].ID != "root" {
+			t.Fatalf("cold %s = {state:%q roots:%v}, want warming root", read, snapshot.State, snapshot.Roots)
 		}
-		if current {
-			t.Fatal("ObserveWithin exhausted reported current=true for stale v1.go")
-		}
-		if served.State != StateReady || len(served.Entries) != 1 || served.Entries[0].Path != "v1.go" {
-			t.Fatalf("ObserveWithin exhausted = {state:%s entries:%v}, want StateReady [v1.go]", served.State, served.Entries)
-		}
-		if got := failedAttempts.Load(); got < maxRootBuildAttempts || got > maxRootBuildAttempts+1 {
-			t.Fatalf("ObserveWithin exhausted attempts = %d, want %d..%d", got, maxRootBuildAttempts, maxRootBuildAttempts+1)
-		}
-	})
-
-	t.Run("without_prior_generation_cold", func(t *testing.T) {
-		t.Parallel()
-		rootPath := t.TempDir()
-		catalog := newSettlementTestCatalog()
-		var attempts atomic.Int32
-		catalog.build = func(_ context.Context, _ []Root, _ walkPolicy) (Snapshot, error) {
-			attempts.Add(1)
-			return Snapshot{}, backgroundwork.ErrAcquireTimeout
-		}
-
-		roots := []Root{{ID: "root", Path: rootPath}}
-		snap, err := catalog.Observe(t.Context(), "project", roots)
-		if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrAcquireTimeout) {
-			t.Fatalf("cold Observe exhausted error = %v, want ErrRefreshUnresolved wrapping ErrAcquireTimeout", err)
-		}
-		if snap.State != StateWarming || len(snap.Roots) != 1 || snap.Roots[0].ID != "root" {
-			t.Fatalf("cold Observe exhausted snapshot = {state:%q roots:%v}, want StateWarming [root]", snap.State, snap.Roots)
-		}
-
-		attempts.Store(0)
-		withinSnap, current, err := catalog.ObserveWithin(t.Context(), "project", roots, time.Hour)
-		if current {
-			t.Fatal("cold ObserveWithin exhausted reported current=true")
-		}
-		if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrAcquireTimeout) {
-			t.Fatalf("cold ObserveWithin exhausted error = %v, want ErrRefreshUnresolved wrapping ErrAcquireTimeout", err)
-		}
-		if withinSnap.State != StateWarming || len(withinSnap.Roots) != 1 || withinSnap.Roots[0].ID != "root" {
-			t.Fatalf("cold ObserveWithin exhausted snapshot = {state:%q roots:%v}, want StateWarming [root]", withinSnap.State, withinSnap.Roots)
-		}
-		if got := attempts.Load(); got < maxRootBuildAttempts || got > maxRootBuildAttempts+1 {
-			t.Fatalf("cold ObserveWithin exhausted attempts = %d, want %d..%d", got, maxRootBuildAttempts, maxRootBuildAttempts+1)
-		}
-	})
+	}
+	snapshot, err := catalog.Observe(t.Context(), "project", roots)
+	requireWarming("Observe", snapshot, err)
+	snapshot, current, err := catalog.ObserveWithin(t.Context(), "project", roots, time.Hour)
+	requireWarming("ObserveWithin", snapshot, err)
+	if current {
+		t.Fatal("cold ObserveWithin reported a current generation")
+	}
 }
 
 func TestObserveSingleRootWalkFailurePreservesFailedSnapshot(t *testing.T) {
@@ -499,9 +402,9 @@ func TestObserveMultiRootUnresolvedPreservesValidPeers(t *testing.T) {
 			if bBuilds.Add(1) == 1 {
 				return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{RootID: "rootB", Path: "b1.go"}}}, nil
 			}
-			return Snapshot{}, backgroundwork.ErrSuperseded
+			return Snapshot{}, context.Canceled
 		default:
-			return Snapshot{}, backgroundwork.ErrSuperseded
+			return Snapshot{}, context.Canceled
 		}
 	}
 
@@ -514,8 +417,8 @@ func TestObserveMultiRootUnresolvedPreservesValidPeers(t *testing.T) {
 	catalog.InvalidateRoot(rootBPath)
 
 	_, err = catalog.Observe(t.Context(), "project", []Root{rootA, rootB})
-	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrSuperseded) {
-		t.Fatalf("multi-root Observe exhausted error = %v, want ErrRefreshUnresolved wrapping ErrSuperseded", err)
+	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("multi-root Observe error = %v, want ErrRefreshUnresolved wrapping the cancellation", err)
 	}
 
 	served, current, err := catalog.ObserveWithin(t.Context(), "project", []Root{rootA, rootB}, time.Hour)
@@ -537,8 +440,8 @@ func TestObserveMultiRootUnresolvedPreservesValidPeers(t *testing.T) {
 	}
 
 	obsMixed, err := catalog.Observe(t.Context(), "project", []Root{rootA, rootC})
-	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrSuperseded) {
-		t.Fatalf("multi-root Observe with cold rootC error = %v, want ErrRefreshUnresolved wrapping ErrSuperseded", err)
+	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("multi-root Observe with cold rootC error = %v, want ErrRefreshUnresolved wrapping the cancellation", err)
 	}
 	if obsMixed.State != StateWarming {
 		t.Fatalf("multi-root Observe with cold rootC state = %q, want %q", obsMixed.State, StateWarming)
@@ -557,8 +460,8 @@ func TestObserveMultiRootUnresolvedPreservesValidPeers(t *testing.T) {
 	if current {
 		t.Fatal("multi-root ObserveWithin with cold rootC reported current=true")
 	}
-	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, backgroundwork.ErrSuperseded) {
-		t.Fatalf("multi-root ObserveWithin with cold rootC error = %v, want ErrRefreshUnresolved wrapping ErrSuperseded", err)
+	if !errors.Is(err, ErrRefreshUnresolved) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("multi-root ObserveWithin with cold rootC error = %v, want ErrRefreshUnresolved wrapping the cancellation", err)
 	}
 	if withinMixed.State != StateWarming {
 		t.Fatalf("multi-root ObserveWithin with cold rootC state = %q, want %q", withinMixed.State, StateWarming)
