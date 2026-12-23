@@ -3,20 +3,21 @@ package workflows
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
@@ -48,7 +49,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	}
 	for i, scope := range readScopes {
 		gc := observeReadScoutSpawn(t, ctx, capDeps, sess, []any{scope.Paths[0]})
-		if _, rejected := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; rejected || gc.Workers.WorkerSpawnBlocked {
+		if _, rejected := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; rejected || gc.Workers.WorkerSpawnBlocked {
 			t.Fatalf("expected read scout %d allowed", i+1)
 		}
 		s := scope
@@ -67,7 +68,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.MaxWorkers != 3 || gc.Workers.ActiveWorkerCount != 3 {
 		t.Fatalf("expected reject at total cap after three read scouts; blocked=%v active=%d max=%d", gc.Workers.WorkerSpawnBlocked, gc.Workers.ActiveWorkerCount, gc.Workers.MaxWorkers)
 	}
-	if _, observed := gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode]; !observed {
+	if _, observed := gc.RejectData[policycode.CoordinatorWorkerInFlight.String()]; !observed {
 		t.Fatalf("guard did not stamp reject data at total cap; reject data = %v", gc.RejectData)
 	}
 
@@ -105,37 +106,41 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	}
 }
 
-func TestWorkerPromptIncludesManifestTouchPaths(t *testing.T) {
-	ctx := context.Background()
-	reg, err := anchor.LoadRegistryFromConfigRoot()
-	testutil.FailErr(t, "load anchor registry", err)
-	// Restore the process-wide registry after the test.
-	previous := anchor.DefaultRegistry()
-	anchor.SetDefaultRegistry(reg)
-	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
-	renderer := wiring.WorkerTestInjectRenderer(t)
-	projectDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(projectDir, "internal", "auth"), 0o755); err != nil {
-		testutil.FailErr(t, "create directory", err)
+func TestWorkerScopeFactsAcrossAssignmentAndPreamble(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"src", "linked"} {
+		testutil.FailErr(t, "create project directory", os.MkdirAll(filepath.Join(root, dir), 0o755))
 	}
-	reader, err := prompts.DeclaredReader(nil, "implement")
-	testutil.FailErr(t, "DeclaredReader implement", err)
-	prompt, err := worker.BuildWorkerPrompt(ctx, renderer, reader, "sess-inject-test", projectDir,
-		[]string{"internal/**", "lycaon/**"},
-		&api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}},
-		"Implement login fix",
-	)
-	if err != nil {
-		t.Fatalf("BuildWorkerPrompt: %v", err)
-	}
-	if !strings.Contains(prompt, "internal/**") {
-		t.Fatalf("prompt = %q", prompt)
-	}
-	if strings.Contains(prompt, "lycaon/**") {
-		t.Fatalf("lycaon touch path should be filtered: %q", prompt)
-	}
-	if !strings.HasSuffix(strings.TrimSpace(prompt), "Implement login fix") {
-		t.Fatalf("prompt = %q", prompt)
+	testutil.FailErr(t, "seed linked checkout", os.WriteFile(filepath.Join(root, "linked", ".git"), []byte("gitdir: /repo/.git/worktrees/example\n"), 0o644))
+
+	for _, tc := range []struct {
+		name           string
+		mode           api.TaskScopeMode
+		paths          []string
+		absent, linked bool
+	}{
+		{"read missing", api.TaskScopeModeRead, []string{"new/**"}, false, false},
+		{"write missing", api.TaskScopeModeWrite, []string{"new/**", "other/file.go"}, true, false},
+		{"write existing", api.TaskScopeModeWrite, []string{"src/**"}, false, false},
+		{"write mixed", api.TaskScopeModeWrite, []string{"new/**", "src/**"}, false, false},
+		{"read linked", api.TaskScopeModeRead, []string{"linked/main.go"}, false, false},
+		{"write linked missing", api.TaskScopeModeWrite, []string{"linked/main.go"}, true, true},
+		{"write linked existing", api.TaskScopeModeWrite, []string{"src/**", "linked/**"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scope := api.TaskScope{Mode: tc.mode, Paths: tc.paths}
+			preamble := worker.BuildWorkerTaskPreambleData(root, []string{"src/**", "new/**"}, &scope)
+			assignment := inject.BuildWorkerTaskAssignmentData(t.Context(), inject.WorkerTaskAssignmentInput{ProjectDir: root, Scope: scope, HasGit: true})
+			if !slices.Equal(preamble.TouchPaths, []string{"src/**"}) || preamble.ScopeAbsent != tc.absent {
+				t.Fatalf("touch paths=%v absent=%v, want only existing touch paths and absent=%v", preamble.TouchPaths, preamble.ScopeAbsent, tc.absent)
+			}
+			if preamble.ScopeMode != string(tc.mode) || assignment.ScopeMode != string(tc.mode) || !slices.Equal(preamble.ScopePaths, tc.paths) || !slices.Equal(assignment.ScopePaths, tc.paths) {
+				t.Fatalf("scope %v became preamble %s %v and assignment %s %v", scope, preamble.ScopeMode, preamble.ScopePaths, assignment.ScopeMode, assignment.ScopePaths)
+			}
+			if preamble.LinkedCheckout != tc.linked || assignment.LinkedCheckout != tc.linked || assignment.HasGit != (tc.mode == api.TaskScopeModeRead) {
+				t.Fatalf("linked checkout: preamble=%v assignment=%v, want %v; git access=%v", preamble.LinkedCheckout, assignment.LinkedCheckout, tc.linked, assignment.HasGit)
+			}
+		})
 	}
 }
 
@@ -210,7 +215,7 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "task", tc.args)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tc.code {
+			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)
 			}
 		})

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A directory may already be gone when its event arrives. Select descendants
@@ -89,7 +90,7 @@ func (s *Inventory) observedRootHeads(ctx context.Context, projectID string, roo
 			return nil, err
 		}
 		for _, head := range heads {
-			if head.State == "directory" {
+			if api.SourceVersionState(head.State) == api.SourceVersionStateDirectory {
 				continue
 			}
 			result = append(result, head)

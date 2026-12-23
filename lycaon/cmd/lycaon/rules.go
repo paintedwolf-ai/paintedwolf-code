@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oardraft"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
@@ -152,33 +153,53 @@ func runRulesTest(ctx context.Context, args []string) error {
 	}
 
 	if flags.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(results); err != nil {
+		if err := writeRulesTestJSON(os.Stdout, results); err != nil {
 			return err
 		}
 	} else {
-		for _, r := range results {
-			id := r.RuleID
-			if id == "" {
-				id = r.Path
-			}
-			if r.OK() {
-				fmt.Printf("ok   %-46s %d scenario(s)\n", id, r.Scenarios)
-				continue
-			}
-			fmt.Printf("FAIL %-46s %s\n", id, r.Code)
-			if strings.TrimSpace(r.Detail) != "" {
-				fmt.Printf("       %s\n", strings.ReplaceAll(strings.TrimSpace(r.Detail), "\n", "\n       "))
-			}
-		}
-		fmt.Printf("rules test: %d rule(s), %d failed\n", len(results), failed)
+		writeRulesTestText(os.Stdout, results, failed)
 	}
 
 	if failed > 0 {
 		os.Exit(1)
 	}
 	return nil
+}
+
+func sanitizeRuleCheckResults(results []oar.RuleCheckResult) []oar.RuleCheckResult {
+	if results == nil {
+		return nil
+	}
+	out := make([]oar.RuleCheckResult, len(results))
+	for i, r := range results {
+		r.Detail = observability.RedactCaptureText(r.Detail)
+		out[i] = r
+	}
+	return out
+}
+
+func writeRulesTestJSON(w io.Writer, results []oar.RuleCheckResult) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(sanitizeRuleCheckResults(results))
+}
+
+func writeRulesTestText(w io.Writer, results []oar.RuleCheckResult, failed int) {
+	for _, r := range sanitizeRuleCheckResults(results) {
+		id := r.RuleID
+		if id == "" {
+			id = r.Path
+		}
+		if r.OK() {
+			fmt.Fprintf(w, "ok   %-46s %d scenario(s)\n", id, r.Scenarios)
+			continue
+		}
+		fmt.Fprintf(w, "FAIL %-46s %s\n", id, r.Code)
+		if detail := strings.TrimSpace(r.Detail); detail != "" {
+			fmt.Fprintf(w, "       %s\n", strings.ReplaceAll(detail, "\n", "\n       "))
+		}
+	}
+	fmt.Fprintf(w, "rules test: %d rule(s), %d failed\n", len(results), failed)
 }
 
 // defaultRulePaths finds the policy trees a project contributes: its own

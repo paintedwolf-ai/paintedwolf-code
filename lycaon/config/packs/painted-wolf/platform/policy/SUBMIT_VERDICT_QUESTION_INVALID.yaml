@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SUBMIT_VERDICT_QUESTION_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-families: [verdict_repairable]
 message: The follow-up question needs a valid transition.
 what: 'The follow-up question cannot make this transition{% if paintedwolf.offenders_sample %}: {{ paintedwolf.offenders_sample }}{% endif %}.'
 cause: '{{ paintedwolf.rejection_reason }}.'

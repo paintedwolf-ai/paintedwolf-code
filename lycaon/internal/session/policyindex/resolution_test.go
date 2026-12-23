@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -42,9 +43,17 @@ func policyFixture(t *testing.T) (*Service, *api.Session, *policyRoots) {
 		{ID: "second", Label: "library", Variable: "library", Path: t.TempDir()},
 	}}
 	sess := &api.Session{ID: "chat", ProjectID: "project", WorkspaceRootID: "first"}
-	m := New(policySessions{session: sess}, roots)
+	m := New(policySessions{session: sess}, roots, governance.ListIndex)
 	m.SetRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	t.Cleanup(func() { stopService(t, m) })
 	return m, sess, roots
+}
+
+// stopService stops admission and waits for builds, as host shutdown does.
+func stopService(t *testing.T, m *Service) {
+	t.Helper()
+	m.Stop()
+	testutil.FailErr(t, "drain policy index builds", m.Wait(context.Background()))
 }
 
 func writePolicy(t *testing.T, root, path, body string) {

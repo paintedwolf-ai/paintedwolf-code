@@ -3,10 +3,15 @@
 package session
 
 import (
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -227,5 +232,57 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 	}
 	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
 		t.Fatalf("declined redirect created %s: %v", dirA, err)
+	}
+}
+
+type syntheticPathFileInfo struct {
+	sys any
+}
+
+func (syntheticPathFileInfo) Name() string       { return "workspace" }
+func (syntheticPathFileInfo) Size() int64        { return 0 }
+func (syntheticPathFileInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o755 }
+func (syntheticPathFileInfo) ModTime() time.Time { return time.Time{} }
+func (syntheticPathFileInfo) IsDir() bool        { return true }
+func (f syntheticPathFileInfo) Sys() any         { return f.sys }
+
+func TestCapturePathIdentityPreservesDeviceID(t *testing.T) {
+	var st syscall.Stat_t
+	switch dev := any(&st.Dev).(type) {
+	case *int32:
+		if runtime.GOOS != "darwin" {
+			t.Fatalf("expected *int32 Stat_t.Dev only on darwin, got %s", runtime.GOOS)
+		}
+		cases := []struct {
+			in   int32
+			want uint64
+		}{
+			{0, 0},
+			{1, 1},
+			{0x01000004, 0x01000004},
+			{math.MaxInt32, 0x000000007fffffff},
+			{-1, 0xffffffffffffffff},
+			{math.MinInt32, 0xffffffff80000000},
+		}
+		for _, tc := range cases {
+			*dev = tc.in
+			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
+			if !ok || id.Dev != tc.want {
+				t.Fatalf("capturePathIdentity(Dev=%d) = (%#x, %v), want (%#x, true)", tc.in, id.Dev, ok, tc.want)
+			}
+		}
+	case *uint64:
+		if runtime.GOOS != "linux" {
+			t.Fatalf("expected *uint64 Stat_t.Dev only on linux, got %s", runtime.GOOS)
+		}
+		for _, want := range []uint64{0, 1, 0x01000004, math.MaxUint64} {
+			*dev = want
+			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
+			if !ok || id.Dev != want {
+				t.Fatalf("capturePathIdentity(Dev=%#x) = (%#x, %v), want (%#x, true)", want, id.Dev, ok, want)
+			}
+		}
+	default:
+		t.Fatalf("unexpected syscall.Stat_t.Dev type %T on %s", dev, runtime.GOOS)
 	}
 }

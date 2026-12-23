@@ -3,11 +3,12 @@ package workercontrol_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
@@ -38,7 +39,7 @@ func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "s1"},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "REQUEST_DECISION_ADDRESSED_SESSION" {
+	if !errors.As(err, &reject) || reject.Code != policycode.RequestDecisionAddressedSession {
 		t.Fatalf("err = %v want REQUEST_DECISION_ADDRESSED_SESSION", err)
 	}
 	if rec.calls != 0 {
@@ -149,7 +150,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 				WorkerJobID:     "job"},
 		})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || (reject.Code != "REQUEST_DECISION_ARTIFACT_SHAPE" && reject.Code != "REQUEST_DECISION_ARTIFACT_ARITY") || rec.calls != 0 {
+		if !errors.As(err, &reject) || (reject.Code != policycode.RequestDecisionArtifactShape && reject.Code != policycode.RequestDecisionArtifactArity) || rec.calls != 0 {
 			t.Fatalf("malformed attachments were lost or recorded: args=%v err=%v calls=%d", attachment, err, rec.calls)
 		}
 	}

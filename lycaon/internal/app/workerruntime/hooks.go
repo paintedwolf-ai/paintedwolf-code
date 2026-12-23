@@ -48,14 +48,6 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 		if digest, ok := vars["evidence_digest"].(string); ok && strings.TrimSpace(digest) != "" {
 			env.EvidenceDigest = strings.TrimSpace(digest)
 		}
-		if out, ok := vars["topology_outputs"].(map[string]any); ok {
-			for _, key := range []string{"fan_out", "pack"} {
-				if text, _ := out[key].(string); strings.TrimSpace(text) != "" {
-					env.TopologyOutput = strings.TrimSpace(text)
-					break
-				}
-			}
-		}
 		if crit, ok := runstate.DotPathString(vars, "options.criterion"); ok {
 			env.DesignForkCriterion = crit
 		}
@@ -78,6 +70,7 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 			env.Vars["review_verdict"] = verdicts
 		}
 		if manifest, err := r.deps.Workflows.Manager.Resolver.ForRunID(ctx, rc.RunID); err == nil {
+			env.TopologyOutput = enteredTopologyOutput(manifest, rc.Phase, vars)
 			if phase, ok := manifest.PhaseByID(rc.Phase); ok {
 				if plan, found := runstate.FanoutPlanForPhase(vars, phase); found {
 					env.FanoutPlanText = runstate.FormatFanoutPlan(plan)
@@ -210,6 +203,7 @@ func (r *Runtime) OnWorkflowRunCompleted(ctx context.Context, run *wire.Workflow
 
 // OnWorkflowRunResumed resumes active workflow runs.
 func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRun) {
+	ctx = context.WithoutCancel(ctx)
 	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, run.SessionID)
 	if err != nil || active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, run.SessionID, err)
@@ -218,7 +212,7 @@ func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRu
 	if r.parkWorkflowObligation(ctx, run.SessionID, false) {
 		return
 	}
-	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, run.SessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, run.SessionID, "")
 }
 
 // OnWorkflowHumanApprovalAdvanced nudges the loop after human approval.
@@ -226,8 +220,9 @@ func (r *Runtime) OnWorkflowHumanApprovalAdvanced(ctx context.Context, run *wire
 	if run == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	sessionID := run.SessionID
-	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(context.WithoutCancel(ctx), sessionID)
+	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || active == nil || active.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, sessionID, err)
 		return
@@ -236,7 +231,7 @@ func (r *Runtime) OnWorkflowHumanApprovalAdvanced(ctx context.Context, run *wire
 	if r.parkWorkflowObligation(ctx, sessionID, false) {
 		return
 	}
-	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, sessionID, "")
 }
 
 // OnWorkflowFeedbackPending emits a pending feedback kick.
@@ -259,7 +254,7 @@ func (r *Runtime) OnWorkflowFeedbackResolved(ctx context.Context, sessionID, _, 
 
 // WakeWorkflowFeedback continues the coordinator after the feedback transition.
 func (r *Runtime) WakeWorkflowFeedback(ctx context.Context, sessionID string) {
-	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.FeedbackReceived, "", anchor.Envelope{})
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, sessionID, anchor.FeedbackReceived)
 }
 
 // OnWorkflowReviewLoopHeld emits loop decision kicks and nudges coordinator.
@@ -355,4 +350,19 @@ func recordInactiveRun(ctx context.Context, sessionID string, err error) {
 		reason = wire.WakeReasonLookupFailed
 	}
 	actionoutcome.Register(ctx, sessionID).Resolve(actionoutcome.WakeResult(reason))
+}
+
+// enteredTopologyOutput is the output of the topology stage bound by the phase
+// that leads into entered, as the manifest declares it.
+func enteredTopologyOutput(manifest workflowdef.Manifest, entered string, vars map[string]any) string {
+	outputs, _ := vars["topology_outputs"].(map[string]any)
+	for _, def := range manifest.PhaseDefs {
+		if def.Next != entered || def.BindTopologyStage == "" {
+			continue
+		}
+		if text, _ := outputs[def.BindTopologyStage].(string); strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+	}
+	return ""
 }

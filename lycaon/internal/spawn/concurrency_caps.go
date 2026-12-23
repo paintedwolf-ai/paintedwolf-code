@@ -1,7 +1,6 @@
 package spawn
 
 import (
-	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
 
@@ -42,7 +41,6 @@ func PolicyTemplateVars() map[string]any {
 		"max_write_workers":         DefaultMaxWriteTaskWorkers,
 		"max_concurrent_tool_calls": MaxConcurrentToolCalls,
 		"worker_read_line_limit":    readcaps.LineLimit,
-		"worker_summary_max_chars":  limits.DefaultWorkerSummaryMaxChars,
 	}
 	RefreshSizingHintVars(out)
 	return out

@@ -118,19 +118,7 @@ func (f *promotionCrashFixture) reopen(t *testing.T) *SQLRegistry {
 	return NewSQLRegistry(f.store)
 }
 
-func unlockTree(root string) error {
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil || !entry.IsDir() {
-			return err
-		}
-		return os.Chmod(path, 0o700)
-	})
-}
-
-func newPromotionCrashFixture(t *testing.T, lockBeforeStage func(source string) string) (*promotionCrashFixture, *SQLRegistry) {
+func newPromotionCrashFixture(t *testing.T) (*promotionCrashFixture, *SQLRegistry) {
 	t.Helper()
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := t.Context()
@@ -143,13 +131,6 @@ func newPromotionCrashFixture(t *testing.T, lockBeforeStage func(source string) 
 	testutil.FailErr(t, "write nested draft folder", os.MkdirAll(filepath.Join(f.source, "notes", "deep"), 0o700))
 	for name, body := range map[string]string{"idea.txt": "idea", "notes/a.md": "a", "notes/deep/b.md": "b"} {
 		testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(f.source, name), []byte(body), 0o600))
-	}
-	if lockBeforeStage != nil {
-		testutil.FailErr(t, "lock before stage", os.Chmod(lockBeforeStage(f.source), 0o500))
-		t.Cleanup(func() {
-			_ = unlockTree(filepath.Dir(f.source))
-			_ = unlockTree(f.destination)
-		})
 	}
 	f.digest, err = workspace.TreeSHA256(ctx, f.source)
 	testutil.FailErr(t, "hash draft", err)
@@ -190,7 +171,7 @@ func (f *promotionCrashFixture) restart(t *testing.T) {
 func TestPromotionRestartsAfterCrashAtEveryDurableWrite(t *testing.T) {
 	for writes, crashed := 1, true; crashed; writes++ {
 		t.Run(fmt.Sprintf("after %d durable writes", writes), func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, nil)
+			f, reg := newPromotionCrashFixture(t)
 			_, err := NewPromotionEngine(&crashingRegistry{Registry: reg, remaining: writes}, nil).Run(t.Context(), f.projectID)
 			crashed = errors.Is(err, errPromotionCrash)
 			if err != nil && !crashed {
@@ -203,48 +184,36 @@ func TestPromotionRestartsAfterCrashAtEveryDurableWrite(t *testing.T) {
 
 func TestPromotionRestartsAfterDraftCleanupFails(t *testing.T) {
 	for _, fault := range []struct {
-		name              string
-		lockBeforeStage   func(source string) string
-		lockBeforeCleanup func(f *promotionCrashFixture) string
+		name   string
+		refuse func(t *testing.T, f *promotionCrashFixture, engine *PromotionEngine)
 	}{
 		{
-			name:              "draft parent",
-			lockBeforeCleanup: func(f *promotionCrashFixture) string { return filepath.Dir(f.source) },
+			name: "draft parent",
+			refuse: func(t *testing.T, f *promotionCrashFixture, _ *PromotionEngine) {
+				parent := filepath.Dir(f.source)
+				testutil.FailErr(t, "lock draft parent", os.Chmod(parent, 0o500))
+				t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+			},
 		},
 		{
-			name:            "draft subfolder",
-			lockBeforeStage: func(source string) string { return filepath.Join(source, "notes", "deep") },
+			name: "draft subfolder",
+			refuse: func(_ *testing.T, _ *promotionCrashFixture, engine *PromotionEngine) {
+				engine.beforeRemoveEntry = func(path string) error {
+					if filepath.Base(path) == "deep" {
+						return os.ErrPermission
+					}
+					return nil
+				}
+			},
 		},
 	} {
 		t.Run(fault.name, func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, fault.lockBeforeStage)
+			f, reg := newPromotionCrashFixture(t)
 			engine := NewPromotionEngine(reg, nil)
-			for _, phase := range []PromotionPhase{PromotionQueued, PromotionStaged, PromotionInstalled} {
-				promotion, err := reg.GetPromotion(t.Context(), f.projectID)
-				testutil.FailErr(t, "read promotion", err)
-				if promotion.Phase != phase {
-					t.Fatalf("phase = %s want %s", promotion.Phase, phase)
-				}
-				switch phase {
-				case PromotionQueued:
-					err = engine.stage(t.Context(), promotion)
-				case PromotionStaged:
-					err = engine.install(t.Context(), promotion)
-				case PromotionInstalled:
-					_, err = engine.commit(t.Context(), promotion)
-				case PromotionCommitted:
-					t.Fatalf("unexpected phase %s before cleanup", phase)
-				}
-				testutil.FailErr(t, "advance "+string(phase), err)
-			}
-			if fault.lockBeforeCleanup != nil {
-				locked := fault.lockBeforeCleanup(f)
-				testutil.FailErr(t, "lock "+fault.name, os.Chmod(locked, 0o500))
-				t.Cleanup(func() { _ = unlockTree(filepath.Dir(f.source)) })
-			}
+			advanceToCommitted(t, reg, engine, f.projectID)
+			fault.refuse(t, f, engine)
 			_, err := engine.Run(t.Context(), f.projectID)
-			// Cleanup may have moved the locked folder, so unlock every draft folder.
-			testutil.FailErr(t, "unlock "+fault.name, unlockTree(filepath.Dir(f.source)))
+			testutil.FailErr(t, "unlock draft parent", os.Chmod(filepath.Dir(f.source), 0o700))
 			if !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("cleanup error = %v want permission denied", err)
 			}
@@ -294,7 +263,7 @@ func pathWithinRoot(root, target string) bool {
 
 func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
 	admissiontest.Enable(t)
-	f, _ := newPromotionCrashFixture(t, nil)
+	f, _ := newPromotionCrashFixture(t)
 	dataDir := filepath.Dir(filepath.Dir(f.source))
 	t.Setenv(configdir.EnvConfigDir, dataDir)
 	removal := promotedDraftRemovalPath(f.source)
@@ -359,7 +328,7 @@ func countTreeEntries(t *testing.T, root string) int {
 }
 
 func TestPromotionRestartsAfterCrashBetweenRemovalDeletions(t *testing.T) {
-	probeFixture, _ := newPromotionCrashFixture(t, nil)
+	probeFixture, _ := newPromotionCrashFixture(t)
 	expectedEntries := countTreeEntries(t, probeFixture.source)
 	if expectedEntries < 4 {
 		t.Fatalf("fixture entries = %d want at least 4", expectedEntries)
@@ -367,7 +336,7 @@ func TestPromotionRestartsAfterCrashBetweenRemovalDeletions(t *testing.T) {
 	injected := 0
 	for k := 0; k < expectedEntries; k++ {
 		t.Run(fmt.Sprintf("before deletion %d of %d", k+1, expectedEntries), func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, nil)
+			f, reg := newPromotionCrashFixture(t)
 			if got := countTreeEntries(t, f.source); got != expectedEntries {
 				t.Fatalf("fixture entries = %d want %d", got, expectedEntries)
 			}
@@ -410,7 +379,7 @@ func TestPromotionRestartsWhenDraftRecreatedAfterRename(t *testing.T) {
 		{name: "during uninterrupted cleanup", mode: "uninterrupted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, nil)
+			f, reg := newPromotionCrashFixture(t)
 			engine := NewPromotionEngine(reg, nil)
 			advanceToCommitted(t, reg, engine, f.projectID)
 			recreated := filepath.Join(f.source, "recreated.txt")
@@ -500,7 +469,7 @@ func (r *failMarkMovedRegistry) MarkPromotionDraftMoved(context.Context, string)
 }
 
 func TestPromotionRestartsAfterCrashBetweenRenameAndMoveConfirmation(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -530,7 +499,7 @@ func TestPromotionDraftIdentityPersistsAcrossInterruptedRename(t *testing.T) {
 		{name: "byte-identical replacement", replace: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, reg := newPromotionCrashFixture(t, nil)
+			f, reg := newPromotionCrashFixture(t)
 			engine := NewPromotionEngine(reg, nil)
 			advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -585,7 +554,7 @@ func TestPromotionDraftIdentityPersistsAcrossInterruptedRename(t *testing.T) {
 }
 
 func TestPromotionRefusesLateCollisionAtExclusiveRename(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -617,7 +586,7 @@ func TestPromotionRefusesLateCollisionAtExclusiveRename(t *testing.T) {
 }
 
 func TestPromotionRefusesCollisionAtRemovalPathBeforeRename(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -647,7 +616,7 @@ func TestPromotionRefusesCollisionAtRemovalPathBeforeRename(t *testing.T) {
 }
 
 func TestPromotionRefusesReplacedRemovalTreeOnRestart(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
@@ -681,7 +650,7 @@ func TestPromotionRefusesReplacedRemovalTreeOnRestart(t *testing.T) {
 }
 
 func TestPromotionDraftChangedBeforeRenamePreservesSourceWithTypedCode(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 	modified := filepath.Join(f.source, "idea.txt")
@@ -709,7 +678,7 @@ func TestPromotionDraftChangedBeforeRenamePreservesSourceWithTypedCode(t *testin
 }
 
 func TestPromotionPreservesForeignFileBesideDraft(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t, nil)
+	f, reg := newPromotionCrashFixture(t)
 	foreign := filepath.Join(filepath.Dir(f.source), "foreign.txt")
 	testutil.FailErr(t, "write foreign file", os.WriteFile(foreign, []byte("untouched"), 0o600))
 	_, err := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)

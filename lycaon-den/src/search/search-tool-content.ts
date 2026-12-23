@@ -1,9 +1,10 @@
+import { SEARCH_HIT_KIND } from "../api/vocab.generated.ts";
 import type { LycaonClient } from "../api/client.ts";
 import type { Message, SearchHit } from "../api/types.ts";
 import type { ChatContentDocument } from "../chat/transcript/content/chat-content-document.ts";
 
 export function searchToolContentLabel(hit: SearchHit): string | undefined {
-  if (hit.hit_kind !== "tool" || !hit.project_id?.trim() ||
+  if (hit.hit_kind !== SEARCH_HIT_KIND.TOOL || !hit.project_id?.trim() ||
       !hit.session_id?.trim() || !hit.source_ref?.trim()) return undefined;
   return hit.source === "message" ? "Input" : "Output";
 }

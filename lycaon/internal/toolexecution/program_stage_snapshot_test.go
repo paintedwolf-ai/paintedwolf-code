@@ -28,7 +28,7 @@ func exhaustState(t testing.TB, memory *toolcontract.ProgramMemory, state int64)
 
 func stateRefusal(err error) bool {
 	var limit *toolcontract.ProgramMemoryLimitError
-	return errors.As(err, &limit) && limit.Account == "state"
+	return errors.As(err, &limit) && limit.LimitID == "program_state_bytes"
 }
 
 func TestNativeStageSnapshotAdmitsBeforeRetentionAndHoldsThroughProjection(t *testing.T) {

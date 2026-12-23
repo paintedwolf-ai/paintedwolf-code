@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,7 +50,7 @@ func allBookkeepingToolCalls(calls []api.ToolCall) bool {
 		return false
 	}
 	for _, call := range calls {
-		if strings.TrimSpace(call.Name) != "update_progress" {
+		if strings.TrimSpace(call.Name) != toolcontract.ToolUpdateProgress {
 			return false
 		}
 	}

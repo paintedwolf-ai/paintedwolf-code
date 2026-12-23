@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -143,8 +144,9 @@ func deriveModes(endpoints []api.ExternalAccessEndpoint, sockets []api.ExternalA
 		switch ep.Transport {
 		case api.ExternalAccessTransportSocksTCP:
 			add(api.ExternalAccessModeMediatedSocks)
-		default:
+		case api.ExternalAccessTransportHTTPConnect, api.ExternalAccessTransportHTTPRequest:
 			add(api.ExternalAccessModeMediatedHTTP)
+		default:
 		}
 	}
 	if len(sockets) > 0 {
@@ -273,7 +275,7 @@ func buildSockets(in []ExternalAccessSocketInput) []api.ExternalAccessSocket {
 		}
 		scope := strings.TrimSpace(raw.Scope)
 		if scope == "" {
-			scope = "current_action"
+			scope = confine.SocketScopeCurrentAction.LedgerValue()
 		}
 		key := resolved + "\x00" + approved + "\x00" + scope
 		byPair[key] = api.ExternalAccessSocket{

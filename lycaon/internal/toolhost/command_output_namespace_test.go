@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -58,7 +59,7 @@ func TestMissingOutputCapabilityRefusesBeforeChildrenAndPublication(t *testing.T
 	testutil.FailErr(t, "original target", os.WriteFile(target, []byte("original"), 0600))
 	raw, err := f.Call(t, t.Context(), `printf before; printf changed > marker`)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != tools.SessionOutputUnavailableCode || reject.Data["path"] != "$output" || raw != "" {
+	if reject == nil || reject.Code != policycode.SessionOutputUnavailable || reject.Data["path"] != "$output" || raw != "" {
 		t.Fatalf("raw=%q rejection=%+v err=%v", raw, reject, err)
 	}
 	if programs, children := f.Programs(t), f.Executions(t); len(programs) != 0 || len(children) != 0 {

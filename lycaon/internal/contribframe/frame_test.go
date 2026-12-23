@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -221,5 +222,45 @@ func TestOperationBytesParticipateInCommandSubgraphIdentity(t *testing.T) {
 	secondID, _ := second.SubgraphIdentity(id("acme/issues:create-command"))
 	if firstID == secondID {
 		t.Fatal("operation change did not invalidate the command subgraph")
+	}
+}
+
+func TestEditorProjectionFollowsExecutionBoundaries(t *testing.T) {
+	t.Parallel()
+	var readOnly, writable bool
+	for _, preset := range api.AllEditorActionPresetValues() {
+		boundary, ok := editorturn.PresetBoundaryFor(preset)
+		if !ok {
+			t.Fatalf("missing execution boundary for %s", preset)
+		}
+		target := "file"
+		if boundary.RequiresFinding {
+			target = "finding"
+		}
+		body := fmt.Sprintf("id: acme/reviewer:review\ntitle: Review\ntarget: {kind: %s, required: true}\nexecution: {preset: %s, prompt_ref: guidance/review}\n", target, preset)
+		set, err := contribution.Compile(contribution.CompileInput{
+			Units: []contribution.Input{unit(contribution.KindEditorAction, "acme/reviewer", "review", body)},
+			UnitProvider: func(id string) (string, bool) {
+				return "acme/reviewer", id == "guidance/review"
+			},
+		})
+		testutil.FailErr(t, "compile editor action", err)
+		view := &catalogview.View{Catalog: &extpacks.EffectiveCatalog{Revision: "catalog"}, Contributions: set}
+		frame, err := Build(view, readyGeneration("tools"))
+		testutil.FailErr(t, "build editor frame", err)
+		got := Project(frame).EditorActions
+		if len(got) != 1 || got[0].Preset != preset || got[0].Writes != boundary.Writes {
+			t.Fatalf("preset %s writes=%t projected %+v", preset, boundary.Writes, got)
+		}
+		readOnly = readOnly || !got[0].Writes
+		writable = writable || got[0].Writes
+		// A frame can outlive the set of presets supported by the renderer.
+		set.EditorActions()[0].Execution.Preset = "unrecognized"
+		if actions := Project(frame).EditorActions; len(actions) != 0 {
+			t.Fatalf("unknown preset became available: %+v", actions)
+		}
+	}
+	if !readOnly || !writable {
+		t.Fatal("expected both read-only and writable editor actions")
 	}
 }

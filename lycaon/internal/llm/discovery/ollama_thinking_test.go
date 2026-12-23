@@ -7,10 +7,11 @@ import (
 )
 
 func TestOllamaThinkingMetadata(t *testing.T) {
-	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"levels"}, Style: "effort_levels",
+	prev := modelinfo.ActiveCatalogSnapshot()
+	t.Cleanup(func() { modelinfo.StoreCatalogSnapshot(prev) })
+	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"levels"}, Style: "effort_levels",
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"low", "high"}},
-	}})
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	}}, nil))
 	if got := ollamaThinking(nil, "unknown"); got != nil {
 		t.Fatalf("missing capabilities became evidence: %+v", got)
 	}

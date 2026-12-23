@@ -1,10 +1,7 @@
 components:
   schemas:
     ExecutionTarget:
-      type: string
-      enum:
-      - local
-      - runner
+      $ref: execution-target.generated.yaml#/components/schemas/ExecutionTarget
     SpawnReason:
       type: string
       enum:
@@ -37,6 +34,9 @@ components:
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -97,12 +97,10 @@ components:
           x-go-pointer: true
           $ref: session/worker-reports.yaml#/components/schemas/CitationVerification
         declared_leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Leg status the worker declared; leg_status is the host-graded status."
         leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Host-graded leg status."
         files_modified:
           type: array
@@ -164,8 +162,8 @@ components:
       properties:
         id: { type: string, pattern: '^[a-zA-Z0-9_.-]+$' }
         disposition:
-          type: string
-          enum: [satisfied, covered, immaterial, material_open, essential_open]
+          x-go-type: "string"
+          $ref: coverage-disposition.generated.yaml#/components/schemas/CoverageDisposition
         reason: { type: string }
         obligations:
           type: array
@@ -204,6 +202,46 @@ components:
           type: array
           items: { type: string }
         reason: { type: string }
+    ChangedPathGroup:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [segment, files, in_scope]
+      properties:
+        segment:
+          type: string
+        files:
+          type: integer
+        in_scope:
+          type: integer
+    ChangedPathSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [files, deleted, directories]
+      properties:
+        files:
+          type: integer
+        deleted:
+          type: integer
+        directories:
+          type: integer
+        groups:
+          type: array
+          items:
+            $ref: worker.yaml#/components/schemas/ChangedPathGroup
+        groups_omitted:
+          type: integer
+        groups_omitted_files:
+          type: integer
+        sample:
+          type: array
+          items:
+            type: string
+        omitted:
+          type: integer
+        paths_ref:
+          type: string
     WorkerChangeReport:
       x-go-generate: true
       type: object
@@ -213,6 +251,9 @@ components:
           type: array
           items:
             type: string
+        changed:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
         mutation_tools:
@@ -281,18 +322,7 @@ components:
       - rejected
       - shelved
     WorkerMergeStatus:
-      type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
-      enum:
-      - pending
-      - applying
-      - merged
-      - rebasing
-      - orphaned
-      - rejected
-      - aborted
+      $ref: worker-merge-status.generated.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       type: string
       description: |
@@ -376,10 +406,7 @@ components:
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
-      type: string
-      enum:
-      - read
-      - write
+      $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
       x-go-generate: true
       type: object
@@ -530,8 +557,7 @@ components:
           type: string
           format: uuid
         state:
-          type: string
-          enum: [ready, waiting, blocked]
+          $ref: worker-dependency-state.generated.yaml#/components/schemas/WorkerDependencyState
     WorkerTask:
       type: object
       required:

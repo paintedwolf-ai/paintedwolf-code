@@ -7,12 +7,11 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const TaskScopeReadMutationDeniedCode = "TASK_SCOPE_READ_MUTATION_DENIED"
 
 type Sessions interface {
 	Get(context.Context, string) (*api.Session, error)
@@ -34,6 +33,9 @@ type Calls interface {
 	ReleaseAll(context.Context, string, string) error
 	ListActiveReservations(context.Context, string) ([]call.ActiveReservation, error)
 }
+type ReviewAssignments interface {
+	ReviewBinding(context.Context, string) (*reviewcoverage.Binding, error)
+}
 type Service struct {
 	WorkspaceTrackerRegistry
 	WorkspaceObservationOps
@@ -42,6 +44,7 @@ type Service struct {
 	tasks                  Tasks
 	branches               Branches
 	calls                  Calls
+	reviewAssignments      ReviewAssignments
 	events                 *events.Publisher
 	Touches                *TouchLedger
 	branchState            func(string) (tools.BranchWorkspace, error)
@@ -72,3 +75,9 @@ func (m *Service) SetTasks(tasks Tasks)                     { m.tasks = tasks }
 func (m *Service) SetPublisher(publisher *events.Publisher) { m.events = publisher }
 
 func (m *Service) SetBranches(branches Branches) { m.branches = branches }
+
+func (m *Service) SetReviewAssignments(assignments ReviewAssignments) {
+	if m != nil {
+		m.reviewAssignments = assignments
+	}
+}

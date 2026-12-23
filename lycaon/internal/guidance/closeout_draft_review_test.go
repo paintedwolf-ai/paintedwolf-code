@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -93,7 +94,7 @@ func TestDraftCoordinatesAreChecked(t *testing.T) {
 			if got.Outcome != tc.want || got.Resolution.Handle != tc.handle {
 				t.Fatalf("outcome = %+v", got)
 			}
-			if tc.want == guidance.CitationUnverifiable && got.Code != guidance.SynthCitationUnverifiableCode {
+			if tc.want == guidance.CitationUnverifiable && got.Code != policycode.SynthCitationUnverifiable.String() {
 				t.Fatalf("code = %q", got.Code)
 			}
 		})

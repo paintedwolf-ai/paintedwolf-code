@@ -23,8 +23,9 @@ import (
 
 func fanOutSpec(subtasks ...string) orchestration.TopologySpec {
 	return orchestration.TopologySpec{
-		Pattern: orchestration.TopologyFanOut,
-		Task:    "fan out task",
+		Pattern:       orchestration.TopologyFanOut,
+		Task:          "fan out task",
+		WorkspaceMode: orchestration.WorkspaceShared,
 		FanOut: &orchestration.FanOutSpec{
 			ProfileID:   orchestration.ProfilePathExplorer,
 			Subtasks:    subtasks,
@@ -65,7 +66,8 @@ func TestFanOutUnknownProfileFails(t *testing.T) {
 	_, err = orch.Run(ctx, orchestration.RunRequest{
 		SessionID: sess.ID,
 		Topology: orchestration.TopologySpec{
-			Pattern: orchestration.TopologyFanOut,
+			Pattern:       orchestration.TopologyFanOut,
+			WorkspaceMode: orchestration.WorkspaceShared,
 			FanOut: &orchestration.FanOutSpec{
 				ProfileID: "missing-agent",
 				Subtasks:  []string{"one"},

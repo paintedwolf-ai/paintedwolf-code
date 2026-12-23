@@ -220,6 +220,16 @@ describe("session-chat-persist", () => {
     expect(parsePersistedSessionSnapshot({ ...persisted, workers: [labeled] })?.workers).toEqual([labeled]);
   });
 
+  it("rejects snapshots whose session names another project or session", () => {
+    const persisted = trimSnapshotForPersist(sampleSnapshot());
+    for (const session of [
+      { ...persisted.session, project_id: "p-other" },
+      { ...persisted.session, id: "s-other" },
+    ]) {
+      expect(parsePersistedSessionSnapshot({ ...persisted, session })).toBeNull();
+    }
+  });
+
   it("rejects snapshots missing canonical persistence fields", () => {
     const persisted = trimSnapshotForPersist(sampleSnapshot());
     const { storeRevisionAtPersist: _, ...missingRevision } = persisted;

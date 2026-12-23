@@ -5,7 +5,7 @@ message: "This approval exceeds the app’s decision capacity. The action is sti
 suggested_action: "Reject the action or stop the session. Report this from Settings → Advanced → Diagnostics."
 retryable: false
 context_schema:
-  optional: [account, maximum, observed]
+  optional: [limit_id, maximum, observed]
 scenarios:
   - id: default
     vars: {}

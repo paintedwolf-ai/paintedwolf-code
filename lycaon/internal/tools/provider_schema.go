@@ -1,9 +1,10 @@
 package tools
 
-import "fmt"
+import (
+	"fmt"
 
-// Function parameter roots exclude relational constraints.
-var functionParametersRootForbiddenKeys = []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"}
+	"github.com/lycaon/lycaon/internal/toolschema"
+)
 
 // ValidateFunctionParametersRoot checks the function-parameters object after
 // ProjectProviderToolMeta.
@@ -15,7 +16,7 @@ func ValidateFunctionParametersRoot(schema map[string]any) error {
 	if typ != "object" {
 		return fmt.Errorf("function parameters type %q, want object", typ)
 	}
-	for _, key := range functionParametersRootForbiddenKeys {
+	for _, key := range toolschema.FunctionParametersRootForbiddenKeys() {
 		if _, has := schema[key]; has {
 			return fmt.Errorf("function parameters root must not have %s", key)
 		}

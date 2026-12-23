@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - record_finding
-requires_facts: [paintedwolf.can_recall, paintedwolf.grounding_escalated, paintedwolf.next_steps, paintedwolf.observed_handles_sample, paintedwolf.offenders_sample, paintedwolf.reference_required, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.grounding_escalated, paintedwolf.next_steps, paintedwolf.observed_handles_sample, paintedwolf.offenders_sample, paintedwolf.reference_required, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FINDING_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable

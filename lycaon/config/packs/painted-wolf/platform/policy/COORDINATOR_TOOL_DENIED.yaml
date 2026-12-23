@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COORDINATOR_TOOL_DENIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: That tool is not available in the active mode
 what: That tool is not available in the active mode
 cause: The tool is unknown or denied for the active profile/surface

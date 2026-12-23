@@ -121,8 +121,8 @@ describe("a changed file presented as a diff row", () => {
         rows: 0,
         change_areas: [],
         change_area_count: 0,
-        before: { path: "img.png", sha256: "b1", lines: 0, availability: "binary" },
-        after: { path: "img.png", sha256: "b2", lines: 0, availability: "binary" },
+        before: { path: "img.png", sha256: "b1", lines: 0, availability: "binary" as const },
+        after: { path: "img.png", sha256: "b2", lines: 0, availability: "binary" as const },
       },
     };
     const row = diffsRowSource(context(TURN), file([effect("a", 3, "write")]), () => binaryDigest);

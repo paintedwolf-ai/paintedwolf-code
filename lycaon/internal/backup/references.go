@@ -33,10 +33,27 @@ UNION SELECT 'baseline', '', b.id FROM worker_baselines b WHERE EXISTS (SELECT 1
 UNION SELECT 'branch-meta', '', workspace_relpath || '.meta/state.json' FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 `
 
+func snapshotHasTable(ctx context.Context, snapshot db.DBTX, name string) (bool, error) {
+	var count int
+	err := snapshot.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&count)
+	if err != nil {
+		return false, fmt.Errorf("backup: inspect schema table %s: %w", name, err)
+	}
+	return count > 0, nil
+}
+
 // validateArchiveReferences checks that files holds everything the captured store refers to. A
 // worker tree for which leftInPlace reports true stays where it is and is not required in files.
 func validateArchiveReferences(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource, leftInPlace func(root string) bool) error {
-	rows, err := snapshot.QueryContext(ctx, retainedFilesQuery)
+	query := retainedFilesQuery
+	hasPendingSpills, err := snapshotHasTable(ctx, snapshot, "pending_compaction_spill_refs")
+	if err != nil {
+		return err
+	}
+	if hasPendingSpills {
+		query += "\nUNION SELECT 'spill', project_id, rel_path FROM pending_compaction_spill_refs"
+	}
+	rows, err := snapshot.QueryContext(ctx, query)
 	if err != nil {
 		return fmt.Errorf("backup: read retained file references: %w", err)
 	}

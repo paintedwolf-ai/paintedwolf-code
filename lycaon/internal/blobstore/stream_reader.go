@@ -19,7 +19,7 @@ func (s Store) openReader(b Blob, bounded bool) (io.ReadCloser, error) {
 	if !s.Available() {
 		return nil, ErrNoStore
 	}
-	rel, _, err := s.findEntry(b.ID)
+	rel, err := s.findEntry(b.ID)
 	if err != nil {
 		return nil, err
 	}

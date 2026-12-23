@@ -93,7 +93,7 @@ func (e *Secrets) ensureHeldUnlocked(
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Title: hitl.TitleUnlockForThisChat,
 		ToolCallID: finding.ToolCallID, ProjectID: finding.ProjectID,
-		SecretScreen: screen, SecretScreenHit: true, SkipGrantOfferAutofill: true,
+		Payload: screen, SecretScreenHit: true, SkipGrantOfferAutofill: true,
 		CoalesceKey: "vault-unlock:" + held.ChatSessionID,
 	})
 	if err != nil {

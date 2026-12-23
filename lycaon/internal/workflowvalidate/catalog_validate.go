@@ -73,18 +73,13 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 					out = append(out, issues...)
 					continue
 				}
-				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), p,
-					map[string]any{"detail": err.Error()}))
+				out = append(out, workflowdiag.InFile(p, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "",
+					map[string]any{"detail": err.Error()})))
 				continue
 			}
 			// Validate reachability before orphan phases are pruned.
 			for _, d := range workflowvalidation.ValidatePhaseReachability(m) {
-				if d.Field == "" {
-					d.Field = p
-				} else {
-					d.Field = p + ": " + d.Field
-				}
-				out = append(out, d)
+				out = append(out, workflowdiag.InFile(p, d))
 			}
 			eff, err := resolveAgainstBase(m, base)
 			if err != nil {
@@ -160,38 +155,30 @@ func validateOne(
 	overlayRules bool,
 ) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
-	prefix := func(field string) string {
-		if field == "" {
-			return path
-		}
-		return path + ": " + field
-	}
 	for _, d := range workflowvalidation.ValidateComposeManifest(condReg, shippedObligationSpecs(), m) {
-		d.Field = prefix(d.Field)
-		out = append(out, d)
+		out = append(out, workflowdiag.InFile(path, d))
 	}
 	for _, d := range workflowvalidation.ValidatePhaseReachability(m) {
-		d.Field = prefix(d.Field)
-		out = append(out, d)
+		out = append(out, workflowdiag.InFile(path, d))
 	}
 	moduleRoot := opts.ConfigRoot
 	for _, d := range workflowvalidation.ValidateAllowedAgents(agents, m.AllowedAgents) {
-		d.Field = prefix(d.Field)
-		out = append(out, d)
+		out = append(out, workflowdiag.InFile(path, d))
 	}
 	projectDir := opts.ProjectDir
 	for _, d := range workflowvalidation.ValidateRulesPaths(moduleRoot, projectDir, m.Rules) {
-		d.Field = prefix(d.Field)
-		out = append(out, d)
+		out = append(out, workflowdiag.InFile(path, d))
 	}
-	out = append(out, checkLeaveability(path, m)...)
-	out = append(out, checkClosure(opts, path, m, overlayRules)...)
+	checks := append(checkLeaveability(m), checkClosure(opts, path, m, overlayRules)...)
 	if overlayRules {
 		if m.WorkflowFormat == 0 {
-			out = append(out, checkOverlayGateKit(path, m)...)
+			checks = append(checks, checkOverlayGateKit(m)...)
 		}
-		out = append(out, checkOverlayExplicitSurfaces(path, m)...)
-		out = append(out, checkOverlayAttachSessionCreate(path, m)...)
+		checks = append(checks, checkOverlayExplicitSurfaces(m)...)
+		checks = append(checks, checkOverlayAttachSessionCreate(m)...)
+	}
+	for _, d := range checks {
+		out = append(out, workflowdiag.InFile(path, d))
 	}
 	return out
 }
@@ -209,8 +196,8 @@ func resolveAgainstBase(m workflowdef.Manifest, base *workflowdef.Registry) (wor
 }
 
 func extendsDiags(path string, err error) []api.ComposeValidationError {
-	return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("extends_error"), path,
-		map[string]any{"detail": err.Error(), "extends": ""})}
+	return []api.ComposeValidationError{workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("extends_error"), "",
+		map[string]any{"detail": err.Error(), "extends": ""}))}
 }
 
 func assertSourceBijection(reg *workflowdef.Registry, sources []WorkflowSource) error {

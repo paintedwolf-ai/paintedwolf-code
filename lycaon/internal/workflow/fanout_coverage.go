@@ -49,7 +49,7 @@ func (m *Fanout) WorkflowWork(ctx context.Context, sessionID, workID string) (sp
 			return spawn.WorkflowWork{}, false, err
 		}
 		if known {
-			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, Scope: &api.TaskScope{Mode: "read"}}, true, nil
+			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, true, nil
 		}
 		return spawn.WorkflowWork{}, false, nil
 	}
@@ -166,8 +166,7 @@ func (m *Fanout) AssertWorkerTask(ctx context.Context, task *api.WorkerTask) err
 			return toolguard.RejectFanoutTask("planned_agent_mismatch", task)
 		}
 		if len(leg.Attempts) > 0 {
-			switch leg.Status {
-			case "pending", "running", "waiting", "held":
+			if api.WorkerStatus(leg.Status).IsUnsettled() {
 				return toolguard.RejectFanoutTask("planned_leg_already_active", task)
 			}
 		}

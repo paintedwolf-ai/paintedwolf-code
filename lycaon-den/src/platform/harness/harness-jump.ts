@@ -7,7 +7,12 @@ import {
 } from "../semantic-driver/core.ts";
 import { harnessControlFetch } from "../connection/backend.ts";
 import { getRegisteredNoticeStore } from "../connection/app-connection.ts";
+import { nativeCommandId } from "../../contributions/dispatch.ts";
+import { liveResolvedKeymap } from "../../contributions/frame-keymap.ts";
 import { sessionScope } from "../../notices/notice-scope.ts";
+import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
+import { bindingToKeyboardEventInits } from "../../shortcuts/chord.ts";
+import { shortcutPlatform } from "../../shortcuts/platform.ts";
 
 import { scrollTranscriptFixture } from "./scroll-transcript-fixture.ts";
 
@@ -120,17 +125,27 @@ export async function openStage(deps: JumpDeps, stageId: string): Promise<Json> 
 export async function openSearch(): Promise<Json> {
   const already = byTestid("crossbar");
   if (already) return { ok: true, state: "open" };
-  const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-  document.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key: "k",
-      code: "KeyK",
-      metaKey: isMac,
-      ctrlKey: !isMac,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
+  const platform = shortcutPlatform();
+  const commandId = nativeCommandId("search.open");
+  const binding = commandId
+    ? liveResolvedKeymap(platform, shortcutOverrides()).byCommand.get(commandId)?.[0]
+    : undefined;
+  if (!binding) {
+    return { ok: false, error: "no active search shortcut binding" };
+  }
+  const events = bindingToKeyboardEventInits(binding, platform);
+  if (!events) {
+    return { ok: false, error: `unproducible search shortcut: ${binding}` };
+  }
+  for (const init of events) {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        ...init,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
   return waitUntil(() => !!byTestid("crossbar"), {
     timeoutMs: 10_000,
     label: "crossbar",

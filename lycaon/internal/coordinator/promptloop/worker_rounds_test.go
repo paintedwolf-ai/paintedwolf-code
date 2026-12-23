@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -87,7 +88,7 @@ func refuseWorkerProse(h *attemptHarness) {
 		if !sess.IsWorkerChild() {
 			return nil, false
 		}
-		return guidance.NewRefusal("WORKER_REPORT_REQUIRED", "Rejected: finish with complete_leg\n\nCode: WORKER_REPORT_REQUIRED\n"), true
+		return guidance.NewRefusal(policycode.WorkerReportRequired, "Rejected: finish with complete_leg\n\nCode: WORKER_REPORT_REQUIRED\n"), true
 	}
 }
 

@@ -136,7 +136,7 @@ func TestContentWithoutAnIdentityRecordsAsUnresolved(t *testing.T) {
 	}
 	row, err := store.queries.GetSourceVersion(ctx, versionID)
 	testutil.FailErr(t, "read version", err)
-	if row.State != "unresolved" || row.CaptureReason == "" {
+	if api.SourceVersionState(row.State) != api.SourceVersionStateUnresolved || row.CaptureReason == "" {
 		t.Fatalf("state/reason = %q/%q want unresolved with a reason", row.State, row.CaptureReason)
 	}
 }
@@ -159,7 +159,7 @@ func TestUnverifiableBytesAreNeverServedAsHistory(t *testing.T) {
 
 	side, err := store.Comparisons.comparisonSide(ctx, "p1", versionID)
 	testutil.FailErr(t, "comparison side", err)
-	if side.Availability != ContentUnavailable {
+	if side.Availability != api.SourceContentAvailabilityUnavailable {
 		t.Fatalf("availability = %q want unavailable for unverifiable bytes", side.Availability)
 	}
 	if side.Content != "" {

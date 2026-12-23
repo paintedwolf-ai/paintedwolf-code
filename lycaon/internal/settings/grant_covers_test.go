@@ -22,7 +22,7 @@ func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "network",
-			Args: map[string]any{"host": "example.org", "transport": "http-connect"},
+			Args: map[string]any{"host": "example.org", "transport": "http_request"},
 		},
 		Scope: hitl.ActionScope{
 			ProjectID: "proj-1",
@@ -36,7 +36,7 @@ func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 	}
 
 	grant := ApprovalGrant{
-		ID:    hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, string(ApprovalCategoryHost), "example.org", "", "proj-1", hitl.BoundaryWitness(action.Execution.Contained), nil),
+		ID:    hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategoryHost, "example.org", "", "proj-1", hitl.BoundaryWitness(action.Execution.Contained), nil),
 		Scope: hitl.ApprovalGrantScopeDevice, Category: ApprovalCategoryHost, Pattern: "example.org",
 		ProjectID: "proj-1", Title: "Allow bounded action", Coverage: "example.org",
 		Witness:           hitl.BoundaryWitness(action.Execution.Contained),
@@ -84,7 +84,7 @@ func TestDeviceWriteRootLeaseCoversOtherProject(t *testing.T) {
 	offers := approvalGate.GrantOffers(first, &hitl.ApprovalResult{Decision: askDecision(api.GateOutsideRootsWrite)})
 	var device *hitl.ApprovalGrantOffer
 	for _, offer := range offers {
-		if offer.Grant.Predicate.Category == string(ApprovalCategoryPath) &&
+		if offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryPath &&
 			offer.Grant.Predicate.Path != nil && offer.Grant.Predicate.Path.Access == pathgrant.AccessWrite &&
 			offer.Scope == hitl.ApprovalGrantScopeDevice {
 			copy := offer
@@ -151,7 +151,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	pattern := hitl.PackageCoordinatePattern(pkgExecBase)
@@ -189,7 +189,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	action2 := hitl.ProposedAction{

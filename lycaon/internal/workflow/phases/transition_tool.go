@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +37,7 @@ func RegisterTransitionTool(reg *tools.DefaultRegistry, runs *Service) error {
 		transitionID = strings.TrimSpace(transitionID)
 		if transitionID == "" {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKFLOW_TRANSITION_UNKNOWN",
+				Code: policycode.WorkflowTransitionUnknown,
 				Data: map[string]any{"detail": "transition_id required"},
 			}
 		}
@@ -56,7 +57,7 @@ func RegisterTransitionTool(reg *tools.DefaultRegistry, runs *Service) error {
 		}
 		if active == nil {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKFLOW_TRANSITION_INACTIVE",
+				Code: policycode.WorkflowTransitionInactive,
 				Data: map[string]any{"detail": "no active workflow run"},
 			}
 		}
@@ -74,7 +75,7 @@ func mapTransitionToolError(err error, transitionID, phase string) error {
 	case errors.Is(err, runstate.ErrTransitionPendingInput):
 		// Pending input uses the shared workflow hint.
 		return &toolrejection.ToolReject{
-			Code: "WORKFLOW_FEEDBACK_PENDING",
+			Code: policycode.WorkflowFeedbackPending,
 			Data: map[string]any{
 				"phase":         phase,
 				"transition_id": transitionID,
@@ -83,23 +84,23 @@ func mapTransitionToolError(err error, transitionID, phase string) error {
 		}
 	case errors.Is(err, runstate.ErrTransitionUnknown):
 		return &toolrejection.ToolReject{
-			Code: "WORKFLOW_TRANSITION_UNKNOWN",
+			Code: policycode.WorkflowTransitionUnknown,
 			Data: map[string]any{"transition_id": transitionID, "phase": phase},
 		}
 	case errors.Is(err, runstate.ErrTransitionActorDenied):
 		return &toolrejection.ToolReject{
-			Code: "WORKFLOW_TRANSITION_ACTOR_DENIED",
+			Code: policycode.WorkflowTransitionActorDenied,
 			Data: map[string]any{"transition_id": transitionID, "phase": phase},
 		}
 	case errors.Is(err, runstate.ErrTransitionNotArmed):
 		return &toolrejection.ToolReject{
-			Code: "WORKFLOW_TRANSITION_NOT_ARMED",
+			Code: policycode.WorkflowTransitionNotArmed,
 			Data: map[string]any{"transition_id": transitionID, "phase": phase},
 		}
 	default:
 		if nr, ok := runstate.IsNotRunnable(err); ok {
 			return &toolrejection.ToolReject{
-				Code: "WORKFLOW_TRANSITION_INACTIVE",
+				Code: policycode.WorkflowTransitionInactive,
 				Data: map[string]any{"detail": nr.Error(), "phase": phase},
 			}
 		}

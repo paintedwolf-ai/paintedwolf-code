@@ -12,6 +12,7 @@ import {
 import { NANO_PER_USD } from "../cost/nano-usd.ts";
 import { raiseEffectiveSpendCeiling, type SpendCeilingUpdate } from "../settings/budgets/spend-ceiling-actions.ts";
 import { SystemNudge } from "./SystemNudge.tsx";
+import { COST_ESTIMATE_COVERAGE } from "../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -91,7 +92,7 @@ export function SpendCeilingApproachingNudge(props: Props) {
       : "At the ceiling it closes out and pauses until you raise it.";
     const view = estimateView(props.summary);
     const disclosure =
-      view.coverage === "lower_bound"
+      view.coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND
         ? ` That is a lower bound: ${joinReasons(view.reasons)}.`
         : "";
     return `This session has spent ${view.phrase} of its ${formatUSD(ceiling)} ceiling.${disclosure} ${landing}`;

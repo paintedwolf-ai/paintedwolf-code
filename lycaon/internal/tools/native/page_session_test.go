@@ -3,12 +3,13 @@ package native
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 )
@@ -26,7 +27,7 @@ func TestPageOpenMissingTarget(t *testing.T) {
 	})
 	rej := &toolrejection.ToolReject{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !ok || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("err=%v", err)
 	}
 }

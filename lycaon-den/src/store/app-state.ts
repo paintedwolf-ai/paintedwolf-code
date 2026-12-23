@@ -35,10 +35,18 @@ import { mergeTurnClocks } from "../chat/session/turn-clock.ts";
 import { mergeTurnLoads } from "../chat/session/turn-load.ts";
 import { latestMessageSnapshot, messageLiveFieldsEqual } from "../chat/transcript/projection/messages-equal.ts";
 import { mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual, workersForSession } from "../chat/worker/workers-model.ts";
-import { createSessionActivityActions, mutateSessionActivity } from "./session-activity-actions.ts";
+import {
+  createLlmCallOrderTracker,
+  createSessionActivityActions,
+  createSessionActivityTracker,
+  mutateSessionActivity,
+  reconcileBootstrapLlmCall,
+} from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
+import { isWorkerStatusTerminal } from "../api/vocab-groups.generated.ts";
+import { MESSAGE_ROLE, SESSION_STATUS, WORKER_STATUS } from "../api/vocab.generated.ts";
 
 export const INITIAL_APP_STATE: Readonly<AppState> = {
   messages: [],
@@ -89,7 +97,7 @@ function noteLiveTranscriptMessage(
 ): void {
   const sessionId = draft.transcriptSessionId?.trim();
   if (!sessionId) return;
-  const parentId = message.role === "tool" ? message.tool_result?.assistant_message_id?.trim() : undefined;
+  const parentId = message.role === MESSAGE_ROLE.TOOL ? message.tool_result?.assistant_message_id?.trim() : undefined;
   const parent = parentId ? draft.messages.find(row => row.id === parentId) : undefined;
   const entries = transcriptEntryKeysFromMessages(parent ? [parent, message] : [message], draft.turnLoads, sessionId);
   markTranscriptLiveEntries(sessionId, entries);
@@ -178,12 +186,14 @@ export function createAppStore(
     });
   };
   const observedRevisions = new TranscriptObservedRevisions();
+  const llmCallOrder = createLlmCallOrderTracker();
   const residencyPolicy = (sessionId: string | undefined) => {
     const keepOrds = sessionId ? transcriptReaderReach(sessionId) : undefined;
     return keepOrds ? { keepOrds } : undefined;
   };
+  const activityTracker = createSessionActivityTracker();
   const actions: AppStoreActions = {
-    ...createSessionActivityActions(state, setState),
+    ...createSessionActivityActions(state, setState, llmCallOrder, activityTracker),
     ...createSessionCoordinationActions(state, setState),
     ...createGitCacheActions(setState),
     setSidecarStatus(status) {
@@ -210,10 +220,16 @@ export function createAppStore(
         draft.queueDraft = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
-          entry.activities = bootstrap.activities?.length
-            ? Object.fromEntries(bootstrap.activities.map((activity) => [activity.activity_id, activity]))
-            : undefined;
-          if (session.status !== "busy") entry.llmTurn = undefined;
+          entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
+          reconcileBootstrapLlmCall(
+            llmCallOrder,
+            sid,
+            entry,
+            bootstrap.active_llm_call,
+            session.status === SESSION_STATUS.BUSY,
+            bootstrap.active_llm_call_seq,
+            bootstrap.active_llm_call_epoch,
+          );
         });
         const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(
@@ -737,12 +753,9 @@ export function createAppStore(
       });
     },
     updateWorker(event) {
-      const taskId = (
-        event.worker_id ??
-        (event as unknown as { task_id?: string }).task_id
-      )?.trim();
+      const taskId = event.worker_id?.trim();
       if (!taskId) return;
-      if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
+      if (isWorkerStatusTerminal(event.status)) {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;
@@ -782,10 +795,10 @@ export function createAppStore(
             review_of: event.review_of?.trim() || row.review_of,
             parked_reason:
               event.parked_reason?.trim() ||
-              (event.status === "waiting" ? row.parked_reason : undefined),
+              (event.status === WORKER_STATUS.WAITING ? row.parked_reason : undefined),
             parked_until_at:
               event.parked_until_at?.trim() ||
-              (event.status === "waiting" ? row.parked_until_at : undefined),
+              (event.status === WORKER_STATUS.WAITING ? row.parked_until_at : undefined),
             agent_type: event.agent_type?.trim() || row.agent_type,
             child_session_id: nextChild || undefined,
             parent_session_id:
@@ -800,7 +813,7 @@ export function createAppStore(
             context_usage: event.context_usage ?? row.context_usage,
             workspace_preparation:
               event.workspace_preparation ??
-              (event.status === "running"
+              (event.status === WORKER_STATUS.RUNNING
                 ? row.workspace_preparation
                 : undefined),
           };

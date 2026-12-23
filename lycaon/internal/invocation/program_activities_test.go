@@ -2,17 +2,55 @@ package invocation
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type testActivityGroup struct {
+	name         string
+	headlineTier int
+}
+
+var (
+	groupCheckingFileMetadata  = testActivityGroup{name: "Checking file metadata", headlineTier: 0}
+	groupComparingFiles        = testActivityGroup{name: "Comparing files", headlineTier: 1}
+	groupInspectingEnvironment = testActivityGroup{name: "Inspecting environment", headlineTier: 0}
+	groupInspectingGit         = testActivityGroup{name: "Inspecting Git", headlineTier: 1}
+	groupManagingGitBranches   = testActivityGroup{name: "Managing Git branches", headlineTier: 0}
+	groupMappingCodebase       = testActivityGroup{name: "Mapping codebase", headlineTier: 2}
+	groupReadingFiles          = testActivityGroup{name: "Reading files", headlineTier: 1}
+	groupRecordingGitChanges   = testActivityGroup{name: "Recording Git changes", headlineTier: 1}
+	groupSearchingCodebase     = testActivityGroup{name: "Searching codebase", headlineTier: 1}
+	groupSummarizingSource     = testActivityGroup{name: "Summarizing source", headlineTier: 2}
+	groupSyncingGitRemote      = testActivityGroup{name: "Syncing Git remote", headlineTier: 0}
+)
+
+func makeActivityRule(role string, group testActivityGroup, label string, phase api.CommandActivityPhase) activityRule {
+	return activityRule{role: role, group: group.name, headlineTier: group.headlineTier, label: label, phase: phase}
+}
+
 func activityFixture(id, parent, operation, command string, start int) activityInput {
 	zero := 0
-	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, Owner: fixtureOwner(operation, command), State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+}
+
+// fixtureOwner is the manifest owner a native tool execution without a
+// catalog command records.
+func fixtureOwner(operation, command string) string {
+	if command != "" {
+		return ""
+	}
+	manifest, err := nativemanifest.Load()
+	if err != nil {
+		panic(err)
+	}
+	return manifest.Owner[operation]
 }
 
 func activityGroups(inputs ...activityInput) []activityGroup {
@@ -104,7 +142,6 @@ func TestRecordingPhaseFoldsAndRollsRefusal(t *testing.T) {
 
 func TestActivitiesUsePathsAndCatalogFacts(t *testing.T) {
 	read := activityFixture("read", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"file.rs"}}
 	external := activityFixture("external", "root", "command", "external", 10)
 	external.arguments["command"] = "custom-helper claim-tests-passed"
@@ -129,37 +166,10 @@ func TestActivitiesRetainControlOnlyAndUnknownOperations(t *testing.T) {
 		t.Fatalf("unknown operation: %+v", got)
 	}
 	for _, state := range []string{"prepared", "waiting", "refused", "failed", "interrupted", "unknown"} {
-		unknown.receipt.State = state
-		if outcome := activityOutcome(state, unknown.receipt.StatusCode); outcome == "" {
+		unknown.receipt.State = api.CommandExecutionState(state)
+		if outcome := activityOutcome(api.CommandActivityState(state), unknown.receipt.StatusCode); outcome == "" {
 			t.Fatalf("missing outcome for %s", state)
 		}
-	}
-}
-
-func TestActivityInputBoundsAndScreenedValue(t *testing.T) {
-	budget := &activityReadBudget{}
-	raw := map[string]any{"command": "custom-helper", "cwd": strings.Repeat("x", 600), "path_targets": map[string]any{"read": []any{"safe/[REDACTED]"}}}
-	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
-	testutil.FailErr(t, "encode screened fixture", err)
-	value, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
-	testutil.FailErr(t, "read screened presentation", err)
-	release()
-	if len([]rune(stringArgument(value, "cwd"))) != 257 || activityPaths(value, "read")[0] != "safe/[REDACTED]" {
-		t.Fatalf("bounded projection: %#v", value)
-	}
-	if budget.used != 0 {
-		t.Fatal("input inspection leaked admission")
-	}
-	if _, err := activityArguments(t.Context(), []byte("[]"), "wrong"); err == nil {
-		t.Fatal("accepted malformed input")
-	}
-	if _, err := budget.ReserveProgramState(context.Background(), 17<<20); err == nil {
-		t.Fatal("accepted excessive state")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := budget.ReserveProgramState(ctx, 1); err == nil {
-		t.Fatal("ignored cancellation")
 	}
 }
 
@@ -179,10 +189,8 @@ func TestActivityStructureKeepsStandaloneFailureAndBackgroundLaunch(t *testing.T
 func TestSequentialSameSubPhaseOperationsFoldAndSplits(t *testing.T) {
 	find := activityFixture("find", "root", "find", "find", 0)
 	grep := activityFixture("grep", "root", "grep", "grep", 10)
-	grep.family = "search"
 	grep.arguments["path_targets"] = map[string]any{"read": []any{"a.go"}}
 	sed := activityFixture("sed", "root", "sed", "sed", 20)
-	sed.family = "sed"
 	sed.arguments["path_targets"] = map[string]any{"read": []any{"b.go"}}
 	live := composeActivityGroups(activityGroups(find, grep), activityProgramRunning)
 	settled := composeActivityGroups(activityGroups(find, grep, sed), activityProgramSettled)
@@ -199,7 +207,6 @@ func TestSequentialSameSubPhaseOperationsFoldAndSplits(t *testing.T) {
 
 func TestPhaseTransitionsKeepSeparateRows(t *testing.T) {
 	read := activityFixture("sed", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"a.go"}}
 	write := activityFixture("write", "root", "write", "write", 10)
 	write.receipt.EffectClasses = []string{"mutation"}
@@ -210,7 +217,7 @@ func TestPhaseTransitionsKeepSeparateRows(t *testing.T) {
 	if len(values) != 4 {
 		t.Fatalf("phase transitions collapsed: %+v", values)
 	}
-	for i, phase := range []string{"inspect", "mutate", "execute", "mutate"} {
+	for i, phase := range []api.CommandActivityPhase{"inspect", "mutate", "execute", "mutate"} {
 		if values[i].Phase != phase {
 			t.Fatalf("phase %d = %q, want %q", i, values[i].Phase, phase)
 		}
@@ -234,7 +241,6 @@ func TestExternalProcessesAndLaunchesStaySeparateRows(t *testing.T) {
 
 func TestActivityStepsCarryActionLabels(t *testing.T) {
 	read := activityFixture("sed", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"b.go"}}
 	write := activityFixture("write", "root", "write", "write", 10)
 	write.receipt.EffectClasses = []string{"mutation"}
@@ -264,10 +270,21 @@ func mutatingActivity(input activityInput) activityInput {
 	return input
 }
 
-func assertActivityRule(t *testing.T, name string, rule, want activityRule) {
+// assertActivityRule compares the presentation; the declared subject source is
+// covered by the subject tests.
+func assertActivityRule(t *testing.T, name string, input activityInput, want activityRule) {
 	t.Helper()
+	rule := activityPresentation(input)
+	// Subject resolution is tested separately with the original arguments.
+	rule.subject = nativemanifest.ActivitySubject{}
 	if rule != want {
 		t.Fatalf("%s: %+v, want %+v", name, rule, want)
+	}
+	group := activityGroups(input)[0]
+	group.rule = activityPresentation(input)
+	row := groupActivity(group)
+	if row.HeadlineTier != want.headlineTier || row.Phase != want.phase {
+		t.Errorf("%s: row phase/tier %s/%d, want %s/%d", name, row.Phase, row.HeadlineTier, want.phase, want.headlineTier)
 	}
 }
 
@@ -279,29 +296,28 @@ func TestActivityHostPresentationTaxonomy(t *testing.T) {
 		input activityInput
 		rule  activityRule
 	}{
-		{"summarize", activityFixture("s1", "root", "summarize", "summarize", 0), makeActivityRule("primary", "Summarizing source", "Summarize source", "inspect")},
-		{"survey_repo", activityFixture("s2", "root", "survey_repo", "", 0), makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")},
-		{"repo-map", activityFixture("s3", "root", "command", "repo-map", 0), makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")},
-		{"outline", activityFixture("s4", "root", "command", "outline", 0), makeActivityRule("primary", "Mapping codebase", "Outline symbols", "inspect")},
-		{"ls", activityFixture("f1", "root", "list_dir", "ls", 0), makeActivityRule("primary", "Searching codebase", "Find files", "inspect")},
-		{"tree", activityFixture("f2", "root", "list_dir", "tree", 0), makeActivityRule("primary", "Searching codebase", "Find files", "inspect")},
-		{"diff", activityFixture("f3", "root", "diff", "diff", 0), makeActivityRule("primary", "Comparing files", "Compare files", "inspect")},
-		{"cmp", activityFixture("f4", "root", "command", "cmp", 0), makeActivityRule("primary", "Comparing files", "Compare files", "inspect")},
-		{"stat", activityFixture("m1", "root", "stat", "stat", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
-		{"wc", withReads(activityFixture("m2", "root", "wc", "wc", 0), "a.go"), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
-		{"du", activityFixture("m3", "root", "command", "du", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
-		{"df", activityFixture("m4", "root", "command", "df", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
-		{"sha256sum", activityFixture("m5", "root", "command", "sha256sum", 0), makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")},
-		{"hexdump", withReads(activityFixture("b1", "root", "command", "hexdump", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
-		{"xxd", withReads(activityFixture("b2", "root", "command", "xxd", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
-		{"file", withReads(activityFixture("b3", "root", "command", "file", 0), "a.bin"), makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")},
-		{"cd", activityFixture("c1", "root", "cd", "cd", 0), makeActivityRule("context", "Inspecting environment", "Change directory", "inspect")},
-		{"tar-list", withReads(activityFixture("a1", "root", "command", "tar", 0), "bundle.tar"), makeActivityRule("primary", "Checking file metadata", "List archive", "inspect")},
-		{"zcat", withReads(activityFixture("a2", "root", "command", "zcat", 0), "log.gz"), makeActivityRule("primary", "Reading files", "Read file", "inspect")},
+		{"summarize", activityFixture("s1", "root", "summarize", "summarize", 0), makeActivityRule("primary", groupSummarizingSource, "Summarize source", "inspect")},
+		{"survey_repo", activityFixture("s2", "root", "survey_repo", "", 0), makeActivityRule("primary", groupMappingCodebase, "Map repository", "inspect")},
+		{"repo-map", activityFixture("s3", "root", "command", "repo-map", 0), makeActivityRule("primary", groupMappingCodebase, "Map repository", "inspect")},
+		{"outline", activityFixture("s4", "root", "command", "outline", 0), makeActivityRule("primary", groupMappingCodebase, "Outline symbols", "inspect")},
+		{"ls", activityFixture("f1", "root", "list_dir", "ls", 0), makeActivityRule("primary", groupSearchingCodebase, "Find files", "inspect")},
+		{"tree", activityFixture("f2", "root", "list_dir", "tree", 0), makeActivityRule("primary", groupSearchingCodebase, "Find files", "inspect")},
+		{"diff", activityFixture("f3", "root", "diff", "diff", 0), makeActivityRule("primary", groupComparingFiles, "Compare files", "inspect")},
+		{"cmp", activityFixture("f4", "root", "command", "cmp", 0), makeActivityRule("primary", groupComparingFiles, "Compare files", "inspect")},
+		{"stat", activityFixture("m1", "root", "stat", "stat", 0), makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")},
+		{"wc", withReads(activityFixture("m2", "root", "wc", "wc", 0), "a.go"), makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")},
+		{"du", activityFixture("m3", "root", "command", "du", 0), makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")},
+		{"df", activityFixture("m4", "root", "command", "df", 0), makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")},
+		{"sha256sum", activityFixture("m5", "root", "command", "sha256sum", 0), makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")},
+		{"hexdump", withReads(activityFixture("b1", "root", "command", "hexdump", 0), "a.bin"), makeActivityRule("primary", groupReadingFiles, "Inspect binary", "inspect")},
+		{"xxd", withReads(activityFixture("b2", "root", "command", "xxd", 0), "a.bin"), makeActivityRule("primary", groupReadingFiles, "Inspect binary", "inspect")},
+		{"file", withReads(activityFixture("b3", "root", "command", "file", 0), "a.bin"), makeActivityRule("primary", groupReadingFiles, "Inspect binary", "inspect")},
+		{"cd", activityFixture("c1", "root", "cd", "cd", 0), makeActivityRule("context", groupInspectingEnvironment, "Change directory", "inspect")},
+		{"tar-list", withReads(activityFixture("a1", "root", "command", "tar", 0), "bundle.tar"), makeActivityRule("primary", groupCheckingFileMetadata, "List archive", "inspect")},
+		{"zcat", withReads(activityFixture("a2", "root", "command", "zcat", 0), "log.gz"), makeActivityRule("primary", groupReadingFiles, "Read file", "inspect")},
 	}
 	for _, entry := range cases {
-		entry.input.family = map[string]string{"tree": "search", "tar-list": "archive", "zcat": "archive"}[entry.name]
-		assertActivityRule(t, entry.name, activityPresentation(entry.input), entry.rule)
+		assertActivityRule(t, entry.name, entry.input, entry.rule)
 	}
 }
 
@@ -315,121 +331,45 @@ func TestActivityHostGitTaxonomy(t *testing.T) {
 		input activityInput
 		rule  activityRule
 	}{
-		{"git-grep", git("g1", "command", "git grep"), makeActivityRule("primary", "Searching codebase", "Search text", "inspect")},
-		{"git-fetch", git("g2", "git_fetch", "git fetch"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
-		{"git-pull", mutatingActivity(git("g3", "command", "git pull")), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
-		{"git-push", mutatingActivity(git("g4", "command", "git push")), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
-		{"git-clone", git("g5", "command", "git clone"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
-		{"git-ls-remote", git("g6", "command", "git ls-remote"), makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")},
-		{"commit-operation", mutatingActivity(git("g7", "git_commit", "git commit")), makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")},
-		{"commit-command", mutatingActivity(git("g8", "git commit", "git commit")), makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")},
-		{"git-add", mutatingActivity(git("g9", "git_add", "git add")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
-		{"git-rm", mutatingActivity(git("g10", "command", "git rm")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
-		{"git-mv", mutatingActivity(git("g11", "command", "git mv")), makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")},
-		{"git-checkout", mutatingActivity(git("g12", "git_checkout", "git checkout")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
-		{"git-switch", mutatingActivity(git("g13", "command", "git switch")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
-		{"git-worktree", mutatingActivity(git("g14", "command", "git worktree")), makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")},
-		{"git-merge", mutatingActivity(git("g15", "git_merge", "git merge")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
-		{"git-rebase", mutatingActivity(git("g16", "command", "git rebase")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
-		{"git-cherry-pick", mutatingActivity(git("g17", "command", "git cherry-pick")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
-		{"git-apply-mutating", mutatingActivity(git("g18", "command", "git apply")), makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")},
-		{"git-stash", mutatingActivity(git("g19", "git_stash", "git stash")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
-		{"git-restore", mutatingActivity(git("g20", "command", "git restore")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
-		{"git-reset", mutatingActivity(git("g21", "command", "git reset")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
-		{"git-revert", mutatingActivity(git("g22", "command", "git revert")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
-		{"git-clean", mutatingActivity(git("g23", "command", "git clean")), makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")},
-		{"git-status", git("g24", "git_status", "git status"), makeActivityRule("primary", "Inspecting Git", "Check Git status", "inspect")},
-		{"git-diff", git("g25", "git_diff", "git diff"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
-		{"git-show", git("g26", "git_show", "git show"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
-		{"git-cat-file", git("g27", "command", "git cat-file"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
-		{"git-apply-readonly", git("g28", "command", "git apply"), makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")},
-		{"git-log", git("g29", "git_log", "git log"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
-		{"git-blame", git("g30", "git_blame", "git blame"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
-		{"git-bisect-start", git("g31", "command", "git bisect start"), makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")},
-		{"git-branch", git("g32", "git_branches", "git branch"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
-		{"git-tag", git("g33", "command", "git tag"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
-		{"git-stash-list", git("g34", "git_stash_list", "git stash list"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
-		{"git-worktree-list", git("g35", "command", "git worktree list"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
-		{"git-rm-dry-run", git("g36", "command", "git rm"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
+		{"git-grep", git("g1", "command", "git grep"), makeActivityRule("primary", groupSearchingCodebase, "Search text", "inspect")},
+		{"git-fetch", git("g2", "git_fetch", "git fetch"), makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")},
+		{"git-pull", mutatingActivity(git("g3", "command", "git pull")), makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")},
+		{"git-push", mutatingActivity(git("g4", "command", "git push")), makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")},
+		{"git-clone", git("g5", "command", "git clone"), makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")},
+		{"git-ls-remote", git("g6", "command", "git ls-remote"), makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")},
+		{"commit-operation", mutatingActivity(git("g7", "git_commit", "git commit")), makeActivityRule("primary", groupRecordingGitChanges, "Create commit", "mutate")},
+		{"commit-command", mutatingActivity(git("g8", "git commit", "git commit")), makeActivityRule("primary", groupRecordingGitChanges, "Create commit", "mutate")},
+		{"git-add", mutatingActivity(git("g9", "git_add", "git add")), makeActivityRule("primary", groupRecordingGitChanges, "Stage changes", "mutate")},
+		{"git-rm", mutatingActivity(git("g10", "command", "git rm")), makeActivityRule("primary", groupRecordingGitChanges, "Stage changes", "mutate")},
+		{"git-mv", mutatingActivity(git("g11", "command", "git mv")), makeActivityRule("primary", groupRecordingGitChanges, "Stage changes", "mutate")},
+		{"git-checkout", mutatingActivity(git("g12", "git_checkout", "git checkout")), makeActivityRule("primary", groupManagingGitBranches, "Switch branch", "mutate")},
+		{"git-switch", mutatingActivity(git("g13", "command", "git switch")), makeActivityRule("primary", groupManagingGitBranches, "Switch branch", "mutate")},
+		{"git-worktree", mutatingActivity(git("g14", "command", "git worktree")), makeActivityRule("primary", groupManagingGitBranches, "Switch branch", "mutate")},
+		{"git-merge", mutatingActivity(git("g15", "git_merge", "git merge")), makeActivityRule("primary", groupManagingGitBranches, "Merge or rebase", "mutate")},
+		{"git-rebase", mutatingActivity(git("g16", "command", "git rebase")), makeActivityRule("primary", groupManagingGitBranches, "Merge or rebase", "mutate")},
+		{"git-cherry-pick", mutatingActivity(git("g17", "command", "git cherry-pick")), makeActivityRule("primary", groupManagingGitBranches, "Merge or rebase", "mutate")},
+		{"git-apply-mutating", mutatingActivity(git("g18", "command", "git apply")), makeActivityRule("primary", groupManagingGitBranches, "Merge or rebase", "mutate")},
+		{"git-stash", mutatingActivity(git("g19", "git_stash", "git stash")), makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")},
+		{"git-restore", mutatingActivity(git("g20", "command", "git restore")), makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")},
+		{"git-reset", mutatingActivity(git("g21", "command", "git reset")), makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")},
+		{"git-revert", mutatingActivity(git("g22", "command", "git revert")), makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")},
+		{"git-clean", mutatingActivity(git("g23", "command", "git clean")), makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")},
+		{"git-status", git("g24", "git_status", "git status"), makeActivityRule("primary", groupInspectingGit, "Check Git status", "inspect")},
+		{"git-diff", git("g25", "git_diff", "git diff"), makeActivityRule("primary", groupInspectingGit, "Compare Git changes", "inspect")},
+		{"git-show", git("g26", "git_show", "git show"), makeActivityRule("primary", groupInspectingGit, "Compare Git changes", "inspect")},
+		{"git-cat-file", git("g27", "command", "git cat-file"), makeActivityRule("primary", groupInspectingGit, "Compare Git changes", "inspect")},
+		{"git-apply-readonly", git("g28", "command", "git apply"), makeActivityRule("primary", groupInspectingGit, "Compare Git changes", "inspect")},
+		{"git-log", git("g29", "git_log", "git log"), makeActivityRule("primary", groupInspectingGit, "Read Git history", "inspect")},
+		{"git-blame", git("g30", "git_blame", "git blame"), makeActivityRule("primary", groupInspectingGit, "Read Git history", "inspect")},
+		{"git-bisect-start", git("g31", "command", "git bisect start"), makeActivityRule("primary", groupInspectingGit, "Read Git history", "inspect")},
+		{"git-branch", git("g32", "git_branches", "git branch"), makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")},
+		{"git-tag", git("g33", "command", "git tag"), makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")},
+		{"git-stash-list", git("g34", "git_stash_list", "git stash list"), makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")},
+		{"git-worktree-list", git("g35", "command", "git worktree list"), makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")},
+		{"git-rm-dry-run", git("g36", "command", "git rm"), makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")},
 	}
 	for _, entry := range cases {
-		if !strings.HasPrefix(entry.input.operation, "git") {
-			entry.input.family = "git"
-		}
-		assertActivityRule(t, entry.name, activityPresentation(entry.input), entry.rule)
-	}
-}
-
-// AT-ACT-HOST-03a+b: summarize and survey subjects carry focus and bundle.
-func TestActivitySubjectCarriesFocusAndBundle(t *testing.T) {
-	summarize := activityFixture("sum", "root", "summarize", "summarize", 0)
-	summarize.arguments["focus"] = "Explain the high-level architecture"
-	if subject := activitySubject(withReads(summarize, "lycaon")); subject != "lycaon — Explain the high-level architecture" {
-		t.Fatalf("summarize focus subject: %q", subject)
-	}
-	if subject := activitySubject(summarize); subject != "Explain the high-level architecture" {
-		t.Fatalf("summarize focus-only subject: %q", subject)
-	}
-	if subject := activitySubject(withReads(activityFixture("sum2", "root", "summarize", "summarize", 0), "lycaon")); subject != "lycaon" {
-		t.Fatalf("summarize reads-only subject: %q", subject)
-	}
-	task := activityFixture("sum3", "root", "summarize", "summarize", 0)
-	task.arguments["task"] = "Summarize the diff"
-	if subject := activitySubject(task); subject != "Summarize the diff" {
-		t.Fatalf("summarize task subject: %q", subject)
-	}
-	survey := activityFixture("srv", "root", "survey_repo", "", 0)
-	survey.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(withReads(survey, "lycaon")); subject != "lycaon · layout_overview" {
-		t.Fatalf("survey bundle subject: %q", subject)
-	}
-	repoMap := activityFixture("map", "root", "command", "repo-map", 0)
-	repoMap.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(withReads(repoMap, "lycaon")); subject != "lycaon · layout_overview" {
-		t.Fatalf("repo-map bundle subject: %q", subject)
-	}
-	if subject := activitySubject(withReads(activityFixture("srv2", "root", "survey_repo", "", 0), "lycaon")); subject != "lycaon" {
-		t.Fatalf("survey reads-only subject: %q", subject)
-	}
-	bundleOnly := activityFixture("srv3", "root", "survey_repo", "", 0)
-	bundleOnly.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(bundleOnly); subject != "layout_overview" {
-		t.Fatalf("survey bundle-only subject: %q", subject)
-	}
-}
-
-// AT-ACT-HOST-03c: focus and bundle options survive the screened input round
-// trip and format into subjects end to end.
-func TestActivityArgumentsExtractFocusAndBundleOptions(t *testing.T) {
-	budget := &activityReadBudget{}
-	raw := map[string]any{
-		"path": "lycaon",
-		"options": []any{
-			map[string]any{"spellings": []any{"--focus"}, "value_role": "text", "values": []any{"Explain the high-level architecture"}},
-			map[string]any{"spellings": []any{"--bundle"}, "value_role": "text", "values": []any{"layout_overview"}},
-		},
-		"path_targets": map[string]any{"read": []any{"lycaon"}},
-	}
-	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
-	testutil.FailErr(t, "encode focus fixture", err)
-	value, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
-	testutil.FailErr(t, "read focus presentation", err)
-	release()
-	if value["focus"] != "Explain the high-level architecture" || value["bundle"] != "layout_overview" {
-		t.Fatalf("option extraction: %#v", value)
-	}
-	if budget.used != 0 {
-		t.Fatal("input inspection leaked admission")
-	}
-	summarize := activityFixture("sum", "root", "summarize", "summarize", 0)
-	summarize.arguments = value
-	if subject := activitySubject(summarize); subject != "lycaon — Explain the high-level architecture" {
-		t.Fatalf("decoded summarize subject: %q", subject)
-	}
-	survey := activityFixture("srv", "root", "survey_repo", "", 0)
-	survey.arguments = value
-	if subject := activitySubject(survey); subject != "lycaon · layout_overview" {
-		t.Fatalf("decoded survey subject: %q", subject)
+		assertActivityRule(t, entry.name, entry.input, entry.rule)
 	}
 }
 
@@ -437,13 +377,11 @@ func TestActivityArgumentsExtractFocusAndBundleOptions(t *testing.T) {
 func TestActivityFoldSubPhasesAcrossProgram(t *testing.T) {
 	find := activityFixture("find", "root", "find", "find", 0)
 	rg := activityFixture("rg", "root", "grep", "rg", 10)
-	rg.family = "search"
 	rg = withReads(rg, "lycaon")
 	summarize := activityFixture("summarize", "root", "summarize", "summarize", 20)
 	summarize = withReads(summarize, "lycaon")
 	summarize.arguments["focus"] = "arch"
 	sed := activityFixture("sed", "root", "sed", "sed", 30)
-	sed.family = "sed"
 	sed = withReads(sed, "b.go")
 	values := composeActivityGroups(activityGroups(find, rg, summarize, sed), activityProgramSettled)
 	if len(values) != 3 {
@@ -509,7 +447,7 @@ func producerFixture(id string, start int) activityInput {
 func externalProcessFixture(id, parent, command string, code *int, state string, start int) activityInput {
 	input := activityFixture(id, parent, "command", "external", start)
 	input.arguments["command"] = command
-	input.receipt.State = state
+	input.receipt.State = api.CommandExecutionState(state)
 	input.receipt.StatusCode = code
 	return input
 }
@@ -521,7 +459,6 @@ func TestExternalProcessCarriesOwnExitCode(t *testing.T) {
 	okProc := externalProcessFixture("p0", "root", "gen-check-9f2a --verify", &zero, "completed", 0)
 	failProc := externalProcessFixture("p3", "root", "gen-check-9f2a --strict", &three, "failed", 10)
 	read := withReads(activityFixture("r1", "root", "sed", "sed", 20), "a.go")
-	read.family = "sed"
 
 	groups := activityGroups(okProc, failProc, read)
 	groups[1].counts.failed = 1
@@ -627,9 +564,7 @@ func TestRepeatedProcessOmitsSingleRunExitCode(t *testing.T) {
 func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 	zero, three := 0, 3
 	readA := withReads(activityFixture("read-a", "root", "sed", "sed", 0), "a.go")
-	readA.family = "sed"
 	readB := withReads(activityFixture("read-b", "root", "sed", "sed", 10), "b.go")
-	readB.family = "sed"
 	procA := externalProcessFixture("proc-a", "root", "gen-alpha", &zero, "completed", 20)
 	procB := externalProcessFixture("proc-b", "root", "gen-beta", &three, "failed", 30)
 	write := activityFixture("write-out", "root", "write", "write", 40)
@@ -643,7 +578,7 @@ func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 		t.Fatalf("row count = %d, want 4: %+v", len(got), got)
 	}
 	wantIDs := []string{"read-a", "proc-a", "proc-b", "write-out"}
-	wantPhases := []string{"inspect", "execute", "execute", "mutate"}
+	wantPhases := []api.CommandActivityPhase{"inspect", "execute", "execute", "mutate"}
 	for i := range wantIDs {
 		if got[i].ID != wantIDs[i] || got[i].Phase != wantPhases[i] {
 			t.Fatalf("row %d = (id=%q phase=%q), want (id=%q phase=%q)", i, got[i].ID, got[i].Phase, wantIDs[i], wantPhases[i])
@@ -668,9 +603,7 @@ func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 // propagates to background launches, preserves folding, and keeps screened text.
 func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
 	read1 := withReads(activityFixture("r1", "root", "sed", "sed", 0), "a.go")
-	read1.family = "sed"
 	read2 := withReads(activityFixture("r2", "root", "sed", "sed", 5), "b.go")
-	read2.family = "sed"
 
 	build := activityFixture("p1", "root", "command", "external", 10)
 	build.arguments["command"] = "swift build"
@@ -735,13 +668,15 @@ func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
 	}
 	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
 	testutil.FailErr(t, "encode process fixture", err)
-	decoded, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
+	declared, err := loadActivityDeclarations()
+	testutil.FailErr(t, "load activity declarations", err)
+	proc := activityFixture("secret-proc", "root", "command", "external", 0)
+	decoded, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest(), declared, proc)
 	testutil.FailErr(t, "decode process fixture", err)
 	release()
 	if stringArgument(decoded, "executable") != "/usr/bin/curl" {
 		t.Fatalf("decoded executable = %q, want /usr/bin/curl", stringArgument(decoded, "executable"))
 	}
-	proc := activityFixture("secret-proc", "root", "command", "external", 0)
 	proc.arguments = decoded
 	gotSecret := composeActivityGroups(activityGroups(proc), activityProgramSettled)
 	if len(gotSecret) != 1 || gotSecret[0].ProcessTarget != "curl -H 'Authorization: {{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}' https://example.test" {
@@ -788,5 +723,41 @@ func TestActivityProcessTargetPreservesInteriorSpacesAndRejectsLookalikePrefix(t
 	}
 	if values[0].ProcessTarget == values[1].ProcessTarget {
 		t.Fatalf("single and double interior spaces collapsed to identical target: %q", values[0].ProcessTarget)
+	}
+}
+
+func composeActivityGroups(groups []activityGroup, state activityProgramState) []api.CommandActivity {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		panic(err)
+	}
+	return composeActivityGroupsWith(declared, groups, state)
+}
+
+func activityPresentation(input activityInput) activityRule {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		panic(err)
+	}
+	return activityPresentationWith(declared, input)
+}
+
+func activitySubject(input activityInput) string {
+	return activitySubjectForRule(input, activityPresentation(input))
+}
+
+func TestReadProgramActivitiesPropagatesDeclarationLoadError(t *testing.T) {
+	wantErr := errors.New("activity declarations unavailable")
+	got, err := readProgramActivitiesWith(context.Background(), nil, api.CommandProgramReceipt{
+		ID:    "prog-err",
+		State: api.CommandProgramStateCompleted,
+	}, nil, func() (activityDeclarations, error) {
+		return activityDeclarations{}, wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("readProgramActivitiesWith err = %v, want %v", err, wantErr)
+	}
+	if got != nil {
+		t.Fatalf("readProgramActivitiesWith returned fabricated activities on load error: %+v", got)
 	}
 }

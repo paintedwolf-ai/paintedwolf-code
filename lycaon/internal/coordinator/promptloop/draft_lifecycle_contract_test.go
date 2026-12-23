@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -179,7 +181,7 @@ func TestNonSlotRejectNeverDeletesRow(t *testing.T) {
 	})
 	history := []api.Message{before}
 	_, err := loop.Tools.rejectBlockedAssistantTurn(
-		context.Background(), "s1", history, "a1", "", refusalForTest("Code: TEST"), nil,
+		context.Background(), "s1", history, "a1", "", guidance.NewRefusal(policycodetest.Declare(t, "TEST"), "Code: TEST"), nil,
 	)
 	testutil.FailErr(t, "rejectBlockedAssistantTurn", err)
 

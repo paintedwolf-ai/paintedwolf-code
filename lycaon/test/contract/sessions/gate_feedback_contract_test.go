@@ -7,11 +7,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
-
-const workflowGateBlockedCode = "WORKFLOW_GATE_BLOCKED"
 
 // A blocked workflow_advance on any catalogued gate raises one
 // WORKFLOW_GATE_BLOCKED rejection carrying that gate's own feedback.
@@ -28,7 +28,7 @@ func TestEveryGateFailureRejectsAdvanceWithItsFeedback(t *testing.T) {
 				WorkflowID: "plan", CurrentPhase: "expand",
 				FailedLeaves: []string{gateID}, RunActive: true,
 			}
-			res := enrichGateFailure(t, enricher, workflowAdvanceTool, wf)
+			res := enrichGateFailure(t, enricher, toolcontract.ToolWorkflowAdvance, wf)
 			assertGateBlocked(t, res, api.ToolResultOutcomeRejected)
 			own, err := catalog.RenderGateFeedback(t.Context(), gateID, feedback.GateFeedbackContext(wf, feedback.PlanStubGateExtras("")))
 			contractcheck.FailErr(t, "RenderGateFeedback", err)
@@ -56,8 +56,8 @@ func TestActionableGateFailureBannersOtherTools(t *testing.T) {
 			}
 			res := enrichGateFailure(t, enricher, "write", wf)
 			if len(feedback.ActionableFailedLeaves("write", []string{gateID})) == 0 {
-				if res.Facts.HasCode(workflowGateBlockedCode) {
-					t.Fatalf("non-actionable gate %s raised %s on write", gateID, workflowGateBlockedCode)
+				if res.Facts.HasCode(policycode.WorkflowGateBlocked) {
+					t.Fatalf("non-actionable gate %s raised %s on write", gateID, policycode.WorkflowGateBlocked)
 				}
 				return
 			}
@@ -88,8 +88,8 @@ func enrichGateFailure(t *testing.T, enricher *guidance.ToolOutputEnricher, tool
 
 func assertGateBlocked(t *testing.T, res guidance.EnrichResult, outcome api.ToolResultOutcome) {
 	t.Helper()
-	if n := len(slices.DeleteFunc(slices.Clone(res.Facts.Codes), func(c string) bool { return c != workflowGateBlockedCode })); n != 1 {
-		t.Fatalf("codes = %v, want %s once", res.Facts.Codes, workflowGateBlockedCode)
+	if n := len(slices.DeleteFunc(slices.Clone(res.Facts.Codes), func(c policycode.Code) bool { return c != policycode.WorkflowGateBlocked })); n != 1 {
+		t.Fatalf("codes = %v, want %s once", res.Facts.Codes, policycode.WorkflowGateBlocked)
 	}
 	if res.Facts.Outcome != outcome {
 		t.Fatalf("outcome = %q want %q", res.Facts.Outcome, outcome)

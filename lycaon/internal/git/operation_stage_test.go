@@ -116,12 +116,12 @@ func TestStageRefusesInvalidRequests(t *testing.T) {
 
 func TestMergeFileMarksConflictsWithLabels(t *testing.T) {
 	t.Parallel()
-	merged, conflicts, err := MergeFile(t.Context(), []byte("a\nours\nc\n"), []byte("a\nb\nc\n"), []byte("a\ntheirs\nc\n"), [3]string{"ours", "base", "theirs"})
+	merged, conflicts, err := MergeFile(t.Context(), []byte("a\nours\nc\n"), []byte("a\nb\nc\n"), []byte("a\ntheirs\nc\n"))
 	testutil.FailErr(t, "merge conflict", err)
 	if conflicts != 1 || string(merged) != "a\n<<<<<<< ours\nours\n=======\ntheirs\n>>>>>>> theirs\nc\n" {
 		t.Fatalf("merged %d: %q", conflicts, merged)
 	}
-	merged, conflicts, err = MergeFile(t.Context(), []byte("A\nb\nc\n"), []byte("a\nb\nc\n"), []byte("a\nb\nC\n"), [3]string{"ours", "base", "theirs"})
+	merged, conflicts, err = MergeFile(t.Context(), []byte("A\nb\nc\n"), []byte("a\nb\nc\n"), []byte("a\nb\nC\n"))
 	testutil.FailErr(t, "clean merge", err)
 	if conflicts != 0 || string(merged) != "A\nb\nC\n" {
 		t.Fatalf("clean merge %d: %q", conflicts, merged)

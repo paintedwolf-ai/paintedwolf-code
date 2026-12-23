@@ -49,6 +49,7 @@ type TxBatchCache struct {
 	freshOperations   bool
 	currentOrdinal    map[string]int64
 	dirtyOrdinal      map[string]bool
+	projectEpoch      map[string]string
 
 	operations    []db.InsertSourceOperationParams
 	files         []db.InsertSourceFileParams
@@ -71,6 +72,7 @@ func NewTxBatchCache(freshOperations bool) *TxBatchCache {
 		freshOperations:   freshOperations,
 		currentOrdinal:    make(map[string]int64),
 		dirtyOrdinal:      make(map[string]bool),
+		projectEpoch:      make(map[string]string),
 	}
 }
 
@@ -271,11 +273,11 @@ func (c *TxBatchCache) flushBufferedInserts(ctx context.Context, tx *sql.Tx) err
 	}
 	if len(c.effects) > 0 {
 		if err := execChunkedInsert(ctx, tx,
-			`INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, from_root_id, from_path, op, entry_kind, ordinal, walk_visible, created_ts) VALUES `,
-			`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ``, 15, 128, len(c.effects),
+			`INSERT INTO source_effects (id, project_id, operation_id, file_id, before_version_id, after_version_id, root_id, path, from_root_id, from_path, op, entry_kind, ordinal, epoch, change_class, walk_visible, created_ts) VALUES `,
+			`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ``, 17, 128, len(c.effects),
 			func(i int, args []any) []any {
 				e := c.effects[i]
-				return append(args, e.ID, e.ProjectID, e.OperationID, e.FileID, e.BeforeVersionID, e.AfterVersionID, e.RootID, e.Path, e.FromRootID, e.FromPath, e.Op, e.EntryKind, e.Ordinal, e.WalkVisible, e.CreatedTs)
+				return append(args, e.ID, e.ProjectID, e.OperationID, e.FileID, e.BeforeVersionID, e.AfterVersionID, e.RootID, e.Path, e.FromRootID, e.FromPath, e.Op, e.EntryKind, e.Ordinal, e.Epoch, e.ChangeClass, e.WalkVisible, e.CreatedTs)
 			}); err != nil {
 			return err
 		}
@@ -398,7 +400,12 @@ func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, shar
 	}
 	p := &preparedRecording{store: s, release: s.Content.AcquireReferenceLease()}
 	for _, raw := range inputs {
-		in := preparedRecord{RecordInput: normalizedInput(raw)}
+		norm, err := normalizedInput(raw)
+		if err != nil {
+			p.Close()
+			return nil, err
+		}
+		in := preparedRecord{RecordInput: norm}
 		in.Before, in.After = bytes.Clone(in.Before), bytes.Clone(in.After)
 		if s.contentWithheld(ctx, in.ProjectID, in.RootID, in.Path) || s.contentWithheld(ctx, in.ProjectID, in.FromRootID, in.FromPath) {
 			in.Before, in.After = nil, nil
@@ -540,6 +547,11 @@ func validateBatch(inputs []RecordInput) error {
 		strings.TrimSpace(first.Path) == "" || first.Op == "" || first.Origin == "" {
 		return fmt.Errorf("source history requires project, root, path, operation, and origin")
 	}
+	switch first.Origin {
+	case api.SourceChangeOriginAgent, api.SourceChangeOriginUser, api.SourceChangeOriginExternal:
+	default:
+		return fmt.Errorf("source history: unknown origin %q", first.Origin)
+	}
 	for _, in := range inputs[1:] {
 		if in.ProjectID != first.ProjectID || in.BranchID != first.BranchID ||
 			in.Origin != first.Origin ||
@@ -551,25 +563,26 @@ func validateBatch(inputs []RecordInput) error {
 	return nil
 }
 
-func normalizedInput(in RecordInput) RecordInput {
+func normalizedInput(in RecordInput) (RecordInput, error) {
 	if in.TS.IsZero() {
 		in.TS = time.Now().UTC()
 	}
+	var defaultCause, defaultCapture string
+	switch in.Origin {
+	case api.SourceChangeOriginAgent:
+		defaultCause, defaultCapture = "agent_tool", "exact"
+	case api.SourceChangeOriginUser:
+		defaultCause, defaultCapture = "human_edit", "exact"
+	case api.SourceChangeOriginExternal:
+		defaultCause, defaultCapture = "external_observation", "observed"
+	default:
+		return RecordInput{}, fmt.Errorf("source history: unknown origin %q", in.Origin)
+	}
 	if in.Cause == "" {
-		switch in.Origin {
-		case api.SourceChangeOriginAgent:
-			in.Cause = "agent_tool"
-		case api.SourceChangeOriginUser:
-			in.Cause = "human_edit"
-		default:
-			in.Cause = "external_observation"
-		}
+		in.Cause = defaultCause
 	}
 	if in.CaptureQuality == "" {
-		in.CaptureQuality = "exact"
-		if in.Origin == api.SourceChangeOriginExternal {
-			in.CaptureQuality = "observed"
-		}
+		in.CaptureQuality = defaultCapture
 	}
 	if in.FromPath != "" && in.FromRootID == "" {
 		in.FromRootID = in.RootID
@@ -589,5 +602,5 @@ func normalizedInput(in RecordInput) RecordInput {
 	if in.AfterSize == 0 && in.After != nil {
 		in.AfterSize = int64(len(in.After))
 	}
-	return in
+	return in, nil
 }

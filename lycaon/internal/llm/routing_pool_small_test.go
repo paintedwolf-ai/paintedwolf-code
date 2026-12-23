@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	ollamaprovider "github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
@@ -128,7 +129,8 @@ func TestConfiguredContextCapSurvivesCatalogResolution(t *testing.T) {
 					local := []modelinfo.Entry{{ID: "model", ContextLength: tc.cap, MaxTokens: 1024}}
 					discovered := []modelinfo.Entry{{ID: "model", ContextLength: tc.advertised,
 						Capabilities: modelinfo.ModelCapabilities{Tools: modelinfo.Evidence(modelinfo.CapabilitySupported, "probe")}}}
-					key, _ := modelfeed.FeedKeyForKind(kind)
+					spec, _ := providerkind.Lookup(kind)
+					key := spec.FeedKey
 					doc := &modelfeed.Document{Providers: map[string]modelfeed.Provider{
 						key: {ID: key, Models: map[string]modelfeed.Model{"model": {
 							ID: "model", ToolCall: new(true), Modalities: modelfeed.Modalities{Output: []string{"text"}},

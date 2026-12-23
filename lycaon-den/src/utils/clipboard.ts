@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform } from "../platform/runtime.ts";
 
 /** Distinguishes an empty clipboard from an unreadable one. */
@@ -46,7 +47,7 @@ export async function readClipboardText(): Promise<ClipboardRead> {
  * reads the image for the person; elsewhere the paste event carries it.
  */
 export async function readClipboardImage(): Promise<File | null> {
-  if (!isTauriRuntime() || tauriPlatform() !== "linux") return null;
+  if (!isTauriRuntime() || tauriPlatform() !== TAURI_PLATFORM.LINUX) return null;
   const { invoke } = await import("@tauri-apps/api/core");
   let png: ArrayBuffer;
   try {

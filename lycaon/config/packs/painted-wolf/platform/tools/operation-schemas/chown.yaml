@@ -1,5 +1,6 @@
 tags: [filesystem]
 description: "Change file ownership within write scope."
+path_arguments: [paths]
 schema:
   type: object
   properties:

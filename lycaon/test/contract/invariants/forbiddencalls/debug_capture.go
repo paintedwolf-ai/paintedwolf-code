@@ -47,18 +47,19 @@ var debugSwitch = []invariants.Invariant{{
 	Name:    "debug-gates-delegate-to-the-chokepoint",
 	Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Enabled"), invariants.Func("internal/debugpaths", "FullDebugEnabled")},
 	Check: func(r *invariants.Run) {
-		enabled := r.FuncDecl("internal/debugpaths", "Enabled")
+		enabledDecl := r.Declaration("internal/debugpaths", "Enabled")
+		enabled := enabledDecl.Node.(*ast.FuncDecl)
 		honours := false
-		ast.Inspect(enabled.Body, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok && invariants.CalleeName(call) == "FullDebugEnabled" {
+		r.RefsTo(enabledDecl.File, enabled.Body, func(ref invariants.Reference) {
+			if ref.Use == invariants.RefCall {
 				honours = true
 			}
-			return !honours
-		})
+		}, invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "FullDebugEnabled"})
 		if !honours {
 			r.Report("debugpaths.Enabled must call FullDebugEnabled")
 		}
 		gates := 0
+		enabledTarget := invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/debugpaths", Name: "Enabled"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/observability") {
 			f.Funcs(func(fn *ast.FuncDecl) {
 				if fn.Recv != nil || !strings.HasSuffix(fn.Name.Name, "DebugEnabled") {
@@ -66,9 +67,11 @@ var debugSwitch = []invariants.Invariant{{
 				}
 				gates++
 				delegates := false
-				f.Calls(fn.Body, func(_ *ast.CallExpr, pkg, name string) {
-					delegates = delegates || pkg == "github.com/lycaon/lycaon/internal/debugpaths" && name == "Enabled"
-				})
+				r.RefsTo(f, fn.Body, func(ref invariants.Reference) {
+					if ref.Use == invariants.RefCall {
+						delegates = true
+					}
+				}, enabledTarget)
 				if !delegates {
 					r.ReportAt(fn.Pos(), "%s must return debugpaths.Enabled(...)", fn.Name.Name)
 				}
@@ -78,17 +81,23 @@ var debugSwitch = []invariants.Invariant{{
 	},
 }, {
 	// Debug toggles are read through debugpaths, never os.Getenv.
+	// Call-only: value uses (such as an injected lookup) have no argument to inspect.
 	Name:    "no-direct-debug-toggle-getenv",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/debugpaths", "FullDebugEnv")},
 	Check: func(r *invariants.Run) {
+		getenv := invariants.Identity{Pkg: "os", Name: "Getenv"}
 		for _, pkg := range r.TypedPackages("internal", "cmd", "pkg", "config") {
 			syntax := pkg.Syntax()
 			for i, f := range pkg.Files {
 				if invariants.Under(f, "internal/debugpaths") {
 					continue
 				}
-				f.Calls(syntax[i], func(call *ast.CallExpr, p, name string) {
-					if p != "os" || name != "Getenv" || len(call.Args) != 1 {
+				r.RefsTo(f, syntax[i], func(ref invariants.Reference) {
+					if ref.Use != invariants.RefCall {
+						return
+					}
+					call := ref.Node.(*ast.CallExpr)
+					if len(call.Args) != 1 {
 						return
 					}
 					tv := pkg.Info.Types[call.Args[0]]
@@ -99,7 +108,7 @@ var debugSwitch = []invariants.Invariant{{
 					if env == debugpaths.FullDebugEnv || strings.HasPrefix(env, "LYCAON_") && strings.HasSuffix(env, "_DEBUG") {
 						r.ReportAt(call.Pos(), "os.Getenv(%q); read it through debugpaths", env)
 					}
-				})
+				}, getenv)
 			}
 		}
 	},
@@ -178,12 +187,11 @@ var frontendText = []invariants.Invariant{{
 			`"/.lycaon"`, `'.lycaon'`, "~/.lycaon",
 			`"/.paintedwolfcode"`, `'.paintedwolfcode'`, "~/.paintedwolfcode",
 		}
+		userHomeDir := invariants.Identity{Pkg: "os", Name: "UserHomeDir"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/visual") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "os" && name == "UserHomeDir" {
-					r.ReportAt(sel.Pos(), "os.UserHomeDir; inject the artifacts directory")
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "os.UserHomeDir; inject the artifacts directory")
+			}, userHomeDir)
 			for _, needle := range needles {
 				if strings.Contains(string(f.Bytes()), needle) {
 					r.Report("%s hardcodes the home path %q; inject the artifacts directory", f.Rel, needle)

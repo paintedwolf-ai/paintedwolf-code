@@ -112,7 +112,7 @@ func TestCommandCompositionPreservesPublicationAfterAggregateFailure(t *testing.
 		if !errors.Is(reviewErr, refused) {
 			t.Errorf("second review did not refuse: %v", reviewErr)
 		}
-		if err := control.Record("refused-edit", toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.NoEffect}, true, true); err != nil {
+		if err := control.Record("refused-edit", toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}, true, true); err != nil {
 			t.Errorf("record refusal: %v", err)
 		}
 		if err := control.Exit(0); err == nil {

@@ -12,6 +12,7 @@ import {
   type PendingCheckpoint,
 } from "../checkpoint/checkpoint-model.ts";
 import { checkpointMetaFromPending } from "../checkpoint/approval-display.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export type ChatSpanBlock = {
   kind: "run";
@@ -123,7 +124,7 @@ function assistantAnchorForToolCall(
 ): Message | undefined {
   for (const msg of messages) {
     if (
-      msg.role === "assistant" &&
+      msg.role === MESSAGE_ROLE.ASSISTANT &&
       msg.tool_calls?.some((call) => call.id?.trim() === toolCallId)
     ) {
       return msg;
@@ -175,7 +176,7 @@ function latestAssistantAnchor(
 ): Message | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
-    if (msg?.role === "assistant") return msg;
+    if (msg?.role === MESSAGE_ROLE.ASSISTANT) return msg;
   }
   return undefined;
 }

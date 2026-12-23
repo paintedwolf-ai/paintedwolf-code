@@ -32,7 +32,7 @@ func TestWaitForAsyncTurnsForceCancelsAndBlocksUntilExit(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		<-ctx.Done()
@@ -92,7 +92,7 @@ func TestForgetSessionCancelsAndDrainsInFlightAsyncTurn(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(ctx context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		<-ctx.Done()
@@ -158,7 +158,7 @@ func TestSpawnAsyncTurnPanicDrainsTheRegistry(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		close(started)
 		panic("simulated turn panic")

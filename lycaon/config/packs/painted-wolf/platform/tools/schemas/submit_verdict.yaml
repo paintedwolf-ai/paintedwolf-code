@@ -4,6 +4,7 @@ description: >-
   Non-terminal verdicts re-loop within the cap. Terminal verdicts must cite observed
   evidence paths/handles in cited_evidence or fetched URLs in cited_urls.
   Invented references reject; non-terminal verdicts need no citations.
+path_arguments: []
 schema:
   type: object
   properties:
@@ -174,7 +175,7 @@ schema:
               disposition:
                 description: satisfied answers an obligation; covered or immaterial settles a gap; material_open or essential_open leaves work open.
                 type: string
-                enum: [satisfied, covered, immaterial, material_open, essential_open]
+                enum: [satisfied, covered, immaterial, material_open, essential_open] # codegen:CoverageDisposition
               reason:
                 description: Why the disposition holds.
                 type: string

@@ -20,7 +20,14 @@ import urllib.request
 
 RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 DEFAULT_USER_AGENT = "painted-wolf-code/1"
+PACKAGE_FILES = ("__init__.py", "download.py")
 _CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+
+
+def package_payload() -> tuple[tuple[str, Path], ...]:
+    """Return (relative_package_path, source_path) pairs for distributing ci_policy.download."""
+    package_dir = Path(__file__).resolve().parent
+    return tuple((f"ci_policy/{name}", package_dir / name) for name in PACKAGE_FILES)
 _RETRYABLE_ERRNOS = frozenset(
     code
     for name in (

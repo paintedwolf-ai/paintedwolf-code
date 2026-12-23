@@ -293,8 +293,14 @@ def bench(args):
     metadata = {"backend": args.backend, "source_pins": PINS, "command": command,
                 "build_receipt": build_receipt,
                 "orchestrator_sha256": file_digest(Path(__file__)),
-                "python_sources": {name: file_digest(Path(__file__).with_name(name))
-                                   for name in ("native_bench.py", "mlx_bench.py", "mapped_ple.py", "prompt.py", "pyproject.toml", "uv.lock")},
+                "python_sources": {
+                    path.name: file_digest(path)
+                    for path in sorted(Path(__file__).parent.iterdir())
+                    if path.is_file() and (
+                        (path.suffix == ".py" and not path.name.startswith("test_"))
+                        or path.name in {"pyproject.toml", "uv.lock"}
+                    )
+                },
                 "artifact_identity": args.artifact_identity, "reference_model_size": args.reference_model_size,
                 "platform": platform.platform(),
                 "machine": platform.machine(), "ple": args.ple, "input": str(input_path),

@@ -427,8 +427,8 @@ func newUA04Fixture(t *testing.T) ua04Fixture {
 	controlLinkFile := filepath.Join(base, "control-link.yaml")
 	testutil.FailErr(t, "symlink controlFile", os.Symlink(controlFile, controlLinkFile))
 
-	prevKey := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh", "~/.aws"} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(prevKey) })
+	prevKey := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{"~/.ssh", "~/.aws"}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(prevKey) })
 	prevCred := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/credentials"} })
 	t.Cleanup(func() { confine.SetCredentialStorePathsSource(prevCred) })
 

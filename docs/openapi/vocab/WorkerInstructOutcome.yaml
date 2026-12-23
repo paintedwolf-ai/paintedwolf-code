@@ -1,0 +1,10 @@
+# WorkerInstructOutcome — what an instruction to a worker did.
+name: WorkerInstructOutcome
+go_const_prefix: WorkerInstructOutcome
+description: >-
+  What an instruction to a worker did.
+values:
+  - id: queued
+    comment: means the instruction reaches the running round before its next model call.
+  - id: started
+    comment: means a new round started in the same conversation.

@@ -12,7 +12,7 @@ type comparisonTestFrame struct {
 	Complete bool
 }
 
-func frameForTest(t *testing.T, d *Document, offset, limit int, mode string) comparisonTestFrame {
+func frameForTest(t *testing.T, d *Document, offset, limit int, mode api.SourceComparisonDisplayMode) comparisonTestFrame {
 	t.Helper()
 	projection, err := d.Project(t.Context(), mode, nil, nil)
 	testutil.FailErr(t, "project comparison", err)

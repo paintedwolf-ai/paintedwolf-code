@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -47,7 +48,7 @@ func TestInvokeStillDeniesWhenToolNotListed(t *testing.T) {
 
 	err = policy.EvaluateInvoke(ctx, sessionRec, "plan_from_blueprint", nil)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("plan_from_blueprint in spec posture: err = %v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", err)
 	}
 	if err := policy.EvaluateInvoke(ctx, sessionRec, "read", map[string]any{"path": "README.md"}); err != nil {

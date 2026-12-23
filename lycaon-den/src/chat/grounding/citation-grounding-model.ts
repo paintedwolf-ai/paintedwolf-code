@@ -13,6 +13,7 @@ import {
   mapEvidenceRecord,
   type EvidenceRecordView,
 } from "./evidence-shape-model.ts";
+import { CITATION_GROUNDING_CHECK_STATUS } from "../../api/vocab.generated.ts";
 
 export type CitationGroundingOutcome = "traced" | "partial" | "evidence_optional";
 
@@ -89,7 +90,7 @@ export function citationGroundingCheckHadTraceableWork(
 ): boolean {
   // Lifecycle checks are outside citation audits.
   if (check.kind !== "citation") return false;
-  if (check.status !== "passed") return true;
+  if (check.status !== CITATION_GROUNDING_CHECK_STATUS.PASSED) return true;
   if ((check.matched?.length ?? 0) > 0) return true;
   if ((check.failed?.length ?? 0) > 0) return true;
   return !check.vacuous;
@@ -154,7 +155,7 @@ export function buildCitationGroundingView(
   const checks = evidenceOptional ? [] : (grounding.checks ?? []).map(mapCheck);
   const hadTraceableWork = citationGroundingHadTraceableWork(grounding);
   const hostAssembled = Boolean(grounding.host_assembled);
-  const failedCheck = checks.find((c) => c.status === "failed");
+  const failedCheck = checks.find((c) => c.status === CITATION_GROUNDING_CHECK_STATUS.FAILED);
   const headline = evidenceOptional
     ? GROUNDING_HEADLINE_EVIDENCE_OPTIONAL
     : !hadTraceableWork

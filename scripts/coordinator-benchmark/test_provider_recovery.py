@@ -9,7 +9,7 @@ import episode
 from progress import save
 from recovery import infrastructure_recovery
 from episode_runtime import RetainedProcessingExhausted
-from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, verify_retained_config
+from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, config_directory, verify_retained_config
 from progress import Progress
 from scheduler import dispatch, execution_policy
 
@@ -23,7 +23,8 @@ class ProviderRecoveryTests(unittest.TestCase):
                 run = pathlib.Path(temporary)
                 item = {'index': 0, 'model': 'candidate', 'case': 'operation'}
                 plan = {'models': [{'id': 'candidate', 'configuration': {}}]}
-                config = run / 'captures/episode-000/attempt-0000/capture/config'
+                capture = run / 'captures/episode-000/attempt-0000/capture'
+                config = config_directory(capture)
 
                 def execute(attempt, *unused):
                     config.mkdir(parents=True)
@@ -41,7 +42,7 @@ class ProviderRecoveryTests(unittest.TestCase):
                 kept = {entry.name for entry in config.iterdir()}
                 retained = {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS}
                 self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *retained} if state == 'execution_unknown' else retained)
-                verify_retained_config(config)
+                verify_retained_config(capture)
 
     def test_finalization_exhaustion_blocks_one_slot_without_replaying_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:

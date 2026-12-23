@@ -1,4 +1,4 @@
-import type { TranscriptItem } from "../projection/transcript-item-model.ts";
+import { TRANSCRIPT_ITEM_KIND_META, type TranscriptItem } from "../projection/transcript-item-model.ts";
 
 /** Last painted transcript line. */
 export type TranscriptDisplayTail = {
@@ -66,7 +66,7 @@ export function transcriptTailDelivery(
     next.key !== prev.key && next.itemCount > prev.itemCount
   );
   if (!appended) return "structural";
-  if (next.kind === "assistant" || next.kind === "draft") return "prose";
+  if (TRANSCRIPT_ITEM_KIND_META[next.kind].prose) return "prose";
   return "structural";
 }
 

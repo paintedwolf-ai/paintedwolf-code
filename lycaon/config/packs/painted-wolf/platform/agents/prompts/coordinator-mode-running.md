@@ -8,4 +8,4 @@ When `requires_isolation` is true, use isolated topology — shared-tree debate 
 
 Spot-check worker outcomes before synthesis or advance — envelopes route; they do not prove.
 
-{% endif %}The host adds run-context blocks (workflow state, roster, pack board) after the newest user message each turn — read them before acting. If you repeat the same completed host tool call with identical arguments, treat `DOOM_LOOP_REPEAT_WARN` and `DOOM_LOOP_REPEAT` seriously.
+{% endif %}The host adds run-context blocks (workflow state, roster, pack board) after the newest user message each turn — read them before acting.

@@ -25,7 +25,7 @@ func indexContext(context *api.SourceContext) contextIndex {
 
 // bind resolves abbreviations only within the supplied source context.
 func (index contextIndex) bind(ref api.NavigationReference) (api.NavigationReference, bool) {
-	qualified := strings.HasPrefix(ref.Mention, "@") || strings.Contains(ref.Mention, "://") || filepath.IsAbs(ref.Mention) || strings.HasPrefix(ref.Mention, "./")
+	qualified := strings.HasPrefix(ref.Mention, "@") || strings.HasPrefix(ref.Mention, "$") || strings.Contains(ref.Mention, "://") || filepath.IsAbs(ref.Mention) || strings.HasPrefix(ref.Mention, "./")
 	var matches []api.NavigationTarget
 	seenFiles := map[string]bool{}
 	for _, target := range index[path.Base(ref.Path)] {

@@ -21,8 +21,8 @@ func TestReleasePublicationBoundaryExcludesCandidateBytes(t *testing.T) {
 	version := "1.0.0-rc.1"
 	catalogPath := filepath.Join(dir, "candidate-catalog.json")
 	contractcheck.FailErr(t, "write candidate catalog", os.WriteFile(catalogPath, []byte(`{"schema_version":2,"platforms":[
-        {"updater_key":"darwin-aarch64","publication":"public","package_extensions":["dmg"],"updater_extension":"app.tar.gz"},
-        {"updater_key":"linux-aarch64","publication":"candidate","package_extensions":["deb"],"updater_extension":null}]}`), 0o644))
+        {"updater_key":"darwin-aarch64","goos":"darwin","publication":"public","package_extensions":["dmg"],"updater_extension":"app.tar.gz"},
+        {"updater_key":"linux-aarch64","goos":"linux","publication":"candidate","package_extensions":["deb"],"updater_extension":null}]}`), 0o644))
 	publicStem := "painted-wolf-code_v" + version + "_darwin-aarch64"
 	contractcheck.FailErr(t, "create audit input", os.Mkdir(filepath.Join(input, "opengrep"), 0o755))
 	audit := filepath.Join(input, "opengrep", publicStem+".json")
@@ -68,13 +68,13 @@ func TestReleasePublicationCollectsSharedInstallerUpdaterOnce(t *testing.T) {
 			dir := t.TempDir()
 			input, output := filepath.Join(dir, "input"), filepath.Join(dir, "output")
 			contractcheck.FailErr(t, "create audit input", os.MkdirAll(filepath.Join(input, "opengrep"), 0o755))
-			stem := "painted-wolf-code_v1.0.0_linux-x86_64"
+			stem := "painted-wolf-code_v1.0.0_windows-x86_64"
 			for _, suffix := range []string{extension, extension + ".sha256", extension + ".sig"} {
 				contractcheck.FailErr(t, "write artifact", os.WriteFile(filepath.Join(input, stem+"."+suffix), []byte(suffix), 0o644))
 			}
 			contractcheck.FailErr(t, "write audit", os.WriteFile(filepath.Join(input, "opengrep", stem+".json"), []byte(`{}`), 0o644))
 			catalog := filepath.Join(dir, "catalog.json")
-			row := map[string]any{"updater_key": "linux-x86_64", "publication": "public", "package_extensions": []string{extension}, "updater_extension": extension}
+			row := map[string]any{"updater_key": "windows-x86_64", "goos": "windows", "publication": "public", "package_extensions": []string{extension}, "updater_extension": extension}
 			writeCatalog := func(rows []map[string]any) {
 				t.Helper()
 				raw, err := json.Marshal(map[string]any{"schema_version": 2, "platforms": rows})
@@ -193,24 +193,41 @@ func TestReleaseMirrorRefusesWithdrawnIntentBeforeProviderAccess(t *testing.T) {
 			t.Fatalf("mirror ledger read requires the existing protected %s credential", name)
 		}
 	}
+	if mirror["SOURCE_SHA"] != "${{ needs.classify.outputs.source_sha }}" {
+		t.Fatalf("mirror notes require classified SOURCE_SHA, got %q", mirror["SOURCE_SHA"])
+	}
 	work := t.TempDir()
-	setup := `import json,pathlib,sys
+	setup := `import json,pathlib,subprocess,sys
 from scripts.verification_tests.distribution.release_provider_fixtures import Providers
 from scripts.release_distribution_contract.channels import select
 from update_keys import load_registry
 root,source=map(pathlib.Path,sys.argv[1:])
 key=root/'unused-disposable.key';key.write_bytes(b'fixture-only')
 p=Providers(root,source,load_registry(),key)
-plan=select('stable','1.2.3',1,'a'*40,read=lambda key:{'version':'1.2.2'} if key.startswith('updates/') else None)
+def git(*args):
+    return subprocess.check_output(['git',*args],cwd=p.controller,text=True).strip()
+git('init','-b','main')
+git('config','user.name','Release test')
+git('config','user.email','release@example.com')
+(p.controller/'CHANGELOG.md').write_text('## [1.2.3]\nSelected commit notes\n')
+git('add','CHANGELOG.md')
+git('commit','-m','Selected release commit')
+selected_sha=git('rev-parse','HEAD')
+(p.controller/'CHANGELOG.md').write_text('## [1.2.3]\nController commit notes\n')
+git('add','CHANGELOG.md')
+git('commit','-m','Later controller commit')
+(p.controller/'CHANGELOG.md').write_text('## [1.2.3]\nWorking tree notes\n')
+plan=select('stable','1.2.3',1,selected_sha,read=lambda key:{'version':'1.2.2'} if key.startswith('updates/') else None)
 (p.controller/'release-plan').mkdir()
 (p.controller/'release-plan/channel-plan.json').write_text(json.dumps(plan))
 for channel,value in plan['controls'].items():p.put('updates/'+channel+'/key-1/latest.json',json.dumps(value).encode())
 p.put('release-metadata/1.2.3/withdrawn.json',b'{"version":"1.2.3","withdrawn":true}')
-(p.controller/'CHANGELOG.md').write_text('## [1.2.3]\nFixture notes\n')
 gh=p.bin/'gh'
-gh.write_text('#!'+sys.executable+'\nimport json,pathlib,sys\np=pathlib.Path('+repr(str(root/'github-effects'))+')\nwith p.open("a") as out:out.write(json.dumps(sys.argv[1:])+"\\n")\nraise SystemExit(1 if "view" in sys.argv else 0)\n')
+gh.write_text('#!'+sys.executable+'\nimport json,pathlib,sys\np=pathlib.Path('+repr(str(root/'github-effects'))+')\nnotes=None\nif "--notes-file" in sys.argv:\n    idx=sys.argv.index("--notes-file")\n    if idx+1 < len(sys.argv):\n        notes=pathlib.Path(sys.argv[idx+1]).read_text()\nwith p.open("a") as out:out.write(json.dumps({"argv":sys.argv[1:],"notes":notes})+"\\n")\nraise SystemExit(1 if "view" in sys.argv else 0)\n')
 gh.chmod(0o700)
-print(json.dumps(p.environment))`
+env=dict(p.environment)
+env['SOURCE_SHA']=selected_sha
+print(json.dumps(env))`
 	command := exec.Command("python3", "-c", setup, work, root)
 	command.Dir = root
 	command.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "scripts"))
@@ -245,5 +262,10 @@ print(json.dumps(p.environment))`
 	calls, err := os.ReadFile(filepath.Join(work, "github-effects"))
 	if err != nil || !strings.Contains(string(calls), `"create"`) {
 		t.Fatalf("positive control must reach the existing mirror mutation: %v\n%s", err, calls)
+	}
+	if !strings.Contains(string(calls), "Selected commit notes") ||
+		strings.Contains(string(calls), "Controller commit notes") ||
+		strings.Contains(string(calls), "Working tree notes") {
+		t.Fatalf("positive control must deliver notes from SOURCE_SHA, not controller or working tree:\n%s", calls)
 	}
 }

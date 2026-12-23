@@ -28,6 +28,7 @@ type TranscriptStore interface {
 }
 type Transcript interface {
 	Append(context.Context, string, ...api.Message) error
+	AppendWorkerNotice(context.Context, string, api.Message, api.WorkerResultRef) (api.Message, error)
 }
 type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState
@@ -77,6 +78,7 @@ type Service struct {
 	kicks           *kick.KickEngine
 	anchors         *anchor.Bus
 	onKickAdmitted  func(ctx context.Context, sessionID, kickID, subject, receiptID string)
+	canResumeWait   func(sessionID string) bool
 }
 
 func New(sessionStore Sessions, transcriptStore TranscriptStore, transcript Transcript, state CycleState, rounds RoundNotices, closure Closure) *Service {
@@ -101,3 +103,8 @@ func (m *Service) SetRejectFormatter(formatter *guidance.StaticRejectFormatter) 
 	m.rejectFmt = formatter
 }
 func (m *Service) SetRenderer(renderer *oar.Renderer) { m.renderer = renderer }
+func (m *Service) SetCanResumeWait(fn func(sessionID string) bool) {
+	if m != nil {
+		m.canResumeWait = fn
+	}
+}

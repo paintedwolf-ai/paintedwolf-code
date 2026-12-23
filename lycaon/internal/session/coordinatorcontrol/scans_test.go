@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -61,6 +62,18 @@ func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T
 
 func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 	setupanchor.Install()
+	terminal := api.CodeScanStatusTerminalValues()
+	if len(terminal) == 0 {
+		t.Fatal("no terminal scan delivery can discharge a wait")
+	}
+	for _, status := range terminal {
+		t.Run(string(status), func(t *testing.T) {
+			verifyScanWake(t, status)
+		})
+	}
+}
+
+func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -69,8 +82,10 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
-				QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+				QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
 			}
 		},
 	})
@@ -83,6 +98,7 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerScanDone},
 		nil,
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldExplicitWait,
 	)
 
 	var watched []string
@@ -101,12 +117,21 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 			return true
 		},
 	}
+	for _, status := range append(api.CodeScanStatusActiveValues(), "", "future") {
+		scans.Finished(t.Context(), api.CodeScan{ID: "scan-1", Status: status})
+		if !loop.Waits.IsSleeping("sleeping-sess") || len(watched) != 0 {
+			t.Fatalf("scan status %q consumed a wait or notified %v", status, watched)
+		}
+	}
 	scans.Finished(t.Context(), api.CodeScan{
 		ID:            "scan-1",
-		Status:        api.CodeScanStatusComplete,
+		Status:        terminal,
 		Categories:    []api.ScanCategory{"security"},
 		FindingsCount: 2,
 	})
+	if loop.Waits.IsSleeping("sleeping-sess") {
+		t.Fatal("terminal delivery left the subscribed session asleep")
+	}
 	if !reflect.DeepEqual(watched, []string{"watch-sess"}) {
 		t.Fatalf("watched scan sessions = %v, want [watch-sess]", watched)
 	}

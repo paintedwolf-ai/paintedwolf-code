@@ -6,9 +6,7 @@ import type {
   ItemWindowDropPosition,
 } from "../../platform/windows/item-windows.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { SECURITY_SCANNERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
-import type { SettingsSection } from "../../settings/settings-nav-model.ts";
 import type { StageBack } from "../shell/StageBackChip.tsx";
 import { ProjectFilesView } from "../../files/components/ProjectFilesView.tsx";
 import { ProjectArtifactsView } from "../project/ProjectArtifactsView.tsx";
@@ -31,6 +29,7 @@ import {
   StageSearchIcon,
   StageSecurityIcon,
 } from "./stage-icons.tsx";
+import type { ContextNavItemId, SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 export type StageFeatureFlags = {
   securityScannersEnabled: boolean;

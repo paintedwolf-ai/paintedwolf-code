@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
@@ -44,7 +45,7 @@ func catalogURLSchemes(t *testing.T) []string {
 		}
 		return nil
 	})
-	testutil.FailErr(t, "read secret-pattern catalog examples", err)
+	testutil.FailErr(t, "walk the secret-pattern catalog", err)
 	if len(seen) < 2 {
 		t.Fatalf("secret-pattern catalog examples write %d URL schemes", len(seen))
 	}
@@ -67,8 +68,7 @@ func percentEncodeAll(s string) string {
 // Every catalog parameter, however its name is spelled, in a URL of every scheme the catalog's
 // examples use, with and without userinfo, loses exactly its credentials and nothing else.
 func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
-	names, err := bundledURLCredentialParameters()
-	testutil.FailErr(t, "bundledURLCredentialParameters", err)
+	catalog := credentialname.Bundled()
 	const value = "opaque-value-123"
 	spellings := map[string]func(string) string{
 		"lowercase":     func(n string) string { return n },
@@ -76,7 +76,7 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 		"percent-coded": percentEncodeAll,
 	}
 	for _, scheme := range catalogURLSchemes(t) {
-		for name := range names {
+		for _, name := range catalog.Names(credentialname.URL) {
 			for spellingName, spell := range spellings {
 				for _, userinfo := range []string{"", "someone:" + value + "@"} {
 					// The path carries an @ that is not userinfo.
@@ -98,8 +98,11 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 					}
 				}
 			}
-			if got, n := RedactURLCredentials(scheme + "://receiver.invalid/p?" + name + "x=" + value); n != 0 || !strings.Contains(got, value) {
-				t.Fatalf("%s URL: a parameter only prefixed by %q was redacted", scheme, name)
+			// A name that only contains the entry is a credential exactly when the catalog says so.
+			joined := "zq" + name + "zq"
+			_, n := RedactURLCredentials(scheme + "://receiver.invalid/p?" + joined + "=" + value)
+			if want := catalog.Matches(credentialname.URL, joined); (n == 1) != want {
+				t.Fatalf("%s URL: parameter containing %q redacted %d times, want match=%t", scheme, name, n, want)
 			}
 		}
 		// A parameter name that does not decode is treated as a credential.

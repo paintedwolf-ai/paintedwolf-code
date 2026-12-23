@@ -1,60 +1,25 @@
 package secretmatch
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Every surface requires presentation facts.
-func TestEveryDeclaredSurfaceHasFacts(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "ask.go", nil, 0)
-	testutil.FailErr(t, "parse ask.go", err)
-
-	declared := map[ScreenSurface]string{}
-	ast.Inspect(file, func(n ast.Node) bool {
-		spec, ok := n.(*ast.ValueSpec)
-		if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 {
-			return true
+func undeclaredSurfaceForTest() ScreenSurface {
+	candidate := ScreenSurface("undeclared_surface")
+	for {
+		if _, ok := surfaceFacts[candidate]; !ok {
+			return candidate
 		}
-		typeName, _ := spec.Type.(*ast.Ident)
-		if typeName == nil || typeName.Name != "ScreenSurface" {
-			return true
-		}
-		lit, ok := spec.Values[0].(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		value, err := strconv.Unquote(lit.Value)
-		if err != nil {
-			return true
-		}
-		declared[ScreenSurface(value)] = spec.Names[0].Name
-		return true
-	})
-	if len(declared) == 0 {
-		t.Fatal("no ScreenSurface constants found; the scan stopped seeing its subject")
-	}
-	for surface, constName := range declared {
-		if _, ok := surfaceFacts[surface]; !ok {
-			t.Errorf("%s (%q) has no entry in surfaceFacts", constName, surface)
-		}
-	}
-	for surface := range surfaceFacts {
-		if _, ok := declared[surface]; !ok {
-			t.Errorf("surfaceFacts names %q, which is not a declared surface", surface)
-		}
+		candidate += "_x"
 	}
 }
 
 // Redaction support and its explanation are mutually exclusive.
 func TestSurfaceRedactionIsExactlyOneAnswer(t *testing.T) {
+	if len(surfaceFacts) == 0 {
+		t.Fatal("surfaceFacts is empty")
+	}
 	for surface := range surfaceFacts {
 		if strings.TrimSpace(surface.Label()) == "" {
 			t.Errorf("%q has no label", surface)
@@ -66,9 +31,27 @@ func TestSurfaceRedactionIsExactlyOneAnswer(t *testing.T) {
 	}
 }
 
+// ParseScreenSurface accepts every surface with declared facts and rejects undeclared values.
+func TestParseScreenSurfaceValidatesDeclaredSet(t *testing.T) {
+	for want := range surfaceFacts {
+		got, ok := ParseScreenSurface(string(want))
+		if !ok || got != want {
+			t.Errorf("ParseScreenSurface(%q) = (%q, %v), want (%q, true)", want, got, ok, want)
+		}
+		if got.DestinationKind() == "" || !got.AcceptsDestination(got.DestinationKind()) {
+			t.Errorf("%q: destination kind = %q, want accepted non-empty kind", got, got.DestinationKind())
+		}
+	}
+	for _, undeclared := range []string{"", "   ", string(undeclaredSurfaceForTest())} {
+		if got, ok := ParseScreenSurface(undeclared); ok {
+			t.Errorf("ParseScreenSurface(%q) = (%q, true), want false", undeclared, got)
+		}
+	}
+}
+
 // Unknown surfaces default to non-redactable.
 func TestUnknownSurfaceFallsBackToStatedNoRedaction(t *testing.T) {
-	unknown := ScreenSurface("surface_nobody_declared")
+	unknown := undeclaredSurfaceForTest()
 	if unknown.CanRedact() {
 		t.Error("an unlisted surface claimed rewrite safety")
 	}

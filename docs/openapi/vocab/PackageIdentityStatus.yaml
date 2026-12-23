@@ -1,0 +1,15 @@
+# PackageIdentityStatus — registry identity the host resolved for a package target.
+name: PackageIdentityStatus
+go_const_prefix: PackageIdentity
+go_file: package_identity_status_ids.generated.go
+description: >-
+  Registry identity the host resolved for a package target.
+values:
+  - id: resolved
+    comment: names the exact published version.
+  - id: not_found
+    comment: means the registry has no such package or version.
+  - id: unavailable
+    comment: means the registry could not be asked.
+  - id: unsupported
+    comment: means the host does not resolve identity for this package system.

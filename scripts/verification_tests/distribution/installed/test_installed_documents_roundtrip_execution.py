@@ -225,6 +225,17 @@ class RoundtripTests(unittest.TestCase):
                 documents.visual_roundtrip({}, True)
             trip.app.stop.assert_called_once_with()
 
+        for verify_redaction in (True, False):
+            with self.subTest(verify_redaction=verify_redaction), Roundtrip() as trip:
+                def swap_source(*args, **kwargs):
+                    (trip.turn.workspace / 'fixture.svg').write_bytes(b'<svg/>')
+                    return [{'tool': 'view_image'}]
+
+                trip.turn.wait.side_effect = swap_source
+                with self.assertRaises(ValueError):
+                    documents.visual_roundtrip({}, verify_redaction)
+                trip.mocks[7].assert_not_called()
+
     def test_wait_timeout_preserves_redacted_send_observations(self):
         with Roundtrip() as trip:
             err = CaseUnavailable('timeout')
@@ -525,7 +536,7 @@ class ReadPixelsTests(unittest.TestCase):
                 documents._png_to_pgm(good_1x1)
 
     def test_positive_canary_control_fails_on_loss_of_ocr_sensitivity_and_never_logs_raw_canary(self):
-        fixture_svg = documents.SVG.format(documents.SECRET).encode()
+        fixture_svg = documents.CANARY_SVG
         header = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n'
 
         def _fake_tsv(text: str) -> dict:

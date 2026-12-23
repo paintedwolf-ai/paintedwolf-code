@@ -134,7 +134,7 @@ def materialize_fixture(bundle: dict[str, Any], project_dir: pathlib.Path) -> di
     project_dir.mkdir(parents=True, exist_ok=True)
     for rel, content in bundle["fixture_files"].items():
         target = (project_dir / rel).resolve()
-        if not str(target).startswith(str(project_dir)):
+        if not target.is_relative_to(project_dir):
             raise ValueError(f"fixture path escapes project root: {rel}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(str(content), encoding="utf-8")

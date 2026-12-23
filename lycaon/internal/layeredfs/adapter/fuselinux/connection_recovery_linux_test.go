@@ -49,27 +49,43 @@ func TestProvenDeadServerWedgedOnItsOwnMountAbortsOnlyItsConnection(t *testing.T
 	testutil.FailErr(t, "stdin", err)
 	defer func() { _ = stdin.Close() }()
 	testutil.FailErr(t, "start engine", engine.Start())
-	waited := make(chan error, 1)
 	var mountPath string
-	if _, err := fmt.Fscanf(stdout, "%s\n", &mountPath); err != nil {
-		t.Fatalf("engine did not report its mount: %v", err)
-	}
-	go func() { waited <- engine.Wait() }()
-	var connection string
+	_, scanErr := fmt.Fscanf(stdout, "%s\n", &mountPath)
+	waited := make(chan struct{})
+	go func() {
+		_ = engine.Wait()
+		close(waited)
+	}()
+	var abort *os.File
 	t.Cleanup(func() {
 		_ = engine.Process.Kill()
-		// A failed test still ends its own wedged connection, or the zombie outlives the run.
-		if connection != "" {
-			_ = os.WriteFile(filepath.Join("/sys/fs/fuse/connections", connection, "abort"), []byte("1"), 0o200)
+		if abort != nil {
+			// The connection number may already identify a different mount.
+			_, _ = abort.WriteString("1")
+			_ = abort.Close()
 		}
-		_ = exec.Command("fusermount3", "-u", "-z", "--", mountPath).Run()
+		if mountPath != "" {
+			_ = exec.Command("fusermount3", "-u", "-z", "--", mountPath).Run()
+		}
+		select {
+		case <-waited:
+		case <-time.After(time.Minute):
+			t.Error("wedged engine did not exit during cleanup")
+		}
 	})
+	testutil.FailErr(t, "read engine mount", scanErr)
 
 	recorded, err := adapter.LoadRecordedConnections(filepath.Join(runtimeRoot, "view-wedged"))
 	if err != nil || len(recorded) != 1 || recorded[0].DevMajorMinor == "" {
 		t.Fatalf("recorded connections: %+v err=%v", recorded, err)
 	}
-	_, connection, _ = strings.Cut(recorded[0].DevMajorMinor, ":")
+	// Pin the control file before the helper can wedge. A failure before this
+	// point can still stop the helper without aborting any connection.
+	_, connection, _ := strings.Cut(recorded[0].DevMajorMinor, ":")
+	abort, err = os.OpenFile(filepath.Join("/sys/fs/fuse/connections", connection, "abort"), os.O_WRONLY, 0)
+	testutil.FailErr(t, "pin connection abort file", err)
+	_, err = stdin.Write([]byte{1})
+	testutil.FailErr(t, "start wedged requests", err)
 	waitFor(t, "two parked requests", func() bool { return waitingRequests(recorded[0].DevMajorMinor) >= 2 })
 
 	adp := fuselinux.New(fuselinux.Config{})
@@ -83,6 +99,8 @@ func TestProvenDeadServerWedgedOnItsOwnMountAbortsOnlyItsConnection(t *testing.T
 	if err != nil || settled.Disposition != adapter.ConnectionDetached || !settled.ConnectionAborted {
 		t.Fatalf("settle wedged engine: %+v err=%v", settled, err)
 	}
+	_ = abort.Close()
+	abort = nil
 	select {
 	case <-waited:
 	case <-time.After(time.Minute):
@@ -119,6 +137,10 @@ func runWedgedEngine(t *testing.T) {
 	file, err := os.Open(filepath.Join(view.PrimaryWorkPath, "f"))
 	testutil.FailErr(t, "open", err)
 	fmt.Println(view.PrimaryWorkPath)
+	var start [1]byte
+	if _, err := io.ReadFull(os.Stdin, start[:]); err != nil {
+		os.Exit(0)
+	}
 	go func() { _ = os.WriteFile(filepath.Join(view.PrimaryWorkPath, "other"), []byte("x"), 0o644) }()
 	// The write must hold the only worker first, or the fsync is simply answered.
 	<-parked

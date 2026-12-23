@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
@@ -29,7 +30,7 @@ func TestOpenBreakerKeepsRedactedCallUndispatched(t *testing.T) {
 	fixture.Access.ToolCallID = "history"
 	meta := fixture.Put(t, "test", "fixture-value", secretcap.ScopeChat, secretcap.OriginGenerated)
 	resolution := fixture.Resolve(t, map[string]any{"term": meta.Reference})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(fixture.Fingerprinter)
 	runtime.Calls.SetSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
@@ -37,7 +38,7 @@ func TestOpenBreakerKeepsRedactedCallUndispatched(t *testing.T) {
 	})
 	ctx := secretcap.WithResolution(t.Context(), resolution)
 	_, err = runtime.Calls.CallTool(ctx, CallScope{}, "tracker", "search_issues", resolution.Arguments)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != MCPTransportUnavailableCode {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.McpTransportUnavailable {
 		t.Fatalf("expected unavailable transport, got %v", err)
 	}
 	resolution.Finish(ctx)

@@ -99,3 +99,60 @@ describe("shell navigation sink lifetime", () => {
     expect(stopItems).toHaveBeenCalledOnce(); expect(stopWorkspace).toHaveBeenCalledOnce();
   });
 });
+
+it("admits the latest Activity link before publishing focus or changing the shell project", async () => {
+  const { ownActivityDraft } = await import("../../platform/navigation/activity-navigation.ts");
+  const { openRunningStage, activityFocusRequest, resetOpenRunningForTests } =
+    await import("../../platform/navigation/open-running.ts");
+  const { setConfirmDestructivePresenter } = await import("../../platform/interaction/confirm-dialog.ts");
+  resetOpenRunningForTests();
+  const shell = createShellStore("connected");
+  shell.commitStageScope({ projectId: "project", sessionId: "session" });
+  seams.itemMirror.mockResolvedValue(() => {});
+  seams.workspaceMirror.mockResolvedValue(() => {});
+  const switchProject = vi.fn();
+  const view = render(() => {
+    installShellNavigationSinks({
+      shell, appStore: createAppStore(), projects: { byId: vi.fn() } as never, activeChat: () => null,
+      openStageWithPlacement: vi.fn(), openSearch: vi.fn(), openNotificationSession: vi.fn(),
+      revealConversation: vi.fn(async () => true), resumeSession: vi.fn(async () => undefined),
+      openWorkers: vi.fn(), closeSearch: vi.fn(), closeCrossbar: vi.fn(), setNav: vi.fn(), openSettings: vi.fn(),
+      selectContextSection: vi.fn(), showNoProviderBanner: () => false, openRunningForProject: switchProject,
+    });
+    return null;
+  });
+  const discard = vi.fn();
+  const draft = ownActivityDraft("project", () => true, discard);
+  let decide!: (approved: boolean) => void;
+  const ask = vi.fn(() => new Promise<boolean>(resolve => { decide = resolve; }));
+  const stop = setConfirmDestructivePresenter(ask);
+  try {
+    openRunningStage({ projectId: "other", watchId: "one" });
+    expect(switchProject).not.toHaveBeenCalled();
+    expect(activityFocusRequest()).toBeNull();
+    decide(false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(discard).not.toHaveBeenCalled();
+    expect(switchProject).not.toHaveBeenCalled();
+
+    draft.submitting();
+    openRunningStage({ projectId: "earlier", createNew: true });
+    openRunningStage({ projectId: "later", watchId: "two" });
+    expect(ask).toHaveBeenCalledTimes(1);
+    draft.failed();
+    openRunningStage({ projectId: "final", sessionId: "target" });
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(activityFocusRequest()).toBeNull();
+    decide(true);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(switchProject).toHaveBeenCalledExactlyOnceWith("final");
+    flush();
+    expect(discard).toHaveBeenCalledOnce();
+    expect(activityFocusRequest()).toMatchObject({ projectId: "final", sessionId: "target", serial: 1 });
+  } finally {
+    stop();
+    draft.retire();
+    view.unmount();
+    resetOpenRunningForTests();
+  }
+});

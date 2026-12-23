@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import { errorOf, isLoaded, isResolved } from "./load-state.ts";
 import { createProjectsStore, type SseBus } from "./projects-store.ts";
 import { wireProject } from "../api/mocks/project-fixture.ts";
+import { readFileBufferSource } from "../files/source/files-source-read.ts";
+import { applySourceChangesEvent } from "../files/source/source-events.ts";
+import { chatLocationsEpoch } from "../files/source/chat-locations.ts";
 
 function createBus(): { bus: SseBus; emit: (ev: any) => void } {
   let cb: ((ev: any) => void) | undefined;
@@ -191,6 +194,69 @@ describe("projects-store", () => {
     expect(getAppStateSnapshot().cachedProjects?.map((p) => p.id)).toEqual(["p2"]);
   });
 
+  it("reconciles outside root registration across cached, refreshed, and removed projects", async () => {
+    const { outsideRootId } = await import("../files/source/outside-namespace.ts");
+    const { bus } = createBus();
+    const store = createProjectsStore(() => null, bus);
+    store.seedFromSnapshot([
+      {
+        id: "p-cached-drop",
+        name: "Cached Drop",
+        roots: [
+          {
+            id: "r-drop",
+            path: "/drop",
+            label: "drop",
+            is_primary: true,
+            added_at: "2025-01-01T00:00:00Z",
+            kind: "attached",
+          },
+        ],
+        outside_root_id: "out-cached-drop",
+        roots_generation: 0,
+        session_count: 0,
+        starred: false,
+        is_draft: false,
+        promotion: null,
+        last_opened_at: "2025-01-01T00:00:00Z",
+        created_at: "2025-01-01T00:00:00Z",
+      },
+      {
+        id: "p-refresh",
+        name: "Refresh",
+        roots: [
+          {
+            id: "r-refresh",
+            path: "/refresh",
+            label: "refresh",
+            is_primary: true,
+            added_at: "2025-01-01T00:00:00Z",
+            kind: "attached",
+          },
+        ],
+        outside_root_id: "out-cached-old",
+        roots_generation: 0,
+        session_count: 0,
+        starred: false,
+        is_draft: false,
+        promotion: null,
+        last_opened_at: "2025-01-02T00:00:00Z",
+        created_at: "2025-01-01T00:00:00Z",
+      },
+    ]);
+    expect(outsideRootId("p-cached-drop")).toBe("out-cached-drop");
+    expect(outsideRootId("p-refresh")).toBe("out-cached-old");
+
+    store.load([
+      { ...wireProject("/refresh", "p-refresh"), outside_root_id: "out-host-new" },
+    ]);
+    expect(outsideRootId("p-cached-drop")).toBeUndefined();
+    expect(outsideRootId("p-refresh")).toBe("out-host-new");
+
+    store.drop("p-refresh");
+    expect(outsideRootId("p-refresh")).toBeUndefined();
+  });
+
   it("a failed hydrate records the error instead of settling an empty registry", async () => {
     const { bus } = createBus();
     const client = {
@@ -210,6 +276,38 @@ describe("projects-store", () => {
     const store = createProjectsStore(() => null, bus);
     await store.hydrate();
     expect(store.state.registry.state).toBe("error");
+  });
+
+  it("seeds outsideRootId from loaded project metadata so outside reads and events work before workspace settles", async () => {
+    const { bus } = createBus();
+    const store = createProjectsStore(() => null, bus);
+    const projectId = "p-outside-seed-before-workspace";
+    const outsideId = "outside-root-before-workspace";
+    store.load([{ ...wireProject("/a", projectId), outside_root_id: outsideId }]);
+
+    const getProjectSource = vi.fn().mockResolvedValue({
+      file_id: "file-99", version_id: "v1", workspace_id: "ws-1", workspace_kind: "project",
+      root_id: outsideId, path: "tmp/a.txt", content: "hi", over_limit: false, binary: false,
+      size_bytes: 2, encoding: "utf-8", sha256: "abc", writable: true,
+    });
+    const client = stubClient({ getProjectSource });
+    await readFileBufferSource(client, projectId, {
+      rootId: outsideId, path: "tmp/a.txt", fileId: "file-99", encoding: "utf-8", jobId: undefined,
+    });
+    expect(getProjectSource).toHaveBeenCalledWith(projectId, "tmp/a.txt", expect.objectContaining({
+      rootId: outsideId,
+      fileId: "file-99",
+    }));
+
+    const beforeEpoch = chatLocationsEpoch(projectId);
+    applySourceChangesEvent({
+      project_id: projectId,
+      workspace_id: "ws-1",
+      workspace_kind: "project",
+      resync: false,
+      changes: [{ root_id: outsideId, path: "tmp/a.txt", op: "write", origin: "agent", changed_at: "2026-10-11T00:00:00Z" }],
+    });
+    expect(chatLocationsEpoch(projectId)).toBe(beforeEpoch + 1);
   });
 });
 

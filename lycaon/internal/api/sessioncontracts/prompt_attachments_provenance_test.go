@@ -37,7 +37,7 @@ func TestPromptContentPartsKeepUserAndExternalBoundaries(t *testing.T) {
 	}
 	if parts[1].Origin != wire.MessageOriginHost || parts[1].Authority != wire.ContentAuthoritySystem ||
 		parts[1].TrustTier != wire.ContentTrustTierTrusted ||
-		parts[1].Source != promptattach.SubjectBindingSource ||
+		parts[1].Source != wire.ContentSourceAttachmentSubjectBinding ||
 		!strings.Contains(parts[1].Content, "notes.txt") ||
 		!strings.Contains(parts[1].Content, "src/main.go") {
 		t.Fatalf("subject binding part = %+v", parts[1])

@@ -16,6 +16,7 @@ import { fetchHealth, getBackendConnection } from "./backend.ts";
 import { isTauriRuntime } from "../runtime.ts";
 import { noteHealthResponse, noteStoreRevision } from "./health.ts";
 import type { ConnectionHost } from "./connection-host.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 type ReconcilePorts = {
   shell(): ShellStore | null;
   projects(): ProjectsStore | null;
@@ -76,13 +77,14 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     ports.shell()?.clearToHome();
     void persistAppStateInBackground({
       lastActiveProjectId: undefined,
+      lastActiveSessionId: undefined,
       lastSessionSnapshot: undefined,
       cachedProjects: undefined,
     });
   }
 
   function isProjectNotFound(err: unknown): boolean {
-    return err instanceof LycaonApiError && err.code === "project_not_found";
+    return err instanceof LycaonApiError && err.code === API_ERROR_CODE.PROJECT_NOT_FOUND;
   }
 
   /** Re-fetch the active shell project when a listProjects snapshot omitted it. */

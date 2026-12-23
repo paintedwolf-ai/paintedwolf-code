@@ -278,7 +278,7 @@ describe("guarded coordinator turn replay", () => {
       role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
       content: "",
       visibility: "transcript",
-      draft_status: "committed",
+      draft_status: "step",
       created_at: "t1",
       tool_calls: [
         {
@@ -337,7 +337,7 @@ describe("guarded coordinator turn replay", () => {
       content: "",
       kind: "draft",
       visibility: "transcript",
-      draft_status: "committed",
+      draft_status: "step",
       created_at: "t4",
       tool_calls: [
         {
@@ -480,7 +480,7 @@ describe("guarded coordinator turn replay", () => {
       content: "The web-researcher failed. I will retry it.",
       kind: "draft",
       visibility: "transcript",
-      draft_status: "committed",
+      draft_status: "step",
       seq: 2,
       created_at: "t1",
       tool_calls: [{ id: "call_task", name: "task", args: { agent_type: "web-researcher" } }],

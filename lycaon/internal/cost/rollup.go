@@ -17,7 +17,7 @@ type UnknownCalls struct {
 
 // buildCostSummary totals rows already attributed by the query.
 func buildCostSummary(evts []UsageEvent, unknown UnknownCalls) api.CostSummary {
-	var coordEvents, workerEvents, summarizerEvents []UsageEvent
+	var coordEvents, workerEvents, summarizerEvents, refreshEvents []UsageEvent
 	for _, evt := range evts {
 		switch normalizeCaller(evt.Caller) {
 		case CallerCoordinator:
@@ -26,12 +26,15 @@ func buildCostSummary(evts []UsageEvent, unknown UnknownCalls) api.CostSummary {
 			summarizerEvents = append(summarizerEvents, evt)
 		case CallerWorker:
 			workerEvents = append(workerEvents, evt)
+		case CallerCacheRefresh:
+			refreshEvents = append(refreshEvents, evt)
 		}
 	}
 	coordinator := breakdownFromEvents(coordEvents)
 	workers := breakdownFromEvents(workerEvents)
 	summarizer := breakdownFromEvents(summarizerEvents)
-	total := mergeBreakdowns(coordinator, workers, summarizer)
+	refresh := breakdownFromEvents(refreshEvents)
+	total := mergeBreakdowns(coordinator, workers, summarizer, refresh)
 
 	out := api.CostSummary{
 		EstimatedNanoUsd: total.EstimatedNanoUsd,
@@ -41,7 +44,10 @@ func buildCostSummary(evts []UsageEvent, unknown UnknownCalls) api.CostSummary {
 		Summarizer:       summarizer,
 		CacheSavings:     total.CacheSavings,
 	}
-	allEvents := append(append(append([]UsageEvent{}, coordEvents...), workerEvents...), summarizerEvents...)
+	if len(refreshEvents) > 0 {
+		out.CacheRefresh = &refresh
+	}
+	allEvents := append(append(append(append([]UsageEvent{}, coordEvents...), workerEvents...), summarizerEvents...), refreshEvents...)
 	applyPricingProvenance(&out, allEvents)
 	out.UnpricedTokens = unpricedTokens(allEvents)
 	out.UnknownCalls = unknown.Total
@@ -183,5 +189,6 @@ func CostEventFromSummary(summary api.CostSummary) api.CostEvent {
 		Coordinator:      summary.Coordinator,
 		Workers:          summary.Workers,
 		Summarizer:       summary.Summarizer,
+		CacheRefresh:     summary.CacheRefresh,
 	}
 }

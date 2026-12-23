@@ -128,7 +128,7 @@ func contextStop(ctx context.Context) (string, error) {
 		cause = errors.Join(ctx.Err(), cause)
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return "deadline", cause
+		return ReasonDeadline, cause
 	}
-	return "canceled", cause
+	return ReasonCanceled, cause
 }

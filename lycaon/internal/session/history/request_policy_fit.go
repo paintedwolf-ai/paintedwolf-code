@@ -93,6 +93,6 @@ func (m *Service) fitPolicyFrame(ctx context.Context, sess *api.Session, recall 
 		return req, false, nil
 	}
 	req.Messages = selectMessages()
-	fitted, err := m.fitRequest(ctx, sess, rows, req, budgets, nil)
+	fitted, err := m.fitRequest(ctx, sess, rows, req, budgets, nil, false)
 	return fitted, true, err
 }

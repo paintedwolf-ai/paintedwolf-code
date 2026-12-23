@@ -156,12 +156,14 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		SecurityScannersEnabled: scannersEnabled,
 		Checkpoints:             b.sessions.Checkpoints,
 		WorkerTasks:             b.workerRuntime.Tasks,
+		WorkerState:             b.sessions.Manager.Workers.State,
 		Agents:                  b.agents.Registry,
 		Postures:                b.agents.Postures,
 		EffectiveCatalog:        b.catalog.Effective,
 		ProjectSettingsGate:     b.settings.ProjectSurfaceGate(projectcontrib.SurfaceProjectSettings, b.storage.Projects),
 		SourceVerifyPassed:      b.sessions.Manager.Verification.WorkflowSourceVerifyPassed,
 		DeliveryReported:        b.sessions.Manager.Runner.Transcript.DeliveredWorkflowPhase,
+		PolicyCodes:             &b.sessions.Manager.Catalog,
 	})
 	if err != nil {
 		return err

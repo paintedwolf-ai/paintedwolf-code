@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
@@ -165,7 +166,7 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 		"acknowledge_results": []any{foreignHandle},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "PROGRESS_RESULT_HANDLE_UNKNOWN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ProgressResultHandleUnknown {
 		t.Fatalf("foreign handle err = %v, want PROGRESS_RESULT_HANDLE_UNKNOWN", err)
 	}
 

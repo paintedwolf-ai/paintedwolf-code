@@ -10,7 +10,7 @@ x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:source_analysis
 message: source analysis is unavailable for part of the result
 what: 'Some source analysis is unavailable ({{ paintedwolf.parse_failure_count }} failure(s)): {{ paintedwolf.parse_paths }}.'
-cause: 'First failure, {{ paintedwolf.path }}: {{ paintedwolf.parse_failure }}. Per-file diagnostics are retained in the result.'
+cause: 'First failure, {{ paintedwolf.path }}: {{ paintedwolf.parse_failure }}.'
 why: 'Available text and completed matches remain useful, but missing symbols or matches do not establish their absence in the affected files.'
 fix: >-
   {{ paintedwolf.next_steps }} For inline content, inspect the supplied text directly. Report the host parser failure to the coordinator or user; retry structural analysis after its cause is resolved.
@@ -18,14 +18,14 @@ instead: Keep completed results and account for the missing analysis explicitly
 x-paintedwolf-scenarios:
   - id: partial_search
     vars:
-      tool: grep
+      tool: summarize
       path: Sources/Game/Level.swift
       parse_failure_count: 1
       parse_paths: [Sources/Game/Level.swift]
       parse_failure: swift parsing stopped at timeout after 5000 ms
   - id: outline
     vars:
-      tool: read
+      tool: summarize
       path: Sources/Game/Level.swift
       parse_failure_count: 1
       parse_paths: [Sources/Game/Level.swift]

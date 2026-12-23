@@ -47,9 +47,17 @@ var allowedCredentialPersistence = map[string]struct{}{
 	"session": {}, "long_lived": {}, "signing": {}, "root": {}, "unknown": {},
 }
 
-var allowedPresence = map[string]struct{}{
-	PresenceTrue: {}, PresenceFalse: {}, PresenceUnknown: {},
-}
+// Presence evidence strengthens from an explicit negative through
+// uncertainty to an observed positive. Missing evidence has no rank.
+var presenceOrder = [...]string{PresenceFalse, PresenceUnknown, PresenceTrue}
+
+var allowedPresence = func() map[string]struct{} {
+	out := make(map[string]struct{}, len(presenceOrder))
+	for _, value := range presenceOrder {
+		out[value] = struct{}{}
+	}
+	return out
+}()
 
 var allowedEgressTransport = func() map[string]struct{} {
 	transports := egressproxy.AllTransports()

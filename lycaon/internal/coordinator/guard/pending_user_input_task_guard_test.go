@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +15,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 
 	gc := oar.NewGuardContext()
 	guard.ObserveTaskWhilePendingUserInput(sess, surface.ImplementSessionState{}, "task", gc)
-	if observeHasCode(t, gc, guard.PendingUserInputTaskForbiddenCode) {
+	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
 		t.Fatal("task must be allowed when PendingUserInput is false")
 	}
 
@@ -25,7 +26,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 		"wait",
 		gc,
 	)
-	if observeHasCode(t, gc, guard.PendingUserInputTaskForbiddenCode) {
+	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
 		t.Fatal("wait must not trip the pending-user-input task guard")
 	}
 
@@ -36,7 +37,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 		"task",
 		gc,
 	)
-	if observeHasCode(t, gc, guard.PendingUserInputTaskForbiddenCode) {
+	if observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
 		t.Fatal("worker child sessions must not trip coordinator task guards")
 	}
 
@@ -47,7 +48,7 @@ func TestObserveTaskWhilePendingUserInput(t *testing.T) {
 		"task",
 		gc,
 	)
-	if !observeHasCode(t, gc, guard.PendingUserInputTaskForbiddenCode) {
-		t.Fatalf("want %s in %v", guard.PendingUserInputTaskForbiddenCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.PendingUserInputTaskForbidden.String()) {
+		t.Fatalf("want %s in %v", policycode.PendingUserInputTaskForbidden, gc.Invocation.ArgValidationErrors)
 	}
 }

@@ -8,10 +8,15 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{Known: true}, nil
+}
 
 func TestLoopEvaluateDeniesWhenDisabled(t *testing.T) {
 	engine := loopwake.NewLoopEngine()
@@ -89,7 +94,8 @@ func TestLoopScheduleAndDrain(t *testing.T) {
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
 			return sess, nil
 		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits { return limits },
+		ParentWorkerReading: idleParentReading,
+		Limits:              func(context.Context, *api.Session) settings.SessionLimits { return limits },
 		WorkflowSource: loopWorkflowDomains(stubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "implement"},
 		}),
@@ -119,7 +125,7 @@ func TestLoopShouldLoopWakeHumanApprovalAwaiting(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -143,7 +149,7 @@ func TestLoopShouldLoopWakeIgnoresApprovePhaseName(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
@@ -171,7 +177,7 @@ func TestLoopScheduleLegFinished(t *testing.T) {
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	}
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {

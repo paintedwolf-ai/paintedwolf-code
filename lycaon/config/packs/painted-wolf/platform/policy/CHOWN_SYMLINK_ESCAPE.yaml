@@ -3,7 +3,7 @@ id: CHOWN_SYMLINK_ESCAPE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.path_escape, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_SYMLINK_ESCAPE"
 effect: block
 x-paintedwolf-category: recoverable

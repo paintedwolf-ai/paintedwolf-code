@@ -235,7 +235,10 @@ pub(crate) mod brokered {
             let event: Event = serde_json::from_slice(&buffer[..read as usize])
                 .map_err(|error| io::Error::other(format!("the launch broker sent an invalid event: {error}")))?;
             if !event.error.is_empty() {
-                return Err(io::Error::other(format!("the launch broker refused: {}", event.error)));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("the launch broker refused: {}", event.error),
+                ));
             }
             if event.started > 0 {
                 return Ok(Call { channel, exited: false });
@@ -263,7 +266,10 @@ pub(crate) mod brokered {
         let mut started = false;
         for event in events {
             if !event.error.is_empty() {
-                return Err(io::Error::other(format!("the launch broker refused: {}", event.error)));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("the launch broker refused: {}", event.error),
+                ));
             }
             if event.started > 0 {
                 started = true;

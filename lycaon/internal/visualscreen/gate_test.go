@@ -21,7 +21,7 @@ const testSecret = "AKIAQYJK5TXV4NZR7SGB"
 
 func bundledMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	if err != nil {
 		testutil.FailErr(t, "build matcher", err)
 	}

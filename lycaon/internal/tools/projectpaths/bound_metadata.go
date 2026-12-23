@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -35,7 +36,7 @@ func (p BoundPath) OpenDir() (*BoundDir, error) {
 // OpenDirWithRoot borrows shared when supplied; Close releases only owned roots.
 func (p BoundPath) OpenDirWithRoot(shared *fseffect.ReadRoot) (*BoundDir, error) {
 	if p.Null {
-		return nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Cause: errors.New("null input is an empty stream, not a file")}
+		return nil, &PathError{Code: policycode.CommandOperandInvalid, Cause: errors.New("null input is an empty stream, not a file")}
 	}
 	root := shared
 	ownsRoot := false

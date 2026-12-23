@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const procSubstPrefix = "/dev/fd/"
@@ -28,7 +30,11 @@ func (w procSubstPipeWriter) WithActivity(activity *ExecutionWait) io.Writer {
 }
 
 func (w procSubstPipeWriter) Close() error {
-	return w.pipe.CloseProducer(nil)
+	return w.CloseWithError(nil)
+}
+
+func (w procSubstPipeWriter) CloseWithError(err error) error {
+	return w.pipe.CloseProducer(err)
 }
 
 type procSubstStagedOutput struct {
@@ -163,7 +169,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 	} else {
 		g.io.setReader(0, pipe.ConsumerEnd())
 		g.io.setWriter(1, &syncWriter{w: f.io.streams.Output})
-		subst = NewProcessSubstitution(path, op, nil, func() (io.WriteCloser, bool) {
+		subst = NewProcessSubstitution(path, op, nil, func() (ProcessSubstitutionWriter, bool) {
 			return procSubstPipeWriter{pipe: pipe}, true
 		})
 	}
@@ -284,7 +290,7 @@ func (entry *procSubstEntry) isExpectedConsumerClosure() bool {
 			return true
 		}
 	}
-	if last := entry.frame.state.last; last != nil && last.Command == "external" {
+	if last := entry.frame.state.last; last != nil && toolcontract.IsExternalLaunchForm(last.Command) {
 		var executor ExecutorClosure
 		if errors.As(last.Diagnostic, &executor) && executor.ExpectedConsumerClosure() {
 			return true
@@ -380,7 +386,7 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
-				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
 					expErr.OpaqueOperation = "subscript"
 				}
 				return nil, err

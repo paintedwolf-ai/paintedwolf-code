@@ -7,28 +7,31 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestIsTerminalClassifiesEveryWorkflowRunStatus(t *testing.T) {
-	terminal := map[api.WorkflowRunStatus]bool{
-		"running":         false,
-		"paused":          false,
-		"paused_on_child": false,
-		"complete":        true,
-		"failed":          true,
-		"canceled":        true,
-		"interrupted":     true,
-	}
+func TestWorkflowLifecycleGroupsPreserveAdmissionAndRecovery(t *testing.T) {
 	declared := api.AllWorkflowRunStatusValues()
-	if len(declared) != len(terminal) {
-		t.Fatalf("declared statuses = %v; classify each one here", declared)
+	if len(declared) == 0 {
+		t.Fatal("no workflow run statuses")
 	}
 	for _, status := range declared {
-		want, ok := terminal[status]
-		if !ok {
-			t.Fatalf("status %q has no expected classification", status)
+		if status.IsActive() == status.IsTerminal() {
+			t.Errorf("status %q must either hold or release the active slot", status)
 		}
-		if got := runstate.IsTerminal(status); got != want {
-			t.Errorf("IsTerminal(%q) = %v want %v", status, got, want)
+		if status.IsControllable() && !status.IsActive() {
+			t.Errorf("inactive status %q admits workflow controls", status)
 		}
+		if status.IsPurgeable() && !status.IsTerminal() {
+			t.Errorf("unfinished status %q allows receipt removal", status)
+		}
+	}
+	if failed := api.WorkflowRunStatusFailed; !failed.IsTerminal() || failed.IsPurgeable() {
+		t.Error("failure must release the slot and retain evidence")
+	}
+	if waiting := api.WorkflowRunStatusPausedOnChild; !waiting.IsActive() || waiting.IsControllable() {
+		t.Error("a run waiting on a child must hold its slot without admitting controls")
+	}
+	unknown := api.WorkflowRunStatus("__unknown__")
+	if unknown.IsActive() || unknown.IsTerminal() || unknown.IsControllable() || unknown.IsPurgeable() {
+		t.Error("an unknown status acquired lifecycle permissions")
 	}
 }
 

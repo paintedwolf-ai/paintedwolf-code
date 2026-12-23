@@ -23,7 +23,7 @@ func (s *Service) recordCoordinates(ctx context.Context, hit search.Hit) (*recor
 	if hit.Source == search.SourceMessage && hit.HitKind == search.HitKindEvidence && hit.Handle != "" {
 		// Grounding rows name the citing message, not the original observation.
 		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages
-            WHERE session_id = ? AND role = 'tool' AND `+historyVisible+`
+            WHERE session_id = ? AND role = 'tool' AND search_visible
             AND id = (SELECT message_id FROM evidence_index
                 WHERE session_id = ? AND handle = ? AND source = 'tool' AND hit_kind = 'tool'
                 AND shape = 'raw' AND tombstoned = 0 LIMIT 1)`,
@@ -31,17 +31,17 @@ func (s *Service) recordCoordinates(ctx context.Context, hit search.Hit) (*recor
 	} else if hit.Source == search.SourceMessage && hit.HitKind == search.HitKindTool && hit.SourceRef != "" {
 		// Assistant tool-call rows prefer the settled tool result message when recorded.
 		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages
-            WHERE session_id = ? AND role = 'tool' AND `+historyVisible+`
+            WHERE session_id = ? AND role = 'tool' AND search_visible
             AND id = (SELECT message_id FROM evidence_index
                 WHERE session_id = ? AND source_ref = ? AND source = 'tool' AND hit_kind = 'tool'
                 AND shape = 'raw' AND tombstoned = 0 LIMIT 1)`,
 			hit.SessionID, hit.SessionID, hit.SourceRef).Scan(&id, &ord, &seq, &observedAt)
 		if errors.Is(err, sql.ErrNoRows) {
-			err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND `+historyVisible,
+			err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND search_visible`,
 				hit.SessionID, hit.MessageID).Scan(&id, &ord, &seq, &observedAt)
 		}
 	} else {
-		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND `+historyVisible,
+		err = s.db.QueryRowContext(ctx, `SELECT id, ord, seq, ts FROM messages WHERE session_id = ? AND id = ? AND search_visible`,
 			hit.SessionID, hit.MessageID).Scan(&id, &ord, &seq, &observedAt)
 	}
 	if errors.Is(err, sql.ErrNoRows) {

@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"strings"
 	"sync"
 
@@ -123,7 +124,7 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
 	s := o.s
 	var pending bool
-	err := s.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM editor_retargets r JOIN source_mutations m ON m.id=r.source_operation_id WHERE r.project_id=? AND r.branch_id=? AND r.root_id=? AND (?=r.from_path OR substr(?,1,length(r.from_path)+1)=r.from_path||'/') AND (m.status IN ('prepared','file_applied','committed') OR COALESCE(json_extract(m.plan_json,'$.hold_started'),0)=1))`, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
+	err := s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
 	if err != nil {
 		return nil, err
 	}
@@ -236,3 +237,6 @@ func (o documentOpener) changed(ctx context.Context, d *Document, contentChanged
 		s.onChange(ctx, Change{Document: s.withParticipants(ctx, d), ContentChanged: contentChanged})
 	}
 }
+
+//go:embed pending_retarget.sql
+var pendingRetargetSQL string

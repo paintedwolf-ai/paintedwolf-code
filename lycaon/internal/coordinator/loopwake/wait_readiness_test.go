@@ -6,7 +6,9 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -88,7 +90,7 @@ func TestValidateProfileConditionsUsesRoleContract(t *testing.T) {
 	}
 	err := validateProfileConditions("worker_readonly", []awaitstore.Condition{{Kind: "process_done"}}, profiles)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WaitConditionNotAllowed {
 		t.Fatalf("error = %v, want WAIT_CONDITION_NOT_ALLOWED", err)
 	}
 	if !reflect.DeepEqual(reject.Data["wait_allowed_conditions"], []string{"http_ready", "port_ready"}) {
@@ -259,6 +261,10 @@ func TestRecoverSettledWaitResumesDirectSessionExactlyOnce(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "direct-1", AgentType: "explore", Status: api.SessionStatusIdle}, nil
 		},
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return false },
 		RunWaitResume: func(_ context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -323,6 +329,10 @@ func TestSettledWaitRetriesTransientAdmissionFailure(t *testing.T) {
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "direct-retry", AgentType: "explore", Status: api.SessionStatusIdle}, nil
+		},
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
 		},
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return false },

@@ -70,12 +70,41 @@ window.__scrollThread = {
     const v = this.stream();
     if (!this.entries) {
       this.entries = [];
+      this.records = [];
       const t0 = performance.now();
+      const nowMs = () => Math.round(performance.now() - t0);
       const log = (entry) => {
-        this.entries.push(`${Math.round(performance.now() - t0)}ms ${entry}`);
+        this.entries.push(`${nowMs()}ms ${entry}`);
         if (this.entries.length > 6000) this.entries.splice(0, this.entries.length - 6000);
       };
+      const recordEvent = (record) => {
+        this.records.push(record);
+        if (this.records.length > 6000) this.records.splice(0, this.records.length - 6000);
+      };
       this.log = log;
+      window.__denScrollDebugHook = ({ channel, event, detail }) => {
+        if (channel !== "scroll") return;
+        const ms = nowMs();
+        if (event === "extent-hold") {
+          recordEvent({
+            kind: "extent_hold",
+            ms,
+            from: Number(detail?.from ?? 0),
+            to: Number(detail?.to ?? 0),
+          });
+        } else if (event === "commit") {
+          const compact = Object.entries(detail ?? {})
+            .filter(([, val]) => val !== undefined)
+            .map(([k, val]) => `${k}=${String(val)}`)
+            .join(" ");
+          recordEvent({
+            kind: "commit",
+            ms,
+            source: String(detail?.source ?? ""),
+            text: `${ms}ms [den:scroll] commit ${compact}`,
+          });
+        }
+      };
       const origInfo = console.info.bind(console);
       console.info = (...args) => {
         if (typeof args[0] === "string" && args[0].startsWith("[den:scroll]")) {
@@ -84,7 +113,11 @@ window.__scrollThread = {
         return origInfo(...args);
       };
       v.addEventListener("scroll", () => log(`scroll top=${v.scrollTop} height=${v.scrollHeight}`), { passive: true, capture: true });
-      v.addEventListener("wheel", (e) => log(`wheel dy=${e.deltaY}`), { passive: true, capture: true });
+      v.addEventListener("wheel", (e) => {
+        const ms = nowMs();
+        log(`wheel dy=${e.deltaY}`);
+        recordEvent({ kind: "wheel", ms, dy: e.deltaY });
+      }, { passive: true, capture: true });
       const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
       Object.defineProperty(v, "scrollTop", {
         configurable: true,
@@ -128,7 +161,16 @@ window.__scrollThread = {
       const frame = () => { snapshot("frame", false); requestAnimationFrame(frame); };
       requestAnimationFrame(frame);
     }
+    this.records.splice(0);
     return this.entries.splice(0).join("\n");
+  },
+
+  journalData() {
+    if (!this.entries) this.journal();
+    return {
+      text: this.entries.splice(0).join("\n"),
+      records: this.records.splice(0),
+    };
   },
 
   /** What the main thread holds: offset, extent, and the viewport's box in window CSS pixels. */

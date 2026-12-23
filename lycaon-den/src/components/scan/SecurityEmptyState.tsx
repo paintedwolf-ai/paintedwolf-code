@@ -7,6 +7,7 @@ import { scannerReadinessLine } from "../../lib/ledger-display.ts";
 import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { joinScannerLabels, type DisplayedFullPass } from "../../lib/scan-coverage.ts";
 import { scannerJobLabel, scannerJobPhrase } from "../../settings/extensions/scanners-catalog-model.ts";
+import { FULL_PASS_MEMBER_PHASE, SCAN_COVERAGE_STATUS } from "../../api/vocab.generated.ts";
 
 export type EmptyReason = "disabled" | "scanning" | "unscanned" | "changes_only" | "filtered" | "clean";
 
@@ -32,7 +33,7 @@ function cleanPassSentence(overview: SecurityOverview | null): string {
   const when = relativeTimeLabel(full?.completed_at);
   const finished = when ? `The last full scan finished ${when}` : "The last full scan finished";
   const outcome =
-    full?.coverage_status === "complete"
+    full?.coverage_status === SCAN_COVERAGE_STATUS.COMPLETE
       ? `${finished} and reported nothing. Changes since then are scanned as they are written.`
       : `${finished} and reported nothing, but it did not cover the whole project.`;
   return [outcome, ...passGapSentences(overview)].join(" ");
@@ -51,7 +52,7 @@ function passGapSentences(overview: SecurityOverview | null): string[] {
   };
   const members = new Set(full.members.map((member) => member.scanner_id));
   const notStarted = full.members
-    .filter((member) => member.phase === "not_started")
+    .filter((member) => member.phase === FULL_PASS_MEMBER_PHASE.NOT_STARTED)
     .map((member) => phraseOf(member.scanner_id));
   const outside = overview.scanners
     .filter((scanner) => scanner.available && !members.has(scanner.id))

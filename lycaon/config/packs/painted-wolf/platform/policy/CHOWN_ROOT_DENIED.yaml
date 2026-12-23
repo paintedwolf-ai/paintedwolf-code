@@ -3,7 +3,7 @@ id: CHOWN_ROOT_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.ownership_field, paintedwolf.ownership_gid, paintedwolf.ownership_target, paintedwolf.ownership_uid, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.operation, paintedwolf.ownership_gid, paintedwolf.ownership_target, paintedwolf.ownership_uid, paintedwolf.rejection_code]
 when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_ROOT_DENIED"
 effect: block
 x-paintedwolf-category: recoverable

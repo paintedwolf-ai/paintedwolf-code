@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -36,7 +37,7 @@ func TestPythonConsoleScriptRefusalBeforeGuest(t *testing.T) {
 			svc := Service{runtime: consoleLaunchObserver{t: t}, imageDir: dir, catalogManifest: pythoncatalog.ImageManifest{PackagesRoot: "packages", Distributions: []pythoncatalog.DistributionRecord{{DistInfoPath: dist, ConsoleScripts: []string{"render"}}}}}
 			out, err := svc.ExecuteTool(t.Context(), ToolRequest{Mode: pythonruntime.ModeCLI, CLI: "render"})
 			testutil.FailErr(t, "check console script", err)
-			if out.ExitCode == 0 || out.Stop == nil || out.Stop.Code != "COMMAND_OPERAND_INVALID" || out.Diagnostic == nil || out.Diagnostic.Kind != pythoncatalog.DiagnosticUnknownCLI || !strings.Contains(out.Diagnostic.Message, tc.reason) {
+			if out.ExitCode == 0 || out.Stop == nil || out.Stop.Code != policycode.CommandOperandInvalid || out.Diagnostic == nil || out.Diagnostic.Kind != pythoncatalog.DiagnosticUnknownCLI || !strings.Contains(out.Diagnostic.Message, tc.reason) {
 				t.Fatal("missing or duplicate console entry was not refused with its typed diagnosis")
 			}
 		})

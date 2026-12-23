@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectignore"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SyncIgnores refreshes cached verdicts when the declaration digest changes.
@@ -80,7 +81,7 @@ func ignoreVerdict(subject db.ListScanFindingLedgerSubjectsRow, catalog *scanign
 		Fingerprint: subject.Fingerprint,
 	}, time.Time{})
 	matchedOn := rule.MatchedOn()
-	if subject.Kind == "secret" {
+	if api.FindingKind(subject.Kind) == api.FindingKindSecret {
 		if secretRule, accepted := secretIgnoreDecision(splitSecretIdentities(subject.ValueFingerprints), secretDecisions); accepted {
 			return secretRule, "secrets: exact value", true
 		}

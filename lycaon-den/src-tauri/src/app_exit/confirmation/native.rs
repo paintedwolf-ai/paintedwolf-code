@@ -49,20 +49,20 @@ fn native_choice(result: rfd::MessageDialogResult, prompt: &ConfirmationPrompt) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app_exit::confirmation::{CANCEL, KEEP_WORKING, OPEN_RUNNING, QUIT, TITLE};
+    use crate::app_exit::confirmation::{
+        plan_confirmation, BackgroundCommandFact, WorkFacts, CANCEL, OPEN_RUNNING, QUIT,
+    };
 
     #[test]
     fn native_choice_maps_quit_dont_ask_again_open_running_and_cancel() {
-        let prompt = ConfirmationPrompt {
-            title: TITLE,
-            description: "1 background command is running".into(),
-            confirm_label: QUIT,
-            cancel_label: CANCEL,
-            has_background_commands: true,
-            allow_dont_ask_again: true,
-            open_running_label: Some(OPEN_RUNNING),
-            running_project_id: Some("proj-1".into()),
+        let facts = WorkFacts {
+            active_work_count: 1,
+            background_processes: vec![BackgroundCommandFact {
+                project_id: "proj-1".into(),
+                ..Default::default()
+            }],
         };
+        let prompt = plan_confirmation(Ok(&facts), false).expect("background warning");
         assert_eq!(
             native_choice(rfd::MessageDialogResult::Custom(QUIT.into()), &prompt),
             Choice::Quit { dont_ask_again: false }
@@ -90,16 +90,7 @@ mod tests {
             Choice::KeepWorking
         );
 
-        let foreground_only = ConfirmationPrompt {
-            title: TITLE,
-            description: "Work is still in progress.".into(),
-            confirm_label: QUIT,
-            cancel_label: KEEP_WORKING,
-            has_background_commands: false,
-            allow_dont_ask_again: false,
-            open_running_label: None,
-            running_project_id: None,
-        };
+        let foreground_only = plan_confirmation(Ok(&facts), true).expect("foreground warning");
         assert_eq!(
             native_choice(
                 rfd::MessageDialogResult::Custom(DONT_ASK_AGAIN.into()),

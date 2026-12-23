@@ -53,12 +53,15 @@ func ownershipOutcome(err error) MetadataResult {
 type TimesRequest struct {
 	Location
 	Access, Modify *time.Time
+	// BeforeCommit, when non-nil, revalidates the held target under its pinned
+	// parent directory before applying timestamp changes.
+	BeforeCommit func(Target) error
 }
 
 // ChangeTimes uses the platform metadata door. Unsupported hosts return
 // ErrUnsupported without opening or changing a target.
 func ChangeTimes(req TimesRequest) (MetadataResult, error) {
-	err := platformTimes(req.Location, req.Access, req.Modify)
+	err := platformTimes(req)
 	return ownershipOutcome(err), err
 }
 

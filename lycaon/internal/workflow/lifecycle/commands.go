@@ -181,7 +181,8 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 		return nil, err
 	}
 	if m.Cleanup.Workers != nil && workers.HoldPending {
-		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID); err != nil {
+		occurrenceID := fmt.Sprintf("hold:run:%s:rev:%d", run.ID, run.Revision)
+		if err := m.Cleanup.Workers.HoldPendingWorkersByRunID(ctx, runID, occurrenceID); err != nil {
 			slog.ErrorContext(ctx, "converge held workflow workers", "run_id", runID, "err", err)
 		}
 	}
@@ -209,7 +210,7 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if run.Status == api.WorkflowRunStatusRunning {
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) {
+	if run.Status.IsTerminal() {
 		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
 	}
 	if run.Status != api.WorkflowRunStatusPaused {
@@ -281,7 +282,7 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	if run.Status == api.WorkflowRunStatusFailed {
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) {
+	if run.Status.IsTerminal() {
 		return nil, &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	if strings.TrimSpace(failure.Code) == "" || strings.TrimSpace(failure.Message) == "" {
@@ -361,7 +362,7 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	if run.Status == api.WorkflowRunStatusCanceled {
 		return run, nil
 	}
-	if runstate.IsTerminal(run.Status) && run.Status != api.WorkflowRunStatusCanceled {
+	if run.Status.IsTerminal() && run.Status != api.WorkflowRunStatusCanceled {
 		return nil, &runstate.NotRunnableError{RunID: run.ID, Status: run.Status, Reason: string(run.Status)}
 	}
 	now := time.Now().UTC()

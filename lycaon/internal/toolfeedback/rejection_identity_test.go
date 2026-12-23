@@ -2,10 +2,12 @@ package toolfeedback
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
@@ -14,19 +16,16 @@ func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
 	for _, tool := range []string{"git_commit", "git_restore", "read", "write", "future_tool"} {
 		for _, code := range []string{
 			"GIT_SIGNING_UNSUPPORTED", "GIT_REPO_CONFIG_UNSAFE",
-			"GIT_COMMIT_PATH_DENIED", "GIT_RESTORE_PATH_DENIED", "READ_PATH_NOT_FOUND", "FUTURE_TOOL_FAILURE",
+			"GIT_COMMIT_PATH_DENIED", "GIT_RESTORE_PATH_DENIED", "READ_PATH_NOT_FOUND",
 		} {
 			t.Run(tool+"/"+code, func(t *testing.T) {
-				reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"path": "AGENTS.md", "reason": "fixture failure"}}
-				if code == "FUTURE_TOOL_FAILURE" {
-					reject.Observation = "policy_denied"
-				}
+				reject := &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"path": "AGENTS.md", "reason": "fixture failure"}}
 				err := bp.RejectObservation(t.Context(), tool, "coordinator", nil, reject)
 				if err == nil {
 					err = toolrejection.RenderReject(reject, formatter)
 				}
 				refusal, ok := guidance.RefusalFromError(err)
-				if !ok || refusal.Code() != code {
+				if !ok || refusal.Code().String() != code {
 					t.Fatalf("failure %s became %v", code, err)
 				}
 				if toolrejection.AsToolReject(err) != reject {
@@ -46,10 +45,10 @@ func (failingRejectFormatter) Format(string, map[string]any) (string, error) {
 func TestRejectedOperationSurvivesFormatterFailure(t *testing.T) {
 	bp := stockBlockPlane(t)
 	bp.Renderer.Reject = failingRejectFormatter{}
-	reject := &toolrejection.ToolReject{Code: "GIT_SIGNING_UNSUPPORTED", Data: map[string]any{"reason": "signature unavailable"}}
+	reject := &toolrejection.ToolReject{Code: policycode.GitSigningUnsupported, Data: map[string]any{"reason": "signature unavailable"}}
 	err := bp.RejectObservation(t.Context(), "git_commit", "coordinator", nil, reject)
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != reject.Code || toolrejection.AsToolReject(err) != reject {
+	if !ok || refusal.Code().String() != reject.Code.String() || toolrejection.AsToolReject(err) != reject {
 		t.Fatalf("formatter failure replaced original rejection: %v", err)
 	}
 }

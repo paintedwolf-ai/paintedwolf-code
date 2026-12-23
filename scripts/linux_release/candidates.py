@@ -10,12 +10,13 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from release_distribution_contract.platforms import parse_platforms
+from linux_release.support_matrix import architectures, package_extensions
 
 
 def matrix(catalog: dict) -> dict:
     platforms = parse_platforms(json.dumps(catalog).encode())
     rows = [row for row in platforms.values() if row.get("goos") == "linux"]
-    if {row.get("goarch") for row in rows} != {"amd64", "arm64"} or len(rows) != 2:
+    if {row.get("goarch") for row in rows} != architectures().keys() or len(rows) != len(architectures()):
         raise ValueError("Linux candidates require exactly one native row for each architecture")
     for row in rows:
         verify_row(row, row["updater_key"], row["runner"], row["goarch"])
@@ -30,11 +31,12 @@ def verify(catalog: dict, key: str, runner: str, architecture: str) -> dict:
 
 
 def verify_row(row: dict, key: str, runner: str, architecture: str) -> dict:
-    expected = {"amd64": "x86_64", "arm64": "aarch64"}
+    expected = architectures()
+    extensions = package_extensions()
     if (architecture not in expected or row.get("goos") != "linux"
-            or row.get("goarch") != architecture or row.get("artifact_arch") != expected[architecture]
+            or row.get("goarch") != architecture or row.get("artifact_arch") != expected[architecture]["machine"]
             or row.get("runner") != runner or not isinstance(runner, str) or not runner
-            or row.get("package_extensions") not in (["deb", "rpm"], ["deb", "rpm", "pkg.tar.zst"])
+            or row.get("package_extensions") not in ([extensions["deb"], extensions["rpm"]], list(extensions.values()))
             or row.get("updater_extension") is not None):
         raise ValueError(f"candidate {key!r} disagrees with its native package contract")
     return row

@@ -4,13 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/credentialstore"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // CredentialStore validates stored identifiers against its catalog.
@@ -103,15 +105,15 @@ func (s *CredentialStore) Configured(id string) bool {
 	return strings.TrimSpace(os.Getenv(entry.APIKeyEnv)) != ""
 }
 
-func (s *CredentialStore) CredentialSource(id string) string {
+func (s *CredentialStore) CredentialSource(id string) wire.WebResearchCredentialSource {
 	if key, ok := s.Get(id); ok && strings.TrimSpace(key.Value()) != "" {
-		return "stored"
+		return wire.WebResearchCredentialSourceStored
 	}
 	entry, ok := s.catalog.byIDForSlot(id)
 	if ok && entry.APIKeyEnv != "" && strings.TrimSpace(os.Getenv(entry.APIKeyEnv)) != "" {
-		return "environment"
+		return wire.WebResearchCredentialSourceEnvironment
 	}
-	return "none"
+	return wire.WebResearchCredentialSourceNone
 }
 
 func (c *Catalog) byIDForSlot(slot string) (CatalogEntry, bool) {
@@ -151,7 +153,7 @@ func searchSettingsFingerprint(settings Settings, explicitProvider string) strin
 	fingerprint.WriteByte(';')
 	if p := strings.TrimSpace(explicitProvider); p != "" {
 		id := strings.ToLower(p)
-		if id != directWireProviderID {
+		if id != string(wire.WebSearchProviderDirect) {
 			fingerprint.WriteString("explicit:")
 			appendProviderFingerprint(&fingerprint, id, settings)
 			return hashSearchFingerprint(fingerprint.String())

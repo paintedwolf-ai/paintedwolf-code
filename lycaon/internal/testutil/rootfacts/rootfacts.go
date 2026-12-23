@@ -66,10 +66,10 @@ func Install(t testing.TB) Facts {
 			t.Fatalf("create fixture folder: %v", err)
 		}
 	}
-	previousKeys := confine.SetKeyMaterialPathsSource(func() []string { return []string{"~/.ssh/"} })
+	previousKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{"~/.ssh/"}} })
 	previousStores := confine.SetCredentialStorePathsSource(func() []string { return []string{"~/.aws/"} })
 	t.Cleanup(func() {
-		confine.SetKeyMaterialPathsSource(previousKeys)
+		confine.SetKeyMaterialSource(previousKeys)
 		confine.SetCredentialStorePathsSource(previousStores)
 	})
 	return facts

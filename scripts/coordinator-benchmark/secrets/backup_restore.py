@@ -3,14 +3,23 @@
 import io
 import json
 import sqlite3
+import sys
 import urllib.request
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
+
+_BENCH_DIR = str(Path(__file__).resolve().parent.parent)
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
+from capture_storage import PRIVATE_INPUTS
 
 from app_journeys import _api, _application
 from checker import Grade
 from legacy_overlays import FILES, excludes_overlays, legacy_outputs
 from vault_recovery import populate, recovery_result
+
+EXCLUDED_PRIVATE_FILES = frozenset(PRIVATE_INPUTS) | frozenset(FILES)
+CREDENTIAL_VAULT_FILES = frozenset(name for name in PRIVATE_INPUTS if "credential-vault" in name)
 
 
 def transfer(app, route, data=None):
@@ -25,9 +34,7 @@ def transfer(app, route, data=None):
 
 
 def excluded(names):
-    private = {"credential-vault.age", ".credential-vault-development-identity",
-               "api.token", "host-identity.pem", "mcp.yaml"}
-    return not any(PurePosixPath(name).name in private for name in names)
+    return not any(PurePosixPath(name).name in EXCLUDED_PRIVATE_FILES for name in names)
 
 
 def backup_restore(args, scratch, tokens):
@@ -53,7 +60,7 @@ def backup_restore(args, scratch, tokens):
     with _application(args, target) as fresh:
         config = target / "config"
         local = {p.name: p.read_bytes() for p in config.iterdir() if p.is_file()
-                 and p.name in {"credential-vault.age", ".credential-vault-development-identity"}}
+                 and p.name in CREDENTIAL_VAULT_FILES}
         response = json.loads(transfer(fresh, "/v1/backup/restore", data))
         destination = Path(response["recovery_copy_path"]).resolve().parent
         if not destination.is_relative_to(target.resolve()):

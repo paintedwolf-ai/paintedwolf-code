@@ -231,9 +231,9 @@ func TestSuiteComparisonDoesNotCountUnreviewedAsSuccess(t *testing.T) {
 func TestSuiteRefreshPreservesReviewAndIncludesLateCapture(t *testing.T) {
 	capture := t.TempDir()
 	writeSuiteCapture(t, capture, "actual")
-	seedExecutionCapture(t, capture, "s")
+	ledger := seedExecutionCapture(t, capture, "s")
 	out := filepath.Join(t.TempDir(), "report.json")
-	report := SuiteReport{Version: 1, SuiteID: "suite", CaptureDir: capture, ExpectedModel: "actual",
+	report := SuiteReport{Version: 1, SuiteID: "suite", CaptureDir: capture, StateDB: ledger, ExpectedModel: "actual",
 		Cases: []CaseReport{{ID: "case", SessionID: "s", Status: "review_required", Review: &OutcomeReview{Outcome: "passed", Reviewer: "tester", Notes: "Useful result"}}}}
 	testutil.FailErr(t, "write provisional report", saveSuiteReport(out, report))
 	testutil.FailErr(t, "refresh settled capture", RefreshSuiteReport(out))
@@ -245,11 +245,15 @@ func TestSuiteRefreshPreservesReviewAndIncludesLateCapture(t *testing.T) {
 }
 
 func TestSuiteRefreshRejectsMissingExecutionLedger(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "report.json")
-	report := SuiteReport{Version: 1, SuiteID: "suite", CaptureDir: t.TempDir(), ExpectedModel: "actual", Cases: []CaseReport{{ID: "case", SessionID: "s", Status: "blocked"}}}
-	testutil.FailErr(t, "save incomplete capture", saveSuiteReport(out, report))
-	if err := RefreshSuiteReport(out); err == nil {
-		t.Fatal("missing execution ledger was accepted")
+	for name, ledger := range map[string]string{"unnamed": "", "absent": filepath.Join(t.TempDir(), "ledger.db")} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "report.json")
+			report := SuiteReport{Version: 1, SuiteID: "suite", CaptureDir: t.TempDir(), StateDB: ledger, ExpectedModel: "actual", Cases: []CaseReport{{ID: "case", SessionID: "s", Status: "blocked"}}}
+			testutil.FailErr(t, "save incomplete capture", saveSuiteReport(out, report))
+			if err := RefreshSuiteReport(out); err == nil {
+				t.Fatal("missing execution ledger was accepted")
+			}
+		})
 	}
 }
 

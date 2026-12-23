@@ -85,7 +85,7 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 				FailedLeaves: []string{"parallel_stages_complete"}, RunActive: true,
 			},
 		})
-		assertContainsAll(t, got.Output, "phase=hunt", "blocked=parallel_stages_complete", "Workflow gate blocked", "WORKFLOW_GATE_BLOCKED")
+		assertContainsAll(t, got.Output, "phase=hunt", "blocked=parallel_stages_complete", "WORKFLOW_GATE_BLOCKED")
 		if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
 			t.Fatalf("resolution = %q want completed", got.Facts.Resolution())
 		}

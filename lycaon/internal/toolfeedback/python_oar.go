@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -44,7 +45,7 @@ func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
 	if facts.PendingHeldOperationID != "" {
 		gc.ObservationData["pending_held_operation_id"] = facts.PendingHeldOperationID
 	}
-	if facts.PolicyCode == pythonruntime.StopEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
+	if facts.PolicyCode == policycode.CommandEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
 		gc.ObservationData["expected_form"] = "read_only"
 	}
 }
@@ -53,13 +54,11 @@ func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) 
 	return gc != nil && tr != nil && gc.Invocation.Tool == "python"
 }
 
-// isReadOnlyPosture determines read-only posture strictly from resolved
-// session posture, worker mutation capability, and structured effect facts —
-// never from profile-name substring heuristics.
+// isReadOnlyPosture determines read-only posture strictly from the session's
+// ask mode, worker mutation capability, and structured effect facts.
 func isReadOnlyPosture(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool {
 	if gc != nil {
-		posture := strings.ToLower(strings.TrimSpace(gc.Session.SessionPosture))
-		if posture == "ask" || posture == "read_only" {
+		if sessionAsksOnly(gc) {
 			return true
 		}
 		if gc.Session.WorkerLeg && !gc.Workers.ProfileMutationCapable {
@@ -96,7 +95,7 @@ func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolRe
 		}
 	}
 	return pythonevidence.RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopCode(strings.TrimSpace(tr.Code)),
+		PolicyCode:            tr.Code,
 		InitiatingTool:        gc.Invocation.Tool,
 		StageName:             stringFromMap(data, "stage_name"),
 		ChildOperation:        stringFromMap(data, "child_operation"),

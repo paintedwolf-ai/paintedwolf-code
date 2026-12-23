@@ -23,6 +23,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,7 +76,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 	userProse := text
 	caps := s.Caps
 	if err := promptattach.EnforceCounts(caps, len(req.Attachments), len(req.References)); err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return
 	}
 
@@ -118,7 +119,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prepared.input.ModeIntent = req.Mode
-	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), id, req.OperationID, req, prepared.input)
+	row, created, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), id, req.OperationID, req, prepared.input)
 	if err != nil {
 		s.revokePromptGrants(r.Context(), installed)
 		if releaseErr := attachStore.Release(req.OperationID, acquired); releaseErr != nil && s.responses.Logger != nil {
@@ -168,6 +169,9 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 	if prepared.scannedNoText {
 		s.publishAttachmentNotice(r.Context(), id, sess, ErrAttachmentScannedNoText)
 	}
+	if created && s.Sessions != nil && s.Sessions.ToolContext != nil && s.Sessions.ToolContext.CredentialFiles != nil {
+		s.Sessions.ToolContext.CredentialFiles.RetryCoverage(sess.ProjectID)
+	}
 	revision := s.EventPublisher.NextSessionRevision()
 	s.Execution.ResumePromptSubmission(r.Context(), id, row)
 	httpio.WriteJSON(w, http.StatusAccepted, promptAccepted(row, revision))
@@ -214,14 +218,14 @@ func (s *Submission) preparePromptAdmission(
 			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "Recovery cannot add attachments, references, or secrets; send them as a new message")
 			return promptAdmission{}, false
 		}
-		return promptAdmission{input: promptinput.Input{Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
+		return promptAdmission{input: promptinput.Input{TurnKind: turnkind.Recovery, Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
 	}
 
 	caps := s.Caps
 	previewBudget := promptattach.NewTurnPreviewBudget(caps)
 	ingested, err := promptattach.IngestAttachments(r.Context(), attachStore, caps, previewBudget, s.Video, req.Attachments)
 	if err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	text = promptattach.JoinUserText(text, ingested.Fences())
@@ -229,7 +233,7 @@ func (s *Submission) preparePromptAdmission(
 	references.PersonSelectedExternalFiles = requestscope.Caller(r).Valid()
 	refResult, err := promptattach.IngestReferences(references, previewBudget, req.References)
 	if err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	text = promptattach.JoinUserText(text, refResult.Fences())
@@ -257,7 +261,7 @@ func (s *Submission) preparePromptAdmission(
 	createdArtifactIDs, err := s.ingestPromptImages(r.Context(), sessionID, req.OperationID, "attached", allImages)
 	if err != nil {
 		s.discardPromptImages(r.Context(), sess.ProjectID, createdArtifactIDs)
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	for i, img := range ingested.Images {
@@ -277,7 +281,8 @@ func (s *Submission) preparePromptAdmission(
 
 	return promptAdmission{
 		input: promptinput.Input{
-			Text: text, ArtifactIDs: artifactIDs, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID,
+			TurnKind: turnkind.User,
+			Text:     text, ArtifactIDs: artifactIDs, RecoveryContinuationID: req.RecoveryContinuationID,
 			SourceContext: refResult.SourceContext(),
 			ContentParts:  PromptContentParts(userProse, ingested.Parts, refResult.Parts, secretParts),
 		},
@@ -337,48 +342,23 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 		Origin:    wire.MessageOriginHost,
 		Authority: wire.ContentAuthoritySystem,
 		TrustTier: wire.ContentTrustTierTrusted,
-		Source:    promptattach.SubjectBindingSource,
+		Source:    wire.ContentSourceAttachmentSubjectBinding,
 	})
 	for _, framed := range attachments {
-		parts = append(parts, wire.MessageContentPart{
-			Content:    strings.TrimSpace(framed.Fence),
-			Origin:     wire.MessageOriginAttachment,
-			Authority:  wire.ContentAuthorityNone,
-			TrustTier:  wire.ContentTrustTierUntrusted,
-			Source:     strings.TrimSpace(framed.Source),
-			MediaType:  strings.TrimSpace(framed.MediaType),
-			BlobID:     strings.TrimSpace(framed.BlobID),
-			ArtifactID: framed.ArtifactID,
-			Path:       strings.TrimSpace(framed.Path),
-			SizeBytes:  framed.SizeBytes,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginAttachment))
 	}
 	for _, framed := range references {
-		parts = append(parts, wire.MessageContentPart{
-			Content:         strings.TrimSpace(framed.Fence),
-			Origin:          wire.MessageOriginRetrieval,
-			Authority:       wire.ContentAuthorityNone,
-			TrustTier:       wire.ContentTrustTierUntrusted,
-			Source:          strings.TrimSpace(framed.Source),
-			MediaType:       strings.TrimSpace(framed.MediaType),
-			Path:            strings.TrimSpace(framed.Path),
-			RootID:          strings.TrimSpace(framed.RootID),
-			SizeBytes:       framed.SizeBytes,
-			ReferenceKind:   framed.ReferenceKind,
-			ArtifactID:      framed.ArtifactID,
-			HitKind:         strings.TrimSpace(framed.HitKind),
-			SourceRef:       strings.TrimSpace(framed.SourceRef),
-			SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
-			StartLine:       framed.StartLine,
-			EndLine:         framed.EndLine,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginRetrieval))
 	}
 	parts = append(parts, secrets...)
 	return parts
 }
 
-func (s *Submission) WriteAttachmentError(w http.ResponseWriter, err error) {
+func (s *Submission) WriteAttachmentError(w http.ResponseWriter, r *http.Request, err error) {
 	if err == nil {
+		return
+	}
+	if s.responses.ConfinementError(w, r, err) {
 		return
 	}
 	switch attacherr.CodeOf(err) {
@@ -410,3 +390,26 @@ func (s *Submission) publishAttachmentNotice(ctx context.Context, sessionID stri
 
 // ErrAttachmentScannedNoText marks attachments without extractable text.
 var ErrAttachmentScannedNoText error = noticeerr.NewSentinel("attachment_scanned_no_text", wire.NoticeCodeAttachmentScannedNoText)
+
+func framedContentPart(framed promptattach.FramedPart, origin wire.MessageOrigin) wire.MessageContentPart {
+	return wire.MessageContentPart{
+		Content:         strings.TrimSpace(framed.Fence),
+		Origin:          origin,
+		Authority:       wire.ContentAuthorityNone,
+		TrustTier:       wire.ContentTrustTierUntrusted,
+		Source:          strings.TrimSpace(framed.Source),
+		MediaType:       strings.TrimSpace(framed.MediaType),
+		AttachmentKind:  framed.AttachmentKind,
+		BlobID:          strings.TrimSpace(framed.BlobID),
+		Path:            strings.TrimSpace(framed.Path),
+		RootID:          strings.TrimSpace(framed.RootID),
+		SizeBytes:       framed.SizeBytes,
+		ReferenceKind:   framed.ReferenceKind,
+		ArtifactID:      framed.ArtifactID,
+		HitKind:         strings.TrimSpace(framed.HitKind),
+		SourceRef:       strings.TrimSpace(framed.SourceRef),
+		SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
+		StartLine:       framed.StartLine,
+		EndLine:         framed.EndLine,
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"github.com/zricethezav/gitleaks/v8/report"
 )
@@ -419,14 +420,7 @@ func offsetsFromFinding(s string, f *report.Finding) (start, end int) {
 	return start, start + utf8.RuneCountInString(s[f.SecretStart:f.SecretEnd])
 }
 
-// SeverityRank orders match severities, highest first.
+// SeverityRank orders match severities: a more severe level ranks higher.
 func SeverityRank(s string) int {
-	switch strings.TrimSpace(s) {
-	case "critical":
-		return 2
-	case "high":
-		return 1
-	default:
-		return 0
-	}
+	return api.FindingLevelRank(api.FindingLevelUnknown) - api.FindingLevelRank(api.FindingLevel(strings.TrimSpace(s)))
 }

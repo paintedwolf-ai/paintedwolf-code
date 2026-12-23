@@ -38,9 +38,6 @@ sizes:
             implement_overlay_promote:
                 cap: 44000
                 reason: The integration surface lands or rejects worker overlays and verifies them, so its floor carries overlay, command, terminal_open, verification, and scan tools; terminal session controls, secret, and visual checks load on demand.
-            implement_overlay_review:
-                cap: 44000
-                reason: The review surface lands or rejects worker overlays while sibling workers remain in flight, carrying overlay and read-only command tools on its floor.
             plan_review:
                 cap: 44000
                 reason: Carries the largest composed phase submit_verdict schema alongside plan inspection, wait, and floor watch observation; cold tools load on demand.
@@ -54,7 +51,7 @@ sizes:
         worker_personas:
             implementer:
                 cap: 36500
-                reason: The worker that implements changes; it alone carries the implement shell archetype, the implement addenda playbook, and long-lived worker coordination guidance while keeping 34% static-token headroom.
+                reason: The worker that implements changes; it carries the implement shell archetype, the implement addenda playbook, long-lived worker coordination guidance, shared conduct and execution units, and the full applicable skill catalog (bodies remain on demand) while obeying the static model window.
         kicks:
             coordinator-process-finished:
                 cap: 6000

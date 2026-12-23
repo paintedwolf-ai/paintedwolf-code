@@ -12,12 +12,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // helperFlag marks the confined re-exec path.
-const helperFlag = "__confine-exec"
+const helperFlag = helperprocess.ConfineExec
 
 // helperProfileFD receives the inherited profile stream.
 const (
@@ -146,7 +147,8 @@ type GrantedPathSet struct {
 // Confinement describes the box for one command.
 type Confinement struct {
 	actionBinding
-	ProcessControl  bool
+	ProcessControl bool
+	// CredentialStore grants reading the installed OS credential stores.
 	CredentialStore bool
 	HostExecution   bool
 	// ProjectID routes project-scoped grants.
@@ -513,7 +515,8 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
 		if c.CredentialStore {
-			storeRoots, keychains := linuxCredentialStoreReadRoots(), darwinLoginKeychainLiterals()
+			stores := installedKeyMaterial().OSStores
+			storeRoots, keychains := credentialStoreReadRoots(stores), darwinLoginKeychainLiterals(stores)
 			rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(storeRoots, ""), literalMatches(keychains, "")...)})
 			allow = mergeSortedStrings(allow, storeRoots)
 			literals = mergeSortedStrings(literals, keychains)
@@ -522,7 +525,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		if len(allow) > 0 || len(literals) > 0 {
 			ancestors := traversalAncestors(matchPaths(deny), append(append([]string(nil), allow...), literals...))
 			if c.CredentialStore {
-				ancestors = mergeSortedStrings(ancestors, darwinLoginKeychainMetadataDirs())
+				ancestors = mergeSortedStrings(ancestors, darwinLoginKeychainMetadataDirs(installedKeyMaterial().OSStores))
 			}
 			rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(ancestors, "")})
 		}
@@ -588,9 +591,10 @@ func readDenyMatches(c Confinement) []fsMatch {
 			}
 		}
 	}
+	stores := installedKeyMaterial().OSStores
 	for _, p := range KeyMaterialReadDenyPaths() {
 		layer := FloorReadKeyMaterial
-		if !c.CredentialStore && isOSCredentialStoreDenyPath(p) {
+		if !c.CredentialStore && stores.denies(p) {
 			layer = FloorReadCredentialStore
 		}
 		out = append(out, subpathMatches([]string{p}, layer)...)

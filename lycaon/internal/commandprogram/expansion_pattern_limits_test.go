@@ -37,7 +37,7 @@ func TestParameterPatternAdmitsSourceAndStopsAtWorkBoundary(t *testing.T) {
 		scope := testScope(t, memory, []string{"V=" + strings.Repeat("x", 8192)})
 		fields, err := expander.ExpandFields(t.Context(), scope, parsedWords(t, `: "${V#x}"`)[1])
 		var refused *toolcontract.ProgramMemoryLimitError
-		if !errors.As(err, &refused) || refused.Account != "working" || fields != nil {
+		if !errors.As(err, &refused) || refused.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountWorking) || fields != nil {
 			t.Fatalf("source representation: fields=%v error=%v", fields, err)
 		}
 		if memory.InUse().Working != 0 || memory.Peak().Working > 32768 {
@@ -68,7 +68,7 @@ func TestParameterCaseConversionAdmitsResultBeforeAllocation(t *testing.T) {
 	scope := testScope(t, memory, []string{"V=" + strings.Repeat("x", 512)})
 	_, err = expander.ExpandFields(t.Context(), scope, parsedWords(t, `: "${V^^}"`)[1])
 	var exhausted *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &exhausted) || exhausted.Account != "working" {
+	if !errors.As(err, &exhausted) || exhausted.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountWorking) {
 		t.Fatalf("case conversion error=%v, want working memory refusal", err)
 	}
 	if used := memory.InUse(); used.Working != 0 {

@@ -7,11 +7,12 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	WaitHiddenTextCode = "WAIT_HIDDEN_TEXT"
+
 	// waitToolName parks a coordinator turn until its conditions change.
 	waitToolName = "wait"
 	// waitHandleSampleSize bounds the handles a refused wait names.
@@ -75,7 +76,7 @@ func DeriveWaitVisibility(history []api.Message) WaitVisibility {
 
 func refusedForVisibility(msg api.Message) bool {
 	for _, code := range msg.ToolResult.Codes {
-		if code == WaitHiddenTextCode {
+		if code == policycode.WaitHiddenText.String() {
 			return true
 		}
 	}
@@ -97,7 +98,7 @@ func ObserveWaitVisibility(sess *api.Session, history []api.Message, tool string
 	gc.Session.MidTurnCitationAttempted = visibility.CitationAttempted
 	gc.Session.MidTurnCitationsRequired = visibility.Pending() && !visibility.CitationAttempted
 	if visibility.Pending() {
-		gc.PutRejectData(WaitHiddenTextCode, map[string]any{
+		gc.PutRejectData(policycode.WaitHiddenText.String(), map[string]any{
 			"observed_handles_sample": strings.Join(guidance.IntentWindowHandles(history, waitHandleSampleSize), ", "),
 		})
 	}

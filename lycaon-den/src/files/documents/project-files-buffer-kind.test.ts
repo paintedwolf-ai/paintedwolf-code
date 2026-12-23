@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
 import {
@@ -68,6 +70,22 @@ describe("bufferKindFromSourceRead", () => {
         res({ binary: true, mime: "application/x-executable", size_bytes: 900 }),
       ),
     ).toBe("info");
+  });
+
+  it("requires both a binary source and a declared raw image response", () => {
+    const path = new URL("../../../../docs/openapi/paths/projects/source-content.yaml", import.meta.url);
+    const spec = parse(readFileSync(path, "utf8")) as {
+      paths: Record<string, { get: { responses: { 200: { content: Record<string, unknown> } } } }>;
+    };
+    const media = Object.keys(spec.paths["/v1/projects/{id}/source/raw"]!.get.responses[200].content);
+    expect(media.length).toBeGreaterThan(0);
+    for (const mime of media) {
+      expect(bufferKindFromSourceRead(res({ binary: true, mime: " " + mime.toUpperCase() }))).toBe("image");
+      expect(bufferKindFromSourceRead(res({ binary: false, mime }))).toBe("text");
+    }
+    for (const mime of ["image/unregistered", "application/octet-stream", "image/png; charset=utf-8", "image/*"]) {
+      expect(bufferKindFromSourceRead(res({ binary: true, mime }))).toBe("info");
+    }
   });
 
   it.each(["image/x-icon", "image/vnd.microsoft.icon"])("opens %s icons in the image viewer", (mime) => {

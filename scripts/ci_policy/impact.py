@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+from typing import TypedDict
 import subprocess
 
 from ci_policy.native_impact import dependencies as native_dependencies
@@ -61,18 +62,26 @@ def event_base(event, name):
     return ""
 
 
-def change():
+class ChangeScope(TypedDict):
+    base: str | None
+    head: str | None
+    paths: list[str]
+    full: bool
+    reasons: list[str]
+
+
+def change() -> ChangeScope:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()) if os.environ.get("GITHUB_EVENT_PATH") else {}
     base = os.environ.get("PW_CHANGE_BASE") or event_base(event, os.environ.get("GITHUB_EVENT_NAME", ""))
     head = git("rev-parse", "HEAD")
     if not base or set(base) == {"0"}:
-        return {"base": "", "head": head, "paths": [], "full": True, "reasons": ["no comparable base"]}
+        return ChangeScope(base="", head=head, paths=[], full=True, reasons=["no comparable base"])
     # Resolve before diff: a missing base must fail planning, never yield an empty gate.
     base = git("rev-parse", "--verify", base + "^{commit}")
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head).split("\0")
     paths = sorted(p for p in paths if p)
     full, reasons = broad_scope(paths)
-    return {"base": base, "head": head, "paths": paths, "full": full, "reasons": reasons}
+    return ChangeScope(base=base, head=head, paths=paths, full=full, reasons=reasons)
 
 
 def prose(path):

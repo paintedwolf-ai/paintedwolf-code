@@ -30,7 +30,7 @@ func TestLedgerReaderForWorkerMessagesExcludesPriorRunEvidence(t *testing.T) {
 		{Handle: "read#1", Kind: "read", Path: "old.go"},
 		{Handle: "read#2", Kind: "read", Path: "current.go"},
 	})}
-	reader := LedgerForMessages(source, []api.Message{{EvidenceHandles: []string{"read#2"}}})
+	reader := LedgerForMessages(source, []api.Message{{Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}}})
 
 	ledger, err := reader.LoadLedger(t.Context(), "child")
 	testutil.FailErr(t, "load scoped ledger", err)
@@ -47,10 +47,10 @@ func TestLedgerReaderForWorkerJobIncludesRetryEvidence(t *testing.T) {
 		{Handle: "read#1", Kind: "read", Path: "initial.go"},
 		{Handle: "read#2", Kind: "read", Path: "retry.go"},
 	})}
-	transcript := &mutableWorkerMessages{messages: []api.Message{{EvidenceHandles: []string{"read#1"}}}}
+	transcript := &mutableWorkerMessages{messages: []api.Message{{Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1"}}}}
 	reader := ledgerReaderForWorkerJob(source, transcript, "job-1")
 
-	transcript.messages = append(transcript.messages, api.Message{EvidenceHandles: []string{"read#2"}})
+	transcript.messages = append(transcript.messages, api.Message{Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}})
 	ledger, err := reader.LoadLedger(t.Context(), "child")
 	testutil.FailErr(t, "load refreshed ledger", err)
 	if _, ok := ledger.Handles["read#2"]; !ok {
@@ -183,5 +183,22 @@ func TestWorkerJobLedgerBindsNativeSourceToItsActualCommandResponse(t *testing.T
 				t.Fatalf("native source present=%t mode=%s", present, mode)
 			}
 		})
+	}
+}
+
+// For every message role, an unset role and an undeclared one: a message's
+// evidence handles scope the ledger only when the message is a tool result.
+func TestLedgerReaderScopesOnlyToolMessageHandles(t *testing.T) {
+	source := fixedEvidenceLedger{ledger: evidence.AssembleLedger([]evidence.Record{
+		{Handle: "read#1", Kind: "read", Path: "a.go"},
+	})}
+	roles := []api.MessageRole{api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem, "", "undeclared"}
+	for _, role := range roles {
+		reader := LedgerForMessages(source, []api.Message{{Role: role, EvidenceHandles: []string{"read#1"}}})
+		ledger, err := reader.LoadLedger(t.Context(), "child")
+		testutil.FailErr(t, "load scoped ledger", err)
+		if _, ok := ledger.Handles["read#1"]; ok != (role == api.MessageRoleTool) {
+			t.Fatalf("role %q: handle in scoped ledger = %v", role, ok)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import type {
   SessionChatScope,
   SessionChatSnapshot,
 } from "./session-chat-snapshot.ts";
+import { getAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import { persistLastSessionSnapshot } from "./session-chat-persist.ts";
 import { flushTranscriptRowHeightsToDisk } from "../transcript/layout/transcript-row-heights-persist.ts";
 import { materializeTranscriptWindow } from "../transcript/layout/transcript-window.ts";
@@ -45,7 +46,25 @@ function cloneStoreValue<T>(value: T): T {
   return structuredClone(snapshot(value));
 }
 
+function snapshotMatchesScope(
+  snap: SessionChatSnapshot,
+  scope: SessionChatScope,
+): boolean {
+  const projectId = scope.projectId.trim();
+  const sessionId = scope.sessionId.trim();
+  if (!projectId || !sessionId) return false;
+  if (snap.scope.projectId.trim() !== projectId || snap.scope.sessionId.trim() !== sessionId) {
+    return false;
+  }
+  const snapSessionId = snap.session?.id?.trim();
+  const snapProjectId = snap.session?.project_id?.trim();
+  if (snapSessionId !== sessionId) return false;
+  if (snapProjectId && snapProjectId !== projectId) return false;
+  return true;
+}
+
 export function putSessionChatCache(snapshot: SessionChatSnapshot): void {
+  if (!snapshotMatchesScope(snapshot, snapshot.scope)) return;
   const key = scopeKey(snapshot.scope);
   cache.set(key, { ...snapshot, touchedAt: snapshot.touchedAt });
   evictPastCap();
@@ -62,10 +81,15 @@ export function applyCachedSessionMode(sessionId: string, projection: SessionMod
 export function getSessionChatCache(
   scope: SessionChatScope,
 ): SessionChatSnapshot | undefined {
-  const hit = cache.get(scopeKey(scope));
+  const key = scopeKey(scope);
+  const hit = cache.get(key);
   if (!hit) return undefined;
+  if (!snapshotMatchesScope(hit, scope)) {
+    cache.delete(key);
+    return undefined;
+  }
   const refreshed = { ...hit, touchedAt: Date.now() };
-  cache.set(scopeKey(scope), refreshed);
+  cache.set(key, refreshed);
   return refreshed;
 }
 
@@ -153,6 +177,28 @@ export function captureSessionChatFromStore(
   };
 }
 
+function isPersistedSelectionScope(scope: SessionChatScope): boolean {
+  const state = getAppStateSnapshot();
+  return (
+    state.lastActiveProjectId?.trim() === scope.projectId &&
+    state.lastActiveSessionId?.trim() === scope.sessionId
+  );
+}
+
+/** Cache the outgoing or active chat in memory without altering persisted cold-boot selection. */
+export function cacheSessionChatFromStore(
+  appStore: AppStore,
+  scope?: SessionChatScope,
+): void {
+  const resolved = scope ?? foregroundScope(appStore);
+  if (!resolved) return;
+  const snap = captureSessionChatFromStore(appStore, resolved);
+  if (snap) {
+    putSessionChatCache(snap);
+    void flushTranscriptRowHeightsToDisk().catch(() => undefined);
+  }
+}
+
 export function rememberSessionChatFromStore(
   appStore: AppStore,
   scope?: SessionChatScope,
@@ -162,7 +208,9 @@ export function rememberSessionChatFromStore(
   const snap = captureSessionChatFromStore(appStore, resolved);
   if (snap) {
     putSessionChatCache(snap);
-    void persistLastSessionSnapshot(snap).catch(() => undefined);
+    if (isPersistedSelectionScope(snap.scope)) {
+      void persistLastSessionSnapshot(snap).catch(() => undefined);
+    }
     void flushTranscriptRowHeightsToDisk().catch(() => undefined);
   }
 }
@@ -173,7 +221,7 @@ export function restoreCachedSessionChat(
   scope: SessionChatScope,
 ): boolean {
   const cached = getSessionChatCache(scope);
-  if (!cached) return false;
+  if (!cached || !snapshotMatchesScope(cached, scope)) return false;
   noteTranscriptAnnouncementBaseline(cached.scope.sessionId, cached.messages);
   appStore.actions.restoreSessionChatSnapshot(cached);
   return appStore.state.currentSession?.id?.trim() === scope.sessionId.trim();

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,12 +27,12 @@ func TestFetchTransferGuidanceUsesFrozenProgramReach(t *testing.T) {
 				}
 				reach := toolreach.Offered(offered).WithPrograms(func(name string) bool { return state.curl && name == "curl" })
 				ctx := toolreach.WithRequest(t.Context(), reach)
-				err := bp.RejectObservation(ctx, "fetch_url", "web_research", nil, &toolrejection.ToolReject{Code: code, Data: map[string]any{"content_type": "application/zip", "reason": "content_type", "mode": "unknown", "path": "asset.zip"}})
+				err := bp.RejectObservation(ctx, "fetch_url", "web_research", nil, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"content_type": "application/zip", "reason": "content_type", "mode": "unknown", "path": "asset.zip"}})
 				refusal, ok := guidance.RefusalFromError(err)
 				if !ok || refusal.Copy == nil {
 					t.Fatalf("missing recovery: %v", err)
 				}
-				calls, _ := refusal.Facts.FeedbackFor(code).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+				calls, _ := refusal.Facts.FeedbackFor(policycodetest.Resolve(t, code)).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
 				if (len(calls) > 0) != state.curl {
 					t.Fatalf("calls=%v for %+v", calls, state)
 				}

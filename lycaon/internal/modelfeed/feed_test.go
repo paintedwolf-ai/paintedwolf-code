@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 func TestRefreshAndDocumentDiskCache(t *testing.T) {
@@ -143,10 +145,8 @@ func TestFixtureProviderKeysPresent(t *testing.T) {
 
 func TestMistralRecordsFilterNonConversationModels(t *testing.T) {
 	doc := loadFixtureDoc(t)
-	feedKey, ok := FeedKeyForKind("mistral")
-	if !ok || feedKey != "mistral" {
-		t.Fatalf("FeedKeyForKind(mistral) = %q, %v", feedKey, ok)
-	}
+	mistral, _ := providerkind.Lookup("mistral")
+	feedKey := mistral.FeedKey
 	models := doc.EligibleModels(feedKey)
 	if len(models) == 0 {
 		t.Fatal("EligibleModels(mistral) returned 0 models")

@@ -13,8 +13,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostprocess"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -78,7 +79,7 @@ func TestProgramEntryLsofNamesHostListenersOnlyAfterApproval(t *testing.T) {
 		t.Fatalf("kill of a host listener %s", out)
 	}
 
-	review.err = &toolrejection.ToolReject{Code: isolation.CodeExecutionCapabilityDenied}
+	review.err = &toolrejection.ToolReject{Code: policycode.SandboxExecutionCapabilityDenied}
 	out, err = f.call(t, t.Context(), fmt.Sprintf("lsof -i :%d", port))
 	testutil.FailErr(t, "denied lsof", err)
 	outcome = decodeOutcome(t, out)
@@ -136,7 +137,7 @@ func TestProgramEntryLsofKeepsJobIdentityAndUnknownHolders(t *testing.T) {
 		{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolUDP, Address: any6, Port: 5353, UID: 0}},
 	}}
 	f.Runtime.Ports = ports
-	review := &lsofReview{err: &toolrejection.ToolReject{Code: isolation.CodeExecutionCapabilityDenied}}
+	review := &lsofReview{err: &toolrejection.ToolReject{Code: policycode.SandboxExecutionCapabilityDenied}}
 	review.install(f)
 
 	jobRows := []string{

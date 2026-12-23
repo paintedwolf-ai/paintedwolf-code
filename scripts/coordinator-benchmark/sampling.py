@@ -3,20 +3,23 @@ from collections import Counter
 from fractions import Fraction
 import math
 from math import comb
+import pathlib
+import sys
 import ledger
 
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
 METHOD = 'weighted-hoeffding-fixed-bank'
-COUNTED_RESPONSES = {'approval_rejected', 'task_restated', 'unregistered_ask_answered'}
-CODE_FAMILIES = ('COMMAND_NOT_ARGV', 'DOOM_LOOP', 'COMMAND_FAILURE_LOOP', 'COMMAND_OUTPUT_NO_LIVE_JOB', 'SANDBOX_TRY', 'SANDBOX_', 'COORDINATOR_', 'PROGRESS_', 'OVERLAY_', 'TASK_', 'WORKER_', 'SYNTH_', 'INVEST_')
+COUNTED_RESPONSES = frozenset({'approval_rejected', 'task_restated', 'unregistered_ask_answered'})
 SUMMARY_KEYS = ('assistant_turns', 'tool_calls', 'rejected_calls', 'approval_cards', 'interventions', 'worker_jobs',
                 'promote_attempts', 'wait_calls', 'ask_calls')
 
 
 def family(code):
-    for prefix in CODE_FAMILIES:
-        if code.startswith(prefix):
-            return prefix.rstrip('_')
-    return 'other'
+    return vocab_catalog.guidance_emit_family(code)
 
 
 def observe(capture, case):

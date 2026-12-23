@@ -43,7 +43,7 @@ func TestDeletedPathTracksLatestOccupantAndBranch(t *testing.T) {
 	testutil.FailErr(t, "resolve first deletion", err)
 	content, err := store.History.DeletedPathContent(ctx, "p1", first)
 	testutil.FailErr(t, "read first deletion", err)
-	if content.Content != "first\n" || content.Availability != ContentAvailable {
+	if content.Content != "first\n" || content.Availability != api.SourceContentAvailabilityAvailable {
 		t.Fatalf("previous = %+v", content)
 	}
 	record(sourcebranch.Trunk, api.SourceChangeOpCreate, "", "replacement\n")

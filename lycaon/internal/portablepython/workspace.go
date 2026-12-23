@@ -2,6 +2,7 @@ package portablepython
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -20,6 +21,12 @@ type Databases struct {
 	// Refusal is the typed token a guest exception carries for a refused
 	// request. The host's database stop owns its code and facts.
 	Refusal func(error) string
+	// RefusalCode optionally returns the structured host refusal code carried
+	// alongside Refusal on the guest exception.
+	RefusalCode func(error) string
+	// CopyState optionally shares invocation copy-refusal and untrusted state
+	// with the host caller; when nil, workspaceSession creates a fresh one.
+	CopyState *shell.CopyState
 }
 
 // protectedOperations are the ordinary file operations the guest reports on a
@@ -32,20 +39,46 @@ type WorkspaceUsage struct {
 	Requests, Statements, Rows, Partial, Bytes, Refused int
 }
 
-// The namespace and basenames are supplied by the captured root frame, and a
-// name resolves as it does for command. The guest cannot change these bindings
-// by modifying its environment.
-func (d Databases) operand(public string) (string, error) {
+// ResolveNamespacePath is the single exact namespace boundary resolver for
+// managed guest database requests (list, stat, and protected). It enforces a
+// component boundary so adjacent names like @db2 never match namespace db.
+func (d Databases) ResolveNamespacePath(raw string) (isDir bool, entry string, inNamespace bool) {
+	prefix := "@" + d.Namespace
+	if raw == prefix {
+		return true, "", true
+	}
+	if !strings.HasPrefix(raw, prefix+"/") {
+		return false, "", false
+	}
+	// A path under the namespace that names no database stays inside it.
+	entry, _ = d.entry(raw)
+	return false, entry, true
+}
+
+// entry resolves a public address to the authorized name it stands for.
+func (d Databases) entry(public string) (string, error) {
 	name, err := workspace.ManagedName(d.Namespace, public)
 	if err != nil {
 		return "", err
 	}
 	for _, entry := range d.Order {
 		if workspace.Name(entry).Matches(name) {
-			if private := d.Roots[entry]; private != "" {
-				return private, nil
-			}
+			return entry, nil
 		}
+	}
+	return "", shell.ErrUnknownName
+}
+
+// The namespace and basenames are supplied by the captured root frame, and a
+// name resolves as it does for command. The guest cannot change these bindings
+// by modifying its environment.
+func (d Databases) operand(public string) (string, error) {
+	entry, err := d.entry(public)
+	if err != nil {
+		return "", err
+	}
+	if private := d.Roots[entry]; private != "" {
+		return private, nil
 	}
 	return "", shell.ErrUnknownName
 }

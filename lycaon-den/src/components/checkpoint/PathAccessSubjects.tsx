@@ -10,6 +10,7 @@ import {
   segmentIndexToRung,
   splitCanonicalPath,
 } from "./path-access-model.ts";
+import { APPROVAL_PATH_ACCESS } from "../../api/vocab.generated.ts";
 
 export type PathAccessSubjectsProps = {
   subjects: readonly ApprovalPathSubject[];
@@ -109,7 +110,7 @@ function PathAccessRow(props: {
     <div class="den-approval-path-row" data-testid={`approval-path-subject-${props.index}`}>
       <Show when={props.showAccessLabel}>
         <span class="den-approval-path-access">
-          {props.subject.access === "read" ? "Read" : "Write"}
+          {props.subject.access === APPROVAL_PATH_ACCESS.READ ? "Read" : "Write"}
         </span>
       </Show>
       <div

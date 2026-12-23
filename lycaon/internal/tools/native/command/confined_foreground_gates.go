@@ -3,6 +3,7 @@ package command
 import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // appendBoundaryNotes records refusal guidance without changing authority.
@@ -24,6 +25,6 @@ func appendBoundaryNotes(toolName, sessionID string, outcome RunOutcome, res *ho
 		},
 	)
 	res.BoundaryRefusal = string(stamped.Attribution)
-	res.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
+	res.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	res.Observation = stamped.Observation
 }

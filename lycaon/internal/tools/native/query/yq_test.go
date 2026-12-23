@@ -130,7 +130,7 @@ func TestYqInPlacePublishesAtCapturedRevisions(t *testing.T) {
 	}
 	unchanged := h.exec("", "yq", "-i", ".", "two.yaml")
 	unchanged.expect(t, "unchanged -i", "", 0)
-	if unchanged.result.EffectCertainty != toolcontract.NoEffect || h.disk("two.yaml") != yqFiles["two.yaml"] {
+	if unchanged.result.EffectCertainty != toolcontract.EffectNone || h.disk("two.yaml") != yqFiles["two.yaml"] {
 		t.Fatalf("unchanged result %+v", unchanged.result)
 	}
 	missing := h.exec("", "yq", "-i", ".a=1", "nope.yaml")

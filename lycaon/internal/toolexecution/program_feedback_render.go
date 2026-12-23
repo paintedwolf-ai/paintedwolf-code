@@ -7,6 +7,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -84,23 +85,34 @@ func validateFeedbackFrame(frame ProgramFrame, prepared *PreparedProgramFailure,
 		if tc.Identity != facts.identity || prepared.Rejection.Data["program_id"] != parent.Identity.ProgramID {
 			return fmt.Errorf("program feedback frame attribution changed")
 		}
-		if parent.Scope.Kind != toolcontract.SessionOperationScope {
-			root, ok := facts.roots[parent.Scope.RootID]
-			if !ok || parent.Scope.BranchID != root.branch.String() {
-				return fmt.Errorf("program feedback root attribution changed")
-			}
-		}
-		return nil
+		return validateFeedbackScope(facts, parent.Scope)
 	}
 	child := prepared.operation.Invocation()
 	if tc.Identity != facts.identity || child.Identity.ProgramID != parent.Identity.ProgramID || child.ActorID != parent.ActorID || child.SessionID != parent.SessionID || child.CatalogDigest != parent.CatalogDigest || child.Scope.Kind != parent.Scope.Kind || child.Scope.ProjectID != parent.Scope.ProjectID {
 		return fmt.Errorf("program feedback frame attribution changed")
 	}
-	if child.Scope.Kind != toolcontract.SessionOperationScope {
-		root, ok := facts.roots[child.Scope.RootID]
-		if !ok || child.Scope.BranchID != root.branch.String() {
+	return validateFeedbackScope(facts, child.Scope)
+}
+
+func validateFeedbackScope(facts programFrameFacts, scope toolcontract.OperationScope) error {
+	if scope.Kind == toolcontract.SessionOperationScope {
+		return nil
+	}
+	if facts.scratch != "" {
+		if scope.RootID != "" || scope.BranchID != "" || !confine.WithinSessionDirectory(scope.Directory, facts.scratch) {
 			return fmt.Errorf("program feedback root attribution changed")
 		}
+		return nil
+	}
+	if facts.databaseDir != "" {
+		if scope.RootID != "" || scope.BranchID != "" || scope.Directory != facts.databaseDir {
+			return fmt.Errorf("program feedback root attribution changed")
+		}
+		return nil
+	}
+	root, ok := facts.roots[scope.RootID]
+	if !ok || scope.BranchID != root.branch.String() {
+		return fmt.Errorf("program feedback root attribution changed")
 	}
 	return nil
 }
@@ -156,7 +168,7 @@ func (d *ProgramRefusalDelivery) Close() {
 // command call. It observes no native operation and grants no execution authority.
 func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFrame, memory *toolcontract.ProgramMemory, screen ProgramDiagnosticScreen, tc tools.ToolContext, cause error, preparationFailure error, ledger ProgramOutcomeLedger) (delivery *ProgramRefusalDelivery, err error) {
 	rejected := toolrejection.AsToolReject(cause)
-	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code) > 1024 {
+	if r == nil || ctx == nil || memory == nil || screen == nil || rejected == nil || len(rejected.Code.String()) > 1024 {
 		return nil, fmt.Errorf("program refusal requires actual frame, typed cause, screening and admission")
 	}
 	if preparationFailure != nil {
@@ -199,7 +211,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	}
 	lifetime.feedbackTaken = true
 	memo := &programRefusalMemo{cause: rejected}
-	delivery = &ProgramRefusalDelivery{Code: rejected.Code}
+	delivery = &ProgramRefusalDelivery{Code: rejected.Code.String()}
 	memo.delivery, lifetime.feedback = delivery, memo
 	var releases []func()
 	releaseProjection := func() {

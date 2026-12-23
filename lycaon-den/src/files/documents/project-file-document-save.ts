@@ -3,9 +3,12 @@ import { suspendFileDocument } from "./files-residency.ts";
 import { deliverDocumentCommand, documentCommand, resumeDocumentCommands } from "./document-command.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocument } from "../../api/types.ts";
+import { isApiErrorCodeWorktreeMissing } from "../../api/vocab-groups.generated.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { saveHygieneChanges } from "../../components/source/editor/save-hygiene.ts";
 import { refreshOpenFormatSettings } from "../../components/source/editor/format-settings-load.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { isFormatConfigPath } from "../../components/source/editor/format-settings.ts";
 import {
   canEditLoadedSource,
@@ -116,7 +119,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
         saved = await save();
       } catch (error) {
         // A reservation behind the saved base is reserved again, once.
-        if (!(error instanceof LycaonApiError && error.code === "editor_revision_conflict")) throw error;
+        if (!(error instanceof LycaonApiError && error.code === API_ERROR_CODE.EDITOR_REVISION_CONFLICT)) throw error;
         await replica.synchronize();
         if (replica.accepted.diverged) throw error;
         saved = await save();
@@ -139,6 +142,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
         client: args.client,
         projectId: args.projectId,
         rootId: buffer.rootId,
+        isOutside: isOutsideRoot(args.projectId, buffer.rootId),
         sessionId: args.sessionId,
       });
     }
@@ -150,7 +154,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
     };
   } catch (error: unknown) {
     const message = sourceSaveErrorMessage(error);
-    if (error instanceof LycaonApiError && (error.code === "worktree_unavailable" || error.code === "worktree_not_found")) {
+    if (error instanceof LycaonApiError && isApiErrorCodeWorktreeMissing(error.code)) {
       markFilesBufferCheckoutUnavailable(args.projectId, args.key, true);
       const current = projectFilesState(args.projectId).byKey[args.key];
       if (current) {

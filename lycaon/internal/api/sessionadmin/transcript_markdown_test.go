@@ -77,7 +77,7 @@ func TestRenderTranscriptMarkdownHidesDraftProseButKeepsActions(t *testing.T) {
 		{
 			Role:        wire.MessageRoleAssistant,
 			Kind:        wire.MessageKindDraft,
-			DraftStatus: wire.DraftStatusCommitted,
+			DraftStatus: wire.DraftStatusStep,
 			Content:     "private orchestration prose",
 			ToolCalls:   []wire.ToolCall{{ID: "c1", Name: "read"}},
 			Visibility:  wire.MessageVisibilityTranscript,

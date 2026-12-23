@@ -4,17 +4,22 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (m *Service) scheduleProjectionSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, prepared []compaction.ContextMessage, report compaction.CompactionReport, snapshot store.CompactionView, attempt attemptPass) {
+// scheduleProjectionSynthesis reports whether this page owns the synthesis pass.
+func (m *Service) scheduleProjectionSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, prepared []compaction.ContextMessage, report compaction.CompactionReport, snapshot store.CompactionView, attempt attemptPass) bool {
 	if report.SessionCompacted {
-		m.scheduleSynthesis(ctx, sc, info, compaction.ContextMessagesToAPI(report.SynthesisSources, originals), snapshot)
-	} else if report.Reason == "insufficient_savings" {
+		m.continuationEnricher().schedule(ctx, sc, info, compaction.ContextMessagesToAPI(report.SynthesisSources, originals), snapshot)
+	} else if report.Reason == messageview.CompactionInsufficientSavings {
 		m.scheduleReductionSynthesis(ctx, sc, info, reductionInput{originals: originals, prepared: prepared, snapshot: snapshot, target: report.TargetTokens}, attempt)
+	} else {
+		return false
 	}
+	return true
 }
 
 // reductionInput is the captured page one synthesis evaluates and may publish.

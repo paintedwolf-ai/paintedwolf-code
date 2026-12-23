@@ -33,11 +33,11 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
 }
 
-func (f *fakeProvenanceStore) ExternalCustodyURLsForPaths(_ context.Context, sessionID, _ string, paths []string) ([]string, error) {
+func (f *fakeProvenanceStore) ExternalCustodyForPaths(_ context.Context, sessionID, _ string, paths []string) (evidence.ExternalContent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lookupErr != nil {
-		return nil, f.lookupErr
+		return evidence.ExternalContent{}, f.lookupErr
 	}
 	var urls []string
 	for _, p := range paths {
@@ -47,7 +47,7 @@ func (f *fakeProvenanceStore) ExternalCustodyURLsForPaths(_ context.Context, ses
 			}
 		}
 	}
-	return urls, nil
+	return evidence.ExternalContentFrom(urls...), nil
 }
 
 func TestOpTrackerContextAndNilSafety(t *testing.T) {
@@ -293,7 +293,7 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 	if !slices.Equal(run.provenance.externalURLs, wantURLs) {
 		t.Fatalf("externalURLs = %v, want %v", run.provenance.externalURLs, wantURLs)
 	}
-	if got := run.provenance.custodyFiles["dl.txt"]; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
+	if got := run.provenance.custodyFiles["dl.txt"].URLs; !slices.Equal(got, []string{"https://ext.example/dl.txt"}) {
 		t.Fatalf("custodyFiles[dl.txt] = %v, want the exchange URLs", got)
 	}
 	if run.provenance.clearedFiles["local.txt"] != true {
@@ -315,7 +315,7 @@ func TestFinishOpTrackerRedirectFallback(t *testing.T) {
 	run2.markPipedExternalOutput([]string{"https://piped.example/x.txt"})
 	tracker2 := run2.beginOpTracker()
 	run2.finishOpTracker(context.Background(), tracker2, redirect, true, outputStreamClass{}, false)
-	if got := run2.provenance.custodyFiles["out.txt"]; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
+	if got := run2.provenance.custodyFiles["out.txt"].URLs; !slices.Equal(got, []string{"https://piped.example/x.txt"}) {
 		t.Fatalf("custodyFiles[out.txt] = %v, want piped URLs attached", got)
 	}
 
@@ -329,38 +329,105 @@ func TestFinishOpTrackerRedirectFallback(t *testing.T) {
 
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
-	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
+	run.routeExternalStream(outputStreamClass{}, evidence.ExternalContentFrom("https://x.example"))
 	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.custodyFiles) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
-	run.routeExternalStream(outputStreamClass{topLevel: true}, []string{"https://x.example/top"})
+	run.routeExternalStream(outputStreamClass{topLevel: true}, evidence.ExternalContentFrom("https://x.example/top"))
 	if !run.provenance.directExternalOutput || !slices.Equal(run.provenance.externalURLs, []string{"https://x.example/top"}) {
 		t.Fatalf("top-level routing = direct:%v urls:%v", run.provenance.directExternalOutput, run.provenance.externalURLs)
 	}
 
-	run.routeExternalStream(outputStreamClass{redirectPath: "out.bin"}, []string{"https://x.example/bin"})
-	if got := run.provenance.custodyFiles["out.bin"]; !slices.Equal(got, []string{"https://x.example/bin"}) {
+	run.routeExternalStream(outputStreamClass{redirectPath: "out.bin"}, evidence.ExternalContentFrom("https://x.example/bin"))
+	if got := run.provenance.custodyFiles["out.bin"].URLs; !slices.Equal(got, []string{"https://x.example/bin"}) {
 		t.Fatalf("redirect routing custody = %v", got)
 	}
 
-	run.routeExternalStream(outputStreamClass{piped: true}, []string{"https://x.example/pipe"})
+	run.routeExternalStream(outputStreamClass{piped: true}, evidence.ExternalContentFrom("https://x.example/pipe"))
 	if !run.provenance.pipedExternalOutput {
 		t.Fatal("piped routing must mark piped external output")
 	}
 }
 
+func TestMarkUntrustedOutputDirectAndPiped(t *testing.T) {
+	// Direct top-level untrusted output (e.g. sqlite3 reading web observation body).
+	directRun := &programRun{}
+	tDirect := directRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(context.Background(), tDirect))
+	directRun.finishOpTracker(context.Background(), tDirect, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
+	if !directRun.provenance.directExternalOutput {
+		t.Fatal("direct untrusted record output must mark directExternalOutput")
+	}
+
+	// Piped untrusted output (e.g. sqlite3 ... | jq ...).
+	pipedRun := &programRun{}
+	tPiped := pipedRun.beginOpTracker()
+	MarkUntrustedOutput(withOpTracker(context.Background(), tPiped))
+	pipedRun.finishOpTracker(context.Background(), tPiped, outputStreamClass{piped: true}, true, outputStreamClass{}, false)
+	if !pipedRun.provenance.pipedExternalOutput {
+		t.Fatal("piped untrusted record output must mark pipedExternalOutput")
+	}
+}
+
+// Record rows carry the mark without an address. A file they were saved to keeps
+// it through a redirect, a copy and a later read, until it is replaced.
+func TestSavedRecordRowsStayExternal(t *testing.T) {
+	op := func(run *programRun, mark bool, out outputStreamClass, reads ...string) {
+		tracker := run.beginOpTracker()
+		if mark {
+			MarkUntrustedOutput(withOpTracker(t.Context(), tracker))
+		}
+		for _, path := range reads {
+			tracker.addReadPath(path)
+		}
+		run.finishOpTracker(t.Context(), tracker, out, true, outputStreamClass{}, false)
+	}
+	to := func(path string) outputStreamClass {
+		return outputStreamClass{redirectPath: path, redirectOperator: ">"}
+	}
+
+	run := &programRun{}
+	op(run, true, to("rows.txt"))
+	op(run, false, to("derived.txt"), "rows.txt")
+	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput {
+		t.Fatal("a redirect alone showed the rows")
+	}
+	prov, err := (&ProgramRuntime{Provenance: noopProgramProvenance{}}).programHTTPProvenance(t.Context(), run, false)
+	testutil.FailErr(t, "build provenance", err)
+	if want := []string{"derived.txt", "rows.txt"}; !slices.Equal(prov.CustodyPaths, want) || len(prov.ObservedURLs) != 0 {
+		t.Fatalf("custody = %v, addresses = %v, want %v and none", prov.CustodyPaths, prov.ObservedURLs, want)
+	}
+
+	op(run, false, to("rows.txt"))
+	op(run, false, outputStreamClass{topLevel: true}, "rows.txt")
+	if run.provenance.directExternalOutput {
+		t.Fatal("a replaced file kept the mark")
+	}
+	op(run, false, outputStreamClass{topLevel: true}, "derived.txt")
+	if !run.provenance.directExternalOutput {
+		t.Fatal("printing the saved rows lost the mark")
+	}
+
+	piped := &programRun{}
+	op(piped, true, outputStreamClass{piped: true})
+	op(piped, false, to("piped.txt"))
+	if !piped.provenance.custodyFiles["piped.txt"].Held {
+		t.Fatal("rows saved through a pipe lost the mark")
+	}
+}
+
 func TestCustodyFileStateAndLookup(t *testing.T) {
 	run := &programRun{}
-	run.addCustodyFile("", []string{"https://x.example"})
-	run.addCustodyFile("f.txt", nil)
+	run.addCustodyFile("", evidence.ExternalContentFrom("https://x.example"))
+	run.addCustodyFile("f.txt", evidence.ExternalContent{})
 	if len(run.provenance.custodyFiles) != 0 {
 		t.Fatalf("empty-path/URL adds must be no-ops, got %v", run.provenance.custodyFiles)
 	}
 
-	run.addCustodyFile("f.txt", []string{"https://x.example/1"})
-	run.addCustodyFile("f.txt", []string{"https://x.example/1", " https://x.example/2 "})
-	if got := run.provenance.custodyFiles["f.txt"]; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
+	run.addCustodyFile("f.txt", evidence.ExternalContentFrom("https://x.example/1"))
+	run.addCustodyFile("f.txt", evidence.ExternalContentFrom("https://x.example/1", " https://x.example/2 "))
+	if got := run.provenance.custodyFiles["f.txt"].URLs; !slices.Equal(got, []string{"https://x.example/1", "https://x.example/2"}) {
 		t.Fatalf("custodyFiles[f.txt] = %v, want deduped trimmed URLs", got)
 	}
 
@@ -372,7 +439,7 @@ func TestCustodyFileStateAndLookup(t *testing.T) {
 	if run.provenance.clearedFiles["f.txt"] != true {
 		t.Fatal("cleared file must be recorded in clearedFiles")
 	}
-	run.addCustodyFile("f.txt", []string{"https://x.example/3"})
+	run.addCustodyFile("f.txt", evidence.ExternalContentFrom("https://x.example/3"))
 	if run.provenance.clearedFiles["f.txt"] {
 		t.Fatal("re-adding custody must clear the cleared flag")
 	}
@@ -404,10 +471,13 @@ func TestNoteNativeFileMutationCustody(t *testing.T) {
 	var nilRun *programRun
 	applyFixtureCustody(t, nilRun, "rm", nil)
 
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "catalog", err)
 	store := newFakeProvenanceStore()
 	store.seed("sess-1", "src.txt", "https://ext.example/src.txt")
 	rmRun := &programRun{
 		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		catalog: catalog,
 		custody: store,
 	}
 	applyFixtureCustody(t, rmRun, "rm", []commandprogram.PathTarget{{Path: "src.txt"}})
@@ -417,19 +487,20 @@ func TestNoteNativeFileMutationCustody(t *testing.T) {
 
 	cpRun := &programRun{
 		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		catalog: catalog,
 		custody: store,
 	}
 	applyFixtureCustody(t, cpRun, "cp", []commandprogram.PathTarget{
 		{Path: "src.txt"}, {Path: "copy.txt", Write: true},
 	})
-	if got := cpRun.provenance.custodyFiles["copy.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
+	if got := cpRun.provenance.custodyFiles["copy.txt"].URLs; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
 		t.Fatalf("cp custody = %v, want source URLs carried to the destination", got)
 	}
 
 	applyFixtureCustody(t, cpRun, "mv", []commandprogram.PathTarget{
 		{Path: "copy.txt"}, {Path: "moved.txt", Write: true},
 	})
-	if got := cpRun.provenance.custodyFiles["moved.txt"]; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
+	if got := cpRun.provenance.custodyFiles["moved.txt"].URLs; !slices.Equal(got, []string{"https://ext.example/src.txt"}) {
 		t.Fatalf("mv custody = %v, want source URLs carried to the destination", got)
 	}
 	if cpRun.provenance.clearedFiles["copy.txt"] != true {
@@ -460,9 +531,9 @@ func TestAppendUniqueProvenanceStrings(t *testing.T) {
 
 func mustLookupCustody(t *testing.T, run *programRun, paths []string) []string {
 	t.Helper()
-	urls, err := run.lookupCustodyURLs(t.Context(), paths)
+	content, err := run.lookupCustody(t.Context(), paths)
 	testutil.FailErr(t, "look up custody", err)
-	return urls
+	return content.URLs
 }
 
 func applyFixtureCustody(t *testing.T, run *programRun, action string, targets []commandprogram.PathTarget) {
@@ -473,19 +544,21 @@ func applyFixtureCustody(t *testing.T, run *programRun, action string, targets [
 }
 
 func TestCopyAndMoveRequireSourceCustodyBeforeChangingDestination(t *testing.T) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "catalog", err)
 	for _, action := range []string{"cp", "mv"} {
 		t.Run(action, func(t *testing.T) {
 			fault := errors.New("custody store unavailable")
 			store := newFakeProvenanceStore()
 			store.lookupErr = fault
-			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, custody: store}
-			run.addCustodyFile("destination", []string{"https://example.invalid/previous"})
+			run := &programRun{tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker"}}, catalog: catalog, custody: store}
+			run.addCustodyFile("destination", evidence.ExternalContentFrom("https://example.invalid/previous"))
 			targets := []commandprogram.PathTarget{{Path: "source"}, {Path: "destination", Write: true}}
 			result, err := run.invokeWithFileCustody(t.Context(), action, targets, func() (toolcontract.ProducerResult, error) {
 				t.Fatal("file operation started without source custody")
 				return toolcontract.ProducerResult{}, nil
 			})
-			if result.EffectCertainty != toolcontract.NoEffect || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"]) != 1 {
+			if result.EffectCertainty != toolcontract.EffectNone || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"].URLs) != 1 {
 				t.Fatalf("failed custody lookup altered destination: %v", err)
 			}
 		})

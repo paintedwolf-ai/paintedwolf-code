@@ -105,7 +105,7 @@ describe("ToolPartShell open-state persistence", () => {
     item.commandActivity = {
       fact: {
         id: "fact-1",
-        group: "Exploring project files",
+        group: "Exploring project files", headline_tier: 1,
         phase: "inspect",
         label: "Read source",
         subject: "source.rs",
@@ -160,7 +160,7 @@ describe("ToolPartShell open-state persistence", () => {
     item.commandActivity = {
       fact: {
         id: "fact-2",
-        group: "Running programs",
+        group: "Running programs", headline_tier: 1,
         phase: "execute",
         label: "Run process",
         subject: "server",

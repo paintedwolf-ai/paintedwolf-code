@@ -11,14 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-)
-
-// UsageRelation distinguishes checkout creation from later activity inside an existing checkout.
-type UsageRelation string
-
-const (
-	UsageRelationCreated UsageRelation = "created"
-	UsageRelationUsed    UsageRelation = "used"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // UsageInput describes one verified actor activity inside or creating a checkout.
@@ -30,7 +23,7 @@ type UsageInput struct {
 	ActorSessionID   string
 	WorkerID         string
 	ActivityID       string
-	Relation         UsageRelation
+	Relation         tools.CheckoutUsageRelation
 }
 
 // UsageOutcome reports the checkout association recorded for an activity.
@@ -122,7 +115,10 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 			if err := tx.Commit(); err != nil {
 				return Checkout{}, false, err
 			}
-			c := checkoutFromRow(row)
+			c, err := checkoutFromRow(row)
+			if err != nil {
+				return Checkout{}, false, err
+			}
 			inv.recordWitness(key, c)
 			return c, false, nil
 		}
@@ -154,7 +150,7 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 		Branch:           branch,
 		BaseBranch:       "",
 		CreatedAt:        nowText,
-		State:            "active",
+		State:            string(CheckoutActive),
 		Kind:             string(reg.Kind),
 		Available:        1,
 		Managed:          0,
@@ -181,7 +177,10 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 	if err := tx.Commit(); err != nil {
 		return Checkout{}, false, err
 	}
-	c := checkoutFromRow(inserted)
+	c, err := checkoutFromRow(inserted)
+	if err != nil {
+		return Checkout{}, false, err
+	}
 	inv.recordWitness(key, c)
 	return c, true, nil
 }
@@ -223,8 +222,8 @@ func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutc
 	}
 
 	relation := in.Relation
-	if relation != UsageRelationCreated {
-		relation = UsageRelationUsed
+	if relation != tools.CheckoutUsageCreated {
+		relation = tools.CheckoutUsageUsed
 	}
 
 	nowText := formatTime(inv.now().UTC())
@@ -253,12 +252,12 @@ func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutc
 		if rows == 0 {
 			return UsageOutcome{Recorded: true, Duplicate: true, Checkout: checkout, RepoSpec: spec}, nil
 		}
-		if relation == UsageRelationCreated {
+		if relation == tools.CheckoutUsageCreated {
 			_, _ = q.InsertSourceWorktreeUsageReceipt(ctx, db.InsertSourceWorktreeUsageReceiptParams{
 				RootSessionID:  rootSessionID,
 				ActivityID:     activityID,
 				WorktreeID:     checkout.ID,
-				Relation:       string(UsageRelationUsed),
+				Relation:       string(tools.CheckoutUsageUsed),
 				ActorSessionID: actorSessionID,
 				WorkerID:       workerID,
 				ProjectID:      projectID,
@@ -269,7 +268,7 @@ func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutc
 	}
 
 	createdFlag := int64(0)
-	if relation == UsageRelationCreated {
+	if relation == tools.CheckoutUsageCreated {
 		createdFlag = 1
 	}
 	if err := q.UpsertSourceWorktreeUsage(ctx, db.UpsertSourceWorktreeUsageParams{
@@ -292,7 +291,7 @@ func (inv *Inventory) RecordUsage(ctx context.Context, in UsageInput) (UsageOutc
 		return UsageOutcome{}, err
 	}
 
-	if inserted || relation == UsageRelationCreated {
+	if inserted || relation == tools.CheckoutUsageCreated {
 		inv.ScheduleRefresh(ctx, spec)
 	}
 	return UsageOutcome{Recorded: true, Checkout: checkout, RepoSpec: spec}, nil

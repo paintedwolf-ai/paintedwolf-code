@@ -38,6 +38,11 @@ func (e *DimensionsError) Error() string {
 	return fmt.Sprintf("image %dx%d exceeds %d pixels on an edge", e.Width, e.Height, e.Max)
 }
 
+// Facts returns the measured raster size and the bound that was exceeded.
+func (e *DimensionsError) Facts() map[string]any {
+	return map[string]any{"width": e.Width, "height": e.Height, "max_dimension": e.Max}
+}
+
 // Kind is the byte-level class of a visual.
 type Kind string
 

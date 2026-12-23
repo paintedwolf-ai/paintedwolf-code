@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
@@ -32,7 +33,7 @@ func TestWireSpillToolOutputWritesInJailFile(t *testing.T) {
 func TestWireSpillToolOutputRefusesWithoutRecoveryStorage(t *testing.T) {
 	content := strings.Repeat("y", 200)
 	out := WireSpillToolOutput(t.Context(), "", Screened(content), 50, 0)
-	if out.RejectCode != ToolOutputSpillUnavailableCode || out.SpillPath != "" || out.Preview != "" {
+	if out.RejectCode.String() != policycode.ToolOutputSpillUnavailable.String() || out.SpillPath != "" || out.Preview != "" {
 		t.Fatalf("unrecoverable output was delivered: %+v", out)
 	}
 }

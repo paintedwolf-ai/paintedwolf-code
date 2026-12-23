@@ -2,6 +2,7 @@ package workerroster
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -34,29 +35,32 @@ func (s Source) ResultFacts(ctx context.Context, jobID string) (disposition stri
 
 // ResultNotice describes a settled round for its coordinator's notice: the
 // worker, its result handle, the report status, live disposition and
-// acknowledgement state, the changed paths, and the instructions the round
-// never received. ok is false for a job that runs no worker round.
-func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, bool, error) {
+// acknowledgement state, the changed paths, and unreceived instructions.
+// A job with no round has no notice. Its attempt is not part of the rendered data.
+func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any, int, error) {
 	round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
-	if err != nil || !ok || s.Reader.Jobs == nil {
-		return nil, false, err
+	if err != nil || !ok {
+		return nil, 0, err
+	}
+	if s.Reader.Jobs == nil {
+		return nil, 0, fmt.Errorf("worker job reader unavailable")
 	}
 	job, found := s.Reader.Jobs.Get(jobID)
 	if !found || job == nil {
-		return nil, false, nil
+		return nil, 0, fmt.Errorf("worker round job %s unavailable", jobID)
 	}
 	actor := workerrecords.Actor{SessionID: job.ParentSessionID, Role: workerrecords.RoleCoordinator, PrincipalID: job.ParentSessionID}
 	w, err := s.Reader.Records.Worker(ctx, actor, round.WorkerID)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	names, _, err := s.Reader.Records.NamesByJob(ctx, jobID)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	disp, changeState, resultID, err := s.loadResultDisposition(ctx, actor, round, names)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	notice := map[string]any{
 		"worker":       w.Name,
@@ -71,14 +75,14 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
 	missed, err := s.Reader.Records.NotApplied(ctx, actor, w.ID, round.Ordinal)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
 	var bodies []string
 	for _, m := range missed {
 		bodies = append(bodies, clip(m.Body))
 	}
 	notice["not_applied"] = bodies
-	return notice, true, nil
+	return notice, job.Attempt, nil
 }
 
 func (s Source) loadResultDisposition(

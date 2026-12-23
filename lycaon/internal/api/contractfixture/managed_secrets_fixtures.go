@@ -76,6 +76,7 @@ func NewManagedSecretServer(t *testing.T) (*hostapi.Server, *secretcap.Service, 
 	secrets := secretcap.NewWithStore(database, values, nil)
 	srv := hostapi.NewServer(RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionstore.NewSQL(database), Projects: project.NewSQLRegistry(database)}, Approvals: hostapi.ApprovalsDependencies{ManagedSecrets: secrets}}), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	return srv, secrets, values
 }
 

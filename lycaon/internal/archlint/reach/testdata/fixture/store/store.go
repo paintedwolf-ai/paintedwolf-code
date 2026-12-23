@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	_ "embed"
+)
 
 type userKey struct{}
 
@@ -30,6 +33,15 @@ func exec(string) {}
 func Save() { exec(insertAudit); exec(pruneEvents) }
 
 func Load() string { exec(listItems); return "" }
+
+// ledgerTable names the table a statement in ledger.sql reads.
+var ledgerTable = "ledger"
+
+//go:embed ledger.sql
+var listLedger string
+
+// Ledger reads a table only through an embedded statement.
+func Ledger() string { exec(listLedger); return ledgerTable }
 
 type sealed interface{ sealed() }
 

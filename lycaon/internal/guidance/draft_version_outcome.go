@@ -1,8 +1,9 @@
 package guidance
 
-import "strings"
-
-const DraftVersionSupersededCode = "DRAFT_VERSION_SUPERSEDED"
+import (
+	"github.com/lycaon/lycaon/internal/policycode"
+	"strings"
+)
 
 // DraftVersionOutcomeLabel resolves a structured outcome_code to short UI copy for
 // draft version tabs. Blank and unknown codes use the catalog fallback.
@@ -26,7 +27,7 @@ func DraftVersionOutcomeLabel(hints *HintConfig, code string) string {
 
 func draftVersionFallbackLabel(hints *HintConfig) string {
 	if hints != nil {
-		if entry, ok := hints.HintCodes[DraftVersionSupersededCode]; ok {
+		if entry, ok := hints.HintCodes[policycode.DraftVersionSuperseded.String()]; ok {
 			if label := strings.TrimSpace(entry.Message); label != "" {
 				return label
 			}

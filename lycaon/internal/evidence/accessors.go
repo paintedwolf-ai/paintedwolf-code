@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObservedCitation is one ledger token used for citation membership.
@@ -108,8 +110,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
 	}
-	if tier == "" {
-		tier = FidelityStructured
+	// A path observed at no declared tier is not recorded: an omitted tier must
+	// not read as the most trusted one.
+	if fidelityRank(tier) == 0 {
+		return
 	}
 	id := ResolvePathIdentity(roots, token)
 	if id.ScopeRel == "" {
@@ -276,10 +280,9 @@ func pathTrustOnRecord(rec Record, path string) string {
 			return t
 		}
 	}
-	if t := strings.TrimSpace(rec.Fidelity); t != "" {
-		return t
-	}
-	return FidelityStructured
+	// No tier on the path or the record claims none; callers fall back to the
+	// record's declared shape tier rather than the highest one.
+	return strings.TrimSpace(rec.Fidelity)
 }
 
 func IndexedPathsForRecord(rec Record) []string {
@@ -340,28 +343,38 @@ func ContentPathsForRecord(rec Record) []string {
 	}
 }
 
-// ExternalCustodyURLs returns external URLs recorded on the latest external-custody
-// record for any of paths, unless replaced by a later whole-file local write or delete.
+// ExternalContent is content from outside the workspace that a file or a stream
+// holds. A record row can hold it without naming an address.
+type ExternalContent struct {
+	Held bool
+	URLs []string
+}
+
+// ExternalContentFrom is the content urls delivered.
+func ExternalContentFrom(urls ...string) ExternalContent {
+	return ExternalContent{Held: len(urls) > 0, URLs: urls}
+}
+
+// Add joins other's content into c.
+func (c *ExternalContent) Add(other ExternalContent) {
+	c.Held = c.Held || other.Held
+	for _, u := range other.URLs {
+		if u = strings.TrimSpace(u); u != "" && !slices.Contains(c.URLs, u) {
+			c.URLs = append(c.URLs, u)
+		}
+	}
+}
+
+// ExternalCustody returns the external content the latest external-custody
+// record places in any of paths, unless replaced by a later whole-file local write or delete.
 // Partial local mutations (edit, replace_lines, jq_edit, code_rewrite) preserve
 // existing external custody on the remaining file content, while a whole-file
 // replacement (write, restore_version, delete, or a newer external download)
 // supersedes older custody for that path.
-func ExternalCustodyURLs(ev Ledger, paths []string) []string {
+func ExternalCustody(ev Ledger, paths []string) ExternalContent {
+	var out ExternalContent
 	if len(paths) == 0 || len(ev.ByPath) == 0 {
-		return nil
-	}
-	seen := map[string]struct{}{}
-	var out []string
-	addURL := func(raw string) {
-		u := strings.TrimSpace(raw)
-		if u == "" || isSyntacticLoopbackURL(u) {
-			return
-		}
-		if _, ok := seen[u]; ok {
-			return
-		}
-		seen[u] = struct{}{}
-		out = append(out, u)
+		return out
 	}
 	for _, rawPath := range paths {
 		p := NormalizeLedgerPath(rawPath)
@@ -376,9 +389,7 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 			}
 		}
 		if found && decisive.Custody.External {
-			for _, u := range ObservedURLsForRecord(decisive) {
-				addURL(u)
-			}
+			out.Add(ExternalContent{Held: true, URLs: slices.DeleteFunc(slices.Clone(ObservedURLsForRecord(decisive)), isSyntacticLoopbackURL)})
 		}
 	}
 	return out
@@ -407,12 +418,7 @@ func ReplacesWholeFileCustody(rec Record) bool {
 	case "delete":
 		return true
 	case "write":
-		switch strings.ToLower(strings.TrimSpace(rec.SourceTool)) {
-		case "edit", "replace_lines", "jq_edit", "code_rewrite":
-			return false
-		default:
-			return len(rec.LineRanges) == 0
-		}
+		return !toolcontract.IsClass(rec.SourceTool, toolcontract.ClassPartialFileChange) && len(rec.LineRanges) == 0
 	case "http_response", "web":
 		return rec.Custody.External
 	default:
@@ -422,13 +428,13 @@ func ReplacesWholeFileCustody(rec Record) bool {
 
 // ApplyExternalCustody marks rec as having ingested content from external-custody files
 // and attaches the originating external URLs.
-func ApplyExternalCustody(rec *Record, urls []string) {
-	if rec == nil || len(urls) == 0 {
+func ApplyExternalCustody(rec *Record, content ExternalContent) {
+	if rec == nil || !content.Held {
 		return
 	}
 	rec.UntrustedContent = true
 	rec.Custody.External = true
-	for _, u := range urls {
+	for _, u := range content.URLs {
 		rec.touchURL(u)
 	}
 }

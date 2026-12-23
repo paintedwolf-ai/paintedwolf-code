@@ -43,6 +43,9 @@ func ValidateSecretRelease(grant ApprovalGrant) error {
 }
 
 func (permission SecretPermission) validate(action ProposedAction) error {
+	if err := permission.Screen.validateDestinations(); err != nil {
+		return err
+	}
 	witness := SecretReleaseWitness(permission.Screen.Recipients)
 	chatWitness := chatReleaseWitness(permission.Screen.Recipients)
 	pattern := secretmatch.FingerprintDigest(permission.Fingerprints)

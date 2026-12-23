@@ -49,6 +49,9 @@ func fixtureInventory(t *testing.T) rejectinventory.Inventory {
 	t.Helper()
 	inv, err := rejectinventory.Scan(filepath.Join(contractcheck.RepoRoot(t), "lycaon"), rejectinventory.Options{Patterns: []string{fixturePackage}})
 	contractcheck.FailErr(t, "scan fixture emission sites", err)
+	if len(inv.Unresolved) > 0 || len(inv.Sites) == 0 {
+		t.Fatalf("incomplete fixture emission inventory: %+v", inv)
+	}
 	return inv
 }
 
@@ -56,7 +59,7 @@ func fixtureInventory(t *testing.T) rejectinventory.Inventory {
 // has a witness that reached it.
 func discovery(inv rejectinventory.Inventory, witnesses []rejectinventory.Witness) verdict {
 	v := verdict{Check: "discovery", Pass: true}
-	for _, f := range rejectinventory.UnwitnessedDecisions(inv, func(rejectinventory.Site) bool { return true }, witnesses) {
+	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {
 		v.Pass = false
 		v.Findings = append(v.Findings, f.String())
 	}
@@ -119,7 +122,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		if disc.Pass {
 			t.Error("discovery passed with an unwitnessed request-time restriction")
 		} else if !slices.ContainsFunc(disc.Findings, func(f string) bool {
-			return strings.Contains(f, "fixture/fixture.go") && strings.Contains(f, "fixture.Handler") && strings.Contains(f, fixture.RefusalCode)
+			return strings.Contains(f, "fixture/fixture.go") && strings.Contains(f, "fixture.Handler") && strings.Contains(f, fixture.RefusalCode.String())
 		}) {
 			t.Errorf("discovery findings do not name the restriction site: %v", disc.Findings)
 		}
@@ -137,7 +140,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 			t.Error("guidance passed while the stale projection recommends a denied action")
 		} else if !slices.ContainsFunc(guide.Findings, func(f string) bool {
 			return strings.Contains(f, "recipient "+recipientProfile) && strings.Contains(f, "state "+restricted.ID) &&
-				strings.Contains(f, fixture.ToolName+"(") && strings.Contains(f, witness.Decision) && strings.Contains(f, fixture.RefusalCode)
+				strings.Contains(f, fixture.ToolName+"(") && strings.Contains(f, witness.Decision) && strings.Contains(f, fixture.RefusalCode.String())
 		}) {
 			t.Errorf("guidance findings do not name instruction, action, recipient and decision: %v", guide.Findings)
 		}
@@ -177,6 +180,9 @@ func TestCapabilityDriftStages(t *testing.T) {
 		r := declined.receipts[0]
 		decline := rejectinventory.Witness{Tool: r.Tool, Recipient: recipientProfile, State: admitted.ID, Inputs: fixture.Args(),
 			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.Invoked}
+		if r.Isolation != nil {
+			decline.Disposition = r.Isolation.Disposition
+		}
 		witnesses := []rejectinventory.Witness{witness, decline}
 		requests := map[string]modelcall.CompletionRequest{admitted.ID: declined.requests[0]}
 		disc, guide := discovery(inv, witnesses), guidanceCheck(requests, witnesses)

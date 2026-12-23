@@ -1,7 +1,9 @@
 import type {
+  SearchReplaceSkipReason,
   SearchReplaceApplyFile,
   SearchReplaceFilePreview,
 } from "../api/types.ts";
+import { SKIP_REASON_LABELS } from "./search-replace-skip-reason.generated.ts";
 
 export type ReplaceFileSelection = {
   rootId: string;
@@ -199,17 +201,7 @@ export function setHunksCheckedByContext(
   };
 }
 
-export function skipReasonLabel(reason: string | undefined): string {
-  switch (reason) {
-    case "source_write_conflict":
-      return "Changed since preview";
-    case "source_too_large":
-      return "File too large";
-    case "source_binary":
-      return "Binary file";
-    case "source_not_found":
-      return "File not found";
-    default:
-      return reason?.trim() ? reason : "Skipped";
-  }
+export function skipReasonLabel(reason: SearchReplaceSkipReason | undefined): string {
+  if (reason === undefined) return "Skipped";
+  return Object.hasOwn(SKIP_REASON_LABELS, reason) ? SKIP_REASON_LABELS[reason] : "Skipped for an unknown reason";
 }

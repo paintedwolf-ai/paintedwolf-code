@@ -20,7 +20,7 @@ func TestMergeChildComposesFileEdits(t *testing.T) {
 	for i := range api.MaxFileEdits {
 		child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: fmt.Sprintf("%d.go", i), After: "x"})
 	}
-	parent.MergeChild(child, tools.MergeStageOK)
+	parent.MergeChild(t.Context(), child, tools.MergeStageOK)
 	first := parent.FileEdits[0]
 	if len(parent.FileEdits) != api.MaxFileEdits || first.Before == nil || *first.Before != "1" || first.After != "3" {
 		t.Fatalf("merged %d edits, the first %+v; want the bound and one composed edit", len(parent.FileEdits), first)
@@ -55,7 +55,7 @@ func TestRecordFileEditCountsOmittedFileOnceAcrossCoalescingAndFollowUps(t *test
 	// Merging a child that also omitted the same file does not double-count.
 	child := &tools.ToolInvocationOut{}
 	child.RecordFileEdit(api.FileEditSnapshot{RootID: "r1", Path: "big.txt", Before: text("small"), After: overAfter})
-	out.MergeChild(child, tools.MergeStageOK)
+	out.MergeChild(t.Context(), child, tools.MergeStageOK)
 	if len(out.FileEdits) != 0 || out.FileEditsOmitted != 1 {
 		t.Fatalf("after merging child with same omitted file: held=%d omitted=%d, want 0 and 1", len(out.FileEdits), out.FileEditsOmitted)
 	}

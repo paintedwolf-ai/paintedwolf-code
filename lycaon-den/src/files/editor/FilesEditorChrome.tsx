@@ -27,6 +27,7 @@ import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { prettyCopyAction } from "./files-pretty-copy.ts";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
 import { formatWorkerCopyPath } from "../source/worker-workspaces.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 
 export function FilesEditorToolbar(props: { children: JSX.Element; actions: JSX.Element }) {
   return <div class="den-files-toolbar">
@@ -157,7 +158,7 @@ export function createEditorToolbarMenus(options: {
       copyAbsolute: absolutePath() ? onCopy : null,
       copyRelative: onCopyRelative,
       copyFileName: onCopyFileName,
-      copyContents: buffer.kind === "text" && (!buffer.deleted || buffer.deleted.previous.availability === "available") ? onCopyContents : null,
+      copyContents: buffer.kind === "text" && (!buffer.deleted || buffer.deleted.previous.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE) ? onCopyContents : null,
       absoluteTestId: "files-editor-copy-path",
       relativeTestId: "files-editor-copy-relative-path",
       fileNameTestId: "files-editor-copy-file-name",

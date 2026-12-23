@@ -3,6 +3,7 @@ package openaicompat
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
 type controlOpts struct {
@@ -17,8 +18,12 @@ type thinkingTypeWire struct {
 
 // modelThinking resolves catalog, family, and transport settings.
 func (p *Provider) modelThinking(model string) modelcall.ModelThinking {
+	return p.modelThinkingWith(providerprofile.ActiveCatalogRules(), model)
+}
+
+func (p *Provider) modelThinkingWith(rules *providerprofile.CatalogRules, model string) modelcall.ModelThinking {
 	entry, _ := p.ModelEntry(model)
-	return modelcall.ResolveModelThinking(p.profile, entry, model)
+	return modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 }
 
 // requestControls holds one exclusive reasoning style.
@@ -31,6 +36,10 @@ type requestControls struct {
 }
 
 func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model string, opts controlOpts) (out requestControls) {
+	return p.resolveRequestControlsWith(providerprofile.ActiveCatalogRules(), req, model, opts)
+}
+
+func (p *Provider) resolveRequestControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string, opts controlOpts) (out requestControls) {
 	defer func() { p.finishRequestBudget(req, model, opts, &out) }()
 	var override string
 	if entry, found := p.ModelEntry(model); found {
@@ -40,7 +49,7 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 
 	strict := opts.strictRetry || req.ReduceReasoning()
 
-	mt := p.modelThinking(model)
+	mt := p.modelThinkingWith(rules, model)
 	if req.ThinkingOverride != nil {
 		if req.ThinkingOverrideStyle != "" {
 			mt.Style = req.ThinkingOverrideStyle

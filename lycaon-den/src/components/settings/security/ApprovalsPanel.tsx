@@ -8,8 +8,6 @@ import type {
 } from "../../../api/types.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import {
-  DEFAULT_AI_RATIONALE_ENABLED,
-  DEFAULT_APPROVAL_POSTURE,
   APPROVALS_SETTINGS_COPY,
   APPROVAL_POSTURE_CARDS,
   approvalsFollowingSummary,
@@ -28,6 +26,7 @@ import { DetectionsPanel } from "./DetectionsPanel.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -90,25 +89,26 @@ export function ApprovalsPanel(props: Props) {
   const projectOverrideEnabled = (): boolean => {
     const sources = props.settingsStore.state.approvals?.field_sources;
     if (!sources) return false;
-    return (
-      sources.approval_posture === "override" ||
-      sources.ai_rationale_enabled === "override" ||
-      sources.never_ask === "override"
-    );
+    return Object.values(sources).some((source) => source === APPROVAL_FIELD_SOURCE.OVERRIDE);
   };
 
-  const posture = (): ApprovalPosture =>
-    props.settingsStore.state.approvals?.approval_posture ??
-    DEFAULT_APPROVAL_POSTURE;
+  // Each value is the host's; an unloaded setting selects nothing.
+  const approvals = () => props.settingsStore.state.approvals;
 
-  const neverAsk = (): boolean =>
-    props.settingsStore.state.approvals?.never_ask ?? false;
+  const posture = (): ApprovalPosture | undefined => approvals()?.approval_posture;
 
-  const devicePosture = (): ApprovalPosture =>
-    props.settingsStore.state.approvals?.defaults?.approval_posture ?? posture();
+  const neverAsk = (): boolean => approvals()?.never_ask === true;
+
+  const postureName = (): string => {
+    const current = posture();
+    return current === undefined ? "" : postureLabel(current);
+  };
+
+  const devicePosture = (): ApprovalPosture | undefined =>
+    approvals()?.defaults?.approval_posture ?? posture();
 
   const deviceNeverAsk = (): boolean =>
-    props.settingsStore.state.approvals?.defaults?.never_ask ?? neverAsk();
+    approvals()?.defaults?.never_ask ?? neverAsk();
 
   const availablePostureCards = () => {
     if (!projectLocal()) return APPROVAL_POSTURE_CARDS;
@@ -123,9 +123,7 @@ export function ApprovalsPanel(props: Props) {
     await applyPatch({ approval_posture: next });
   };
 
-  const aiRationaleEnabled = (): boolean =>
-    props.settingsStore.state.approvals?.ai_rationale_enabled ??
-    DEFAULT_AI_RATIONALE_ENABLED;
+  const aiRationaleEnabled = (): boolean => approvals()?.ai_rationale_enabled === true;
 
   const applyAIRationale = async (next: boolean) => {
     if (aiRationaleEnabled() === next) return;
@@ -133,12 +131,13 @@ export function ApprovalsPanel(props: Props) {
   };
 
   const followingSummary = (): string => {
-    const defaults = props.settingsStore.state.approvals?.defaults;
+    const cfg = approvals();
+    if (!cfg) return "";
+    const device = cfg.defaults ?? cfg;
     return approvalsFollowingSummary({
-      posture: defaults?.approval_posture ?? posture(),
-      aiRationaleEnabled:
-        defaults?.ai_rationale_enabled ?? aiRationaleEnabled(),
-      neverAsk: defaults?.never_ask ?? neverAsk(),
+      posture: device.approval_posture,
+      aiRationaleEnabled: device.ai_rationale_enabled,
+      neverAsk: device.never_ask,
     });
   };
 
@@ -152,10 +151,12 @@ export function ApprovalsPanel(props: Props) {
       });
       return;
     }
+    const cfg = approvals();
+    if (!cfg) return;
     // Seed overrides from the effective device values.
     await applyPatch({
-      approval_posture: posture(),
-      ai_rationale_enabled: aiRationaleEnabled(),
+      approval_posture: cfg.approval_posture,
+      ai_rationale_enabled: cfg.ai_rationale_enabled,
       ...(deviceNeverAsk() ? { never_ask: false } : {}),
     });
   };
@@ -255,7 +256,7 @@ export function ApprovalsPanel(props: Props) {
           <p class="den-settings-warn">
             {projectLocal()
               ? APPROVALS_SETTINGS_COPY.projectOffNotice
-              : APPROVALS_SETTINGS_COPY.offNotice(postureLabel(posture()))}
+              : APPROVALS_SETTINGS_COPY.offNotice(postureName())}
           </p>
           <Show when={projectLocal()}>
             <DenButton

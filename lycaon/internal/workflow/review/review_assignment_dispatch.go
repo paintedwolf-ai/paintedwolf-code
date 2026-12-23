@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"net/url"
@@ -24,7 +25,7 @@ func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.W
 		return nil
 	}
 	def := *phase.ReviewLoop
-	if len(def.CoverageReviewers) == 0 && def.FollowupAttempts == 0 && def.AssignmentBinding != "explicit" {
+	if len(def.CoverageReviewers) == 0 && def.FollowupAttempts == 0 && def.AssignmentBinding != workflowdef.AssignmentBindingExplicit {
 		return nil
 	}
 	binding := reviewcoverage.Binding{ID: task.ID, RunID: run.ID, Phase: task.WorkflowPhase, WorkID: task.WorkflowWorkID, Agent: task.AgentType, Purpose: reviewcoverage.IndependentReview, CoverageRequired: slices.Contains(def.CoverageReviewers, task.AgentType)}
@@ -50,7 +51,7 @@ func (r Assignments) Bind(ctx context.Context, run *api.WorkflowRun, task *api.W
 			binding.Purpose = reviewcoverage.QuestionReview
 		}
 	}
-	if def.AssignmentBinding == "explicit" && task.WorkflowWorkID == "" {
+	if def.AssignmentBinding == workflowdef.AssignmentBindingExplicit && task.WorkflowWorkID == "" {
 		return nil
 	}
 	if binding.QuestionID == "" && !slices.Contains(runstate.DedupeReviewAgents(def.RequiredAgents, def.IfSpawnable), task.AgentType) {

@@ -5,10 +5,12 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	wire "github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,9 +30,9 @@ const SourceVerifyContent = "content"
 
 // SecurityScannersConfig is the on-disk security-scanners.yaml shape.
 type SecurityScannersConfig struct {
-	Enabled           bool   `yaml:"enabled"`
-	LandedChangeScope string `yaml:"-"`
-	SourceVerify      string `yaml:"-"`
+	Enabled           bool                   `yaml:"enabled"`
+	LandedChangeScope wire.LandedChangeScope `yaml:"-"`
+	SourceVerify      string                 `yaml:"-"`
 }
 
 // SecurityScannersStore loads bundled defaults and optional global user overlay.
@@ -104,15 +106,21 @@ func (s *SecurityScannersStore) Effective() SecurityScannersConfig {
 	}
 }
 
-func effectiveLandedChangeScope(overlay *SecurityScannersUserOverlay) string {
+// ParseLandedChangeScope admits only a declared landed-change scope, trimmed.
+func ParseLandedChangeScope(raw string) (wire.LandedChangeScope, bool) {
+	scope := wire.LandedChangeScope(strings.TrimSpace(raw))
+	return scope, slices.Contains(wire.AllLandedChangeScopeValues(), scope)
+}
+
+// effectiveLandedChangeScope is the overlay's declared scope, else path_scoped,
+// the narrower scan that is also the bundled default.
+func effectiveLandedChangeScope(overlay *SecurityScannersUserOverlay) wire.LandedChangeScope {
 	if overlay != nil && overlay.LandedChangeScope != nil {
-		scope := strings.TrimSpace(*overlay.LandedChangeScope)
-		switch scope {
-		case "path_scoped", "full_root":
+		if scope, ok := ParseLandedChangeScope(*overlay.LandedChangeScope); ok {
 			return scope
 		}
 	}
-	return "path_scoped"
+	return wire.LandedChangeScopePathScoped
 }
 
 func effectiveSourceVerify(overlay *SecurityScannersUserOverlay) string {
@@ -182,7 +190,7 @@ func (s *SecurityScannersStore) Changed() <-chan struct{} {
 	return s.changed
 }
 
-func (s *SecurityScannersStore) OverlayLandedChangeScope() (string, bool) {
+func (s *SecurityScannersStore) OverlayLandedChangeScope() (wire.LandedChangeScope, bool) {
 	if s == nil {
 		return "", false
 	}
@@ -191,22 +199,22 @@ func (s *SecurityScannersStore) OverlayLandedChangeScope() (string, bool) {
 	if s.global == nil || s.global.LandedChangeScope == nil {
 		return "", false
 	}
-	scope := strings.TrimSpace(*s.global.LandedChangeScope)
-	switch scope {
-	case "path_scoped", "full_root":
-		return scope, true
-	default:
+	scope, ok := ParseLandedChangeScope(*s.global.LandedChangeScope)
+	if !ok {
 		return "", false
 	}
+	return scope, true
 }
 
 func ValidateLandedChangeScope(scope string) string {
-	switch strings.TrimSpace(scope) {
-	case "path_scoped", "full_root":
+	if _, ok := ParseLandedChangeScope(scope); ok {
 		return ""
-	default:
-		return "landed_change_scope must be path_scoped or full_root"
 	}
+	values := make([]string, 0, len(wire.AllLandedChangeScopeValues()))
+	for _, value := range wire.AllLandedChangeScopeValues() {
+		values = append(values, string(value))
+	}
+	return "landed_change_scope must be " + strings.Join(values, " or ")
 }
 
 func ValidateSourceVerify(verify string) string {

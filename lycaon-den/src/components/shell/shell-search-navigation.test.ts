@@ -41,4 +41,32 @@ describe("shell search navigation", () => {
     await Promise.resolve();
     expect(openWorkers).toHaveBeenCalledWith("worker", { scrollTo: "evidence" });
   });
+
+  it("derives AI provider search keywords from host provider kinds and instances", () => {
+    const shell = createShellStore("connected");
+    const navigation = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createShellSearchNavigation({
+        shell,
+        settingsStore: {
+          state: {
+            providers: [{ kind: "custom-gateway", label: "Work Gateway" }],
+            providerKinds: [{ kind: "acme-cloud", label: "Acme Cloud" }],
+          },
+        } as never,
+        recents: { state: { recents: [] } } as never, closeSearch: vi.fn(), closeLauncher: vi.fn(),
+        showProjects: vi.fn(), openProject: vi.fn(), resumeSession: vi.fn(), openWorkers: vi.fn(), openWorklog: vi.fn(),
+        projects: { state: { projects: [] } } as never, activeProject: () => undefined,
+        setNav: vi.fn(), attentionIndex: () => new Map(), securityScannersFeatureOn: () => true,
+        routeToStage: vi.fn(), selectSettingsSection: vi.fn(), openSettings: vi.fn(),
+        openStageWithPlacement: vi.fn(), openConfiguration: vi.fn(), goHome: vi.fn(),
+      });
+    });
+    const target = navigation.crossbarGotoTargets().find(
+      (item) => item.kind === "setting" && item.settingId === "ai-providers",
+    );
+    expect(target && target.kind === "setting" ? target.keywords : []).toEqual(
+      expect.arrayContaining(["api key", "acme-cloud", "acme cloud", "custom-gateway", "work gateway"]),
+    );
+  });
 });

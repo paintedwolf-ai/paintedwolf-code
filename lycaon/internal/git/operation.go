@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitlease"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitstate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -52,10 +53,26 @@ type RepositoryState struct {
 	StashLog  string   `json:"stash_log,omitempty"`
 }
 
+// OperationStatus is how one Git operation ended.
+type OperationStatus string
+
+const (
+	OperationCompleted OperationStatus = "completed"
+	OperationNoOp      OperationStatus = "no_op"
+	OperationConflicts OperationStatus = "conflicts"
+	OperationFailed    OperationStatus = "failed"
+)
+
+// Succeeded reports an operation that ended as intended, with or without a
+// change. Any other value, including one outside the vocabulary, did not.
+func (s OperationStatus) Succeeded() bool {
+	return s == OperationCompleted || s == OperationNoOp
+}
+
 // OperationResult separates rehearsal refusals from attempted workspace effects.
 type OperationResult struct {
 	Available     bool            `json:"available"`
-	Status        string          `json:"status"`
+	Status        OperationStatus `json:"status"`
 	Attempted     bool            `json:"attempted"`
 	ExitCode      int             `json:"exit_code"`
 	Before        RepositoryState `json:"before"`
@@ -71,8 +88,8 @@ type OperationError struct {
 	Paths  []string
 }
 
-func (e *OperationError) Error() string { return "Git operation precondition: " + e.Reason }
-func (e *OperationError) Code() string  { return "GIT_OPERATION_PRECONDITION" }
+func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
+func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}
@@ -94,7 +111,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	}
 	defer prepared.close()
 	result = prepared.result
-	if result.Status == "failed" {
+	if result.Status == OperationFailed {
 		return result, nil
 	}
 	if req.Review != nil {
@@ -181,30 +198,30 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	}
 	result.AfterObserved = true
 	result.Status = operationStatus(result.Before, result.After, code, runErr)
-	if result.Status == "completed" || result.Status == "no_op" || result.Status == "conflicts" {
+	if result.Status.Succeeded() || result.Status == OperationConflicts {
 		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
-			result.Status = "failed"
+			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
 		if err := p.verifyFiles(observation, repo.Root); err != nil {
-			result.Status = "failed"
+			result.Status = OperationFailed
 			result.Diagnostics += "\n" + err.Error()
 		}
 	}
 	return result, nil
 }
 
-func operationStatus(before, after RepositoryState, code int, err error) string {
+func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
 	if len(after.Conflicts) > 0 {
-		return "conflicts"
+		return OperationConflicts
 	}
 	if err != nil || code != 0 {
-		return "failed"
+		return OperationFailed
 	}
 	if reflect.DeepEqual(before, after) {
-		return "no_op"
+		return OperationNoOp
 	}
-	return "completed"
+	return OperationCompleted
 }
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {
@@ -304,7 +321,11 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 // an empty identity; failures other than Git's exact absence status remain errors.
 func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error) {
 	if ctx.Err() == nil {
-		if oid, handled := resolveOptionalObjectFast(ctx, dir, ref); handled {
+		oid, handled, err := resolveOptionalObjectFast(ctx, dir, ref)
+		if err != nil {
+			return "", err
+		}
+		if handled {
 			return oid, nil
 		}
 	}
@@ -325,26 +346,34 @@ func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error)
 	return oid, nil
 }
 
-func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool) {
+func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool, error) {
 	base, commitOnly := strings.CutSuffix(ref, "^{commit}")
 	if base == "HEAD" {
 		if state, err := readRepositoryMetadata(ctx, dir); err == nil && validObjectID(state.Head) {
-			if kind, _, ok := readLooseGitObject(dir, state.Head); ok && kind == "commit" {
-				return state.Head, true
+			kind, _, ok, lErr := readLooseGitObject(dir, state.Head)
+			if lErr != nil {
+				return "", false, lErr
+			}
+			if ok && kind == "commit" {
+				return state.Head, true, nil
 			}
 		}
-		return "", false
+		return "", false, nil
 	}
 	if validObjectID(base) {
-		if kind, _, ok := readLooseGitObject(dir, base); ok && (!commitOnly || kind == "commit") {
-			return base, true
+		kind, _, ok, lErr := readLooseGitObject(dir, base)
+		if lErr != nil {
+			return "", false, lErr
 		}
-		return "", false
+		if ok && (!commitOnly || kind == "commit") {
+			return base, true, nil
+		}
+		return "", false, nil
 	}
 	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
 		repo, ok := gitrepo.Discover(dir)
 		if !ok || repo.CommonDir == "" {
-			return "", false
+			return "", false, nil
 		}
 		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
 		looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
@@ -356,17 +385,21 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 			oid, _ = resolvePackedRef(repo.CommonDir, base)
 		}
 		if validObjectID(oid) {
-			if kind, _, ok := readLooseGitObject(dir, oid); ok && (!commitOnly || kind == "commit") {
-				return oid, true
+			kind, _, ok, lErr := readLooseGitObject(dir, oid)
+			if lErr != nil {
+				return "", false, lErr
 			}
-			return "", false
+			if ok && (!commitOnly || kind == "commit") {
+				return oid, true, nil
+			}
+			return "", false, nil
 		}
 		packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
 		if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
-			return "", true
+			return "", true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

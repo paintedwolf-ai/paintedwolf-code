@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -39,7 +40,7 @@ func TestSedBackupNonseekableReplayAdmission(t *testing.T) {
 				}
 			} else {
 				limit := toolrejection.AsToolReject(err)
-				if limit == nil || limit.Code != "COMMAND_LIMIT_EXCEEDED" || limit.Data["limit_id"] != "spill_bytes" || limit.Data["maximum"] != maximum || limit.Data["observed"] != int64(len(text)) {
+				if limit == nil || limit.Code != policycode.CommandLimitExceeded || limit.Data["limit_id"] != "spill_bytes" || limit.Data["maximum"] != maximum || limit.Data["observed"] != int64(len(text)) {
 					t.Fatalf("spill refusal %v", err)
 				}
 			}

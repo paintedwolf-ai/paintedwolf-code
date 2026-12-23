@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
@@ -29,7 +30,7 @@ func verifyReviewInputsTx(ctx context.Context, tx *sql.Tx, runID, phase string, 
 		return err
 	}
 	if revision != accepted.Facts.InputRevision {
-		return &toolrejection.ToolReject{Code: runstate.ReviewContextChangedCode, Data: map[string]any{"action": "refresh_context"}}
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
 	}
 	return nil
 }

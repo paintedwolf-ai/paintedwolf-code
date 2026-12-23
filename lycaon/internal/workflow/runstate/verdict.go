@@ -1,10 +1,11 @@
 package runstate
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,8 +21,8 @@ type PhaseVerdict struct {
 
 // VerdictRepair retains each refusal's code and facts in the same response.
 type VerdictRepair struct {
-	Code    string         `json:"code"`
-	Details map[string]any `json:"details"`
+	Code    policycode.Code `json:"code"`
+	Details map[string]any  `json:"details"`
 }
 
 type VerdictOperation struct {
@@ -33,7 +34,7 @@ type VerdictOperation struct {
 	InputDigest       string
 	EvidenceRecordID  string
 	EvidenceJSON      string
-	Status            string
+	Status            VerdictOperationStatus
 	ResponseJSON      string
 	Error             string
 	// CreatedAt is when the verdict was submitted; recovery replays keep it.
@@ -63,12 +64,16 @@ type ReviewOutcome struct {
 	// IterationCapExceeded reports a non-terminal verdict rejected because the
 	// phase already reached iteration_cap on a prior attempt.
 	IterationCapExceeded bool
+	// Freeze coverage at acceptance so replay survives a phase change.
+	AcceptedWorkerJobs []string `json:"accepted_worker_jobs,omitempty"`
 	// GroundingCode is the citation-audit reject on a terminal verdict.
-	GroundingCode    string
+	GroundingCode    policycode.Code
 	UngroundedCount  int
 	UngroundedSample []string
 	UncitedReviewers []string
 	ObservedHandles  []string
+	UncreditedReason string
+	UncreditedQuery  string
 	// Grounding is the validated citation provenance of an accepted terminal verdict.
 	Grounding *api.CitationGrounding
 }

@@ -14,6 +14,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from ci_policy.step_summary import append_summary
+
 BASE_ENV = "PW_CHANGE_BASE"
 MAIN_REFS = ("origin/main", "main")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -198,12 +200,23 @@ def emit(root, title, header, findings, failed):
         properties.append(f"title={title} ({finding.area})")
         print(f"::{finding.level} {','.join(properties)}::{finding.text}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not summary:
-        return
+    if summary:
+        append_summary(summary, lambda remaining: _summary(title, header, findings, failed, remaining))
+
+
+def _summary(title, header, findings, failed, remaining):
     rows = [f"### {title}: {'failed' if failed else 'passed'}", "", header, ""]
     for level, heading in SUMMARY_GROUPS:
         selected = [f for f in findings if f.level == level]
         if selected:
             rows += [f"**{heading}**", ""] + [f"- {f.area}: {f.text}{f.location()}" for f in selected] + [""]
-    with Path(summary).open("a") as output:
-        output.write("\n".join(rows) + "\n")
+    report = ("\n".join(rows) + "\n").encode("utf-8")
+    if len(report) <= remaining:
+        return report.decode("utf-8")
+    notice = "_Additional findings omitted. See the full verification log._\n"
+    room = remaining - len(notice.encode("utf-8"))
+    if room < 0:
+        return ""
+    # End on a complete line, even when the byte limit bisects a character.
+    end = report.rfind(b"\n", 0, room) + 1
+    return report[:end].decode("utf-8") + notice

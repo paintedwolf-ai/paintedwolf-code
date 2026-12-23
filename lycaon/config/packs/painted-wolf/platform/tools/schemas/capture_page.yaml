@@ -4,6 +4,7 @@ description: >-
   HTTP server replacement) or capture a running localhost url + process_handle in a headless
   browser: one-shot open→act→snapshot→close returning screenshot/filmstrip/timeline, DOM
   structure, console errors, and network requests. Prefer page_* for live/authenticated state.
+path_arguments: [path]
 schema:
   type: object
   properties:
@@ -45,7 +46,7 @@ schema:
         properties:
           type:
             type: string
-            enum: [click, hover, drag, scroll, fill, type, select, press, wait_for, wait]
+            enum: [click, hover, drag, scroll, fill, type, select, press, wait_for, wait]  # codegen:BrowserStepKind.capture
             description: "Step kind. click, hover, drag, scroll move the pointer; fill, type, select, press use keys/controls; wait_for awaits a selector or text (or its absence with gone); wait settles until the page is network-quiet and DOM-stable."
           testid: {type: string, description: "data-testid of the target."}
           selector: {type: string, description: "CSS selector of the target."}
@@ -58,8 +59,13 @@ schema:
             type: array
             maxItems: 4
             description: "Keys held during a click."
-            items: {type: string, enum: [Alt, Control, Meta, Shift, Mod]}
-          button: {type: string, enum: [left, right, middle], description: "Mouse button; default left."}
+            items:
+              type: string
+              enum: [Alt, Control, Meta, Shift, Mod]  # codegen:BrowserModifier
+          button:
+            type: string
+            enum: [left, right, middle]  # codegen:BrowserButton
+            description: "Mouse button; default left."
           count: {type: integer, minimum: 1, maximum: 3, description: "Click count; 2 double-clicks."}
           to:
             type: object
@@ -134,7 +140,10 @@ schema:
           content_type: {type: string, description: "Response Content-Type; default from body_path's extension, else application/json."}
           headers: {type: object, additionalProperties: {type: string}, description: "Extra response headers."}
           delay_ms: {type: integer, minimum: 0, maximum: 30000, description: "Wait before answering; given alone, it slows a request that still reaches the network."}
-          fail: {type: string, enum: [failed, aborted, timed_out, connection_refused, connection_reset, name_not_resolved, internet_disconnected, blocked], description: "Fail the request with this network error instead of answering it."}
+          fail:
+            type: string
+            enum: [failed, aborted, timed_out, connection_refused, connection_reset, name_not_resolved, internet_disconnected, blocked]  # codegen:BrowserRouteFailure
+            description: "Fail the request with this network error instead of answering it."
           times: {type: integer, minimum: 1, description: "Answer only the first N matching requests, then let later ones through."}
         required: [url]
         additionalProperties: false

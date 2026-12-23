@@ -4,33 +4,30 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/modelfeed"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
-// dialectSlugToKind maps pricing dialect slugs to catalog provider kinds.
-var dialectSlugToKind = map[string]string{
-	"fireworks_ai": "fireworks",
-	"together_ai":  "together",
-	"bedrock":      "bedrock",
-	"vertex_ai":    "vertex",
-	"google_ai":    "gemini",
-}
-
-// KindForExternalSlug resolves shared feed keys before pricing dialect slugs.
+// KindForExternalSlug resolves a pricing source's provider name to a declared
+// kind with a feed key: a feed key first, then a declared pricing dialect,
+// then the kind's own name.
 func KindForExternalSlug(slug string) (string, bool) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" {
 		return "", false
 	}
-	if kind, ok := modelfeed.KindForFeedKey(slug); ok {
+	kinds, err := providerkind.Load()
+	if err != nil {
+		return "", false
+	}
+	if kind, ok := kinds.KindForFeedKey(slug); ok {
 		return kind, true
 	}
-	if kind, ok := dialectSlugToKind[slug]; ok {
-		if _, mapped := modelfeed.FeedKeyForKind(kind); mapped {
+	if kind, ok := kinds.KindForPricingDialect(slug); ok {
+		if spec, _ := kinds.Lookup(kind); spec.FeedKey != "" {
 			return kind, true
 		}
 	}
-	if _, ok := modelfeed.FeedKeyForKind(slug); ok {
+	if spec, ok := kinds.Lookup(slug); ok && spec.FeedKey != "" {
 		return slug, true
 	}
 	return "", false
@@ -89,19 +86,13 @@ func stripProviderPrefix(providerSlug, modelKey string) string {
 	if !ok {
 		return modelKey
 	}
-	if feedKey, ok := modelfeed.FeedKeyForKind(kind); ok {
-		fp := feedKey + "/"
-		if strings.HasPrefix(modelKey, fp) {
-			return strings.TrimPrefix(modelKey, fp)
-		}
-	}
-	for slug, k := range dialectSlugToKind {
-		if k != kind {
+	spec, _ := providerkind.Lookup(kind)
+	for _, name := range append([]string{spec.FeedKey}, spec.PricingDialects...) {
+		if name == "" {
 			continue
 		}
-		p := slug + "/"
-		if strings.HasPrefix(modelKey, p) {
-			return strings.TrimPrefix(modelKey, p)
+		if id, ok := strings.CutPrefix(modelKey, name+"/"); ok {
+			return id
 		}
 	}
 	return modelKey

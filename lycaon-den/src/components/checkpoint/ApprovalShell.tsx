@@ -18,7 +18,7 @@ import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../../briefing/BriefingSummary.tsx";
-import type { BriefingEvidenceRef } from "../../api/types.ts";
+import type { ApprovalSubjectKind, BriefingEvidenceRef } from "../../api/types.ts";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import {
   createDockCollapse,
@@ -26,6 +26,7 @@ import {
   DockCollapseHead,
   type DockCollapse,
 } from "../primitives/DockCollapse.tsx";
+import { APPROVAL_SECRET_DESTINATION_KIND } from "../../api/vocab.generated.ts";
 
 function composerGuidanceDraft(sessionId?: string): string {
   return composerDraftForSession(sessionId).trim();
@@ -521,7 +522,7 @@ export function SubjectLocation(p: {
           <span
             class={["den-approval-card-chip", {
               "den-approval-card-chip--reader":
-                p.destinationKind === "model_provider",
+                p.destinationKind === APPROVAL_SECRET_DESTINATION_KIND.MODEL_PROVIDER,
             }]}
             data-testid="approval-location-destination-kind"
             data-destination-kind={p.destinationKind}
@@ -547,7 +548,7 @@ function TargetList(p: { targets: ApprovalTarget[]; preview?: (target: ApprovalT
 
 export function SubjectTargets(p: {
   title: string;
-  kind?: string;
+  kind?: ApprovalSubjectKind;
   targets: ApprovalTarget[];
   preview?: (target: ApprovalTarget) => string;
   sharedFact?: string;

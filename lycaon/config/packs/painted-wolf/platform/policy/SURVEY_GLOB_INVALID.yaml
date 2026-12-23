@@ -3,8 +3,8 @@ id: SURVEY_GLOB_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.detail, paintedwolf.operation, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["grep", "find"] && paintedwolf.rejection_code == "SURVEY_GLOB_INVALID"
+requires_facts: [paintedwolf.detail, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SURVEY_GLOB_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep

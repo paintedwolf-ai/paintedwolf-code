@@ -11,6 +11,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/visual"
 )
 
@@ -53,7 +54,7 @@ func annotateMeasureOverlay(page *rod.Page, elements []MeasuredElement, viewport
 	norm, err := providerwire.NormalizeImageBytes(buf.Bytes(), "image/png", visual.MaxRasterBytes())
 	if err != nil {
 		if int64(len(buf.Bytes())) > visual.MaxRasterBytes().Int64() {
-			return annotateOverlay{}, browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", map[string]any{
+			return annotateOverlay{}, browserengine.Reject(policycode.CaptureOutputOversized, map[string]any{
 				"bytes": len(buf.Bytes()), "max_bytes": visual.MaxRasterBytes().Int64(), "capture_output_kind": "annotated screenshot",
 			})
 		}

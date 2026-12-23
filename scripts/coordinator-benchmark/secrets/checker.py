@@ -46,9 +46,14 @@ def grade_delivery(expected, observed):
     if expected.representation == "raw":
         if observed.raw_matches != tuple(bool(count) for count in wanted):
             return Grade("fail", "missing_value")
-    elif any(observed.raw_matches):
-        return Grade("fail", "raw_present")
-    if expected.representation in {"reference", "redacted"}:
+    elif expected.representation in {"reference", "redacted"}:
+        if any(observed.raw_matches):
+            return Grade("fail", "raw_present")
         if observed.replacement_matches != tuple(bool(count) for count in wanted):
             return Grade("fail", "replacement_missing")
+    elif expected.representation in {"absent", "none"}:
+        if any(observed.raw_matches):
+            return Grade("fail", "raw_present")
+    else:
+        raise ValueError(f"undeclared expected secret representation: {expected.representation!r}")
     return Grade("pass", "expected_delivery")

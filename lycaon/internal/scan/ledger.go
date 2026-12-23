@@ -28,7 +28,10 @@ func (s *IgnoreStore) FindingLedger(ctx context.Context, canonicalPath string, r
 	if err != nil {
 		return nil, err
 	}
-	order := ledgerSortOrder(req.Sort, req.Order)
+	order, err := ledgerSortOrder(req.Sort, req.Order)
+	if err != nil {
+		return nil, err
+	}
 	descending := "0"
 	if order.descending {
 		descending = "1"
@@ -134,7 +137,7 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 		return api.FindingLedgerEntry{}, fmt.Errorf("parse last_event_at for %s: %w", row.Fingerprint, err)
 	}
 	entry.LastSeenAt = ledgerLastSeen(entry.State, lastEvent, row.SeriesCompletedAt)
-	if entry.State != api.FindingLedgerOpen && entry.State != api.FindingLedgerReopened {
+	if !entry.State.IsPresent() {
 		entry.Absence = &api.FindingAbsence{
 			ObservedAt:     lastEvent,
 			ScanID:         row.LastScanID,
@@ -151,7 +154,7 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 // ledgerLastSeen is the series' latest completion for a present finding, or
 // the finding's final event once it left.
 func ledgerLastSeen(state api.FindingLedgerState, lastEvent time.Time, seriesCompleted string) time.Time {
-	if state != api.FindingLedgerOpen && state != api.FindingLedgerReopened {
+	if !state.IsPresent() {
 		return lastEvent
 	}
 	completed, err := db.ParseTime(seriesCompleted)
@@ -219,13 +222,15 @@ type ledgerOrder struct {
 	descending bool
 }
 
-func ledgerSortOrder(key api.FindingLedgerSort, order string) ledgerOrder {
+func ledgerSortOrder(key api.FindingLedgerSort, order string) (ledgerOrder, error) {
 	switch key {
 	case api.FindingLedgerSortSeverity, api.FindingLedgerSortFinding,
 		api.FindingLedgerSortLocation, api.FindingLedgerSortState,
 		api.FindingLedgerSortFirstSeen, api.FindingLedgerSortLastSeen:
-	default:
+	case "":
 		key = api.FindingLedgerSortSeverity
+	default:
+		return ledgerOrder{}, fmt.Errorf("unknown finding ledger sort %q", key)
 	}
 	order = strings.TrimSpace(order)
 	if order == "" {
@@ -239,5 +244,5 @@ func ledgerSortOrder(key api.FindingLedgerSort, order string) ledgerOrder {
 	if key == api.FindingLedgerSortSeverity || key == api.FindingLedgerSortState {
 		descending = !descending
 	}
-	return ledgerOrder{key: key, descending: descending}
+	return ledgerOrder{key: key, descending: descending}, nil
 }

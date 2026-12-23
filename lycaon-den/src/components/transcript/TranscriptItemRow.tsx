@@ -18,6 +18,7 @@ import { ActivityGroupCard } from "./activity-group/ActivityGroupCard.tsx";
 import { ActivityToolEntry } from "./ActivityToolEntry.tsx";
 import { TranscriptDiffGroup } from "./TranscriptDiffGroup.tsx";
 import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
+import { MESSAGE_LIVE_STATUS } from "../../api/vocab.generated.ts";
 
 function activityGroupItem(
   item: DisplayTranscriptItem,
@@ -186,7 +187,7 @@ export function TranscriptItemRow(props: {
                 projectId={props.projectId}
                 rootRefs={props.rootRefs}
                 activeRootId={props.activeRootId}
-                streaming={wireRow()?.status === "streaming"}
+                streaming={wireRow()?.status === MESSAGE_LIVE_STATUS.STREAMING}
                 client={props.checkpointClient}
                 appStore={props.checkpointAppStore}
                 exploreContext={props.exploreContext}

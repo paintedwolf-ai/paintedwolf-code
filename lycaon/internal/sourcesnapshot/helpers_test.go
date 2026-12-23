@@ -1,17 +1,57 @@
 package sourcesnapshot
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// coverControlledRoots attaches roots to store with a proven ordered stream.
+// On platforms with an ordered watcher barrier (Linux), it uses the real OS
+// watcher. On platforms without an ordered barrier (Darwin), it isolates store
+// from native OS watcher delivery so events arrive strictly from the test's
+// own synchronous notifyChange calls without delayed background FSEvents noise.
+func coverControlledRoots(t *testing.T, store *Store, roots ...string) {
+	t.Helper()
+	if repochange.PlatformBarrierOrdered {
+		for _, r := range roots {
+			coverRoot(t, r)
+		}
+		return
+	}
+	covered := make(map[string]bool, len(roots))
+	for _, r := range roots {
+		covered[filepath.Clean(r)] = true
+	}
+	prevCoverage := store.coverageComplete
+	store.ensureRoot = func(context.Context, string) {}
+	store.coverageComplete = func(p string) bool {
+		if covered[filepath.Clean(p)] {
+			return true
+		}
+		if prevCoverage != nil {
+			return prevCoverage(p)
+		}
+		return false
+	}
+	store.deltas.coverageComplete = store.coverageComplete
+	store.settleRoot = func(_ context.Context, p string, _ time.Duration) repochange.SettleStatus {
+		if store.coverageComplete(p) {
+			return repochange.SettleQuiet
+		}
+		return repochange.SettleUnwatched
+	}
+}
 
 func openSnapshotStore(t *testing.T) *Store {
 	t.Helper()

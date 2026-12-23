@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -240,7 +241,7 @@ func (f *httpBridgeFile) dispatchLocked() experimentalsys.Errno {
 
 func (f *httpBridgeFile) stopBridge(reason string) experimentalsys.Errno {
 	if f.parent.latch != nil {
-		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed, Reason: pythonruntime.HTTPRequestReason("", reason)})
+		f.parent.latch.Trigger(pythonruntime.TerminalStop{Code: policycode.CommandEffectNotAllowed, Reason: pythonruntime.HTTPRequestReason("", reason)})
 	}
 	return experimentalsys.EACCES
 }

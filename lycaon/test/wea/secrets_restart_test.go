@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type restartObservation struct {
@@ -54,7 +55,7 @@ func TestManagedCapabilityReopensLockedWithRetiredScreening(t *testing.T) {
 		facts.Reference = meta.Reference
 		_, err = service.ReplaceValue(ctx, secretcap.ReplaceValueRequest{ProjectID: project, Reference: meta.Reference, Value: facts.Current})
 		testutil.FailErr(t, "replace fixture", err)
-		if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: "fixture", WindowLabel: "test", Authenticator: presence.AuthenticatorLinux, VerifiedAt: time.Now()})) {
+		if !unlocks.Open(presence.NewUnlock(chat, presence.Verified{PersonID: owner, ChallengeID: "fixture", WindowLabel: "test", Authenticator: string(api.PresenceAuthenticatorLinux), VerifiedAt: time.Now()})) {
 			t.Fatal("could not establish the pre-restart unlock")
 		}
 		input, err := json.Marshal(facts)
@@ -87,7 +88,7 @@ func TestManagedCapabilityReopensLockedWithRetiredScreening(t *testing.T) {
 	resolution, err := service.Resolve(ctx, map[string]any{"header": facts.Reference}, secretcap.ResolveContext{ProjectID: project, ChatSessionID: chat})
 	testutil.FailErr(t, "resolve fixture reference for policy review", err)
 	defer resolution.Finish(ctx)
-	resolution.ApproveRelease(secretcap.Release{Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(facts.Current)}, Recipients: []secretmatch.Recipient{{ID: "http://127.0.0.1:8080", Surface: secretmatch.SurfaceHTTPRequest}}})
+	resolution.ApproveRelease(secretcap.Release{Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(facts.Current)}, Recipients: reviewedHTTPRecipients()})
 	if _, err := resolution.PrepareDelivery(ctx, func(string) bool { return true }); !errors.Is(err, secretcap.ErrVaultLocked) {
 		t.Fatal("reopened handoff did not require a fresh unlock")
 	}

@@ -48,8 +48,8 @@ func TestNudgeProcessFinishedBreaksSubscribedSleepOnly(t *testing.T) {
 	}
 	loop.SetDeps(deps)
 	deadline := time.Now().UTC().Add(10 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "proc-waiter", deadline, "waiting for command", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "proc-waiter", deadline, "waiting for command", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), "worker-waiter", deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	loop.Nudges.NudgeProcessFinished(context.Background(), "proc-waiter", "handle-1", anchor.Envelope{})
 	loop.Nudges.NudgeProcessFinished(context.Background(), "worker-waiter", "handle-1", anchor.Envelope{})
@@ -74,7 +74,7 @@ func TestProcessDoneOnlySleepSurvivesPastAdvisoryDeadline(t *testing.T) {
 	past := time.Now().UTC().Add(-2 * time.Minute)
 	loop.Waits.EnterSleep(
 		context.Background(), "proc-waiter", past, "Wait for the test command to finish.",
-		[]WaitTrigger{WaitTriggerProcessDone}, []string{"handle-1"}, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerProcessDone}, []string{"handle-1"}, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	if !loop.Waits.IsSleeping("proc-waiter") {
 		t.Fatal("process_done-only sleep must stay armed after the advisory wake_at")
@@ -98,7 +98,7 @@ func TestNudgeProcessFinishedMatchesExactHandleSelection(t *testing.T) {
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	loop.Waits.EnterSleep(
 		context.Background(), "proc-waiter", deadline, "waiting for command",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"wanted-handle"}, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"wanted-handle"}, SleepMoverHost, SleepHoldExplicitWait,
 	)
 
 	loop.Nudges.NudgeProcessFinished(context.Background(), "proc-waiter", "other-handle", anchor.Envelope{})
@@ -249,7 +249,7 @@ func TestWaitResumePreservesExactProcessHandles(t *testing.T) {
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	loop.Waits.EnterSleep(
 		context.Background(), "s1", deadline, "waiting for command",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"command-3"}, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"command-3"}, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	loop.Waits.breakSleep(t.Context(), "s1", "process.finished", true)
 	reg := tools.NewDefaultRegistry()

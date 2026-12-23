@@ -87,7 +87,7 @@ func (s *Presentation) HandleCreateSourcePresentation(w http.ResponseWriter, r *
 	if err == nil {
 		err = read.validate()
 	}
-	if err == nil && (summary.Tree != nil && summary.Tree.State != "ready" || summary.Comparison != nil && summary.Comparison.State != "ready") {
+	if err == nil && (summary.Tree != nil && summary.Tree.State != wire.SourceViewStateReady || summary.Comparison != nil && summary.Comparison.State != wire.SourceViewStateReady) {
 		err = pagedview.ErrPreparing
 	}
 	if err != nil {

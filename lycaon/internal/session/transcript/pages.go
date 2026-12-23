@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -27,7 +28,15 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	stamped := m.Streams.StampMessages(id, page.Messages)
-	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, m.missingCallOrigins(ctx, id, stamped))
+	origins, err := m.missingCallOrigins(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	summaries, err := m.missingWorkerSummaries(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	page.Messages = messageview.TranscriptMessagesWithContext(stamped, origins, summaries)
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -39,9 +48,9 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 
 // missingCallOrigins resolves the owning assistant message's origin for any
 // tool result whose call sits on an earlier transcript page in one batched query.
-func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) map[string]api.MessageOrigin {
+func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) (map[string]api.MessageOrigin, error) {
 	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
-		return nil
+		return nil, nil
 	}
 	present := make(map[string]bool)
 	for _, msg := range msgs {
@@ -63,13 +72,36 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 		missing = append(missing, assistantID)
 	}
 	if len(missing) == 0 {
-		return nil
+		return nil, nil
 	}
-	origins, err := m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
-	if err != nil {
-		return nil
+	return m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
+}
+
+// missingWorkerSummaries resolves the newest durable WorkerSummary and paired
+// SourceContext for any dispatch tool result on the page via the bounded typed
+// transcript store lookup so newer summaries on later pages always win over
+// older in-page summaries.
+func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) (map[string]messageview.WorkerSummaryProjection, error) {
+	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
+		return nil, nil
 	}
-	return origins
+	var jobIDs []string
+	seen := make(map[string]bool)
+	for _, msg := range msgs {
+		if msg.ToolResult == nil || msg.ToolResult.Dispatch == nil || msg.WorkerSummary != nil {
+			continue
+		}
+		jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID)
+		if jobID == "" || seen[jobID] {
+			continue
+		}
+		seen[jobID] = true
+		jobIDs = append(jobIDs, jobID)
+	}
+	if len(jobIDs) == 0 {
+		return nil, nil
+	}
+	return m.transcriptStore.LatestWorkerSummaries(ctx, sessionID, jobIDs)
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page

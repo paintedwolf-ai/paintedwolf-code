@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// Token is the citation's canonical body, without brackets. A path with no
-// coordinate is quoted, because an unquoted one is a citation only when observed.
+// Token is the citation's canonical body, without brackets. A lone path with no
+// coordinate is quoted, because an unquoted one is a citation only when observed;
+// a handle's path stays bare, because a quoted string after a handle is an excerpt.
 func (c Citation) Token() string {
 	var b strings.Builder
 	b.WriteString(c.Handle)
@@ -15,7 +16,7 @@ func (c Citation) Token() string {
 		if b.Len() > 0 {
 			b.WriteByte(' ')
 		}
-		if validBarePath(c.Path) && c.Line > 0 {
+		if validBarePath(c.Path) && (c.Line > 0 || c.Handle != "") {
 			b.WriteString(c.Path)
 		} else {
 			b.WriteString(quoted(c.Path))

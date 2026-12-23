@@ -6,7 +6,9 @@ import pathlib
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from contextlib import closing
+from unittest.mock import Mock, patch
+from capture_storage import ledger_path
 from portable_command import cli, harness, observe, provenance, reporting, suite_runner
 from portable_command.contracts import ROOT, load_suite
 from portable_command.test_portable_command_harness import FakeApp, FakeSSE, create_audit_db
@@ -14,13 +16,27 @@ from portable_command.test_portable_command_harness import FakeApp, FakeSSE, cre
 
 class ProbeFakeApp(FakeApp):
     """Fake app with configurable offered command tool schema and envelope behavior."""
-    def __init__(self, directory, *, schema_props, native_progress=False, reject=False, offer_command=True):
+    def __init__(self, directory, *, schema_props, native_progress=False, reject=False, offer_command=True, defect=None):
         super().__init__(directory, mode='publish')
         self.schema_props = schema_props
         self.native_progress = native_progress
         self.reject = reject
         self.offer_command = offer_command
         self.recorded_calls = []
+        self.defect = defect
+        self.has_rows = False
+        self.process = Mock(poll=lambda: 0 if self.closed else None)
+        with closing(sqlite3.connect(ledger_path(self.directory))) as db, db:
+            db.execute('CREATE TABLE session_progress (session_id TEXT PRIMARY KEY, document_version INTEGER)')
+            db.execute('CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT, verification_json TEXT)')
+            db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_state TEXT DEFAULT 'unchanged'")
+            db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_ref TEXT DEFAULT ''")
+            if defect == 'bad-header':
+                db.execute('INSERT INTO session_progress VALUES (?, 0)', (self.session_id,))
+            if defect == 'orphan':
+                db.execute("INSERT INTO session_progress_items VALUES (?, 'p1', 0, 'pending', 'Prior', '')", (self.session_id,))
+            if defect == 'unchanged':
+                db.execute('INSERT INTO session_progress VALUES (?, 7)', (self.session_id,))
 
     def request(self, path, body=None, missing=False, method=None):
         if path.endswith('/prompts'):
@@ -32,7 +48,7 @@ class ProbeFakeApp(FakeApp):
 
     def _handle_tool_calls(self, calls):
         self.recorded_calls.extend(calls)
-        db = sqlite3.connect(self.directory / 'store.db')
+        db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid = tc['id']
             pu = (tc.get('args') or {}).get('progress_update') or {}
@@ -40,14 +56,51 @@ class ProbeFakeApp(FakeApp):
             if self.reject:
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
                 res = {'outcome': 'rejected', 'codes': ['COMMAND_ARGS_INVALID'], 'content': json.dumps({'refusal': {'code': 'COMMAND_ARGS_INVALID'}})}
-            elif self.native_progress and not any(row.get('state', 'pending') == 'pending' for row in rows):
+            elif self.native_progress and ('update' in pu or (
+                    not self.has_rows and not any(row.get('state', 'pending') == 'pending' for row in rows))):
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
-                res = {'outcome': 'rejected', 'codes': ['PROGRESS_NO_OPEN_STEP'], 'content': json.dumps({'refusal': {'code': 'PROGRESS_NO_OPEN_STEP'}})}
+                missing_item = 'update' in pu
+                if missing_item and self.defect == 'erased':
+                    db.execute("DELETE FROM session_progress_items")
+                    db.execute("DELETE FROM session_progress")
+                if missing_item and self.defect == 'rewritten':
+                    db.execute("UPDATE session_progress_items SET state='done'")
+                if missing_item and self.defect == 'replaced':
+                    db.execute("UPDATE session_progress SET document_version=8")
+                if not missing_item and self.defect == 'initial-write':
+                    db.execute("INSERT INTO session_progress VALUES (?, 2)", (self.session_id,))
+                code = 'PROGRESS_ITEM_NOT_FOUND' if missing_item else 'PROGRESS_NO_OPEN_STEP'
+                res = {'outcome': 'rejected', 'codes': [code], 'content': json.dumps({'refusal': {'code': 'OTHER'}})}
+                if self.defect == ('missing-item-code' if missing_item else 'missing-initial-code'):
+                    del res['codes']
+                    res['content'] = json.dumps({'refusal': {'code': code}})
+                elif self.defect == 'secondary-code':
+                    res['codes'].insert(0, 'OTHER')
             else:
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','completed',1)", (f'rcpt-cmd-{cid}', self.session_id, cid))
-                db.execute("INSERT INTO invocation_programs VALUES (?,?,'completed',0,'')", (f'prog-{cid}', f'rcpt-cmd-{cid}'))
+                db.execute("INSERT INTO invocation_programs(id,parent_receipt_id,state,status_code,stop_code) VALUES (?,?,'completed',0,'')", (f'prog-{cid}', f'rcpt-cmd-{cid}'))
                 if self.native_progress:
-                    db.execute("INSERT INTO invocation_program_progress VALUES (?,?,?,'committed',1,'')", (f'prog-exec-{cid}', f'prog-{cid}', self.session_id))
+                    self.has_rows = True
+                    if self.defect != 'missing':
+                        db.execute("INSERT OR REPLACE INTO session_progress VALUES (?, 7)", (self.session_id,))
+                        db.executemany("INSERT INTO session_progress_items VALUES (?,?,?,?,?,'')", [
+                            (self.session_id, f'p{i+1}', i, r.get('state', 'pending'), r['label']) for i, r in enumerate(rows)
+                        ])
+                    if self.defect in ('unrelated', 'sibling'):
+                        tool = 'update_progress' if self.defect == 'sibling' else 'command'
+                        db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,?,'progress','completed',1)",
+                                   ('other', self.session_id, 'another-call', tool))
+                        db.execute("INSERT INTO invocation_programs(id,parent_receipt_id,state,status_code,stop_code) VALUES ('another-program','other','completed',0,'')")
+                    if self.defect != 'sibling':
+                        db.execute("UPDATE invocation_programs SET progress_state=?, progress_ref=? WHERE id=?", (
+                            self.defect.removeprefix('parent-') if self.defect in ('rejected', 'unknown', 'parent-unchanged') else 'committed',
+                            'other-execution' if self.defect == 'wrong-ref' else f'prog-exec-{cid}',
+                            'another-program' if self.defect == 'unrelated' else f'prog-{cid}',
+                        ))
+                        db.execute("INSERT INTO invocation_program_progress VALUES (?,?,?,'committed',1,'')", (
+                            f'prog-exec-{cid}', 'another-program' if self.defect == 'unrelated' else f'prog-{cid}',
+                            'other-session' if self.defect == 'foreign' else self.session_id,
+                        ))
                 res = {'outcome': 'completed', 'content': '[command#1]\n' + json.dumps({'status': 0, 'state': 'completed'})}
             db.execute("INSERT INTO messages VALUES (?,?,?,'tool',?,?)", (f'msg-{cid}', self.session_id, self.turn * 10 + idx, cid, json.dumps(res)))
         db.commit()
@@ -87,41 +140,75 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
     def test_probe_command_envelope_reports_schema_and_never_uses_sibling_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            with patch.object(suite_runner, 'checkpoint_closed_store', return_value={}):
-                app_no_prop = []
-                def make_no_prop(d):
-                    a = ProbeFakeApp(d, schema_props={'command': {'type': 'string'}}, native_progress=False, reject=False)
-                    app_no_prop.append(a)
-                    return a
-                r1 = suite_runner.probe_command_envelope(root / 'p1', app_factory=make_no_prop, sse_factory=FakeSSE)
-                r2 = suite_runner.probe_command_envelope(
-                    root / 'p2',
-                    app_factory=lambda d: ProbeFakeApp(d, schema_props={'command': {'type': 'string'}, 'progress_update': {'type': 'object'}}, native_progress=True),
-                    sse_factory=FakeSSE,
-                )
-                r3 = suite_runner.probe_command_envelope(
-                    root / 'p3',
-                    app_factory=lambda d: ProbeFakeApp(d, schema_props={}, offer_command=False),
-                    sse_factory=FakeSSE,
-                )
+            app_no_prop = []
+            def make_no_prop(d):
+                a = ProbeFakeApp(d, schema_props={'command': {'type': 'string'}}, native_progress=False, reject=False)
+                app_no_prop.append(a)
+                return a
+            r1 = suite_runner.probe_command_envelope(root / 'p1', app_factory=make_no_prop, sse_factory=FakeSSE)
+            r2 = suite_runner.probe_command_envelope(
+                root / 'p2',
+                app_factory=lambda d: ProbeFakeApp(d, schema_props={'command': {'type': 'string'}, 'progress_update': {'type': 'object'}}, native_progress=True),
+                sse_factory=FakeSSE,
+            )
+            r3 = suite_runner.probe_command_envelope(
+                root / 'p3',
+                app_factory=lambda d: ProbeFakeApp(d, schema_props={}, offer_command=False),
+                sse_factory=FakeSSE,
+            )
             self.assertFalse(r1['schema_has_progress_update'])
             self.assertEqual(r1['envelope_status'], 'accepted_without_progress_receipt')
             self.assertFalse(r1['native_envelope_qualified'])
             self.assertFalse(r1['sibling_fallback_used'])
-            self.assertEqual([c['name'] for c in app_no_prop[0].recorded_calls], ['command', 'command'])
-            self.assertEqual(app_no_prop[0].recorded_calls[0]['args']['progress_update']['replace'][0],
-                             {'label': 'Probe native envelope'})
-            self.assertEqual(app_no_prop[0].recorded_calls[1]['args']['progress_update']['replace'],
-                             [{'label': 'Probe native envelope', 'state': 'done'}])
+            self.assertEqual([c['name'] for c in app_no_prop[0].recorded_calls], ['command', 'command', 'command'])
+            first, commit, refused = [c['args']['progress_update'] for c in app_no_prop[0].recorded_calls]
+            self.assertTrue(all(row.get('state') == 'done' for row in first['replace']))
+            self.assertTrue(any(row.get('state', 'pending') == 'pending' for row in commit['replace']))
+            self.assertEqual(refused['update'][0]['id'], 'p99')
             self.assertTrue((root / 'p1' / 'envelope-probe.json').is_file())
             self.assertTrue(r2['schema_has_progress_update'])
             self.assertEqual(r2['envelope_status'], 'supported')
             self.assertTrue(r2['native_envelope_qualified'])
             self.assertTrue(r2['independent_receipts'])
+            self.assertEqual(r2['committed_progress_revision'], 7)
+            self.assertEqual(r2['post_control_progress_revision'], 7)
+            self.assertTrue(r2['prior_progress_preserved'])
             self.assertEqual(r2['all_checked_refusal_code'], 'PROGRESS_NO_OPEN_STEP')
             self.assertTrue(r2['all_checked_control']['benign_refusal_verified'])
+            self.assertTrue(r2['missing_item_control']['benign_refusal_verified'])
+            self.assertEqual(r2['missing_item_control']['refusal_code'], 'PROGRESS_ITEM_NOT_FOUND')
             self.assertEqual(r3['envelope_status'], 'unavailable')
             self.assertFalse(r3['native_envelope_qualified'])
+
+    def test_progress_proof_requires_the_selected_command_and_preserved_revision(self):
+        for defect in ('missing', 'unchanged', 'erased', 'replaced', 'sibling', 'unrelated', 'foreign',
+                       'rewritten', 'rejected', 'unknown', 'parent-unchanged', 'wrong-ref',
+                       'initial-write', 'missing-item-code', 'missing-initial-code', 'secondary-code'):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                report = suite_runner.probe_command_envelope(
+                    pathlib.Path(tmp),
+                    app_factory=lambda d: ProbeFakeApp(
+                        d, schema_props={'progress_update': {'type': 'object'}}, native_progress=True, defect=defect,
+                    ),
+                    sse_factory=FakeSSE,
+                )
+                self.assertFalse(report['native_envelope_qualified'])
+                self.assertEqual(report['independent_receipts'], defect not in (
+                    'sibling', 'unrelated', 'foreign', 'rejected', 'unknown', 'parent-unchanged', 'wrong-ref',
+                ))
+                self.assertEqual(report['prior_progress_preserved'], defect not in ('missing', 'erased', 'replaced', 'rewritten'))
+                if defect == 'missing':
+                    self.assertIsNone(report['committed_progress_revision'])
+
+        for defect in ('bad-header', 'orphan'):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                suite_runner.probe_command_envelope(
+                    pathlib.Path(tmp),
+                    app_factory=lambda d: ProbeFakeApp(
+                        d, schema_props={'progress_update': {'type': 'object'}}, native_progress=True, defect=defect,
+                    ),
+                    sse_factory=FakeSSE,
+                )
 
     def test_unqualified_disposition_relative_bundles_and_discrepancy_breakdown(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -99,10 +100,8 @@ func TestForceCompactPreservesSingleCopyMidTurnNoteInput(t *testing.T) {
 func TestBackgroundCompactionProjectionHandlesPresentCarrierAndOrphanNotes(t *testing.T) {
 	bulky := strings.Repeat("diagnostic build output line\n", 180)
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 2000
 	cfg.BudgetTriggerPct = 10
-	cfg.TargetTokens = 250
-	cfg.HardCeilingTokens = 1800
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 2000, HardCeilingPct: 90, TargetPct: 12})
 	cfg.KeepRecentMessages = 2
 
 	t.Run("present carrier is not duplicated in compaction view or continuation", func(t *testing.T) {
@@ -129,7 +128,7 @@ func TestBackgroundCompactionProjectionHandlesPresentCarrierAndOrphanNotes(t *te
 		}
 		testutil.FailErr(t, "append messages", data.Transcript.AppendMessages(ctx, sess.ID, rows...))
 
-		_, wrote := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
+		_, wrote, _ := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
 		if !wrote {
 			t.Fatal("expected background compaction to publish a compaction view")
 		}
@@ -179,7 +178,7 @@ func TestBackgroundCompactionProjectionHandlesPresentCarrierAndOrphanNotes(t *te
 		}
 		testutil.FailErr(t, "append messages", data.Transcript.AppendMessages(ctx, sess.ID, rows...))
 
-		_, wrote := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
+		_, wrote, _ := mgr.runBackgroundCompactionPage(ctx, sess.ID, sc)
 		if !wrote {
 			t.Fatal("expected background compaction to publish a compaction view")
 		}
@@ -241,9 +240,7 @@ func (r *recordingRequestBudgets) RequestBudget(_ context.Context, _ string, req
 
 func TestFitRequestDropsCarrierMatchedNoteFromStoredViewKeepsOrphan(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 16000
-	cfg.HardCeilingTokens = 12000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16000, HardCeilingPct: 75, TargetPct: 50})
 	mgr, data := newCompactionManager(t, cfg)
 
 	ctx := t.Context()

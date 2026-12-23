@@ -31,33 +31,36 @@ func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.I
 	if id := strings.TrimSpace(in.SubmissionID); id != "" && len(submissionIDs) == 0 {
 		submissionIDs = append(submissionIDs, id)
 	}
+	origin, err := durableTurnOrigin(sess, in)
+	if err != nil {
+		return store.TurnExecution{}, err
+	}
 	return m.store.BeginTurn(ctx, store.TurnStart{
 		ID:            uuid.NewString(),
 		SessionID:     sess.ID,
 		ProjectID:     sess.ProjectID,
-		Origin:        durableTurnOrigin(sess, in),
+		Origin:        origin,
 		InputJSON:     string(raw),
 		SubmissionIDs: submissionIDs,
 		WorkerJobID:   strings.TrimSpace(in.WorkerJobID),
 	})
 }
 
-func durableTurnOrigin(sess *api.Session, in promptinput.Input) store.TurnOrigin {
+func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigin, error) {
 	if sess != nil && sess.IsWorkerChild() {
-		if in.HostSignal != nil {
-			return store.TurnOriginWorkerCloseout
+		if in.IsHostTurn() {
+			return store.TurnOriginWorkerCloseout, nil
 		}
-		return store.TurnOriginWorker
+		return store.TurnOriginWorker, nil
 	}
-	if in.HostSignal == nil {
-		return store.TurnOriginUser
+	if !in.IsHostTurn() {
+		return store.TurnOriginUser, nil
 	}
-	switch in.HostSignal.Kind {
-	case api.MessageKindHostLoopWake:
-		return store.TurnOriginLoopWake
-	default:
-		return store.TurnOriginGroundingRetry
+	origin, ok := in.HostSignal.Kind.HostTurnOrigin()
+	if !ok {
+		return "", fmt.Errorf("execution: host signal kind %q opens no host turn", in.HostSignal.Kind)
 	}
+	return store.TurnOrigin(origin), nil
 }
 
 func FinalizingCheckpoint(sessionID, messageID, finalOutputID string) (string, error) {

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,22 +15,6 @@ import (
 
 func gitRefCursorKey(altIdx int) string {
 	return fmt.Sprintf("git_ref:state:%d", altIdx)
-}
-
-func resolveWatchRootGrant(auth Authority, rootLabel string) (WatchRootGrant, bool) {
-	want := strings.TrimPrefix(strings.TrimSpace(rootLabel), "@")
-	for _, r := range auth.Roots {
-		if r.Label == want || r.RootID == want {
-			return r, true
-		}
-	}
-	if len(auth.RootPaths) == 1 && auth.RootPaths[0] != "" {
-		return WatchRootGrant{Label: want, Path: auth.RootPaths[0]}, true
-	}
-	if auth.ProjectDir != "" && len(auth.Roots) == 0 {
-		return WatchRootGrant{Label: want, Path: auth.ProjectDir}, true
-	}
-	return WatchRootGrant{}, false
 }
 
 func formatGitRefState(oid string, exists bool) string {
@@ -55,7 +40,7 @@ func (s *Store) NotifyWorkspaceChange(ctx context.Context, projectID, rootDir st
 }
 
 func notifyWorkspaceChange(s *Store, ctx context.Context, projectID, rootDir string) error {
-	query := `SELECT ` + registrationColumns + ` FROM watch_registrations WHERE state IN ('live', 'enabled') AND (conditions_json LIKE '%file_change%' OR conditions_json LIKE '%git_ref%')`
+	query := `SELECT ` + registrationColumns + workspaceWatchesSQL
 	var args []any
 	if strings.TrimSpace(projectID) != "" {
 		query += ` AND project_id = ?`
@@ -132,7 +117,7 @@ func reconcileSourceWatchByID(s *Store, ctx context.Context, watchID string) (bo
 	if err != nil {
 		return false, err
 	}
-	if reg.Lifecycle.State != StateLive && reg.Lifecycle.State != StateEnabled {
+	if !reg.Lifecycle.State.IsWatching() {
 		s.sampler.unsubscribeWatch(reg.WatchID, s.heap)
 		return false, nil
 	}
@@ -149,17 +134,22 @@ func emitSourceWatchMatch(s *Store, ctx context.Context, reg Registration, match
 
 func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration) error {
 	if reg.Owner.Kind == OwnerPerson {
-		return pauseStandingTargetUnavailable(ctx, s.Standing(), reg.WatchID)
+		sw, err := s.Standing().Get(ctx, reg.Owner.ProjectID, reg.WatchID)
+		if err != nil || sw.Revision != reg.Lifecycle.Revision {
+			return err
+		}
+		return suspendStanding(ctx, s.Standing(), sw, "source_unavailable")
 	}
 	return s.MarkSourceLost(ctx, reg.WatchID)
 }
 
 func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool, error) {
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed {
-		return true, revokeWatchAuthority(s, ctx, reg, "file_change", reason)
-	}
 	changed := false
 	for altIdx, cond := range reg.Conditions {
+		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+			return true, err
+		}
+
 		switch cond.Kind {
 		case "git_ref":
 			ok, err := reconcileGitRefAlternative(s, ctx, reg, altIdx, cond)
@@ -189,7 +179,7 @@ func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool
 }
 
 func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition) (bool, error) {
-	grant, ok := resolveWatchRootGrant(reg.Authority, cond.Root)
+	grant, ok := boundWatchRoot(reg.Authority, cond.Root)
 	if !ok || grant.Path == "" {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
@@ -197,18 +187,17 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
+	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+		return true, err
+	}
 	curState := formatGitRefState(oid, exists)
 	key := gitRefCursorKey(altIdx)
 	prevState := reg.Cursors[key]
-	if prevState == "" {
-		_ = updateWatchCursor(s, ctx, reg.WatchID, key, curState)
-		return false, nil
-	}
 	if curState == prevState {
 		return false, nil
 	}
 	beforeOID, _ := parseGitRefState(prevState)
-	occID := fmt.Sprintf("git_ref:%d:%s->%s", altIdx, prevState, curState)
+	sample := beginSample(reg, altIdx)
 	ev := map[string]any{
 		"kind":       "git_ref",
 		"root":       cond.Root,
@@ -217,10 +206,12 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 		"after_oid":  oid,
 		"deleted":    !exists,
 	}
-	return emitSourceWatchMatch(s, ctx, reg, MatchInput{
-		SourceKind:   "git_ref",
-		OccurrenceID: occID,
-		Outcome:      "satisfied",
-		Evidence:     ev,
+	return sample.commit(ctx, s, &MatchInput{
+		SourceKind: "git_ref",
+		Outcome:    awaitstore.OutcomeSatisfied,
+		Evidence:   ev,
 	}, map[string]string{key: curState})
 }
+
+//go:embed workspace_watches.sql
+var workspaceWatchesSQL string

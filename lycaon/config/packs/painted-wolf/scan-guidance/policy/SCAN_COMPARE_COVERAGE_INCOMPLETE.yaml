@@ -4,17 +4,17 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_compare
+    - command
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_COVERAGE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-emit: guard:command_composition_redirect
 message: Incomplete coverage — comparison cannot prove a source diff
-what: The scans do not establish compatible authoritative coverage for comparison.
+what: The scans queried through scan_comparison() do not establish compatible authoritative coverage for comparison.
 cause: A finding set is missing, coverage is incomplete, or bounded scans disagree about unobserved source boundaries.
 why: Absence from a partial result is not evidence that a finding was resolved.
-fix: Compare authoritative scans under the same scanner definition with compatible coverage. Matching bounded scans support only a bounded comparison; retain and report their unobserved boundary. Do not treat absence outside that boundary as resolution.
+fix: Compare authoritative scans under the same scanner definition with compatible coverage by inspecting scan_runs and scan_coverage before calling scan_comparison(). Matching bounded scans support only a bounded comparison; retain and report their unobserved boundary. Do not treat absence outside that boundary as resolution.
 instead: Preserve actual comparison coverage and unknown regions
 x-paintedwolf-scenarios:
   - id: default
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: incomplete coverage
       path: src/main.go
       profile: coordinator
-      tool: scan_compare
+      tool: command

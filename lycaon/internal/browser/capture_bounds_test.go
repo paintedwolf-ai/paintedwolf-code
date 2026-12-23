@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -66,7 +67,7 @@ func TestPageEvidenceKeepsTheNewestConsoleLinesAndReportsEachDriveDelta(t *testi
 func TestMarshalDriverResultRejectsOversizedSemanticEvidence(t *testing.T) {
 	_, err := marshalDriverResult("snapshot", strings.Repeat("x", MaxSemanticOutputBytes+1))
 	var rejected *browserengine.RejectError
-	if !errors.As(err, &rejected) || rejected.Code != "CAPTURE_OUTPUT_OVERSIZED" {
+	if !errors.As(err, &rejected) || rejected.Code != policycode.CaptureOutputOversized {
 		t.Fatalf("error = %v, want CAPTURE_OUTPUT_OVERSIZED", err)
 	}
 	if rejected.Data["capture_semantic_output"] != true || rejected.Data["capture_output_kind"] != "semantic snapshot" {

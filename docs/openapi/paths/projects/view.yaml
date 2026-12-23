@@ -3,6 +3,7 @@ paths:
     put:
       tags: [projects]
       operationId: replaceProjectView
+      x-rate-limit: presence
       x-person-action: none
       summary: Replace what one of this person's windows shows of the project
       description: >-

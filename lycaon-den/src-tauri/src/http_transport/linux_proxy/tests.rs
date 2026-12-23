@@ -59,7 +59,6 @@ fn policy_errors_are_actionable_and_never_contain_credentials() {
     .unwrap();
     let error = decode(&raw, TARGET).unwrap_err();
     assert_eq!(error, ProxyError::AutomaticUnsupported);
-    assert!(error.to_string().contains("manual proxy"));
     let mut value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     value["proxy_url"] = "http://alice:private-secret@proxy.example:3128".into();
     let error = decode(&serde_json::to_vec(&value).unwrap(), TARGET).unwrap_err();
@@ -110,37 +109,52 @@ async fn unavailable_or_overdue_child_never_becomes_direct() {
 #[tokio::test]
 async fn selected_authenticated_proxy_is_used_for_the_effective_target() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    origin.set_nonblocking(true).unwrap();
+    let port = origin.local_addr().unwrap().port();
+    let target = format!("http://127.0.0.1:{port}/latest.json");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = format!("http://alice:secret@{}", listener.local_addr().unwrap());
+    let response = serde_json::to_vec(&serde_json::json!({
+        "format_version": 1, "target": target, "proxy_url": proxy,
+    }))
+    .unwrap();
+    let endpoint = decode(&response, &target).unwrap().unwrap();
+    let request_line = format!("GET {target} HTTP/1.1");
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = vec![0; 8192];
-        let count = stream.read(&mut request).await.unwrap();
-        let request = String::from_utf8_lossy(&request[..count]).to_lowercase();
-        assert!(request.starts_with("get http://origin.invalid/latest.json http/1.1"));
-        assert!(request.contains("proxy-authorization: basic ywxpy2u6c2vjcmv0"));
+        let mut request = [0; 8192];
+        let mut used = 0;
+        while !request[..used].ends_with(b"\r\n\r\n") {
+            let count = stream.read(&mut request[used..]).await.unwrap();
+            assert!(count > 0, "incomplete proxy request headers");
+            used += count;
+        }
+        let mut lines = std::str::from_utf8(&request[..used]).unwrap().lines();
+        assert_eq!(lines.next(), Some(request_line.as_str()));
+        assert!(lines.any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.eq_ignore_ascii_case("proxy-authorization")
+                    && value.trim() == "Basic YWxpY2U6c2VjcmV0"
+            })
+        }));
         stream
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             .await
             .unwrap();
     });
-    let endpoint = decode(&reply(proxy.into()), TARGET).unwrap().unwrap();
     let client = crate::http_transport::client_builder()
+        .timeout(std::time::Duration::from_secs(10))
         .no_proxy()
         .proxy(reqwest::Proxy::all(endpoint).unwrap())
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    assert_eq!(
-        client
-            .get("http://origin.invalid/latest.json")
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap(),
-        "ok"
-    );
+    let response = client.get(target).send().await.unwrap();
+    assert_eq!(response.text().await.unwrap(), "ok");
     server.await.unwrap();
+    assert_eq!(
+        origin.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }

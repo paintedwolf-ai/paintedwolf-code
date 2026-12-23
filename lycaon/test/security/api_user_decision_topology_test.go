@@ -52,11 +52,11 @@ func TestUserDecisionAPIBlocksCasualChatAdvance(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "confirm",
 			CompleteWhen:       "user_decision:confirm,yes",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+			AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto,
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Proceed?",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: wire.FeedbackResponseSingleChoice,
 					Options:      []string{"yes", "no"},
 				},
 			},

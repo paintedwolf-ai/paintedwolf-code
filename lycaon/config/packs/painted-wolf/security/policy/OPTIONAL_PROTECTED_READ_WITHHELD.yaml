@@ -3,7 +3,8 @@ id: OPTIONAL_PROTECTED_READ_WITHHELD
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.optional_read_paths]
 when: size(paintedwolf.optional_read_paths) > 0
 effect: warn

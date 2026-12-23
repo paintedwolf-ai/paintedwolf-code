@@ -3,6 +3,7 @@ package native
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
@@ -64,7 +65,7 @@ func dominantTerminator(content string) string {
 
 func replaceLinesInvalidRange(path string, startLine, endLine int, reason string) error {
 	return &toolrejection.ToolReject{
-		Code: "REPLACE_LINES_INVALID_RANGE",
+		Code: policycode.ReplaceLinesInvalidRange,
 		Data: map[string]any{
 			"path":       path,
 			"start_line": startLine,
@@ -76,7 +77,7 @@ func replaceLinesInvalidRange(path string, startLine, endLine int, reason string
 
 func replaceLinesBeyondEOF(path string, startLine, endLine, totalLines int) error {
 	return &toolrejection.ToolReject{
-		Code: "REPLACE_LINES_BEYOND_EOF",
+		Code: policycode.ReplaceLinesBeyondEof,
 		Data: map[string]any{
 			"path":        path,
 			"start_line":  startLine,

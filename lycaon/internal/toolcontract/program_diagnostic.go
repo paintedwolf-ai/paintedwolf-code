@@ -18,8 +18,6 @@ const (
 	EvaluationDiagnosticStage ProgramDiagnosticStage = "evaluation"
 )
 
-const optionUnsupportedCode = "COMMAND_OPTION_UNSUPPORTED"
-
 // ProgramDiagnostic carries source coordinates and declared command forms.
 type ProgramDiagnostic struct {
 	Stage             ProgramDiagnosticStage

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -257,6 +258,95 @@ func TestOutsideReaderOpensARecordedCommandFile(t *testing.T) {
 		}
 		return current.State == "failed"
 	})
+}
+
+func TestOutsideSourceSymbolsAndFormatSettings(t *testing.T) {
+	db := testdbfixture.Open(t, "store.db")
+	sessions := store.NewSQL(db)
+	server := newSourceHandlerFixture(t, func(deps *Deps) {
+		deps.SessionStore, deps.ProjectRegistry = sessions, project.NewSQLRegistry(db)
+		deps.SourceLedger = sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
+	})
+	p := sourceViewFixtureProject(t, server)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), db)
+	chat, err := sessions.Sessions.Create(ctx, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, p.ID)
+	testutil.FailErr(t, "create chat", err)
+
+	dir := filepath.Join(t.TempDir(), "outside-open")
+	testutil.FailErr(t, "make outside folder", os.Mkdir(dir, 0o700))
+	files := []struct {
+		name      string
+		content   string
+		wantNames []string
+	}{
+		{name: "docker-compose.yml", content: "services:\n  web:\n    image: nginx:alpine\n"},
+		{name: "config.json", content: "{\"name\": \"demo\", \"port\": 8080}\n"},
+		{name: "helper.go", content: "package helper\n\nfunc Greet(name string) string { return name }\n", wantNames: []string{"Greet"}},
+	}
+
+	router := chi.NewRouter()
+	router.Get("/projects/{id}/source/symbols", server.Analysis.HandleListProjectSourceSymbols)
+	router.Get("/projects/{id}/source/format-settings", server.Workspace.HandleGetProjectSourceFormatSettings)
+	call := func(endpoint string, query url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/projects/"+p.ID+"/source/"+endpoint+"?"+query.Encode(), nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	var firstOpened wire.OpenedOutsideFile
+	for i, f := range files {
+		full := filepath.Join(dir, f.name)
+		testutil.FailErr(t, "write "+f.name, os.WriteFile(full, []byte(f.content), 0o600))
+		opened := readOpenedFile(t, callSourceViewHandlerAs(t, ctx, server.Workspace.HandleOpenOutsideFile, p.ID, "",
+			wire.OpenOutsideFileRequest{SessionID: chat.ID, Path: full}))
+		if i == 0 {
+			firstOpened = opened
+		}
+		res := call("symbols", url.Values{"file_id": {opened.FileID}})
+		if res.Code != http.StatusOK {
+			t.Fatalf("symbols for %s returned %d: %s", f.name, res.Code, res.Body.String())
+		}
+		var body wire.SourceSymbolsResponse
+		testutil.FailErr(t, "decode symbols for "+f.name, json.Unmarshal(res.Body.Bytes(), &body))
+		if body.SHA256 == "" || body.Symbols == nil {
+			t.Fatalf("symbols response for %s missing sha256 or non-nil symbols: %+v", f.name, body)
+		}
+		for _, want := range f.wantNames {
+			found := false
+			for _, sym := range body.Symbols {
+				if sym.Name == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("symbols for %s = %+v, want %q", f.name, body.Symbols, want)
+			}
+		}
+	}
+
+	// Symbols security & validation cases for outside files.
+	if code := sourceViewErrorCode(t, call("symbols", url.Values{"root_id": {firstOpened.RootID}, "path": {firstOpened.Path}}), http.StatusForbidden); code != wire.ApiErrorCodeSourcePathDenied {
+		t.Fatalf("outside symbols by path returned %q", code)
+	}
+	sourceViewErrorCode(t, call("symbols", url.Values{"file_id": {firstOpened.FileID}, "path": {firstOpened.Path}}), http.StatusBadRequest)
+	sourceViewErrorCode(t, call("symbols", url.Values{"file_id": {firstOpened.FileID}, "root_id": {firstOpened.RootID}}), http.StatusBadRequest)
+	sourceViewErrorCode(t, call("symbols", url.Values{"file_id": {uuid.NewString()}}), http.StatusNotFound)
+
+	// Format settings: outside root -> 200 empty sources; unknown root -> 404; missing path -> 400.
+	fsRes := call("format-settings", url.Values{"root_id": {p.Outside.ID}, "path": {firstOpened.Path}})
+	if fsRes.Code != http.StatusOK {
+		t.Fatalf("outside format-settings returned %d: %s", fsRes.Code, fsRes.Body.String())
+	}
+	var fsBody wire.SourceFormatSettings
+	testutil.FailErr(t, "decode outside format-settings", json.Unmarshal(fsRes.Body.Bytes(), &fsBody))
+	if fsBody.RootID != p.Outside.ID || fsBody.Path != firstOpened.Path || fsBody.Sources == nil || len(fsBody.Sources) != 0 || len(fsBody.ConfigNames) == 0 {
+		t.Fatalf("outside format-settings = %+v", fsBody)
+	}
+	sourceViewErrorCode(t, call("format-settings", url.Values{"root_id": {uuid.NewString()}, "path": {"foo.go"}}), http.StatusNotFound)
+	sourceViewErrorCode(t, call("format-settings", url.Values{"root_id": {p.Outside.ID}}), http.StatusBadRequest)
+	sourceViewErrorCode(t, call("format-settings", url.Values{"root_id": {p.Roots[0].ID}}), http.StatusBadRequest)
 }
 
 func readOpenedFile(t *testing.T, response *httptest.ResponseRecorder) wire.OpenedOutsideFile {

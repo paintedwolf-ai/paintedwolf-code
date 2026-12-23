@@ -35,7 +35,7 @@ func TestMergeBedrockInferenceProfilesExposesOnlyCallableProfileIDs(t *testing.T
 	discovered := []modelinfo.Entry{{
 		ID: "us.anthropic.claude-3-5-sonnet", PricedAs: "anthropic.claude-3-5-sonnet",
 	}}
-	got := mergeBedrockInferenceProfiles(nil, discovered, feed)
+	got := mergeInferenceProfiles("bedrock", nil, discovered, feed)
 	if len(got) != 1 || got[0].ID != "us.anthropic.claude-3-5-sonnet" {
 		t.Fatalf("models = %+v", got)
 	}
@@ -49,7 +49,7 @@ func TestMergeBedrockInferenceProfilesExposesOnlyCallableProfileIDs(t *testing.T
 }
 
 func TestMergeBedrockInferenceProfilesDropsUnverifiedFoundationModel(t *testing.T) {
-	got := mergeBedrockInferenceProfiles(nil, []modelinfo.Entry{{
+	got := mergeInferenceProfiles("bedrock", nil, []modelinfo.Entry{{
 		ID: "custom-profile", PricedAs: "unknown.foundation-model",
 	}}, nil)
 	if len(got) != 0 {

@@ -39,7 +39,7 @@ func (d *i18CountingDispatch) Invoke(ctx context.Context, req commandprogram.Ope
 	if d.blockArg != "" && len(req.Argv) >= 2 && req.Argv[1].Value == d.blockArg {
 		close(d.started)
 		<-ctx.Done()
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	}
 	return d.Dispatch.Invoke(ctx, req, streams)
 }

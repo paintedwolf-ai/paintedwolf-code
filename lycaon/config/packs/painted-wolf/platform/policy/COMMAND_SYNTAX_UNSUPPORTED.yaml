@@ -3,9 +3,8 @@ id: COMMAND_SYNTAX_UNSUPPORTED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.diagnostic_pre_evaluation, paintedwolf.diagnostic_top_level, paintedwolf.expected_form, paintedwolf.parser_message, paintedwolf.rejection_code, paintedwolf.source_column, paintedwolf.source_line]
 when: paintedwolf.rejection_code == "COMMAND_SYNTAX_UNSUPPORTED"
 effect: block

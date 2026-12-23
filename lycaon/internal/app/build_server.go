@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/destconfig"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -151,6 +152,9 @@ func (b *serveBuilder) wireServer() error {
 	b.server.UserNotices = usernotice.NewCatalog(userNoticeCfg)
 	deps.Core.UserNotices = b.server.UserNotices
 	b.workerRuntime.Queue.SetFailureRenderer(workernotice.NewRenderer(b.server.UserNotices))
+	if err := b.sessions.Manager.Runner.Settlement.SetNotices(b.server.UserNotices); err != nil {
+		return fmt.Errorf("user notices: %w", err)
+	}
 	homeDir, err := configdir.UserConfigDir()
 	if err != nil {
 		return fmt.Errorf("extension subsystem owner: %w", err)
@@ -313,7 +317,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	if err := db.MigrateRecoveryStorage(b.startup.ctx, b.storage.Database, "editor-v1", editorStore.SealLegacyRecovery); err != nil {
 		return err
 	}
-	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects)
+	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
 	if b.worker.merge != nil {
 		b.worker.merge.Documents = editorDocuments
 	}
@@ -358,6 +362,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 	})
 	// A file the person has open is the document, for reads and writes alike.
 	b.sessions.Manager.ToolContext.SetEditorDocuments(editorDocumentsAdapter{service: editorDocuments})
+	b.wireRecordReaders()
 	projectViews := viewstate.New(nil)
 	deps.Source.ProjectViews = projectViews
 	b.sessions.Manager.ViewContexts.SetSources(projectViews, visibleEditorsAdapter{service: editorDocuments})
@@ -511,6 +516,8 @@ func (b *serveBuilder) serveApp() *ServeApp {
 		storeClaim:           b.storage.Claim,
 		decider:              b.decisions.Decider,
 		projects:             b.storage.Projects,
+		projectRegistry:      b.storage.Projects,
+		scanning:             b.scanning,
 		eventPub:             b.events.Publisher,
 		recovery:             b.startup.recovery,
 	}

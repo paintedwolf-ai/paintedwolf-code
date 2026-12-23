@@ -113,7 +113,7 @@ function rootRemPx(): number {
   return remPx;
 }
 
-type Binding = { el: HTMLElement; scale: BandScale; width: number };
+type Binding = { el: HTMLElement; scale: BandScale; width: number; onChange?: (tokens: string) => void };
 
 const bindings = new Set<Binding>();
 
@@ -123,6 +123,7 @@ function apply(binding: Binding): void {
   const next = bandTokens(binding.scale, binding.width, rootRemPx());
   if (binding.el.getAttribute(binding.scale.attribute) === next) return;
   binding.el.setAttribute(binding.scale.attribute, next);
+  binding.onChange?.(next);
 }
 
 /** Reading-scale changes move rem-based thresholds. */
@@ -132,8 +133,8 @@ export function refreshLayoutBands(): void {
 }
 
 /** Publishes `scale` on `el` until the returned disposer runs. */
-export function observeLayoutBand(el: HTMLElement, scale: BandScale): () => void {
-  const binding: Binding = { el, scale, width: Number.NaN };
+export function observeLayoutBand(el: HTMLElement, scale: BandScale, onChange?: Binding["onChange"]): () => void {
+  const binding: Binding = { el, scale, width: Number.NaN, onChange };
   bindings.add(binding);
   const stop = observeSharedContentBox(el, (box) => {
     binding.width = box.width;
@@ -146,12 +147,12 @@ export function observeLayoutBand(el: HTMLElement, scale: BandScale): () => void
 }
 
 /** Creates an observer ref owned by the component that creates it. */
-export function createLayoutBandRef(scale: BandScale): (element: HTMLElement) => void {
+export function createLayoutBandRef(scale: BandScale, onChange?: Binding["onChange"]): (element: HTMLElement) => void {
   let disconnect: (() => void) | undefined;
   onCleanup(() => disconnect?.());
   return (element) => {
     disconnect?.();
-    disconnect = observeLayoutBand(element, scale);
+    disconnect = observeLayoutBand(element, scale, onChange);
   };
 }
 

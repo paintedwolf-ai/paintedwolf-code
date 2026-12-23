@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -469,22 +473,74 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 	}, nil
 }
 
-func buildRootsForTopology(rt RootTopology) (roots []RootSpec, primaryGit, anyGit bool) {
+func restrictedFixturePath() string {
+	for _, p := range append(confine.CurrentControlPlane().Tops, confine.KeyMaterialWritePaths()...) {
+		if p != "" && confine.PathObservationRestricted(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func draftFixturePath() (string, error) {
+	base, err := configdir.Root()
+	if err != nil {
+		return "", fmt.Errorf("resolve config dir for draft fixture: %w", err)
+	}
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", fmt.Errorf("resolve config dir for draft fixture: empty root")
+	}
+	draft := enginepaths.DraftWorkspaceUnder(base, "fixture-draft")
+	if !confine.PathObservationRestricted(base) || confine.PathObservationRestricted(draft) {
+		return "", fmt.Errorf("draft fixture %q under state root %q did not match expected observation policy", draft, base)
+	}
+	return draft, nil
+}
+
+func activeRootPath(roots []RootSpec, activeID string) string {
+	for _, r := range roots {
+		if activeID != "" && r.Ref.ID == activeID {
+			return r.Ref.Path
+		}
+	}
+	if len(roots) > 0 {
+		return roots[0].Ref.Path
+	}
+	return ""
+}
+
+func buildRootsForTopology(rt RootTopology) (roots []RootSpec, activeID string, activeGit, anyGit bool, err error) {
 	r1 := projectroot.RootRef{ID: "r1", Label: "primary", Variable: "primary", Path: "/tmp/fixture-primary", IsPrimary: true}
 	r2 := projectroot.RootRef{ID: "r2", Label: "secondary", Variable: "secondary", Path: "/tmp/fixture-secondary", IsPrimary: false}
 	switch rt {
 	case RootsSingleGit:
-		return []RootSpec{{Ref: r1, HasGit: true}}, true, true
+		return []RootSpec{{Ref: r1, HasGit: true}}, r1.ID, true, true, nil
 	case RootsSingleNonGit:
-		return []RootSpec{{Ref: r1, HasGit: false}}, false, false
+		return []RootSpec{{Ref: r1, HasGit: false}}, r1.ID, false, false, nil
+	case RootsSingleExactApproval:
+		restricted := projectroot.RootRef{ID: "r1", Label: "vault", Variable: "vault", Path: restrictedFixturePath(), IsPrimary: true}
+		return []RootSpec{{Ref: restricted, HasGit: false}}, restricted.ID, false, false, nil
+	case RootsDraft:
+		draftPath, err := draftFixturePath()
+		if err != nil {
+			return nil, "", false, false, err
+		}
+		draft := projectroot.RootRef{ID: "r1", Label: "Draft", Variable: "draft", Path: draftPath, IsPrimary: true}
+		return []RootSpec{{Ref: draft, HasGit: false}}, draft.ID, false, false, nil
 	case RootsDualGitFirst:
-		return []RootSpec{{Ref: r1, HasGit: true}, {Ref: r2, HasGit: false}}, true, true
+		return []RootSpec{{Ref: r1, HasGit: true}, {Ref: r2, HasGit: false}}, r1.ID, true, true, nil
 	case RootsDualNonGitFirst:
-		return []RootSpec{{Ref: r1, HasGit: false}, {Ref: r2, HasGit: true}}, false, true
+		return []RootSpec{{Ref: r1, HasGit: false}, {Ref: r2, HasGit: true}}, r1.ID, false, true, nil
 	case RootsDualNeitherGit:
-		return []RootSpec{{Ref: r1, HasGit: false}, {Ref: r2, HasGit: false}}, false, false
+		return []RootSpec{{Ref: r1, HasGit: false}, {Ref: r2, HasGit: false}}, r1.ID, false, false, nil
+	case RootsDualActiveSecond:
+		return []RootSpec{{Ref: r1, HasGit: true}, {Ref: r2, HasGit: false}}, r2.ID, false, true, nil
+	case RootsDualSiblingExactApproval:
+		sibling := projectroot.RootRef{ID: "r2", Label: "vault", Variable: "vault", Path: restrictedFixturePath(), IsPrimary: false}
+		return []RootSpec{{Ref: r1, HasGit: true}, {Ref: sibling, HasGit: false}}, r1.ID, true, true, nil
 	default:
-		return nil, false, false
+		return nil, "", false, false, nil
 	}
 }
 

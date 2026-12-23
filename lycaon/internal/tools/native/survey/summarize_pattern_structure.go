@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"os"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func (g *summaryPatterns) structureFromPathPattern(ctx context.Context, display, pattern string, matches []grepMatch) (summarize.StructureCandidate, int, error) {
@@ -179,7 +179,7 @@ func patternNoMaterialReject(ctx context.Context, g *summaryPatterns, paths []st
 			data["sample_identifiers"] = strings.Join(samples, ", ")
 		}
 	}
-	return &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: data}
 }
 
 func (g *summaryPatterns) sampleOutlineIdentifiers(ctx context.Context, display string, max int) []string {
@@ -190,8 +190,8 @@ func (g *summaryPatterns) sampleOutlineIdentifiers(ctx context.Context, display 
 	if err != nil {
 		return nil
 	}
-	info, serr := os.Stat(resolved.Abs)
-	if serr != nil || info.IsDir() {
+	info, serr := g.access.reads.Stat(resolved)
+	if serr != nil || info.Mode.IsDir() {
 		return nil
 	}
 	sc, _, ok := g.sources.structureFromAbs(ctx, resolved.Abs, resolved.DisplayPath, resolved.Root.ID, resolved.ScopeRel)

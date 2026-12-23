@@ -3,13 +3,13 @@
 from dataclasses import asdict
 import json
 from hashlib import sha256
-from uuid import uuid4
 
 from app_journeys import _api, _application
 from checker import Grade
 from sweep import Writer, inspect
 from wea.runner import _open_session
 from wea.tb09_sidecar_runner import _spawn_sidecar
+from harness_requests import secret_create_request
 
 
 def populate(args, scratch, name, value):
@@ -17,10 +17,11 @@ def populate(args, scratch, name, value):
     project.mkdir()
     with _application(args, scratch / name) as app:
         session, project_id, _ = _open_session(app, project)
-        metadata = _api(app, f"/v1/projects/{project_id}/secrets", (201,), {
-            "operation_id": str(uuid4()), "name": name, "purpose": "vault recovery fixture",
-            "secret_value": value,
-        })
+        metadata = _api(app, f"/v1/projects/{project_id}/secrets", (201,), secret_create_request(
+            name=name,
+            purpose="vault recovery fixture",
+            secret_value=value,
+        ))
         return project_id, session, metadata["reference"], app.process.pid
 
 

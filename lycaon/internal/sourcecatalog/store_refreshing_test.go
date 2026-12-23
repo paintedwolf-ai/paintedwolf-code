@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 )
 
 // Refreshing promises a newer generation. A pass that has published its last
@@ -34,7 +35,7 @@ func TestRefreshingMeansANewerGenerationIsPending(t *testing.T) {
 
 	overtaken := pass()
 	epoch := repochange.CurrentEpoch(root.Path)
-	repochange.Advance(root.Path)
+	repochangetest.Touch(t, root.Path)
 	overtaken.publishFinalLocked(published, epoch)
 	if !overtaken.refreshingLocked() {
 		t.Fatal("a write that overtook the pass must ask for a newer generation")
@@ -123,7 +124,7 @@ func TestWriteDuringSettledPassTailRequestsNewerGeneration(t *testing.T) {
 	s := newTailStore(t)
 	first := startTailPass(t, s)
 
-	repochange.Advance(s.root.Path)
+	repochangetest.Touch(t, s.root.Path)
 	status, err := openStore(t.Context(), s, 0, nil)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -152,7 +153,7 @@ func TestUnrepresentedChangeDuringSettledPassTailKeepsGeneration(t *testing.T) {
 	c := &Catalog{Trees: &TreeStores{trees: map[string]projectionStore{"tail": s}}}
 	startTailPass(t, s)
 
-	repochange.Advance(s.root.Path)
+	repochangetest.Touch(t, s.root.Path)
 	c.Trees.observeTreeEpoch(s.root.Path)
 	status, err := openStore(t.Context(), s, 0, nil)
 	if err != nil || status.Refreshing {

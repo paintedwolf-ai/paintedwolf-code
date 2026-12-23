@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A chat-carried package lease stops covering at its deadline without a restart.
@@ -22,7 +23,7 @@ func TestPackageCoordinateChatLeaseExpires(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	expired := time.Now().Add(-time.Minute)

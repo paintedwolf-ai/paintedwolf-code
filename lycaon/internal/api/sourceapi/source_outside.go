@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -146,8 +147,81 @@ func (s *Workspace) ownsScratch(ctx context.Context, chatID, abs string) bool {
 	if owner == chatID {
 		return true
 	}
+	if s.SessionQueries == nil {
+		return false
+	}
 	session, err := s.SessionQueries.Get(ctx, owner)
 	return err == nil && session.ParentSessionID == chatID
+}
+
+// ownsSessionArea reports whether abs lies in the scratch or session-output of chat or one of its workers.
+func (s *Workspace) ownsSessionArea(ctx context.Context, chatID, abs string) bool {
+	if s.ownsScratch(ctx, chatID, abs) {
+		return true
+	}
+	_, owner, ok := s.ScratchFolders.OutputOwnerForPath(ctx, abs)
+	if !ok {
+		return false
+	}
+	if owner == chatID {
+		return true
+	}
+	if s.SessionQueries == nil {
+		return false
+	}
+	session, err := s.SessionQueries.Get(ctx, owner)
+	return err == nil && session.ParentSessionID == chatID
+}
+
+// isOutsideProgramTempPath reports whether abs lies inside a session's program temp dir.
+func (s *Workspace) isOutsideProgramTempPath(ctx context.Context, abs string) bool {
+	if s.isProgramTempPath(ctx, abs) {
+		return true
+	}
+	scratch, _, ok := confine.SessionScratchOwner(abs)
+	return ok && confine.PathAtOrUnder(fspath.CanonicalPath(abs), enginepaths.ProgramTempUnder(scratch))
+}
+
+// admitOutsideNavigationLocation enforces the shared visible-location admission
+// rules for both file-ID-bound and location-only outside navigation references.
+// When locationID is non-empty, resolution is bound strictly to that stable
+// location identity so replacing a location at the same path refuses access.
+func (s *Workspace) admitOutsideNavigationLocation(ctx context.Context, p *project.Project, sessionID, rel, locationID string) (sourceledger.ChatLocation, bool) {
+	if s == nil || s.SourceLedger == nil || p == nil || p.Outside.ID == "" || strings.TrimSpace(sessionID) == "" {
+		return sourceledger.ChatLocation{}, false
+	}
+	if !filepath.IsLocal(rel) || rel == "." || filepath.Clean(rel) != rel {
+		return sourceledger.ChatLocation{}, false
+	}
+	abs := projectroot.OutsideAbs(rel)
+	if pathInsideAttached(p, abs) || s.isOutsideProgramTempPath(ctx, abs) {
+		return sourceledger.ChatLocation{}, false
+	}
+	var (
+		location sourceledger.ChatLocation
+		found    bool
+		err      error
+	)
+	if strings.TrimSpace(locationID) != "" {
+		location, err = s.SourceLedger.ChatLocationForSession(ctx, p.ID, sessionID, locationID)
+		found = err == nil
+	} else {
+		location, found, err = s.SourceLedger.ChatLocationCovering(ctx, sessionID, rel)
+	}
+	if err != nil || !found || location.Hidden || location.AnchorIdentity == "" || !location.Available() || !location.Covers(rel) {
+		return sourceledger.ChatLocation{}, false
+	}
+	if pathInsideAttached(p, location.Directory()) {
+		return sourceledger.ChatLocation{}, false
+	}
+	canonicalAbs := fspath.CanonicalPath(abs)
+	if confine.CurrentControlPlane().Contains(canonicalAbs) && !s.ownsSessionArea(ctx, location.SessionID, abs) {
+		return sourceledger.ChatLocation{}, false
+	}
+	if location.Kind != sourceledger.ChatLocationFile && confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary {
+		return sourceledger.ChatLocation{}, false
+	}
+	return location, true
 }
 
 func (n sourceReadNavigation) outsideLocations() []wire.SourceChatLocation {

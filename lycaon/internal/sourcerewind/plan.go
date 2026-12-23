@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Documents interface {
@@ -35,6 +36,17 @@ type Service struct {
 	Documents Documents
 }
 
+// Phase is where one rewind operation stands.
+type Phase string
+
+const (
+	PhasePrepared     Phase = "prepared"
+	PhaseApplying     Phase = "applying"
+	PhaseFilesApplied Phase = "files_applied"
+	PhaseRollingBack  Phase = "rolling_back"
+	PhaseRolledBack   Phase = "rolled_back"
+)
+
 // Operation is persisted by the session transaction before the first file
 // effect. Contents remain available for recovery even if blob retention runs.
 type Operation struct {
@@ -45,7 +57,7 @@ type Operation struct {
 	Files       []File `json:"files"`
 	Applied     int    `json:"applied"`
 	Pending     bool   `json:"pending"`
-	Phase       string `json:"phase"`
+	Phase       Phase  `json:"phase"`
 }
 
 type File struct {
@@ -68,13 +80,13 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			return nil, err
 		}
 	}
-	op := &Operation{AttemptID: uuid.NewString(), ProjectID: p.ID, WorkspaceID: p.WorkspaceID(), Phase: "prepared", Files: []File{}}
+	op := &Operation{AttemptID: uuid.NewString(), ProjectID: p.ID, WorkspaceID: p.WorkspaceID(), Phase: PhasePrepared, Files: []File{}}
 	for _, file := range plan.Files {
-		if file.Target.State == "absent" {
+		if file.Target.State == api.SourceVersionStateAbsent {
 			file.Target.Path = file.Expected.Path
 			file.Target.RootID = file.Expected.RootID
 		}
-		if file.Expected.State == "absent" {
+		if file.Expected.State == api.SourceVersionStateAbsent {
 			file.Expected.Path = file.Target.Path
 			file.Expected.RootID = file.Target.RootID
 		}
@@ -98,7 +110,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		}
 		invalidLink := false
 		for _, state := range []sourceledger.RestorableVersion{file.Expected, file.Target} {
-			if state.State != "link" {
+			if state.State != api.SourceVersionStateLink {
 				continue
 			}
 			if err := projectpaths.AdmitLinkTargetRoots(filepath.Join(root, filepath.FromSlash(state.Path)), string(state.Content), f.AllowedRoots); err != nil {
@@ -114,16 +126,16 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			issue("working_file_changed")
 			continue
 		}
-		if file.Expected.State == "content" {
+		if file.Expected.State == api.SourceVersionStateContent {
 			info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(file.Expected.Path)))
 			if err != nil {
 				return nil, err
 			}
 			f.Mode = uint32(info.Mode().Perm())
 		}
-		if file.Expected.Path != file.Target.Path && file.Target.State != "absent" {
+		if file.Expected.Path != file.Target.Path && file.Target.State != api.SourceVersionStateAbsent {
 			absent := file.Target
-			absent.State = "absent"
+			absent.State = api.SourceVersionStateAbsent
 			absent.SHA256 = ""
 			if err := matchState(root, absent); err != nil {
 				issue("destination_occupied")
@@ -178,15 +190,15 @@ func (o *Operation) ValidateWorkspace(p *project.Project) error {
 		return fmt.Errorf("invalid rewind recovery attempt")
 	}
 	switch o.Phase {
-	case "prepared", "rolled_back":
+	case PhasePrepared, PhaseRolledBack:
 		if o.Applied != 0 || o.Pending {
 			return fmt.Errorf("invalid rewind preparation cursor")
 		}
-	case "files_applied":
+	case PhaseFilesApplied:
 		if o.Applied != len(o.Files) || o.Pending {
 			return fmt.Errorf("invalid rewind completion cursor")
 		}
-	case "applying", "rolling_back":
+	case PhaseApplying, PhaseRollingBack:
 		if o.Pending && o.Applied == len(o.Files) {
 			return fmt.Errorf("invalid pending rewind cursor")
 		}
@@ -220,14 +232,14 @@ func (f File) validate() error {
 			return err
 		}
 		switch v.State {
-		case "content", "link":
+		case api.SourceVersionStateContent, api.SourceVersionStateLink:
 			if textfile.SHA256(v.Content) != v.SHA256 {
 				return fmt.Errorf("rewind content integrity mismatch")
 			}
-			if v.State == "link" && (len(v.Content) == 0 || bytes.IndexByte(v.Content, 0) >= 0) {
+			if v.State == api.SourceVersionStateLink && (len(v.Content) == 0 || bytes.IndexByte(v.Content, 0) >= 0) {
 				return fmt.Errorf("invalid retained symbolic link target")
 			}
-		case "absent":
+		case api.SourceVersionStateAbsent:
 			if len(v.Content) != 0 || v.SHA256 != "" {
 				return fmt.Errorf("invalid absent rewind state")
 			}

@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,6 +72,21 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
 	tctx.Identity.WorkerJobID = task.ID
+	tctx.Identity.WorkerRecordID = strings.TrimSpace(task.WorkerRecordID)
+	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
+	// SandboxID is left empty until an actual isolation-owner binding supplies it;
+	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
+	if m.reviewAssignments != nil {
+		binding, err := m.reviewAssignments.ReviewBinding(ctx, task.ID)
+		if err != nil {
+			return tctx, fmt.Errorf("review assignment lookup: %w", err)
+		}
+		if binding != nil {
+			if aid := strings.TrimSpace(binding.ID); aid != "" {
+				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
+			}
+		}
+	}
 	// A worker addresses its own workspace only once it has a private branch;
 	// a read-scoped worker reads the project tree and its open documents.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
@@ -188,7 +204,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		if task, ok := m.tasks.Get(tctx.Identity.WorkerJobID); ok && task != nil {
 			if scope := task.EffectiveScope(); !scope.IsWrite() {
 				return &toolrejection.ToolReject{
-					Code: TaskScopeReadMutationDeniedCode,
+					Code: policycode.TaskScopeReadMutationDenied,
 					Data: map[string]any{
 						"path":       relPath,
 						"agent_type": strings.TrimSpace(task.AgentType),

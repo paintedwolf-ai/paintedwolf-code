@@ -152,7 +152,7 @@ export interface SourceClient {
   listProjectSourceSymbols(
     projectId: string,
     path: string,
-    opts?: { rootId?: string; sessionId?: string; worktreeId?: string | readonly string[]; signal?: AbortSignal },
+    opts?: { fileId?: string; rootId?: string; sessionId?: string; worktreeId?: string | readonly string[]; signal?: AbortSignal },
   ): Promise<SourceSymbolsResponse>;
   resolveProjectSourceDefinition(
     projectId: string,
@@ -285,8 +285,9 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
     listProjectSourceSymbols: (projectId, path, opts) =>
       j(
         `/v1/projects/${projectId}/source/symbols${formatQuery({
-          path,
-          root_id: opts?.rootId,
+          file_id: opts?.fileId,
+          path: opts?.fileId ? undefined : path,
+          root_id: opts?.fileId ? undefined : opts?.rootId,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
         })}`,

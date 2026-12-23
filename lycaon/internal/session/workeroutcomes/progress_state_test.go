@@ -135,6 +135,20 @@ func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID
 	return selected, nil
 }
 
+func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
+	for i := range l.tasks {
+		if l.tasks[i].ID == id {
+			t := l.tasks[i]
+			return &t, true
+		}
+	}
+	return nil, false
+}
+
 type liveCountsBatch map[string]any
 
 func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
@@ -185,6 +199,28 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	}
 }
 
+func TestSessionDecisionFollowsCurrentWorkerRound(t *testing.T) {
+	sess := &api.Session{ID: "coord", ProjectID: "project"}
+	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
+		{ID: "job", ProjectID: sess.ProjectID, ParentSessionID: sess.ID, ChildSessionID: "worker", Status: api.WorkerStatusRunning},
+	}}
+	decisions := &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{"worker": {WorkerID: "job"}}}
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		Workers: ledger, WorkerFacts: workeroutcomes.WorkerFactsPort{Decisions: decisions},
+		SessionStore: &progressSessions{}, TranscriptStore: &progressSessions{},
+	})
+	for _, check := range []struct {
+		job  string
+		want int
+	}{{"job", 1}, {"next", 0}} {
+		ledger.tasks[0].ID = check.job
+		got := state.ForSession(t.Context(), sess)
+		if got.WorkerReadUnknown || got.WorkersInFlight != 1 || got.WorkersAsking != check.want {
+			t.Fatalf("job %s decision state %+v", check.job, got)
+		}
+	}
+}
+
 func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 	t.Parallel()
 	sess := &api.Session{ID: "coord", ProjectID: "p1"}
@@ -229,5 +265,14 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 		if got.WorkersDelivered != 0 || len(got.DeliveredJobIDs) != 0 || got.WorkersInFlight != 1 {
 			t.Fatalf("counts after delivered IDs failure = %+v", got)
 		}
+	}
+
+	unknownState := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		WorkerEnabled: true,
+		Workflows:     liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 9},
+	})
+	unknownCounts := unknownState.CountsForSession(t.Context(), sess)
+	if !unknownCounts.WorkerReadUnknown || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
+		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkerReadUnknown=true with preserved batch facts", unknownCounts)
 	}
 }

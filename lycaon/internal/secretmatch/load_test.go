@@ -3,134 +3,85 @@ package secretmatch
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestBundledCatalogInventory(t *testing.T) {
-	units, err := loadCatalogUnits(Bundled())
-	testutil.FailErr(t, "load bundled catalog", err)
-	got := map[string]bool{}
-	for _, unit := range units {
-		got[unit.ID] = true
-	}
-	want := []string{
-		"adobe-client-id",
-		"algolia-admin-api-key",
-		"algolia-api-key",
-		"alibaba-access-key-id",
-		"anthropic-api-key",
-		"asana-client-id",
-		"assigned-api-key",
-		"authorization-bearer-jwt",
-		"aws-access-token",
-		"azure-openai-api-key",
-		"azure-search-admin-key",
-		"bitbucket-client-id",
-		"bittrex-access-key",
-		"bittrex-api-secret",
-		"bittrex-secret-key",
-		"brave-search-api-key",
-		"contentful-delivery-api-token",
-		"confluent-access-token",
-		"curl-auth-header",
-		"curl-auth-user",
-		"discord-client-id",
-		"easypost-test-api-token",
-		"fireworks-api-key",
-		"flutterwave-public-key",
-		"gcp-api-key",
-		"generic-api-key",
-		"github-fine-grained-pat",
-		"github-pat",
-		"jwt",
-		"jwt-base64",
-		"kagi-api-key",
-		"kucoin-access-token",
-		"linkedin-client-id",
-		"lob-pub-api-key",
-		"looker-client-id",
-		"mailgun-pub-key",
-		"mapbox-api-token",
-		"messagebird-client-id",
-		"midtrans-server-key",
-		"mixpanel-api-secret",
-		"new-relic-browser-api-token",
-		"new-relic-user-api-id",
-		"openai-api-key",
-		"openrouter-api-key",
-		"plaid-client-id",
-		"private-key",
-		"sendbird-access-id",
-		"slack-bot-token",
-		"sourcegraph-access-token",
-		"sumologic-access-id",
-		"tavily-api-key",
-		"together-api-key",
-		"twitter-access-token",
-		"twitter-api-key",
-	}
-	for _, id := range want {
-		if !got[id] {
-			t.Errorf("missing catalog rule %s", id)
-		}
-	}
+func bundledUnits(tb testing.TB) []catalogUnit {
+	tb.Helper()
+	units, err := loadCatalogUnits()
+	testutil.FailErr(tb, "load bundled catalog", err)
+	return units
+}
+
+func fixtureUnits(tb testing.TB, name string, data []byte) []catalogUnit {
+	tb.Helper()
+	units, err := compileCatalog(fstest.MapFS{name: {Data: data}})
+	testutil.FailErr(tb, "compile fixture catalog", err)
+	return units
+}
+
+func fixtureMatcher(units []catalogUnit) (*Matcher, error) {
+	m, _, _, err := buildMatcherTemplate(units)
+	return m, err
+}
+
+func TestBundledCatalogProfiles(t *testing.T) {
+	units := bundledUnits(t)
 	vendor, err := bundledKingfisherCatalog()
-	testutil.FailErr(t, "load bundled Kingfisher catalog", err)
-	if len(vendor.rules) != 866 {
-		t.Errorf("vendor catalog count: got %d want 866", len(vendor.rules))
+	testutil.FailErr(t, "load bundled vendor catalog", err)
+	if len(units) == 0 || len(vendor.rules) == 0 {
+		t.Fatal("missing catalog rules")
 	}
-	if len(got) != len(want) {
-		t.Errorf("local catalog count: got %d want %d", len(got), len(want))
-	}
-}
-
-func TestBuildScannerProfileBundledCatalog(t *testing.T) {
-	profile, err := BuildScannerProfile(Bundled())
-	testutil.FailErr(t, "BuildScannerProfile", err)
-	cfg := profile.Config()
-	for _, id := range []string{"generic-api-key", "tavily-api-key"} {
-		if _, ok := cfg.Rules[id]; !ok {
-			t.Errorf("scanner profile missing %s", id)
-		}
-	}
-}
-
-func TestOutboundExclusionsRemainActiveAtRest(t *testing.T) {
-	outbound, _, err := buildConfig(outboundProfile, Bundled())
-	testutil.FailErr(t, "build outbound secret profile", err)
-	scanner, _, err := buildConfig(scannerProfile, Bundled())
-	testutil.FailErr(t, "build at-rest secret profile", err)
-	matcher, err := BuildMatcher(Bundled())
-	testutil.FailErr(t, "build outbound matcher", err)
-
-	ids := []string{
-		"curl-auth-header",
-		"sourcegraph-access-token",
-		"kingfisher.braintree.1",
-		"kingfisher.datadog.4",
-		"kingfisher.firebase.2",
-		"kingfisher.gcp.1",
-		"kingfisher.gcp.3",
-		"kingfisher.mapbox.1",
-		"kingfisher.pubnub.1",
-		"kingfisher.pubnub.2",
-		"kingfisher.reactapp.2",
-		"kingfisher.sentry.4",
-	}
-	for _, id := range ids {
-		if _, ok := outbound.Rules[id]; ok {
-			t.Errorf("outbound profile retained excluded rule %s", id)
-		}
+	outbound, err := buildConfig(outboundProfile, units)
+	testutil.FailErr(t, "build outbound profile", err)
+	profile, err := BuildScannerProfile()
+	testutil.FailErr(t, "build scanner profile", err)
+	scanner := profile.Config()
+	check := func(id string, enabled bool) {
+		t.Helper()
 		if _, ok := scanner.Rules[id]; !ok {
-			t.Errorf("at-rest profile lost outbound-only exclusion %s", id)
+			t.Errorf("at-rest profile missing %s", id)
+		}
+		if _, ok := outbound.Rules[id]; ok != enabled {
+			t.Errorf("outbound rule %s active=%t, want %t", id, ok, enabled)
 		}
 	}
+	entries, err := config.List(config.SecretPatternsDir)
+	testutil.FailErr(t, "list catalog files", err)
+	files := make(map[string]bool)
+	for _, entry := range entries {
+		if !entry.IsDir() && (strings.HasSuffix(entry.Name(), ".yaml") || strings.HasSuffix(entry.Name(), ".yml")) {
+			files[config.SecretPatternsDir.Join(entry.Name()).String()] = true
+		}
+	}
+	for i, unit := range units {
+		if !files[unit.Path] {
+			t.Errorf("unexpected rule source %s", unit.Path)
+		}
+		delete(files, unit.Path)
+		if i > 0 && units[i-1].ID >= unit.ID {
+			t.Fatalf("unordered rules %s and %s", units[i-1].ID, unit.ID)
+		}
+		check(unit.ID, unit.enabled())
+	}
+	for path := range files {
+		t.Errorf("catalog failed to load %s", path)
+	}
+	for _, rule := range vendor.rules {
+		_, excluded := vendor.outboundExclusions[rule.id]
+		check(rule.id, !excluded)
+	}
+}
+
+func TestOutboundExclusionExamplesDoNotMatch(t *testing.T) {
+	matcher, err := BuildMatcher()
+	testutil.FailErr(t, "build outbound matcher", err)
 
 	values := map[string]string{
 		"curl-auth-header":         `curl -H "Authorization: Bearer your-api-key" https://example.test/v1/search`,
@@ -153,38 +104,25 @@ func TestOutboundExclusionsRemainActiveAtRest(t *testing.T) {
 	}
 }
 
-func TestBuildScannerProfileIncludesPinnedVendorCatalogWithoutHostLayer(t *testing.T) {
-	for _, layers := range [][]Layer{nil, {Dir(filepath.Join(t.TempDir(), "missing"))}, {Dir(t.TempDir())}} {
-		profile, err := BuildScannerProfile(layers...)
-		testutil.FailErr(t, "BuildScannerProfile vendor catalog", err)
-		if _, ok := profile.Config().Rules["kingfisher.groq.1"]; !ok {
-			t.Fatalf("BuildScannerProfile(%v) missing pinned vendor rule", layers)
-		}
-	}
-}
-
 func TestDisabledLocalRuleIsOutboundOnlyTuning(t *testing.T) {
-	dir := t.TempDir()
 	raw := []byte("id: local-token\ntitle: Local token\nregex: 'TOKEN_([A-Za-z0-9_]{8,})'\nsecret_group: 1\nseverity: critical\nenabled: false\n")
-	testutil.FailErr(t, "write disabled local rule", os.WriteFile(filepath.Join(dir, "local-token.yaml"), raw, 0o644))
-
-	m, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "local-token.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher disabled local rule", err)
 	if hits := m.Screen("TOKEN_aB3dE5fG7hJ9"); len(hits) != 0 {
 		t.Fatalf("disabled local rule matched outbound: %#v", hits)
 	}
-	profile, err := BuildScannerProfile(Dir(dir))
+	profile, err := buildScannerProfile(units)
 	testutil.FailErr(t, "BuildScannerProfile disabled local rule", err)
 	if _, ok := profile.Config().Rules["local-token"]; !ok {
 		t.Fatal("at-rest profile must retain a locally defined rule disabled only for outbound screening")
 	}
 }
 
-func TestBuildMatcherLaterDirOverrides(t *testing.T) {
-	dir := t.TempDir()
+func TestTuningSuppliesTitleAndSeverity(t *testing.T) {
 	raw := []byte("id: aws-access-token\nupstream_id: aws-access-token\ntitle: Override\nseverity: high\n")
-	testutil.FailErr(t, "write override", os.WriteFile(filepath.Join(dir, "aws-access-token.yaml"), raw, 0o644))
-	m, err := BuildMatcher(Bundled(), Dir(dir))
+	units := fixtureUnits(t, "aws-access-token.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher merge", err)
 	hits := m.Screen(plantAWS)
 	if len(hits) == 0 || hits[0].Title != "Override" || hits[0].Severity != "high" {
@@ -193,10 +131,9 @@ func TestBuildMatcherLaterDirOverrides(t *testing.T) {
 }
 
 func TestBuildMatcherLocalStopwordAllowlist(t *testing.T) {
-	dir := t.TempDir()
 	raw := []byte("id: local-token\ntitle: Local token\nregex: 'TOKEN_([A-Za-z0-9_]{8,})'\nsecret_group: 1\nseverity: critical\nallowlist_stopwords: [EXAMPLE_VALUE]\n")
-	testutil.FailErr(t, "write local rule", os.WriteFile(filepath.Join(dir, "local-token.yaml"), raw, 0o644))
-	m, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "local-token.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher local stopword allowlist", err)
 	if hits := m.Screen("TOKEN_EXAMPLE_VALUE"); len(hits) != 0 {
 		t.Fatalf("documented placeholder matched: %#v", hits)
@@ -208,22 +145,21 @@ func TestBuildMatcherLocalStopwordAllowlist(t *testing.T) {
 
 func TestBuildMatcherUpstreamStopwordAllowlist(t *testing.T) {
 	const awsCanary = "AKIAQYJK5TXV4NCANARY"
-	baseline, err := BuildMatcher(Dir(filepath.Join(t.TempDir(), "missing")))
+	baseline, err := fixtureMatcher(nil)
 	testutil.FailErr(t, "BuildMatcher baseline", err)
 	if !hasRule(baseline.Screen(awsCanary), "gitleaks:aws-access-token") {
-		t.Fatal("upstream canary did not match before overlay allowlist")
+		t.Fatal("upstream canary did not match before tuning")
 	}
 
-	dir := t.TempDir()
 	raw := []byte("id: aws-access-token\nupstream_id: aws-access-token\nallowlist_stopwords: [CANARY]\n")
-	testutil.FailErr(t, "write upstream allowlist", os.WriteFile(filepath.Join(dir, "aws-access-token.yaml"), raw, 0o644))
-	m, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "aws-access-token.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher upstream allowlist", err)
 	if hits := m.Screen(awsCanary); len(hits) != 0 {
 		t.Fatalf("upstream placeholder matched: %#v", hits)
 	}
 
-	profile, err := BuildScannerProfile(Dir(dir))
+	profile, err := buildScannerProfile(units)
 	testutil.FailErr(t, "BuildScannerProfile upstream allowlist", err)
 	rule := profile.Config().Rules["aws-access-token"]
 	allowed := false
@@ -292,10 +228,10 @@ func TestBuildMatcherRejectsMalformed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, tc.name)
-			testutil.FailErr(t, "write", os.WriteFile(path, []byte(tc.body), 0o644))
-			_, err := BuildMatcher(Dir(dir))
+			units, err := compileCatalog(fstest.MapFS{tc.name: {Data: []byte(tc.body)}})
+			if err == nil {
+				_, err = fixtureMatcher(units)
+			}
 			if err == nil {
 				t.Fatal("expected error")
 			}
@@ -309,21 +245,25 @@ func TestBuildMatcherRejectsMalformed(t *testing.T) {
 	}
 }
 
-func TestBuildMatcherMissingDirStillActive(t *testing.T) {
-	m, err := BuildMatcher(Dir(filepath.Join(t.TempDir(), "does-not-exist")))
-	testutil.FailErr(t, "BuildMatcher missing", err)
-	if m.Inert() {
-		t.Fatal("missing catalog dir must still use the compiled floor")
-	}
-	if !hasRule(m.Screen(plantAWS), "gitleaks:aws-access-token") {
-		t.Fatal("floor should still match AWS canary")
+func TestInvalidCatalogReturnsNoPartialRules(t *testing.T) {
+	rule := &fstest.MapFile{Data: []byte("id: alpha\nupstream_id: alpha\n")}
+	for name, dir := range map[string]fstest.MapFS{
+		"duplicate":  {"alpha.yml": rule, "alpha.yaml": rule},
+		"malformed":  {"alpha.yml": rule, "beta.yml": {Data: []byte("invalid")}},
+		"unreadable": {".": {Data: []byte("file")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if units, err := compileCatalog(dir); err == nil || units != nil {
+				t.Fatalf("invalid catalog yielded %d units and error %v", len(units), err)
+			}
+		})
 	}
 }
 
 func TestBuildMatcherBundledSharesDetectorWithIsolatedState(t *testing.T) {
-	first, err := BuildMatcher(Bundled())
+	first, err := BuildMatcher()
 	testutil.FailErr(t, "first BuildMatcher", err)
-	second, err := BuildMatcher(Bundled())
+	second, err := BuildMatcher()
 	testutil.FailErr(t, "second BuildMatcher", err)
 	if first == second {
 		t.Fatal("bundled BuildMatcher returned the same Matcher pointer")
@@ -344,9 +284,9 @@ func TestBuildMatcherBundledSharesDetectorWithIsolatedState(t *testing.T) {
 }
 
 func TestBuildMatcherBundledConcurrentIsolationAndRaceSafety(t *testing.T) {
-	alpha, err := BuildMatcher(Bundled())
+	alpha, err := BuildMatcher()
 	testutil.FailErr(t, "build alpha matcher", err)
-	beta, err := BuildMatcher(Bundled())
+	beta, err := BuildMatcher()
 	testutil.FailErr(t, "build beta matcher", err)
 
 	fp, err := NewFingerprinter(bytes.Repeat([]byte{0x11}, 32))

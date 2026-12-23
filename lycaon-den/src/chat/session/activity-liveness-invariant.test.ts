@@ -82,7 +82,7 @@ function lease(kind: ActivityEvent["kind"], extra: Partial<ActivityEvent> = {}):
     session_id: SESSION_ID,
     kind,
     status: "active",
-    started_at: "2026-08-19T00:00:00Z",
+    role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-08-19T00:00:00Z",
     ...extra,
   };
 }
@@ -137,8 +137,8 @@ const BUSY: SessionFixture = { sessionStatus: "busy" };
 const SOURCE_CASES: Record<ActivityLabelSource, SourceCase> = {
   provider_wait: {
     kind: "liveness",
-    fixture: { llmCall: activeLLMCall() },
-    solo: { llmCall: activeLLMCall() },
+    fixture: { llmCall: { ...activeLLMCall(), wait_phase: "awaiting_response" } },
+    solo: { llmCall: { ...activeLLMCall(), wait_phase: "awaiting_response" } },
   },
   host_activity: {
     kind: "liveness",

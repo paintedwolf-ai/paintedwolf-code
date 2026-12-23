@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -118,13 +119,13 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				if in.Force {
 					continue
 				}
-				return result, &toolrejection.ToolReject{Code: "DELETE_NOT_FOUND", Data: map[string]any{"path": relSlash}}
+				return result, &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
 			}
 			return result, fmt.Errorf("delete %s: %w", path, err)
 		}
 		if info.IsDir() {
 			if in.FilesOnly {
-				return result, &toolrejection.ToolReject{Code: "DELETE_IS_DIRECTORY", Data: map[string]any{"path": relSlash}}
+				return result, &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
 			}
 			if !in.Recursive {
 				children, readErr := countMutationChildren(ctx, resolved.EffectLocation(), in.Memory)
@@ -132,7 +133,7 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 					return result, fmt.Errorf("delete %s: %w", relSlash, readErr)
 				}
 				if children > 0 {
-					return result, &toolrejection.ToolReject{Code: "DELETE_NOT_EMPTY", Data: map[string]any{"path": relSlash, "entries": children}}
+					return result, &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": relSlash, "entries": children}}
 				}
 			}
 			if in.Recursive {
@@ -306,6 +307,6 @@ func (c RecursiveCaps) resolve() (RecursiveCaps, error) {
 }
 
 func recursiveCapRefusal(limit, unit string, maximum, observed int64, path string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{
 		"path": path, "limit_id": limit, "resource_unit": unit, "maximum": maximum, "observed": observed}}
 }

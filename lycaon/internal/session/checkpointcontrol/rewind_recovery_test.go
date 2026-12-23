@@ -40,7 +40,7 @@ func TestSweepCommittedRewindsReclaimsOrphanedAnchor(t *testing.T) {
 
 	path := filepath.Join(dir, "file.txt")
 	testutil.FailErr(t, "seed", os.WriteFile(path, []byte("before"), 0o640))
-	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Rewind)
+	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Checkpoints)
 	_, err = cpStore.Open(t.Context(), sessionID, anchor.ID)
 	testutil.FailErr(t, "open checkpoint", err)
 	testutil.FailErr(t, "capture", cpStore.CapturePreImage(t.Context(), sessionID, anchor.ID, "file.txt", ""))
@@ -87,6 +87,63 @@ func TestSweepCommittedRewindsReclaimsOrphanedAnchor(t *testing.T) {
 	}
 }
 
+func TestResolveOneRewindOperationMarksDivergedWhenProjectRootMissing(t *testing.T) {
+	rewinds, repository, _, sessionID, _ := newRewindControlFixture(t)
+	owner, err := repository.People.HostOwner(t.Context())
+	testutil.FailErr(t, "host owner", err)
+	ctx := people.WithCaller(t.Context(), owner)
+
+	op := sessionstore.RewindOperation{
+		ID:              uuid.NewString(),
+		SessionID:       sessionID,
+		AnchorMessageID: "u-missing-root",
+		InputDigest:     rewindInputDigest(sessionID, "u-missing-root"),
+		ProjectDir:      "",
+	}
+	testutil.FailErr(t, "prepare rewind op", repository.Rewind.PrepareRewind(ctx, op))
+	testutil.FailErr(t, "set applying", repository.Rewind.SetRewindPhase(ctx, op.ID, sessionstore.RewindApplying, ""))
+	op.Status = sessionstore.RewindApplying
+
+	if err := rewinds.resolveOneRewindOperation(ctx, op); err == nil {
+		t.Fatal("resolveOneRewindOperation with empty ProjectDir succeeded, want error")
+	}
+	got, getErr := repository.Rewind.GetRewindOperation(ctx, op.ID)
+	testutil.FailErr(t, "get rewind op", getErr)
+	if got == nil || got.Status != sessionstore.RewindDiverged {
+		t.Fatalf("status after missing project root = %+v, want %q", got, sessionstore.RewindDiverged)
+	}
+}
+
+func TestResolveOneRewindOperationMarksDivergedWhenRollbackRefusesHumanBytes(t *testing.T) {
+	mgr, journal, path := prepareJournalFixture(t)
+	_, err := journal.Apply()
+	testutil.FailErr(t, "apply journal", err)
+	// Keep journal phase at applying so recovery takes the rollback path, which refuses diverged human bytes.
+	journal.Phase = sessioncheckpoint.PhaseApplying
+	testutil.FailErr(t, "write applying journal", journal.Write())
+	testutil.FailErr(t, "human edit after apply", os.WriteFile(path, []byte("human work"), 0o644))
+
+	op := sessionstore.RewindOperation{
+		ID:              journal.ID,
+		SessionID:       journal.TranscriptID,
+		AnchorMessageID: journal.AnchorMessageID,
+		InputDigest:     rewindInputDigest(journal.TranscriptID, journal.AnchorMessageID),
+		ProjectDir:      journal.ProjectDir,
+	}
+	testutil.FailErr(t, "prepare rewind op", mgr.rewindStore.PrepareRewind(t.Context(), op))
+	testutil.FailErr(t, "set applying", mgr.rewindStore.SetRewindPhase(t.Context(), op.ID, sessionstore.RewindApplying, ""))
+	op.Status = sessionstore.RewindApplying
+
+	if err := mgr.resolveOneRewindOperation(t.Context(), op); err == nil {
+		t.Fatal("resolveOneRewindOperation succeeded despite diverged human bytes")
+	}
+	got, err := mgr.rewindStore.GetRewindOperation(t.Context(), op.ID)
+	testutil.FailErr(t, "get rewind op", err)
+	if got == nil || got.Status != sessionstore.RewindDiverged {
+		t.Fatalf("status after rollback refusal = %+v, want %q", got, sessionstore.RewindDiverged)
+	}
+}
+
 func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories, *sourceledger.Store, string, string) {
 	t.Helper()
 	database := testdbfixture.Open(t, "session.db")
@@ -96,7 +153,7 @@ func newRewindControlFixture(t *testing.T) (*Rewinds, *sessionstore.Repositories
 	projects := project.NewSQLRegistry(database)
 	workspace := sessionscope.New(repository.Sessions)
 	workspace.SetProjects(projects)
-	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Rewind, workspace)
+	captures := NewCapture(t.TempDir(), repository.Sessions, repository.Checkpoints, workspace)
 	ledger := sourceledger.New(database, filepath.Join(captures.dataDir, "source-content"), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(database, ledger)
 	rewinds := NewRewinds(repository.Sessions, repository.Transcript, repository.Rewind, captures, &promptstate.MutexRegistry{}, workspace, projects, &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations}, nil, Runtime{WorkersInFlight: func(context.Context, *api.Session) int { return 0 }})

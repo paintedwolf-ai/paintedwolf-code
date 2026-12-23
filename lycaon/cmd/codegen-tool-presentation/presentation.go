@@ -13,7 +13,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,6 +54,66 @@ var validKind = map[Kind]bool{
 	KindCommand: true,
 	KindSkill:   true,
 }
+
+// KindValues lists every card rendering family, sorted.
+func KindValues() []Kind { return sortedMapKeys(validKind) }
+
+// ProgramActivity classifies tools whose execution projects command-program
+// activities in Den.
+type ProgramActivity string
+
+const (
+	ProgramActivityForm  ProgramActivity = "form"
+	ProgramActivityPlain ProgramActivity = "plain"
+)
+
+var validProgramActivity = map[ProgramActivity]bool{
+	ProgramActivityForm:  true,
+	ProgramActivityPlain: true,
+}
+
+// ProgramActivityValues lists every program activity class, sorted.
+func ProgramActivityValues() []ProgramActivity { return sortedMapKeys(validProgramActivity) }
+
+// WatchRole classifies watch-related tools for Den watch controls.
+type WatchRole string
+
+const (
+	WatchRoleCreate  WatchRole = "create"
+	WatchRoleControl WatchRole = "control"
+	WatchRoleSource  WatchRole = "source"
+)
+
+var validWatchRole = map[WatchRole]bool{
+	WatchRoleCreate:  true,
+	WatchRoleControl: true,
+	WatchRoleSource:  true,
+}
+
+// WatchRoleValues lists every watch role, sorted.
+func WatchRoleValues() []WatchRole { return sortedMapKeys(validWatchRole) }
+
+// TitleFormat selects a specialized argument-title formatter.
+type TitleFormat string
+
+const (
+	TitleFormatPair            TitleFormat = "pair"
+	TitleFormatCommandPipeline TitleFormat = "command_pipeline"
+	TitleFormatRecall          TitleFormat = "recall"
+	TitleFormatWait            TitleFormat = "wait"
+	TitleFormatPageAct         TitleFormat = "page_act"
+)
+
+var validTitleFormat = map[TitleFormat]bool{
+	TitleFormatPair:            true,
+	TitleFormatCommandPipeline: true,
+	TitleFormatRecall:          true,
+	TitleFormatWait:            true,
+	TitleFormatPageAct:         true,
+}
+
+// TitleFormatValues lists every specialized title format, sorted.
+func TitleFormatValues() []TitleFormat { return sortedMapKeys(validTitleFormat) }
 
 // ChatItem is how a coordination tool's call reads in the chat: a note keeps
 // the sender working, a question stops it until it is answered. An entry's
@@ -160,22 +219,35 @@ type ActivityPresentation struct {
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
 	// Label is the action card's verb-first name.
-	Label         string                  `yaml:"label"`
-	Kind          Kind                    `yaml:"kind"`
-	TitleKeys     []string                `yaml:"title_keys"`
-	TitleFallback string                  `yaml:"title_fallback"`
-	RunningLabel  string                  `yaml:"running_label"`
-	Visibility    Visibility              `yaml:"visibility"`
-	PathEntry     api.NavigationEntryKind `yaml:"path_entry"`
-	ChatItem      ChatItem                `yaml:"chat_item"`
-	Activity      ActivityPresentation    `yaml:"activity"`
+	Label                 string                  `yaml:"label"`
+	Kind                  Kind                    `yaml:"kind"`
+	TitleKeys             []string                `yaml:"title_keys"`
+	PreviewTitleKeys      []string                `yaml:"preview_title_keys"`
+	TitleFallback         string                  `yaml:"title_fallback"`
+	RunningLabel          string                  `yaml:"running_label"`
+	Visibility            Visibility              `yaml:"visibility"`
+	PathEntry             api.NavigationEntryKind `yaml:"path_entry"`
+	ChatItem              ChatItem                `yaml:"chat_item"`
+	ProgramActivity       ProgramActivity         `yaml:"program_activity"`
+	Discovery             bool                    `yaml:"discovery"`
+	WorkerDispatch        bool                    `yaml:"worker_dispatch"`
+	OutputRead            bool                    `yaml:"output_read"`
+	WaitTool              bool                    `yaml:"wait_tool"`
+	WatchRole             WatchRole               `yaml:"watch_role"`
+	StatusFromAction      bool                    `yaml:"status_from_action"`
+	TitleFormat           TitleFormat             `yaml:"title_format"`
+	Noun                  string                  `yaml:"noun"`
+	SessionStep           string                  `yaml:"session_step"`
+	SuppressSubjectDetail bool                    `yaml:"suppress_subject_detail"`
+	Activity              ActivityPresentation    `yaml:"activity"`
 }
 
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
-	FallbackTitleKeys  []string          `yaml:"fallback_title_keys"`
-	RetiredPresentedAs map[string]string `yaml:"retired_presented_as"`
-	Tools              map[string]Entry  `yaml:"tools"`
+	WaitConditions    []waitCondition  `yaml:"wait_conditions"`
+	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
+	RetiredTools      map[string]Entry `yaml:"retired_tools"`
+	Tools             map[string]Entry `yaml:"tools"`
 }
 
 // Load reads and parses the presentation catalog at path.
@@ -196,10 +268,13 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Validate rejects catalog and schema drift.
-func (c Config) Validate(schemas *toolschema.Config) error {
+// Validate rejects catalog, schema, and retirement drift.
+func (c Config) Validate(schemas *toolschema.Config, retirements map[string]toolRetirement) error {
 	var problems []string
 
+	if err := validateWaitConditions(c.WaitConditions, toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if len(c.FallbackTitleKeys) == 0 {
 		problems = append(problems, "fallback_title_keys is empty")
 	}
@@ -234,35 +309,25 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 		if !validVisibility[vis] {
 			problems = append(problems, fmt.Sprintf("tool %q: unknown visibility %q", name, vis))
 		}
-		kind := entry.Kind
-		if kind == "" {
-			kind = KindGeneric
+		problems = append(problems, validateBaseEntry(fmt.Sprintf("tool %q", name), entry)...)
+		if entry.ProgramActivity != "" && !validProgramActivity[entry.ProgramActivity] {
+			problems = append(problems, fmt.Sprintf("tool %q: unknown program_activity %q", name, entry.ProgramActivity))
 		}
-		if !validKind[kind] {
-			problems = append(problems, fmt.Sprintf("tool %q: unknown kind %q", name, kind))
+		if entry.WatchRole != "" && !validWatchRole[entry.WatchRole] {
+			problems = append(problems, fmt.Sprintf("tool %q: unknown watch_role %q", name, entry.WatchRole))
 		}
-		switch {
-		case strings.TrimSpace(entry.Label) == "":
-			problems = append(problems, fmt.Sprintf("tool %q: label is required", name))
-		case entry.Label != strings.TrimSpace(entry.Label):
-			problems = append(problems, fmt.Sprintf("tool %q: label %q has surrounding whitespace", name, entry.Label))
+		if entry.Noun != "" && entry.Noun != strings.TrimSpace(entry.Noun) {
+			problems = append(problems, fmt.Sprintf("tool %q: noun %q has surrounding whitespace", name, entry.Noun))
 		}
-		if entry.RunningLabel != "" && strings.TrimSpace(entry.RunningLabel) == "" {
-			problems = append(problems, fmt.Sprintf("tool %q: blank running_label", name))
+		if entry.SessionStep != "" && entry.SessionStep != strings.TrimSpace(entry.SessionStep) {
+			problems = append(problems, fmt.Sprintf("tool %q: session_step %q has surrounding whitespace", name, entry.SessionStep))
 		}
-		if entry.Activity.Headline == "" {
-			problems = append(problems, fmt.Sprintf("tool %q: activity.headline is required", name))
-		} else if entry.Activity.Headline != strings.TrimSpace(entry.Activity.Headline) {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: activity.headline %q has surrounding whitespace", name, entry.Activity.Headline))
-		}
-		if _, ok := activitySalienceWeights[entry.Activity.Salience]; !ok {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: unknown activity.salience %q", name, entry.Activity.Salience))
-		}
-		if _, known := activityRoleTiers[entry.Activity.Role]; entry.Activity.Role != "" && !known {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: unknown activity.role %q", name, entry.Activity.Role))
+		if entry.TitleFormat != "" {
+			if !validTitleFormat[entry.TitleFormat] {
+				problems = append(problems, fmt.Sprintf("tool %q: unknown title_format %q", name, entry.TitleFormat))
+			} else if entry.TitleFormat == TitleFormatPair && len(entry.TitleKeys) < 2 {
+				problems = append(problems, fmt.Sprintf("tool %q: title_format %q requires at least 2 title_keys", name, entry.TitleFormat))
+			}
 		}
 
 		if entry.ChatItem != "" {
@@ -305,22 +370,15 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 					name, key, described))
 			}
 		}
+		for _, key := range entry.PreviewTitleKeys {
+			if !args[key] {
+				problems = append(problems, fmt.Sprintf(
+					"tool %q: preview_title_keys entry %q is not a property or arg alias of tools/schemas/%s.yaml", name, key, name))
+			}
+		}
 	}
 
-	for _, name := range sortedKeys(c.RetiredPresentedAs) {
-		successor := c.RetiredPresentedAs[name]
-		if _, ok := c.Tools[name]; ok {
-			problems = append(problems, fmt.Sprintf("retired_presented_as: %q is a current tool", name))
-		}
-		if _, ok := c.Tools[successor]; !ok {
-			problems = append(problems, fmt.Sprintf("retired_presented_as: %q successor %q has no tools entry", name, successor))
-		}
-		retirement, retired := toolcontract.Retired(name)
-		if !retired || !slices.Equal(retirement.Successors, []string{successor}) {
-			problems = append(problems, fmt.Sprintf(
-				"retired_presented_as: %q must be retired with the single successor %q in schemas/agent-public-retirements.json", name, successor))
-		}
-	}
+	problems = append(problems, c.validateRetirements(retirements)...)
 
 	if len(problems) > 0 {
 		return fmt.Errorf("tool-presentation.yaml drift:\n  - %s", strings.Join(problems, "\n  - "))
@@ -328,10 +386,23 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 	return nil
 }
 
-// ActivityPresentations returns every catalog headline vote.
-func (c Config) ActivityPresentations() map[string]ActivityPresentation {
-	out := make(map[string]ActivityPresentation, len(c.Tools))
+// allEntries returns live tool entries merged with declared retired_tools entries.
+func (c Config) allEntries() map[string]Entry {
+	out := make(map[string]Entry, len(c.Tools)+len(c.RetiredTools))
+	for name, entry := range c.RetiredTools {
+		out[name] = entry
+	}
 	for name, entry := range c.Tools {
+		out[name] = entry
+	}
+	return out
+}
+
+// ActivityPresentations returns every catalog headline vote (live and declared retired).
+func (c Config) ActivityPresentations() map[string]ActivityPresentation {
+	all := c.allEntries()
+	out := make(map[string]ActivityPresentation, len(all))
+	for name, entry := range all {
 		out[name] = entry.Activity
 	}
 	return out
@@ -471,7 +542,7 @@ func (c Config) TitleKeys() map[string][]string {
 // Kinds is tool → card rendering family for tools that are not generic.
 func (c Config) Kinds() map[string]Kind {
 	out := map[string]Kind{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.Kind != "" && entry.Kind != KindGeneric {
 			out[name] = entry.Kind
 		}
@@ -501,10 +572,55 @@ func (c Config) ChatItems() map[string]ChatItem {
 	return out
 }
 
+// ProgramActivities is tool → program activity class for tools that declare one.
+func (c Config) ProgramActivities() map[string]ProgramActivity {
+	out := map[string]ProgramActivity{}
+	for name, entry := range c.Tools {
+		if entry.ProgramActivity != "" {
+			out[name] = entry.ProgramActivity
+		}
+	}
+	return out
+}
+
+// WatchRoles is tool → watch role for tools that declare one.
+func (c Config) WatchRoles() map[string]WatchRole {
+	out := map[string]WatchRole{}
+	for name, entry := range c.Tools {
+		if entry.WatchRole != "" {
+			out[name] = entry.WatchRole
+		}
+	}
+	return out
+}
+
+// TitleFormats is tool → specialized title format for tools that declare one.
+func (c Config) TitleFormats() map[string]TitleFormat {
+	out := map[string]TitleFormat{}
+	for name, entry := range c.Tools {
+		if entry.TitleFormat != "" {
+			out[name] = entry.TitleFormat
+		}
+	}
+	return out
+}
+
+// ToolsMatching lists live tools satisfying predicate, sorted.
+func (c Config) ToolsMatching(predicate func(Entry) bool) []string {
+	var out []string
+	for name, entry := range c.Tools {
+		if predicate(entry) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Labels is tool → action card label for tools that declare one.
 func (c Config) Labels() map[string]string {
 	out := map[string]string{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.Label != "" {
 			out[name] = entry.Label
 		}
@@ -515,9 +631,20 @@ func (c Config) Labels() map[string]string {
 // RunningLabels is tool → in-flight label for tools that declare one.
 func (c Config) RunningLabels() map[string]string {
 	out := map[string]string{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.RunningLabel != "" {
 			out[name] = entry.RunningLabel
+		}
+	}
+	return out
+}
+
+// TitleFallbacks is tool → fallback title for tools that declare one.
+func (c Config) TitleFallbacks() map[string]string {
+	out := map[string]string{}
+	for name, entry := range c.allEntries() {
+		if entry.TitleFallback != "" {
+			out[name] = entry.TitleFallback
 		}
 	}
 	return out

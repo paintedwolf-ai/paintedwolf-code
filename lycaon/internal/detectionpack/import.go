@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,15 +61,21 @@ type RejectedRule struct {
 // against: an id an extension pack already provides is refused here rather than
 // imported into a permanent collision.
 func ImportPack(configDir string, contributed []Pack, req ImportRequest) (ImportResult, error) {
+	return importPackWithHook(configDir, contributed, req, nil)
+}
+
+func importPackWithHook(configDir string, contributed []Pack, req ImportRequest, beforeCommit func() error) (ImportResult, error) {
 	var out ImportResult
 	if configDir == "" {
 		return out, fmt.Errorf("%w: configDir required", ErrPackInvalid)
 	}
-	resolved, err := resolveImportSource(req.SourcePath)
+	sourceRoot, err := openImportSourceRoot(req.SourcePath)
 	if err != nil {
 		return out, err
 	}
-	man, err := readImportManifest(resolved)
+	defer func() { _ = sourceRoot.Close() }()
+
+	man, manifestCandidate, err := readImportManifest(sourceRoot)
 	if err != nil {
 		return out, err
 	}
@@ -76,7 +83,7 @@ func ImportPack(configDir string, contributed []Pack, req ImportRequest) (Import
 		return out, err
 	}
 
-	candidates, ignored, totalBytes, err := collectImportCandidates(resolved)
+	candidates, ignored, totalBytes, err := collectImportCandidates(sourceRoot, manifestCandidate)
 	if err != nil {
 		return out, err
 	}
@@ -98,9 +105,14 @@ func ImportPack(configDir string, contributed []Pack, req ImportRequest) (Import
 	}
 	out.RejectedRules = rejected
 	out.Pack = pack
-	out.Rehearsal = rehearseImport(pack, resolved)
+	out.Rehearsal = rehearseImport(pack, candidates)
 	if req.DryRun {
 		return out, nil
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(); err != nil {
+			return out, err
+		}
 	}
 	if err := commitImport(configDir, man.ID, candidates, req.Replace); err != nil {
 		return out, err
@@ -130,48 +142,93 @@ func applyImportDuplicatePolicy(configDir string, contributed []Pack, candidate 
 	return Pack{}, fmt.Errorf("%w: candidate pack missing after validation", ErrPackInvalid)
 }
 
-func resolveImportSource(sourcePath string) (string, error) {
+func openImportSourceRoot(sourcePath string) (*os.Root, error) {
 	if !filepath.IsAbs(sourcePath) {
-		return "", fmt.Errorf("%w: path must be absolute", ErrPackInvalid)
+		return nil, fmt.Errorf("%w: path must be absolute", ErrPackInvalid)
 	}
-	resolved, err := filepath.EvalSymlinks(sourcePath)
+	cleaned := filepath.Clean(sourcePath)
+	linfo, err := os.Lstat(cleaned)
 	if err != nil {
-		return "", fmt.Errorf("%w: resolve path: %w", ErrPackInvalid, err)
+		return nil, fmt.Errorf("%w: inspect source: %w", ErrPackInvalid, err)
 	}
-	fi, err := os.Stat(resolved)
-	if err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("%w: source must be an existing directory", ErrPackInvalid)
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%w: source path must not be a symlink", ErrPackInvalid)
 	}
-	return resolved, nil
+	if !linfo.IsDir() {
+		return nil, fmt.Errorf("%w: source must be an existing directory", ErrPackInvalid)
+	}
+	root, err := os.OpenRoot(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open source root: %w", ErrPackInvalid, err)
+	}
+	fi, err := root.Stat(".")
+	if err != nil || !fi.IsDir() || !os.SameFile(linfo, fi) {
+		_ = root.Close()
+		return nil, fmt.Errorf("%w: source must be an existing directory", ErrPackInvalid)
+	}
+	return root, nil
 }
 
-func readImportManifest(resolved string) (packManifest, error) {
+func readImportManifest(sourceRoot *os.Root) (packManifest, importCandidate, error) {
 	var man packManifest
-	manifestPath := filepath.Join(resolved, "pack.yaml")
-	manifestInfo, err := os.Lstat(manifestPath)
+	manData, err := readBoundedFromRoot(sourceRoot, PackManifestFile, maxFileBytes)
 	if err != nil {
-		return man, fmt.Errorf("%w: pack.yaml required: %w", ErrPackInvalid, err)
-	}
-	if manifestInfo.Mode()&os.ModeSymlink != 0 || !manifestInfo.Mode().IsRegular() {
-		return man, fmt.Errorf("%w: pack.yaml must be a regular file, not a symlink", ErrPackInvalid)
-	}
-	manData, err := os.ReadFile(manifestPath) // #nosec G304
-	if err != nil {
-		return man, fmt.Errorf("%w: pack.yaml required: %w", ErrPackInvalid, err)
-	}
-	if int64(len(manData)) > maxFileBytes {
-		return man, fmt.Errorf("%w: file exceeds 64 KiB cap: pack.yaml", ErrPackInvalid)
+		if errors.Is(err, ErrPackInvalid) {
+			return man, importCandidate{}, err
+		}
+		return man, importCandidate{}, fmt.Errorf("%w: pack.yaml required: %w", ErrPackInvalid, err)
 	}
 	if err := yaml.Unmarshal(manData, &man); err != nil {
-		return man, fmt.Errorf("%w: parse pack.yaml: %w", ErrPackInvalid, err)
+		return man, importCandidate{}, fmt.Errorf("%w: parse pack.yaml: %w", ErrPackInvalid, err)
 	}
 	if !packIDPattern.MatchString(man.ID) {
-		return man, fmt.Errorf("%w: id must match %s", ErrPackInvalid, packIDPattern.String())
+		return man, importCandidate{}, fmt.Errorf("%w: id must match %s", ErrPackInvalid, packIDPattern.String())
 	}
 	if strings.TrimSpace(man.Label) == "" || strings.TrimSpace(man.Description) == "" {
-		return man, fmt.Errorf("%w: label and description required", ErrPackInvalid)
+		return man, importCandidate{}, fmt.Errorf("%w: label and description required", ErrPackInvalid)
 	}
-	return man, nil
+	candidate := importCandidate{
+		rel:  PackManifestFile,
+		size: int64(len(manData)),
+		data: manData,
+	}
+	return man, candidate, nil
+}
+
+func readBoundedFromRoot(root *os.Root, rel string, maxBytes int64) ([]byte, error) {
+	linfo, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s must be a regular file, not a symlink", ErrPackInvalid, rel)
+	}
+	if linfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, rel)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, fmt.Errorf("%w: %s must be a regular file, not a symlink", ErrPackInvalid, rel)
+	}
+	if finfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, rel)
+	}
+	return data, nil
 }
 
 func checkImportCollisions(configDir string, contributed []Pack, id string, replace bool) error {
@@ -222,12 +279,7 @@ func buildImportPack(man packManifest, candidates []importCandidate) (Pack, []Re
 		if !isRule {
 			continue
 		}
-		body, err := os.ReadFile(c.abs) // #nosec G304
-		if err != nil {
-			rejected = append(rejected, RejectedRule{File: c.rel, Reason: err.Error()})
-			continue
-		}
-		rule, err := ParseRule(body)
+		rule, err := ParseRule(c.data)
 		if err != nil {
 			rejected = append(rejected, RejectedRule{File: c.rel, Reason: err.Error()})
 			continue
@@ -245,9 +297,17 @@ func buildImportPack(man packManifest, candidates []importCandidate) (Pack, []Re
 // rehearseImport runs the candidate's own fixtures before anything is copied,
 // so the preview can say what the rules did rather than only what they claim.
 // A folder with no fixtures rehearses nothing and reports nothing.
-func rehearseImport(pack Pack, sourceDir string) []RehearsalFinding {
-	data, err := os.ReadFile(filepath.Join(sourceDir, PackFixturesFile)) // #nosec G304 -- user-chosen import folder
-	if err != nil {
+func rehearseImport(pack Pack, candidates []importCandidate) []RehearsalFinding {
+	var data []byte
+	found := false
+	for _, c := range candidates {
+		if c.rel == PackFixturesFile {
+			data = c.data
+			found = true
+			break
+		}
+	}
+	if !found {
 		return nil
 	}
 	corpus, err := ParseFixtures(data)
@@ -286,12 +346,12 @@ func commitImport(configDir, packID string, candidates []importCandidate, replac
 	}()
 
 	for _, c := range candidates {
-		dst := filepath.Join(stageDir, c.rel)
+		dst := filepath.Join(stageDir, filepath.FromSlash(c.rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return fmt.Errorf("%w: stage mkdir: %w", ErrPackInvalid, err)
 		}
-		if err := copyFileFn(c.abs, dst); err != nil {
-			return fmt.Errorf("%w: copy %s: %w", ErrPackInvalid, c.rel, err)
+		if err := writeStageFileFn(dst, c.data); err != nil {
+			return fmt.Errorf("%w: write %s: %w", ErrPackInvalid, c.rel, err)
 		}
 	}
 
@@ -374,40 +434,48 @@ func RemoveDevicePack(configDir string, contributed []Pack, packID string) error
 
 type importCandidate struct {
 	rel  string
-	abs  string
 	size int64
+	data []byte
 }
 
-func collectImportCandidates(root string) ([]importCandidate, []string, int64, error) {
-	var candidates []importCandidate
+func collectImportCandidates(root *os.Root, manifest importCandidate) ([]importCandidate, []string, int64, error) {
+	candidates := []importCandidate{manifest}
 	var ignored []string
-	var total int64
+	total := manifest.size
+	var ruleCount int
 
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
+	err := fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if rel == "." {
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if rel == "rules" {
+				linfo, statErr := root.Lstat(rel)
+				if statErr != nil {
+					return statErr
+				}
+				if linfo.Mode()&os.ModeSymlink != 0 || !linfo.IsDir() {
+					ignored = append(ignored, rel+"/")
+					return fs.SkipDir
+				}
 				return nil
 			}
 			ignored = append(ignored, rel+"/")
-			return filepath.SkipDir
+			return fs.SkipDir
+		}
+		if rel == PackManifestFile {
+			// Already snapshotted and validated through the held root.
+			return nil
 		}
 
-		info, err := os.Lstat(path)
+		info, err := root.Lstat(rel)
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			ignored = append(ignored, rel)
 			return nil
 		}
@@ -415,11 +483,22 @@ func collectImportCandidates(root string) ([]importCandidate, []string, int64, e
 			ignored = append(ignored, rel)
 			return nil
 		}
-		if info.Size() > maxFileBytes {
-			return fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, rel)
+		if _, isRule := RuleRelSlug(rel); isRule {
+			ruleCount++
+			if ruleCount > maxRulesPerPack {
+				return fmt.Errorf("%w: exceeds %d rule files cap", ErrPackInvalid, maxRulesPerPack)
+			}
 		}
-		total += info.Size()
-		candidates = append(candidates, importCandidate{rel: rel, abs: path, size: info.Size()})
+		data, err := readBoundedFromRoot(root, rel, maxFileBytes)
+		if err != nil {
+			return err
+		}
+		n := int64(len(data))
+		if n > maxPackBytes-total {
+			return fmt.Errorf("%w: pack exceeds 4 MiB cap", ErrPackInvalid)
+		}
+		total += n
+		candidates = append(candidates, importCandidate{rel: rel, size: n, data: data})
 		return nil
 	})
 	if err != nil {
@@ -446,22 +525,19 @@ func ensureDevicePacksDir(configDir string) (string, error) {
 	return dir, nil
 }
 
-// copyFileFn is the file copy used during import commit; tests may override it.
-var copyFileFn = copyFile
+// writeStageFileFn writes one snapshotted candidate into the staging directory; tests may override it.
+var writeStageFileFn = writeStageFile
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src) // #nosec G304
-	if err != nil {
-		return err
+func writeStageFile(dst string, data []byte) error {
+	if int64(len(data)) > maxFileBytes {
+		return fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, filepath.Base(dst))
 	}
-	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-	_, err = io.Copy(out, in)
-	return err
+	_, wErr := out.Write(data)
+	return errors.Join(wErr, out.Close())
 }
 
 func containedPath(root, target string) bool {

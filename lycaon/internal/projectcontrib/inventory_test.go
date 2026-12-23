@@ -389,3 +389,73 @@ func TestInventoryCoverageDeniedCoalescesUntilPermissionChanges(t *testing.T) {
 		t.Fatalf("restoration performed %d total scans", scans.Load())
 	}
 }
+
+// Readers joined to an incremental refresh that a full invalidation replaces
+// receive the replacement's index, not the cancellation of the replaced walk.
+func TestInventoryReadersJoinReplacementAfterFullInvalidation(t *testing.T) {
+	for name, invalidation := range map[string]repochange.Event{
+		"head moved":       {Kind: repochange.HeadMoved},
+		"pathless changes": {Kind: repochange.WorktreeChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "canonical root", err)
+			sub := filepath.Join(root, "sub")
+			testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
+			testutil.FailErr(t, "write root guidance", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("root"), 0o600))
+			i := NewInventory()
+			t.Cleanup(i.Close)
+			entered := make(chan struct{})
+			var fullWalks atomic.Int32
+			i.walk = func(ctx context.Context, dir string) ([]governance.ResolvedAgentsMD, error) {
+				if dir == sub {
+					close(entered)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				fullWalks.Add(1)
+				return governance.ListIndex(ctx, dir)
+			}
+			_, err = i.Scan(t.Context(), []string{root})
+			testutil.FailErr(t, "cold scan", err)
+
+			i.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"sub"}})
+			const readers = 4
+			results := make(chan error, readers)
+			counts := make(chan int, readers)
+			scan := func(ctx context.Context) {
+				m, err := i.Scan(ctx, []string{root})
+				found, _ := m.Surface(SurfaceAgentsMD)
+				counts <- found.Count
+				results <- err
+			}
+			go scan(t.Context())
+			testutil.AwaitClosed(t, "incremental walk entered", entered)
+			for range readers - 1 {
+				go scan(t.Context())
+			}
+			ownCtx, cancelOwn := context.WithCancel(t.Context())
+			ownDone := make(chan error, 1)
+			go func() { _, err := i.Scan(ownCtx, []string{root}); ownDone <- err }()
+			cancelOwn()
+			if err := <-ownDone; !errors.Is(err, context.Canceled) {
+				t.Fatalf("reader with a cancelled context = %v, want its own cancellation", err)
+			}
+
+			testutil.FailErr(t, "write moved guidance", os.WriteFile(filepath.Join(sub, "AGENTS.md"), []byte("moved"), 0o600))
+			invalidation.ProjectDir = root
+			i.changed(t.Context(), invalidation)
+			for range readers {
+				if err := <-results; err != nil {
+					t.Fatalf("joined reader after invalidation: %v", err)
+				}
+				if got := <-counts; got != 2 {
+					t.Fatalf("joined reader saw %d guidance files, want the full walk's 2", got)
+				}
+			}
+			if got := fullWalks.Load(); got != 2 {
+				t.Fatalf("full walks = %d, want the cold walk and one replacement", got)
+			}
+		})
+	}
+}

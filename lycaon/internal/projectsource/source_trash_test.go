@@ -67,7 +67,7 @@ func TestTrashFailureRestoresSourceAndRetryUsesOriginalOperation(t *testing.T) {
 	trash := t.TempDir()
 	service.Effects.SetTrashMover(func(ctx context.Context, path string) (desktoptrash.Receipt, error) {
 		row, found, err := service.Journal.load(t.Context(), id)
-		if err != nil || !found || row.Status != sourceMutationPrepared {
+		if err != nil || !found || row.Status != SourceMutationPrepared {
 			t.Fatalf("retry acceptance was not durable before native effect: row=%+v found=%v err=%v", row, found, err)
 		}
 		return testTrashRelocate(path, filepath.Join(trash, "file.txt"))
@@ -178,7 +178,7 @@ func TestTrashRecoveryFinishesInterruptedNativeEffect(t *testing.T) {
 		Response:                  []byte(`{}`),
 	}
 	testutil.FailErr(t, "capture", service.recovery.captureRecovery(t.Context(), &plan, abs, testSourceOperationMemory(t)))
-	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: sourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: SourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	testutil.FailErr(t, "persist intent", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "native effect before crash", service.Effects.applySourceDelete(t.Context(), row))
 	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
@@ -316,7 +316,7 @@ func TestTrashPreflightFailureWaitsForExplicitRetry(t *testing.T) {
 		Response:                  []byte(`{}`),
 	}
 	testutil.FailErr(t, "capture", service.recovery.captureRecovery(t.Context(), &plan, abs, testSourceOperationMemory(t)))
-	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: sourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.ID, Kind: "delete", Plan: plan, Status: SourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	testutil.FailErr(t, "persist intent", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "temporarily move selected file", os.Rename(abs, abs+".held"))
 	if _, err := service.resume(t.Context(), row); !errors.Is(err, os.ErrNotExist) {
@@ -393,7 +393,7 @@ func legacyTrashContext(ctx context.Context, t *testing.T, service *SourceMutati
 		sourceMutationContent:     sourceMutationContent{BeforeSize: info.Size()},
 		Kind:                      "delete", RootID: root.ID, RootPath: root.Path, Path: rel, AbsPath: abs, EntryKind: sourceEntryKind(info), Changed: true, Response: []byte(`{}`),
 	}
-	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.SourceID(), Kind: "delete", InputDigest: digest, Plan: plan, Status: sourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: id, ProjectID: p.SourceID(), Kind: "delete", InputDigest: digest, Plan: plan, Status: SourceMutationPrepared, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err := service.Journal.insert(ctx, row); err != nil {
 		return err
 	}

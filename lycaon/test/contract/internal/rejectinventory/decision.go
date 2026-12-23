@@ -112,15 +112,15 @@ func (s *scan) decisionContexts(d funcDecl, node ast.Node, em emission, depth in
 	conds := s.guardsOnPath(d, path)
 	rel, line := position(d.pkg, s.root, node.Pos())
 	key := funcKey(d)
-	if len(conds) == 0 && em.kind == KindForwarderCall && em.forwarder != nil {
-		// The forwarder's own condition decides the refusal it builds.
-		return s.decisionContexts(em.forwarder.decl, em.forwarder.node, emission{}, depth+1)
-	}
 	if len(conds) == 0 && em.code != nil {
 		// A code chosen into a local carries the conditions of each choice.
 		conds = s.choiceGuards(d, em.code)
 	}
-	if len(conds) == 0 && returnedToCaller(path) && depth < maxLiftDepth {
+	if len(conds) == 0 && em.kind == KindForwarderCall && em.forwarder != nil {
+		// The forwarder's own condition decides the refusal it builds.
+		return s.decisionContexts(em.forwarder.decl, em.forwarder.node, emission{}, depth+1)
+	}
+	if len(conds) == 0 && (em.kind == KindCarrierLiteral || returnedToCaller(path)) && depth < maxLiftDepth {
 		var out []DecisionContext
 		for _, cs := range s.callers[key] {
 			out = append(out, s.decisionContexts(cs.decl, cs.call, emission{}, depth+1)...)
@@ -209,6 +209,10 @@ func (s *scan) guardsOnPath(d funcDecl, path []ast.Node) []condition {
 				add(parent.Cond, false)
 			case parent.Else:
 				add(parent.Cond, true)
+			}
+		case *ast.SwitchStmt:
+			if parent.Tag != nil && child == parent.Body {
+				add(parent.Tag, false)
 			}
 		case *ast.CaseClause:
 			for _, e := range parent.List {

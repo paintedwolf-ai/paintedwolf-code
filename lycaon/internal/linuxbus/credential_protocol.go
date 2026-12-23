@@ -73,27 +73,6 @@ func decodeCredentialFrame(frame []byte) (*dbus.Message, error) {
 	return message, nil
 }
 
-func writeCredentialMessage(writer io.Writer, message *dbus.Message, serial uint32) error {
-	if credentialValueHasFD(reflect.ValueOf(message.Body)) {
-		return fmt.Errorf("credential IPC cannot encode file descriptors")
-	}
-	var encoded bytes.Buffer
-	if err := message.EncodeTo(&encoded, binary.LittleEndian); err != nil {
-		return err
-	}
-	if encoded.Len() > credentialMessageBytes || serial == 0 {
-		return errCredentialWireLimit
-	}
-	// Message's serial is private to godbus; this is the serial field of its
-	// validated wire header, independent of the caller's reply serial.
-	binary.LittleEndian.PutUint32(encoded.Bytes()[8:12], serial)
-	n, err := writer.Write(encoded.Bytes())
-	if err == nil && n != encoded.Len() {
-		return io.ErrShortWrite
-	}
-	return err
-}
-
 func credentialServerAuth(reader *bufio.Reader, writer io.Writer, uid int, guid string) error {
 	if first, err := reader.ReadByte(); err != nil || first != 0 {
 		return fmt.Errorf("credential IPC requires local authentication")

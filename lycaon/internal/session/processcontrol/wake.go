@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -63,8 +64,12 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	if err == nil && sess != nil && len(completion.Stages) > 0 &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
+		programID := ""
+		if completion.ProgramReceipt != nil {
+			programID = completion.ProgramReceipt.ProgramID
+		}
 		m.Verification.RecordSourceRunTerminal(ctx, sess, completion.RunID, completion.OriginTool, tools.SourceRunCapture{
-			CheckID: completion.ToolCallID, IsCheck: completion.IsCheck,
+			CheckID: completion.ToolCallID, ProgramID: programID, IsCheck: completion.IsCheck,
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
@@ -91,9 +96,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if occID == "" {
 		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
 	}
-	outcome := "satisfied"
+	outcome := awaitstore.OutcomeSatisfied
 	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
-		outcome = "failed"
+		outcome = awaitstore.OutcomeFailed
 	}
 	fact := watch.ProcessCompletionFact{
 		OccurrenceID: occID,
@@ -286,7 +291,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		digest += "\nboundary_refusal=" + completion.BoundaryRefusal
 	}
 	if len(completion.GuidanceCodes) > 0 {
-		digest += "\ncodes=" + strings.Join(completion.GuidanceCodes, ",")
+		digest += "\ncodes=" + strings.Join(policycode.Strings(completion.GuidanceCodes), ",")
 	}
 	digest += sandboxRefusalLines(completion.Observation)
 	digest += gitTransportLines(completion.Observation)

@@ -101,6 +101,15 @@ func captureCheckpointGitState(
 		tipOIDs = append(tipOIDs, headOID)
 	}
 
+	idxBytes, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
+	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
+		return nil, idxErr
+	}
+	cfgBytes, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
+	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
+		return nil, cfgErr
+	}
+
 	privObjDir := filepath.Join(repo.privateGitDir, "objects")
 	impMetrics, reachableOIDs, err := m.store.ImportRepositoryObjects(ctx, []string{privObjDir}, tipOIDs)
 	if err != nil {
@@ -135,15 +144,6 @@ func captureCheckpointGitState(
 	initCopy := make(map[string]string, len(repo.initialRefs))
 	for k, v := range repo.initialRefs {
 		initCopy[k] = v
-	}
-
-	idxBytes, idxErr := os.ReadFile(filepath.Join(repo.privateGitDir, "index"))
-	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
-		return nil, idxErr
-	}
-	cfgBytes, cfgErr := os.ReadFile(filepath.Join(repo.privateGitDir, "config"))
-	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
-		return nil, cfgErr
 	}
 
 	cp := &CheckpointGitState{
@@ -198,15 +198,42 @@ func (m *Manager) VerifyCheckpointHistory(ctx context.Context, cp *CheckpointGit
 	return err
 }
 
+func isValidGitRefName(refName string) bool {
+	if !strings.HasPrefix(refName, "refs/") || strings.HasSuffix(refName, "/") {
+		return false
+	}
+	if strings.ContainsAny(refName, "\\\x00\r\n") {
+		return false
+	}
+	for _, seg := range strings.Split(refName, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func resolveHeadState(gitDir string) (symbolic string, oid string, detached bool, err error) {
-	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	root, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return "", "", false, err
+	}
+	defer func() { _ = root.Close() }()
+
+	raw, _, err := readBoundedRegularFromRoot(root, "HEAD", maxGitPointerBytes)
 	if err != nil {
 		return "", "", false, err
 	}
 	headStr := strings.TrimSpace(string(raw))
 	if strings.HasPrefix(headStr, "ref:") {
 		sym := strings.TrimSpace(strings.TrimPrefix(headStr, "ref:"))
-		resolved := resolveRefInGitDir(gitDir, sym)
+		if !isValidGitRefName(sym) {
+			return "", "", false, fmt.Errorf("%w: invalid symbolic HEAD ref %q", ErrUnauthorizedGitTarget, sym)
+		}
+		resolved, rErr := resolveRefInRoot(root, sym, 0)
+		if rErr != nil {
+			return "", "", false, rErr
+		}
 		return sym, resolved, false, nil
 	}
 	if len(headStr) == 40 && isHexString(headStr) {
@@ -216,22 +243,54 @@ func resolveHeadState(gitDir string) (symbolic string, oid string, detached bool
 }
 
 func resolveRefInGitDir(gitDir, refName string) string {
-	loose := filepath.Join(gitDir, filepath.FromSlash(refName))
-	if raw, err := os.ReadFile(loose); err == nil {
+	if !isValidGitRefName(refName) {
+		return ""
+	}
+	root, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+
+	oid, err := resolveRefInRoot(root, refName, 0)
+	if err != nil {
+		return ""
+	}
+	return oid
+}
+
+func resolveRefInRoot(root *os.Root, refName string, depth int) (string, error) {
+	if depth > maxSymrefDepth {
+		return "", fmt.Errorf("%w: symbolic ref depth exceeded for %q", ErrUnauthorizedGitTarget, refName)
+	}
+	if !isValidGitRefName(refName) {
+		return "", fmt.Errorf("%w: invalid ref name %q", ErrUnauthorizedGitTarget, refName)
+	}
+	raw, _, err := readBoundedRegularFromRoot(root, filepath.FromSlash(refName), maxGitPointerBytes)
+	if err == nil {
 		val := strings.TrimSpace(string(raw))
 		if len(val) == 40 && isHexString(val) {
-			return strings.ToLower(val)
+			return strings.ToLower(val), nil
 		}
+		if strings.HasPrefix(val, "ref:") {
+			next := strings.TrimSpace(strings.TrimPrefix(val, "ref:"))
+			return resolveRefInRoot(root, next, depth+1)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	if packed, err := os.ReadFile(filepath.Join(gitDir, "packed-refs")); err == nil {
+	packed, _, pErr := readBoundedRegularFromRoot(root, "packed-refs", maxGitMetadataBytes)
+	if pErr == nil {
 		for _, line := range strings.Split(string(packed), "\n") {
 			fields := strings.Fields(strings.TrimSpace(line))
 			if len(fields) >= 2 && fields[1] == refName && len(fields[0]) == 40 && isHexString(fields[0]) {
-				return strings.ToLower(fields[0])
+				return strings.ToLower(fields[0]), nil
 			}
 		}
+	} else if !errors.Is(pErr, os.ErrNotExist) {
+		return "", pErr
 	}
-	return ""
+	return "", nil
 }
 
 func collectStashEntries(ctx context.Context, _ string, gitDir string) ([]StashEntry, error) {

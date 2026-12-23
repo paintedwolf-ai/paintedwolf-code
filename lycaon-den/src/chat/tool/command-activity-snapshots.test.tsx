@@ -75,7 +75,7 @@ it("resolves every saved program to its newest view", async () => {
   const persisted = saved(state, steps), call = `call-${state}-${steps}-${live}`;
   const receipt = { ...saved("completed", true), id: persisted.id, activity_revision: 16 };
   const observed = { ...saved("failed", true), id: persisted.id, activity_revision: 17 };
-  if (live) observeCommandActivity({ session_id: "session", tool_call_id: call, tool_name: "command", activity_id: "lease", kind: "running_tool", status: "done", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: observed } });
+  if (live) observeCommandActivity({ session_id: "session", tool_call_id: call, tool_name: "command", activity_id: "lease", kind: "running_tool", status: "done", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-13T05:09:44Z", progress: { phase: "executing", files_searched: 0, files_skipped: 0, matches: 0, command_program: observed } });
   let answer: (value: unknown) => void = () => {};
   const get = vi.fn().mockReturnValue(new Promise(resolve => { answer = resolve; }));
   vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));

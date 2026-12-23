@@ -65,7 +65,7 @@ func TestContextMessageRoundTripPreservesProjection(t *testing.T) {
 		t.Fatalf("round trip changed count: %d -> %d", len(projected), len(round))
 	}
 	for i := range round {
-		if !round[i].ModelProjected {
+		if !round[i].RequestAssembly.ModelProjected {
 			t.Fatalf("message %d lost ModelProjected through the IR", i)
 		}
 	}
@@ -107,7 +107,7 @@ func TestModelHistoryUsesNativeAssistantWireAcrossProviders(t *testing.T) {
 		t.Fatalf("OpenAI wire = %+v", openAI)
 	}
 
-	_, anthropic := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+	_, anthropic := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 	if len(anthropic) != 2 || anthropic[0].Role != "assistant" || anthropic[0].Content[0].Text != "I inspected the repository." {
 		t.Fatalf("Anthropic wire = %+v", anthropic)
 	}
@@ -134,7 +134,7 @@ func TestStructuredDataBoundarySurvivesProviderWireProjection(t *testing.T) {
 		t.Fatalf("OpenAI wire = %+v", openAI)
 	}
 
-	_, anthropic := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+	_, anthropic := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 	if len(anthropic) != 1 || !strings.Contains(anthropic[0].Content[0].Text, want) {
 		t.Fatalf("Anthropic wire = %+v", anthropic)
 	}
@@ -185,7 +185,7 @@ func TestInvocationFactsSurviveContextAndProviderWire(t *testing.T) {
 	if messages[0].PromptCacheBreakpoint != api.PromptCacheTierStanding || messages[len(messages)-1].PromptCacheBreakpoint != api.PromptCacheTierHistory {
 		t.Fatal("invocation projection or context fitting moved the cache boundaries")
 	}
-	system, anthropic := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+	system, anthropic := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 	standing, err := json.Marshal(system)
 	testutil.FailErr(t, "encode standing prefix", err)
 	if strings.Contains(string(standing), "tool_feedback") || !strings.Contains(string(standing), "Standing guidance") {
@@ -228,7 +228,7 @@ func TestFileContentLabelsSurviveProviderProjection(t *testing.T) {
 		if messages[0].PromptCacheBreakpoint != api.PromptCacheTierStanding || messages[len(messages)-1].PromptCacheBreakpoint != api.PromptCacheTierHistory {
 			t.Fatal("source projection moved cache boundaries")
 		}
-		system, anthropic := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+		system, anthropic := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 		rawSystem, err := json.Marshal(system)
 		testutil.FailErr(t, "encode static prefix", err)
 		if bytes.Contains(rawSystem, []byte("File contents")) {

@@ -1,4 +1,5 @@
 import type { SourceIndexCoverageEvent } from "../../api/types.ts";
+import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
 const listeners = new Set<(event: SourceIndexCoverageEvent) => void>();
 const generationListeners = new Set<(event: SourceIndexCoverageEvent) => void>();
@@ -19,7 +20,7 @@ export function subscribeSourceIndexGenerations(listener: (event: SourceIndexCov
 // A pass start republishes the readable revision. A root first heard mid-pass
 // waits for its final generation.
 function changesReadableIndex(event: SourceIndexCoverageEvent, previous: number | undefined): boolean {
-  if (event.state === "failed" || event.error) return true;
+  if (event.state === SOURCE_INDEX_STATE.FAILED || event.error) return true;
   return previous === undefined ? !event.refreshing : previous !== event.revision;
 }
 

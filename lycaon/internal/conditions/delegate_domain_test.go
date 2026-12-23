@@ -144,3 +144,19 @@ func TestChildRunCompleteAndFailed(t *testing.T) {
 		t.Fatal("expected vars child complete")
 	}
 }
+
+func TestChildRunFailedClassifiesEveryDeclaredStatus(t *testing.T) {
+	reg := delegateTestRegistry(t, RegistryDeps{})
+	for _, status := range api.AllWorkflowRunStatusValues() {
+		got, err := reg.Evaluate("child_run_failed", EvalContext{Vars: map[string]any{"child_run": map[string]any{"status": string(status)}}})
+		if err != nil {
+			t.Fatalf("%q: %v", status, err)
+		}
+		if want := status == api.WorkflowRunStatusFailed || status == api.WorkflowRunStatusCanceled; got != want {
+			t.Errorf("%q failed=%v, want %v", status, got, want)
+		}
+	}
+	if _, err := reg.Evaluate("child_run_failed", EvalContext{Vars: map[string]any{"child_run": map[string]any{"status": "undeclared"}}}); err == nil {
+		t.Fatal("an undeclared child run status must be refused")
+	}
+}

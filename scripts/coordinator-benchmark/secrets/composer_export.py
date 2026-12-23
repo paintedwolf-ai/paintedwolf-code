@@ -15,6 +15,7 @@ from capture_exports import CaptureWitness
 from sweep import Receiver, Writer, encoded_forms, inspect
 from vault_recovery import screen_profile
 from wea.tb09_sidecar_runner import RecordingOpenAIFixture, _api_call
+from harness_requests import secret_create_request
 
 
 def transcript_insert(profile, scratch, tokens, session, marker):
@@ -99,10 +100,11 @@ def composer_export(args, scratch, tokens):
             project = _register_primary(app, providers[0], scratch / "project")
             session = _api(app, "/v1/sessions", (200, 201, 202), {"project_id": project, "posture": "build"})["id"]
             _idle(app, session)
-            created = _api(app, f"/v1/sessions/{session}/composer-secrets", (201,), {
-                "operation_id": str(uuid4()), "name": "composer selection", "purpose": "local qualification",
-                "secret_value": tokens["A"],
-            })
+            created = _api(app, f"/v1/sessions/{session}/composer-secrets", (201,), secret_create_request(
+                name="composer selection",
+                purpose="local qualification",
+                secret_value=tokens["A"],
+            ))
             reference = created["reference"]
             capture.subscribe(stack, app, project)
             turn = _deliver(app, session, providers, marker + " " + reference, 0, protect=False)

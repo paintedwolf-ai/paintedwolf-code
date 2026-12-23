@@ -8,7 +8,7 @@ import threading
 import urllib.request
 from uuid import uuid4
 
-from app_journeys import _api, _application, _deliver, _idle, _register_primary
+from app_journeys import capability_metadata, _api, _application, _deliver, _idle, _register_primary
 from checker import Grade
 from sweep import encoded_forms
 from vault_recovery import recovery_result
@@ -78,7 +78,7 @@ def protected_answer(args, scratch, tokens):
             item, = (i for i in items if i["name"] == marker)
             ref = item["reference"]
             turn = _deliver(reopened, session, providers, marker + " " + ref, 0, protect=False)
-    actual = {key: item.get(key) for key in ("origin", "scope", "custody")}
+    actual = capability_metadata(item, include_version=False)
     message_bytes = json.dumps(messages, ensure_ascii=False).encode()
     facts = dict(actual, generic_refused=status >= 400 and refusal.get("code") == "not_choice_phase",
                  declared_scope=pending["secret"].get("scope") == "chat", same_chat=item.get("chat_session_id") == session,

@@ -25,7 +25,7 @@ type orchestrationPipelineHarness struct {
 func startBugcommandRun(t *testing.T, h *orchestrationPipelineHarness) wire.WorkflowRun {
 	t.Helper()
 	run, err := h.workflowMgr.Starts.StartHuman(context.Background(), h.sess.ID, wire.StartWorkflowRunRequest{
-		WorkflowID: "bugbash", WorkflowVersion: "1.1.0",
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1",
 	})
 	testutil.FailErr(t, "h.workflowMgr.Starts.StartHuman failed", err)
 	h.srv.Admin.Workflow.Topology.StartOrchestratedTopologyForRun(context.Background(), h.sess.ID, run)

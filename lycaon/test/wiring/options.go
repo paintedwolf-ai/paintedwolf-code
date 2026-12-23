@@ -42,6 +42,7 @@ type options struct {
 	globalApprovalPosture   gate.Posture
 	configRoot              *string
 	modelFeedFixture        bool
+	utilityCallsPolicy      llm.UtilityCallsPolicy
 	gitStartSSH             func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 }
 
@@ -87,6 +88,14 @@ func WithRecordedScript(script *llm.MockConfig) Option {
 func WithLLMClient(client modelcall.LLMClient) Option {
 	return func(o *options) {
 		o.llmClient = client
+	}
+}
+
+// WithUtilityCallsPolicy configures the host's provider utility-call dispatch
+// policy before boot so startup feed refresh and utility consumers honor it.
+func WithUtilityCallsPolicy(policy llm.UtilityCallsPolicy) Option {
+	return func(o *options) {
+		o.utilityCallsPolicy = policy
 	}
 }
 

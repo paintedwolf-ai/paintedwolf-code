@@ -1,8 +1,6 @@
 package compaction
 
 import (
-	"encoding/json"
-
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +21,7 @@ func continuationExecution(result *api.ToolResult) *messageview.ContinuationExec
 		out.ProcessHandle = process.Handle
 	}
 	if program := result.CommandProgram; program != nil && out.ReceiptID != "" && program.ParentReceiptID == out.ReceiptID {
-		out.ProgramID, out.ProgramState, out.ProgramSource = program.ID, program.State, program.SourceRef
+		out.ProgramID, out.ProgramState, out.ProgramSource = program.ID, string(program.State), program.SourceRef
 		if len(program.Activities) > 0 {
 			out.Effects = &messageview.ContinuationEffects{}
 		}
@@ -43,25 +41,4 @@ func continuationExecution(result *api.ToolResult) *messageview.ContinuationExec
 		}
 	}
 	return out
-}
-
-// Each fragment retains its source identity even across summary pages.
-func summaryFragment(row ContextMessage, content string, part, parts int) (string, error) {
-	type callIdentity struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	calls := make([]callIdentity, 0, len(row.ToolCalls))
-	for _, call := range row.ToolCalls {
-		calls = append(calls, callIdentity{ID: call.ID, Name: call.Name})
-	}
-	raw, err := json.Marshal(struct {
-		MessageID string         `json:"message_id"`
-		Ord       int64          `json:"ordinal"`
-		Part      int            `json:"part"`
-		Parts     int            `json:"parts"`
-		Calls     []callIdentity `json:"calls,omitempty"`
-		Fragment  string         `json:"source_fragment"`
-	}{row.ID, row.Ord, part, parts, calls, content})
-	return string(raw), err
 }

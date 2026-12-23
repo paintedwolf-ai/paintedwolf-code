@@ -53,6 +53,7 @@ import {
 import { leaveWalk } from "../../files/walk/walk-store.ts";
 import { createAnchoredPopoverFocus } from "../../platform/interaction/modal-focus-trap.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -288,7 +289,7 @@ export function SidebarScopePicker(props: Props) {
       });
     } catch (err) {
       setPinError(
-        err instanceof LycaonApiError && err.code === "source_inventory_pending"
+        err instanceof LycaonApiError && err.code === API_ERROR_CODE.SOURCE_INVENTORY_PENDING
           ? "Repository history is still being indexed. Try again shortly."
           : "Couldn’t save this pin. Try again.",
       );

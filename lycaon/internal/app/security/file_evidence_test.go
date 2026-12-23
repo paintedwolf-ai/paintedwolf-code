@@ -61,3 +61,5 @@ func TestProviderEvidenceIfCurrentNeverCallsAwait(t *testing.T) {
 }
 
 func (*fileEvidenceAdmission) ForgetProject(context.Context, string) error { return nil }
+
+func (*fileEvidenceAdmission) RetryCoverage(string) {}

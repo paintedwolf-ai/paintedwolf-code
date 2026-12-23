@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -85,7 +86,7 @@ func ResolvePath(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContex
 // RejectPathEscape guards discovery paths that bypass ResolvePath.
 func RejectPathEscape(modelPath string) error {
 	if sandbox.HasParentTraversal(modelPath) {
-		return Reject("SURVEY_PATH_ESCAPE", map[string]any{
+		return Reject(policycode.SurveyPathEscape, map[string]any{
 			"path": strings.TrimSpace(modelPath),
 		})
 	}
@@ -93,7 +94,7 @@ func RejectPathEscape(modelPath string) error {
 }
 
 // Reject constructs a structured tool rejection.
-func Reject(code string, data map[string]any) error {
+func Reject(code policycode.Code, data map[string]any) error {
 	if data == nil {
 		data = map[string]any{}
 	}

@@ -60,7 +60,7 @@ class _FakeTurn:
         if self._on_submit is not None:
             self._on_submit()
 
-    def wait(self, timeout: float = 60.0) -> list[dict]:
+    def wait(self, timeout: float = 60.0, *, include_result=False) -> list[dict]:
         return list(self._results)
 
 
@@ -112,7 +112,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=app),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(good_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
             mock.patch.object(dbg, "namespace_observer", return_value={"user": "ns1"}),
             mock.patch.object(dbg, "observe", return_value={"browser_pid": 7200}),
             mock.patch.object(dbg, "validate", return_value=[ident]),
@@ -132,7 +132,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=app2),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(good_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
             mock.patch.object(dbg, "namespace_observer", return_value={"user": "ns1"}),
             mock.patch.object(dbg, "observe", return_value={"browser_pid": 7200}),
             mock.patch.object(dbg, "validate", return_value=[ident]),
@@ -149,7 +149,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(good_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "error")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(False, "error")),
             mock.patch.object(dbg, "cleanup"),
         ):
             status_err, facts_err, streams_err = dbg.browser_sandbox_protected_gui(BINDING)
@@ -173,7 +173,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(refused_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
         ):
             status, facts, _ = dbg.denied_local_services_protected_gui(BINDING)
         self.assertEqual(status, "passed")
@@ -191,7 +191,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(unrelated_crash)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
         ):
             status_crash, facts_crash, streams_crash = dbg.denied_local_services_protected_gui(BINDING)
         self.assertEqual(status_crash, "failed")
@@ -205,7 +205,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(refused_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "running")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(False, "running")),
         ):
             status_stuck, _, _ = dbg.denied_local_services_protected_gui(BINDING)
         self.assertEqual(status_stuck, "failed")
@@ -218,7 +218,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(dbg, "InstalledApp", return_value=_FakeApp()),
             mock.patch.object(dbg, "interactive_window", return_value={"visible": True}),
             mock.patch.object(dbg, "GuiToolTurn", side_effect=lambda a, p, d: _FakeTurn(refused_results)),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
         ):
             status_leaked, _, _ = dbg.denied_local_services_protected_gui(BINDING)
         self.assertEqual(status_leaked, "failed")
@@ -255,7 +255,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(
                 dbg, "approve_loopback_once_via_ui", return_value={"approved_via": "atspi", "button": "Allow once"}
             ),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
         ):
             status, facts, _ = dbg.allowed_local_server_protected_gui(BINDING)
         self.assertEqual(status, "passed")
@@ -301,7 +301,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(
                 dbg, "approve_loopback_once_via_ui", return_value={"approved_via": "atspi", "button": "Allow once"}
             ),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(False, "error")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(False, "error")),
         ):
             status_nonidle, _, _ = dbg.allowed_local_server_protected_gui(BINDING)
         self.assertEqual(status_nonidle, "failed")
@@ -325,7 +325,7 @@ class BrowserGuiDriversTests(unittest.TestCase):
             mock.patch.object(
                 dbg, "approve_loopback_once_via_ui", return_value={"approved_via": "atspi", "button": "Allow once"}
             ),
-            mock.patch.object(dbg, "_wait_session_idle", return_value=(True, "idle")),
+            mock.patch.object(dbg.profile_observer, "wait_session_idle", return_value=(True, "idle")),
         ):
             status_sib, _, _ = dbg.allowed_local_server_protected_gui(BINDING)
         self.assertEqual(status_sib, "failed")
@@ -378,10 +378,10 @@ class BrowserGuiDriversTests(unittest.TestCase):
         self.assertEqual(prefixed["page"]["id"], "pg-1")
 
         # _wait_session_idle
-        with mock.patch.object(dbg, "sessions_for_project", return_value=[{"id": "s1", "status": "idle"}]):
-            self.assertEqual(dbg._wait_session_idle(_FakeApp(), "p1", "s1", timeout=1.0), (True, "idle"))
-        with mock.patch.object(dbg, "sessions_for_project", return_value=[{"id": "s1", "status": "error"}]):
-            self.assertEqual(dbg._wait_session_idle(_FakeApp(), "p1", "s1", timeout=1.0), (False, "error"))
+        with mock.patch.object(dbg.profile_observer, "sessions_for_project", return_value=[{"id": "s1", "status": "idle"}]):
+            self.assertEqual(dbg.profile_observer.wait_session_idle(_FakeApp(), "p1", "s1", timeout=1.0), (True, "idle"))
+        with mock.patch.object(dbg.profile_observer, "sessions_for_project", return_value=[{"id": "s1", "status": "error"}]):
+            self.assertEqual(dbg.profile_observer.wait_session_idle(_FakeApp(), "p1", "s1", timeout=1.0), (False, "error"))
 
         # _parse_gui_page_open negative controls
         with self.assertRaises(CaseFailed):

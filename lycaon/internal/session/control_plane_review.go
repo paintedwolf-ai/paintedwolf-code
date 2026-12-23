@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -99,7 +100,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 		b.recordRuleDeny(ctx, in.identity.SessionID, in.projectDir, capability, action.Invocation.Args, rules)
 		return out, nil
 	}
-	digest := hitl.GrantKey(action)
+	digest := hitl.GrantKey(action).String()
 	if permit := runtime.ControlPlaneAccess(in.identity, binding, digest); permit != nil {
 		out.Authorized, out.permit = true, permit
 		return out, nil
@@ -120,7 +121,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	permit := runtime.ControlPlaneAccess(in.identity, binding, digest)
 	if permit == nil {
 		out.Authorized = false
-		return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable}
+		return out, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}
 	}
 	out.permit = permit
 	return out, nil
@@ -207,8 +208,12 @@ func buildControlPlaneCard(
 	if binding.Path != canonPath {
 		pathSubject.Requested = binding.Path
 	}
+	targetKind, ok := hitl.ApprovalTargetKindControlPlane(binding.Access)
+	if !ok {
+		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
+	}
 	subject := hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: title, Targets: []hitl.ApprovalTarget{{
-		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
+		Kind: targetKind, Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}

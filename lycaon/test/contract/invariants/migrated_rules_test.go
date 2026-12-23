@@ -41,9 +41,12 @@ import deadline "context"
 func gitRemoteHash() { deadline.WithTimeout(nil, 0) }
 `,
 		"lycaon/internal/worker/queue.go": `package worker
-import "context"
+import (
+	"context"
+	"time"
+)
 type TaskReads struct{}
-func (TaskReads) Get() { context.WithDeadline(nil, deadline) }
+func (TaskReads) Get() { context.WithDeadline(nil, time.Time{}) }
 `,
 		"lycaon/internal/llm/discovery.go": `package llm
 import "context"
@@ -52,7 +55,7 @@ func fetchDiscoveredModels() { context.WithTimeout(nil, 0) }
 	}
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), check), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
-		"lycaon/internal/project/project.go": `package project; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
+		"lycaon/internal/project/project.go": `package project; var other struct{ WithTimeout func(any, int) }; func gitRemoteHash() { other.WithTimeout(nil, 0) }`,
 	})), check), invariantstest.Violates, 1)
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{
 		"lycaon/internal/project/project.go": `package project; func renamed() {}`,
@@ -111,14 +114,23 @@ func TestUtilityLaneRule(t *testing.T) {
 	)
 	files := map[string]string{
 		review: `package review
+type ReviewEvidence struct{}
+var curator struct{ Curate func() }
 func StampFanoutExecuteOutput() {}
 func (ReviewEvidence) StampEvidence() {}
 func compileReviewLoopDigest() {}
 `,
 		"lycaon/internal/session/workeroutcomes/results.go": `package workeroutcomes
+type Results struct{}
 func (Results) EnvelopeForTerminal() {}
 `,
 		turn: `package turnexecution
+type turns struct{}
+func (turns) Begin(any) {}
+type Service struct{ Turns turns }
+func (*Service) executePromptRun(any) {}
+var curation struct{ WithSession, WithLane func(any) any }
+var other any
 func (s *Service) Run(ctx any) {
 	s.Turns.Begin(ctx)
 	ctx = curation.WithSession(ctx)
@@ -127,6 +139,9 @@ func (s *Service) Run(ctx any) {
 }
 `,
 		llm: `package llm
+type RegistrySummarizer struct{}
+func (*RegistrySummarizer) beginLaneCall() {}
+func (*RegistrySummarizer) endLaneCall() {}
 func (r *RegistrySummarizer) streamLite() { r.beginLaneCall(); r.endLaneCall() }
 func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endLaneCall() }
 `,
@@ -157,6 +172,12 @@ func TestRawSignalsRule(t *testing.T) {
 	}
 	const config = "lycaon/.golangci.yml"
 	files := map[string]string{
+		"lycaon/unixstub/go.mod": "module golang.org/x/sys\n\ngo 1.26\n",
+		"lycaon/unixstub/unix/unix.go": "package unix\n\n" +
+			"func Kill(int, int) error { return nil }\n" +
+			"func Killpg(int, int) error { return nil }\n" +
+			"func PidfdSendSignal(int, int, any, int) error { return nil }\n",
+		"lycaon/go.mod": invariantstest.FixtureModule + "\nrequire golang.org/x/sys v0.0.0\n\nreplace golang.org/x/sys => ./unixstub\n",
 		config: `linters:
   enable: [forbidigo]
   settings:

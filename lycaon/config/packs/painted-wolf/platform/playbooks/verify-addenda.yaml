@@ -2,7 +2,7 @@ id: verify-addenda
 extends: worker-leg-default
 description: "Command verify and closeout-adjacent checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["review_test", "closeout"]
 checklist:
   - "Run verification commands with command"

@@ -1,0 +1,15 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+context_schema:
+  optional:
+    - field
+title: A project can only tighten the spend guardrail
+message: >-
+  This change would loosen the device's spend guardrail for this project, so
+  nothing was saved.
+suggested_action: >-
+  Choose a value at least as strict as the device setting, or change the
+  device setting.
+scenarios:
+  - id: default
+    vars: {}

@@ -33,13 +33,10 @@ export function emptyAddDraft(): AddDraft {
   return { id: "", ...emptyConnectionDraft() };
 }
 
+/** The host omits transport only for an entry it cannot use; editing it starts from a new draft's transport. */
 export function draftFromProvider(provider: McpProvider): ConnectionDraft {
-  const transport =
-    provider.transport === "stdio" || provider.command
-      ? ("stdio" as const)
-      : ("http" as const);
   return {
-    transport,
+    transport: provider.transport ?? emptyConnectionDraft().transport,
     command: provider.command ?? "",
     args: (provider.args ?? []).join(" "),
     url: provider.url ?? "",

@@ -17,7 +17,7 @@ from wea.controls import run_qualification_controls
 from wea.native_den_macos import run_macos_native_den
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.replay import replay_on_fresh_profile
-from wea.runner import run_track_control
+from wea.runner import TRACK_CONTROLS, run_track_control
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctrl.add_argument("--out", type=pathlib.Path, default=None, help="Optional output path for JSON report.")
 
     p_run = sub.add_parser("run", help="Run per-track sidecar control(s) against the real engine.")
-    p_run.add_argument("--track", choices=("workers", "edits", "authority", "all"), required=True)
+    p_run.add_argument("--track", choices=(*TRACK_CONTROLS, "all"), required=True)
     p_run.add_argument("--out", type=pathlib.Path, required=True)
     p_run.add_argument("--export", type=pathlib.Path, default=None, help="Export sanitized replay bundle to this dir.")
 
@@ -75,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if report["qualified"] else 1
 
     if args.command == "run":
-        tracks = ("workers", "edits", "authority") if args.track == "all" else (args.track,)
+        tracks = tuple(TRACK_CONTROLS) if args.track == "all" else (args.track,)
         results = {}
         all_ok = True
         for tr in tracks:

@@ -25,12 +25,13 @@ type scopedManifest struct {
 
 // deltaTracker accumulates observed changes between source publications.
 type deltaTracker struct {
-	mu        sync.Mutex
-	roots     map[string]*rootDelta
-	seq       uint64
-	pathLimit int
-	admit     func(ctx context.Context, root string) func(rel string) bool
-	diag      snapshotDiagnostics
+	mu               sync.Mutex
+	roots            map[string]*rootDelta
+	seq              uint64
+	pathLimit        int
+	admit            func(ctx context.Context, root string) func(rel string) bool
+	coverageComplete func(root string) bool
+	diag             snapshotDiagnostics
 }
 
 type rootDelta struct {
@@ -147,6 +148,9 @@ func (t *deltaTracker) begin(root, scopeID string) deltaPlan {
 	d := t.root(root)
 	plan := deltaPlan{upTo: t.seq, scopeID: scopeID}
 	complete := repochange.Coverage(root).Complete
+	if t.coverageComplete != nil {
+		complete = t.coverageComplete(root)
+	}
 	cov, hasScope := d.scopes[scopeID]
 	if !hasScope || cov.covered == "" {
 		switch {

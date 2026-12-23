@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/localdata"
@@ -52,9 +54,16 @@ func (b *Runtime) Open(ctx context.Context, dbPath string, startup startupprotoc
 		return err
 	}
 	b.Claim = claim
-	b.resources.Track("instance-lock", 140, func(context.Context) error { claim.Release(); return nil })
-
 	configDir := filepath.Dir(dbPath)
+	b.resources.Track("blobstore-cursors", 135, func(context.Context) error {
+		blobstore.ReleaseRoot(configDir)
+		return nil
+	})
+	b.resources.Track("fseffect-parent-cache", 136, func(context.Context) error {
+		fseffect.ReleaseCachedParents(configDir)
+		return nil
+	})
+	b.resources.Track("instance-lock", 140, func(context.Context) error { claim.Release(); return nil })
 	if err := db.ResumeStoreUpgrade(dbPath); err != nil {
 		return fmt.Errorf("resume store upgrade before restore: %w", err)
 	}

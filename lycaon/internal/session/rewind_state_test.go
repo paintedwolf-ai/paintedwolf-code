@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,9 +65,9 @@ func TestRewindClosesTheCaptureInterval(t *testing.T) {
 	_, err = rewindTest(t, mgr, repositories, ctx, uuid.NewString(), sessionID, anchor)
 	testutil.FailErr(t, "rewind", err)
 
-	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "foo.go")
-	if _, err := checkpoint.Load(ctx, sessionID, anchor); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := checkpoint.Load(ctx, sessionID, anchor); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("capture recreated the rewound anchor: %v", err)
 	}
 	_, err = mgr.Submissions.Prompt(ctx, sessionID, "the next ask")
@@ -195,7 +196,7 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	var rejected *progress.MutationRejection
 	if _, err := store.Apply(ctx, sessionID, progress.Mutation{
 		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != "PROGRESS_ITEM_NOT_FOUND" {
+	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != policycode.ProgressItemNotFound {
 		t.Fatalf("pre-rewind p1 update err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
 	}
 }

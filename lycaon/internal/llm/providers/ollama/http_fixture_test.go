@@ -14,5 +14,5 @@ func responseHeaderTimeoutOf(client *http.Client) time.Duration {
 	if !ok {
 		return 0
 	}
-	return tr.ResponseHeaderTimeout
+	return tr.DefaultHeaderTimeout()
 }

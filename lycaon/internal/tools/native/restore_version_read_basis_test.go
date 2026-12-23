@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -55,7 +56,7 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 		"version_id": "v1",
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+	if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("restore_version without read = %v, want EDITOR_DOCUMENT_READ_REQUIRED", err)
 	}
 	diskBytes, readErr := os.ReadFile(filepath.Join(dir, "main.go"))
@@ -76,7 +77,7 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 		"version_id": "v1",
 	}, tctx)
 	reject = toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+	if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 		t.Fatalf("restore_version with partial read = %v, want EDITOR_DOCUMENT_READ_REQUIRED", err)
 	}
 

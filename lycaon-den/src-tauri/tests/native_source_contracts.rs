@@ -157,19 +157,36 @@ fn badge_permission_is_main_window_only() {
 #[test]
 fn durable_close_can_destroy_every_window_it_intercepts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for name in ["default.json", "items.json"] {
-        let raw = fs::read_to_string(root.join("capabilities").join(name))
-            .unwrap_or_else(|_| panic!("read {name}"));
+    let mut windows_seen = std::collections::BTreeSet::new();
+    let mut windows_with_destroy = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(root.join("capabilities")).expect("capabilities dir") {
+        let path = entry.expect("capability entry").path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let raw = fs::read_to_string(&path).expect("read capability");
         let capability: serde_json::Value =
-            serde_json::from_str(&raw).unwrap_or_else(|_| panic!("parse {name}"));
+            serde_json::from_str(&raw).expect("parse capability");
         let permissions = capability["permissions"]
             .as_array()
-            .unwrap_or_else(|| panic!("permissions array in {name}"));
+            .expect("permissions array");
+        let grants_destroy = permissions.iter().any(|permission| {
+            permission.as_str() == Some("core:window:allow-destroy")
+                || permission["identifier"].as_str() == Some("core:window:allow-destroy")
+        });
+        for window in capability["windows"].as_array().expect("windows array") {
+            let label = window.as_str().expect("window label").to_owned();
+            windows_seen.insert(label.clone());
+            if grants_destroy {
+                windows_with_destroy.insert(label);
+            }
+        }
+    }
+    assert!(!windows_seen.is_empty(), "expected at least one window capability");
+    for window in &windows_seen {
         assert!(
-            permissions
-                .iter()
-                .any(|permission| permission == "core:window:allow-destroy"),
-            "{name} must allow the durable close handler to destroy its window"
+            windows_with_destroy.contains(window),
+            "window {window:?} must allow the durable close handler to destroy it"
         );
     }
 }

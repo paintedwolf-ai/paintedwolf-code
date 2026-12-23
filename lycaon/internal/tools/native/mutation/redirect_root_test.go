@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -161,12 +161,12 @@ func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
 		return tc, nil
 	}
 	_, _, err := p.bindOutput(t.Context(), h.destination(">", longPath))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodePathTooLong {
-		t.Fatalf("bindOutput overlong path = %v, want %s", err, isolation.CodePathTooLong)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
+		t.Fatalf("bindOutput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
 	}
 	_, _, err = p.bindInput(t.Context(), "<", longPath)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodePathTooLong {
-		t.Fatalf("bindInput overlong path = %v, want %s", err, isolation.CodePathTooLong)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxPathTooLong {
+		t.Fatalf("bindInput overlong path = %v, want %s", err, policycode.SandboxPathTooLong)
 	}
 	if called {
 		t.Fatal("review callback was invoked for an overlong path")

@@ -18,7 +18,7 @@ const KindUnreadConfigField = "unread-config-field"
 const yamlPackage = "gopkg.in/yaml.v3"
 
 // encoderPackages read every field of a struct they serialize.
-var encoderPackages = map[string]bool{"encoding/json": true, yamlPackage: true}
+var encoderPackages = reflectionCodecPackages
 
 // configFlow is what the product reads from the structs it decodes YAML into.
 type configFlow struct {

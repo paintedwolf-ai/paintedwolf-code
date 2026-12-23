@@ -37,16 +37,16 @@ func TestWaitAdmissionObservesOnlyDeliveredExits(t *testing.T) {
 
 	errAck := errors.New("failed acknowledgement")
 	deliver := svc.waitObservation(phaseCtx, session, "lease-1", winner, func() error { return errAck })
-	if err := deliver(); !errors.Is(err, errAck) {
+	if err := deliver.AfterCommit(); !errors.Is(err, errAck) {
 		t.Fatalf("delivery error = %v, want %v", err, errAck)
 	}
 	refusal := winner
 	refusal.Outcome = "refused"
-	testutil.FailErr(t, "admit refusal", svc.waitObservation(phaseCtx, session, "lease-1", refusal, nil)())
+	testutil.FailErr(t, "admit refusal", svc.waitObservation(phaseCtx, session, "lease-1", refusal, nil).AfterCommit())
 	if rows := registry.LedgerJobs(session); len(rows) != 1 || rows[0].Handle != handle {
 		t.Fatalf("undelivered exit missing from ledger: %+v", rows)
 	}
-	testutil.FailErr(t, "admit completion", svc.waitObservation(phaseCtx, session, "lease-1", winner, nil)())
+	testutil.FailErr(t, "admit completion", svc.waitObservation(phaseCtx, session, "lease-1", winner, nil).AfterCommit())
 	if rows := registry.LedgerJobs(session); len(rows) != 0 {
 		t.Fatalf("delivered exit stayed in ledger: %+v", rows)
 	}

@@ -25,6 +25,7 @@ import laya  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from replay_eval import decide_request  # noqa: E402
 import headfile  # noqa: E402
 import rows as rowfile  # noqa: E402
 from corpus import Corpus, decide_dir  # noqa: E402
@@ -57,7 +58,7 @@ def torch_probs(agent, model, corpus, ex, device):
 
 
 def engine_probs(proc, corpus, ex):
-    req = {"method": "decide", "head": "turn-load", "state": ex["state"], "questions": corpus.row_questions(ex)}
+    req = decide_request(ex["state"], corpus.row_questions(ex))
     proc.stdin.write(json.dumps(req) + "\n")
     proc.stdin.flush()
     return json.loads(proc.stdout.readline())["answers"]["tools"]["probabilities"]
@@ -79,7 +80,7 @@ def main():
     agent = laya.load(args.model, device=device)
     model = agent.model
     tensors = load_file(args.head, device=device)
-    for module in ("head", "scorer", "type_emb"):
+    for module in headfile.HEAD_MODULES:
         state = {k[len(module) + 1:]: v for k, v in tensors.items() if k.startswith(module + ".")}
         if state:
             getattr(model, module).load_state_dict(state)

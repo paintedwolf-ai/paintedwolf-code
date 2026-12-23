@@ -37,6 +37,8 @@ func (m *Cleanup) converge(ctx context.Context, op runstate.TeardownIntent) erro
 	case runstate.WorkerCancelRunning:
 		errs = append(errs, m.Workers.SettleWorkerCancellationsByRunID(ctx, op.RunID, op.Reason))
 	case runstate.WorkerCancelNone:
+	default:
+		return fmt.Errorf("workflow teardown: unknown cancel scope %q", op.CancelScope)
 	}
 	if op.AbortDelegation {
 		errs = append(errs, m.Workers.WithdrawPlannedWorkersByRunID(ctx, op.RunID))
@@ -77,9 +79,7 @@ func (m *Cleanup) Converge(ctx context.Context) {
 }
 
 func (m *Cleanup) ForSession(ctx context.Context, sessionID, reason string) (map[string]*runstate.TeardownIntent, error) {
-	runs, err := m.Runs.ListBySession(ctx, sessionID, 64, []string{
-		string(api.WorkflowRunStatusRunning), string(api.WorkflowRunStatusPaused), string(api.WorkflowRunStatusPausedOnChild),
-	})
+	runs, err := m.Runs.ListBySession(ctx, sessionID, 64, api.WorkflowRunStatusActiveValues())
 	if err != nil {
 		return nil, err
 	}

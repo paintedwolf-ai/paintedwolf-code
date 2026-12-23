@@ -25,17 +25,13 @@ and the scripts it names; this page explains why they are shaped that way.
 | Coordinator benchmark | `scripts/coordinator-benchmark/` | Opt-in paid runs of candidate models, graded on environment outcomes ([coordinator benchmark](coordinator-benchmark.md)) |
 
 A test belongs in the cheapest layer that can prove its promise. A repository
-scan must not stand in for behavior, and an end-to-end journey must not prove a
-parser branch: the first passes while the behavior is broken, the second makes
-every edit wait on a slow tier and fails far from the cause.
+scan passes while behavior is broken; an end-to-end journey proving a parser
+branch makes every edit wait on a slow tier and fails far from the cause.
 
-The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source. Contract
-tests check it against generated Go and TypeScript in both directions: every
-JSON-tagged `pkg/api` struct tri-syncs with a spec schema and a `types.ts`
-schema or claims a reasoned exemption, and every spec object schema has a Go
-wire type. Every spec definition must also be reachable from `root.yaml`,
-because unreferenced source never enters the bundle, so bundle drift,
-`codegen:den-types` and the tri-sync would all be blind to it.
+The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source,
+checked against generated Go and TypeScript in both directions as drawn below.
+Every spec definition must be reachable from `root.yaml`: unreferenced source
+never enters the bundle, so every generated-output check would be blind to it.
 
 ```mermaid
 flowchart LR
@@ -81,11 +77,21 @@ flowchart LR
 - **Fix causes.** No test is parked, retried or labelled flaky; a deterministic
   failure is fixed in the product or the test.
 
+### Prompt-cache qualification
+
+Host workloads check budget fit, recall and marker placement against durable
+state and serialized provider requests. The offline simulator compares reuse
+and modeled input cost against frozen captures. Missing rates stay unpriced.
+Run `./task test:prompt-cache:qualify -- -base DIR -candidate DIR [-negative DIR]`
+to check each step's reusable tokens, the per-cell cost limit
+([`CellCostLimit`](../lycaon/test/wiring/promptcache/qualify/qualify.go)), the
+suite cost ceiling and rejection of each negative control.
+
 ### Engine work counts
 
-Performance cases judge countable work, not elapsed time or rates. The engine counts the work it starts in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery), served at `GET /v1/diagnostics/work` and, for a profile that sets `diagnostics.work_snapshot: true`, written to an owner-only `engine-work.json` once per batch of counted changes. Fixed-period loops count their wakes and declare their period and statements per wake, so idle store work must equal the declared loops' wakes times their declared statements, and nothing else counts.
+Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic [families](../lycaon/internal/workcount/) at `GET /v1/diagnostics/work`; with `diagnostics.work_snapshot: true` it also writes an owner-only `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake, so idle store work equals wakes times declared statements and nothing else counts.
 
-Blocking waits and poll iterations count against the API operation, startup, or session turn that waits. Detached catalog refreshes and model discovery count their own work. The `blocking_waits` family counts a lease, lock, catalog build, watcher drain, or listing that blocked the caller. The `poll_iterations` family counts each recheck after a sleep. The `declared_waits` gauge bounds designed waits per operation, and performance cases require zero polls.
+`blocking_waits` (anything that blocked the caller) and `poll_iterations` (each recheck after a sleep) count against the operation, startup or turn that waits; detached refreshes and model discovery count their own. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
 
 ## Shared test infrastructure
 
@@ -268,18 +274,19 @@ Local verification shares one queue across checkouts and agents
 - **First in, first out per conflict.** Later work passes an earlier waiter only
   when its estimated completion falls before that waiter could start. Work
   without a history of completed runs backfills nothing.
-- **Declared resources, not guesses.** Every catalog stage declares its locks and
-  worker reservation; an undeclared operation holds everything. Locks are
-  inherited by children and survive a parent crash until they exit.
+- **Declared resources, not guesses.** Every stage declares its locks and
+  worker reservation; a `"shared"` resource may declare an integer `ceiling`
+  (>= 2) to cap its grant on larger hosts. Undeclared operations hold the host,
+  and child locks survive a parent crash.
 - **Refuse before admission.** Unsupported selection arguments are rejected
-  before anything is queued ([selection arguments](dev-tasks.md#selection-arguments)).
+  before queuing ([selection arguments](dev-tasks.md#selection-arguments)).
 - **A receipt is the result.** Each requester gets its own receipt and exit
-  status; missing evidence or an interruption is unverified, never passed
+  status; missing evidence or interruption is unverified, never passed
   ([receipts](dev-tasks.md#receipts-retention-and-background-jobs)).
-- **Offline, and no time limits on correctness.** No network route is declared,
-  so a stage that dials is denied. Each run has one limit, which only ends a
-  hang: when it passes, the watchdog makes Go tests print their pending waits
-  before stopping. Advisories describe the queue; they never kill work
+- **Offline, no time limits on correctness.** Dialing is denied. One hang limit
+  governs each run: Go binaries share the remaining `-test.timeout`,
+  `testutil.WaitDeadline` reports before Go stacks, and the watchdog stops
+  leftovers. Advisories never kill work
   ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
 
 ## Hosted admission and qualification
@@ -288,8 +295,10 @@ Each hosted tier proves something the others cannot. Lanes, change areas and
 capacity are declared once in the plan, and
 [`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) maps changed paths to
 lanes. The plan's `impact` section declares area inputs and qualification tooling.
-Admission lanes declare early checks and their input globs in `admission_checks`,
-and `provisions` declares the setup each selected target needs.
+Admission lanes declare early checks in `admission_checks`: each runs when a
+change matches its input globs or, for a check that names a Go `package`, when
+the change reaches that package through Go's resolved imports. `provisions`
+declares the setup each selected target needs.
 
 - **Ready pull request (`fast`)** judges the change against its base: rules,
   budgets, changed coverage and affected tests. It also runs every `ready_drift`

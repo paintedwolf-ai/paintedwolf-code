@@ -172,14 +172,14 @@ func (c *captureTail) next() ([]observability.PerformanceRecord, error) {
 // work waits for the engine's work record of operation.
 func (c *captureTail) work(ctx context.Context, engine *scaleEngine, operation string) (map[string]int64, error) {
 	return c.await(ctx, engine, func(record observability.PerformanceRecord) (map[string]int64, bool) {
-		return record.Work, record.Kind == "work" && record.Operation == operation
+		return record.Work, record.Kind == observability.PerformanceRecordWork && record.Operation == operation
 	})
 }
 
 // gauges waits for a runtime sample whose gauges satisfy ready.
 func (c *captureTail) gauges(ctx context.Context, engine *scaleEngine, ready func(map[string]int64) bool) (map[string]int64, error) {
 	return c.await(ctx, engine, func(record observability.PerformanceRecord) (map[string]int64, bool) {
-		if record.Kind != "runtime" || record.Runtime == nil {
+		if record.Kind != observability.PerformanceRecordRuntime || record.Runtime == nil {
 			return nil, false
 		}
 		return record.Runtime.Gauges, ready(record.Runtime.Gauges)

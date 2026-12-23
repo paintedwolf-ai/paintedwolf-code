@@ -1,48 +1,61 @@
 package protectedpath
 
 import (
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
-// credentialFileGlobs classify credential files. A write to one always reaches
-// the approval gate as a protected subject; overlays cannot remove the class.
-var credentialFileGlobs = []string{
-	"**/.env",
-	"**/.env.*",
-	"**/*.pem",
-	"**/id_rsa*",
-	"**/id_ed25519*",
-	"**/id_ecdsa*",
-	"**/.ssh/*",
-	"**/.aws/**",
-	"**/.kube/**",
-	"**/.config/gcloud/**",
-	"**/.azure/**",
-	"**/.docker/**",
-	"**/.npmrc",
-	"**/.pypirc",
-	"**/.netrc",
-}
-
-// credentialTemplateGlobs identify value-free credential examples.
-var credentialTemplateGlobs = []string{
-	"**/*.example",
-	"**/*.sample",
-	"**/*.template",
-	"**/*.dist",
-	"**/*.example.*",
-	"**/*.sample.*",
+// credentialFileCatalog is the bundled credential-file catalog.
+type credentialFileCatalog struct {
+	Version   int      `yaml:"version"`
+	Files     []string `yaml:"files"`
+	Templates []string `yaml:"templates"`
 }
 
 var (
-	staticRuleSetCompilations   atomic.Int64
-	compiledCredentialFiles     = compileStaticCredentialRules(credentialFileGlobs)
-	compiledCredentialTemplates = compileStaticCredentialRules(credentialTemplateGlobs)
+	credentialFileGlobs, credentialTemplateGlobs = mustLoadCredentialFileCatalog(config.ReadEmbedded)
+	staticRuleSetCompilations                    atomic.Int64
+	compiledCredentialFiles                      = compileStaticCredentialRules(credentialFileGlobs)
+	compiledCredentialTemplates                  = compileStaticCredentialRules(credentialTemplateGlobs)
 )
+
+// mustLoadCredentialFileCatalog reads the embedded catalog. It cannot be
+// overlaid, so a failure is a build defect and stops the process.
+func mustLoadCredentialFileCatalog(read func(config.Rel) ([]byte, error)) (files, templates []string) {
+	raw, err := read(config.CredentialFiles)
+	if err == nil {
+		files, templates, err = parseCredentialFileCatalog(raw)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("protectedpath: credential-file catalog: %v", err))
+	}
+	return files, templates
+}
+
+func parseCredentialFileCatalog(raw []byte) (files, templates []string, err error) {
+	var catalog credentialFileCatalog
+	if err := config.DecodeYAML(raw, &catalog); err != nil {
+		return nil, nil, err
+	}
+	if catalog.Version != 1 {
+		return nil, nil, fmt.Errorf("version %d is not supported", catalog.Version)
+	}
+	if len(catalog.Files) == 0 {
+		return nil, nil, fmt.Errorf("no credential file globs")
+	}
+	for _, glob := range append(slices.Clone(catalog.Files), catalog.Templates...) {
+		if strings.TrimSpace(glob) != glob || glob == "" {
+			return nil, nil, fmt.Errorf("glob %q is empty or padded", glob)
+		}
+	}
+	return catalog.Files, catalog.Templates, nil
+}
 
 func compileStaticCredentialRules(patterns []string) pathglob.RuleSet {
 	staticRuleSetCompilations.Add(1)

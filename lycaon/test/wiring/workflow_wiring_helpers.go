@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,21 +51,23 @@ func WaitWorkflowPhase(t *testing.T, ctx context.Context, mgr *workflow.RunManag
 	})
 }
 
-func activeWorkflowVersion(workflowID string) string {
-	switch workflowID {
-	case "bugbash":
-		return "1.1.0"
-	case "recon-pack":
-		return "1.0.1"
-	default:
-		return "1.0.0"
+// activeWorkflowVersion returns the newest version the harness catalog lets a
+// new run start; sealed archive versions are retired.
+func activeWorkflowVersion(t *testing.T, h *Harness, workflowID string) string {
+	t.Helper()
+	for _, manifest := range h.Workflows.Manager.Resolver.Overlay.List() {
+		if manifest.ID == workflowID && !manifest.Retired {
+			return manifest.Version
+		}
 	}
+	t.Fatalf("workflow %s has no startable version", workflowID)
+	return ""
 }
 
 func startTopologyWorkflowRun(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, workflowID string) *api.WorkflowRun {
 	t.Helper()
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(workflowID),
+		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(t, h, workflowID),
 	})
 	testutil.FailErr(t, "StartHuman "+workflowID, err)
 	return run
@@ -167,7 +170,7 @@ func scaffoldTopologyOutput(t *testing.T, mgr *workflow.RunManager, runID, stage
 func startWorkflowRunAt(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, workflowID, wantPhase string) *api.WorkflowRun {
 	t.Helper()
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(workflowID),
+		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(t, h, workflowID),
 	})
 	testutil.FailErr(t, "StartHuman "+workflowID, err)
 	if run.CurrentPhase != wantPhase {
@@ -251,21 +254,33 @@ func appendSucceededReviewAgent(t *testing.T, h *Harness, ctx context.Context, s
 	t.Helper()
 	task := api.WorkerTask{
 		ID: uuid.NewString(), ParentSessionID: sess.ID, AgentType: agent, Prompt: "review " + agent, Brief: "review " + agent,
-		Status: api.WorkerStatusPending, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
+		Status: api.WorkerStatusHeld, SpawnReason: api.SpawnReasonHumanRequest, Scope: &api.TaskScope{Mode: "read"},
 	}
 	testutil.FailErr(t, "bind reviewer "+agent, h.Workflows.Manager.Fanout.BindWorkflowTask(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}, workID, &task))
 	testutil.FailErr(t, "enqueue defaults "+agent, worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath}, worker.DefaultWorkersConfig()))
-	workerID, err := h.Workers.Queue.Enqueue(ctx, task)
+	jobID, err := h.Workers.Queue.Enqueue(ctx, task)
 	testutil.FailErr(t, "enqueue "+agent, err)
 	child, err := h.Store.Sessions.CreateChild(ctx, sess, api.SpawnChildRequest{AgentType: agent, Prompt: "review " + agent})
 	testutil.FailErr(t, "CreateChild "+agent, err)
-	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, workerID, child.ID))
-	completeQueuedFixtureWork(t, h, ctx, sess.ProjectID, workerID)
+	testutil.FailErr(t, "link "+agent, h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
+	reviewer, err := h.Workers.Records.CreateWorker(ctx, actor, workerrecords.Op{ID: "review-worker:" + jobID}, workerrecords.WorkerSpec{
+		AgentType: agent, ScopeMode: workerrecords.ScopeRead, ChildSessionID: child.ID,
+		Charter:       api.WorkerTaskCharter{Goal: task.Brief},
+		WorkflowRunID: task.WorkflowRunID, WorkflowPhase: task.WorkflowPhase, WorkflowWorkID: task.WorkflowWorkID,
+	})
+	testutil.FailErr(t, "record reviewer "+agent, err)
+	_, err = h.Workers.Records.AdmitRound(ctx, actor, workerrecords.Op{ID: "review-round:" + jobID}, reviewer.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal),
+	})
+	testutil.FailErr(t, "admit review round "+agent, err)
+	testutil.FailErr(t, "release review round "+agent, h.Workers.Queue.ReleaseAdmitted(ctx, jobID))
+	completeQueuedFixtureWork(t, h, ctx, sess.ProjectID, jobID)
 	testutil.FailErr(t, "AppendMessages "+agent, h.Store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 		Role: api.MessageRoleTool,
 		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID:       workerID,
+			WorkerID:       jobID,
 			ChildSessionID: child.ID,
 			AgentType:      agent,
 			Status:         api.WorkerSummaryStatusComplete,

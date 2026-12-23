@@ -1,10 +1,13 @@
 package hitl
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
@@ -21,7 +24,7 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 	}
 	req := CheckpointRequest{
 		SessionID: "session-1", ToolCallID: "call-1",
-		SocketCapability: &SocketCapability{Targets: []SocketCapabilityTarget{{
+		Payload: &SocketCapability{Targets: []SocketCapabilityTarget{{
 			ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock",
 		}}},
 		GrantOffers: []ApprovalGrantOffer{{
@@ -37,7 +40,7 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 			}}},
 		}},
 	}
-	options := socketApprovalOptions(req, action)
+	options := socketApprovalOptions(req, PayloadAs[*SocketCapability](req.Payload), action)
 	if len(options) != 2 {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
@@ -56,7 +59,7 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 	}
 	req := CheckpointRequest{
 		SessionID: "session-1", ToolCallID: "call-1",
-		DirectIPCapability: &DirectIPCapability{ActionDigest: lease.ActionDigest},
+		Payload: &DirectIPCapability{ActionDigest: lease.ActionDigest},
 		GrantOffers: []ApprovalGrantOffer{{
 			ID: "direct-task", Rung: ApprovalRungChat, Scope: ApprovalGrantScopeChat,
 			Title: TitleAllowForThisChat, Coverage: "direct network",
@@ -70,7 +73,7 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 			}}},
 		}},
 	}
-	options, err := directIPApprovalOptions(req)
+	options, err := directIPApprovalOptions(req, PayloadAs[*DirectIPCapability](req.Payload))
 	testutil.FailErr(t, "directIPApprovalOptions", err)
 	if len(options) != 2 {
 		t.Fatalf("options = %d, want once and task", len(options))
@@ -93,5 +96,83 @@ func TestSecretEvidenceLabelKeysOnTheRuleID(t *testing.T) {
 	}
 	if detected == provenanceOnly {
 		t.Fatalf("detector label dropped its rule title: %q", detected)
+	}
+}
+
+type undeclaredPayload struct{}
+
+func (undeclaredPayload) approvalPayload() {}
+
+func TestApprovalPlanRefusesAnUndeclaredPayload(t *testing.T) {
+	action := ProposedAction{Invocation: ActionInvocation{Tool: "command"}, Scope: ActionScope{SessionID: "session-1"}}
+	_, err := CompileCheckpointApprovalPlan(CheckpointRequest{
+		SessionID: "session-1", ToolCallID: "call-1", ProposedAction: &action,
+		Decision: &gate.Decision{}, Payload: undeclaredPayload{},
+	})
+	if !errors.Is(err, errUndeclaredApprovalPayload) {
+		t.Fatal("an undeclared approval payload compiled")
+	}
+}
+
+func TestCompileCheckpointApprovalPlanExecutionCapabilities(t *testing.T) {
+	cases := []struct {
+		name        string
+		contained   Contained
+		wantSubject ApprovalSubjectKind
+		wantTarget  api.ApprovalTargetKind
+	}{
+		{
+			name:        "host_execution",
+			contained:   Contained{HostExecution: true},
+			wantSubject: ApprovalSubjectHostExecution,
+			wantTarget:  api.ApprovalTargetKindHostExecution,
+		},
+		{
+			name:        "process_control",
+			contained:   Contained{ProcessControl: true, FSJailed: true},
+			wantSubject: ApprovalSubjectProcessControl,
+			wantTarget:  api.ApprovalTargetKindProcessControl,
+		},
+		{
+			name:        "credential_store",
+			contained:   Contained{CredentialStore: true, FSJailed: true},
+			wantSubject: ApprovalSubjectCredentialStore,
+			wantTarget:  api.ApprovalTargetKindCredentialStore,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := CheckpointRequest{
+				SessionID:  "session-1",
+				ToolCallID: "call-1",
+				Decision: &gate.Decision{
+					Primary: api.GateCapabilityWidening,
+					Posture: gate.PostureStrict,
+					Cited: []gate.Fact{{
+						Gate:   api.GateCapabilityWidening,
+						Key:    gate.ExecutionBoundaryFact,
+						Value:  tc.name,
+						Source: "boundary",
+					}},
+				},
+				ProposedAction: &ProposedAction{
+					Invocation:   ActionInvocation{Tool: "command"},
+					Presentation: ActionPresentation{Command: "git status"},
+					Scope:        ActionScope{SessionID: "session-1"},
+					Execution:    ActionExecution{Contained: tc.contained},
+				},
+			}
+			plan, err := CompileCheckpointApprovalPlan(req)
+			testutil.FailErr(t, "CompileCheckpointApprovalPlan", err)
+			if plan.Subject.Kind != tc.wantSubject {
+				t.Fatalf("Subject.Kind = %q, want %q", plan.Subject.Kind, tc.wantSubject)
+			}
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Kind != tc.wantTarget {
+				t.Fatalf("Subject.Targets = %+v, want single target kind %q", plan.Subject.Targets, tc.wantTarget)
+			}
+			if plan.Presentation.AllowLine != ExecutionAllowLine {
+				t.Fatalf("AllowLine = %q, want %q", plan.Presentation.AllowLine, ExecutionAllowLine)
+			}
+		})
 	}
 }

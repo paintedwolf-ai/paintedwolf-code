@@ -33,13 +33,14 @@ func TransportFaultError(providerID, model string, fault Fault, attempts int) er
 			attempts = fault.Delivery.Attempts
 		}
 		return &failure.ProviderSilentError{
-			ProviderID: providerID,
-			Model:      model,
-			Attempts:   attempts,
-			Silence:    fault.Elapsed,
-			Writes:     fault.Delivery.Writes,
-			Elapsed:    fault.Delivery.Elapsed,
-			Cause:      fault.Err,
+			ProviderID:        providerID,
+			Model:             model,
+			Attempts:          attempts,
+			Silence:           fault.Elapsed,
+			Writes:            fault.Delivery.Writes,
+			UncertainDelivery: fault.Delivery.Writes > 0,
+			Elapsed:           fault.Delivery.Elapsed,
+			Cause:             fault.Err,
 		}
 	}
 	return &failure.ProviderUnreachableError{ProviderID: providerID, Model: model, Attempts: attempts, Cause: fault.Err}

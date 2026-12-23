@@ -51,12 +51,11 @@ var prompts = []invariants.Invariant{{
 	Name:    "tool-handlers-do-not-mark-their-own-output",
 	Anchors: []invariants.Anchor{invariants.Func("internal/datamark", "Frame")},
 	Check: func(r *invariants.Run) {
+		frame := invariants.Identity{Pkg: datamarkPkg, Name: "Frame"}
 		for _, f := range r.GoFiles(invariants.Production, "internal/webresearch", "internal/mcp", "internal/tools") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, pkg, name string) {
-				if pkg == datamarkPkg && name == "Frame" {
-					r.ReportAt(call.Pos(), "a tool handler marks its own output; marking belongs to the message seam")
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "a tool handler marks its own output; marking belongs to the message seam")
+			}, frame)
 		}
 	},
 }, {
@@ -81,12 +80,15 @@ var prompts = []invariants.Invariant{{
 	Anchors: stablePrefixAnchors(),
 	Check: func(r *invariants.Run) {
 		scan := func(f *invariants.GoFile, fn *ast.FuncDecl) {
-			f.Calls(fn.Body, func(call *ast.CallExpr, pkg, name string) {
+			r.Calls(f, fn.Body, func(call *ast.CallExpr, id invariants.Identity) {
+				if id.Recv != "" {
+					return
+				}
 				switch {
-				case pkg == "math/rand" || pkg == "math/rand/v2" || pkg == "crypto/rand",
-					pkg == "time" && (name == "Now" || name == "Since"),
-					pkg == "github.com/google/uuid" && strings.HasPrefix(name, "New"):
-					r.ReportAt(call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, pkg, name)
+				case id.Pkg == "math/rand" || id.Pkg == "math/rand/v2" || id.Pkg == "crypto/rand",
+					id.Pkg == "time" && (id.Name == "Now" || id.Name == "Since"),
+					id.Pkg == "github.com/google/uuid" && strings.HasPrefix(id.Name, "New"):
+					r.ReportAt(call.Pos(), "%s calls %s.%s on the stable prefix", fn.Name.Name, id.Pkg, id.Name)
 				}
 			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -110,11 +112,8 @@ var prompts = []invariants.Invariant{{
 
 func surfaceLiteralFiles() []invariants.Exemption {
 	files := []string{
-		"internal/coordinator/surface/profile.go",
 		"internal/coordinator/surface/envelope.go",
-		"internal/coordinator/surface/execution_mode_state.go",
 		"internal/coordinator/assembly/prompt_dump.go",
-		"internal/coordinator/promptloop/run_stages.go",
 	}
 	out := make([]invariants.Exemption, 0, len(files))
 	for _, file := range files {
@@ -146,12 +145,15 @@ var promptInputs = []invariants.Invariant{{
 	Name:    "prompt-rendering-has-no-wall-clock-calls",
 	Anchors: []invariants.Anchor{invariants.Package("internal/prompts")},
 	Check: func(r *invariants.Run) {
+		wallClockTargets := []invariants.Identity{
+			{Pkg: "time", Name: "Now"},
+			{Pkg: "time", Name: "Since"},
+			{Pkg: "time", Name: "Until"},
+		}
 		for _, f := range r.GoFiles(invariants.Production, "internal/prompts") {
-			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "time" && (name == "Now" || name == "Since" || name == "Until") {
-					r.ReportAt(sel.Pos(), "time.%s on the prompt render path; take the time as a parameter", name)
-				}
-			})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "time.%s on the prompt render path; take the time as a parameter", ref.Object.Name)
+			}, wallClockTargets...)
 		}
 	},
 }, {
@@ -161,7 +163,9 @@ var promptInputs = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Package("internal/workerplan"), invariants.Package("internal/workertopology")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal/workerplan", "internal/workertopology") {
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			// Match by callee name so calls through local session interfaces are
+			// caught alongside direct *Service calls.
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "SpawnChild" || name == "Prompt" {
 					r.ReportAt(call.Pos(), "calls %s on sessions directly", name)
 				}
@@ -176,7 +180,7 @@ var promptInputs = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		for _, rel := range synthesisEvidenceFiles {
 			f := r.GoFile(rel)
-			f.Calls(f.Syntax(), func(call *ast.CallExpr, _, _ string) {
+			invariants.CallExprs(f.Syntax(), func(call *ast.CallExpr) {
 				if name := invariants.CalleeName(call); name == "Summarize" || name == "Compact" {
 					r.ReportAt(call.Pos(), "%s on the worker union", name)
 				}
@@ -204,12 +208,15 @@ var workflowVersion = []invariants.Invariant{{
 						r.ReportAt(node.Pos(), "switches on a workflow version")
 					}
 				case *ast.CallExpr:
-					if isProhibitedVersionFunc(f, node.Fun) {
-						for _, arg := range node.Args {
-							if isWorkflowVersionExpr(arg) {
-								r.ReportAt(node.Pos(), "parses or matches a workflow version")
-							}
+					hasVersionArg := false
+					for _, arg := range node.Args {
+						if isWorkflowVersionExpr(arg) {
+							hasVersionArg = true
+							break
 						}
+					}
+					if hasVersionArg && isProhibitedVersionFunc(r, f, node.Fun) {
+						r.ReportAt(node.Pos(), "parses or matches a workflow version")
 					}
 				}
 				return true
@@ -226,15 +233,18 @@ func isVersionUseExempt(f *invariants.GoFile) bool {
 	return strings.Contains("/"+f.Dir+"/", "/eval/") || strings.Contains("/"+f.Dir+"/", "/timelinearchive/")
 }
 
-func isProhibitedVersionFunc(f *invariants.GoFile, fun ast.Expr) bool {
-	pkg, name, ok := f.Qualified(fun)
+func isProhibitedVersionFunc(r *invariants.Run, f *invariants.GoFile, fun ast.Expr) bool {
+	if _, ok := ast.Unparen(fun).(*ast.SelectorExpr); !ok {
+		return false
+	}
+	id, ok := r.Qualified(f, fun)
 	if !ok {
 		return false
 	}
-	if pkg == "strings" {
-		return contains([]string{"HasPrefix", "HasSuffix", "Contains", "EqualFold", "Split", "CutPrefix", "CutSuffix"}, name)
+	if id.Pkg == "strings" {
+		return contains([]string{"HasPrefix", "HasSuffix", "Contains", "EqualFold", "Split", "CutPrefix", "CutSuffix"}, id.Name)
 	}
-	return strings.Contains(strings.ToLower(pkg), "semver")
+	return strings.Contains(strings.ToLower(id.Pkg), "semver")
 }
 
 // comparesWorkflowVersion reports an equality or ordering comparison on a

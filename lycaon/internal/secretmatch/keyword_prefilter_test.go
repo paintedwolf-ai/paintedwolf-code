@@ -18,7 +18,7 @@ import (
 
 func catalogKeywords(t *testing.T) []string {
 	t.Helper()
-	_, cfg, _, err := buildMatcherTemplate(Bundled())
+	_, cfg, _, err := buildMatcherTemplate(bundledUnits(t))
 	testutil.FailErr(t, "build bundled config", err)
 	return slices.Sorted(maps.Keys(cfg.Keywords))
 }

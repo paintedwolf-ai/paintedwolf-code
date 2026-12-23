@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -39,7 +40,7 @@ func usageStatus(streams commandprogram.Streams, status int, lines ...string) (t
 			return ownerFailure(err), err
 		}
 	}
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func environmentMap(entries []string) map[string]string {
@@ -60,7 +61,7 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogra
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), argvRejection(spec, err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(spec, err)
 		}
 		plan := commandprogram.TimeoutPlan{Signal: commandprogram.Signal{Name: "TERM", Number: 15}, PreserveStatus: len(bound.Options("--preserve-status")) > 0}
 		if option, ok := bound.Last("-s"); ok {
@@ -108,7 +109,7 @@ func nohupOperation(spec toolcontract.CommandSpecification, nested commandprogra
 		inner := prefixedCommand(spec.Name, bound)
 		if len(inner) > 0 {
 			if redirect, ok := nohupOutputRedirect(request.Statement); ok {
-				return nil, toolrejection.RejectInvalidArguments("COMMAND_OPTION_UNSUPPORTED", map[string]any{
+				return nil, toolrejection.RejectInvalidArguments(policycode.CommandOptionUnsupported, map[string]any{
 					"command": spec.Name, "word": "nohup.out", "expected_form": spec.Argv,
 					"source_start_byte": redirect.Span.StartByte, "source_end_byte": redirect.Span.EndByte, "source_line": redirect.Span.Line, "source_column": redirect.Span.Column,
 				})

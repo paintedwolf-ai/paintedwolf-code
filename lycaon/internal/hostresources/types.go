@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -92,6 +93,22 @@ const (
 	ConnectionDynamic          ConnectionMode = "dynamic"
 	ConnectionCredentialStore  ConnectionMode = "credential_store"
 )
+
+// ElevatedAccessEffect returns the elevated-access descriptor implied by this
+// connection mode, if any.
+func (m ConnectionMode) ElevatedAccessEffect() (api.ElevatedAccessEffect, bool) {
+	switch m {
+	case ConnectionLocalService:
+		return api.ElevatedAccessEffectLocalService, true
+	case ConnectionDirectIP:
+		return api.ElevatedAccessEffectDirectNetwork, true
+	case ConnectionNone, ConnectionProxy, ConnectionSOCKS,
+		ConnectionBaselineLoopback, ConnectionDynamic, ConnectionCredentialStore:
+		return "", false
+	default:
+		return "", false
+	}
+}
 
 // LocalServiceTransport is the substrate selected by one platform
 // realization. It is never projected into prompts as authority.

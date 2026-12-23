@@ -5,18 +5,18 @@ package secretmatch
 // httpArguments derives from the x-paintedwolf-egress declarations in the http_request tool schema.
 var httpArguments = httpArgumentNode{children: map[string]httpArgumentNode{
 	"auth": {children: map[string]httpArgumentNode{
-		"password": {part: httpArgumentHead, when: &httpArgumentCondition{sibling: "scheme", equals: "basic"}},
+		"password": {part: httpArgumentHead, secretSlot: true, when: &httpArgumentCondition{sibling: "scheme", equals: "basic"}},
 		"scheme":   {part: httpArgumentExempt},
 		"token":    {part: httpArgumentHead, when: &httpArgumentCondition{sibling: "scheme", equals: "bearer"}},
-		"username": {part: httpArgumentHead, when: &httpArgumentCondition{sibling: "scheme", equals: "basic"}},
+		"username": {part: httpArgumentHead, secretSlot: true, when: &httpArgumentCondition{sibling: "scheme", equals: "basic"}},
 	}},
 	"body_form": {items: true, children: map[string]httpArgumentNode{
 		"name":  {part: httpArgumentBody},
-		"value": {part: httpArgumentBody},
+		"value": {part: httpArgumentBody, secretSlot: true},
 	}},
-	"body_json":          {part: httpArgumentBody},
+	"body_json":          {part: httpArgumentBody, secretSlot: true},
 	"body_path":          {part: httpArgumentExempt},
-	"body_text":          {part: httpArgumentBody},
+	"body_text":          {part: httpArgumentBody, secretSlot: true},
 	"capability_request": {part: httpArgumentExempt},
 	"capture_tokens":     {part: httpArgumentExempt},
 	"cookie_jar":         {part: httpArgumentExempt},
@@ -29,7 +29,7 @@ var httpArguments = httpArgumentNode{children: map[string]httpArgumentNode{
 	}},
 	"headers": {items: true, children: map[string]httpArgumentNode{
 		"name":  {part: httpArgumentHead},
-		"value": {part: httpArgumentHead},
+		"value": {part: httpArgumentHead, secretSlot: true},
 	}},
 	"host_header": {part: httpArgumentHead},
 	"method":      {part: httpArgumentExempt},

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -295,6 +296,8 @@ type zeroEntropy struct{}
 
 func (z zeroEntropy) Reader() io.Reader { return z }
 
+func (zeroEntropy) ScratchDirSeed() uint64 { return 0 }
+
 func (zeroEntropy) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
@@ -302,7 +305,7 @@ func (zeroEntropy) Read(p []byte) (int, error) {
 
 func TestNativeQual_PairedDenialAndFuelControls(t *testing.T) {
 	svc := newNativeQualService(t, "")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("paired_denial_blocked_txt_native_vs_wazero_control", func(t *testing.T) {
 		ctrlBackend := platformWazeroControlBackend()
@@ -333,7 +336,7 @@ except OSError as e:
 					}
 					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},
-				Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+				Limits: pythonruntime.ResourceLimits{Timeout: testutil.WaitTimeout(t)},
 			})
 			contractcheck.FailErr(t, "execute denied open "+label, err)
 			if resp.Backend != wantBackend {
@@ -391,7 +394,7 @@ except OSError as e:
 					RawArgs: map[string]any{"code": code},
 					CallID:  "call-fuel-" + label, Actor: "coordinator", View: "primary", Surface: "agent", Roots: roots,
 					Env:    map[string]string{"PYTHONHASHSEED": "0"},
-					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: 60 * time.Second},
+					Limits: pythonruntime.ResourceLimits{MaxGuestWork: maxFuel, Timeout: testutil.WaitTimeout(t)},
 				}
 			}
 			measure, err := detSvc.ExecuteTool(ctx, baseReq(portablepython.DefaultMaxGuestWork))
@@ -409,7 +412,7 @@ except OSError as e:
 
 			oneBelow, err := detSvc.ExecuteTool(ctx, baseReq(exact-1))
 			contractcheck.FailErr(t, "execute one unit below fuel boundary "+label, err)
-			if oneBelow.CleanCompletion || oneBelow.Stop == nil || oneBelow.Stop.Code != pythonruntime.StopWorkLimitExceeded {
+			if oneBelow.CleanCompletion || oneBelow.Stop == nil || oneBelow.Stop.Code != policycode.PythonWorkLimitExceeded {
 				t.Fatalf("%s: expected StopWorkLimitExceeded at fuel=%d, got clean=%v stop=%+v", label, exact-1, oneBelow.CleanCompletion, oneBelow.Stop)
 			}
 			t.Logf("%s (%s): exact_fuel=%d (pass at %d, StopWorkLimitExceeded at %d)", label, detSvc.RuntimeInfo().Backend, exact, exact, exact-1)
@@ -437,7 +440,7 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 			Limits: pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "cancel pure CPU loop", err)
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopCancelled {
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("expected StopCancelled, got clean=%v stop=%+v", resp.CleanCompletion, resp.Stop)
 		}
 	})

@@ -61,7 +61,6 @@ def _validate_against_reference(
     ref_entries: list[WalkEntry],
     scope_prefix: str,
     boundary_dirs: set[str],
-    nested_checkouts: set[str],
 ) -> list[str]:
     """Validate one survey/repo-map payload independently against the reference walk."""
     issues: list[str] = []
@@ -96,9 +95,6 @@ def _validate_against_reference(
         for bdir in boundary_dirs:
             if norm.startswith(bdir + "/"):
                 issues.append(f"{label} descended into boundary dir {bdir!r}: {raw_p!r}")
-        for nrepo in nested_checkouts:
-            if norm.startswith(nrepo + "/"):
-                issues.append(f"{label} descended into nested checkout {nrepo!r}: {raw_p!r}")
         # If snapshot names a concrete path, it must exist in the reference walk (or be a parent dir of one).
         if norm != "." and norm not in ref_all:
             if not any(r.startswith(norm + "/") for r in ref_all):
@@ -121,12 +117,8 @@ def evaluate_g02_pair(
     issues: list[str] = []
 
     ref_file_count = sum(1 for e in ref_entries if e.kind == "file")
+    # The reference walk marks both configured boundaries and nested checkouts.
     boundary_dirs = {e.path for e in ref_entries if e.kind == "dir" and e.boundary}
-    nested_checkouts = {
-        e.path
-        for e in ref_entries
-        if e.kind == "dir" and e.boundary and e.path not in {"node_modules", "build", "dist", "target", ".git", "__pycache__", ".venv", ".cache"}
-    }
 
     if s_json is None:
         issues.append(f"survey_repo returned non-JSON or missing bundle (outcome={survey_call.outcome})")
@@ -175,7 +167,6 @@ def evaluate_g02_pair(
                 ref_entries=ref_entries,
                 scope_prefix=scope_prefix,
                 boundary_dirs=boundary_dirs,
-                nested_checkouts=nested_checkouts,
             )
         )
         issues.extend(
@@ -185,7 +176,6 @@ def evaluate_g02_pair(
                 ref_entries=ref_entries,
                 scope_prefix=scope_prefix,
                 boundary_dirs=boundary_dirs,
-                nested_checkouts=nested_checkouts,
             )
         )
 

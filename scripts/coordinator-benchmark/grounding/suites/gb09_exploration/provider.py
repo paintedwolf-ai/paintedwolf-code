@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 from urllib.parse import urlsplit
 
+from harness_requests import select_model
 from grounding.sidecar_driver import SidecarSessionClient
 
 from .spend import MODEL, PROVIDER_ID
@@ -65,11 +66,7 @@ def configure_fireworks(
     configured = [row for row in providers if row["id"] == PROVIDER_ID]
     if len(configured) != 1 or configured[0].get("base_url") != base_url:
         raise RuntimeError("The configured Fireworks route is not the admitting loopback transport.")
-    selection = {"provider_id": PROVIDER_ID, "model": MODEL}
-    policy = {
-        "coordinator": selection, "lite": selection,
-        "agent_pool": {"selection": "first", "models": [selection]},
-    }
+    policy = select_model({}, PROVIDER_ID, MODEL)
     client.request("/v1/settings/model-policy", policy, method="PATCH")
     resolved = client.request("/v1/settings/model-policy?effective=true")
     if any(resolved.get(field) != value for field, value in policy.items()):

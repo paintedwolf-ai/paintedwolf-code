@@ -1,19 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  activeElementInFocusRegion,
-  cycleFocusRegion,
-  FOCUS_REGION_IDS,
-  focusRegion,
-  focusRegionContainsActive,
-  isFocusRegionMounted,
-  isRegionEntry,
-  mountedFocusRegions,
-  regionEntryTarget,
-  registerFocusRegion,
-  releaseFocusRegion,
-  resetFocusRegionsForTests,
-} from "./focus-region.ts";
+import { activeElementInFocusRegion, cycleFocusRegion, focusRegion, focusRegionContainsActive, isFocusRegionMounted, isRegionEntry, mountedFocusRegions, regionEntryTarget, registerFocusRegion, releaseFocusRegion, resetFocusRegionsForTests } from "./focus-region.ts";
 import {
   resolveKeymap,
   DEFAULT_NAV_LEADER_CHORDS,
@@ -37,6 +24,7 @@ import {
 } from "../contributions/stock-frame-test.ts";
 import { STOCK_FRAME } from "../contributions/stock-frame.generated.ts";
 import { resetContributionStoreForTest } from "../contributions/contribution-store.ts";
+import { FOCUS_REGION_IDS } from "../../shared/shell-vocabulary.generated.ts";
 
 const BASE: ShellFactState = {
   ...ALL_SHELL_FACTS,

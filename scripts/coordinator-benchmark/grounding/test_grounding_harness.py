@@ -2364,8 +2364,11 @@ class TestDecision008And009RunnerAndProbes(unittest.TestCase):
             trace = pathlib.Path(tmp) / "sidecar.log"
             trace.write_text(lldb_log, encoding="utf-8")
             conn = sqlite3.connect(str(db))
-            conn.execute("CREATE TABLE messages (id TEXT, session_id TEXT, grounding_json TEXT)")
-            conn.execute("CREATE TABLE event_outbox (id TEXT, session_id TEXT, payload_json TEXT)")
+            conn.execute(
+                "CREATE TABLE messages (id TEXT, session_id TEXT, grounding_json TEXT, "
+                "workflow_feedback_json TEXT, host_signal_id TEXT, kind TEXT)"
+            )
+            conn.execute("CREATE TABLE event_outbox (event_id TEXT, session_id TEXT, data_json TEXT)")
             conn.execute(
                 "INSERT INTO event_outbox VALUES (?, ?, ?)",
                 ("ev-77", sid_a, json.dumps({"code": "MID_TURN_NOTE_HANDLE_UNGROUND"})),

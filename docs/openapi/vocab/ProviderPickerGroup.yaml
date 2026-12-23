@@ -1,0 +1,13 @@
+name: ProviderPickerGroup
+description: >-
+  Where instances of a provider kind sit in provider and model pickers.
+  Each kind in provider-kinds.yaml declares one.
+go_const_prefix: ProviderPickerGroup
+go_file: provider_picker_group.generated.go
+values:
+  - id: local
+    comment: Runs on this computer or the person's own network.
+  - id: cloud
+    comment: A hosted service.
+  - id: custom
+    comment: An endpoint the person describes.

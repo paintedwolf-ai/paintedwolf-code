@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -49,7 +50,7 @@ func TestCheckDoomLoopUsesRejectFormatter(t *testing.T) {
 				if ferr != nil {
 					return nil, ferr
 				}
-				return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+				return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 			},
 		},
 		Closeout: CloseoutDeps{
@@ -155,6 +156,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 			DoomLoop: guard,
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 				enriched := enricher.Enrich(t.Context(), guidance.EnrichInput{
 					SessionID: sess.ID,
@@ -227,9 +229,10 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 			// The banner carries the gate refusal.,
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, raised guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 				return output + "\n\n>>> Tool feedback\nGate blocked\nCode: WORKFLOW_GATE_BLOCKED",
-					raised.WithCode("WORKFLOW_GATE_BLOCKED").WithOutcome(api.ToolResultOutcomeRejected)
+					raised.WithCode(policycode.WorkflowGateBlocked).WithOutcome(api.ToolResultOutcomeRejected)
 			},
 		},
 	})
@@ -333,6 +336,7 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)},
 		},
 	})
@@ -342,30 +346,30 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name         string
-		code         string
+		code         policycode.Code
 		deferred     []string
 		offered      []string
 		recovery     string
 		wantRecovery bool
 	}{
-		{"deferred loading offered", "TOOL_NOT_OFFERED", []string{"command"}, []string{"request_tools"}, "request_tools", true},
-		{"deferred loading unavailable", "TOOL_NOT_OFFERED", []string{"command"}, []string{"read"}, "request_tools", false},
-		{"unavailable name with alternatives", "TOOL_NOT_OFFERED", []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
-		{"alternatives without loader", "TOOL_NOT_OFFERED", []string{"task"}, []string{"read"}, "request_tools", false},
-		{"unavailable name", "TOOL_NOT_OFFERED", nil, []string{"request_tools"}, "request_tools", false},
-		{"worker completion", "TOOL_INVOKE_PROSE_TURN", nil, []string{"complete_leg"}, "complete_leg", true},
-		{"coordinator completion", "TOOL_INVOKE_PROSE_TURN", nil, []string{}, "complete_leg", false},
+		{"deferred loading offered", policycode.ToolNotOffered, []string{"command"}, []string{"request_tools"}, "request_tools", true},
+		{"deferred loading unavailable", policycode.ToolNotOffered, []string{"command"}, []string{"read"}, "request_tools", false},
+		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
+		{"alternatives without loader", policycode.ToolNotOffered, []string{"task"}, []string{"read"}, "request_tools", false},
+		{"unavailable name", policycode.ToolNotOffered, nil, []string{"request_tools"}, "request_tools", false},
+		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"complete_leg"}, "complete_leg", true},
+		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "complete_leg", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred)}}, tc.code, nil)
-			if reject.Code() != tc.code || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
+			if reject.Code().String() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
 				t.Fatalf("pre-executor refusal lost decision: %+v", reject)
 			}
 			if strings.Contains(reject.Copy["fix"], tc.recovery) != tc.wantRecovery {
 				t.Fatalf("recovery disagrees with offered tools %v: %s", tc.offered, reject.Copy["fix"])
 			}
-			if tc.code == "TOOL_NOT_OFFERED" {
+			if tc.code == policycode.ToolNotOffered {
 				data := toolrejection.AsToolReject(reject).Data
 				if got, _ := data["offered_tools"].([]string); !slices.Equal(got, tc.offered) || !strings.Contains(reject.Copy["why"], strings.Join(tc.offered, ", ")) {
 					t.Fatalf("offered inventory disagrees with request %v: %v", tc.offered, reject.Copy)
@@ -387,7 +391,7 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 					t.Fatalf("unavailable tool has loading remedy: %v", refusalNextCalls(reject))
 				}
 			}
-			rule, _ := rules.Get(tc.code)
+			rule, _ := rules.Get(tc.code.String())
 			if count := pipeline.Counters().Get(sess.ID, rule.Qualified(), oar.CounterFire); count != 1 {
 				t.Fatalf("rejection occurrences = %d", count)
 			}
@@ -408,7 +412,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Tools: ToolsDeps{BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)}},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode, BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)}},
 	})
 	for _, tc := range []struct {
 		name, tool, surfaceID, parent string
@@ -424,8 +428,8 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: tc.tool}, tools.ToolContext{
 				Identity: tools.InvocationIdentity{Agent: "coordinator"},
 				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"recall"})},
-			}, "TOOL_NOT_OFFERED", nil)
-			if reject.Code() != "TOOL_NOT_OFFERED" || reject.Copy == nil {
+			}, policycode.ToolNotOffered, nil)
+			if reject.Code() != policycode.ToolNotOffered || reject.Copy == nil {
 				t.Fatalf("refusal = %+v", reject)
 			}
 			if got := strings.Contains(reject.Copy["fix"], "Write the update as assistant text"); got != tc.want {

@@ -1,0 +1,104 @@
+# Product support for registered tree-sitter grammars, by grammar name.
+#
+# structural_navigation: editor navigation, structural search and the
+#   STRUCTURAL_LANG_UNKNOWN roster offer the grammar.
+# embedded_scripts: the grammar's documents carry inline scripts, so an
+#   outline that finds only markup also runs the regex definition pass.
+#
+# A name the grammar registry does not hold, a repeated name, or an entry
+# with no property is refused at load.
+grammars:
+  - name: apex
+    structural_navigation: true
+  - name: astro
+    embedded_scripts: true
+  - name: bash
+    structural_navigation: true
+  - name: c
+    structural_navigation: true
+  - name: c_sharp
+    structural_navigation: true
+  - name: cairo
+    structural_navigation: true
+  - name: circom
+    structural_navigation: true
+  - name: clojure
+    structural_navigation: true
+  - name: commonlisp
+    structural_navigation: true
+  - name: cpp
+    structural_navigation: true
+  - name: dart
+    structural_navigation: true
+  - name: dockerfile
+    structural_navigation: true
+  - name: elixir
+    structural_navigation: true
+  - name: go
+    structural_navigation: true
+  - name: groovy
+    structural_navigation: true
+  - name: hack
+    structural_navigation: true
+  - name: hcl
+    structural_navigation: true
+  - name: html
+    structural_navigation: true
+    embedded_scripts: true
+  - name: java
+    structural_navigation: true
+  - name: javascript
+    structural_navigation: true
+  - name: json
+    structural_navigation: true
+  - name: jsonnet
+    structural_navigation: true
+  - name: julia
+    structural_navigation: true
+  - name: kotlin
+    structural_navigation: true
+  - name: lua
+    structural_navigation: true
+  - name: move
+    structural_navigation: true
+  - name: ocaml
+    structural_navigation: true
+  - name: perl
+    structural_navigation: true
+  - name: php
+    structural_navigation: true
+  - name: powershell
+    structural_navigation: true
+  - name: promql
+    structural_navigation: true
+  - name: proto
+    structural_navigation: true
+  - name: python
+    structural_navigation: true
+  - name: ql
+    structural_navigation: true
+  - name: r
+    structural_navigation: true
+  - name: ruby
+    structural_navigation: true
+  - name: rust
+    structural_navigation: true
+  - name: scala
+    structural_navigation: true
+  - name: scheme
+    structural_navigation: true
+  - name: solidity
+    structural_navigation: true
+  - name: svelte
+    embedded_scripts: true
+  - name: swift
+    structural_navigation: true
+  - name: typescript
+    structural_navigation: true
+  - name: vue
+    structural_navigation: true
+    embedded_scripts: true
+  - name: xml
+    structural_navigation: true
+  - name: yaml
+    structural_navigation: true

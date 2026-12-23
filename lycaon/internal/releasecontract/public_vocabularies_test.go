@@ -15,7 +15,7 @@ func publicVocabularyFixture() treeRelease {
 		packsRoot + "/painted-wolf/themes/contributions/themes/example.yaml": []byte("id: painted-wolf/themes:example\n"),
 		packsRoot + "/painted-wolf/platform/tools/schemas/extra.yaml":        []byte("schema: {}\n"),
 		themeUnitSchemaPath: []byte(`{"properties":{"id":{"type":"string"},"tokens":{"type":"object","properties":{"accent":{"type":"string"}}}}}`),
-		projectRootsPath:    []byte("package projectroot\n\nconst (\n\tVirtualScratchLabel = \"scratch\"\n\tmaxRoots = 8\n)\n"),
+		projectRootsPath:    []byte("package projectroot\n\nconst (\n\tScratchName = \"scratch\"\n\tmaxRoots = 8\n)\n\nvar virtualRootLabels = []string{ScratchName}\n"),
 	}
 }
 
@@ -72,12 +72,43 @@ func TestPublicVocabularyRefusesMissingCatalogsAndDuplicateIdentifiers(t *testin
 		packsRoot + "/painted-wolf/platform/host/anchors/catalog.yaml":       "anchors: [{id: same}, {id: same}]",
 		packsRoot + "/painted-wolf/themes/contributions/themes/example.yaml": "name: Missing ID",
 		themeUnitSchemaPath: `{"properties":{}}`,
-		projectRootsPath:    "package projectroot\n\nconst maxRoots = 8\n",
+		projectRootsPath:    "package projectroot\n\nconst maxRoots = 8\n\nvar virtualRootLabels = []string{other}\n",
 	} {
 		source := publicVocabularyFixture()
 		source[file] = []byte(raw)
 		if _, err := publicVocabularies(source); err == nil {
 			t.Errorf("invalid identities in %s passed", file)
+		}
+	}
+}
+
+func TestReleasedVirtualRootRetention(t *testing.T) {
+	source := publicVocabularyFixture()
+	current, err := publicVocabularies(source)
+	testutil.FailErr(t, "current vocabulary", err)
+	const prefix = `package projectroot
+import "strings"
+const Namespace = "scratch"
+const Unrelated = "other"
+`
+	const predicate = `func IsVirtualRootLabel(label string) bool {
+	return strings.EqualFold(strings.TrimSpace(label), Namespace)
+}`
+	source[projectRootsPath] = []byte(prefix + predicate)
+	released, err := publicVocabularies(source)
+	testutil.FailErr(t, "released vocabulary", err)
+	before := released["virtual_roots"]
+	after := current["virtual_roots"]
+	testutil.FailErr(t, "retained label", checkVocabulary("virtual_roots", before, after, nil, nil))
+	delete(after, "scratch")
+	after["replacement"] = ""
+	if err := checkVocabulary("virtual_roots", before, after, nil, nil); err == nil {
+		t.Fatal("renamed namespace passed")
+	}
+	for _, decl := range []string{"", "func IsVirtualRootLabel(label string) bool { return false }", predicate + "\nvar virtualRootLabels = []string{}"} {
+		source[projectRootsPath] = []byte(prefix + decl)
+		if _, err := publicVocabularies(source); err == nil {
+			t.Fatalf("missing or unsupported authority passed: %s", decl)
 		}
 	}
 }

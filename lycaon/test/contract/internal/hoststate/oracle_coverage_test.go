@@ -366,7 +366,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			surfID string
 			runCtx api.CoordinatorRunContext
 		}
-		for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+		for _, posture := range api.AllSessionPostureValues() {
 			narrowed, nErr := hoststate.NarrowProfilesForPosture(stock.Profiles, posture, false)
 			contractcheck.FailErr(t, "NarrowProfilesForPosture", nErr)
 			for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {

@@ -3,7 +3,7 @@ id: OVERLAY_PROMOTE_NOT_FOUND
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.worker]
+requires_facts: [paintedwolf.overlay_id, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable

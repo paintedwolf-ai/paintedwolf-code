@@ -1,13 +1,9 @@
+import { COMMAND_SCOPES as COMMAND_SCOPE_ORDER, type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
-import type { CommandScope } from "./keymap.ts";
+import { isCommandScope } from "./keymap.ts";
 
-export const COMMAND_SCOPE_ORDER: readonly CommandScope[] = [
-  "global",
-  "files",
-  "composer",
-  "overlay",
-];
+export { COMMAND_SCOPE_ORDER };
 
 export const COMMAND_SCOPE_LABEL: Record<CommandScope, string> = {
   global: "Global",
@@ -57,12 +53,6 @@ export type CommandDisplaySection = {
   entries: ShortcutDisplayEntry[];
 };
 
-function commandScope(value: string): CommandScope | null {
-  return (COMMAND_SCOPE_ORDER as readonly string[]).includes(value)
-    ? (value as CommandScope)
-    : null;
-}
-
 /**
  * One Settings/help row per keybinding declared on this platform, including
  * inactive ones. A binding another platform's system menu owns has no row.
@@ -77,8 +67,8 @@ export function shortcutDisplayEntries(
   for (const binding of frame.keybindings) {
     if (!(platform in binding.bindings)) continue;
     const command = commands.get(binding.command);
-    const scope = commandScope(binding.scope);
-    if (!command || !scope) continue;
+    const scope = binding.scope;
+    if (!command || !isCommandScope(scope)) continue;
     entries.push({
       id: binding.id,
       commandId: command.id,

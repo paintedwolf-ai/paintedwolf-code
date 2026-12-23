@@ -19,6 +19,7 @@ from .driver_adapters import (
 )
 from .driver_http import HTTPTransport, SidecarTransport
 from .driver_provenance import file_sha256
+from harness_requests import editor_replace_request, editor_open_request
 
 
 class SidecarDriver:
@@ -247,21 +248,12 @@ class SidecarDriver:
             body["exclude"] = list(exclude)
         return self._transport.request("/v1/search/replace/preview", body, method="POST")
 
-    def replace_apply(
-        self,
-        preview_response: dict[str, object],
-        *,
-        query: str,
-        replacement: str,
-        origin_project_id: str,
-        root_dirs_by_id: dict[str, Path],
-        regex: bool = False,
-        case_sensitive: bool = False,
-        whole_word: bool = False,
-        drifted_keys: set[tuple[str, str]] | None = None,
-        drifted_hashes: dict[tuple[str, str], str] | None = None,
+    def apply_preview_files(
+        self, preview_response: dict[str, object], *, query: str, replacement: str,
+        origin_project_id: str, regex: bool, case_sensitive: bool, whole_word: bool,
         operation_id: str | None = None,
-    ) -> ProductReplaceAnswer:
+    ) -> dict[str, object]:
+        """Submit all previewed hunks against their original content digests."""
         apply_files: list[dict[str, object]] = []
         for pf in preview_response.get("files") or []:
             if not isinstance(pf, dict):
@@ -285,7 +277,27 @@ class SidecarDriver:
             "whole_word": whole_word,
             "files": apply_files,
         }
-        apply_resp = self._transport.request("/v1/search/replace/apply", body, method="POST")
+        return self._transport.request("/v1/search/replace/apply", body, method="POST")
+
+    def replace_apply(
+        self,
+        preview_response: dict[str, object],
+        *,
+        query: str,
+        replacement: str,
+        origin_project_id: str,
+        root_dirs_by_id: dict[str, Path],
+        regex: bool = False,
+        case_sensitive: bool = False,
+        whole_word: bool = False,
+        drifted_keys: set[tuple[str, str]] | None = None,
+        drifted_hashes: dict[tuple[str, str], str] | None = None,
+        operation_id: str | None = None,
+    ) -> ProductReplaceAnswer:
+        apply_resp = self.apply_preview_files(
+            preview_response, query=query, replacement=replacement, origin_project_id=origin_project_id,
+            regex=regex, case_sensitive=case_sensitive, whole_word=whole_word, operation_id=operation_id,
+        )
         disk_hashes: dict[tuple[str, str], str] = {}
         for item in apply_resp.get("files") or []:
             if not isinstance(item, dict):
@@ -319,21 +331,16 @@ class SidecarDriver:
         """Inject an editor draft with all required D1 PUT fields (`mixed_eol`, `history_vector`, `session_id`)."""
         opened = self._transport.request(
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": rel_path, "root_id": root_id, "client_id": client_id},
+            editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )
         return self._transport.request(
             f"/v1/projects/{project_id}/editor-documents/{opened['id']}",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "client_id": client_id,
-                "expected_revision": opened["revision"],
-                "content": content,
-                "eol": eol,
-                "mixed_eol": mixed_eol,
-                "history_vector": history_vector,
-                "session_id": session_id,
-            },
+            editor_replace_request(
+                operation_id=str(uuid.uuid4()), client_id=client_id, expected_revision=opened["revision"],
+                content=content, eol=eol, mixed_eol=mixed_eol, history_vector=history_vector,
+                session_id=session_id,
+            ),
             method="PUT",
         )
 

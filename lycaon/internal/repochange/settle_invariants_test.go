@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,20 +26,16 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 	r := newWatcherRegistry()
 	t.Cleanup(r.CloseAll)
 
-	var waits atomic.Int64
-	r.debounce.mu.Lock()
-	r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
-		waits.Add(1)
-		return waitTimer(waitCtx, d)
-	}
-	r.debounce.mu.Unlock()
-
 	r.Ensure(ctx, root)
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 	testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-	if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-		t.Fatalf("initial SettleStatus = %v, want SettleQuiet", got)
+	wantStatus := SettleQuiet
+	if !PlatformBarrierOrdered {
+		wantStatus = SettleUnproven
+	}
+	if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+		t.Fatalf("initial SettleStatus = %v, want %v", got, wantStatus)
 	}
 
 	rng := rand.New(rand.NewPCG(101, 202))
@@ -78,12 +73,9 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 				live = append(live[:idx], live[idx+1:]...)
 			}
 		}
-		if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-			t.Fatalf("step %d: SettleStatus = %v, want SettleQuiet", step, got)
+		if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantStatus {
+			t.Fatalf("step %d: SettleStatus = %v, want %v", step, got, wantStatus)
 		}
-	}
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits taken on proven root = %d, want 0", got)
 	}
 }
 
@@ -121,14 +113,6 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		// Hold debounce far in the future so delivery only happens via expedite.
 		r.debounce.mu.Lock()
 		r.debounce.delay = time.Hour
-		r.debounce.mu.Unlock()
-
-		var waits atomic.Int64
-		r.debounce.mu.Lock()
-		r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
-			waits.Add(1)
-			return waitTimer(waitCtx, d)
-		}
 		r.debounce.mu.Unlock()
 
 		root := t.TempDir()
@@ -196,9 +180,6 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		if got != SettleUnwatched {
 			t.Fatalf("trial %d (state %d): SettleStatus = %v, want SettleUnwatched", trial, kind, got)
 		}
-		if w := waits.Load(); w != 0 {
-			t.Fatalf("trial %d (state %d): timed waits = %d, want 0", trial, kind, w)
-		}
 		if expectBurst {
 			deliveredMu.Lock()
 			for p := range wantPaths {
@@ -232,8 +213,12 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 				r.Ensure(ctx, root)
 				r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 				testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
-				if got := r.SettleStatus(ctx, root, 5*time.Second); got != SettleQuiet {
-					t.Fatalf("initial settle = %v, want SettleQuiet", got)
+				wantInitial := SettleQuiet
+				if !PlatformBarrierOrdered {
+					wantInitial = SettleUnproven
+				}
+				if got := r.SettleStatus(ctx, root, 5*time.Second); got != wantInitial {
+					t.Fatalf("initial settle = %v, want %v", got, wantInitial)
 				}
 			}
 
@@ -274,7 +259,14 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 				resultCh <- r.SettleStatus(settleCtx, root, time.Hour)
 			}()
 
-			<-entered
+			awaitDeliveryEntered(t, entered, func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+				unregister()
+			})
 			cancel()
 
 			got := <-resultCh

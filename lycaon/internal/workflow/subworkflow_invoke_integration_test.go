@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -101,11 +102,11 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	}
 	_, err = mgr.Asks.RequestUserInput(ctx, sess.ID, workflowinputs.UserInputRequest{
 		Prompt:       "Approve the inherited Blueprint again?",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      []string{"Approve", "Reject"},
 	})
 	reject := &workflowinputs.AskUserReject{}
-	if !errors.As(err, &reject) || reject.Code != "ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.AskUserInheritedBlueprintForbidden {
 		t.Fatalf("ask_user under inherited Blueprint err = %v want ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", err)
 	}
 	if reject.Data["blueprint_status"] != "approved" || reject.Data["parent_run_id"] != parent.ID {

@@ -107,14 +107,18 @@ func TestPolicyWithoutATransportBlockStillRetries(t *testing.T) {
 		MaxRetries:  3,
 		MaxWaitMs:   60000,
 		BackoffMs:   []int{1000, 2000, 4000},
-		Statuses:    []int{429, 503},
+		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
 	}
-	fault := providerretry.Fault{Kind: providerretry.FaultSilent, Elapsed: 30 * time.Second}
-	if !providerretry.ShouldRetryFault(policy, 0, fault) {
-		t.Fatal("a policy with no transport block must still reissue a silent request")
+	silent := providerretry.Fault{Kind: providerretry.FaultSilent, Elapsed: 30 * time.Second, Delivery: providerretry.DeliveryProgress{Attempts: 1, Writes: 1}}
+	if providerretry.ShouldRetryFault(policy, 0, silent) {
+		t.Fatal("a written silent request has uncertain delivery and must not auto-replay")
 	}
-	if providerretry.ShouldRetryFault(policy, 1, fault) {
+	unreachable := providerretry.Fault{Kind: providerretry.FaultUnreachable}
+	if !providerretry.ShouldRetryFault(policy, 0, unreachable) {
+		t.Fatal("a policy with no transport block must still retry an unreachable request before write")
+	}
+	if providerretry.ShouldRetryFault(policy, 1, unreachable) {
 		t.Fatal("the default schedule allows one retry, not two")
 	}
 	if !providerretry.ShouldRetryFault(policy, 0, providerretry.Fault{Kind: providerretry.FaultEmptyCompletion}) {
@@ -129,11 +133,10 @@ func TestStatusFaultsKeepTheirExistingSchedule(t *testing.T) {
 		BackoffMs:   []int{1000, 2000},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
-		Capacity: &providerretry.ProviderHTTPRetry{
-			MaxRetries: 2, MaxWaitMs: 60000, BackoffMs: []int{2000, 8000},
+		Capacity: &providerretry.ProviderCapacityMapping{
 			Statuses: []int{503}, WaitHeaders: []string{"Retry-After"},
 		},
-	}
+	}.BindCapacitySchedule(testCapacityPolicy().Retry)
 	for _, tc := range []struct {
 		name    string
 		status  int

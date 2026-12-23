@@ -14,6 +14,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Video decode bounds.
@@ -72,7 +73,7 @@ type VideoFrame struct {
 // reported as VIDEO_UNDECODABLE.
 func (p *Pool) DecodeVideo(ctx context.Context, media VideoMedia, req VideoFrameRequest) (VideoInfo, []VideoFrame, error) {
 	if n := max(len(req.TimesMS), req.Spread); n > MaxVideoFrames {
-		return VideoInfo{}, nil, browserengine.Reject("VIDEO_FRAMES_BOUNDS", map[string]any{"count": n, "max": MaxVideoFrames})
+		return VideoInfo{}, nil, browserengine.Reject(policycode.VideoFramesBounds, map[string]any{"count": n, "max": MaxVideoFrames})
 	}
 	width := req.FrameWidth
 	if width <= 0 {
@@ -123,11 +124,11 @@ func (p *Pool) DecodeVideo(ctx context.Context, media VideoMedia, req VideoFrame
 	switch out.Error {
 	case "":
 	case "crop_outside_video", "window_outside_video":
-		return VideoInfo{}, nil, browserengine.Reject("VIDEO_WINDOW_INVALID", map[string]any{
+		return VideoInfo{}, nil, browserengine.Reject(policycode.VideoWindowInvalid, map[string]any{
 			"reason": out.Error, "duration_ms": roundTenth(out.Info.DurationMS), "width": out.Info.Width, "height": out.Info.Height,
 		})
 	default:
-		return VideoInfo{}, nil, browserengine.Reject("VIDEO_UNDECODABLE", map[string]any{"reason": out.Error, "media_error": out.Code, "mime": media.MIME})
+		return VideoInfo{}, nil, browserengine.Reject(policycode.VideoUndecodable, map[string]any{"reason": out.Error, "media_error": out.Code, "mime": media.MIME})
 	}
 	frames := make([]VideoFrame, 0, len(out.Frames))
 	for _, f := range out.Frames {

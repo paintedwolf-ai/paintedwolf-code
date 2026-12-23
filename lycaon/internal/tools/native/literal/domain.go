@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -86,7 +87,11 @@ func runOutline(inv *invocation) error {
 		if buildErr != nil {
 			return buildErr
 		}
-		return inv.structured(survey.OutlineResponse(label, outline))
+		resp, respErr := survey.OutlineResponse(label, outline)
+		if respErr != nil {
+			return respErr
+		}
+		return inv.structured(resp)
 	}
 	inv.fail(1, operand, "not a text file")
 	return nil
@@ -206,7 +211,7 @@ func validateRepoMapPath(ctx context.Context, paths *projectpaths.ProgramPaths, 
 		return projectpaths.WithPathRejection(err, span)
 	}
 	if sandbox.HasParentTraversal(bound.Resolved.Abs) {
-		return toolrejection.RejectInvalidArguments("SURVEY_PATH_ESCAPE", map[string]any{"path": bound.Resolved.Abs})
+		return toolrejection.RejectInvalidArguments(policycode.SurveyPathEscape, map[string]any{"path": bound.Resolved.Abs})
 	}
 	return nil
 }

@@ -3,15 +3,70 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
+import json
+from pathlib import Path
 import re
 
 
-SEMVER = re.compile(
-    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-((?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
-    r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?"
-    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+_ASCII_DIGITS = frozenset("0123456789")
+_SEMVER_IDENT_CHARS = frozenset(
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-"
 )
+
+
+def _is_ascii_digits(part: str) -> bool:
+    return bool(part) and all(ch in _ASCII_DIGITS for ch in part)
+
+
+def _parse_core_number(part: str, raw: str) -> int:
+    if not _is_ascii_digits(part) or (len(part) > 1 and part[0] == "0"):
+        raise ValueError(f"invalid SemVer: {raw}")
+    return int(part)
+
+
+def _validate_identifier(part: str, raw: str, *, reject_numeric_leading_zero: bool) -> None:
+    if not part:
+        raise ValueError(f"invalid SemVer: {raw}")
+    all_digits = True
+    for ch in part:
+        if ch in _ASCII_DIGITS:
+            continue
+        if ch in _SEMVER_IDENT_CHARS:
+            all_digits = False
+            continue
+        raise ValueError(f"invalid SemVer: {raw}")
+    if reject_numeric_leading_zero and all_digits and len(part) > 1 and part[0] == "0":
+        raise ValueError(f"invalid SemVer: {raw}")
+
+
+@cache
+def release_channels() -> dict:
+    """Channel names, eligible versions, secondary feeds and package names come from the release catalog."""
+    catalog = Path(__file__).resolve().parents[1] / "packaging/linux/support-matrix.json"
+    channels = json.loads(catalog.read_bytes())["channels"]
+    kinds = []
+    for name, row in channels.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or type(row.get("prerelease")) is not bool:
+            raise ValueError("invalid release channel")
+        secondary = row["also_publishes"]
+        if (not isinstance(secondary, list) or len(secondary) != len(set(secondary))
+                or name in secondary or set(secondary) - channels.keys()):
+            raise ValueError("release channel names an invalid secondary feed")
+        if (not re.fullmatch(r"[a-z0-9@-]+[.]rb", row["cask"])
+                or not re.fullmatch(r"(?:-[a-z0-9-]+)?", row["repository_suffix"])
+                or not re.fullmatch(r"/download/(?:[a-z0-9-]+/)?", row["download_page"])):
+            raise ValueError("invalid release channel package name")
+        kinds.append(row["prerelease"])
+    if sorted(kinds) != [False, True]:
+        raise ValueError("each SemVer prerelease state needs exactly one primary channel")
+    return channels
+
+
+def publication_channels(channel):
+    if channel not in release_channels():
+        raise ValueError(f"unknown release channel {channel!r}")
+    return [channel, *release_channels()[channel]["also_publishes"]]
 
 
 @dataclass(frozen=True)
@@ -27,18 +82,31 @@ class Version:
 
     @property
     def channel(self) -> str:
-        return "preview" if self.prerelease else "stable"
+        return next(name for name, row in release_channels().items() if row["prerelease"] == bool(self.prerelease))
 
 
 def parse(raw: str) -> Version:
-    match = SEMVER.fullmatch(raw)
-    if not match:
+    if "+" in raw:
+        main, build = raw.split("+", 1)
+        for ident in build.split("."):
+            _validate_identifier(ident, raw, reject_numeric_leading_zero=False)
+    else:
+        main = raw
+
+    if "-" in main:
+        core_text, prerelease_text = main.split("-", 1)
+        prerelease: tuple[str, ...] | None = tuple(prerelease_text.split("."))
+        for ident in prerelease:
+            _validate_identifier(ident, raw, reject_numeric_leading_zero=True)
+    else:
+        core_text = main
+        prerelease = None
+
+    core_parts = core_text.split(".")
+    if len(core_parts) != 3:
         raise ValueError(f"invalid SemVer: {raw}")
-    prerelease = match.group(4)
-    return Version(
-        *(int(match.group(index)) for index in range(1, 4)),
-        None if prerelease is None else tuple(prerelease.split(".")),
-    )
+    major, minor, patch = (_parse_core_number(part, raw) for part in core_parts)
+    return Version(major, minor, patch, prerelease)
 
 
 def compare(left: Version, right: Version) -> int:

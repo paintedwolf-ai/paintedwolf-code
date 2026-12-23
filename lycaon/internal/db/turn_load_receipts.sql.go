@@ -117,7 +117,11 @@ const listSessionProviderCalls = `-- name: ListSessionProviderCalls :many
 SELECT id, caller, started_at, prompt_tokens, completion_tokens, cache_read_tokens, usage_source
 FROM llm_calls
 WHERE session_id = ?1 AND status = 'reported'
-  AND caller IN ('', 'coordinator', 'worker')
+  AND caller IN ('',
+      -- codegen:LLMCaller.conversation:start
+      'coordinator', 'worker'
+      -- codegen:LLMCaller.conversation:end
+  )
 ORDER BY started_at, id
 `
 
@@ -358,4 +362,23 @@ func (q *Queries) ListTurnReceiptContexts(ctx context.Context, arg ListTurnRecei
 		return nil, err
 	}
 	return items, nil
+}
+
+const sessionHasTurnLoadTrigger = `-- name: SessionHasTurnLoadTrigger :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM turn_load_receipts
+    WHERE session_id = ?1 AND trigger = ?2
+) AS INTEGER) AS found
+`
+
+type SessionHasTurnLoadTriggerParams struct {
+	SessionID string `json:"session_id"`
+	Trigger   string `json:"trigger"`
+}
+
+func (q *Queries) SessionHasTurnLoadTrigger(ctx context.Context, arg SessionHasTurnLoadTriggerParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHasTurnLoadTrigger, arg.SessionID, arg.Trigger)
+	var found int64
+	err := row.Scan(&found)
+	return found, err
 }

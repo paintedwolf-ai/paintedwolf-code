@@ -9,6 +9,7 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -29,7 +30,7 @@ func TestScanQueryUnavailableResultsPreserveStatusAndRecovery(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			coordinator := &contractfixture.ErrScanCoordinator{GetErr: &scan.DrilldownReject{
-				Code: scan.DrilldownRejectNotComplete,
+				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": "scan-1", "status": tc.status},
 			}}
 			srv := contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) { d.Scans.ScanCoordinator = coordinator })

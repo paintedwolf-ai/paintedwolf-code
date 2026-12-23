@@ -35,17 +35,42 @@ func TestRecoveryRecipesRequireUnrequestedSupportedCapabilities(t *testing.T) {
 							args["capability_request"] = map[string]any{tc.field: true}
 						}
 						gc.ObserveToolCall(tool, args)
-						gc.ObservationData = map[string]any{tc.target: "123", "supports_" + tc.field: spoof, "missing_capability_" + tc.field: spoof, "tool": "command", "tool_args": map[string]any{}}
+						setTarget := func(present bool) {
+							vals := []string(nil)
+							if present {
+								vals = []string{"123"}
+							}
+							switch tc.target {
+							case "refused_read_grants":
+								gc.Refusals.RefusedReadGrants = vals
+							case "ordinary_write_grants":
+								gc.Refusals.OrdinaryWriteGrants = vals
+							case "refused_socket_paths":
+								gc.Refusals.RefusedSocketPaths = vals
+							case "refused_signals":
+								gc.Refusals.RefusedSignals = vals
+							case "unsandboxed_refusals":
+								gc.Refusals.UnsandboxedRefusals = vals
+							case "port":
+								if present {
+									gc.ObservationData["port"] = "123"
+								} else {
+									delete(gc.ObservationData, "port")
+								}
+							}
+						}
+						gc.ObservationData = map[string]any{"supports_" + tc.field: spoof, "missing_capability_" + tc.field: spoof, "tool": "command", "tool_args": map[string]any{}}
+						setTarget(true)
 						gc.Published = map[string]any{"paintedwolf.missing_capability_" + tc.field: spoof}
-						facts := activation(gc)
+						facts := mustActivation(t, gc)
 						text := oarcore.RenderCopy(hints.HintCodes[tc.code].Fix, facts)
 						want := tool == "command" && request == "absent"
 						if strings.Contains(text, "capability_request."+tc.field) != want {
 							t.Fatalf("recipe=%q, want available=%t", text, want)
 						}
 						if want && tc.target != "" {
-							delete(gc.ObservationData, tc.target)
-							if text := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes[tc.code].Fix, activation(gc))); text != "" {
+							setTarget(false)
+							if text := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes[tc.code].Fix, mustActivation(t, gc))); text != "" {
 								t.Fatalf("missing target acquired a recipe: %s", text)
 							}
 						}
@@ -68,7 +93,7 @@ func TestSocketRecoveryKeepsEndpointGuidanceAfterDeclaration(t *testing.T) {
 			}
 			gc.ObserveToolCall(tool, args)
 			gc.ObservationData = map[string]any{"refused_socket_paths": []string{"/run/service.sock"}, "supports_socket_paths": true}
-			_ = oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, activation(gc))
+			_ = oarcore.RenderCopy(hints.HintCodes["SANDBOX_TRY_SOCKET_PATH"].Fix, mustActivation(t, gc))
 			_ = tool == "command" || tool == "verify"
 		}
 	}
@@ -83,7 +108,7 @@ func TestUnknownRecoveryHasNoInventedRemedy(t *testing.T) {
 			gc := NewGuardContext()
 			gc.ObserveToolCall("command", map[string]any{})
 			gc.ObservationData = map[string]any{"reason": "unknown cause", "path": "tool", "limit_id": "child_executions", "maximum": 4, "observed": 5}
-			facts := activation(gc)
+			facts := mustActivation(t, gc)
 			entry := hints.HintCodes[code]
 			copy := map[string]string{"what": oarcore.RenderCopy(entry.What, facts), "cause": oarcore.RenderCopy(entry.Cause, facts), "why": oarcore.RenderCopy(entry.Why, facts), "fix": oarcore.RenderCopy(entry.Fix, facts), "instead": oarcore.RenderCopy(entry.Instead, facts)}
 			if strings.TrimSpace(copy["fix"]) != "" || strings.TrimSpace(copy["instead"]) != "" {
@@ -109,7 +134,7 @@ func TestArgumentRepairCannotCrossReceivingToolIdentity(t *testing.T) {
 			"replacement_args_json":        `{"path":"input"}`,
 			"argument_schema_matches_tool": true,
 		}
-		_ = oarcore.RenderCopy(hints.HintCodes["TOOL_ARGS_INVALID"].Fix, activation(gc))
+		_ = oarcore.RenderCopy(hints.HintCodes["TOOL_ARGS_INVALID"].Fix, mustActivation(t, gc))
 	}
 }
 
@@ -120,7 +145,7 @@ func TestRevisionRecoveryRequiresAnObservedIdentityChange(t *testing.T) {
 		gc := NewGuardContext()
 		gc.ObserveToolCall("command", map[string]any{})
 		gc.ObservationData = map[string]any{"path": "input", "expected_revision": revisions[0], "observed_revision": revisions[1], "revision_change_observed": true}
-		fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["COMMAND_REVISION_CONFLICT"].Fix, activation(gc)))
+		fix := strings.TrimSpace(oarcore.RenderCopy(hints.HintCodes["COMMAND_REVISION_CONFLICT"].Fix, mustActivation(t, gc)))
 		known := revisions[0] != "" && revisions[1] != "" && revisions[0] != revisions[1]
 		if (fix != "") != known {
 			t.Fatalf("revisions %v acquired the wrong recovery: %s", revisions, fix)
@@ -139,7 +164,13 @@ func TestResourceFeedbackDistinguishesUnknownFromMeasuredZero(t *testing.T) {
 			gc.ObservationData = map[string]any{}
 		}
 		gc.ObservationData["limit_observation_known"] = true
-		text := oarcore.RenderCopy(hints.HintCodes["COMMAND_LIMIT_EXCEEDED"].What, activation(gc))
+		if _, isStr := values["maximum"].(string); isStr {
+			if _, err := ProjectActivation(gc); err == nil {
+				t.Fatalf("values %v: malformed string maximum must report diagnostic type mismatch", values)
+			}
+			continue
+		}
+		text := oarcore.RenderCopy(hints.HintCodes["COMMAND_LIMIT_EXCEEDED"].What, mustActivation(t, gc))
 		_, maxKnown := values["maximum"].(int)
 		_, observedKnown := values["observed"].(int)
 		if strings.Contains(text, "Observed") != (maxKnown && observedKnown) {

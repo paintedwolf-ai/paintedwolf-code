@@ -243,7 +243,6 @@ static pw_proxy_settings pw_read_proxy_settings(void) {
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -255,8 +254,8 @@ import (
 
 const pacResolutionTimeout = 5 * time.Second
 
-// Current returns the macOS system proxy configuration.
-func Current() (Configuration, error) {
+// current returns the macOS system proxy configuration.
+func current() (Configuration, error) {
 	raw := C.pw_read_proxy_settings()
 	if raw.found == 0 {
 		return Configuration{Source: SourceMacOS, Mode: ModeNone}, nil
@@ -287,18 +286,6 @@ func goString(value *C.char) string {
 		return ""
 	}
 	return C.GoString(value)
-}
-
-// Lookup resolves system proxy settings for target.
-func Lookup(target *url.URL) (*url.URL, error) {
-	if target == nil {
-		return nil, errors.New("system proxy target is required")
-	}
-	config, err := Current()
-	if err != nil {
-		return nil, err
-	}
-	return config.ProxyFor(target)
 }
 
 // evaluateMacOSAutomatic lets CFNetwork run the configured auto-configuration for target.

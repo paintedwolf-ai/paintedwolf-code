@@ -2,6 +2,8 @@ package search
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -45,20 +47,17 @@ func ProjectGateEvidence(in ProjectGateEvidenceInput) []IndexRow {
 	}}
 }
 
+// gateEvidenceSnippet indexes the summary and every non-empty text artifact
+// the gate recorded, in key order.
 func gateEvidenceSnippet(rec evidence.Record) string {
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 1+len(rec.Artifacts))
 	if s := strings.TrimSpace(rec.Summary); s != "" {
 		parts = append(parts, s)
 	}
-	if rec.Artifacts != nil {
-		for _, key := range []string{
-			"threat_model", "claims", "vulnerabilities", "hardening", "accepted_residuals",
-			"dismissed", "coverage_gaps", "winner",
-		} {
-			if v, ok := rec.Artifacts[key].(string); ok {
-				if v = strings.TrimSpace(v); v != "" {
-					parts = append(parts, fmt.Sprintf("%s: %s", key, v))
-				}
+	for _, key := range slices.Sorted(maps.Keys(rec.Artifacts)) {
+		if v, ok := rec.Artifacts[key].(string); ok {
+			if v = strings.TrimSpace(v); v != "" {
+				parts = append(parts, fmt.Sprintf("%s: %s", key, v))
 			}
 		}
 	}

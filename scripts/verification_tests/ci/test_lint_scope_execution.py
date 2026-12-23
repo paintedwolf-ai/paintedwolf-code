@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_policy import lint_scope
+from verification_lifecycle.go_flags import cgo_analysis_cflags
 
 
 class LintScopeTests(unittest.TestCase):
@@ -18,8 +19,11 @@ class LintScopeTests(unittest.TestCase):
             with self.subTest(workers=workers), patch.dict(os.environ, env), \
                     patch.object(lint_scope.subprocess, 'call', return_value=0) as run:
                 self.assertEqual(lint_scope.main(['full', 'lint', '--verbose']), 0)
-                run.assert_called_once_with(['lint', 'run', f'--concurrency={width}', '--verbose', './...'],
-                                            cwd=lint_scope.ROOT / 'lycaon')
+                run.assert_called_once()
+                args, kwargs = run.call_args
+                self.assertEqual(args, (['lint', 'run', f'--concurrency={width}', '--verbose', './...'],))
+                self.assertEqual(kwargs['cwd'], lint_scope.ROOT / 'lycaon')
+                self.assertEqual(kwargs['env']['CGO_CFLAGS'], cgo_analysis_cflags(os.environ, lint_scope.ROOT / 'lycaon'))
                 self.assertEqual({key: os.environ[key] for key in env}, env)
 
     @patch.dict(os.environ, PW_TEST_WORKERS='6')

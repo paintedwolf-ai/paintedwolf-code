@@ -8,9 +8,13 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// FileChangeTargetIndex is the file-change target naming a Git staging change.
+const FileChangeTargetIndex = "index"
 
 // FileChange binds a display preview to the resolved mutation paths.
 type FileChange struct {
@@ -46,9 +50,9 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	}
 	for _, change := range changes {
 		if change.RecoveryLoss {
-			return &toolrejection.ToolReject{Code: "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": change.Path}}
+			return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
 		}
-		if change.Preview.Target == "index" {
+		if change.Preview.Target == FileChangeTargetIndex {
 			continue
 		}
 		for _, path := range []string{change.Path, change.FromPath} {
@@ -56,7 +60,7 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 				continue
 			}
 			if _, policy := tc.AgentPolicyTarget(path); policy {
-				return &toolrejection.ToolReject{Code: "FILE_CHANGE_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": path}}
+				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 			}
 		}
 	}
@@ -137,7 +141,7 @@ func (r *contentReviews) consume(changes []FileChange) bool {
 	keys := make([]contentReviewKey, 0, len(changes))
 	for _, change := range changes {
 		p := change.Preview
-		if p.Target == "index" || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != "write" && p.Operation != "create") {
+		if p.Target == FileChangeTargetIndex || change.FromPath != "" || p.PreviewNote != "" || (p.Operation != string(api.SourceChangeOpWrite) && p.Operation != string(api.SourceChangeOpCreate)) {
 			return false
 		}
 		key := contentReview(change.Path, p.Before, p.After)

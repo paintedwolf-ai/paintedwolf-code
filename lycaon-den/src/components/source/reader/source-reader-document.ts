@@ -1,3 +1,4 @@
+import { SOURCE_READER_ROW_KIND } from "../../../api/vocab.generated.ts";
 import type { SourceReaderRow } from "../../../api/types.ts";
 
 /** A file reader has one section; a page composes one per comparison. */
@@ -48,7 +49,7 @@ export class ReaderDocument {
     let previousSection: string | undefined;
     for (const slot of slots) {
       const section = slot.section ?? MAIN_SECTION;
-      const row = slot.kind === "gap" || slot.pending || slot.header ? undefined : side === "after"
+      const row = slot.kind === SOURCE_READER_ROW_KIND.GAP || slot.pending || slot.header ? undefined : side === "after"
         ? slot.peer ?? (slot.after_line ? slot : undefined)
         : side === "before" ? slot.before_line ? slot : undefined : slot;
       // Fragments of one long source line share a line; a new section never does.
@@ -56,7 +57,7 @@ export class ReaderDocument {
         && row.before_line === previous.before_line
         && row.after_line === previous.after_line && row.kind === previous.kind;
       if (text.length && !text[text.length - 1]!.endsWith("\n") && !continues) { text.push("\n"); offset++; line++; lineFrom = offset; }
-      const body = slot.kind === "gap" || slot.pending || slot.header ? "￼\n" : row ? row.text : "\n";
+      const body = slot.kind === SOURCE_READER_ROW_KIND.GAP || slot.pending || slot.header ? "￼\n" : row ? row.text : "\n";
       const entry: ReaderEntry = { from: offset, to: offset + body.length, line, lineFrom, section, slot, row };
       this.entries.push(entry);
       if (row) this.byRow.set(rowKey(section, row.index), entry);
@@ -133,7 +134,7 @@ export class ReaderDocument {
   boundary(position: number, association: number): ReaderBoundary | undefined {
     const entry = this.at(position, association);
     if (!entry) return undefined;
-    const side = this.side ?? (entry.row?.kind === "delete" ? "before" : "after");
+    const side = this.side ?? (entry.row?.kind === SOURCE_READER_ROW_KIND.DELETE ? "before" : "after");
     if (!entry.row) {
       return { section: entry.section, row: association > 0 ? entry.slot.index : entry.slot.end - 1, offset: association > 0 ? 0 : Infinity, side };
     }

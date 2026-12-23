@@ -15,6 +15,8 @@ use std::sync::Arc;
 use gtk::gio;
 use gtk::glib::{self, ToVariant};
 
+use super::NotificationError;
+
 const APP_URI: &str = "application://dev.paintedwolf.code.desktop";
 const PATH: &str = "/dev/paintedwolf/code/LauncherEntry";
 const INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
@@ -92,6 +94,23 @@ pub(crate) fn set_on_main_thread(count: i64) -> Result<(), String> {
         }
         entry.as_ref().expect("launcher entry").set(count)
     })
+}
+
+/// Dispatches the launcher count update onto the GTK main thread.
+pub(super) async fn set_badge_count(
+    app: &tauri::AppHandle,
+    count: i64,
+) -> Result<(), NotificationError> {
+    // Linux launchers read the LauncherEntry protocol the shell publishes.
+    let (reply, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = reply.send(set_on_main_thread(count));
+    })
+    .map_err(|e| NotificationError::Platform(e.to_string()))?;
+    receiver
+        .await
+        .map_err(|_| NotificationError::NoResponse)?
+        .map_err(NotificationError::Platform)
 }
 
 #[cfg(test)]

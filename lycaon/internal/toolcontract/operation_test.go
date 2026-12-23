@@ -2,6 +2,8 @@ package toolcontract
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"testing"
 )
 
@@ -39,7 +41,7 @@ func TestOperationDefinitionIsDetachedAndUsesExistingContract(t *testing.T) {
 }
 
 func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
-	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: NoEffect}
+	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: EffectNone}
 	if err := completeNoMatch.Validate(); err != nil {
 		t.Fatalf("status one complete result: %v", err)
 	}
@@ -49,11 +51,11 @@ func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
 	for _, result := range []ProducerResult{
 		{Status: 0, Terminal: ProducerCompleted, PublicationEligible: true},
 		{Status: 0, Terminal: ProducerInterrupted, Complete: true, PublicationEligible: true},
-		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: "COMMAND_LIMIT_EXCEEDED"},
+		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: policycode.CommandLimitExceeded},
 		{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true},
 		{Status: -1, Terminal: ProducerCompleted}, {Terminal: "invented"},
 	} {
-		result.EffectCertainty = NoEffect
+		result.EffectCertainty = EffectNone
 		if result.Validate() == nil {
 			t.Fatalf("invalid producer admitted: %+v", result)
 		}
@@ -111,5 +113,45 @@ func TestStructuredInvocationUsesActualCallWithoutProgramIdentity(t *testing.T) 
 		if invalid.Validate() == nil {
 			t.Fatalf("contradictory invocation admitted: %+v", invalid)
 		}
+	}
+}
+
+// A refused stage of any multi-mode catalog command is attributed to its own
+// command and invocation without classing it as one of the command's modes.
+func TestRefusedStageBindsMultiModeCommandsWithoutAMode(t *testing.T) {
+	catalog, err := LanguageV1()
+	testutil.FailErr(t, "LanguageV1 failed", err)
+	invocation := OperationInvocation{Kind: ProgramChildInvocation, Identity: ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"}, ActorID: "actor", SessionID: "s", Scope: OperationScope{Kind: SessionOperationScope}, SourceUnitID: "source", Span: SourceSpan{Line: 1, Column: 1}, CatalogDigest: LanguageCatalogDigest()}
+	multiMode := 0
+	for _, spec := range catalog.Commands {
+		if len(spec.Effects) < 2 {
+			continue
+		}
+		multiMode++
+		definition, err := CatalogCommandOperation(spec, catalog.Language.Limits)
+		if err != nil {
+			t.Fatalf("compile %s: %v", spec.Name, err)
+		}
+		if _, err := BindOperation(definition, invocation, spec.Name, "", nil); err == nil {
+			t.Fatalf("%s bound without a selected mode", spec.Name)
+		}
+		bound, err := BindRefusedStage(definition, invocation, spec.Name)
+		if err != nil {
+			t.Fatalf("refused %s stage unattributed: %v", spec.Name, err)
+		}
+		if bound.Command() != spec.Name || bound.Invocation() != invocation || bound.Definition().Digest() != definition.Digest() || bound.Mode() != "" || bound.Effects() != 0 {
+			t.Fatalf("refused %s stage classed or misattributed: %+v", spec.Name, bound)
+		}
+		if _, err := BindRefusedStage(definition, invocation, spec.Name+"-undeclared"); err == nil {
+			t.Fatalf("%s definition attributed an undeclared command", spec.Name)
+		}
+		foreign := invocation
+		foreign.CatalogDigest = "other"
+		if _, err := BindRefusedStage(definition, foreign, spec.Name); err == nil {
+			t.Fatalf("%s attributed under another catalog", spec.Name)
+		}
+	}
+	if multiMode == 0 {
+		t.Fatal("catalog declares no multi-mode command")
 	}
 }

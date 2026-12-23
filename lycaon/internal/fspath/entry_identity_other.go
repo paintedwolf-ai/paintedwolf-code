@@ -18,3 +18,6 @@ func identityWithoutDevice(identity string) string { return identity }
 func FileIdentity(*os.File) (string, error) {
 	return "", fmt.Errorf("filesystem identity unavailable")
 }
+
+// StatDevIno extracts the underlying OS device and inode pair from info when available.
+func StatDevIno(os.FileInfo) (uint64, uint64, bool) { return 0, 0, false }

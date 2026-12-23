@@ -1,12 +1,11 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
-
-const AskModeActiveCode = "SESSION_ASK_MODE_ACTIVE"
 
 // AllowedInAsk checks the compiled native contract or the connected tool's declaration.
 func AllowedInAsk(meta ToolMeta) bool {
@@ -18,20 +17,20 @@ func AllowedInAsk(meta ToolMeta) bool {
 }
 
 func AskModeReject(tool string) *toolrejection.ToolReject {
-	return &toolrejection.ToolReject{Code: AskModeActiveCode, Data: map[string]any{"tool": tool}}
+	return &toolrejection.ToolReject{Code: policycode.SessionAskModeActive, Data: map[string]any{"tool": tool}}
 }
 
 // AskModeCommandFieldReject refuses command envelope parameters that are pruned
 // from the read-only Ask schema. It checks key presence only and omits caller
 // values from the rejection payload.
 func AskModeCommandFieldReject(tool string, args map[string]any) *toolrejection.ToolReject {
-	if tool != "command" || len(args) == 0 {
+	if !toolcontract.IsClass(tool, toolcontract.ClassAskReadOnlySurface) || len(args) == 0 {
 		return nil
 	}
 	for _, field := range toolschema.CommandReadOnlyPrunedFields() {
 		if _, present := args[field]; present {
 			return &toolrejection.ToolReject{
-				Code: AskModeActiveCode,
+				Code: policycode.SessionAskModeActive,
 				Data: map[string]any{"tool": tool, "field": field},
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -128,7 +129,7 @@ func TestWaitRejectsConditionShapeWithStructuredCode(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "url": "https://example.test"}},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", Agent: orchestration.ProfileCoordinator}})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("error = %#v, want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -148,7 +149,7 @@ func TestWaitRefusesAnUnknownWorker(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"parser-fx"}}},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", Agent: orchestration.ProfileCoordinator}})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "WORKER_NAME_UNKNOWN" || reject.Data["worker"] != "parser-fx" {
+	if reject == nil || reject.Code != policycode.WorkerNameUnknown || reject.Data["worker"] != "parser-fx" {
 		t.Fatalf("error = %#v, want WORKER_NAME_UNKNOWN", err)
 	}
 }
@@ -158,7 +159,7 @@ func TestWaitResumeRearmsInterruptedSleep(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
 	interrupted := time.Now().UTC().Add(7 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
 
 	reg := tools.NewDefaultRegistry()
@@ -257,7 +258,7 @@ func TestUserPromptClearsInterruptedSleepAndPendingWake(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	interrupted := time.Now().UTC().Add(9 * time.Minute)
 	loop.Nudges.enqueuePending("s1", pendingLoopWake{wake: anchor.WaitTimerFired, seq: loop.Nudges.nudgeSeq.Add(1)})
-	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.InterruptSleep(t.Context(), "s1")
 	if _, ok := loop.Nudges.Pending("s1"); ok {
 		t.Fatal("user interrupt must clear pending loop nudges")
@@ -271,12 +272,12 @@ func TestBreakSleepStashesDeadlineOnlyForNudge(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	deadline := time.Now().UTC().Add(4 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "user_prompt", false)
 	if !interruptedUntilForTest(loop.Waits, "s1").IsZero() {
 		t.Fatal("user prompt must not stash a deadline")
 	}
-	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
 	if got := interruptedUntilForTest(loop.Waits, "s1"); !got.Equal(deadline) {
 		t.Fatalf("stashed deadline = %v want %v", got, deadline)
@@ -419,7 +420,7 @@ func busyWaitLoopDeps() LoopDeps {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusBusy}, nil
 	}
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	return deps
 }
 

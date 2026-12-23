@@ -2,9 +2,8 @@
 import unittest
 
 from verification_plan import expand
-from verification_tests.ci.workflows import taskfile
+from verification_tests.ci.workflows import generator_guards, taskfile
 
-GATED = ("codegen:detection-packs:check", "codegen:wire-enums:check", "db:sqlc:check", "lint:vuln")
 # Their inputs change without any repository file changing, or their outputs are not enumerable.
 UNFINGERPRINTED = ("lint:vuln", "codegen:wire-enums", "codegen:wire-enums:check")
 
@@ -12,7 +11,9 @@ UNFINGERPRINTED = ("lint:vuln", "codegen:wire-enums", "codegen:wire-enums:check"
 class TaskGateLaws(unittest.TestCase):
     def test_the_check_gate_runs_every_drift_and_vulnerability_check_and_no_active_fuzzing(self):
         stages = {stage["name"] for stage in expand(["check"])}
-        for name in GATED:
+        guards = generator_guards()
+        self.assertTrue(guards)
+        for name in guards | {"db:sqlc:check", "lint:vuln"}:
             self.assertIn(name, taskfile(), name)
             self.assertIn(name, stages, name)
         self.assertNotIn("test:fuzz", stages)

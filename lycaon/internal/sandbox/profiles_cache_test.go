@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"weak"
@@ -52,5 +54,66 @@ func TestToolProfilesCacheReturnsClonesAndReleasesCollectedCatalogs(t *testing.T
 	}
 	if toolProfilesCached(key) {
 		t.Fatal("cache entry outlived its collected catalog")
+	}
+}
+
+func TestToolProfilesPreserveMergeReconcileWritesAcrossFreshAndCachedClones(t *testing.T) {
+	packRoot := filepath.Join(t.TempDir(), "reconcile-pack")
+	files := map[string]string{
+		"extension.yaml":                    "manifest_version: 1\nid: painted-wolf/test-reconcile\nname: test-reconcile\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n",
+		"tools/profiles/reconcile_on.yaml":  "id: reconcile_on\nmerge_reconcile_writes: true\ntools:\n  read: true\n",
+		"tools/profiles/reconcile_off.yaml": "id: reconcile_off\nmerge_reconcile_writes: false\ntools:\n  read: true\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(packRoot, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write file", os.WriteFile(p, []byte(body), 0o644))
+	}
+	man, err := extpacks.LoadManifest(packRoot)
+	testutil.FailErr(t, "LoadManifest", err)
+	pack, err := extpacks.InventoryPack(extpacks.Pack{
+		ID:   "painted-wolf/test-reconcile",
+		Root: extpacks.OnDisk(packRoot),
+	}, man)
+	testutil.FailErr(t, "InventoryPack", err)
+	catalog := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   []extpacks.PackContent{pack},
+		Desired: extpacks.EmptyDesired(),
+	})
+
+	byID := func(profiles []ToolProfile) map[string]ToolProfile {
+		out := make(map[string]ToolProfile, len(profiles))
+		for _, p := range profiles {
+			out[p.ID] = p
+		}
+		return out
+	}
+
+	fresh, err := LoadToolProfilesWithCatalog(catalog)
+	testutil.FailErr(t, "fresh LoadToolProfilesWithCatalog failed", err)
+	freshByID := byID(fresh)
+	if !freshByID["reconcile_on"].MergeReconcileWrites {
+		t.Fatal("fresh clone dropped MergeReconcileWrites=true")
+	}
+	if freshByID["reconcile_off"].MergeReconcileWrites {
+		t.Fatal("fresh clone set MergeReconcileWrites=true for false declaration")
+	}
+	if len(freshByID["reconcile_on"].WriteGlobs) != 0 || len(freshByID["reconcile_off"].WriteGlobs) != 0 {
+		t.Fatalf("MergeReconcileWrites expanded write globs: on=%v off=%v", freshByID["reconcile_on"].WriteGlobs, freshByID["reconcile_off"].WriteGlobs)
+	}
+
+	// Mutate the returned slice and confirm cached clones remain isolated.
+	for i := range fresh {
+		fresh[i].MergeReconcileWrites = !fresh[i].MergeReconcileWrites
+	}
+
+	cached, err := LoadToolProfilesWithCatalog(catalog)
+	testutil.FailErr(t, "cached LoadToolProfilesWithCatalog failed", err)
+	cachedByID := byID(cached)
+	if !cachedByID["reconcile_on"].MergeReconcileWrites {
+		t.Fatal("cached clone lost MergeReconcileWrites=true after caller mutation")
+	}
+	if cachedByID["reconcile_off"].MergeReconcileWrites {
+		t.Fatal("cached clone flipped MergeReconcileWrites=false after caller mutation")
 	}
 }

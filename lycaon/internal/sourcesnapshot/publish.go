@@ -66,15 +66,28 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 	for _, b := range out.Boundaries {
 		if err := q.InsertSourceSnapshotBoundary(ctx, db.InsertSourceSnapshotBoundaryParams{
 			SnapshotID: out.ID, RootPath: b.RootPath, Path: b.Path,
-			Reason: b.Reason, Detail: b.Detail, Entries: int64(b.Entries),
+			Reason: string(b.Reason), Detail: b.Detail, Entries: int64(b.Entries),
 		}); err != nil {
 			return Snapshot{}, err
 		}
 	}
 	if !req.Unwatched {
-		if err := q.UpsertSourceSnapshotHead(ctx, db.UpsertSourceSnapshotHeadParams{
-			RootsKey: out.RootsKey, SnapshotID: out.ID,
-			PublishedTs: timelayout.Format(time.Now().UTC()),
+		now := time.Now().UTC()
+		publishedTS := timelayout.Format(now)
+		// Renew once half of Retention has elapsed so watched heads keep at least
+		// Retention/2 of liveness after publication without per-read writes.
+		if err := q.InsertSourceSnapshotHead(ctx, db.InsertSourceSnapshotHeadParams{
+			RootsKey:    out.RootsKey,
+			SnapshotID:  out.ID,
+			PublishedTs: publishedTS,
+		}); err != nil {
+			return Snapshot{}, err
+		}
+		if err := q.RefreshSourceSnapshotHead(ctx, db.RefreshSourceSnapshotHeadParams{
+			RootsKey:      out.RootsKey,
+			SnapshotID:    out.ID,
+			PublishedTs:   publishedTS,
+			RefreshBefore: timelayout.Format(now.Add(-Retention / 2)),
 		}); err != nil {
 			return Snapshot{}, err
 		}

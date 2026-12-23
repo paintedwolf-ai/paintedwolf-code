@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -37,6 +38,20 @@ type sessionSleep struct {
 	mover SleepMover
 	// caller is the tool call that parked the session, if one did.
 	caller waitCaller
+	// Structured hold metadata (body-free).
+	holdKind       SleepHoldKind
+	origin         TurnOrigin
+	trigger        string
+	leaseID        string
+	turnID         string
+	observedGen    int64
+	hasObservedGen bool
+	// brokenArm is the hold a wake just broke. A skipped wake re-arms it until
+	// a turn starts; that turn's settlement then decides the next hold.
+	brokenArm sleepArm
+	// explicitlyStopped fences late worker wakes after an explicit user stop
+	// until a new user turn interrupts/resumes the session.
+	explicitlyStopped bool
 	// activityID is non-empty exactly while an awaiting_wake lease is open.
 	activityID        string
 	activityStartedAt time.Time
@@ -49,18 +64,20 @@ const (
 	UserTurnSettled UserTurnContinuation = iota
 	// UserTurnContinues keeps the visible turn open.
 	UserTurnContinues
+	// Recheck after pending wakes drain unless a successor takes ownership.
+	UserTurnSettleOnQuiescence
+	// A version guard failed and no wake can own a fresh read.
+	UserTurnStale
+	// Recovery ended while settlement still held the prompt lock.
+	UserTurnReadFailed
+	// The lock owner publishes the exhausted continuation notice.
+	UserTurnContinuationExhausted
+	// A published blocker ends this delivery without completing the assignment.
+	UserTurnReportDelivered
 )
 
 func alwaysBreaksSleep(wake anchor.ID, completingJobID string) bool {
-	if strings.TrimSpace(completingJobID) != "" {
-		return true
-	}
-	switch wake {
-	case anchor.LegFinished, anchor.WorkerTaskFinished:
-		return true
-	default:
-		return anchor.AboutRunningWorker(wake)
-	}
+	return strings.TrimSpace(completingJobID) != "" || anchorcatalog.HasLoopWake(string(wake), anchorcatalog.LoopWakeBreaksSleep)
 }
 
 type sleepArm struct {
@@ -74,12 +91,33 @@ type sleepArm struct {
 	refusalHandles []string
 	mover          SleepMover
 	caller         waitCaller
+	holdKind       SleepHoldKind
+	origin         TurnOrigin
+	trigger        string
+	leaseID        string
+	turnID         string
+	observedGen    int64
+	hasObservedGen bool
 }
 
 // waitCaller is the tool call whose park armed a sleep.
 type waitCaller struct {
 	tool       string
 	toolCallID string
+}
+
+func (st *sessionSleep) armLocked() sleepArm {
+	return sleepArm{
+		until: st.until, untilComplete: st.untilComplete, reason: st.reason,
+		triggers:       append([]WaitTrigger(nil), st.waitTriggers...),
+		processHandles: append([]string(nil), st.processHandles...),
+		workerHandles:  append([]string(nil), st.workerHandles...),
+		watchHandles:   append([]string(nil), st.watchHandles...),
+		refusalHandles: append([]string(nil), st.refusalHandles...),
+		mover:          st.mover, caller: st.caller, holdKind: st.holdKind, origin: st.origin,
+		trigger: st.trigger, leaseID: st.leaseID, turnID: st.turnID,
+		observedGen: st.observedGen, hasObservedGen: st.hasObservedGen,
+	}
 }
 
 func cancelSleepTimerLocked(st *sessionSleep) {

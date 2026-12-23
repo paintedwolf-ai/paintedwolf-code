@@ -4,13 +4,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
-)
-
-const (
-	doomLoopRepeatCode          = "DOOM_LOOP_REPEAT"
-	doomLoopRepeatWarnCode      = "DOOM_LOOP_REPEAT_WARN"
-	doomLoopFruitlessSearchCode = "DOOM_LOOP_FRUITLESS_SEARCH"
-	doomLoopCodeRepeatCode      = "DOOM_LOOP_CODE_REPEAT"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObserveDoomLoopCodeRepeat reports the bounded rejected-response count and matching action.
@@ -29,7 +24,7 @@ func ObserveDoomLoopCodeRepeat(gc *oar.GuardContext, total int, tool, code, code
 	if instead := strings.TrimSpace(codeInstead); instead != "" {
 		data["code_instead"] = instead
 	}
-	gc.PutRejectData(doomLoopCodeRepeatCode, data)
+	gc.PutRejectData(policycode.DoomLoopCodeRepeat.String(), data)
 }
 
 // ObserveDoomLoopRepeat publishes doom-loop hard-block facts.
@@ -50,7 +45,7 @@ func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode s
 		data["code"] = repeatedCode
 	}
 	putCommandOutputRepeatData(data, tool, args)
-	gc.PutRejectData(doomLoopRepeatCode, data)
+	gc.PutRejectData(policycode.DoomLoopRepeat.String(), data)
 }
 
 // ObserveFruitlessSearch publishes the consecutive-fruitless-search run for the
@@ -63,7 +58,7 @@ func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string)
 	gc.Invocation.Tool = tool
 	gc.DeriveToolClassFacts()
 	gc.SetFruitlessSearchRun(int64(run))
-	gc.PutRejectData(doomLoopFruitlessSearchCode, map[string]any{
+	gc.PutRejectData(policycode.DoomLoopFruitlessSearch.String(), map[string]any{
 		"tool":    tool,
 		"pattern": pattern,
 		"count":   run,
@@ -85,11 +80,11 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 		"deferred_unactivated": gc.Counters.DeferredUnactivated,
 	}
 	putCommandOutputRepeatData(data, tool, args)
-	gc.PutRejectData(doomLoopRepeatWarnCode, data)
+	gc.PutRejectData(policycode.DoomLoopRepeatWarn.String(), data)
 }
 
 func putCommandOutputRepeatData(data map[string]any, tool string, args map[string]any) {
-	if data == nil || strings.TrimSpace(tool) != "command_output" || args == nil {
+	if data == nil || strings.TrimSpace(tool) != toolcontract.ToolCommandOutput || args == nil {
 		return
 	}
 	handle, _ := args["handle"].(string)

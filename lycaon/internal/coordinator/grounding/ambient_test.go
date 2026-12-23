@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,7 +43,7 @@ func TestAmbientGroundingCheckTurnCases(t *testing.T) {
 		code string
 	}{
 		{"no jobs grounded", AmbientGroundingInput{}, true, ""},
-		{"complete job without summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}}, false, grounding.AmbientUngroundedCompletionCode},
+		{"complete job without summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}}, false, policycode.AmbientUngroundedCompletion.String()},
 		{"task exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"task"}}, true, ""},
 		{"instruct_worker exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"instruct_worker"}}, true, ""},
 		{"wait exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"wait"}}, true, ""},
@@ -93,13 +94,13 @@ func TestAmbientGroundingDeliversOnceWithoutBlockingAndResetsCounters(t *testing
 	})
 	in := AmbientGroundingInput{SessionID: sessionID, Jobs: []api.WorkerTask{{ID: "finished-job", Status: api.WorkerStatusComplete}}}
 	for range 8 {
-		testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: grounding.AmbientUngroundedCompletionCode}))
+		testutil.FailErr(t, "ambient advisory", coord.applyOARAmbientGrounding(t.Context(), sessionID, ambientStateKey(sessionID), in, grounding.GroundingVerdict{Code: policycode.AmbientUngroundedCompletion.String()}))
 	}
 	if len(notices) != 8 || coord.IsEscalated(sessionID) {
 		t.Fatalf("ambient delivery count=%d blocked=%v", len(notices), coord.IsEscalated(sessionID))
 	}
 	testutil.FailErr(t, "task resets counters", coord.AfterPrompt(t.Context(), sessionID, []string{"task"}))
-	if coord.Pipeline.Counters().Get(sessionID, grounding.AmbientUngroundedCompletionCode, oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
+	if coord.Pipeline.Counters().Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker) != 0 || grounding.Flagged(coord.State.Get(ambientStateKey(sessionID)), cfg) {
 		t.Fatal("grounded task retained advisory counters")
 	}
 }
@@ -115,9 +116,9 @@ func TestCloseoutBreakerEscalatesInBlockModeAndResetsOnInstruct(t *testing.T) {
 		notices = append(notices, d)
 		return nil
 	})
-	coord.Pipeline.Counters().Increment(sessionID, grounding.CoordinatorUngroundedClaimCode, oar.CounterBreaker, int64(cfg.CircuitBreaker.MaxConsecutiveUngrounded))
+	coord.Pipeline.Counters().Increment(sessionID, policycode.CoordinatorUngroundedClaim.String(), oar.CounterBreaker, int64(cfg.CircuitBreaker.MaxConsecutiveUngrounded))
 	err := coord.AfterPrompt(t.Context(), sessionID, nil)
-	if !errors.Is(err, guidance.ErrGroundingEscalated) || len(notices) != 1 || notices[0].Code != grounding.CoordinatorEscalatedCode {
+	if !errors.Is(err, guidance.ErrGroundingEscalated) || len(notices) != 1 || notices[0].Code.String() != policycode.CoordinatorGroundingEscalated.String() {
 		t.Fatalf("expected escalation notice: err=%v notices=%+v", err, notices)
 	}
 	testutil.FailErr(t, "instruct_worker resets escalation", coord.AfterPrompt(t.Context(), sessionID, []string{"instruct_worker"}))
@@ -180,7 +181,7 @@ func TestCloseoutBreakerCountsRepairExhaustedCloseoutsInFlagAndBlockModes(t *tes
 			t.Fatalf("tripped too early: tripped=%v escalated=%v notices=%d", coord.IsTripped(sid), coord.IsEscalated(sid), len(notices))
 		}
 		testutil.FailErr(t, "turn 5 exhausted trips", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
-		if !coord.IsTripped(sid) || coord.IsEscalated(sid) || len(notices) != 1 || notices[0].Code != grounding.CoordinatorEscalatedCode {
+		if !coord.IsTripped(sid) || coord.IsEscalated(sid) || len(notices) != 1 || notices[0].Code.String() != policycode.CoordinatorGroundingEscalated.String() {
 			t.Fatalf("expected flag trip without block at 3 total: tripped=%v escalated=%v notices=%+v", coord.IsTripped(sid), coord.IsEscalated(sid), notices)
 		}
 	})
@@ -201,7 +202,7 @@ func TestCloseoutBreakerCountsRepairExhaustedCloseoutsInFlagAndBlockModes(t *tes
 			t.Fatalf("tripped after 1 turn: tripped=%v escalated=%v notices=%d", coord.IsTripped(sid), coord.IsEscalated(sid), len(notices))
 		}
 		testutil.FailErr(t, "turn 2 exhausted trips", coord.checkCloseoutEscalation(t.Context(), sid, exhaustedIn))
-		if !coord.IsTripped(sid) || coord.IsEscalated(sid) || len(notices) != 1 || notices[0].Code != grounding.CoordinatorEscalatedCode {
+		if !coord.IsTripped(sid) || coord.IsEscalated(sid) || len(notices) != 1 || notices[0].Code.String() != policycode.CoordinatorGroundingEscalated.String() {
 			t.Fatalf("expected flag trip without block at 2 consecutive: tripped=%v escalated=%v notices=%+v", coord.IsTripped(sid), coord.IsEscalated(sid), notices)
 		}
 		// Turn 3 clean must proceed (IsEscalated == false), stay tripped, and not re-emit advisory.
@@ -230,7 +231,7 @@ func TestCloseoutBreakerCountsRepairExhaustedCloseoutsInFlagAndBlockModes(t *tes
 		if !errors.Is(err, guidance.ErrGroundingEscalated) || !coord.IsTripped(sid) || !coord.IsEscalated(sid) {
 			t.Fatalf("expected ErrGroundingEscalated in block mode: err=%v tripped=%v escalated=%v", err, coord.IsTripped(sid), coord.IsEscalated(sid))
 		}
-		if len(notices) != 1 || notices[0].Code != grounding.CoordinatorEscalatedCode {
+		if len(notices) != 1 || notices[0].Code.String() != policycode.CoordinatorGroundingEscalated.String() {
 			t.Fatalf("expected 1 escalated advisory on crossing, got %+v", notices)
 		}
 	})

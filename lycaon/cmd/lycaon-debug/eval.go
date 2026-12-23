@@ -12,8 +12,8 @@ Outcome review and tool-usage economics. Live modes spend real tokens and are op
 
 Training evidence (no model calls):
   training-contract --out DIR
-  training-bundle --capture DIR --captures DIR --session ID [--project DELIVERED_DIR] --out DIR
-  cost --capture DIR
+  training-bundle --ledger STORE --captures DIR --session ID [--project DELIVERED_DIR] --out DIR
+  cost --ledger STORE
 
 Tool-usage modes:
   replay (zero tokens): --from <capture-dir>

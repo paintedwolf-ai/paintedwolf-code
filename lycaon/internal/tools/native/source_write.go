@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,9 +15,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -357,7 +359,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			tctx.Effects.Out.OwnerRef = operationID
 		}
 		if err == nil {
-			recordAgentMutationPaths(tctx, mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
@@ -560,7 +562,7 @@ func recoverableRemoval(tctx tools.ToolContext, m agentMutation) (sourceeffect.R
 }
 
 func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), func() error {
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file permissions to %04o.", mode.Perm()), sourceledger.ChangeClassPermissionChange, func() error {
 		_, err := fseffect.UpdateMode(fseffect.ModeUpdateRequest{
 			Location: target.Location, Update: func(os.FileMode) os.FileMode { return mode },
 		})
@@ -571,8 +573,17 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 // timesAgentPath sets access and modification times through the reviewed
 // metadata path; a nil time is left unchanged.
 func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
-	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
-		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{Location: target.Location, Access: access, Modify: modify})
+	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
+}
+
+func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
+	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), "", func() error {
+		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
+			Location:     target.Location,
+			Access:       access,
+			Modify:       modify,
+			BeforeCommit: beforeCommit,
+		})
 		return err
 	})
 }
@@ -589,23 +600,23 @@ func timesDescription(access, modify *time.Time) string {
 }
 
 func chownAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, uid, gid int) error {
-	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), func() error {
+	return applyAgentMetadataChange(ctx, tctx, target, fmt.Sprintf("Set file owner to uid %d and gid %d.", uid, gid), "", func() error {
 		_, err := fseffect.ChangeOwnership(fseffect.OwnershipRequest{Location: target.Location, UID: uid, GID: gid})
 		return err
 	})
 }
 
-func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange string, apply func() error) error {
+func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, target mutationTarget, metadataChange, changeClass string, apply func() error) error {
 	// Metadata belongs to the inode, which a hard link shares with names the
 	// host cannot see or review.
 	if info, err := os.Lstat(target.Abs); err == nil && info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
-		return &toolrejection.ToolReject{Code: "METADATA_TARGET_HARD_LINKED", Data: map[string]any{"path": filepath.ToSlash(target.Location.Rel)}}
+		return &toolrejection.ToolReject{Code: policycode.MetadataTargetHardLinked, Data: map[string]any{"path": filepath.ToSlash(target.Location.Rel)}}
 	}
 	evidence, err := captureAgentFileAt(target.Location, ctx, nil, true)
 	if err != nil {
 		return err
 	}
-	mutation := agentMutation{Op: api.SourceChangeOpWrite, AbsPath: target.Abs,
+	mutation := agentMutation{Op: api.SourceChangeOpWrite, ChangeClass: changeClass, AbsPath: target.Abs,
 		Before: evidence.content, BeforeSHA256: evidence.sha256, BeforeSize: evidence.size,
 		After: evidence.content, AfterSHA256: evidence.sha256, AfterSize: evidence.size, IsDir: evidence.isDir, MetadataChange: metadataChange}
 	if err := reviewAgentMutation(ctx, tctx, mutation, target.Location, fseffect.Location{}, true); err != nil {
@@ -665,7 +676,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
-			recordAgentMutationPaths(tc, streams[i].mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
 		}
 	}

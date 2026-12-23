@@ -5,15 +5,17 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Preserve the immediate writer's witness. The command evaluator alone can
 // match it to a consumer. Never recover authority from a wrapped or joined
 // writer error, a numeric shell status or a generic broken pipe.
 type databaseOutput struct {
-	sink    io.Writer
-	witness error
-	marker  *databaseStopMarker
+	sink        io.Writer
+	witness     error
+	marker      *databaseStopMarker
+	onRecordPin func(toolcontract.SourcePin)
 }
 
 type databaseStopMarker struct{ owner *databaseOutput }
@@ -31,6 +33,25 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 		return n, o.marker
 	}
 	return n, err
+}
+
+func (o *databaseOutput) stopped() bool { return o.marker != nil }
+
+func (o *databaseOutput) RecordEmittedPin(pin toolcontract.SourcePin) {
+	if o.onRecordPin != nil && pin.SourceID != "" {
+		o.onRecordPin(pin)
+	}
+}
+
+func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
+	o.RecordEmittedPin(m.Source)
+	if o.stopped() {
+		return nil
+	}
+	if recorder, ok := o.sink.(commandprogram.SourceMappingRecorder); ok {
+		return recorder.RecordSourceMapping(m)
+	}
+	return nil
 }
 
 // SQL diagnostics add a statement number and wrap cleanup errors. A second

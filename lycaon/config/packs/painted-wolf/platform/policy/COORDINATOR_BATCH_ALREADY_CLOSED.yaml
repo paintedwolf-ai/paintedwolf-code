@@ -8,6 +8,7 @@ when: paintedwolf.batch_closed && (paintedwolf.last_assistant != "" || tool == "
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Coordinator batch is closed — one synthesis per batch
 what: "The current batch has already delivered its accepted report."
 cause: "The accepted-report latch or durable closed batch state forbids this further orientation or report action."

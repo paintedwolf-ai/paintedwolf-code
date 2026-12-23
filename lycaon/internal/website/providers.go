@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"gopkg.in/yaml.v3"
 )
 
@@ -233,8 +234,13 @@ func validGroup(group string) bool {
 }
 
 func deriveGroup(entry llm.ProviderEntry) string {
-	if entry.Kind == "openai-compatible" || entry.ID == "openai-compatible" {
-		return "custom"
+	if spec, ok := providerkind.Lookup(entry.Kind); ok && spec.PickerGroup != "" {
+		return string(spec.PickerGroup)
+	}
+	if entry.Kind == "" {
+		if spec, ok := providerkind.Lookup(entry.ID); ok && spec.PickerGroup != "" {
+			return string(spec.PickerGroup)
+		}
 	}
 	if entry.AmbientAuth != "" {
 		// Ambient cloud AI providers (Bedrock, Vertex) may carry no key env at all;

@@ -322,7 +322,7 @@ fn cross_project_external_reference_refuses_pair_atomically() {
     )
     .err()
     .expect("cross-project external-file must fail");
-    assert!(err.contains("another project"), "{err}");
+    assert_eq!(err, SharedComposerError::CrossProjectReference);
 
     let cross_folder = vec![attachment(serde_json::json!({
         "id": "folder-cross",

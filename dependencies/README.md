@@ -10,11 +10,12 @@ pins in the tree.
 ./task codegen:dependency-inventory:upstream   # re-query registries into upstream.json, then regenerate
 ```
 
-The `dependency inventory` GitHub workflow runs these for you: it regenerates the page when
-dependencies or this directory change on main, and refreshes upstream versions weekly.
-`./task check` runs `codegen:dependency-inventory:check`, which fails only when this policy
-no longer matches the manifests or `.github/dependabot.yml` is stale. Run
-`./task codegen:dependency-inventory` after editing the policy so `dependabot.yml` follows.
+The `dependency inventory` GitHub workflow refreshes upstream versions weekly and proposes the
+regenerated page and `.github/dependabot.yml` as a signed-off pull request, so feature changes
+never need to regenerate them and no verification gate checks them.
+`./task codegen:dependency-inventory:check` fails when this policy no longer matches the
+manifests or `.github/dependabot.yml` is stale. Run `./task codegen:dependency-inventory` after
+editing the policy so `dependabot.yml` follows.
 The Nix frontend also pins the generated Bun expression. After a Bun lockfile or
 `bun2nix` revision change, run `./task codegen:dependency-inventory -- --nix-bun`.
 This mode requires Nix and builds the converter at the revision in `flake.lock`;
@@ -29,9 +30,7 @@ The default group includes minor and patch version updates (`extra` entries may 
 apply. Registry freshness is distinct from vulnerability scanning; see the inventory's
 release-review runbook.
 
-When adding a manifest, add its section to `policy.yaml` and its manifest and lockfile paths
-to `.github/workflows/dependency-inventory.yml`. Add each declared pin source there too, so
-pin changes refresh the page without waiting for the weekly registry query.
+When adding a manifest, add its section to `policy.yaml`.
 
 ## Files
 

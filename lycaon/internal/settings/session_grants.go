@@ -32,8 +32,8 @@ type sessionGrants struct {
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
 
 func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
-	sessionID := grant.ChatSessionID
-	if sessionID == "" || grant.ID == "" {
+	sessionID := strings.TrimSpace(grant.ChatSessionID)
+	if sessionID == "" || strings.TrimSpace(grant.ID) == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -229,13 +229,7 @@ func (s *sessionGrants) forget(sessionID string) {
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability ||
-		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
-		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
-		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
-		grant.Predicate.Category == string(ApprovalCategoryLocalPort) ||
-		grant.Predicate.Category == string(ApprovalCategoryHostResource) ||
-		grant.Predicate.Category == string(ApprovalCategoryAgentPolicy) {
+	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && spec.TypedOverlayMatcher {
 		// Typed overlays match through their own cover functions.
 		return false
 	}
@@ -243,7 +237,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		return false
 	}
 	if len(grant.ExactActionSet) > 0 {
-		key := hitl.GrantKey(action)
+		key := hitl.GrantKey(action).String()
 		if key == "" {
 			return false
 		}
@@ -271,7 +265,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryEgressCommand {
 		// The command's mediated network: any host, this exact command text.
-		return action.Invocation.Tool == "network" && strings.TrimSpace(action.Presentation.Command) != "" &&
+		return action.Invocation.Tool == hitl.NetworkEgressTool && strings.TrimSpace(action.Presentation.Command) != "" &&
 			strings.TrimSpace(action.Presentation.Command) == strings.TrimSpace(rule.Pattern)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryPackageCoordinate {
@@ -416,7 +410,7 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 	tree := confine.ClassifyBlockedWrite(root).Kind == confine.WriteSubjectOrdinary
 	now := time.Now()
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
+		if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -475,7 +469,7 @@ func hostResourceGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, actio
 }
 
 func hostResourceGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category != string(ApprovalCategoryHostResource) {
+	if grant.Predicate.Category != hitl.ApprovalGrantCategoryHostResource {
 		return false
 	}
 	if grant.ExpiresAt != nil && !grant.ExpiresAt.After(time.Now()) {

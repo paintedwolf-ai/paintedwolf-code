@@ -36,18 +36,6 @@ const (
 	CauseGitOperation = "git_operation"
 	// CauseAgentEditHeld marks accepted agent text that has not reached disk.
 	CauseAgentEditHeld = "agent_edit_held"
-	// CaptureReconciled is the capture quality of every reconcile-pass record.
-	CaptureReconciled = "reconciled"
-
-	// Link entries retain their literal target text as content.
-	EntryKindFile      = "file"
-	EntryKindDirectory = "directory"
-	EntryKindLink      = "link"
-
-	// LandingWorkingFile marks a state the file itself held.
-	LandingWorkingFile = "working_file"
-	// LandingEditorDocument marks a retained, unsaved agent edit.
-	LandingEditorDocument = "editor_document"
 )
 
 // Store records exact effects in the durable source history transaction.
@@ -59,17 +47,20 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
-	Content        *sourceblob.Store
-	Baselines      *workspacebaseline.Store
-	Snapshots      *sourcesnapshot.Store
-	Inventory      *Inventory
-	Commands       *Commands
-	Git            *Git
-	History        *History
-	Walk           *Walk
-	Comparisons    *Comparisons
-	Checkpoints    *Checkpoints
-	Retention      *Retention
+	// afterCommitHook is an optional test hook invoked after tx.Commit() and
+	// before any post-commit wake or reclaim work.
+	afterCommitHook func()
+	Content         *sourceblob.Store
+	Baselines       *workspacebaseline.Store
+	Snapshots       *sourcesnapshot.Store
+	Inventory       *Inventory
+	Commands        *Commands
+	Git             *Git
+	History         *History
+	Walk            *Walk
+	Comparisons     *Comparisons
+	Checkpoints     *Checkpoints
+	Retention       *Retention
 }
 
 // Timing supplies command-window settlement timers.
@@ -94,7 +85,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	snapshots := sourcesnapshot.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.SourceObservationsDBName), backgroundwork.Process())
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
 	s.Inventory = &Inventory{inventoryJobs: make(map[string]*inventoryJob), inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
-	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startUnprovenGrace: windowStartUnprovenGrace, startQuietWait: windowStartQuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
+	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
 	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, sqlDB: sqlDB}
@@ -128,11 +119,14 @@ type RecordInput struct {
 	TextBefore, TextAfter *TextState `json:",omitempty"`
 	ProjectID             string     `json:",omitempty"`
 	// BranchID is the line of history this lands on; the zero value is the trunk.
-	BranchID             sourcebranch.ID        `json:",omitempty"`
-	FileID               string                 `json:",omitempty"`
-	DerivedFromVersionID string                 `json:",omitempty"`
-	Op                   api.SourceChangeOp     `json:",omitempty"`
-	Origin               api.SourceChangeOrigin `json:",omitempty"`
+	BranchID             sourcebranch.ID    `json:",omitempty"`
+	FileID               string             `json:",omitempty"`
+	DerivedFromVersionID string             `json:",omitempty"`
+	Op                   api.SourceChangeOp `json:",omitempty"`
+	// ChangeClass carries an explicit file_change parity class (such as
+	// symlink_replace or permission_change) on the effect row itself.
+	ChangeClass string                 `json:",omitempty"`
+	Origin      api.SourceChangeOrigin `json:",omitempty"`
 	// An empty PersonID uses the acting person for user-origin operations.
 	PersonID       string `json:",omitempty"`
 	SessionID      string `json:",omitempty"`
@@ -308,17 +302,21 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 	head, err := q.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
 		ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, Path: in.Path,
 	})
-	if err == nil && ((head.State == "directory") != (in.EntryKind == EntryKindDirectory) || (head.State == "link") != (in.EntryKind == EntryKindLink)) {
+	if err == nil && ((api.SourceVersionState(head.State) == api.SourceVersionStateDirectory) != (in.EntryKind == EntryKindDirectory) || (api.SourceVersionState(head.State) == api.SourceVersionStateLink) != (in.EntryKind == EntryKindLink)) {
 		err = sql.ErrNoRows
 	}
 	if err == nil {
 		if in.SHA256 != "" && head.ContentSha256 != "" && head.ContentSha256 != in.SHA256 {
-			if err := s.recordBatchTx(ctx, q, []preparedRecord{{RecordInput: normalizedInput(RecordInput{
+			norm, err := normalizedInput(RecordInput{
 				RecordLocation: RecordLocation{RootID: in.RootID, Path: in.Path, EntryKind: in.EntryKind},
 				ProjectID:      in.ProjectID, BranchID: in.BranchID, FileID: head.FileID,
 				Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
 				AfterSHA256: in.SHA256, After: in.Content, AfterSize: in.Size,
-				Cause: "open_observation", CaptureQuality: "observed", TS: in.TS}), objects: map[string]*db.UpsertSourceBlobObjectParams{in.SHA256: in.object}}}); err != nil {
+				Cause: "open_observation", CaptureQuality: "observed", TS: in.TS})
+			if err != nil {
+				return TrackedFile{}, err
+			}
+			if err := s.recordBatchTx(ctx, q, []preparedRecord{{RecordInput: norm, objects: map[string]*db.UpsertSourceBlobObjectParams{in.SHA256: in.object}}}); err != nil {
 				return TrackedFile{}, err
 			}
 			updated, err := q.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{
@@ -346,7 +344,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		if err := upsertSourceHead(ctx, q, db.SourceBranchHeads{
 			ProjectID: in.ProjectID, BranchID: in.BranchID.String(),
 			FileID: head.FileID, VersionID: versionID, RootID: in.RootID, Path: in.Path,
-			State: entryState(in.EntryKind, in.SHA256), ContentSha256: in.SHA256, Ordinal: head.Ordinal,
+			State: string(entryState(in.EntryKind, in.SHA256)), ContentSha256: in.SHA256, Ordinal: head.Ordinal,
 			ObservedTs: in.TS.Format(time.RFC3339Nano),
 		}, nil); err != nil {
 			return TrackedFile{}, err
@@ -362,7 +360,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		trunk, trunkErr := q.GetTrunkSourceHeadByPath(ctx, db.GetTrunkSourceHeadByPathParams{
 			ProjectID: in.ProjectID, RootID: in.RootID, Path: in.Path,
 		})
-		if trunkErr == nil && (trunk.State == "directory") == (in.EntryKind == EntryKindDirectory) && (trunk.State == "link") == (in.EntryKind == EntryKindLink) {
+		if trunkErr == nil && (api.SourceVersionState(trunk.State) == api.SourceVersionStateDirectory) == (in.EntryKind == EntryKindDirectory) && (api.SourceVersionState(trunk.State) == api.SourceVersionStateLink) == (in.EntryKind == EntryKindLink) {
 			fileID, derivedFromVersionID = trunk.FileID, trunk.VersionID
 		} else if trunkErr != nil && !errors.Is(trunkErr, sql.ErrNoRows) {
 			return TrackedFile{}, trunkErr
@@ -377,13 +375,13 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 			return TrackedFile{}, err
 		}
 	}
-	state := "unresolved"
+	state := api.SourceVersionStateUnresolved
 	if in.EntryKind == EntryKindDirectory {
-		state = "directory"
+		state = api.SourceVersionStateDirectory
 	} else if in.EntryKind == EntryKindLink && in.SHA256 != "" {
-		state = "link"
+		state = api.SourceVersionStateLink
 	} else if in.SHA256 != "" {
-		state = "content"
+		state = api.SourceVersionStateContent
 	}
 	versionID, err := s.insertVersion(ctx, q, versionSpec{
 		FileID: fileID, ProjectID: in.ProjectID, BranchID: in.BranchID,
@@ -402,7 +400,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 	if err := upsertSourceHead(ctx, q, db.SourceBranchHeads{
 		ProjectID: in.ProjectID, BranchID: in.BranchID.String(),
 		FileID: fileID, VersionID: versionID, RootID: in.RootID, Path: in.Path,
-		State: state, ContentSha256: in.SHA256, Ordinal: ordinal,
+		State: string(state), ContentSha256: in.SHA256, Ordinal: ordinal,
 		ObservedTs: in.TS.Format(time.RFC3339Nano),
 	}, nil); err != nil {
 		return TrackedFile{}, err

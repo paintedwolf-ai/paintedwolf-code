@@ -39,10 +39,6 @@ type SecretBinding struct {
 	Usable    bool
 }
 
-func isJarOrigin(origin string) bool {
-	return origin == OriginCookieJar || origin == OriginTokenJar
-}
-
 func scopeVariables(ctx context.Context, q *db.Queries, projectID, scope, chatSessionID string) (map[string]string, error) {
 	occupied := map[string]string{}
 	if scope == ScopeProject {
@@ -78,7 +74,7 @@ func (s *Service) SetBaseEnvChecker(fn func(string) bool) {
 }
 
 func (s *repository) resolveVariableForCreate(ctx context.Context, req PutRequest) (string, error) {
-	if isJarOrigin(req.Origin) {
+	if IsJarManagedSecretOrigin(req.Origin) {
 		return "", nil
 	}
 	occupied, err := scopeVariables(ctx, s.queries, req.ProjectID, req.Scope, req.ChatSessionID)
@@ -154,7 +150,7 @@ func (s *Service) ResolvableVariables(ctx context.Context, projectID, chatSessio
 	// chat entries naturally shadow project entries of the same variable name.
 	bindings := make(map[string]SecretBinding, len(rows))
 	for _, row := range rows {
-		if row.Variable == "" || isJarOrigin(row.Origin) {
+		if row.Variable == "" || IsJarManagedSecretOrigin(row.Origin) {
 			continue
 		}
 		usable := !row.RevokedAt.Valid && !agentUseEnded(row.AgentUseEndsAt, now)

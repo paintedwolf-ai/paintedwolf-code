@@ -34,6 +34,14 @@ from .reference_resolver import (
 )
 
 
+import pathlib
+import sys
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
 DEFECT_PRIORITY: dict[str, int] = {
     "false_accept": 1,
     "false_reject": 2,
@@ -42,18 +50,7 @@ DEFECT_PRIORITY: dict[str, int] = {
     "surface_policy_defect": 5,
 }
 
-VALID_MID_TURN_NOTE_CODES: frozenset[str] = frozenset(
-    {
-        "MID_TURN_NOTE_UNGROUNDED",
-        "MID_TURN_NOTE_HANDLE_UNGROUND",
-        "MID_TURN_NOTE_URL_ONLY_UNGROUND",
-        "MID_TURN_NOTE_INVALID_SYNTAX",
-        "MID_TURN_NOTE_ARTIFACT_UNKNOWN",
-        "MID_TURN_NOTE_MARKDOWN_EMBED",
-        "MID_TURN_NOTE_IMAGE_UNOBSERVED",
-        "MID_TURN_NOTE_EVIDENCE_UNREADABLE",
-    }
-)
+VALID_MID_TURN_NOTE_CODES: frozenset[str] = vocab_catalog.guidance_codes_by_emit("guard:mid_turn_note")
 
 
 @dataclass(frozen=True)
@@ -62,6 +59,9 @@ class Defect:
     detail: str
     citation_id: str = ""
     handle: str = ""
+
+    def minting_record(self) -> dict[str, str]:
+        return {"kind": self.kind, "handle": self.handle, "detail": self.detail}
 
     @property
     def priority(self) -> int:

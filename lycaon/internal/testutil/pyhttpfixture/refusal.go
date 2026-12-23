@@ -1,12 +1,15 @@
 package pyhttpfixture
 
-import "github.com/lycaon/lycaon/internal/toolrejection"
+import (
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+)
 
 // WorkerHTTPFailure is the direct Python owner's frozen terminal observation.
 // TestWorkerHTTPFailureMatchesPythonOwner compares all fields with the owner.
 func WorkerHTTPFailure() *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: "HTTP_REQUEST_FAILED",
+		Code: policycode.HttpRequestFailed,
 		Data: map[string]any{
 			"tool": "python", "python_guest": true, "runtime_kind": "native-aot",
 			"execution_id": "worker-execution", "exit_code": 1, "prior_completed_effects": 0,

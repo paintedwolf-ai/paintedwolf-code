@@ -1,0 +1,7 @@
+# SourceViewKind — which kind of source view an event describes.
+name: SourceViewKind
+description: Which kind of source view an event describes.
+go_const_prefix: SourceViewKind
+values:
+  - id: tree
+  - id: comparison

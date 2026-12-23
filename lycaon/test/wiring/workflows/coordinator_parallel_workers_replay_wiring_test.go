@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -115,8 +116,8 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 			}},
 		}},
 	})
-	if reject := toolrejection.AsToolReject(mergeErr); reject == nil || reject.Code != worker.OverlayPromoteResolutionsRequiredCode {
-		t.Fatalf("promote error = %v, want typed %s refusal for the out-of-range hunk", mergeErr, worker.OverlayPromoteResolutionsRequiredCode)
+	if reject := toolrejection.AsToolReject(mergeErr); reject == nil || reject.Code != policycode.OverlayPromoteResolutionsRequired {
+		t.Fatalf("promote error = %v, want typed %s refusal for the out-of-range hunk", mergeErr, policycode.OverlayPromoteResolutionsRequired)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected promote changed safe.go: %v", statErr)

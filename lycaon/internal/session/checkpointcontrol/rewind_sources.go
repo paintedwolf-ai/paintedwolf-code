@@ -48,7 +48,7 @@ func (m *Rewinds) prepareSourceRewindJournal(ctx context.Context, cp *sessionche
 	if err != nil {
 		return nil, err
 	}
-	if err := sessioncheckpoint.CheckCoverage(ctx, m.rewindStore, p, sessiontree.RootID(ctx, m.sessionStore, sessionID), anchors, source); err != nil {
+	if err := sessioncheckpoint.CheckCoverage(ctx, m.captures.references, p, sessiontree.RootID(ctx, m.sessionStore, sessionID), anchors, source); err != nil {
 		return nil, err
 	}
 	person, err := people.Deciding(ctx)

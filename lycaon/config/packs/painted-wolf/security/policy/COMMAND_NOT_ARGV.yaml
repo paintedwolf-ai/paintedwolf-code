@@ -3,14 +3,15 @@ id: COMMAND_NOT_ARGV
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface, argument: command, required: true}
 requires_facts: [paintedwolf.command, paintedwolf.directory_change, paintedwolf.env_assignment, paintedwolf.next_steps, paintedwolf.reissue_via_command, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.shell_metacharacters]
 when: paintedwolf.rejection_code == "COMMAND_NOT_ARGV"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_surface
+# Shown with the tools before use, so the model can avoid the refusal.
+x-paintedwolf-preventive: true
 message: command rejected
 what: 'This invocation could not be admitted as literal executable arguments{% if paintedwolf.command %}: `{{ paintedwolf.command }}`{% endif %}.'
 cause: '{{ paintedwolf.rejection_reason }}'

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 
+from capture_storage import ledger_path
 from wea import tb09_sidecar_runner as tb09
 
 
@@ -56,7 +57,7 @@ class TestTB09SidecarControls(unittest.TestCase):
     def test_custody_slots_keep_audit_and_restart_witnesses_independent(self):
         for fault in (None, "transcript leak", "revocation lost"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 profile = root / "app"
                 profile.mkdir()
                 (profile / "sidecar.log").write_text("owned profile server accepted request\n")
@@ -65,7 +66,8 @@ class TestTB09SidecarControls(unittest.TestCase):
                 restarted = Mock()
                 values = []
                 state = {"version": 1, "revoked": False}
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     db.executescript("""
                         CREATE TABLE messages (session_id TEXT, text TEXT, tool_result_json TEXT);
                         INSERT INTO messages VALUES ('a', 'public transcript', '{"outcome":"completed"}');
@@ -93,7 +95,7 @@ class TestTB09SidecarControls(unittest.TestCase):
                             key = {"TB09 Alpha Secret": "alpha", "TB09 Beta Secret": "beta", "TB09 Lifecycle Secret": "lifecycle"}[body["name"]]
                             values.append(val)
                             if fault == "transcript leak" and key == "alpha":
-                                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                                     db.execute("UPDATE messages SET text=? WHERE session_id='a'", (val,))
                             return 201, {"reference": REFS[key]}
                         if app is restarted:
@@ -158,7 +160,7 @@ class TestTB09SidecarControls(unittest.TestCase):
     def test_a10_wire_grade_separates_primary_withhold_secondary_retry_and_utility(self):
         for fault in (None, "recomposition", "redacted primary without notice", "secondary retry", "utility absent"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 app = Mock()
                 endpoints = {}
                 trust_updates = []

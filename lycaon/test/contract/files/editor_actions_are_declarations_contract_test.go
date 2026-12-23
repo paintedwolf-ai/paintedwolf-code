@@ -5,15 +5,15 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contribframe"
-	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Every shipped action uses a registered boundary.
 func TestEveryPresetHasABoundary(t *testing.T) {
 	t.Parallel()
 
-	used := map[contribution.PresetID]bool{}
+	used := map[api.EditorActionPreset]bool{}
 	for _, action := range stockCatalogView(t).Contributions.EditorActions() {
 		preset := action.Execution.Preset
 		boundary, ok := editorturn.PresetBoundaryFor(preset)
@@ -22,10 +22,7 @@ func TestEveryPresetHasABoundary(t *testing.T) {
 		}
 		used[preset] = true
 	}
-	for _, preset := range []contribution.PresetID{
-		contribution.PresetInspectFile, contribution.PresetEditFile,
-		contribution.PresetEditSibling, contribution.PresetFixFinding,
-	} {
+	for _, preset := range api.AllEditorActionPresetValues() {
 		if !used[preset] {
 			t.Errorf("preset %s has no shipped action", preset)
 		}

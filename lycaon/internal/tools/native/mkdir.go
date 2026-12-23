@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -41,7 +42,7 @@ func (t *MkdirTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 		if errors.As(err, &reject) {
 			reject.Data["chmod_allowed_modes"] = allowedChmodModes()
 			return "", &toolrejection.ToolReject{
-				Code: "MKDIR_MODE_DENIED",
+				Code: policycode.MkdirModeDenied,
 				Data: reject.Data,
 			}
 		}
@@ -94,7 +95,7 @@ func (t *MkdirTool) Mkdir(ctx context.Context, in MkdirInput, tctx tools.ToolCon
 		info, err := os.Lstat(resolved.Abs)
 		if err == nil {
 			if !info.IsDir() {
-				return result, &toolrejection.ToolReject{Code: "MKDIR_FILE_EXISTS", Data: map[string]any{"path": relSlash}}
+				return result, &toolrejection.ToolReject{Code: policycode.MkdirFileExists, Data: map[string]any{"path": relSlash}}
 			}
 		} else if !os.IsNotExist(err) {
 			return result, fmt.Errorf("mkdir %s: %w", relPath, err)

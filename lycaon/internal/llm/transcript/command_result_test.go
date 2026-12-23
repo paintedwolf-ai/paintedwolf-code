@@ -196,3 +196,58 @@ func TestCommandProjectionKeepsOnlyModelMetadataAndStripsTerminalSequences(t *te
 		t.Fatal("command result projection changed retained bytes")
 	}
 }
+
+func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
+	status := 0
+	body, err := json.Marshal(map[string]any{
+		"program_id":              "prog-effects",
+		"state":                   "completed",
+		"status":                  status,
+		"stdout":                  "",
+		"stderr":                  "",
+		"executed_children":       1,
+		"completed_effects":       3,
+		"uncertain_effects":       0,
+		"changed_files":           []string{"$scratch/docker-compose.yml", "src/app.go"},
+		"omitted_changed_files":   1,
+		"changed_files_path":      "$output/prog-effects.effects",
+		"changed_files_truncated": true,
+	})
+	testutil.FailErr(t, "encode command result with changed files", err)
+	message := api.Message{
+		ID:        "msg-effects",
+		Role:      api.MessageRoleTool,
+		Origin:    api.MessageOriginTool,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierUntrusted,
+		Content:   string(body),
+		ToolResult: &api.ToolResult{
+			Tool:       "command",
+			ToolCallID: "call-effects",
+			Content:    string(body),
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{ID: "inv-effects", Tool: "command", ToolCallID: "call-effects", Invoked: true},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              "prog-effects",
+				ParentReceiptID: "inv-effects",
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		},
+	}
+	parts := projectCommandResult(message, api.MessageTextParts(message))
+	if len(parts) != 1 {
+		t.Fatalf("expected 1 metadata part, got %d: %+v", len(parts), parts)
+	}
+	meta := parts[0].Content
+	for _, want := range []string{
+		`"changed_files":["$scratch/docker-compose.yml","src/app.go"]`,
+		`"omitted_changed_files":1`,
+		`"changed_files_path":"$output/prog-effects.effects"`,
+		`"changed_files_truncated":true`,
+	} {
+		if !strings.Contains(meta, want) {
+			t.Fatalf("projected command metadata missing %s:\n%s", want, meta)
+		}
+	}
+}

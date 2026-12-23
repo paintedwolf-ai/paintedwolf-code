@@ -1,6 +1,8 @@
 # FindingLevel — normalized SecurityFinding severity.
 name: FindingLevel
 go_const_prefix: FindingLevel
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/scan_query.yaml
 values:
   - id: critical
   - id: high

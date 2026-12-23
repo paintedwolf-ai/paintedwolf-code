@@ -1,0 +1,8 @@
+# The kinds of human checkpoint. This file is the only definition: the Go
+# constants, the OpenAPI enum and Den's type derive from it. Each kind records
+# its result and its gated call in one place, and readers switch on the kind.
+name: CheckpointKind
+go_const_prefix: CheckpointKind
+values:
+  - id: tool_approval
+  - id: content_apply
