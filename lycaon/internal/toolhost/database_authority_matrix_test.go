@@ -242,7 +242,7 @@ with sqlite3.connect(p) as db:
 			SessionID:   "s-matrix",
 			Actor:       tc.Identity.Agent,
 			Roots:       roots,
-			Databases:   dbFn,
+			Databases:   portablepython.DatabaseAccess{Open: dbFn},
 			RawArgs:     map[string]any{"code": code},
 		})
 		testutil.FailErr(t, "execute python "+target.name, err)

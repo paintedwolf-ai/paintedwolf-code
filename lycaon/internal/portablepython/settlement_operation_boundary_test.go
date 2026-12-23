@@ -154,7 +154,7 @@ open("/workspace/a.txt", "w").write("edited")
 				Store:       store1,
 				RootSpecs:   specs,
 				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-ed"},
-				Databases:   dbs,
+				Databases:   portablepython.DatabaseAccess{Open: dbs},
 				RawArgs:     map[string]any{"code": code},
 			}
 			resp1, err := svc1.ExecuteTool(t.Context(), req)
@@ -293,7 +293,7 @@ os.rename("src.txt", "dst.txt")
 				Roots:        roots,
 				MutationDoor: interruptedMoveDoor{PythonMutationDoor: door1},
 				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv"},
-				Databases:    dbs,
+				Databases:    portablepython.DatabaseAccess{Open: dbs},
 				RawArgs:      map[string]any{"code": code},
 			}
 			resp1, err := svc1.ExecuteTool(t.Context(), req)
