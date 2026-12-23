@@ -393,16 +393,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 
 	// 5. Real portable Python reader evaluating savedSummary.PythonPath
 	// (whitespace + $ sign) sets RetrievedFrom to the external source URL!
-	image, imgErr := portablepython.DiscoverImageDir()
-	if imgErr != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv(portablepython.EnvImageDir) != "" {
-			t.Fatalf("staged portable Python required but unavailable: %v", imgErr)
-		}
-		t.Skipf("bundled portable Python image unavailable (%v); stage portable Python to exercise subprocess leg", imgErr)
-	}
-	pySvc, pyErr := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "create portable Python service", pyErr)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", pySvc.Close(context.WithoutCancel(ctx))) })
+	pySvc := bundledPythonService(t)
 	runner := &portablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: cmdTool}
 	services.SetPortablePython(pySvc)

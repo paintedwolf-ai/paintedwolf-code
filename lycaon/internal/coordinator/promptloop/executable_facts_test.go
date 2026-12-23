@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"os/exec"
 	"reflect"
 	"strings"
@@ -238,12 +237,7 @@ func newFactConsumers(t *testing.T) factConsumers {
 func requireConsumer(t *testing.T, name string) string {
 	t.Helper()
 	path, err := exec.LookPath(name)
-	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			t.Fatalf("native qualification requires %s: %v", name, err)
-		}
-		t.Skipf("%s is unavailable on this host: %v", name, err)
-	}
+	testutil.FailErr(t, "find "+name, err)
 	return path
 }
 

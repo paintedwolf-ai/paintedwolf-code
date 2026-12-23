@@ -15,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -230,10 +232,8 @@ func (e *editorHost) requirePortablePython(t *testing.T) {
 	if e.h.Commands.PortablePython() != nil {
 		return
 	}
-	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv("LYCAON_ENGINE_ROOT") != "" || os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR") != "" {
-		t.Fatal("staged Portable Python runtime is required but unavailable")
-	}
-	t.Skip("requires staged Portable Python runtime (set LYCAON_ENGINE_ROOT)")
+	_, err := portablepython.DiscoverImageDir()
+	bundledpython.Missing(t, err == nil, err)
 }
 
 func parseRejectCode(content string) string {

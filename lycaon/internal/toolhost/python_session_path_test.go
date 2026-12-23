@@ -4,7 +4,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -20,14 +19,7 @@ import (
 // classes must reach the guest as exactly os.path.join(folder, rel). The
 // expected value travels as hex, independent of the rendered literal.
 func TestSessionPathExpressionsNameTheirFileInPortablePython(t *testing.T) {
-	image, imgErr := portablepython.DiscoverImageDir()
-	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
-	}
-	testutil.FailErr(t, "discover Python runtime", imgErr)
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+	svc := bundledPythonService(t)
 
 	f := programtest.New(t, programtest.Options{})
 	runner := &portablePythonRunner{boundary: f.Boundary}

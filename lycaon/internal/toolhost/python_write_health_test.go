@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -632,10 +633,7 @@ func (r staticPythonRunner) ExecuteCommand(_ context.Context, _ command.PythonEx
 func TestLiveDirectAndCommandPythonSyntaxHealth(t *testing.T) {
 	imageDir, err := portablepython.DiscoverImageDir()
 	if err != nil {
-		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			testutil.FailErr(t, "discover portable Python image", err)
-		}
-		t.Skipf("portable Python image unavailable: %v", err)
+		bundledpython.Missing(t, false, err)
 	}
 	cfg := portablepython.ServiceConfig{
 		ImageDir:    imageDir,

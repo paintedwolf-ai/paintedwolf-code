@@ -9,31 +9,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/testutil/gnuref"
 )
-
-// gnuStat finds GNU coreutils stat, which some systems install as gnustat
-// beside another implementation.
-func gnuStat(t *testing.T) string {
-	t.Helper()
-	for _, name := range []string{"gnustat", "stat"} {
-		path, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		version, _ := exec.Command(path, "--version").Output()
-		if bytes.Contains(version, []byte("GNU coreutils")) {
-			return path
-		}
-	}
-	missingConsumer(t, "GNU stat", exec.ErrNotFound)
-	return ""
-}
 
 // Names GNU stat can be asked about are file names: no NUL or "/". Its
 // classification of format characters follows the installed glibc tables,
 // which this corpus does not exceed.
 func TestGNUShellEscapeMatchesGNUStat(t *testing.T) {
-	stat := gnuStat(t)
+	stat := requireGNU(t, "stat", gnuref.GNUCoreutils)
 	bash := requireProgram(t, "bash")
 	dir := t.TempDir()
 	var names []string
@@ -75,10 +58,7 @@ func TestGNUShellEscapeMatchesGNUStat(t *testing.T) {
 // GNU diff writes each recursive comparison's command as a header, quoting
 // option values in the shell style.
 func TestGNUShellQuoteMatchesGNUDiffHeaders(t *testing.T) {
-	diff := requireProgram(t, "diff")
-	if version, _ := exec.Command(diff, "--version").Output(); !bytes.Contains(version, []byte("GNU diffutils")) {
-		missingConsumer(t, "GNU diff", exec.ErrNotFound)
-	}
+	diff := requireGNU(t, "diff", gnuref.GNUDiffutils)
 	dir := t.TempDir()
 	for side, body := range map[string]string{"a": "1\n", "b": "2\n"} {
 		if err := os.MkdirAll(filepath.Join(dir, side), 0o700); err != nil {

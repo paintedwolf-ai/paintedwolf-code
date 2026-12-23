@@ -204,15 +204,7 @@ func TestOutputViewsActualInstalledReaderAfterRestart(t *testing.T) {
 // Portable Python guest recovery through BOTH direct `python` and embedded
 // `command` (`pytest`), plus fail-closed @output withholding on repair failure.
 func TestOutputViewsActualPythonGuestBothCallersAfterRestart(t *testing.T) {
-	image, imgErr := portablepython.DiscoverImageDir()
-	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
-	}
-	testutil.FailErr(t, "discover Python runtime", imgErr)
-
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+	svc := bundledPythonService(t)
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()
@@ -398,15 +390,7 @@ func TestCommandOutputFilesHoldWhatWasPrinted(t *testing.T) {
 // Portable Python @output mount/env (both direct and embedded) while keeping
 // the backing blob, derived file, and @scratch intact and usable.
 func TestOutputViewsSameSessionOutputAuthorityRemoval(t *testing.T) {
-	image, imgErr := portablepython.DiscoverImageDir()
-	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
-	}
-	testutil.FailErr(t, "discover Python runtime", imgErr)
-
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+	svc := bundledPythonService(t)
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()

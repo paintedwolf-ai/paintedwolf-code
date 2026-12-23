@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -70,10 +70,9 @@ type outputProbe struct {
 func checkPythonOutputs(t *testing.T, probes []outputProbe) {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
-	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python unavailable")
+	if err != nil {
+		bundledpython.Missing(t, false, err)
 	}
-	contractcheck.FailErr(t, "locate portable Python image", err)
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	contractcheck.FailErr(t, "start portable Python", err)
 	t.Cleanup(func() { contractcheck.FailErr(t, "close portable Python", svc.Close(context.Background())) })

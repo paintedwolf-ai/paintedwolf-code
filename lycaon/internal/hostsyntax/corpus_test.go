@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
+	"github.com/lycaon/lycaon/internal/testutil/gnuref"
 )
 
 func hostileNames() []string { return hostsyntaxtest.HostileNames() }
@@ -38,21 +40,24 @@ func folderNames(t *testing.T) []string {
 	return held
 }
 
-// missingConsumer skips an invariant whose real consumer is absent, except in
-// native qualification, where a missing consumer fails the lane.
-func missingConsumer(t *testing.T, name string, err error) {
-	t.Helper()
-	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-		t.Fatalf("native qualification requires %s: %v", name, err)
-	}
-	t.Skipf("%s is unavailable on this host: %v", name, err)
-}
-
 func requireProgram(t *testing.T, name string) string {
 	t.Helper()
 	path, err := exec.LookPath(name)
 	if err != nil {
-		missingConsumer(t, name, err)
+		t.Fatalf("find %s: %v", name, err)
+	}
+	return path
+}
+
+// requireGNU returns a GNU program. Only Linux has them by default.
+func requireGNU(t *testing.T, name string, family gnuref.ReferenceFamily) string {
+	t.Helper()
+	path, found := gnuref.GNUReference(t.Context(), name, family, "v0")
+	if !found && runtime.GOOS == "linux" {
+		t.Fatalf("%s %s is not installed", family, name)
+	}
+	if !found {
+		t.Skipf("%s %s is not installed", family, name)
 	}
 	return path
 }
@@ -62,7 +67,7 @@ func bundledGit(t *testing.T) string {
 	t.Helper()
 	path, err := gitengine.BinaryPath()
 	if err != nil {
-		missingConsumer(t, "bundled git", err)
+		t.Fatalf("find bundled git: %v", err)
 	}
 	return path
 }
