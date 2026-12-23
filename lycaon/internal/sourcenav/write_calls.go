@@ -2,7 +2,6 @@ package sourcenav
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 

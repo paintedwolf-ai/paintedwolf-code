@@ -56,36 +56,22 @@ var generalTagsQueries = map[string]string{
   type: (qualified_name name: (identifier) @name)) @reference.call
 `,
 	"cpp": `
-(function_definition
-  declarator: (function_declarator
-    declarator: [(identifier) (field_identifier)] @name)) @definition.function
-(function_definition
-  declarator: (function_declarator
-    declarator: (qualified_identifier
-      name: [(identifier) (field_identifier) (destructor_name)] @name))) @definition.function
-(function_definition
-  declarator: (function_declarator
-    declarator: (qualified_identifier
-      name: (qualified_identifier
-        name: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
-(function_definition
-  declarator: (pointer_declarator
-    declarator: (function_declarator
-      declarator: [(identifier) (field_identifier)] @name))) @definition.function
-(function_definition
-  declarator: (pointer_declarator
-    declarator: (function_declarator
-      declarator: (qualified_identifier
-        name: [(identifier) (field_identifier)] @name)))) @definition.function
-(function_definition
-  declarator: (reference_declarator
-    (function_declarator
-      declarator: [(identifier) (field_identifier)] @name))) @definition.function
-(function_definition
-  declarator: (reference_declarator
-    (function_declarator
-      declarator: (qualified_identifier
-        name: [(identifier) (field_identifier)] @name)))) @definition.function
+(function_definition declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name)] @name)) @definition.function
+(function_definition declarator: (function_declarator declarator: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))) @definition.function
+(function_definition declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
+(function_definition declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name)] @name))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (pointer_declarator declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))))) @definition.function
+(function_definition declarator: (pointer_declarator declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))))))) @definition.function
+(function_definition declarator: (reference_declarator (function_declarator declarator: [(identifier) (field_identifier) (destructor_name)] @name))) @definition.function
+(function_definition declarator: (reference_declarator (function_declarator declarator: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))) @definition.function
+(function_definition declarator: (reference_declarator (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name))))) @definition.function
+(function_definition declarator: (reference_declarator (function_declarator declarator: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: [(identifier) (field_identifier) (destructor_name)] @name)))))) @definition.function
 (class_specifier name: (type_identifier) @name) @definition.class
 (struct_specifier name: (type_identifier) @name) @definition.type
 (union_specifier name: (type_identifier) @name) @definition.type

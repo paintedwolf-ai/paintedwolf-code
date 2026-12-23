@@ -3,10 +3,13 @@ package repomap
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -79,43 +82,120 @@ func TestQuotedListsAreCallsOnlyWhereTheyRun(t *testing.T) {
 	}
 }
 
-// Two types may each have a method of one name. Changing one is reported, and
-// for that one only.
-func TestSameNamedMethodsOfTwoTypesAreToldApart(t *testing.T) {
-	for file, src := range map[string]string{
-		"a.go":    "package p\n\nfunc (a A) Run() {\n\tone()\n}\n\nfunc (b *B[T]) Run() {\n\ttwo()\n}\n",
-		"a.js":    "class A {\n  Run() {\n    one();\n  }\n}\nclass B {\n  Run() {\n    two();\n  }\n}\n",
-		"b.js":    "class A {\n  Run = () => {\n    one();\n  };\n}\nclass B {\n  Run = () => {\n    two();\n  };\n}\n",
-		"a.ts":    "class A {\n  Run = () => {\n    one();\n  };\n}\nclass B {\n  Run = () => {\n    two();\n  };\n}\n",
-		"a.py":    "class A:\n    def Run(self):\n        one()\n\nclass B:\n    def Run(self):\n        two()\n",
-		"A.java":  "class A {\n  void Run() {\n    one();\n  }\n}\nclass B {\n  void Run() {\n    two();\n  }\n}\n",
-		"A.cs":    "class A {\n  void Run() {\n    one();\n  }\n}\nclass B {\n  void Run() {\n    two();\n  }\n}\n",
-		"a.rs":    "impl A {\n  fn Run(&self) {\n    one();\n  }\n}\nimpl B {\n  fn Run(&self) {\n    two();\n  }\n}\n",
-		"a.kt":    "class A {\n  fun Run() {\n    one()\n  }\n}\nclass B {\n  fun Run() {\n    two()\n  }\n}\n",
-		"a.swift": "class A {\n  func Run() {\n    one()\n  }\n}\nextension B {\n  func Run() {\n    two()\n  }\n}\n",
-		"a.rb":    "class A\n  def run\n    one()\n  end\nend\nclass B\n  def run\n    two()\n  end\nend\n",
-		"a.php":   "<?php\nclass A {\n  function Run() {\n    one();\n  }\n}\nclass B {\n  function Run() {\n    two();\n  }\n}\n",
-		"a.scala": "class A {\n  def Run() = {\n    one()\n  }\n}\nobject B {\n  def Run() = {\n    two()\n  }\n}\n",
-		"a.dart":  "class A {\n  void Run() {\n    one();\n  }\n}\nclass B {\n  void Run() {\n    two();\n  }\n}\n",
-		"a.cpp":   "void A::Run() {\n  one();\n}\nvoid B::Run() {\n  two();\n}\n",
-		"b.cpp":   "template <class T>\nT* ns::A<T>::Run(std::string s) {\n  one();\n}\ntemplate <class T>\nT& ns::B<T>::Run(std::string s) {\n  two();\n}\n",
-		"b.lua":   "function A:Run()\n  one()\nend\nfunction A.B:Run()\n  two()\nend\n",
-		"a.lua":   "function A.Run()\n  one()\nend\nfunction B.Run()\n  two()\nend\n",
-		"a.ex":    "defmodule A do\n  def run(x) do\n    one(x)\n  end\nend\ndefmodule B do\n  def run(x) do\n    two(x)\n  end\nend\n",
-		"a.jl":    "module A\nfunction Run(x)\n  one(x)\nend\nend\nmodule B\nfunction Run(x)\n  two(x)\nend\nend\n",
-		"a.sol":   "contract A {\n  function Run() public {\n    one();\n  }\n}\ncontract B {\n  function Run() public {\n    two();\n  }\n}\n",
-	} {
-		t.Run(file, func(t *testing.T) {
+// Callables of one name are told apart by every scope their grammar declares: a
+// change in one is reported for it and for what holds it, and for nothing else.
+func TestSameNamedCallablesAreToldApartInEveryDeclaredScope(t *testing.T) {
+	raw, err := os.ReadFile("testdata/same-named-callables.txt")
+	testutil.FailErr(t, "read cases", err)
+	covered := make(map[string][]string)
+	for _, fixture := range strings.Split(string(raw), "\n### ")[1:] {
+		head, src, _ := strings.Cut(fixture, "\n")
+		var grammar, scope, file string
+		_, err := fmt.Sscan(head, &grammar, &scope, &file)
+		testutil.FailErr(t, "read case "+head, err)
+		covered[grammar] = append(covered[grammar], scope)
+		t.Run(grammar+"/"+scope+"/"+file, func(t *testing.T) {
 			before := TagsFromBytes(t.Context(), file, []byte(src))
-			after := TagsFromBytes(t.Context(), file, []byte(strings.Replace(src, "two(", "three(", 1)))
+			after := TagsFromBytes(t.Context(), file, []byte(strings.Replace(src, "two", "three", 1)))
 			if before.Failure != nil || after.Failure != nil {
 				t.Fatalf("parse: %v, %v", before.Failure, after.Failure)
 			}
+			edit := strings.Index(src, "two")
+			want := make(map[string]bool)
+			same := 0
+			for _, c := range before.Callables {
+				if c.StartByte <= edit && edit < c.EndByte {
+					want[c.Scope+"/"+c.Name] = true
+				}
+				if strings.EqualFold(c.Name, "run") {
+					same++
+				}
+			}
 			changed := DiffCallables(before.Language, before.Callables, after.Callables)
-			if len(changed) != 1 || changed[0].Kind != CallableBodyChanged || !strings.HasSuffix(strings.ToLower(changed[0].Name), "run") {
-				t.Fatalf("changed = %+v; callables = %+v", changed, before.Callables)
+			for _, c := range changed {
+				if !want[c.Scope+"/"+c.Name] || c.Kind != CallableBodyChanged {
+					t.Errorf("changed = %+v, want only %v", c, want)
+				}
+			}
+			if before.Language != grammar || same != 2 || len(want) == 0 || len(changed) != len(want) {
+				t.Fatalf("%s: %d changes, want %v; callables = %+v", before.Language, len(changed), want, before.Callables)
 			}
 		})
+	}
+	for _, grammar := range filekind.SupportedLanguages() {
+		facts := filekind.CallableFacts(grammar)
+		if facts == nil {
+			continue
+		}
+		declared := slices.Collect(maps.Keys(facts.Scopes))
+		for scope := range facts.Sections {
+			declared = append(declared, scope+";")
+		}
+		if len(facts.OwnScope) > 0 || facts.QualifiedName.At != "" {
+			declared = append(declared, "own")
+		}
+		slices.Sort(declared)
+		got := covered[grammar]
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, declared) {
+			t.Errorf("%s: cases for %v, scopes declared %v", grammar, got, declared)
+		}
+	}
+}
+
+// Every field and node kind the catalog names exists in its grammar.
+func TestCatalogNamesExistInTheirGrammars(t *testing.T) {
+	for _, grammar := range filekind.SupportedLanguages() {
+		lang := grammars.DetectLanguageByName(grammar).Language()
+		known := func(name string) bool {
+			return slices.Contains(lang.SymbolNames, name) || slices.Contains(lang.FieldNames, name)
+		}
+		names := slices.Clone(filekind.CommentKinds(grammar))
+		if facts := filekind.CallableFacts(grammar); facts != nil {
+			names = append(names, facts.Wraps...)
+			names = append(names, facts.Prefixes...)
+			names = append(names, facts.QualifiedName.Are...)
+			paths := slices.Concat(facts.Body, facts.OwnScope, []string{facts.ScopeHeads.At, facts.QualifiedName.At})
+			for kind, naming := range facts.Scopes {
+				names = append(names, kind)
+				paths = append(paths, naming...)
+			}
+			for _, body := range facts.Sections {
+				paths = append(paths, body)
+			}
+			for kind, binding := range facts.Bindings {
+				names = append(append(append(names, kind), binding.Callables...), binding.Statement...)
+				paths = append(paths, binding.Name, binding.Value)
+			}
+			for _, path := range paths {
+				names = append(names, filekind.GrammarPathNames(path)...)
+			}
+		}
+		for _, name := range names {
+			if !known(name) {
+				t.Errorf("%s has no field or node kind %q", grammar, name)
+			}
+		}
+	}
+}
+
+// A page with more units than are kept still has every script's calls and
+// callables, and says that its units are cut.
+func TestScriptsAfterTheLastKeptUnitStillCount(t *testing.T) {
+	script := "<script>\nfunction late() {\n  helper();\n}\n</script>\n"
+	for file, page := range map[string]string{
+		"a.html": "%s" + script,
+		"a.vue":  "<template>\n%s</template>\n" + script,
+	} {
+		for _, blocks := range []int{1, maxStructuralUnits + 1} {
+			out := TagsFromBytes(t.Context(), file, fmt.Appendf(nil, page, strings.Repeat("<p>\nx\n</p>\n", blocks)))
+			if out.Failure != nil || out.EmbeddedFailure != nil {
+				t.Fatalf("%s: parse: %v, %v", file, out.Failure, out.EmbeddedFailure)
+			}
+			if len(out.Calls) != 1 || len(out.Callables) != 1 || out.UnitsTruncated != (blocks > maxStructuralUnits) {
+				t.Errorf("%s with %d blocks: calls %v, callables %v, cut %v", file, blocks, out.Calls, out.Callables, out.UnitsTruncated)
+			}
+		}
 	}
 }
 

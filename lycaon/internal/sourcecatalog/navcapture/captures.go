@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/optionalwork"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
@@ -32,7 +33,7 @@ var (
 const (
 	defaultCaptureCacheEntries = 4096
 	defaultCaptureCacheBytes   = 32 << 20
-	defaultCaptureMaxFileBytes = 256 * 1024
+	captureMaxFileBytes        = repomap.DefaultWalkMaxFileBytes
 )
 
 // CaptureDefinition is one bounded declaration record retained for navigation
@@ -341,11 +342,11 @@ func (idx *CaptureIndex) readAndParse(ctx context.Context, key captureCacheKey, 
 }
 
 // pinnedIdentity names the revision a file is pinned to, or why it is skipped.
-func (f *PinnedFile) pinnedIdentity(maxFileBytes int64) (string, PartialReason) {
+func (f *PinnedFile) pinnedIdentity() (string, PartialReason) {
 	switch v := f.Version; {
 	case f.Withheld:
 		return "", ReasonPathRule
-	case f.Size > maxFileBytes:
+	case f.Size > captureMaxFileBytes:
 		return "", ReasonSizeCap
 	case !v.Known || v.Links == 0:
 		return "", ReasonMissingPin
@@ -358,18 +359,18 @@ func (f *PinnedFile) pinnedIdentity(maxFileBytes int64) (string, PartialReason) 
 type pinnedReader func(context.Context, *preparationPermit) ([]byte, error)
 
 // verifiedPinnedReader wraps a PinnedFile's reader to verify the bytes against
-// the pinned observation and maxFileBytes before they are parsed or cached.
-func verifiedPinnedReader(file *PinnedFile, rel string, maxFileBytes int64) pinnedReader {
+// the pinned observation and the size limit before they are parsed or cached.
+func verifiedPinnedReader(file *PinnedFile, rel string) pinnedReader {
 	obs := file.Version
 	path := filepath.Join(cleanAbs(file.RootPath), filepath.FromSlash(rel))
 	read := file.ReadBytes
 	return func(ctx context.Context, permit *preparationPermit) ([]byte, error) {
-		src, release, err := permit.read(ctx, read, maxFileBytes)
+		src, release, err := permit.read(ctx, read, captureMaxFileBytes)
 		defer release()
 		if err != nil {
 			return nil, err
 		}
-		if int64(len(src)) > maxFileBytes {
+		if int64(len(src)) > captureMaxFileBytes {
 			return nil, ErrSizeCapExceeded
 		}
 		if int64(len(src)) != obs.Size {

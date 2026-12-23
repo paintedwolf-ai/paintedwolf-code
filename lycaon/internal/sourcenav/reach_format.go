@@ -121,14 +121,14 @@ func sanitizeDisplay(raw string) string {
 
 // Each line is one complete alternative from the active pack. Render once
 // per observation and verify each candidate against actual final OAR framing
-// within available bytes (at most MaxNoteBytes). Never truncate a fact or
+// within available bytes (at most guidance.MaxSourceNavigationNoteBytes). Never truncate a fact or
 // settle a missing primary selector.
 func fitSummary(ctx context.Context, policyCode, ref string, data map[string]any, available int, primary string) string {
 	if ctx.Err() != nil || available <= 0 {
 		return ""
 	}
-	if available > MaxNoteBytes {
-		available = MaxNoteBytes
+	if available > guidance.MaxSourceNavigationNoteBytes {
+		available = guidance.MaxSourceNavigationNoteBytes
 	}
 	block, err := guidance.RenderGuidance(ctx, ref, data)
 	if err != nil || ctx.Err() != nil {

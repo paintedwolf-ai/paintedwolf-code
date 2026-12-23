@@ -4,18 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
-func overlayManifest(scope string, files int) navcapture.CaptureManifest {
+func diskManifest(t *testing.T, root, scope string, files int) navcapture.CaptureManifest {
+	t.Helper()
 	m := navcapture.CaptureManifest{ScopeID: scope, RootID: "r1", ViewID: "primary", Revision: 1, Enumerated: true}
 	for i := range files {
-		m.Files = append(m.Files, navcapture.PinnedFile{
-			RootID: "r1", RootPath: "/r1", Path: fmt.Sprintf("dir/file%03d.go", i), OverlayBytes: []byte(fmt.Sprintf("package p%d", i)),
-		})
+		rel := fmt.Sprintf("dir/file%03d.go", i)
+		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+			writeTestFile(t, root, rel, fmt.Sprintf("package p%d", i))
+		}
+		m.Files = append(m.Files, pinDiskFile(t, "r1", root, rel))
 	}
 	return m
 }
@@ -33,7 +38,7 @@ func targetReach(m navcapture.CaptureManifest, analyze navcapture.CaptureAnalyze
 // Memory may run out after any file, or partway through one. Whatever the list
 // says it found is what it shows.
 func TestListNeverCountsWhatItDoesNotShow(t *testing.T) {
-	manifest := overlayManifest("scope", 12)
+	manifest := diskManifest(t, t.TempDir(), "scope", 12)
 	partial := 0
 	for budget := int64(2 << 10); budget < 12<<10; budget += 97 {
 		idx := navcapture.NewCaptureIndex(nil, nil, 0, budget)
@@ -46,6 +51,9 @@ func TestListNeverCountsWhatItDoesNotShow(t *testing.T) {
 		}
 		if got.DistinctFiles != len(files) || got.DistinctSites != len(got.Rows) {
 			t.Fatalf("budget %d: counted %d files and %d calls, shows %d and %d", budget, got.DistinctFiles, got.DistinctSites, len(files), len(got.Rows))
+		}
+		if c := got.Coverage; c.EligibleFiles != 12 || c.AnalyzedFiles+c.SkippedFiles+c.PendingFiles != 12 || c.Complete != (c.PartialReason == "") {
+			t.Fatalf("budget %d: %+v", budget, c)
 		}
 		for path, rows := range files {
 			if rows != 3 {
@@ -68,7 +76,7 @@ func TestListNeverCountsWhatItDoesNotShow(t *testing.T) {
 // Lists of one snapshot end, finished or not, while others start.
 func TestEveryByteComesBackWhenListsEndAsOthersStart(t *testing.T) {
 	idx := navcapture.NewCaptureIndex(nil, nil, 0, 1<<20)
-	manifest := overlayManifest("scope", 8)
+	manifest := diskManifest(t, t.TempDir(), "scope", 8)
 	var wg sync.WaitGroup
 	for i := range 400 {
 		wg.Go(func() {
@@ -92,8 +100,9 @@ func TestToolCallLeavesWhileItsParseStillRuns(t *testing.T) {
 	started, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithCancel(t.Context())
 	returned := make(chan navcapture.ReachResult, 1)
+	manifest := diskManifest(t, t.TempDir(), "scope", 1)
 	go func() {
-		returned <- idx.LookupReach(ctx, targetReach(overlayManifest("scope", 1), func(context.Context, string, []byte) (navcapture.FileCapture, error) {
+		returned <- lookup(idx, ctx, targetReach(manifest, func(context.Context, string, []byte) (navcapture.FileCapture, error) {
 			defer close(ended)
 			close(started)
 			<-release
@@ -119,7 +128,7 @@ func TestToolCallLeavesWhileItsParseStillRuns(t *testing.T) {
 // background work, which may be waiting for its turn.
 func TestToolCallDoesNotWaitForBackgroundWork(t *testing.T) {
 	idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-	manifest := overlayManifest("scope", 1)
+	manifest := diskManifest(t, t.TempDir(), "scope", 1)
 	started, release := make(chan struct{}), make(chan struct{})
 	prep := idx.StartPreparation(t.Context(), targetReach(manifest, func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
 		close(started)
@@ -129,7 +138,7 @@ func TestToolCallDoesNotWaitForBackgroundWork(t *testing.T) {
 	defer prep.Unsubscribe()
 	defer close(release)
 	<-started
-	if got := idx.LookupReach(t.Context(), targetReach(manifest, threeCalls)); !got.Coverage.Complete || len(got.Rows) != 3 {
+	if got := lookup(idx, t.Context(), targetReach(manifest, threeCalls)); !got.Coverage.Complete || len(got.Rows) != 3 {
 		t.Fatalf("the call did not finish on its own: %+v", got.Coverage)
 	}
 }
@@ -138,10 +147,11 @@ func TestToolCallDoesNotWaitForBackgroundWork(t *testing.T) {
 // it is not complete.
 func TestWithheldFileIsNeitherReadNorNamed(t *testing.T) {
 	idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-	open := overlayManifest("scope", 3)
-	idx.LookupReach(t.Context(), targetReach(open, threeCalls))
+	root := t.TempDir()
+	open := diskManifest(t, root, "scope", 3)
+	lookup(idx, t.Context(), targetReach(open, threeCalls))
 
-	ruled := overlayManifest("scope", 4)
+	ruled := diskManifest(t, root, "scope", 4)
 	ruled.PathRules = "rules"
 	for _, i := range []int{1, 3} { // one cached above, one never read
 		ruled.Files[i].Withheld = true
@@ -164,7 +174,7 @@ func TestWithheldFileIsNeitherReadNorNamed(t *testing.T) {
 	// A list made before the rule applied must not serve one made after.
 	earlier := idx.StartPreparation(t.Context(), targetReach(open, threeCalls))
 	defer earlier.Unsubscribe()
-	check("lookup", idx.LookupReach(t.Context(), targetReach(ruled, refuse)))
+	check("lookup", lookup(idx, t.Context(), targetReach(ruled, refuse)))
 	for range 2 { // the second joins the first
 		prep := idx.StartPreparation(t.Context(), targetReach(ruled, refuse))
 		defer prep.Unsubscribe()

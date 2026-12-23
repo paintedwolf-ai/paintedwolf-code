@@ -24,8 +24,8 @@ func assertFinalFramedWithin(t *testing.T, ctx context.Context, note sourcenav.N
 	if len(framed) > maxBodyBytes {
 		t.Fatalf("framed %s note = %d bytes, exceeds available %d bytes:\n%s", note.Policy, len(framed), maxBodyBytes, framed)
 	}
-	if len(framed)+1 > sourcenav.MaxNoteBytes {
-		t.Fatalf("framed %s note + separator = %d bytes, exceeds MaxNoteBytes (%d):\n%s", note.Policy, len(framed)+1, sourcenav.MaxNoteBytes, framed)
+	if len(framed)+1 > guidance.MaxSourceNavigationNoteBytes {
+		t.Fatalf("framed %s note + separator = %d bytes, exceeds MaxNoteBytes (%d):\n%s", note.Policy, len(framed)+1, guidance.MaxSourceNavigationNoteBytes, framed)
 	}
 }
 
@@ -46,9 +46,10 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 
 	// 1. SOURCE_READ_CONTEXT with long escaped path & name.
 	p, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID: "s-frame",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-frame",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-read",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -63,7 +64,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 		},
 	})
 	if ok && p.HasNote() {
-		assertFinalFramedWithin(t, ctx, p.Note, sourcenav.MaxNoteBytes-1)
+		assertFinalFramedWithin(t, ctx, p.Note, guidance.MaxSourceNavigationNoteBytes-1)
 		svc.Settle(p, true, true)
 	}
 
@@ -75,9 +76,10 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	simpleSrc := "package demo\n\nfunc Alpha() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n"
 	svc.BeginTurn("s-tight", "t-1")
 	p2, ok := svc.Prepare(tightCtx, sourcenav.EvaluateInput{
-		SessionID: "s-tight",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-tight",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-tight",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -101,9 +103,10 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 	areaSvc := sourcenav.NewService(nil, nil, pub)
 	areaSvc.BeginTurn("s-area-frame", "t-1")
 	p3, ok := areaSvc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID: "s-area-frame",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-area-frame",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-area",
 			AreaReads: []guidance.SourceNavAreaRead{{
@@ -120,7 +123,7 @@ func TestFinalFramedNoteBoundedAcrossAllVariants(t *testing.T) {
 		},
 	})
 	if ok && p3.HasNote() {
-		assertFinalFramedWithin(t, ctx, p3.Note, sourcenav.MaxNoteBytes-1)
+		assertFinalFramedWithin(t, ctx, p3.Note, guidance.MaxSourceNavigationNoteBytes-1)
 		areaSvc.Settle(p3, true, true)
 	}
 }
@@ -220,9 +223,9 @@ func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "target.go", OverlayBytes: vB},
-			{RootID: "r1", Path: "other.go", OverlayBytes: vB},
-			{RootID: "r1", Path: "caller.go", OverlayBytes: callerSrc},
+			pinned(t, "r1", "target.go", vB),
+			pinned(t, "r1", "other.go", vB),
+			pinned(t, "r1", "caller.go", callerSrc),
 		},
 	}
 	pub := &stubPublisher{pointer: "@output/reach/w.txt", ok: true}
@@ -230,9 +233,10 @@ func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
 
 	// 1. Delete then recreate with identical bytes (A -> delete -> A) yields zero net diff -> no note.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-write",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-write",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-del-recreate",
 			Writes: []guidance.SourceNavCommittedWrite{
@@ -246,9 +250,10 @@ func TestWriteCallsChainCollapseAndDiscontinuity(t *testing.T) {
 
 	// 2. Failed-write discontinuity on target.go breaks ONLY target.go while preserving proven other.go.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-write",
-		TurnID:    "t-2",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-write",
+		TurnID:          "t-2",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-partial",
 			Writes: []guidance.SourceNavCommittedWrite{
@@ -280,9 +285,10 @@ func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 	pathSpace2 := "pkg/a  b.go"
 
 	n1, ok1 := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-id",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-id",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -305,9 +311,10 @@ func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 
 	// path2 must NOT be deduplicated against path1 despite colliding display spelling.
 	n2, ok2 := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-id",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-id",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-2",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -319,15 +326,16 @@ func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 	if !ok2 {
 		t.Fatalf("expected distinct note for path2 (must not collide with path1)")
 	}
-	if n2.Path != path2 || n2.DedupKey == n1.DedupKey {
-		t.Fatalf("expected distinct path/dedup keys: n1=(%q,%q) n2=(%q,%q)", n1.Path, n1.DedupKey, n2.Path, n2.DedupKey)
+	if n2.Path != path2 {
+		t.Fatalf("note for %q, want %q", n2.Path, path2)
 	}
 
 	// Distinct valid-whitespace paths must remain distinct in both identity and display.
 	ns1, oks1 := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-id",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-id",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-s1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -337,9 +345,10 @@ func TestDisplaySanitizationAndExactPathIdentity(t *testing.T) {
 		},
 	})
 	ns2, oks2 := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-id",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-id",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-s2",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -371,8 +380,8 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 		Revision:   1,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", Path: "target.go", OverlayBytes: vB},
-			{RootID: "r1", Path: "caller.go", OverlayBytes: callerSrc},
+			pinned(t, "r1", "target.go", vB),
+			pinned(t, "r1", "caller.go", callerSrc),
 		},
 	}
 	manifests := stubManifests{
@@ -402,9 +411,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	oldDone := make(chan prepRes, 1)
 	go func() {
 		p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s-turn",
-			TurnID:    "turn-z",
-			CallerID:  "c1",
+			EnabledPolicies: everyPolicy,
+			SessionID:       "s-turn",
+			TurnID:          "turn-z",
+			CallerID:        "c1",
 			Observation: guidance.SourceNavObservation{
 				InvocationID: "inv-old-inflight",
 				Writes: []guidance.SourceNavCommittedWrite{{
@@ -420,9 +430,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	// Advance to newer turn "turn-a" (lexically smaller than "turn-z") and establish current-turn read state.
 	svc.BeginTurn("s-turn", "turn-a")
 	if _, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-turn",
-		TurnID:    "turn-a",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-turn",
+		TurnID:          "turn-a",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-cur-1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -438,9 +449,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	//    and late Prepare for "turn-z" must BOTH be fenced without resetting turn-a's dedup state.
 	for _, staleTurn := range []string{"turn-z", "turn-unseen-older"} {
 		if lateP, lateOK := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-			SessionID: "s-turn",
-			TurnID:    staleTurn,
-			CallerID:  "c1",
+			EnabledPolicies: everyPolicy,
+			SessionID:       "s-turn",
+			TurnID:          staleTurn,
+			CallerID:        "c1",
 			Observation: guidance.SourceNavObservation{
 				InvocationID: "inv-late-" + staleTurn,
 				Reads: []guidance.SourceNavReadWindow{{
@@ -468,9 +480,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if cp, cok := svc.Prepare(cancelCtx, sourcenav.EvaluateInput{
-		SessionID: "s-turn",
-		TurnID:    "turn-a",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-turn",
+		TurnID:          "turn-a",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-cancelled",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -485,9 +498,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	// turn-a still remembers that it delivered Outer (lines 3-8), so lines 5-6
 	// again are a duplicate.
 	if dup, dupOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID: "s-turn",
-		TurnID:    "turn-a",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-turn",
+		TurnID:          "turn-a",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-cur-2",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -502,9 +516,10 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 	// 4. After ClearSession, delayed Prepare and Settle must be fenced and must not resurrect disposed state.
 	svc.ClearSession("s-turn")
 	if disposedP, disposedOK := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-turn",
-		TurnID:    "turn-a",
-		CallerID:  "c1",
+		EnabledPolicies: everyPolicy,
+		SessionID:       "s-turn",
+		TurnID:          "turn-a",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-after-dispose",
 			Reads: []guidance.SourceNavReadWindow{{

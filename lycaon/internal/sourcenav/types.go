@@ -24,7 +24,6 @@ const (
 
 // Bounds on the work and the text of one note.
 const (
-	MaxNoteBytes       = 240
 	MaxReadWindowLines = 40
 	MaxRevisionBytes   = 128 * 1024
 	// MaxInvocationParseBytes bounds the source one tool call's notes parse, for
@@ -89,15 +88,7 @@ type EvaluateInput struct {
 	TurnID           string
 	CallerID         string
 	Observation      guidance.SourceNavObservation
-	// EnabledPolicies, when non-nil, is the authoritative allowlist of enabled
-	// source-navigation policy IDs from the session's effective rule set. Any
-	// policy absent from EnabledPolicies fails closed.
+	// EnabledPolicies holds the source navigation policies that the session's
+	// rules enable.
 	EnabledPolicies map[string]bool
-}
-
-func (in EvaluateInput) policyEnabled(id string) bool {
-	if in.EnabledPolicies != nil {
-		return in.EnabledPolicies[id]
-	}
-	return true
 }

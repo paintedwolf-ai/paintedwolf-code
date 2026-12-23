@@ -1,0 +1,577 @@
+Files with two callables of one name in two scopes. A case starts with the
+grammar, the scope of the grammar support catalog it is about, and a file name.
+A scope that ends in ; covers what follows it, and own is one that the
+declaration states itself.
+### apex class_declaration a.cls
+public class O {
+  class A { void run() { one(); } }
+  class B { void run() { two(); } }
+}
+### bash function_definition a.sh
+a() {
+  run() { one; }
+}
+b() {
+  run() { two; }
+}
+### c function_definition a.c
+int a(void) {
+  int run(void) { one(); }
+}
+int *b(void) {
+  int run(void) { two(); }
+}
+### c_sharp class_declaration a.cs
+class A { void Run() { one(); } }
+class B { void Run() { two(); } }
+### c_sharp interface_declaration d.cs
+interface A { void Run() { one(); } }
+interface B { void Run() { two(); } }
+### c_sharp method_declaration f.cs
+class C {
+  void A() { void Run() { one(); } }
+  void B() { void Run() { two(); } }
+}
+### c_sharp namespace_declaration e.cs
+namespace A { class C { void Run() { one(); } } }
+namespace B { class C { void Run() { two(); } } }
+### c_sharp own g.cs
+class C {
+  void IA.Run() { one(); }
+  void IB.Run() { two(); }
+}
+### c_sharp record_declaration c.cs
+record A { void Run() { one(); } }
+record B { void Run() { two(); } }
+### c_sharp struct_declaration b.cs
+struct A { void Run() { one(); } }
+struct B { void Run() { two(); } }
+### cairo impl_item b.cairo
+impl A of T { fn run() { one(); } }
+impl B of T { fn run() { two(); } }
+### cairo mod_item a.cairo
+mod a { fn run() { one(); } }
+mod b { fn run() { two(); } }
+### cairo trait_item c.cairo
+trait A { fn run() { one(); } }
+trait B { fn run() { two(); } }
+### clojure list_lit a.clj
+(defn a [x] (defn run [y] (one y)))
+(defn b [x] (defn run [y] (two y)))
+### commonlisp defun a.lisp
+(defun a (x) (defun run (y) (one y)))
+(defun b (x) (defun run (y) (two y)))
+### cpp class_specifier a.cpp
+class A { void run() { one(); } };
+class B { void run() { two(); } };
+### cpp function_definition e.cpp
+void a() { struct L { void run() { one(); } }; }
+void b() { struct L { void run() { two(); } }; }
+### cpp namespace_definition d.cpp
+namespace a { void run() { one(); } }
+namespace b::c { void run() { two(); } }
+### cpp own f.cpp
+template <class T>
+T* ns::A<T>::Run(std::string s) {
+  one();
+}
+template <class T>
+T& ns::B<T>::Run(std::string s) {
+  two();
+}
+### cpp own g.cpp
+T* A::Run(int s) {
+  one();
+}
+T* B::Run(int s) {
+  two();
+}
+### cpp struct_specifier b.cpp
+struct A { void run() { one(); } };
+struct B { void run() { two(); } };
+### cpp union_specifier c.cpp
+union A { void run() { one(); } };
+union B { void run() { two(); } };
+### dart class_definition a.dart
+class A { void run() { one(); } }
+class B { void run() { two(); } }
+### dart enum_declaration c.dart
+enum A { x; void run() { one(); } }
+enum B { x; void run() { two(); } }
+### dart extension_declaration d.dart
+extension A on X { void run() { one(); } }
+extension B on X { void run() { two(); } }
+### dart extension_type_declaration e.dart
+extension type A(int i) { void run() { one(); } }
+extension type B(int i) { void run() { two(); } }
+### dart function_body f.dart
+void a() { void run() { one(); } }
+void b() { void run() { two(); } }
+### dart mixin_declaration b.dart
+mixin A { void run() { one(); } }
+mixin B { void run() { two(); } }
+### elixir call a.ex
+defmodule A do
+  def run(x) do
+    one(x)
+  end
+end
+defmodule B do
+  def run(x) do
+    two(x)
+  end
+end
+### go own a.go
+package p
+func (a A) Run() { one() }
+func (b *B[T]) Run() { two() }
+### groovy class_definition a.groovy
+class A { def run() { one() } }
+class B { def run() { two() } }
+### groovy juxt_function_call b.groovy
+trait A { def run() { one() } }
+trait B { def run() { two() } }
+### groovy juxt_function_call c.groovy
+enum A { X; def run() { one() } }
+enum B { X; def run() { two() } }
+### hack class_declaration a.hack
+class A { public function run(): void { one(); } }
+class B { public function run(): void { two(); } }
+### hack interface_declaration e.hack
+interface A { public static function run(): void { one(); } }
+interface B { public static function run(): void { two(); } }
+### hack namespace_declaration c.hack
+namespace A { function run(): void { one(); } }
+namespace B { function run(): void { two(); } }
+### hack namespace_declaration; d.hack
+namespace A;
+function run(): void { one(); }
+namespace B;
+function run(): void { two(); }
+### hack trait_declaration b.hack
+trait A { public function run(): void { one(); } }
+trait B { public function run(): void { two(); } }
+### java class_declaration A.java
+class A { void run() { one(); } }
+class B { void run() { two(); } }
+### java constructor_declaration G.java
+class C {
+  C(int a) { class L { void run() { one(); } } }
+  void b() { class L { void run() { two(); } } }
+}
+### java enum_constant E.java
+enum E {
+  A { void run() { one(); } },
+  B { void run() { two(); } };
+}
+### java enum_declaration C.java
+enum A { X; void run() { one(); } }
+enum B { X; void run() { two(); } }
+### java interface_declaration B.java
+interface A { default void run() { one(); } }
+interface B { default void run() { two(); } }
+### java method_declaration F.java
+class C {
+  void a() { class L { void run() { one(); } } }
+  void b() { class L { void run() { two(); } } }
+}
+### java object_creation_expression I.java
+class C {
+  void a() {
+    go(new A() { public void run() { one(); } });
+    go(new B() { public void run() { two(); } });
+  }
+}
+### java record_declaration D.java
+record A(int x) { void run() { one(); } }
+record B(int x) { void run() { two(); } }
+### java variable_declarator H.java
+class C {
+  Runnable a = new Runnable() { public void run() { one(); } };
+  Runnable b = new Runnable() { public void run() { two(); } };
+}
+### javascript assignment_expression i.js
+exports.a = { run() { one(); } };
+exports.b = { run() { two(); } };
+### javascript class b.js
+const x = class A { run() { one(); } }, y = class B { run() { two(); } };
+### javascript class_declaration a.js
+class A { run() { one(); } }
+class B { run() { two(); } }
+### javascript field_definition h.js
+class C {
+  a = { run() { one(); } };
+  b = { run() { two(); } };
+}
+### javascript function_declaration e.js
+function a() { function run() { one(); } }
+function b() { function run() { two(); } }
+### javascript function_expression k.js
+go(function a() { function run() { one(); } });
+go(function b() { function run() { two(); } });
+### javascript generator_function_declaration f.js
+function* a() { function run() { one(); } }
+function* b() { function run() { two(); } }
+### javascript method_definition g.js
+class C {
+  a() { function run() { one(); } }
+  b() { function run() { two(); } }
+}
+### javascript pair d.js
+const x = { a: { run() { one(); } }, b: { run() { two(); } } };
+### javascript variable_declarator c.js
+const a = { run() { one(); } };
+const b = { run() { two(); } };
+### jsonnet bind c.jsonnet
+local a(x) = local run(y) = one(y); run(x);
+local b(x) = local run(y) = two(y); run(x);
+a(1)
+### jsonnet field a.jsonnet
+{
+  a: { local run(x) = one(x), v: run(1) },
+  b: { local run(x) = two(x), v: run(1) },
+}
+### julia function_definition b.jl
+function a(x)
+  function run(y)
+    one(y)
+  end
+end
+function b(x)
+  function run(y)
+    two(y)
+  end
+end
+### julia module_definition a.jl
+module A
+function run(x)
+  one(x)
+end
+end
+module B
+function run(x)
+  two(x)
+end
+end
+### julia struct_definition c.jl
+struct A
+  function make()
+    one()
+  end
+end
+struct B
+  function make()
+    two()
+  end
+end
+### kotlin class_declaration a.kt
+class A { fun run() { one() } }
+class B { fun run() { two() } }
+### kotlin companion_object d.kt
+class C {
+  companion object { fun run() { one() } }
+  fun run() { two() }
+}
+### kotlin enum_entry e.kt
+enum class E {
+  A { override fun run() { one() } },
+  B { override fun run() { two() } };
+}
+### kotlin function_declaration f.kt
+fun a() { fun run() { one() } }
+fun b() { fun run() { two() } }
+### kotlin object_declaration c.kt
+object A { fun run() { one() } }
+object B { fun run() { two() } }
+### kotlin own g.kt
+fun A.run() { one() }
+fun B.run() { two() }
+### lua function_declaration a.lua
+function a() local function run() one() end end
+function b() local function run() two() end end
+### lua own c.lua
+function A:run() one() end
+function A.B:run() two() end
+### move address_block b.move
+address 0x1 { module a { fun run() { one(); } } }
+address 0x2 { module a { fun run() { two(); } } }
+### move module_declaration a.move
+module 0x1::a { fun run() { one(); } }
+module 0x1::b { fun run() { two(); } }
+### ocaml class_binding b.ml
+class a = object method run x = one x end
+class b = object method run x = two x end
+### ocaml let_binding c.ml
+let a x = let run y = one y in run x
+let b x = let run y = two y in run x
+### ocaml module_binding a.ml
+module A = struct let run x = one x end
+module B = struct let run x = two x end
+### perl class_statement c.pl
+class A { method run { one(); } }
+class B { method run { two(); } }
+### perl class_statement; d.pl
+class A;
+method run { one(); }
+class B;
+method run { two(); }
+### perl package_statement a.pl
+package A { sub run { one(); } }
+package B { sub run { two(); } }
+### perl package_statement; b.pl
+package A;
+sub run { one(); }
+package B;
+sub run { two(); }
+### perl subroutine_declaration_statement e.pl
+sub a { sub run { one(); } }
+sub b { sub run { two(); } }
+### php class_declaration a.php
+<?php
+class A { function run() { one(); } }
+class B { function run() { two(); } }
+### php enum_declaration c.php
+<?php
+enum A { case X; function run() { one(); } }
+enum B { case X; function run() { two(); } }
+### php function_definition f.php
+<?php
+function a() { function run() { one(); } }
+function b() { function run() { two(); } }
+### php interface_declaration h.php
+<?php
+interface A { static function run() { one(); } }
+interface B { static function run() { two(); } }
+### php method_declaration g.php
+<?php
+class C {
+  function a() { function run() { one(); } }
+  function b() { function run() { two(); } }
+}
+### php namespace_definition d.php
+<?php
+namespace A { function run() { one(); } }
+namespace B { function run() { two(); } }
+### php namespace_definition; e.php
+<?php
+namespace A;
+function run() { one(); }
+namespace B;
+function run() { two(); }
+### php trait_declaration b.php
+<?php
+trait A { function run() { one(); } }
+trait B { function run() { two(); } }
+### powershell class_statement a.ps1
+class A { [void] Run() { one } }
+class B { [void] Run() { two } }
+### powershell function_statement b.ps1
+function a { function run { one } }
+function b { function run { two } }
+### python class_definition a.py
+class A:
+    def run(self):
+        one()
+class B:
+    def run(self):
+        two()
+### python function_definition b.py
+def a():
+    def run():
+        one()
+def b():
+    def run():
+        two()
+### ql dataclass b.ql
+class A extends X { predicate run() { one() } }
+class B extends X { predicate run() { two() } }
+### ql module a.ql
+module A { predicate run() { one() } }
+module B { predicate run() { two() } }
+### r binary_operator a.r
+a <- function() { run <- function(x) { one(x) } }
+b <- function() { run <- function(x) { two(x) } }
+### ruby class a.rb
+class A
+  def run
+    one()
+  end
+end
+class B
+  def run
+    two()
+  end
+end
+### ruby method e.rb
+def a
+  def run
+    one()
+  end
+end
+def b
+  def run
+    two()
+  end
+end
+### ruby module b.rb
+module A
+  def run
+    one()
+  end
+end
+module B
+  def run
+    two()
+  end
+end
+### ruby own d.rb
+class C
+  def self.run
+    one()
+  end
+  def run
+    two()
+  end
+end
+### ruby singleton_class c.rb
+class C
+  class << self
+    def run
+      one()
+    end
+  end
+  def run
+    two()
+  end
+end
+### ruby singleton_method f.rb
+def self.a
+  def run
+    one()
+  end
+end
+def self.b
+  def run
+    two()
+  end
+end
+### rust function_item e.rs
+fn a() { fn run() { one(); } }
+fn b() { fn run() { two(); } }
+### rust impl_item a.rs
+impl A { fn run(&self) { one(); } }
+impl B { fn run(&self) { two(); } }
+### rust impl_item b.rs
+impl X for A { fn run(&self) { one(); } }
+impl Y for A { fn run(&self) { two(); } }
+### rust mod_item d.rs
+mod a { fn run() { one(); } }
+mod b { fn run() { two(); } }
+### rust trait_item c.rs
+trait A { fn run(&self) { one(); } }
+trait B { fn run(&self) { two(); } }
+### scala class_definition a.scala
+class A { def run() = { one() } }
+class B { def run() = { two() } }
+### scala enum_definition d.scala
+enum A { case X; def run() = { one() } }
+enum B { case X; def run() = { two() } }
+### scala extension_definition e.scala
+extension (a: A) { def run() = { one() } }
+extension (b: B) { def run() = { two() } }
+### scala function_definition f.scala
+def a() = { def run() = { one() } }
+def b() = { def run() = { two() } }
+### scala given_definition g.scala
+given a: X with
+  def run() = { one() }
+given b: X with
+  def run() = { two() }
+### scala object_definition b.scala
+object A { def run() = { one() } }
+object B { def run() = { two() } }
+### scala package_clause i.scala
+package a { class C { def run() = { one() } } }
+package b { class C { def run() = { two() } } }
+### scala package_clause; j.scala
+package a
+object C { def run() = { one() } }
+package b
+object C { def run() = { two() } }
+### scala package_object h.scala
+package object a { def run() = { one() } }
+package object b { def run() = { two() } }
+### scala trait_definition c.scala
+trait A { def run() = { one() } }
+trait B { def run() = { two() } }
+### scheme list a.scm
+(define (a x) (define (run y) (one y)) (run x))
+(define (b x) (define (run y) (two y)) (run x))
+### solidity contract_declaration a.sol
+contract A { function run() public { one(); } }
+contract B { function run() public { two(); } }
+### solidity interface_declaration c.sol
+interface A { function run() external { one(); } }
+interface B { function run() external { two(); } }
+### solidity library_declaration b.sol
+library A { function run() internal { one(); } }
+library B { function run() internal { two(); } }
+### swift class_declaration a.swift
+class A { func run() { one() } }
+extension B { func run() { two() } }
+### swift class_declaration b.swift
+struct A { func run() { one() } }
+enum B { func run() { two() } }
+### swift function_declaration c.swift
+func a() { func run() { one() } }
+func b() { func run() { two() } }
+### typescript abstract_class_declaration b.ts
+abstract class A { run() { one(); } }
+abstract class B { run() { two(); } }
+### typescript assignment_expression z.ts
+exports.a = { run() { one(); } };
+exports.b = { run() { two(); } };
+### typescript class z.ts
+const x = class A { run() { one(); } },
+  y = class B { run() { two(); } };
+### typescript class_declaration a.ts
+class A { run() { one(); } }
+class B { run() { two(); } }
+### typescript function_declaration z.ts
+function a() { function run() { one(); } }
+function b() { function run() { two(); } }
+### typescript function_expression z.ts
+go(function a() { function run() { one(); } });
+go(function b() { function run() { two(); } });
+### typescript generator_function_declaration z.ts
+function* a() { function run() { one(); } }
+function* b() { function run() { two(); } }
+### typescript internal_module c.ts
+namespace A { function run() { one(); } }
+namespace B { function run() { two(); } }
+### typescript method_definition z.ts
+class C { a() { function run() { one(); } }
+  b() { function run() { two(); } } }
+### typescript module d.ts
+declare module "a" { function run() { one(); } }
+declare module "b" { function run() { two(); } }
+### typescript pair z.ts
+const x = { a: { run() { one(); } },
+  b: { run() { two(); } } };
+### typescript public_field_definition e.ts
+class C {
+  a = { run() { one(); } };
+  b = { run() { two(); } };
+}
+### typescript variable_declarator f.ts
+const a = () => { const run = () => { one(); }; };
+const b = () => { const run = () => { two(); }; };
+### javascript class_declaration m.js
+class A { run = () => { one(); }; }
+class B { run = () => { two(); }; }
+### typescript class_declaration m.ts
+class A { run = () => { one(); }; }
+class B { run = () => { two(); }; }
+### tsx class_declaration m.tsx
+class A { run() { one(); } }
+class B { run() { two(); } }

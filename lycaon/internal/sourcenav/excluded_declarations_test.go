@@ -26,15 +26,16 @@ func TestCommittedDeclarationAmbiguityUsesFinalRevision(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "overlay", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-				{RootID: "a", Path: "pkg/source.go", OverlayBytes: []byte(original)},
-				{RootID: "b", Path: "pkg/source.go", OverlayBytes: []byte("package other\nfunc Run(){}\n")},
-				{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+				pinned(t, "a", "pkg/source.go", []byte(original)),
+				pinned(t, "b", "pkg/source.go", []byte("package other\nfunc Run(){}\n")),
+				pinned(t, "a", "caller/use.go", []byte("package user\nfunc Use(){Run()}\n")),
 			}}
 			pub := &stubPublisher{pointer: "@output/reach/result.txt", ok: true}
 			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 			defer svc.ClearSession("session")
 			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
+				EnabledPolicies: everyPolicy,
+				SessionID:       "session", TurnID: "turn", CallerID: "coordinator",
 				Observation: guidance.SourceNavObservation{Writes: []guidance.SourceNavCommittedWrite{{
 					Path: "pkg/source.go", RootID: "a", ViewID: "overlay", BeforeRevision: "before", AfterRevision: "after",
 					BeforeAbsent: tc.before == "", AfterAbsent: tc.after == "", BeforeBytes: []byte(tc.before), AfterBytes: []byte(tc.after),
@@ -53,8 +54,8 @@ func TestCommittedDeclarationAmbiguityUsesFinalRevision(t *testing.T) {
 func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
 	warmGoGrammar(t)
 	manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-		{RootID: "a", Path: "pkg/nested/local.go", OverlayBytes: []byte("package local\nfunc Use(){Run()}\n")},
-		{RootID: "b", Path: "pkg/nested/other.go", OverlayBytes: []byte("package other\nfunc Call(){Run()}\n")},
+		pinned(t, "a", "pkg/nested/local.go", []byte("package local\nfunc Use(){Run()}\n")),
+		pinned(t, "b", "pkg/nested/other.go", []byte("package other\nfunc Call(){Run()}\n")),
 	}}
 	for _, count := range []int{1, 2} {
 		read := guidance.SourceNavAreaRead{RootID: "a", ViewID: "primary", Path: "pkg/source.go", Revision: "v2", Dir: "pkg", FirstLine: 2, LastLine: 4, Language: "go", DeclaredCallables: []string{"Run"}}
@@ -67,7 +68,7 @@ func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
 		obs.StoreReadCache("a", "primary", read.Path, "v2", 0, nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": count}})
 		pub := &stubPublisher{pointer: "@output/reach/area.txt", ok: true}
 		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
-		note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: obs})
+		note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: obs})
 		svc.ClearSession("session")
 		if !ok || !note.CoverageComplete || note.DistinctSites != 1 || note.Ambiguous != (count > 1) || len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "other.go") || strings.Contains(pub.bodies[0], "local.go") {
 			t.Fatalf("declarations=%d note=%+v bodies=%q", count, note, pub.bodies)
@@ -93,18 +94,19 @@ func TestWriteCallExamplesRequireCompleteReadableLists(t *testing.T) {
 				path = strings.Repeat("pkg/", 64) + path
 			}
 			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: !tc.partial, Files: []navcapture.PinnedFile{
-				{RootID: "a", Path: path, OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+				pinned(t, "a", path, []byte("package user\nfunc Use(){Run()}\n")),
 			}}
 			pub := &stubPublisher{pointer: pointer, ok: !tc.withhold}
 			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 			defer svc.ClearSession("session")
 			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
+				EnabledPolicies: everyPolicy,
+				SessionID:       "session", TurnID: "turn", CallerID: "coordinator",
 				Observation: guidance.SourceNavObservation{Writes: []guidance.SourceNavCommittedWrite{{
 					RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc Run(){}\n"),
 				}}},
 			})
-			if !ok || note.DistinctSites != 1 || note.CoverageComplete == tc.partial || len(note.Summary) > sourcenav.MaxNoteBytes {
+			if !ok || note.DistinctSites != 1 || note.CoverageComplete == tc.partial || len(note.Summary) > guidance.MaxSourceNavigationNoteBytes {
 				t.Fatalf("unexpected coverage or budget: %+v", note)
 			}
 			example := !tc.partial && !tc.withhold && !tc.longPath
@@ -124,17 +126,17 @@ func TestReachMultiFileCollisionBudget(t *testing.T) {
 			// Exercise the actual selector byte limits independently of parse latency.
 			synctest.Test(t, func(t *testing.T) {
 				manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-					{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){" + name + "();Zulu()}\nfunc " + name + "(){}\n")},
+					pinned(t, "a", "caller/use.go", []byte("package user\nfunc Use(){"+name+"();Zulu()}\nfunc "+name+"(){}\n")),
 				}}
 				pub := &stubPublisher{pointer: pointer, ok: true}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 				defer svc.ClearSession("session")
 				changes := []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc " + name + "(){}\nfunc Zulu(){}\n")}, {RootID: "a", ViewID: "primary", Path: "z/file.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package another\nfunc Another(){}\n")}}
-				note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{Writes: changes}})
-				if !ok || !note.Ambiguous || !note.CoverageComplete || note.DistinctSites != 2 || note.DistinctFiles != 1 || len(note.Summary) > sourcenav.MaxNoteBytes-48 || note.Pointer != pointer || !strings.Contains(note.Summary, pointer) || !strings.Contains(note.Summary, changes[0].Path) || !strings.Contains(note.Summary, name) || strings.Contains(note.Summary, "caller/use.go") {
+				note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{EnabledPolicies: everyPolicy, SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{Writes: changes}})
+				if !ok || !note.Ambiguous || !note.CoverageComplete || note.DistinctSites != 2 || note.DistinctFiles != 1 || len(note.Summary) > guidance.MaxSourceNavigationNoteBytes-48 || note.Pointer != pointer || !strings.Contains(note.Summary, pointer) || !strings.Contains(note.Summary, changes[0].Path) || !strings.Contains(note.Summary, name) || strings.Contains(note.Summary, "caller/use.go") {
 					t.Fatalf("lost multi-file attribution or primary selector: %+v", note)
 				}
-				if !strings.HasSuffix(note.DedupKey, "|"+name+",Zulu") || len(pub.bodies) != 1 ||
+				if len(pub.bodies) != 1 ||
 					!strings.Contains(pub.bodies[0], "caller/use.go:2 "+name+"\n") || !strings.Contains(pub.bodies[0], "caller/use.go:2 Zulu\n") {
 					t.Fatalf("incorrect changed-name attribution: %+v %q", note, pub.bodies)
 				}

@@ -2,9 +2,9 @@ package navcapture_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,12 +31,7 @@ func outlineCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 		Language: res.Language,
 	}
 	if res.ParseFailure != nil {
-		if res.ParseFailure.Incomplete() {
-			fc.ParseIncomplete = true
-		} else {
-			fc.ParseFailed = true
-		}
-		fc.FailureReason = res.ParseFailure.Reason
+		fc.ParseFailed = true
 		return fc, nil
 	}
 	for _, d := range res.Definitions {
@@ -79,6 +74,17 @@ func pinDiskFile(t *testing.T, rootID, rootPath, rel string) navcapture.PinnedFi
 	}
 }
 
+// lookup lets a call without limits of its own parse every file.
+func lookup(idx *navcapture.CaptureIndex, ctx context.Context, req navcapture.ReachRequest) navcapture.ReachResult {
+	if req.MaxParseFiles == 0 {
+		req.MaxParseFiles = len(req.Manifest.Files)
+	}
+	if req.MaxForegroundBytes == 0 {
+		req.MaxForegroundBytes = 1 << 30
+	}
+	return idx.LookupReach(ctx, req)
+}
+
 func writeTestFile(t *testing.T, root, rel, content string) {
 	t.Helper()
 	full := filepath.Join(root, filepath.FromSlash(rel))
@@ -86,7 +92,7 @@ func writeTestFile(t *testing.T, root, rel, content string) {
 	testutil.FailErr(t, "write file", os.WriteFile(full, []byte(content), 0o600))
 }
 
-func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
+func TestReachFamiliesAndAmbiguity(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root, "src/lib.ts", "export function render(x: number) { return x; }\n")
 	writeTestFile(t, root, "src/app.tsx", "export function App() { render(1); return <div />; }\n")
@@ -110,23 +116,22 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 
 	// Search JS/TS/TSX family for calls named "render", excluding src/lib.ts.
-	res := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	res := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "typescript",
 		TargetNames:   []string{"render"},
-		Role:          navcapture.ReachRoleCall,
 		ExcludeRootID: "r1",
 		ExcludePath:   "src/lib.ts",
 		Analyzer:      outlineCaptureAnalyzer,
 	})
-	if !res.Coverage.Complete || res.Coverage.State != "complete" {
+	if !res.Coverage.Complete {
 		t.Fatalf("expected complete coverage, got %+v", res.Coverage)
 	}
 	if res.Coverage.LanguageFamily != "js_ts" {
 		t.Fatalf("family = %q, want js_ts", res.Coverage.LanguageFamily)
 	}
-	if res.Coverage.ExcludedFamilyFiles != 1 {
-		t.Fatalf("excluded family files = %d, want 1 (python)", res.Coverage.ExcludedFamilyFiles)
+	if res.Coverage.EligibleFiles != 3 {
+		t.Fatalf("eligible files = %d, want 3 without the Python file", res.Coverage.EligibleFiles)
 	}
 	if res.DistinctFiles != 2 || res.DistinctSites != 2 {
 		t.Fatalf("expected 2 files / 2 sites (app.tsx + call_only.js), got files=%d sites=%d rows=%+v",
@@ -153,11 +158,10 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 
 	// Same-name ambiguity: include src/lib.ts as well so both render declarations are visible.
-	resAll := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	resAll := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
 		Language:    "typescript",
 		TargetNames: []string{"render"},
-		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if !resAll.Ambiguity.Ambiguous || resAll.Ambiguity.VisibleDeclarations["render"] != 2 {
@@ -165,33 +169,6 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	}
 	if resAll.Ambiguity.MatchCriterion != "same_name_call_sites_across_possible_declarations" {
 		t.Fatalf("match criterion = %q", resAll.Ambiguity.MatchCriterion)
-	}
-
-	// Pinned overlay version: later disk edit never leaks into pinned overlay snapshot.
-	overlayManifest := navcapture.CaptureManifest{
-		ScopeID:    "scope-a",
-		ViewID:     "view-overlay",
-		Revision:   2,
-		Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			{
-				RootID:       "r1",
-				RootPath:     root,
-				Path:         "src/call_only.js",
-				OverlayBytes: []byte("pinnedOnly(1);\n"),
-			},
-		},
-	}
-	writeTestFile(t, root, "src/call_only.js", "diskChanged(99);\n")
-	overlayRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest:    overlayManifest,
-		Language:    "javascript",
-		TargetNames: []string{"pinnedOnly"},
-		Role:        navcapture.ReachRoleCall,
-		Analyzer:    outlineCaptureAnalyzer,
-	})
-	if overlayRes.DistinctSites != 1 || overlayRes.Rows[0].Name != "pinnedOnly" {
-		t.Fatalf("overlay snapshot failed to preserve pinned bytes: %+v", overlayRes)
 	}
 }
 
@@ -229,11 +206,10 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	manifest := navcapture.CaptureManifest{
 		ScopeID: "scope-prefilter", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
 	}
-	res := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	res := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:       manifest,
 		Language:       "go",
 		TargetNames:    []string{"Target"},
-		Role:           navcapture.ReachRoleCall,
 		AllowPrefilter: true,
 		Analyzer:       outlineCaptureAnalyzer,
 	})
@@ -246,11 +222,10 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 
 	// Bounded MaxParseFiles on cold captures cannot establish complete coverage (splits pending vs skipped).
 	cat.Captures.InvalidateRoot(root)
-	partialRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	partialRes := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "go",
 		TargetNames:   []string{"Target"},
-		Role:          navcapture.ReachRoleCall,
 		MaxParseFiles: 1,
 		Analyzer:      outlineCaptureAnalyzer,
 	})
@@ -262,11 +237,10 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	unenumManifest := manifest
 	unenumManifest.Enumerated = false
 	unenumManifest.IncompleteReason = "root_boundary"
-	unenumRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	unenumRes := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:    unenumManifest,
 		Language:    "go",
 		TargetNames: []string{"Target"},
-		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if unenumRes.Coverage.Complete || unenumRes.Coverage.PartialReason != "root_boundary" {
@@ -274,11 +248,10 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 	}
 
 	// Declarative non-callable grammar produces 0 call rows by definition.
-	declRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	declRes := lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
 		Language:    "json",
 		TargetNames: []string{"host"},
-		Role:        navcapture.ReachRoleCall,
 		Analyzer:    outlineCaptureAnalyzer,
 	})
 	if !declRes.Coverage.NonCallableGrammar || !declRes.Coverage.Complete || len(declRes.Rows) != 0 {
@@ -309,10 +282,10 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 		ScopeID: "policy-scope-2", ViewID: "v1", Revision: 1, Enumerated: true,
 		Files: []navcapture.PinnedFile{pinDiskFile(t, "r2", root2, "same.go")},
 	}
-	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	_ = lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
-	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	_ = lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest: m2, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
 	if parseCount.Load() != 2 {
@@ -340,7 +313,7 @@ func TestReachScopeIsolationInvalidationAndSharedPreparation(t *testing.T) {
 
 	// InvalidateRoot forces re-parse after modification/delete.
 	cat.InvalidateRoot(root1, "same.go")
-	_ = cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
+	_ = lookup(cat.Captures, t.Context(), navcapture.ReachRequest{
 		Manifest: m1, Language: "go", TargetNames: []string{"Ping"}, Analyzer: countingAnalyzer,
 	})
 	if parseCount.Load() != 3 {
@@ -372,16 +345,13 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 		return outlineCaptureAnalyzer(ctx, path, src)
 	}
 
-	// Pin files (with overlay bytes on a.go to verify pinned identity across later edits).
-	fileA := pinDiskFile(t, "r1", root, "a.go")
-	fileA.OverlayBytes = []byte("package p\nfunc CallA() { Alpha() }\n")
 	manifest := navcapture.CaptureManifest{
 		ScopeID:    "prog-scope",
 		ViewID:     "prog-view",
 		Revision:   7,
 		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			fileA,
+			pinDiskFile(t, "r1", root, "a.go"),
 			pinDiskFile(t, "r1", root, "b.go"),
 			pinDiskFile(t, "r1", root, "c.go"),
 		},
@@ -400,12 +370,12 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	// Wait until c.go starts parsing — a.go and b.go have already published intermediate generations.
 	testutil.AwaitClosed(t, "final file c.go enters analyzer", enteredC)
 
-	// Mutate a.go on disk while build is in progress; pinned overlay identity must hold.
+	// Mutate a.go on disk while build is in progress; what was read of its pinned revision holds.
 	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { DiskMutated() }\n")
 
 	alphaPartial := prepAlpha.Snapshot()
 	betaPartial := prepBeta.Snapshot()
-	if alphaPartial.Coverage.Complete || alphaPartial.Coverage.State != "partial" || alphaPartial.Coverage.AnalyzedFiles != 2 || alphaPartial.Coverage.PendingFiles != 1 {
+	if alphaPartial.Coverage.Complete || alphaPartial.Coverage.AnalyzedFiles != 2 || alphaPartial.Coverage.PendingFiles != 1 {
 		t.Fatalf("alpha partial generation = %+v, want partial analyzed=2 pending=1", alphaPartial.Coverage)
 	}
 	if alphaPartial.DistinctSites != 1 || alphaPartial.Rows[0].Path != "a.go" || alphaPartial.Rows[0].Name != "Alpha" {
@@ -581,7 +551,7 @@ func TestLateSubscriberCatchesUpOnEvictedCaptures(t *testing.T) {
 		default:
 		}
 		partial := late.Snapshot()
-		if partial.Coverage.Complete || partial.Coverage.State != "partial" || partial.Coverage.PendingFiles == 0 {
+		if partial.Coverage.Complete || partial.Coverage.PendingFiles == 0 {
 			t.Fatalf("missing pending capture: %+v", partial.Coverage)
 		}
 		release()
@@ -620,7 +590,7 @@ func TestFinishedPreparationIsReusedAndHoldsNothing(t *testing.T) {
 		t.Fatalf("a finished preparation still holds %d bytes", held)
 	}
 	parses := idx.Stats().Parses
-	warm := idx.LookupReach(t.Context(), req)
+	warm := lookup(idx, t.Context(), req)
 	if !cold.Coverage.Complete || !warm.Coverage.Complete || cold.DistinctFiles != matches || !slices.Equal(cold.Rows, warm.Rows) {
 		t.Fatalf("prepared %+v, looked up %+v", cold.Coverage, warm.Coverage)
 	}
@@ -629,152 +599,125 @@ func TestFinishedPreparationIsReusedAndHoldsNothing(t *testing.T) {
 	}
 }
 
-func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {
+// A file is emptied and restored. Each revision answers for itself, whatever
+// was kept of the others.
+func TestEachRevisionOfAFileAnswersForItself(t *testing.T) {
 	root := t.TempDir()
-	diskSrc := "package p\nfunc F() { Ping() }\n"
-	writeTestFile(t, root, "app.go", diskSrc)
-
 	cat := sourcecatalog.New()
-	diskFile := pinDiskFile(t, "r1", root, "app.go")
-
-	// Warm disk bloom and capture cache.
-	if read := cat.Literals.BeginRead(root, sourcecatalog.Entry{RootID: diskFile.RootID, Path: diskFile.Path, Size: diskFile.Size}, diskFile.Version); read != nil {
-		r := read.Wrap(t.Context(), strings.NewReader(diskSrc))
-		buf := make([]byte, len(diskSrc)+16)
-		for {
-			if _, err := r.Read(buf); err != nil {
-				break
+	calling := "package p\nfunc F() { Ping() }\n"
+	for i, content := range []string{calling, "", calling} {
+		writeTestFile(t, root, "app.go", content)
+		file := pinDiskFile(t, "r1", root, "app.go")
+		if read := cat.Literals.BeginRead(root, sourcecatalog.Entry{RootID: file.RootID, Path: file.Path, Size: file.Size}, file.Version); read != nil {
+			_, err := io.Copy(io.Discard, read.Wrap(t.Context(), strings.NewReader(content)))
+			testutil.FailErr(t, "index literals", err)
+			read.Commit()
+			read.Close()
+		}
+		req := navcapture.ReachRequest{
+			Manifest: navcapture.CaptureManifest{ScopeID: "scope", ViewID: "v", Revision: uint64(i + 1), Enumerated: true, Files: []navcapture.PinnedFile{file}},
+			Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
+		}
+		prep := cat.Captures.StartPreparation(t.Context(), req)
+		defer prep.Unsubscribe()
+		<-prep.Done()
+		for how, got := range map[string]navcapture.ReachResult{"lookup": lookup(cat.Captures, t.Context(), req), "preparation": prep.Snapshot()} {
+			if !got.Coverage.Complete || got.DistinctSites != strings.Count(content, "Ping") {
+				t.Fatalf("%s of revision %d: %d sites, %+v", how, i, got.DistinctSites, got.Coverage)
 			}
 		}
-		read.Commit()
-		read.Close()
-	}
-	warmManifest := navcapture.CaptureManifest{
-		ScopeID: "ov-scope", ViewID: "v-disk", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{diskFile},
-	}
-	warmRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: warmManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
-	})
-	if !warmRes.Coverage.Complete || warmRes.DistinctSites != 1 {
-		t.Fatalf("warm disk lookup = %+v (sites=%d), want complete with 1 site", warmRes.Coverage, warmRes.DistinctSites)
-	}
-
-	// Truncate to empty via non-nil empty OverlayBytes ([]byte{}) while keeping disk Version populated.
-	emptyOverlayFile := diskFile
-	emptyOverlayFile.OverlayBytes = []byte{}
-	emptyManifest := navcapture.CaptureManifest{
-		ScopeID: "ov-scope", ViewID: "v-empty", Revision: 2, Enumerated: true,
-		Files: []navcapture.PinnedFile{emptyOverlayFile},
-	}
-
-	fgEmpty := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
-	})
-	if !fgEmpty.Coverage.Complete || fgEmpty.DistinctSites != 0 || fgEmpty.Coverage.PrefilterDischarged != 0 {
-		t.Fatalf("foreground empty overlay reused disk state: cov=%+v sites=%d", fgEmpty.Coverage, fgEmpty.DistinctSites)
-	}
-
-	bgEmptyPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: emptyManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	defer bgEmptyPrep.Unsubscribe()
-	<-bgEmptyPrep.Done()
-	bgEmpty := bgEmptyPrep.Snapshot()
-	if !bgEmpty.Coverage.Complete || bgEmpty.DistinctSites != 0 {
-		t.Fatalf("background empty overlay reused disk state: cov=%+v sites=%d", bgEmpty.Coverage, bgEmpty.DistinctSites)
-	}
-
-	// Restore disk file (OverlayBytes == nil): both foreground and background see Ping() again.
-	restoredManifest := navcapture.CaptureManifest{
-		ScopeID: "ov-scope", ViewID: "v-restored", Revision: 3, Enumerated: true,
-		Files: []navcapture.PinnedFile{diskFile},
-	}
-	fgRestored := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, AllowPrefilter: true, Analyzer: outlineCaptureAnalyzer,
-	})
-	if !fgRestored.Coverage.Complete || fgRestored.DistinctSites != 1 {
-		t.Fatalf("foreground restored = %+v (sites=%d), want 1 site", fgRestored.Coverage, fgRestored.DistinctSites)
-	}
-	bgRestoredPrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: restoredManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	defer bgRestoredPrep.Unsubscribe()
-	<-bgRestoredPrep.Done()
-	bgRestored := bgRestoredPrep.Snapshot()
-	if !bgRestored.Coverage.Complete || bgRestored.DistinctSites != 1 {
-		t.Fatalf("background restored = %+v (sites=%d), want 1 site", bgRestored.Coverage, bgRestored.DistinctSites)
 	}
 }
 
-func TestAuthoritativePinsMissingAndStaleDigest(t *testing.T) {
-	cat := sourcecatalog.New()
-
-	// 1. Missing authoritative pin (no OverlayBytes, no ContentDigest, !Version.Known).
-	unpinnedManifest := navcapture.CaptureManifest{
-		ScopeID: "pin-scope", ViewID: "v1", Revision: 1, Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			{
-				RootID:   "r1",
-				RootPath: t.TempDir(),
-				Path:     "unpinned.go",
-				Size:     32,
-				ReadBytes: func(context.Context) ([]byte, error) {
-					return []byte("package p\nfunc F() { Ping() }\n"), nil
-				},
-			},
-		},
+// Whatever keeps one file from being read, or ends the work early, every file
+// is counted once, and the result is complete only when nothing did.
+func TestEveryEligibleFileIsCountedHoweverTheWorkEnds(t *testing.T) {
+	const files, faulty = 3, 1
+	type end struct {
+		reason navcapture.PartialReason
+		// apply changes a request for files that are pinned and unread.
+		apply func(t *testing.T, root string, req *navcapture.ReachRequest)
+		// lookupOnly marks a limit that preparations do not have.
+		lookupOnly bool
 	}
-	unpinnedRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: unpinnedManifest, Language: "go", TargetNames: []string{"Ping"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	if unpinnedRes.Coverage.Complete || unpinnedRes.Coverage.SkippedFiles != 1 || unpinnedRes.Coverage.PartialReason != "missing_pin" {
-		t.Fatalf("unpinned file must report partial missing_pin: %+v", unpinnedRes.Coverage)
+	analyzer := func(outcome func() (navcapture.FileCapture, error)) func(*testing.T, string, *navcapture.ReachRequest) {
+		return func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			path := req.Manifest.Files[faulty].Path
+			req.Analyzer = func(ctx context.Context, at string, src []byte) (navcapture.FileCapture, error) {
+				if at == path {
+					return outcome()
+				}
+				return threeCalls(ctx, at, src)
+			}
+		}
 	}
-	if cat.Captures.Stats().Entries != 0 {
-		t.Fatalf("unpinned file must not populate cache, got %d entries", cat.Captures.Stats().Entries)
+	for name, how := range map[string]end{
+		"nothing": {apply: func(*testing.T, string, *navcapture.ReachRequest) {}},
+		"withheld": {reason: navcapture.ReasonPathRule, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.Manifest.Files[faulty].Withheld = true
+		}},
+		"too large": {reason: navcapture.ReasonSizeCap, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.Manifest.Files[faulty].Size = 1 << 30
+		}},
+		"not pinned": {reason: navcapture.ReasonMissingPin, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.Manifest.Files[faulty].Version = fspath.FileObservation{}
+		}},
+		"changed": {reason: navcapture.ReasonStalePin, apply: func(t *testing.T, root string, req *navcapture.ReachRequest) {
+			writeTestFile(t, root, req.Manifest.Files[faulty].Path, "package other\n")
+		}},
+		"unknown read error": {reason: navcapture.ReasonReadFailed, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.Manifest.Files[faulty].ReadBytes = func(context.Context) ([]byte, error) { return nil, errors.New("disk") }
+		}},
+		"parse failed": {reason: navcapture.ReasonParseFailure, apply: analyzer(func() (navcapture.FileCapture, error) {
+			return navcapture.FileCapture{ParseFailed: true}, nil
+		})},
+		"parser error": {reason: navcapture.ReasonParseFailure, apply: analyzer(func() (navcapture.FileCapture, error) {
+			return navcapture.FileCapture{}, errors.New("tree")
+		})},
+		"files unlisted": {reason: navcapture.ReasonBoundaryTruncated, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.Manifest.Enumerated, req.Manifest.IncompleteReason = false, navcapture.ReasonBoundaryTruncated
+		}},
+		"file limit": {reason: navcapture.ReasonIndexing, lookupOnly: true, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.MaxParseFiles = 1
+		}},
+		"byte limit": {reason: navcapture.ReasonIndexing, lookupOnly: true, apply: func(_ *testing.T, _ string, req *navcapture.ReachRequest) {
+			req.MaxForegroundBytes = 1
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check := func(got navcapture.ReachResult) {
+				t.Helper()
+				c := got.Coverage
+				if c.EligibleFiles != files || c.AnalyzedFiles+c.SkippedFiles+c.PendingFiles != files || c.Complete != (how.reason == "") || c.PartialReason != how.reason {
+					t.Fatalf("coverage %+v, want %d files and reason %q", c, files, how.reason)
+				}
+				if got.DistinctFiles != c.AnalyzedFiles {
+					t.Fatalf("%d files analyzed, %d shown", c.AnalyzedFiles, got.DistinctFiles)
+				}
+			}
+			root := t.TempDir()
+			req := targetReach(diskManifest(t, root, "scope", files), threeCalls)
+			how.apply(t, root, &req)
+			check(lookup(navcapture.NewCaptureIndex(nil, nil, 0, 0), t.Context(), req))
+			if how.lookupOnly {
+				return
+			}
+			prep := navcapture.NewCaptureIndex(nil, nil, 0, 0).StartPreparation(t.Context(), req)
+			defer prep.Unsubscribe()
+			<-prep.Done()
+			check(prep.Snapshot())
+		})
 	}
-
-	// 2. Stale digest with exact same-length changed content.
-	oldContent := []byte("package p\nfunc F() { OldCall() }\n")
-	newContent := []byte("package p\nfunc F() { NewCall() }\n")
-	if len(oldContent) != len(newContent) {
-		t.Fatalf("fixture length mismatch: %d vs %d", len(oldContent), len(newContent))
-	}
-	oldSum := sha256.Sum256(oldContent)
-	staleManifest := navcapture.CaptureManifest{
-		ScopeID: "pin-scope", ViewID: "v2", Revision: 2, Enumerated: true,
-		Files: []navcapture.PinnedFile{
-			{
-				RootID:        "r1",
-				RootPath:      t.TempDir(),
-				Path:          "stale.go",
-				Size:          int64(len(oldContent)),
-				ContentDigest: hex.EncodeToString(oldSum[:]),
-				ReadBytes: func(context.Context) ([]byte, error) {
-					return newContent, nil
-				},
-			},
-		},
-	}
-	fgStale := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
-		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	if fgStale.Coverage.Complete || fgStale.Coverage.SkippedFiles != 1 || fgStale.Coverage.PartialReason != "stale_pin" || len(fgStale.Rows) != 0 {
-		t.Fatalf("foreground stale digest must report partial stale_pin with 0 rows: cov=%+v rows=%+v", fgStale.Coverage, fgStale.Rows)
-	}
-	if cat.Captures.Stats().Entries != 0 {
-		t.Fatalf("stale reader must not populate cache for prior digest, got %d entries", cat.Captures.Stats().Entries)
-	}
-
-	bgStalePrep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: staleManifest, Language: "go", TargetNames: []string{"NewCall", "OldCall"}, Analyzer: outlineCaptureAnalyzer,
-	})
-	defer bgStalePrep.Unsubscribe()
-	<-bgStalePrep.Done()
-	bgStale := bgStalePrep.Snapshot()
-	if bgStale.Coverage.Complete || bgStale.Coverage.SkippedFiles != 1 || bgStale.Coverage.PartialReason != "stale_pin" || len(bgStale.Rows) != 0 {
-		t.Fatalf("background stale digest must report partial stale_pin with 0 rows: cov=%+v rows=%+v", bgStale.Coverage, bgStale.Rows)
+	for reason, end := range map[navcapture.PartialReason]func(context.Context) (context.Context, context.CancelFunc){
+		navcapture.ReasonCanceled:         context.WithCancel,
+		navcapture.ReasonDeadlineExceeded: func(ctx context.Context) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, 0) },
+	} {
+		ctx, cancel := end(t.Context())
+		cancel()
+		got := lookup(navcapture.NewCaptureIndex(nil, nil, 0, 0), ctx, targetReach(diskManifest(t, t.TempDir(), "scope", files), threeCalls)).Coverage
+		if got.PendingFiles != files || got.EligibleFiles != files || got.PartialReason != reason {
+			t.Fatalf("ended call: %+v, want %d pending, %q", got, files, reason)
+		}
 	}
 }
 
@@ -787,7 +730,7 @@ func seedMixedWarmColdFixture(t *testing.T, scopeID string) (*navcapture.Capture
 		writeTestFile(t, root, name, "package p\nfunc f() { TargetFn() }\n")
 	}
 	idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-	warmOnly := idx.LookupReach(t.Context(), navcapture.ReachRequest{
+	warmOnly := lookup(idx, t.Context(), navcapture.ReachRequest{
 		Manifest:    buildMixedManifest(t, root, scopeID, true, "", warmNames),
 		Language:    "go",
 		TargetNames: []string{"TargetFn"},
@@ -799,7 +742,7 @@ func seedMixedWarmColdFixture(t *testing.T, scopeID string) (*navcapture.Capture
 	return idx, root, coldNames, warmNames
 }
 
-func buildMixedManifest(t *testing.T, root, scopeID string, enumerated bool, incompleteReason string, names []string) navcapture.CaptureManifest {
+func buildMixedManifest(t *testing.T, root, scopeID string, enumerated bool, incompleteReason navcapture.PartialReason, names []string) navcapture.CaptureManifest {
 	t.Helper()
 	files := make([]navcapture.PinnedFile, 0, len(names))
 	for _, name := range names {
@@ -831,7 +774,7 @@ func TestLookupReachWarmFirstOverflowCancelPreservesWarmCoverage(t *testing.T) {
 		return outlineCaptureAnalyzer(c, path, src)
 	}
 
-	res := idx.LookupReach(ctx, navcapture.ReachRequest{
+	res := lookup(idx, ctx, navcapture.ReachRequest{
 		Manifest:      buildMixedManifest(t, root, scope, true, "", allNames),
 		Language:      "go",
 		TargetNames:   []string{"TargetFn"},
@@ -870,7 +813,7 @@ func TestLookupReachWarmFirstNoOverflowCancelAndIncompletePrecedence(t *testing.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var parseCalls atomic.Int32
-	res := idx.LookupReach(ctx, navcapture.ReachRequest{
+	res := lookup(idx, ctx, navcapture.ReachRequest{
 		Manifest:      buildMixedManifest(t, root, scope, true, "", names),
 		Language:      "go",
 		TargetNames:   []string{"TargetFn"},
@@ -890,7 +833,7 @@ func TestLookupReachWarmFirstNoOverflowCancelAndIncompletePrecedence(t *testing.
 
 	ctx2, cancel2 := context.WithCancel(t.Context())
 	defer cancel2()
-	incRes := idx.LookupReach(ctx2, navcapture.ReachRequest{
+	incRes := lookup(idx, ctx2, navcapture.ReachRequest{
 		Manifest:      buildMixedManifest(t, root, scope, false, "walking", append(append([]string(nil), coldNames...), warmNames...)),
 		Language:      "go",
 		TargetNames:   []string{"TargetFn"},
@@ -918,7 +861,7 @@ func TestLookupReachParsesABoundedAmountInAll(t *testing.T) {
 			MaxForegroundBytes: int64(fits)*manifest.Files[0].Size + 1, Analyzer: outlineCaptureAnalyzer,
 		}
 		before := idx.Stats().Parses
-		got := idx.LookupReach(t.Context(), req)
+		got := lookup(idx, t.Context(), req)
 		if parsed := idx.Stats().Parses - before; parsed != int64(fits) || got.DistinctFiles != len(warm)+fits || got.Coverage.PendingFiles != cold-fits || got.Coverage.Complete != (fits == cold) {
 			t.Fatalf("room for %d files: parsed %d, %d files shown, %+v", fits, parsed, got.DistinctFiles, got.Coverage)
 		}

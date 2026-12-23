@@ -79,9 +79,10 @@ func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing
 	goSrc := []byte("package demo\n\nfunc Outer() {\n\ta := 1\n\tb := 2\n\tc := a + b\n\t_ = c\n}\n")
 	// First read covers lines 3-4 inside func Outer (lines 3-8) -> missing_boundary note.
 	p1, ok := nav.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-retain",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true},
+		SessionID:       "s-retain",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
 			Reads: []guidance.SourceNavReadWindow{{
@@ -108,9 +109,10 @@ func TestSettleSourceNavigationRetainsVerifiedLinesWhenNoteSuppressed(t *testing
 	// Now read lines 5-8: because lines 3-4 WERE retained as delivered, union is 3-8 (full Outer),
 	// so no note should fire for Outer!
 	p2, ok := nav.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-retain",
-		TurnID:    "t-1",
-		CallerID:  "c1",
+		EnabledPolicies: map[string]bool{sourcenav.PolicyReadContext: true, sourcenav.PolicyWriteCalls: true, sourcenav.PolicyAreaContext: true},
+		SessionID:       "s-retain",
+		TurnID:          "t-1",
+		CallerID:        "c1",
 		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-2",
 			Reads: []guidance.SourceNavReadWindow{{

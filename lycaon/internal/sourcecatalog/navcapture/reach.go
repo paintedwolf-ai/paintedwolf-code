@@ -53,7 +53,6 @@ type ReachRequest struct {
 	// ExcludedDeclarations counts normalized names in authorized, already parsed
 	// exclusions. These contribute to ambiguity, never call rows or cache keys.
 	ExcludedDeclarations map[string]int
-	MaxFileBytes         int64
 	// MaxParseFiles and MaxForegroundBytes bound the uncached files one lookup
 	// parses. Files beyond either stay pending; a preparation reads them all.
 	MaxParseFiles      int
@@ -204,7 +203,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	}
 
 	lookup := reachLookup{
-		idx: idx, req: req, family: family, maxFileBytes: req.maxFileBytes(),
+		idx: idx, req: req, family: family,
 		selection: newReachSelection(normTargets), coverage: &res.Coverage, reason: req.Manifest.incompleteReason(),
 	}
 	req.addExcludedDeclarations(lookup.selection.visibleDecls, normTargets)
@@ -220,22 +219,14 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	return res
 }
 
-func (req ReachRequest) maxFileBytes() int64 {
-	if req.MaxFileBytes > 0 {
-		return req.MaxFileBytes
-	}
-	return defaultCaptureMaxFileBytes
-}
-
 // reachLookup is one tool call's pass over the eligible files.
 type reachLookup struct {
-	idx          *CaptureIndex
-	req          ReachRequest
-	family       string
-	maxFileBytes int64
-	selection    reachSelection
-	coverage     *ReachCoverage
-	reason       PartialReason
+	idx       *CaptureIndex
+	req       ReachRequest
+	family    string
+	selection reachSelection
+	coverage  *ReachCoverage
+	reason    PartialReason
 }
 
 type queuedReachMiss struct {
@@ -270,7 +261,7 @@ func (l *reachLookup) foldParsed(ctx context.Context, files []eligibleFile) []qu
 			l.reason = l.reason.or(contextReason(ctx))
 			return nil
 		}
-		contentID, reason := f.file.pinnedIdentity(l.maxFileBytes)
+		contentID, reason := f.file.pinnedIdentity()
 		if reason != "" {
 			l.skip(reason)
 			continue
@@ -301,7 +292,7 @@ func (l *reachLookup) parse(ctx context.Context, queued []queuedReachMiss) {
 			return
 		}
 		captured, err := l.idx.lookupOrParse(ctx, nil, captureKey(l.req.Manifest.ScopeID, f.eligibleFile, f.contentID),
-			verifiedPinnedReader(f.file, f.rel, l.maxFileBytes), l.req.Analyzer)
+			verifiedPinnedReader(f.file, f.rel), l.req.Analyzer)
 		if err != nil && ctx.Err() != nil {
 			l.reason = l.reason.or(contextReason(ctx))
 			return

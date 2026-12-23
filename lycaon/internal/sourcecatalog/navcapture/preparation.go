@@ -26,24 +26,23 @@ type snapshotFileOutcome struct {
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
-	mu           sync.Mutex
-	key          string
-	scopeID      string
-	family       string
-	manifest     CaptureManifest
-	index        *CaptureIndex
-	analyzer     CaptureAnalyzer
-	maxFileBytes int64
-	subscribers  map[*ReachPreparation]struct{}
-	generation   uint64
-	completed    []completedBuildFile
-	retained     *retention
-	finished     bool
-	partialWhy   PartialReason
-	changed      chan struct{}
-	done         chan struct{}
-	cancel       context.CancelFunc
-	closed       bool
+	mu          sync.Mutex
+	key         string
+	scopeID     string
+	family      string
+	manifest    CaptureManifest
+	index       *CaptureIndex
+	analyzer    CaptureAnalyzer
+	subscribers map[*ReachPreparation]struct{}
+	generation  uint64
+	completed   []completedBuildFile
+	retained    *retention
+	finished    bool
+	partialWhy  PartialReason
+	changed     chan struct{}
+	done        chan struct{}
+	cancel      context.CancelFunc
+	closed      bool
 }
 
 func (b *snapshotBuild) notifyLocked() {
@@ -125,18 +124,17 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
-		key:          key,
-		scopeID:      manifestCopy.ScopeID,
-		family:       family,
-		manifest:     manifestCopy,
-		index:        idx,
-		retained:     idx.newRetention(),
-		analyzer:     req.Analyzer,
-		maxFileBytes: req.maxFileBytes(),
-		subscribers:  map[*ReachPreparation]struct{}{sub: {}},
-		changed:      make(chan struct{}),
-		done:         make(chan struct{}),
-		cancel:       cancel,
+		key:         key,
+		scopeID:     manifestCopy.ScopeID,
+		family:      family,
+		manifest:    manifestCopy,
+		index:       idx,
+		retained:    idx.newRetention(),
+		analyzer:    req.Analyzer,
+		subscribers: map[*ReachPreparation]struct{}{sub: {}},
+		changed:     make(chan struct{}),
+		done:        make(chan struct{}),
+		cancel:      cancel,
 	}
 	sub.build = build
 	// Charge the manifest before anyone can find the build, so whoever ends it
@@ -316,12 +314,12 @@ func finishBuildCanceled(build *snapshotBuild) {
 
 func (idx *CaptureIndex) analyzeSnapshotItem(ctx context.Context, permit *preparationPermit, build *snapshotBuild, item eligibleFile) (outcome snapshotFileOutcome, canceled bool) {
 	outcome.eligibleFile = item
-	outcome.contentID, outcome.skip = item.file.pinnedIdentity(build.maxFileBytes)
+	outcome.contentID, outcome.skip = item.file.pinnedIdentity()
 	if outcome.skip != "" {
 		return outcome, false
 	}
 	captured, err := idx.lookupOrParse(ctx, permit, captureKey(build.scopeID, item, outcome.contentID),
-		verifiedPinnedReader(item.file, item.rel, build.maxFileBytes), build.analyzer)
+		verifiedPinnedReader(item.file, item.rel), build.analyzer)
 	switch {
 	case err != nil && (ctx.Err() != nil || permit.release == nil):
 		return outcome, true

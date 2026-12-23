@@ -229,9 +229,9 @@ var tagsQueries = map[string]string{
 `,
 	"powershell": `
 (function_statement (function_name) @name) @definition.function
-(class_statement (type_identifier) @name) @definition.class
-(class_method_definition (function_name) @name) @definition.method
-(enum_statement (type_identifier) @name) @definition.type
+(class_statement . (simple_name) @name) @definition.class
+(class_method_definition (simple_name) @name) @definition.method
+(enum_statement . (simple_name) @name) @definition.type
 (command (command_name) @name) @reference.call
 (invokation_expression (member_name (simple_name) @name)) @reference.call
 `,
@@ -471,6 +471,7 @@ var tagsQueries = map[string]string{
 `,
 	"ql": `
 (classlessPredicate (predicateName) @name) @definition.function
+(memberPredicate (predicateName) @name) @definition.method
 (dataclass (className) @name) @definition.class
 (module (moduleName) @name) @definition.module
 (call_or_unqual_agg_expr (aritylessPredicateExpr (literalId) @name)) @reference.call
