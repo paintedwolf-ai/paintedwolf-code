@@ -56,9 +56,6 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	f := programtest.New(t, programtest.Options{})
 	primary := gitrepo.CanonicalDir(f.Dir)
 	f.Dir = primary
-	// Only the host's own notifications may reach the primary: macOS can report
-	// the fixture's writes after the watch opens.
-	repochangetest.ControlStream(t, primary)
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(primary, "src"), 0o755))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(primary, "src/item.go"), []byte("package src\n// InitialToken\n"), 0o644))
 	initialEnv := []byte("API_SECRET=primary-initial-4411\n")
@@ -98,8 +95,14 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		ProjectID: testdbseed.DefaultProjectID,
 		Roots:     []sourceledger.RootSpec{{ID: "r1", Path: primary}},
 	}))
-	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != repochange.SettleQuiet {
-		t.Fatalf("settle initial primary watcher = %v, want %v", got, repochange.SettleQuiet)
+	// Admission does not wait for the watcher, so the watch may still be opening.
+	repochangetest.Watch(t, primary)
+	wantSettle := repochange.SettleUnproven
+	if repochange.PlatformBarrierOrdered {
+		wantSettle = repochange.SettleQuiet
+	}
+	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != wantSettle {
+		t.Fatalf("settle initial primary watcher = %v, want %v", got, wantSettle)
 	}
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "settle initial primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))

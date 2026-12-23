@@ -99,8 +99,8 @@ func TestConfirmFindsEveryChangeOnDisk(t *testing.T) {
 	}
 }
 
-// A change in the same clock tick as the read leaves every file fact as the read
-// saw it, so evidence that young must not confirm the answer.
+// A file rewritten right after the read is found, whether the platform gives the
+// second write a change time of its own or not.
 func TestConfirmFindsChangesInTheClockTickOfTheRead(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "file")
