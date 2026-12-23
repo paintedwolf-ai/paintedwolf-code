@@ -14,7 +14,6 @@ import {
   scrollportMotionContaining,
   unbindScrollportMotion,
 } from "../../platform/scrolling/scrollport-motion.ts";
-import { workerResultsAheadLabel } from "../../chat/worker/worker-history-model.ts";
 import { WorkerHistorySection, type WorkerHistoryFocusTarget } from "./WorkerHistorySection.tsx";
 
 vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
@@ -427,7 +426,6 @@ describe("WorkerHistorySection", () => {
         name: "reviewer-alpha",
         agent_type: "reviewer",
         state: "closed",
-        results_ahead: 0,
         messages: [],
         rounds: [
           { ordinal: 1, worker_id: "job-1", started_by: "dispatch", next_round: 2, created_at: at },
@@ -443,19 +441,18 @@ describe("WorkerHistorySection", () => {
       screen.getAllByTestId("worker-history-round").map((row) => row.querySelector(`[data-testid="${testId}"]`)?.textContent);
     expect(badges("worker-round-started-by")).toEqual([undefined, "Continuation", undefined]);
     expect(badges("worker-round-next")).toEqual(["Continued in round 2", "Stopped: results waiting", undefined]);
-    expect(screen.queryByTestId("worker-results-ahead")).toBeNull();
   });
 
-  it.each([[0, "working"], [1, "working"], [8, "idle"]] as const)("says how far an open worker goes with a bound of %i results", async (results_ahead, state) => {
+  it.each([["working", true], ["idle", true], ["closed", false]] as const)("says how far a %s worker may go only while it can go on", async (state, shown) => {
     setLycaonClientForTest({
       getWorkerHistory: vi.fn().mockResolvedValue({
-        worker_id: "rec-1", name: "reviewer-alpha", agent_type: "reviewer", state, results_ahead, messages: [],
+        worker_id: "rec-1", name: "reviewer-alpha", agent_type: "reviewer", state, results_ahead: 8, messages: [],
         rounds: [{ ordinal: 1, worker_id: "job-1", started_by: "dispatch", created_at: "2026-11-15T01:01:00Z" }],
       } satisfies WorkerHistoryResponse),
     } as never);
     render(() => <WorkerHistorySection worker={() => activeWorker} onSelect={vi.fn()} />);
-    expect((await screen.findByTestId("worker-results-ahead")).textContent)
-      .toBe(workerResultsAheadLabel({ state, results_ahead }));
+    await screen.findByTestId("worker-history-round");
+    expect(screen.queryByTestId("worker-results-ahead") !== null).toBe(shown);
   });
 
   it("shows a reply badge only when wire reply_state is present and labels ended as Closed without a reply", async () => {
