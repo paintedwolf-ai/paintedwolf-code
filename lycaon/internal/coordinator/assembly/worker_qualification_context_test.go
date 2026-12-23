@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,7 +49,7 @@ func newContextQualEnv(t *testing.T) *contextQualEnv {
 		VALUES ('child-worker', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child session", err)
 
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	delivery := &workermessaging.Delivery{Records: records}
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	child := workerrecords.Actor{SessionID: "child-worker", Role: workerrecords.RoleWorker, PrincipalID: "child-worker"}

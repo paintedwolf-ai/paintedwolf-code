@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"time"
 )
 
@@ -75,7 +76,7 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'implementer', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now, now, now)
 	testutil.FailErr(t, "insert child", err)
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	queue := worker.NewSQLServices(database, 1).Queue
 	rt := &Runtime{
 		WorkerRecords: records,

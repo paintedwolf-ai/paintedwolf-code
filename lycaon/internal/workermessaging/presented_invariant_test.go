@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -73,7 +74,7 @@ func TestPresentedReadInvariantAcrossRoundStartsFailuresRestartsAndInFlightArriv
 			Injects:    inj,
 			TurnReader: turnreadertest.Fixture{}.TurnReader,
 			Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-			Deliveries: assembly.Deliveries{Messages: &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}},
+			Deliveries: assembly.Deliveries{Messages: &workermessaging.Delivery{Records: recordstest.New(t, f.sqlDB)}},
 		})
 		return eng
 	}

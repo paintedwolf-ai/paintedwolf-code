@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -1118,7 +1119,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "rounds-root", rootDir)
 
 		services := NewSQLServices(database, 1)
-		records := workerrecords.New(database)
+		records := recordstest.New(t, database)
 		decisions := sessiondecisions.NewSQL(database)
 		coord := workerrecords.Actor{SessionID: "rounds-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "rounds-coord"}
 		w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "rounds-create"}, workerrecords.WorkerSpec{

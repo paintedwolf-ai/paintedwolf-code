@@ -108,6 +108,7 @@ type Store struct {
 	q          *db.Queries
 	now        func() time.Time
 	frameCache *roundFrameCache
+	framing    MessageFramingSource
 }
 
 // New returns a store over handle.

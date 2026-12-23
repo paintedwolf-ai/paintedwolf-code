@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,7 +48,7 @@ func newWorkerHistoryTestEnv(t *testing.T) *workerHistoryTestEnv {
 	st := store.NewSQL(sqlDB)
 	projReg := project.NewSQLRegistry(sqlDB)
 	queue := worker.NewSQLServices(sqlDB, 1).Queue
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 
 	reg := toolstest.NewRegistry()
 	mock := llm.NewMockProvider(testMockConfig(t))

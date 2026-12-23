@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,7 +39,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', ?, ?, ?, 'coord', NULL)`, id, testdbseed.DefaultProjectID, now, now, now)
 		testutil.FailErr(t, "insert child", err)
 	}
-	records := workerrecords.New(sqlDB)
+	records := recordstest.New(t, sqlDB)
 	f := &deliveryFixture{
 		db: sqlDB, records: records, delivery: &workermessaging.Delivery{Records: records},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},

@@ -29052,8 +29052,6 @@ components:
             $ref: '#/components/schemas/WorkerPromoteHunkResolution'
         needs_review:
           type: boolean
-        advisory:
-          type: string
     WorkerMergeHunk:
       type: object
       required:

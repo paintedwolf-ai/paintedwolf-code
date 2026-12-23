@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,7 +81,7 @@ func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	services.Queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	services.Queue.Branches.SetWorkerWorkspaceManager(manager)
 
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
 		Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},

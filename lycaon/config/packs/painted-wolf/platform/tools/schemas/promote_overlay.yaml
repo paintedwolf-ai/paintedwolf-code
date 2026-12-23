@@ -9,7 +9,9 @@ schema:
       description: Result handle from the worker notice or roster.
     resolutions:
       type: array
-      description: One object per conflicting path; put action, content or hunks beside path
+      description: >-
+        One object per conflicting path; put action, content or hunks beside path. Only
+        `needs_review` paths need one; `path_class` artifact cannot merge.
       items:
         type: object
         additionalProperties: false
@@ -46,7 +48,7 @@ schema:
       type: array
       items:
         type: string
-      description: Paths or folders to leave as-is in the project; a folder covers everything below it. Reported as `dropped`; nothing is created or removed.
+      description: Paths or folders to leave as-is in the project; a folder covers everything below it. Nothing is created or removed.
     detail:
       type: string
       enum: [hunks, full]

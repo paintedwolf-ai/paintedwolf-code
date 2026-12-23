@@ -1,0 +1,2 @@
+{% for message in messages %}{% if message.worker %}{{ message.worker }} {% endif %}#{{ message.number }}{% if message.reply_to %} (reply to #{{ message.reply_to }}){% endif %}{% if message.needs_reply %} [needs reply]{% endif %}: {{ message.body }}{% if message.artifact %}{% if message.body %} {% endif %}[artifact: {{ message.artifact }}]{% endif %}{% if not forloop.Last %}
+{% endif %}{% endfor %}

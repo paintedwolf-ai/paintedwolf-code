@@ -18,7 +18,7 @@ import (
 )
 
 // WorkerMessageTooLarge builds the typed rejection for a worker message whose
-// framed UTF-8 byte length exceeds limit.
+// text exceeds limit UTF-8 bytes.
 func WorkerMessageTooLarge(tool, field string, bytes, limit int) *ToolReject {
 	return &ToolReject{
 		Code: policycode.WorkerMessageTooLarge,

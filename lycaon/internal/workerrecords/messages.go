@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -13,15 +12,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// MaxMessageBodyBytes, MaxPageMessages and MaxHistoryPageBytes bound stored
-// framed messages and message pages by count and bytes.
+// MaxMessageBodyBytes bounds a message's own text: its body and artifact
+// reference. MaxPageMessages and MaxHistoryPageBytes bound a page of messages.
 const (
 	MaxMessageBodyBytes = 8 * 1024
 	MaxPageMessages     = 64
 	MaxHistoryPageBytes = 16 * 1024
 )
 
-// MessageTooLargeError reports a message whose framed UTF-8 byte length exceeds Cap.
+// MessageTooLargeError reports a message whose text exceeds Cap UTF-8 bytes.
 type MessageTooLargeError struct {
 	Bytes int
 	Cap   int
@@ -33,8 +32,8 @@ func (e *MessageTooLargeError) Error() string {
 
 func (e *MessageTooLargeError) Unwrap() error { return ErrMessageTooLarge }
 
-func checkMessageSize(m Message, workerName string) error {
-	if n := FramedMessageBytes(m, workerName); n > MaxMessageBodyBytes {
+func checkMessageSize(m Message) error {
+	if n := m.textBytes(); n > MaxMessageBodyBytes {
 		return &MessageTooLargeError{Bytes: n, Cap: MaxMessageBodyBytes}
 	}
 	return nil
@@ -131,7 +130,6 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		// instructs a running round here; a stopped worker starts one with
 		// AdmitRound instead.
 		recipient := RoleWorker
-		framedName := ""
 		var round sql.NullInt64
 		var jobID string
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
@@ -146,12 +144,8 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		if sd == sideWorker {
 			recipient = RoleCoordinator
-			framedName = w.Name
 		}
-		if err := checkMessageSize(Message{
-			Seq: w.NextMessageSeq, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
-			ReplyTo: replyTargets, NeedsReply: spec.NeedsReply,
-		}, framedName); err != nil {
+		if err := checkMessageSize(Message{Body: spec.Body, ArtifactRef: spec.ArtifactRef}); err != nil {
 			return MessageReceipt{}, err
 		}
 		if err := validateReplyTargets(ctx, q, w, sd, replyTargets); err != nil {
@@ -243,8 +237,10 @@ type MessageBlock struct {
 
 // OutstandingPage is a bounded slice of outstanding messages for one recipient.
 type OutstandingPage struct {
-	Messages []Message `json:"messages"`
-	More     bool      `json:"more,omitempty"`
+	Messages []Message
+	More     bool
+	// Bytes is the most the page takes as its reader sees it.
+	Bytes int
 }
 
 // OutstandingOptions bounds an outstanding-message lookup.
@@ -255,7 +251,7 @@ type OutstandingOptions struct {
 }
 
 // ListOutstanding lists outstanding messages addressed to the actor's side
-// within a count cap and a hard framed byte bound. A message is outstanding
+// within a count cap and a hard bound on the bytes its reader sees. A message is outstanding
 // when it is addressed to the recipient, has no read row for the actor's
 // session, and has no block for the actor's session.
 func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID string, opts OutstandingOptions) (OutstandingPage, error) {
@@ -266,15 +262,13 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	recipient := RoleWorker
-	framedName := ""
-	if sd == sideCoordinator {
-		recipient = RoleCoordinator
-		framedName = w.Name
+	list := outstandingList{
+		workerID: w.ID, recipient: RoleWorker, readerSessionID: actor.SessionID, limit: opts.Limit, maxBytes: opts.MaxBytes,
 	}
-	var round sql.NullInt64
-	excludeOpenings := false
-	if recipient == RoleWorker && opts.ExcludeRoundOpenings {
+	if sd == sideCoordinator {
+		list.recipient, list.workerName = RoleCoordinator, w.Name
+	}
+	if list.recipient == RoleWorker && opts.ExcludeRoundOpenings {
 		r, err := s.q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
 			return OutstandingPage{}, nil
@@ -282,23 +276,14 @@ func (s *Store) ListOutstanding(ctx context.Context, actor Actor, workerID strin
 		if err != nil {
 			return OutstandingPage{}, err
 		}
-		round = sql.NullInt64{Int64: r.Ordinal, Valid: true}
-		excludeOpenings = true
+		list.withoutOpenings = sql.NullInt64{Int64: r.Ordinal, Valid: true}
 	}
-	return listOutstandingWithQueries(ctx, s.q, w.ID, recipient, framedName, actor.SessionID, 0, round, excludeOpenings, opts.Limit, opts.MaxBytes)
+	return list.page(ctx, s.q, s.framing)
 }
 
-// ListOutstandingWorkerInstructionsTx lists a worker's outstanding coordinator
-// instructions inside a caller-owned transaction using the single definition
-// of outstanding messages.
-func (s *Store) ListOutstandingWorkerInstructionsTx(ctx context.Context, tx *sql.Tx, workerID string, limit, maxBytes int) (OutstandingPage, error) {
-	return s.ListOutstandingWorkerInstructionsAfterTx(ctx, tx, workerID, 0, limit, maxBytes)
-}
-
-// ListOutstandingWorkerInstructionsAfterTx lists a worker's outstanding
-// coordinator instructions with sequence strictly greater than afterSeq inside
-// a caller-owned transaction using the single definition of outstanding messages.
-func (s *Store) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context, tx *sql.Tx, workerID string, afterSeq int64, limit, maxBytes int) (OutstandingPage, error) {
+// NextOpeningTx lists the outstanding instructions after afterSeq that a round
+// admitted now would open with, inside a caller-owned transaction.
+func (s *Store) NextOpeningTx(ctx context.Context, tx *sql.Tx, workerID string, afterSeq int64) (OutstandingPage, error) {
 	q := s.q.WithTx(tx)
 	w, err := q.GetWorker(ctx, strings.TrimSpace(workerID))
 	if db.IsNoRows(err) {
@@ -307,95 +292,7 @@ func (s *Store) ListOutstandingWorkerInstructionsAfterTx(ctx context.Context, tx
 	if err != nil {
 		return OutstandingPage{}, err
 	}
-	return listOutstandingWithQueries(ctx, q, w.ID, RoleWorker, "", w.ChildSessionID.String, afterSeq, sql.NullInt64{}, false, limit, maxBytes)
-}
-
-func listOutstandingWithQueries(
-	ctx context.Context,
-	q *db.Queries,
-	workerID string,
-	recipient Role,
-	framedName string,
-	readerSessionID string,
-	afterSeq int64,
-	round sql.NullInt64,
-	excludeOpenings bool,
-	limit, maxBytes int,
-) (OutstandingPage, error) {
-	if maxBytes <= 0 {
-		maxBytes = MaxHistoryPageBytes
-	}
-	countCap := min(max(limit, 1), MaxPageMessages)
-	excludeFlag := int64(0)
-	if excludeOpenings {
-		excludeFlag = 1
-	}
-	rows, err := q.ListOutstandingWorkerMessages(ctx, db.ListOutstandingWorkerMessagesParams{
-		WorkerID:        workerID,
-		RecipientRole:   string(recipient),
-		AfterSeq:        afterSeq,
-		RoundOrdinal:    round,
-		ExcludeOpenings: excludeFlag,
-		ReaderSessionID: readerSessionID,
-		PageLimit:       int64(countCap + 1),
-	})
-	if err != nil {
-		return OutstandingPage{}, err
-	}
-	if len(rows) == 0 {
-		return OutstandingPage{}, nil
-	}
-	// Reply links are part of a message's framed size, so they load first.
-	candidates := make([]Message, 0, len(rows))
-	for _, row := range rows {
-		candidates = append(candidates, messageFromRow(row))
-	}
-	if err := attachReplyMetadata(ctx, q, workerID, candidates); err != nil {
-		return OutstandingPage{}, err
-	}
-	var page OutstandingPage
-	usedBytes := 0
-	for i, m := range candidates {
-		if i >= countCap {
-			page.More = true
-			break
-		}
-		msgBytes := FramedMessageBytes(m, framedName)
-		if len(page.Messages) > 0 {
-			msgBytes++ // "\n" separator between lines
-		}
-		if usedBytes+msgBytes > maxBytes {
-			page.More = true
-			break
-		}
-		page.Messages = append(page.Messages, m)
-		usedBytes += msgBytes
-	}
-	return page, nil
-}
-
-// FramedMessageBytes returns the rendered byte length of m including its
-// delivery framing: optional worker name prefix, sequence label, reply and
-// needs-reply tags, body, and optional artifact reference.
-func FramedMessageBytes(m Message, workerName string) int {
-	n := 1 + len(strconv.FormatInt(m.Seq, 10))
-	if name := strings.TrimSpace(workerName); name != "" {
-		n += len(name) + 1
-	}
-	if target := m.ReplyTarget(); target > 0 {
-		n += len(" (reply to #)") + len(strconv.FormatInt(target, 10))
-	}
-	if m.NeedsReply {
-		n += len(" [needs reply]")
-	}
-	n += len(": ") + len(m.Body)
-	if ref := strings.TrimSpace(m.ArtifactRef); ref != "" {
-		if strings.TrimSpace(m.Body) != "" {
-			n++
-		}
-		n += len("[artifact: ]") + len(ref)
-	}
-	return n
+	return openingInstructions(w, afterSeq).page(ctx, q, s.framing)
 }
 
 // RecordReads records read facts for an exact set of message identities using
@@ -554,7 +451,7 @@ func (s *Store) History(ctx context.Context, actor Actor, workerID string, befor
 	return out, nil
 }
 
-// HistoryBounded reads up to limit messages before beforeSeq within maxBytes,
+// HistoryBounded reads up to limit messages before beforeSeq within maxBytes of text,
 // newest first, returning nextBefore > 0 when older messages remain. Reading
 // history never changes delivery cursors.
 func (s *Store) HistoryBounded(ctx context.Context, actor Actor, workerID string, beforeSeq int64, limit, maxBytes int) ([]Message, int64, error) {
@@ -596,15 +493,11 @@ func (s *Store) HistoryBounded(ctx context.Context, actor Actor, workerID string
 		if i >= limit {
 			break
 		}
-		msgBytes := FramedMessageBytes(m, "")
-		if len(out) > 0 {
-			msgBytes++
-		}
-		if usedBytes+msgBytes > maxBytes {
+		if usedBytes+m.textBytes() > maxBytes {
 			break
 		}
 		out = append(out, m)
-		usedBytes += msgBytes
+		usedBytes += m.textBytes()
 	}
 	var nextBefore int64
 	if len(rows) > len(out) && len(out) > 0 {

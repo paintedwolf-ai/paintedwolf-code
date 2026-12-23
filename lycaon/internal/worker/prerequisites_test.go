@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -265,7 +266,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
 	q.SetEventOutbox(eventoutbox.New(database, nil))
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	queries := db.New(database)
 	now := timelayout.Format(time.Now().UTC())
 
@@ -344,7 +345,7 @@ func TestRejectedEarlierRoundDoesNotReleaseDependentAfterNoChangeFinalRound(t *t
 	testdbseed.InsertChildSession(t, database, "child-p", "coord")
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	queries := db.New(database)
 	now := timelayout.Format(time.Now().UTC())
 
@@ -649,7 +650,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 	svc := NewSQLServices(database, 4)
 	q := svc.Queue
 	queries := db.New(database)
-	records := workerrecords.New(database)
+	records := recordstest.New(t, database)
 	now := timelayout.Format(time.Now().UTC())
 
 	var workerID string

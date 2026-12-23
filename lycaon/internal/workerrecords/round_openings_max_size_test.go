@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerrecords/recordstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,12 +40,9 @@ func framingVariants() []framingVariant {
 	return variants
 }
 
-// spec builds a message whose framed size at seq is exactly targetBytes.
-func (v framingVariant) spec(seq int64, targetBytes int) workerrecords.MessageSpec {
-	overhead := workerrecords.FramedMessageBytes(workerrecords.Message{
-		Seq: seq, Body: "a", ArtifactRef: v.artifactRef, ReplyTo: v.replyTo, NeedsReply: v.needsReply,
-	}, "") - 1
-	rem := targetBytes - overhead
+// spec builds a message whose text is exactly targetBytes.
+func (v framingVariant) spec(targetBytes int) workerrecords.MessageSpec {
+	rem := targetBytes - len(v.artifactRef)
 	body := strings.Repeat("a", rem)
 	if v.multiByte {
 		body = strings.Repeat("é", rem/2) + strings.Repeat("a", rem%2)
@@ -86,7 +84,7 @@ func (f *fixture) openInstructionRound(t *testing.T, w workerrecords.WorkerRecei
 	if !ok || len(frame.Instructions) == 0 {
 		t.Fatalf("%s opened without an instruction", jobID)
 	}
-	frameBytes := len("Instructions this round:\n") + renderedPageBytes(frame.Instructions, "")
+	frameBytes := pageBytes(recordstest.StockFraming(t).Round, frame.Instructions)
 	if frameBytes > workerrecords.MaxFrameInstructionBytes {
 		t.Fatalf("%s opening = %d bytes, bound %d", jobID, frameBytes, workerrecords.MaxFrameInstructionBytes)
 	}
@@ -100,10 +98,10 @@ func TestMaxSizeInstructionOpensRoundAlone(t *testing.T) {
 		t.Run(v.name, func(t *testing.T) {
 			f := newFixture(t)
 			w, child := f.workerWithNote(t, "alone")
-			_, err := f.store.AppendMessage(t.Context(), f.coord, op("over"), w.WorkerID, v.spec(2, workerrecords.MaxMessageBodyBytes+1))
-			wantErr(t, "oversized framing", err, workerrecords.ErrMessageTooLarge)
-			rec, err := f.store.AppendMessage(t.Context(), f.coord, op("exact"), w.WorkerID, v.spec(2, workerrecords.MaxMessageBodyBytes))
-			testutil.FailErr(t, "exact framing", err)
+			_, err := f.store.AppendMessage(t.Context(), f.coord, op("over"), w.WorkerID, v.spec(workerrecords.MaxMessageBodyBytes+1))
+			wantErr(t, "oversized message", err, workerrecords.ErrMessageTooLarge)
+			rec, err := f.store.AppendMessage(t.Context(), f.coord, op("exact"), w.WorkerID, v.spec(workerrecords.MaxMessageBodyBytes))
+			testutil.FailErr(t, "exact message", err)
 
 			f.settle(t, "job-1", "")
 			opening := f.openInstructionRound(t, w, child, "job-2")
@@ -123,7 +121,7 @@ func TestMaxSizeInstructionBacklogDrains(t *testing.T) {
 	sent := make([]int64, 0, len(framingVariants()))
 	for i, v := range framingVariants() {
 		seq := int64(i + 2)
-		rec, err := f.store.AppendMessage(t.Context(), f.coord, op(fmt.Sprintf("max-%d", i)), w.WorkerID, v.spec(seq, workerrecords.MaxMessageBodyBytes))
+		rec, err := f.store.AppendMessage(t.Context(), f.coord, op(fmt.Sprintf("max-%d", i)), w.WorkerID, v.spec(workerrecords.MaxMessageBodyBytes))
 		testutil.FailErr(t, "append "+v.name, err)
 		if rec.Seq != seq {
 			t.Fatalf("seq = %d, want %d", rec.Seq, seq)

@@ -354,6 +354,15 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	return out, nil
 }
 
+// legStatusKnob picks any status a finished worker reports or ends with.
+func legStatusKnob(fact string) casegen.Knob {
+	k := casegen.Knob{Name: "leg_status", Facts: []string{fact}, Labels: api.WorkerLegOutcomes()}
+	for _, status := range k.Labels {
+		k.Values = append(k.Values, status)
+	}
+	return k
+}
+
 // workerTaskFinishedCases queue the worker-finished kick with the result
 // notice workerroster.Source.ResultNotice describes: the worker and its leg
 // status, the result handle when the round named one, the changed paths
@@ -375,6 +384,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			"profile_has_answer_decision", "profile_can_request.answer_decision",
 			"profile_has_task", "profile_can_request.task", casegen.AnyFact,
 		}, len(reps), func(i int) string { return reps[i].state.ID }),
+		legStatusKnob("worker_result.leg_status"),
 		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"absent", "none", "pending", "landed"}),
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
@@ -395,7 +405,7 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/coordinator-worker-task-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "changed": []string(nil), "changed_omitted": 0}
+			notice := map[string]any{"worker": "impl-1", "leg_status": knobValue[string](knobs, set, "leg_status"), "changed": []string(nil), "changed_omitted": 0}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
 			}
