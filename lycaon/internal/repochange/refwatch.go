@@ -3,7 +3,6 @@ package repochange
 import (
 	"context"
 	"crypto/sha256"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
