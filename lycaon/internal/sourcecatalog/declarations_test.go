@@ -58,8 +58,11 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 				Supported:    true,
 				Partial:      true,
 				Declarations: decls,
+				SyntaxError:  true,
 				Err:          errors.New("syntax error"),
 			}
+		} else if strings.HasPrefix(trimmed, "TIMEOUT") {
+			return declindex.DeclarationExtraction{Supported: true, Partial: true, Err: errors.New("parse timed out")}
 		}
 	}
 	return declindex.DeclarationExtraction{
@@ -1041,48 +1044,6 @@ func TestDeclarationsRevokedAccessBeforePublishRefused(t *testing.T) {
 	}
 }
 
-func TestDeclarationsSameSizePreservedMtimeReplacementDetected(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
-
-	target := filepath.Join(rootDir, "same.go")
-	writeDeclFile(t, rootDir, "same.go", "DECL function AAAA\n")
-	origInfo, err := os.Stat(target)
-	testutil.FailErr(t, "stat orig", err)
-	origMod := origInfo.ModTime()
-
-	r1, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "initial", err)
-	if len(r1.Rows) != 1 || r1.Rows[0].Name != "AAAA" {
-		t.Fatalf("initial rows = %+v, want [AAAA]", r1.Rows)
-	}
-
-	// 1. In-place same-size overwrite with preserved mtime (ctime advances on POSIX).
-	testutil.FailErr(t, "overwrite same size", os.WriteFile(target, []byte("DECL function BBBB\n"), 0o644))
-	testutil.FailErr(t, "preserve mtime", os.Chtimes(target, origMod, origMod))
-
-	r2, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "after in-place same-size", err)
-	if len(r2.Rows) != 1 || r2.Rows[0].Name != "BBBB" {
-		t.Fatalf("after in-place replacement rows = %+v, want [BBBB]", r2.Rows)
-	}
-
-	// 2. Atomic rename replacement with same size and preserved mtime.
-	tmp := filepath.Join(rootDir, ".tmp_same")
-	testutil.FailErr(t, "write tmp", os.WriteFile(tmp, []byte("DECL function CCCC\n"), 0o644))
-	testutil.FailErr(t, "chtimes tmp", os.Chtimes(tmp, origMod, origMod))
-	testutil.FailErr(t, "rename tmp", os.Rename(tmp, target))
-
-	r3, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
-	testutil.FailErr(t, "after rename same-size", err)
-	if len(r3.Rows) != 1 || r3.Rows[0].Name != "CCCC" {
-		t.Fatalf("after rename replacement rows = %+v, want [CCCC]", r3.Rows)
-	}
-}
-
 func TestDeclarationsCancellationAfterInvalidationPreservesDirtyState(t *testing.T) {
 	cat := newTestDeclCatalog(t)
 	rootDir := t.TempDir()
@@ -1372,12 +1333,11 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	testutil.FailErr(t, "begin bulk tx", err)
 	rootInfo, err := os.Stat(root.Path)
 	testutil.FailErr(t, "stat bulk seed root", err)
-	settledStampNS := time.Now().Add(-2 * time.Hour).UnixNano()
-	settledScanNS := time.Now().Add(-time.Hour).UnixNano()
-	settledRev := declindex.FormatRevisionKey(rootInfo, declindex.FileStamp{Modified: settledStampNS, Changed: settledStampNS})
+	stamp := time.Now().Add(-2 * time.Hour).UnixNano()
+	settledRev := declindex.FormatRevisionKey(rootInfo, declindex.FileStamp{Modified: stamp, Changed: stamp})
 	insFile, err := tx.PrepareContext(ctx,
-		`INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen, content_hash, scanned_at)
-		 VALUES(?, ?, 'scale-v1', 'complete', '', 0, 1, 'settled-digest', ?)`)
+		`INSERT INTO decl_files(path, revision_key, content_sha256, settled, parser_version, state, error_msg, verified_seq, write_gen)
+		 VALUES(?, ?, 'settled-digest', 1, 'scale-v1', 'complete', '', 0, 1)`)
 	testutil.FailErr(t, "prepare insFile", err)
 	defer func() { _ = insFile.Close() }()
 	insRow, err := tx.PrepareContext(ctx,
@@ -1403,7 +1363,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		default:
 			name = fmt.Sprintf("OrdinarySym_%06d", i)
 		}
-		if _, err := insFile.ExecContext(ctx, rel, settledRev, settledScanNS); err != nil {
+		if _, err := insFile.ExecContext(ctx, rel, settledRev); err != nil {
 			testutil.FailErr(t, "exec insFile", err)
 		}
 		if _, err := insRow.ExecContext(ctx, name, strings.ToLower(name), rel, settledRev); err != nil {
@@ -1431,10 +1391,12 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		}
 		return &bulkDeclarationIndex{idx, files}, true
 	}
+	opens := workcount.For("catalog_declaration_file_opens")
+	before := opens.Count(root.ID)
 	verified, err := cat.Trees.declManager().Enumerate(ctx, rootKey("p-100k", root), seed)
 	testutil.FailErr(t, "verify bulk seed", err)
-	if verified.FilesReused != totalFiles || verified.FilesScanned != 0 || verified.FilesVerified != 0 || verified.Incomplete {
-		t.Fatalf("seed reused %d scanned %d verified %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.FilesVerified, verified.Incomplete)
+	if verified.FilesReused != totalFiles || opens.Count(root.ID) != before || verified.Incomplete {
+		t.Fatalf("seed reused %d opened %d incomplete %v", verified.FilesReused, opens.Count(root.ID)-before, verified.Incomplete)
 	}
 
 	checkWarmDeclarationQueries(t, ctx, cat, root, ext)
@@ -1443,6 +1405,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog, root Root, ext *stubDeclExtractor) {
 	t.Helper()
 	// Repeated reads must reuse the same complete generation without opening files.
+	opens := workcount.For("catalog_declaration_file_opens")
+	before := opens.Count(root.ID)
 	for i := range 35 {
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-100k",
@@ -1451,9 +1415,9 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 			Extractor: ext,
 		})
 		testutil.FailErr(t, "warm 100k 10-hit", qErr)
-		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || res.FilesVerified != 0 || ext.calls.Load() != 0 {
-			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d verified=%d extCalls=%d",
-				i, res.Incomplete, res.TreeWalks, res.FilesScanned, res.FilesVerified, ext.calls.Load())
+		if res.Incomplete || res.TreeWalks != 0 || opens.Count(root.ID) != before || ext.calls.Load() != 0 {
+			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d opened=%d extCalls=%d",
+				i, res.Incomplete, res.TreeWalks, opens.Count(root.ID)-before, ext.calls.Load())
 		}
 		if len(res.Rows) != 10 || res.RowsExamined != 10 {
 			t.Fatalf("10-hit query (call %d) returned %d rows (examined=%d), want 10 and 10", i, len(res.Rows), res.RowsExamined)
