@@ -157,7 +157,7 @@ func TestReplaceTrailingSuffixLeavesRetrievedContentAlone(t *testing.T) {
 		t.Fatalf("the host suffix was not found in %q", framed)
 	}
 	body, unwrapped := Unwrap(got)
-	if !unwrapped || body != "page says "+notice+"\nend\n[full result: read#1]" {
+	if !unwrapped || body != "page says "+notice+"\nend\n[full result: read#1]\n" {
 		t.Fatalf("body = %q, unwrapped=%t", body, unwrapped)
 	}
 	for name, text := range map[string]string{
