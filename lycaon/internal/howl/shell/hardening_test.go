@@ -60,6 +60,15 @@ func statementTargetsRecordRelation(stmt string) bool {
 	return false
 }
 
+// verifyNoReaderOrMissing also accepts a record relation without a reader,
+// because these fixtures bind none.
+func verifyNoReaderOrMissing(statement string, err error) error {
+	if errors.Is(err, recordrelations.ErrNoReader) && statementTargetsRecordRelation(statement) {
+		return nil
+	}
+	return verifyMissingOrAdmissionError(err)
+}
+
 type hardeningBroker struct{ recordsHost }
 
 func (b hardeningBroker) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
@@ -117,13 +126,8 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					}
 					return verifyFileRefusalError(err)
 				},
-				VerifyMissing: func(err error) error {
-					if errors.Is(err, recordrelations.ErrNoReader) && statementTargetsRecordRelation(lastStmt) {
-						return nil
-					}
-					return verifyMissingOrAdmissionError(err)
-				},
-				Close: func() error { return s.close(context.WithoutCancel(ctx)) },
+				VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
+				Close:         func() error { return s.close(context.WithoutCancel(ctx)) },
 			}, nil
 		},
 	}))
@@ -183,7 +187,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					}
 					return verifyFileRefusalError(err)
 				},
-				VerifyMissing: verifyMissingOrAdmissionError,
+				VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
 				Close:         r.Close,
 			}, nil
 		},
