@@ -249,7 +249,8 @@ func TestReaderCapabilityDerivesFromCatalogAndSeparatesOutputFromScratch(t *test
 		}
 	}
 
-	// Catalog modes declaring DeliversFileContent=true (e.g. cat, nl, jq, yq query, rg, sed stream-script) and python satisfy both output and scratch.
+	// Catalog modes that deliver file content (cat, nl, jq, yq query, rg, sed
+	// stream script) and python satisfy both output and scratch.
 	for _, tc := range []struct {
 		name string
 		req  Request

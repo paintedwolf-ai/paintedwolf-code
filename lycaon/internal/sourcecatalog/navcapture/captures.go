@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
 // LiteralPruner is the narrow exact-revision negative prefilter port satisfied
@@ -37,7 +38,6 @@ const (
 	defaultCaptureCacheEntries = 4096
 	defaultCaptureCacheBytes   = 32 << 20
 	defaultCaptureMaxFileBytes = 256 * 1024
-	maxFlightRetries           = 3
 )
 
 // CaptureDefinition is one bounded declaration record retained for navigation
@@ -105,12 +105,11 @@ type captureCacheEntry struct {
 	bytes   int64
 }
 
+// captureFlight is one shared read and parse. CaptureIndex.mu guards invalidated.
 type captureFlight struct {
-	done            chan struct{}
 	invalidationGen uint64
 	invalidated     bool
-	capture         FileCapture
-	err             error
+	parse           *sharedcall.Call[FileCapture]
 }
 
 // CaptureIndex owns the bounded per-scope/per-revision capture cache and shared
@@ -349,113 +348,97 @@ func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (
 	return FileCapture{}, false, nil
 }
 
-// lookupOrParse returns cached captures for key or runs analyzer once under
-// single-flight coalescing, fenced against concurrent InvalidateScope calls
-// relative to expectedGen.
+// lookupOrParse returns cached captures for key or joins the one flight that
+// reads and parses it, fenced against concurrent InvalidateScope calls relative
+// to expectedGen. It holds no permit while it waits.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
 	permit *preparationPermit,
 	expectedGen uint64,
 	key captureCacheKey,
-	readBytes func(context.Context) ([]byte, error),
+	readBytes pinnedReader,
 	analyzer CaptureAnalyzer,
 ) (FileCapture, error) {
 	if ctx.Err() != nil {
 		return FileCapture{}, ctx.Err()
 	}
-	var flight *captureFlight
-	retries := 0
-	for {
-		if ctx.Err() != nil {
-			return FileCapture{}, ctx.Err()
-		}
-		idx.mu.Lock()
-		if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
-			idx.mu.Unlock()
-			return FileCapture{}, ErrScopeInvalidated
-		}
-		if elem := idx.entries[key]; elem != nil {
-			idx.hits++
-			idx.order.MoveToFront(elem)
-			capCopy := cloneFileCapture(elem.Value.(*captureCacheEntry).capture)
-			idx.mu.Unlock()
-			return capCopy, nil
-		}
-		if active := idx.flights[key]; active != nil && active.invalidationGen == expectedGen && !active.invalidated {
-			idx.joins++
-			idx.mu.Unlock()
-			permit.drop()
-			select {
-			case <-ctx.Done():
-				return FileCapture{}, ctx.Err()
-			case <-active.done:
-				if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
-					return FileCapture{}, err
-				}
-				idx.mu.Lock()
-				fenced := idx.scopeInvalidationGens[key.scopeID] != expectedGen || active.invalidated
-				idx.mu.Unlock()
-				if fenced {
-					return FileCapture{}, ErrScopeInvalidated
-				}
-				if active.err != nil && ctx.Err() == nil && isRetryableFlightError(active.err) && retries < maxFlightRetries {
-					retries++
-					continue
-				}
-				return cloneFileCapture(active.capture), active.err
-			}
-		}
-		flight = &captureFlight{done: make(chan struct{}), invalidationGen: expectedGen}
+	idx.mu.Lock()
+	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
+		idx.mu.Unlock()
+		return FileCapture{}, ErrScopeInvalidated
+	}
+	if elem := idx.entries[key]; elem != nil {
+		idx.hits++
+		idx.order.MoveToFront(elem)
+		capCopy := cloneFileCapture(elem.Value.(*captureCacheEntry).capture)
+		idx.mu.Unlock()
+		return capCopy, nil
+	}
+	flight := idx.flights[key]
+	if flight != nil && flight.invalidationGen == expectedGen && !flight.invalidated && flight.parse.Join() {
+		idx.joins++
+		idx.mu.Unlock()
+		permit.drop()
+	} else {
+		flight = &captureFlight{invalidationGen: expectedGen}
 		idx.flights[key] = flight
 		idx.misses++
+		granted := permit.handOff()
+		flight.parse = sharedcall.Start(ctx, func(ctx context.Context) (FileCapture, error) {
+			return idx.runFlight(ctx, flight, key, granted, readBytes, analyzer)
+		})
 		idx.mu.Unlock()
-		break
 	}
 
-	var (
-		captured FileCapture
-		err      error
-	)
-	src, readErr := readBytes(ctx)
-	if readErr != nil {
-		err = readErr
-	} else {
-		idx.parses.Add(1)
-		captured, err = analyzer(ctx, key.relPath, src)
-		if err != nil && !isNonParseCaptureError(err) {
-			err = fmt.Errorf("%w: %w", ErrParseFailed, err)
+	captured, parseErr := flight.parse.Wait(ctx)
+	if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
+		return FileCapture{}, err
+	}
+	if idx.isScopeFenced(key.scopeID, expectedGen) {
+		return FileCapture{}, ErrScopeInvalidated
+	}
+	return cloneFileCapture(captured), parseErr
+}
+
+// runFlight reads and parses one file for every caller of the flight.
+func (idx *CaptureIndex) runFlight(ctx context.Context, flight *captureFlight, key captureCacheKey, permit *preparationPermit, readBytes pinnedReader, analyzer CaptureAnalyzer) (FileCapture, error) {
+	defer func() {
+		permit.drop()
+		idx.mu.Lock()
+		if idx.flights[key] == flight {
+			delete(idx.flights, key)
 		}
+		idx.mu.Unlock()
+	}()
+	captured, err := idx.readAndParse(ctx, key, permit, readBytes, analyzer)
+	if err == nil {
+		err = ctx.Err()
 	}
 	retained := cloneFileCapture(captured)
 	weight := fileCaptureBytes(key, retained)
 
-	ctxErr := ctx.Err()
-	if err == nil && ctxErr != nil {
-		err = ctxErr
-	}
 	idx.mu.Lock()
-	fenced := idx.scopeInvalidationGens[key.scopeID] != expectedGen || flight.invalidated
-	if fenced {
-		flight.capture = FileCapture{}
-		flight.err = ErrScopeInvalidated
-		if idx.flights[key] == flight {
-			delete(idx.flights, key)
-		}
-		close(flight.done)
-		idx.mu.Unlock()
+	defer idx.mu.Unlock()
+	if idx.scopeInvalidationGens[key.scopeID] != flight.invalidationGen || flight.invalidated {
 		return FileCapture{}, ErrScopeInvalidated
 	}
-	flight.capture = retained
-	flight.err = err
-	if err == nil && ctxErr == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
+	if err == nil && !retained.ParseIncomplete && !retained.ParseFailed && weight <= idx.maxBytes/4 {
 		idx.storeLocked(key, retained, weight)
 	}
-	if idx.flights[key] == flight {
-		delete(idx.flights, key)
+	return retained, err
+}
+
+func (idx *CaptureIndex) readAndParse(ctx context.Context, key captureCacheKey, permit *preparationPermit, readBytes pinnedReader, analyzer CaptureAnalyzer) (FileCapture, error) {
+	src, err := readBytes(ctx, permit)
+	if err != nil {
+		return FileCapture{}, err
 	}
-	close(flight.done)
-	idx.mu.Unlock()
-	return cloneFileCapture(retained), err
+	idx.parses.Add(1)
+	captured, err := analyzer(ctx, key.relPath, src)
+	if err != nil && !isNonParseCaptureError(err) {
+		err = fmt.Errorf("%w: %w", ErrParseFailed, err)
+	}
+	return captured, err
 }
 
 func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weight int64) {
@@ -511,22 +494,25 @@ func normalizeDigest(raw string) string {
 	return d
 }
 
+// pinnedReader reads one pinned file under the permit of the work that calls it.
+type pinnedReader func(context.Context, *preparationPermit) ([]byte, error)
+
 // verifiedPinnedReader wraps a PinnedFile's reader to verify actual bytes
 // against the authoritative pin (ContentDigest or FileObservation) and
 // maxFileBytes BEFORE parsing or caching.
-func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64, permit *preparationPermit) (func(context.Context) ([]byte, error), bool) {
+func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (pinnedReader, bool) {
 	if file.OverlayBytes != nil {
 		if int64(len(file.OverlayBytes)) > maxFileBytes {
-			return func(context.Context) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
+			return func(context.Context, *preparationPermit) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
 		}
 		if want := normalizeDigest(file.ContentDigest); want != "" {
 			sum := sha256.Sum256(file.OverlayBytes)
 			if hex.EncodeToString(sum[:]) != want {
-				return func(context.Context) ([]byte, error) { return nil, ErrStalePin }, true
+				return func(context.Context, *preparationPermit) ([]byte, error) { return nil, ErrStalePin }, true
 			}
 		}
 		pinned := append([]byte(nil), file.OverlayBytes...)
-		return func(context.Context) ([]byte, error) { return pinned, nil }, true
+		return func(context.Context, *preparationPermit) ([]byte, error) { return pinned, nil }, true
 	}
 	if file.ReadBytes == nil {
 		return nil, false
@@ -534,7 +520,7 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64, permi
 	wantDigest := normalizeDigest(file.ContentDigest)
 	obs := file.Version
 	rootPath := cleanAbs(file.RootPath)
-	return func(ctx context.Context) ([]byte, error) {
+	return func(ctx context.Context, permit *preparationPermit) ([]byte, error) {
 		src, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
 		if permit != nil && err == nil {
 			defer permit.build.index.releaseActiveBytes(int64(cap(src)))
@@ -591,10 +577,6 @@ func cloneFileCapture(c FileCapture) FileCapture {
 		out.Calls = append([]CaptureCall(nil), c.Calls...)
 	}
 	return out
-}
-
-func isRetryableFlightError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func isNonParseCaptureError(err error) bool {

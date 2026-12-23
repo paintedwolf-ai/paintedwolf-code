@@ -3,10 +3,12 @@ package navcapture_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -14,73 +16,94 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
-func TestSingleFlightWaiterRecoversWhenShortLivedOwnerTimesOut(t *testing.T) {
-	idx := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	root := t.TempDir()
-	src := []byte("package p\nfunc caller() { Target() }\n")
-	if err := os.WriteFile(filepath.Join(root, "a.go"), src, 0o600); err != nil {
-		t.Fatalf("write a.go: %v", err)
-	}
+// sharedParse is an analyzer that blocks each parse until released or canceled.
+type sharedParse struct {
+	started chan context.Context
+	release chan struct{}
+}
 
-	ownerStarted := make(chan struct{})
-	ownerRelease := make(chan struct{})
-	var parseCalls atomic.Int32
-	analyzer := func(ctx context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
-		n := parseCalls.Add(1)
-		if n == 1 {
-			close(ownerStarted)
-			<-ownerRelease
-			return navcapture.FileCapture{}, ctx.Err()
-		}
+func (p *sharedParse) analyze(ctx context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
+	p.started <- ctx
+	select {
+	case <-ctx.Done():
+		return navcapture.FileCapture{}, ctx.Err()
+	case <-p.release:
 		return navcapture.FileCapture{
 			Language: "go",
 			Calls:    []navcapture.CaptureCall{{Name: "Target", Line: 2, StartByte: 26, EndByte: 32}},
 		}, nil
 	}
+}
 
-	manifest := buildSingleGoManifest(t, root, "scope-timeout-retry", "a.go", src)
-	ownerCtx, ownerCancel := context.WithDeadline(t.Context(), time.Now().Add(20*time.Millisecond))
-	defer ownerCancel()
-
-	ownerDone := make(chan navcapture.ReachResult, 1)
-	go func() {
-		ownerDone <- idx.LookupReach(ownerCtx, navcapture.ReachRequest{
-			Manifest:    manifest,
-			Language:    "go",
-			TargetNames: []string{"Target"},
-			Analyzer:    analyzer,
-		})
-	}()
-
-	<-ownerStarted
-	prep := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest:    manifest,
-		Language:    "go",
-		TargetNames: []string{"Target"},
-		Analyzer:    analyzer,
-	})
-	defer prep.Unsubscribe()
-
-	// Wait for the short-lived owner to expire before releasing it.
-	<-ownerCtx.Done()
-	close(ownerRelease)
-
-	ownerRes := <-ownerDone
-	if ownerRes.Coverage.Complete || ownerRes.Coverage.PartialReason != "deadline_exceeded" {
-		t.Fatalf("short-lived owner expected deadline_exceeded partial coverage, got %+v", ownerRes.Coverage)
+func TestSharedParseLivesUntilItsLastCallerLeaves(t *testing.T) {
+	root := t.TempDir()
+	src := []byte("package p\nfunc caller() { Target() }\n")
+	if err := os.WriteFile(filepath.Join(root, "a.go"), src, 0o600); err != nil {
+		t.Fatalf("write a.go: %v", err)
 	}
-
-	select {
-	case <-prep.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("background waiter did not finish")
+	manifest := buildSingleGoManifest(t, root, "scope-shared-parse", "a.go", src)
+	type call struct {
+		cancel context.CancelFunc
+		result chan navcapture.ReachResult
 	}
-	bgRes := prep.Snapshot()
-	if !bgRes.Coverage.Complete || bgRes.DistinctSites != 1 || bgRes.Coverage.SkippedFiles != 0 {
-		t.Fatalf("surviving waiter must recover after owner timeout without permanent skip: cov=%+v rows=%+v", bgRes.Coverage, bgRes.Rows)
+	start := func(t *testing.T, idx *navcapture.CaptureIndex, parse *sharedParse) call {
+		ctx, cancel := context.WithCancel(t.Context())
+		c := call{cancel: cancel, result: make(chan navcapture.ReachResult, 1)}
+		go func() {
+			c.result <- idx.LookupReach(ctx, navcapture.ReachRequest{
+				Manifest: manifest, Language: "go", TargetNames: []string{"Target"}, Analyzer: parse.analyze,
+			})
+		}()
+		return c
 	}
-	if parseCalls.Load() != 2 {
-		t.Fatalf("parseCalls=%d, want 2 (1 timed-out owner + 1 surviving waiter retry)", parseCalls.Load())
+	// Any caller may leave first, the one that started the parse included.
+	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}, {1, 0, 2}} {
+		for _, lastStays := range []bool{true, false} {
+			t.Run(fmt.Sprintf("leave_%v_last_stays_%v", order, lastStays), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					idx := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
+					parse := &sharedParse{started: make(chan context.Context, 4), release: make(chan struct{})}
+					calls := make([]call, 0, len(order))
+					for range order {
+						calls = append(calls, start(t, idx, parse))
+						synctest.Wait()
+					}
+					shared := <-parse.started
+					leave := func(i int) {
+						calls[i].cancel()
+						if got := (<-calls[i].result).Coverage; got.Complete || got.PartialReason != "canceled" {
+							t.Fatalf("caller %d left and got %+v", i, got)
+						}
+					}
+					leave(order[0])
+					leave(order[1])
+					if shared.Err() != nil {
+						t.Fatal("the parse stopped while a caller still waited for it")
+					}
+					last := calls[order[2]]
+					defer last.cancel()
+					if !lastStays {
+						leave(order[2])
+						if shared.Err() == nil {
+							t.Fatal("the parse outlived its last caller")
+						}
+						last = start(t, idx, parse)
+						defer last.cancel()
+					}
+					close(parse.release)
+					if got := <-last.result; !got.Coverage.Complete || got.DistinctSites != 1 {
+						t.Fatalf("remaining caller got %+v", got.Coverage)
+					}
+					want := int64(1)
+					if !lastStays {
+						want = 2
+					}
+					if got := idx.Stats().Parses; got != want {
+						t.Fatalf("parses = %d, want %d", got, want)
+					}
+				})
+			})
+		}
 	}
 }
 

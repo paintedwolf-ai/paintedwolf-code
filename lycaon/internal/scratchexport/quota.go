@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
 // DefaultSpillCeilingBytes is the default per-export byte ceiling (64 MiB) when
@@ -114,11 +116,9 @@ func MeasureScratchDirBytesContext(ctx context.Context, scratchRoot string) (int
 	return total, err
 }
 
-type quotaScan struct {
-	done chan struct{}
-	gen  uint64
-	err  error
-}
+// quotaScan is one shared measurement. Its result is the generation of the
+// session entry it measured.
+type quotaScan struct{ measurement *sharedcall.Call[uint64] }
 
 type sessionQuotaEntry struct {
 	gen       uint64
@@ -135,10 +135,8 @@ type SessionQuota struct {
 	maxBytes int64
 	diskUsed func(ctx context.Context, sessionID string) (int64, error)
 
-	// Package-private test hooks for deterministic interleaving without sleeps.
+	// afterRefreshHook lets a test act between a measurement and its use.
 	afterRefreshHook func(sessionID string)
-	beforeWaitHook   func(sessionID string, attempt int)
-	afterWaitHook    func(sessionID string, attempt int)
 
 	mu         sync.Mutex
 	nextGen    uint64
@@ -186,150 +184,79 @@ func (q *SessionQuota) SetDiskUsageFunc(fn func(ctx context.Context, sessionID s
 	q.mu.Unlock()
 }
 
-func isContextErr(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
+// refreshDiskUsed measures the session's scratch bytes, or joins the
+// measurement already running, and returns the generation it measured.
 func (q *SessionQuota) refreshDiskUsed(ctx context.Context, sessionID string) (uint64, error) {
-	const maxWaitAttempts = 2
-	for attempt := 0; attempt < maxWaitAttempts; attempt++ {
-		if ctx != nil && ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		q.mu.Lock()
-		fn := q.diskUsed
-		if fn == nil {
-			q.mu.Unlock()
-			return 0, nil
-		}
-		if existing := q.activeScan[sessionID]; existing != nil {
-			beforeWait := q.beforeWaitHook
-			waitHook := q.afterWaitHook
-			q.mu.Unlock()
-			if beforeWait != nil {
-				beforeWait(sessionID, attempt)
-			}
-			if ctx == nil {
-				<-existing.done
-			} else {
-				select {
-				case <-existing.done:
-				case <-ctx.Done():
-					return 0, ctx.Err()
-				}
-			}
-			if waitHook != nil {
-				waitHook(sessionID, attempt)
-			}
-			if existing.err == nil {
-				return existing.gen, nil
-			}
-			if isContextErr(existing.err) && (ctx == nil || ctx.Err() == nil) {
-				continue
-			}
-			return 0, existing.err
-		}
-		entry := q.ensureSessionLocked(sessionID)
-		scan := &quotaScan{done: make(chan struct{})}
-		q.activeScan[sessionID] = scan
-		startGen := entry.gen
-		startRev := entry.rev
-		q.mu.Unlock()
-
-		return q.runLeaderScan(ctx, sessionID, fn, scan, startGen, startRev)
-	}
-	return 0, fmt.Errorf("%w: disk usage measurement superseded by cancelled scans", ErrScratchUnavailable)
-}
-
-func (q *SessionQuota) runLeaderScan(
-	ctx context.Context,
-	sessionID string,
-	fn func(ctx context.Context, sessionID string) (int64, error),
-	scan *quotaScan,
-	startGen uint64,
-	startRev uint64,
-) (uint64, error) {
-	const maxColdAttempts = 2
-	var finalGen uint64
-	var finalErr error
-	defer func() {
-		q.mu.Lock()
-		if q.activeScan[sessionID] == scan {
-			delete(q.activeScan, sessionID)
-		}
-		scan.gen = finalGen
-		scan.err = finalErr
-		close(scan.done)
-		q.mu.Unlock()
-	}()
-
-	for coldAttempt := 0; coldAttempt < maxColdAttempts; coldAttempt++ {
-		if ctx != nil && ctx.Err() != nil {
-			finalErr = ctx.Err()
-			return 0, finalErr
-		}
-		bytes, err := fn(ctx, sessionID)
-
-		q.mu.Lock()
-		cur := q.sessions[sessionID]
-		if cur == nil || cur.gen != startGen {
-			q.mu.Unlock()
-			finalErr = fmt.Errorf("%w: session disposed during quota measurement", ErrScratchUnavailable)
-			return 0, finalErr
-		}
-		if err != nil {
-			q.mu.Unlock()
-			finalErr = err
-			return 0, finalErr
-		}
-		if bytes < 0 {
-			bytes = 0
-		}
-		if cur.rev == startRev {
-			cur.used = bytes
-			cur.diskKnown = true
-			cur.rev++
-			finalGen = cur.gen
-			q.mu.Unlock()
-			return finalGen, nil
-		}
-		if !cur.diskKnown && coldAttempt == 0 {
-			// Cold-start scan raced with a concurrent Settle/SetUsed: keep this
-			// singleflight scan open so waiters stay blocked until the replacement
-			// scan yields a coherent measurement for startGen.
-			startRev = cur.rev
-			q.mu.Unlock()
-			continue
-		}
-		if cur.diskKnown {
-			if bytes > cur.used {
-				cur.used = bytes
-			}
-			finalGen = cur.gen
-			q.mu.Unlock()
-			return finalGen, nil
-		}
-		q.mu.Unlock()
-		finalErr = fmt.Errorf("%w: session quota state changed repeatedly before coherent measurement", ErrScratchUnavailable)
-		return 0, finalErr
-	}
-	finalErr = fmt.Errorf("%w: exhausted bounded quota measurement attempts", ErrScratchUnavailable)
-	return 0, finalErr
-}
-
-// SetUsed initializes or refreshes committed usage for sessionID.
-func (q *SessionQuota) SetUsed(sessionID string, bytes int64) {
-	if q == nil {
-		return
-	}
-	if bytes < 0 {
-		bytes = 0
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
 	q.mu.Lock()
-	entry := q.ensureSessionLocked(sessionID)
-	entry.used = bytes
-	entry.rev++
+	measure := q.diskUsed
+	if measure == nil {
+		q.mu.Unlock()
+		return 0, nil
+	}
+	scan := q.activeScan[sessionID]
+	if scan == nil || !scan.measurement.Join() {
+		entry := q.ensureSessionLocked(sessionID)
+		gen, rev := entry.gen, entry.rev
+		started := &quotaScan{}
+		q.activeScan[sessionID] = started
+		started.measurement = sharedcall.Start(ctx, func(ctx context.Context) (uint64, error) {
+			defer q.finishScan(sessionID, started)
+			return gen, q.measureSession(ctx, sessionID, measure, gen, rev)
+		})
+		scan = started
+	}
 	q.mu.Unlock()
+	return scan.measurement.Wait(ctx)
+}
+
+func (q *SessionQuota) finishScan(sessionID string, scan *quotaScan) {
+	q.mu.Lock()
+	if q.activeScan[sessionID] == scan {
+		delete(q.activeScan, sessionID)
+	}
+	q.mu.Unlock()
+}
+
+// measureSession records the disk usage of the session entry gen. A settlement
+// that lands during the first measurement may or may not be in its count, so
+// that measurement starts again from the settled state.
+func (q *SessionQuota) measureSession(ctx context.Context, sessionID string, measure func(context.Context, string) (int64, error), gen, rev uint64) error {
+	for {
+		bytes, err := measure(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		settledSince, err := q.recordMeasurement(sessionID, gen, rev, max(bytes, 0))
+		if err != nil || settledSince == rev {
+			return err
+		}
+		rev = settledSince
+	}
+}
+
+// recordMeasurement stores bytes and returns rev, or returns the revision to
+// measure again from.
+func (q *SessionQuota) recordMeasurement(sessionID string, gen, rev uint64, bytes int64) (uint64, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	entry := q.sessions[sessionID]
+	if entry == nil || entry.gen != gen {
+		return 0, fmt.Errorf("%w: session disposed during quota measurement", ErrScratchUnavailable)
+	}
+	switch {
+	case entry.rev == rev:
+		entry.used = bytes
+		entry.diskKnown = true
+		entry.rev++
+	case entry.diskKnown:
+		entry.used = max(entry.used, bytes)
+	default:
+		return entry.rev, nil
+	}
+	return rev, nil
 }
 
 // Used returns committed bytes for sessionID.

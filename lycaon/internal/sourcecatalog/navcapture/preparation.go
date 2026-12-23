@@ -515,7 +515,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipWhy = "analyzer_unavailable"
 		return outcome, false, false
 	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes, permit)
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
 	if !ok {
 		outcome.skipped = true
 		outcome.skipWhy = "missing_pin"

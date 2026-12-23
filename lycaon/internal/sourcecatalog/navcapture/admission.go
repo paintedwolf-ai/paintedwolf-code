@@ -11,7 +11,7 @@ import (
 var errReadQuota = errors.New("navigation read exceeds active byte budget")
 
 // Each goroutine owns a single grant. Never keep a CPU while blocked on
-// disk or waiting for a flight whose owner may itself need that CPU.
+// disk or waiting for a flight, which needs that CPU itself.
 type preparationPermit struct {
 	build   *snapshotBuild
 	request backgroundwork.Request
@@ -33,6 +33,16 @@ func (p *preparationPermit) drop() {
 		p.release()
 		p.release = nil
 	}
+}
+
+// handOff moves the grant to the goroutine that does the work p was admitted for.
+func (p *preparationPermit) handOff() *preparationPermit {
+	if p == nil {
+		return nil
+	}
+	moved := *p
+	p.release = nil
+	return &moved
 }
 
 func (p *preparationPermit) acquire(ctx context.Context, r backgroundwork.Resource) error {

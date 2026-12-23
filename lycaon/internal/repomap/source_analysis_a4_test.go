@@ -1161,7 +1161,8 @@ function computeScore(id: UserId): number {
 		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; units=%+v callables=%+v", outSpaced.Units, outSpaced.Callables)
 	}
 
-	// `data-lang="ts"` must NOT match `lang="ts"`; it must remain JavaScript (so TS `type UserId = string` is not parsed as a TS type unit).
+	// `data-lang="ts"` is not `lang="ts"`: the script stays JavaScript, and a
+	// TypeScript type in it is not a type unit.
 	dataLang := `<template><div/></template>
 <script data-lang="ts">
 type UserId = string;

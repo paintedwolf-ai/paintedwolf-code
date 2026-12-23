@@ -483,7 +483,8 @@ func TestTurnLifecycleFencesLatePrepareSettleAndCancel(t *testing.T) {
 		t.Fatalf("cancelled Prepare must not emit a note")
 	}
 
-	// Confirm turn-a's deduplication state for Outer (lines 3-8) is still intact: repeating lines 5-6 in turn-a must be deduplicated!
+	// turn-a still remembers that it delivered Outer (lines 3-8), so lines 5-6
+	// again are a duplicate.
 	if dup, dupOK := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s-turn",
 		TurnID:    "turn-a",

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -342,167 +343,89 @@ func TestSessionQuotaPendingReserveFailsClosedAfterDisposalWithoutTombstone(t *t
 	}
 }
 
-func TestSessionQuotaWaiterObservesCoherentColdRetryAdmission(t *testing.T) {
-	ctx := t.Context()
-	scan1Entered := make(chan struct{})
-	releaseScan1 := make(chan struct{})
-	scan2Entered := make(chan struct{})
-	releaseScan2 := make(chan struct{})
-
-	var calls int
-	q := NewSessionQuota(100)
-	q.SetDiskUsageFunc(func(context.Context, string) (int64, error) {
-		calls++
-		switch calls {
-		case 1:
-			close(scan1Entered)
-			<-releaseScan1
-			return 0, nil
-		case 2:
-			close(scan2Entered)
-			<-releaseScan2
-			return 70, nil
-		default:
-			return 70, nil
+// A settlement during a session's first measurement may be missing from it, so
+// neither caller is admitted on that count.
+func TestSessionQuotaFirstMeasurementCountsConcurrentSettlements(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		counts := make(chan int64)
+		q := NewSessionQuota(100)
+		q.SetDiskUsageFunc(func(context.Context, string) (int64, error) { return <-counts, nil })
+		admitted := make(chan error, 2)
+		for _, occurrence := range []string{"occ-first", "occ-joined"} {
+			go func() {
+				_, err := q.Reserve(ctx, "sess-cold", occurrence, 40)
+				admitted <- err
+			}()
+			synctest.Wait()
+		}
+		// Two settlements in a row each make the running count stale.
+		for i, occurrence := range []string{"occ-a", "occ-b"} {
+			testutil.FailErr(t, "settle during measurement", q.Settle(ctx, "sess-cold", occurrence, 35))
+			counts <- int64(35 * i)
+			synctest.Wait()
+			if len(admitted) != 0 {
+				t.Fatalf("a caller was answered from a stale count: %v", <-admitted)
+			}
+		}
+		counts <- 70
+		for range 2 {
+			if err := <-admitted; !errors.Is(err, ErrQuotaExceeded) {
+				t.Fatalf("Reserve(40) with 70 of 100 used = %v, want ErrQuotaExceeded", err)
+			}
+		}
+		if q.Reserved("sess-cold") != 0 || q.Used("sess-cold") != 70 {
+			t.Fatalf("after refusals: reserved=%d used=%d", q.Reserved("sess-cold"), q.Used("sess-cold"))
 		}
 	})
-
-	leaderErr := make(chan error, 1)
-	go func() {
-		_, err := q.Reserve(ctx, "sess-cold", "occ-leader", 40)
-		leaderErr <- err
-	}()
-	<-scan1Entered
-
-	// Waiter joins the active cold scan.
-	waiterJoined := make(chan struct{})
-	q.beforeWaitHook = func(_ string, attempt int) {
-		if attempt == 0 {
-			close(waiterJoined)
-		}
-	}
-	waiterErr := make(chan error, 1)
-	go func() {
-		_, err := q.Reserve(ctx, "sess-cold", "occ-waiter", 40)
-		waiterErr <- err
-	}()
-	<-waiterJoined
-	// Trigger a concurrent settlement (70B) while scan #1 is still paused so leader must cold-retry.
-	testutil.FailErr(t, "concurrent settle 70B", q.Settle(ctx, "sess-cold", "occ-ext", 70))
-
-	// Release scan #1 (stale 0B). Leader keeps scan.done open and enters scan #2.
-	close(releaseScan1)
-	<-scan2Entered
-
-	// Waiter MUST still be blocked until replacement scan #2 completes (never waking early with nil).
-	select {
-	case err := <-waiterErr:
-		t.Fatalf("waiter woke prematurely before cold-retry replacement scan finished: err=%v", err)
-	default:
-	}
-
-	// Release scan #2 (coherent 70B). Both leader and waiter must see 70B used and reject 40B > 30B avail.
-	close(releaseScan2)
-	if err := <-leaderErr; !errors.Is(err, ErrQuotaExceeded) {
-		t.Fatalf("leader Reserve(40) after coherent 70B cold retry = %v, want ErrQuotaExceeded", err)
-	}
-	if err := <-waiterErr; !errors.Is(err, ErrQuotaExceeded) {
-		t.Fatalf("waiter Reserve(40) after coherent 70B cold retry = %v, want ErrQuotaExceeded", err)
-	}
-	if q.Reserved("sess-cold") != 0 || q.Used("sess-cold") != 70 {
-		t.Fatalf("unexpected state after rejected admissions: reserved=%d used=%d", q.Reserved("sess-cold"), q.Used("sess-cold"))
-	}
 }
 
-func TestSessionQuotaTwoCanceledLeadersFailClosedForLiveWaiter(t *testing.T) {
-	scan1Entered := make(chan struct{})
-	releaseScan1 := make(chan struct{})
-	scan2Entered := make(chan struct{})
-	releaseScan2 := make(chan struct{})
-	leader2Started := make(chan struct{})
-
-	var calls int
-	q := NewSessionQuota(100)
-	q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
-		calls++
-		switch calls {
-		case 1:
-			close(scan1Entered)
-			<-releaseScan1
-			return 0, ctx.Err()
-		case 2:
-			close(scan2Entered)
-			<-releaseScan2
-			return 0, ctx.Err()
-		default:
-			t.Errorf("unexpected third scan call %d", calls)
-			return 0, errors.New("unexpected scan")
+func TestSessionQuotaMeasurementSurvivesCallersThatLeave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		finish := make(chan struct{})
+		measurements := 0
+		q := NewSessionQuota(100)
+		q.SetDiskUsageFunc(func(ctx context.Context, _ string) (int64, error) {
+			measurements++
+			select {
+			case <-finish:
+				return 20, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		})
+		reserve := func(ctx context.Context, occurrence string) chan error {
+			result := make(chan error, 1)
+			go func() {
+				_, err := q.Reserve(ctx, "sess-shared", occurrence, 40)
+				result <- err
+			}()
+			synctest.Wait()
+			return result
+		}
+		// Three callers in a row start or join the measurement and leave.
+		var leaving []context.CancelFunc
+		var left []chan error
+		for _, occurrence := range []string{"occ-1", "occ-2", "occ-3"} {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			leaving, left = append(leaving, cancel), append(left, reserve(ctx, occurrence))
+		}
+		stays := reserve(t.Context(), "occ-stays")
+		for i, cancel := range leaving {
+			cancel()
+			if err := <-left[i]; !errors.Is(err, context.Canceled) {
+				t.Fatalf("caller %d left with %v", i, err)
+			}
+		}
+		close(finish)
+		if err := <-stays; err != nil {
+			t.Fatalf("the caller that stayed got %v", err)
+		}
+		if measurements != 1 || q.Reserved("sess-shared") != 40 {
+			t.Fatalf("measurements=%d reserved=%d, want 1 and 40", measurements, q.Reserved("sess-shared"))
 		}
 	})
-
-	// Synchronize waiter joining scan #1 (attempt 0) and scan #2 (attempt 1) deterministically.
-	waiterJoined1 := make(chan struct{})
-	waiterJoined2 := make(chan struct{})
-	q.beforeWaitHook = func(_ string, attempt int) {
-		switch attempt {
-		case 0:
-			close(waiterJoined1)
-		case 1:
-			close(waiterJoined2)
-		}
-	}
-	// Hold waiter between attempt 0 and attempt 1 until leader #2 has installed scan #2.
-	q.afterWaitHook = func(_ string, attempt int) {
-		if attempt == 0 {
-			<-leader2Started
-		}
-	}
-
-	ctx1, cancel1 := context.WithCancel(t.Context())
-	leader1Err := make(chan error, 1)
-	go func() {
-		_, err := q.Reserve(ctx1, "sess-cancel2", "occ-l1", 40)
-		leader1Err <- err
-	}()
-	<-scan1Entered
-
-	// Live waiter joins leader #1's scan.
-	waiterErr := make(chan error, 1)
-	go func() {
-		_, err := q.Reserve(t.Context(), "sess-cancel2", "occ-waiter", 40)
-		waiterErr <- err
-	}()
-	<-waiterJoined1
-	cancel1()
-	close(releaseScan1)
-	if err := <-leader1Err; !errors.Is(err, context.Canceled) {
-		t.Fatalf("leader1 err = %v, want context.Canceled", err)
-	}
-
-	// Start leader #2 so it installs scan #2 before waiter retries attempt 1.
-	ctx2, cancel2 := context.WithCancel(t.Context())
-	leader2Err := make(chan error, 1)
-	go func() {
-		_, err := q.Reserve(ctx2, "sess-cancel2", "occ-l2", 40)
-		leader2Err <- err
-	}()
-	<-scan2Entered
-	close(leader2Started)
-	<-waiterJoined2
-
-	cancel2()
-	close(releaseScan2)
-	if err := <-leader2Err; !errors.Is(err, context.Canceled) {
-		t.Fatalf("leader2 err = %v, want context.Canceled", err)
-	}
-
-	// Waiter observed two canceled leaders and must fail closed (NEVER fall through to nil or allocate).
-	if err := <-waiterErr; !errors.Is(err, ErrScratchUnavailable) {
-		t.Fatalf("live waiter after two canceled leaders err = %v, want ErrScratchUnavailable", err)
-	}
-	if q.Reserved("sess-cancel2") != 0 {
-		t.Fatalf("unmeasured waiter admitted reservation: reserved=%d", q.Reserved("sess-cancel2"))
-	}
 }
 
 func TestPublisherConcurrentDistinctExportsEnforceSharedQuotaCap(t *testing.T) {
