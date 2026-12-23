@@ -248,7 +248,7 @@ func TestPassiveDirtyEditInvalidatesWatchedWarmSnapshot(t *testing.T) {
 
 	// Mutate file and signal invalidation deterministically.
 	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-	repochange.Notify(ctx, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation})
+	repochangetest.Touch(t, root.Path)
 	cat.InvalidateRoot(root.Path, "a.go")
 
 	if snap.Revalidate(ctx) {

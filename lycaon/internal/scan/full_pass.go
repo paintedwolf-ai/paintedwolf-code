@@ -358,9 +358,8 @@ func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) 
 	return owed != 0, err
 }
 
-// FullPassOwedForSession reports whether a full pass the session requested still has
-// scanners waiting to start or finish.
-// PassScans returns all durable code_scans rows linked to passID across all roots.
+// PassScans returns all durable code_scans rows linked to passID across all
+// roots, newest first.
 func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
 	if s == nil || s.tx.queries == nil || strings.TrimSpace(passID) == "" {
 		return nil, nil
@@ -386,6 +385,15 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	return out, nil
 }
 
+// PassIDsForScan returns the passes a scan answers, including passes that
+// reused it.
+func (s *FullPassStore) PassIDsForScan(ctx context.Context, scanID string) ([]string, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(scanID) == "" {
+		return nil, nil
+	}
+	return s.tx.queries.ScanAssessmentIDs(ctx, strings.TrimSpace(scanID))
+}
+
 // SessionIDsForPass returns the bound session IDs for passID in deterministic
 // binding order.
 func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([]string, error) {
@@ -395,6 +403,8 @@ func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([
 	return s.tx.queries.ListFullPassSessionsInBindingOrder(ctx, strings.TrimSpace(passID))
 }
 
+// FullPassOwedForSession reports whether a full pass the session requested still has
+// scanners waiting to start or finish.
 func (s *FullPassStore) FullPassOwedForSession(ctx context.Context, sessionID string) (bool, error) {
 	owed, err := s.tx.queries.FullPassOwedForSession(ctx, strings.TrimSpace(sessionID))
 	return owed != 0, err

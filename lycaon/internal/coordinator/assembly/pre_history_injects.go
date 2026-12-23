@@ -241,7 +241,7 @@ func (e *turnContextAssembler) prepareCoordinatorBoard(
 		}
 		f.Roster = e.surface.resolveTurnRoster(ctx, sess, *f, history, turn)
 		r, _ := e.surface.turnReader(ctx, sess, *f, history, turn)
-		return r
+		return e.surface.withWorkspaceRoots(ctx, sess, r, turn)
 	}
 	run := frame.RunContext
 	block, changed := deps.Board.PrependBoardIfChanged(ctx, sess, resolveBoardReader(&frame), run)

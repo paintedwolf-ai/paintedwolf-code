@@ -529,7 +529,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
 	child := workerrecords.Actor{SessionID: env.childID, Role: workerrecords.RoleWorker, PrincipalID: env.childID}
 	roster := workerroster.Source{
-		Reader: workerops.Reader{Records: env.records, Jobs: env.queue},
+		Reader: workerops.Reader{Records: env.records, Jobs: env.tasks},
 	}
 
 	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "i13-create"}, workerrecords.WorkerSpec{

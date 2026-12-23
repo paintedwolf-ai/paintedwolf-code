@@ -76,6 +76,9 @@ type AssessmentDraft struct {
 	ID               string
 	CanonicalPath    string
 	SourceSnapshotID string
+	// SnapshotPending leaves the snapshot to the assessment's own root, which
+	// binds it once when it starts.
+	SnapshotPending  bool
 	RequiredScanners []string
 	Target           TargetSelection
 	Trigger          api.ScanTrigger
@@ -127,7 +130,7 @@ func (s *RunStore) EnsureAssessment(ctx context.Context, draft AssessmentDraft) 
 			return err
 		}
 		if identity.CanonicalPath != draft.CanonicalPath ||
-			identity.SourceSnapshotID != draft.SourceSnapshotID ||
+			!draft.SnapshotPending && identity.SourceSnapshotID != draft.SourceSnapshotID ||
 			identity.RequiredScannersJson != string(scannersJSON) ||
 			identity.TargetKind != string(draft.Target.Kind) ||
 			identity.TargetPathsJson != string(pathsJSON) ||
