@@ -165,6 +165,9 @@ func detectionIdentityEqual(a, b DetectionMatch) bool {
 type NativePathTarget struct {
 	Path  string
 	Write bool
+	// Folder is the destination the call named, when Path is a file the call
+	// creates directly inside it. Approval of the folder covers an ordinary file.
+	Folder string
 }
 
 // ActionScope binds an action to its project and session context.

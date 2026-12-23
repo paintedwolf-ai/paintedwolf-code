@@ -45,8 +45,9 @@ type OpenOpts struct {
 	Loopback     LoopbackPolicy
 	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
 	DownloadDir string
-	// RecordDownload sees each saved attachment's path before the file appears there.
-	RecordDownload func(path string)
+	// AdmitDownload reviews each attachment at its final path before the file
+	// appears there. An error leaves the file out of the destination.
+	AdmitDownload AdmitDownload
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -110,7 +111,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		_ = proxy.Close()
 		return nil, err
 	}
-	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.RecordDownload)
+	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.AdmitDownload)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -339,14 +340,17 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
+		Loopback: req.Loopback, DownloadDir: req.DownloadDir, AdmitDownload: req.AdmitDownload,
 	})
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	defer func() { _ = held.Close(ctx) }()
+	// The drive's budget bounds browser work. A person's review of an attachment
+	// waits under the call instead.
+	call := ctx
 	// A failed drive still settles its attachments so no staged file outlives it.
-	defer held.downloads.finish(ctx)
+	defer held.downloads.finish(call, call)
 	ctx, cancel := context.WithTimeout(ctx, RasterizeTimeout)
 	defer cancel()
 	if req.Preview != nil && req.Preview.Attach != nil {
@@ -358,12 +362,12 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 
 	if mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
 		out, err := held.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
-		out.Downloads = held.downloads.finish(ctx)
+		out.Downloads = held.downloads.finish(ctx, call)
 		return out, err
 	}
 	if mode == CaptureModeTimeline {
 		out, err := held.timelineCapture(ctx, req)
-		out.Downloads = held.downloads.finish(ctx)
+		out.Downloads = held.downloads.finish(ctx, call)
 		return out, err
 	}
 	var onAction func(CaptureAction, json.RawMessage)
@@ -383,7 +387,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		return CaptureResult{}, err
 	}
 	out.ActionLog = report.Results
-	out.Downloads = held.downloads.finish(ctx)
+	out.Downloads = held.downloads.finish(ctx, call)
 	return out, nil
 }
 
