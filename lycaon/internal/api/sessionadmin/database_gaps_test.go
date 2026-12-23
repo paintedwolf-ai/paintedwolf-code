@@ -182,3 +182,22 @@ func TestDatabaseListKeepsAnApprovalWhosePeerCannotBeRead(t *testing.T) {
 		t.Errorf("unreported %v in %+v", want, out)
 	}
 }
+
+// When the caller's access changes again while the list is made, the host
+// cannot tell which entries the caller may still see, so it gives no list.
+func TestDatabaseListRefusesASecondAccessChange(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "session")
+	d := workspace.NewDirectory(dir, func() error { return os.MkdirAll(dir, 0o700) })
+	defer d.Close()
+	reg := &gapRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "chat", Actor: "owner"}, Roots: []workspace.Root{{ID: "a", Label: "a", Variable: "a", Visible: true, Authority: "one"}}}}
+	budget, err := databaseBudget()
+	testutil.FailErr(t, "budget", err)
+	f, err := d.Capture(ctx, reg, reg.inv.Scope)
+	testutil.FailErr(t, "capture", err)
+	reg.inv.Roots[0].Authority = "two"
+	again := func() (*workspace.Frame, error) { return nil, workspace.ErrStale }
+	if out, err := listDatabases(ctx, f, again, budget); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("list = %+v, %v", out, err)
+	}
+}

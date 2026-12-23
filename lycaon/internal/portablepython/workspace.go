@@ -18,6 +18,9 @@ type Databases struct {
 	Broker    shell.Broker
 	Budget    relation.Budget
 	Validate  func(context.Context) error
+	// Fault is why the databases could not be opened. The run then has their
+	// namespace, and every request in it gets this refusal.
+	Fault error
 	// Refusal is the typed token a guest exception carries for a refused
 	// request. The host's database stop owns its code and facts.
 	Refusal func(error) string

@@ -429,6 +429,9 @@ type InvocationFiles struct {
 // InvocationHost carries host realization and scratch paths.
 type InvocationHost struct {
 	Databases *workspace.Frame `json:"-"`
+	// DatabaseFault is why Databases is nil although this caller may have
+	// databases. Nil means that it has none.
+	DatabaseFault error `json:"-"`
 	// BindRecords attaches record readers and worker lineage when an invocation
 	// opens a managed database, after its worker identity and roots are final.
 	BindRecords   func(context.Context, *ToolContext) error `json:"-"`

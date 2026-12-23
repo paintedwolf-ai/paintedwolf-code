@@ -114,6 +114,16 @@ var approvedFunctions = []string{
 	"time", "total", "trim", "typeof", "unicode", "unixepoch", "upper", "zeroblob",
 }
 
+// connectionFunctions return something the connection remembers about earlier
+// statements. A new connection answers 0 to each.
+var connectionFunctions = []string{"changes", "last_insert_rowid", "total_changes"}
+
+// ConnectionFunctions lists the approved functions whose result depends on the
+// connection that calls them.
+func ConnectionFunctions() []string {
+	return slices.DeleteFunc(slices.Clone(connectionFunctions), func(name string) bool { return !approvedFunctionSet[name] })
+}
+
 var ddlFunctions = []string{
 	"sqlite_drop_column",
 	"sqlite_rename_column",

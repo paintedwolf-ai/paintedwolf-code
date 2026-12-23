@@ -82,6 +82,9 @@ func ManagedName(namespace, address string) (string, error) {
 	return name, nil
 }
 
+// A closed lease says nothing about the caller's access.
+var errLeaseClosed = unreadable("lease is closed")
+
 func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
 	// The broker may serve the namespace under a directory of its own.
 	if rest, ok := strings.CutPrefix(operand, b.dir); ok {
@@ -103,7 +106,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	validate := func(ctx context.Context, key string) error {
 		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
-				return unreadable("lease is closed")
+				return errLeaseClosed
 			}
 			return nil
 		})
@@ -158,7 +161,7 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 	validate := func(ctx context.Context, key string) error {
 		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
-				return ErrStale
+				return errLeaseClosed
 			}
 			return nil
 		})

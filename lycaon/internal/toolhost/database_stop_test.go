@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
@@ -20,7 +21,7 @@ func TestDatabaseStopRecordsNotAvailable(t *testing.T) {
 			Reason:   "scope_widening",
 		},
 	}
-	stop := DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
+	stop := projectpaths.DatabaseStop(shell.RecordsNotAvailable, err, shell.Result{})
 	if stop.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_NOT_AVAILABLE", stop.Code)
 	}
@@ -43,7 +44,7 @@ func TestDatabaseStopRecordsCopyRefused(t *testing.T) {
 			Target:    "notes",
 		},
 	}
-	stop := DatabaseStop(shell.RecordsCopyRefused, cause, shell.Result{Status: 1})
+	stop := projectpaths.DatabaseStop(shell.RecordsCopyRefused, cause, shell.Result{Status: 1})
 	if stop.Code != policycode.CommandRecordsCopyRefused {
 		t.Fatalf("stop.Code = %q, want COMMAND_RECORDS_COPY_REFUSED", stop.Code)
 	}

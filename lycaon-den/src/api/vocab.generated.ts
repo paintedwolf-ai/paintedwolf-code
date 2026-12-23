@@ -826,6 +826,7 @@ export const API_ERROR_CODE = {
   DATABASE_LIMIT_REACHED: "database_limit_reached",
   DATABASE_DAMAGED: "database_damaged",
   DATABASE_COMMIT_UNCONFIRMED: "database_commit_unconfirmed",
+  DATABASE_SOURCE_REFUSED: "database_source_refused",
   DATABASE_UNREADABLE: "database_unreadable",
   WATCH_CAPACITY_REACHED: "watch_capacity_reached",
 } as const satisfies Record<string, ApiErrorCode>;

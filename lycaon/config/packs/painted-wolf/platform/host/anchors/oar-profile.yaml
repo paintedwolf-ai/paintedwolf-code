@@ -698,10 +698,13 @@ host_facts:
  - name: paintedwolf.database_lost_attachments
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_lost_functions
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_lost_parameters
    type: bool
    diagnostic: true
- - name: paintedwolf.database_lost_rowid
+ - name: paintedwolf.database_lost_rows
    type: bool
    diagnostic: true
  - name: paintedwolf.database_lost_temporary
