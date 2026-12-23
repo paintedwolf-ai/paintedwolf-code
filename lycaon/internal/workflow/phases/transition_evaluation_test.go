@@ -358,6 +358,9 @@ func (h *transitionHarness) start(t *testing.T, route transitionRoute, faults ..
 	if c.status.IsTerminal() {
 		run.CompletedAt = new(time.Now().UTC())
 	}
+	if c.status == api.WorkflowRunStatusFailed {
+		run.Failure = &api.WorkflowFailure{Code: runstate.ReportNotAcceptedFailureCode}
+	}
 	if route.child {
 		parent := &api.WorkflowRun{
 			ID: uuid.NewString(), SessionID: sess.ID, WorkflowID: route.manifest.ID, WorkflowVersion: route.manifest.Version,
