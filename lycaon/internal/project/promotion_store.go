@@ -60,8 +60,8 @@ func (r *SQLRegistry) CreatePromotion(
 	return p, err
 }
 func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, folder string, initGit bool) (*Promotion, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(projectID)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -110,6 +110,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 		return nil, err
 	}
 	r.databases.advanceEpoch(root.ID)
+	lock.changes.Add(1)
 	return promotion, nil
 }
 
@@ -279,8 +280,8 @@ func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*P
 }
 
 func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID string, pending *Promotion) (*Project, *Project, error) {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
+	lock := r.folders.acquire(projectID)
+	defer lock.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, err
@@ -316,7 +317,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 		return nil, nil, ErrDraftRootInvariant
 	}
 	promotedLabel := deriveUniqueRootLabel(r.databases.labels(projectID), promotion.DestinationPath)
-	retired := r.assignmentReservedLocked(projectID)
+	retired := r.assignmentReserved(projectID)
 	if root.Variable != "" && root.Label != promotedLabel {
 		if retired == nil {
 			retired = map[string]struct{}{}
@@ -373,9 +374,10 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 		return nil, nil, err
 	}
 	publish()
+	lock.changes.Add(1)
 	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
-		r.recordRetiredVariableLocked(projectID, root.Variable)
+		r.recordRetiredVariable(projectID, root.Variable)
 	}
 	return p, after, nil
 }
