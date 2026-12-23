@@ -78,14 +78,14 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			if s.records != nil && s.records.HasAnyAsk() {
+			if s.records.HasAnyAsk() {
 				var buf []byte
 				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
 				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
 					err = fail(BudgetExceeded, "script exceeds input limit")
 				}
 				if err == nil {
-					err = s.precheckRecordsAsk(ctx, []string{string(buf)})
+					err = preflightAsk(ctx, s, []string{string(buf)})
 				}
 				if err == nil {
 					err = s.script(ctx, bytes.NewReader(buf))
@@ -95,8 +95,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			}
 		}
 	} else {
-		if s.records != nil && s.records.HasAnyAsk() {
-			err = s.precheckRecordsAsk(ctx, opts.Statements)
+		if s.records.HasAnyAsk() {
+			err = preflightAsk(ctx, s, opts.Statements)
 		}
 		if err == nil {
 			for _, text := range opts.Statements {
@@ -178,14 +178,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		case stmtMetadata:
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
 		}
-		before := s.module.Declarations()
-		p, err := s.store.policy.Compile(s.store.c, text, toks)
-		// On first connect SQLite also authorizes primary key reads from the
-		// module's trusted schema declaration. Reprepare after declarations
-		// settle to distinguish those from actual SQL dependencies.
-		if err == nil && before != s.module.Declarations() {
-			p, err = s.store.policy.Compile(s.store.c, text, toks)
-		}
+		p, err := s.compile(text, toks)
 		if err != nil {
 			return prepareError(toks, err)
 		}
@@ -214,6 +207,18 @@ func (s *session) meter(ctx context.Context, fn func(context.Context) error) err
 		defer func() { s.spent += time.Since(start) }()
 	}
 	return sqlconn.MeterWithClock(ctx, s.store.c, limit, s.deadlineAfter, fn)
+}
+
+// compile prepares one statement. On first connect SQLite also authorizes
+// primary key reads from the module's trusted schema declaration, so it
+// prepares again once declarations settle, to tell those from the statement's own.
+func (s *session) compile(text string, toks []string) (*admit.Plan, error) {
+	before := s.module.Declarations()
+	p, err := s.store.policy.Compile(s.store.c, text, toks)
+	if err == nil && before != s.module.Declarations() {
+		p, err = s.store.policy.Compile(s.store.c, text, toks)
+	}
+	return p, err
 }
 
 // executePlan runs one compiled statement for the command and the guest reader.
@@ -245,9 +250,14 @@ func (s *session) step(ctx context.Context, p *admit.Plan, fn func(context.Conte
 	return fn(ctx)
 }
 
+// sources finds what one statement's answer rests on.
+func (s *session) sources(ctx context.Context, p *admit.Plan) (proof, omissions, error) {
+	return sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
+}
+
 // evaluate runs one admitted statement and records what it wrote.
 func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
-	deps, err := s.dependencies(ctx, p)
+	deps, left, err := s.sources(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -259,13 +269,13 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if reason := s.result.recordSources(deps); reason != "" {
 		stmt.Status = 3
 		stmt.IncompleteEvidence = true
-		stmt.UnresolvedCalls = s.unresolved
-		stmt.LimitedFiles = s.limited
-		stmt.LimitedUnscoped = s.unscoped
-		s.result.UnresolvedCalls += s.unresolved
-		s.result.LimitedFiles += s.limited
-		s.result.LimitedUnscoped = s.result.LimitedUnscoped || s.unscoped
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(s.unresolved, s.limited))
+		stmt.UnresolvedCalls = left.unresolved
+		stmt.LimitedFiles = left.limited
+		stmt.LimitedUnscoped = left.unscoped
+		s.result.UnresolvedCalls += left.unresolved
+		s.result.LimitedFiles += left.limited
+		s.result.LimitedUnscoped = s.result.LimitedUnscoped || left.unscoped
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, EvidenceNote(left.unresolved, left.limited))
 	}
 	s.result.Statements = append(s.result.Statements, stmt)
 	return nil
@@ -327,7 +337,9 @@ func (s *session) settleWrite(ctx context.Context, p *admit.Plan, deps proof, co
 // deferred names the writable record relations it reads, which count as read
 // only when a row came from the host.
 func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred []string) (err error) {
-	if err := s.checkRecordsAsk(ctx, p); err != nil {
+	var ask askDemand
+	ask.add(s.records, p)
+	if err := ask.check(ctx); err != nil {
 		return err
 	}
 	if s.store.isStaged() && p.Persistent() {
@@ -369,7 +381,7 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred
 		s.result.Coverage = append(s.result.Coverage, cov.Entry)
 	}
 	if len(s.records.StatementCoverageReads()) > 0 {
-		if err := s.mergeCoverageReads(deps); err != nil {
+		if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
 			return err
 		}
 		if err := s.store.authorize(ctx, deps); err != nil {
@@ -399,165 +411,6 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred
 	}
 	if s.store.isStaged() && p.Persistent() {
 		return s.store.chargeStatement(ctx, deps)
-	}
-	return nil
-}
-
-type recordsAskGroup struct {
-	reach *recordrelations.Reach
-	kinds []recordrelations.Kind
-	rels  []recordrelations.Name
-}
-
-func (s *session) collectRecordsAsk(p *admit.Plan, order *[]*recordrelations.Reach, groups map[*recordrelations.Reach]*recordsAskGroup) {
-	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
-		return
-	}
-	for obj := range p.Reads {
-		reach := s.records.Reach(strings.ToLower(obj.DB))
-		if reach == nil {
-			continue
-		}
-		meta, ok := recordrelations.Lookup(obj.Name)
-		if !ok || !reach.NeedsApproval(meta.Kind) {
-			continue
-		}
-		g := groups[reach]
-		if g == nil {
-			g = &recordsAskGroup{reach: reach}
-			groups[reach] = g
-			*order = append(*order, reach)
-		}
-		g.kinds = append(g.kinds, meta.Kind)
-		g.rels = append(g.rels, meta.Name)
-	}
-}
-
-var errPreflightStop = errors.New("preflight stop")
-
-// precheckRecordsAsk combines known ask demand across reachable, bounded
-// statements in one invocation before statement 1 executes. It shares the
-// exact side-effect-free dot and metadata validation with execution and
-// enforces the same statement budget (MaxStatements), byte limits, lease
-// validation, cancellation, and statement meter so unreachable or rejected
-// statements never trigger approval prompts.
-func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) error {
-	if s == nil || s.records == nil || !s.records.HasAnyAsk() {
-		return nil
-	}
-	var order []*recordrelations.Reach
-	groups := map[*recordrelations.Reach]*recordsAskGroup{}
-	planned := 0
-	stopped := false
-	for _, script := range scripts {
-		if stopped {
-			break
-		}
-		err := s.scanScript(ctx, strings.NewReader(script),
-			func(line string) error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				_, present, parseErr := s.parseDot(line)
-				if !present {
-					if parseErr != nil {
-						return errPreflightStop
-					}
-					return nil
-				}
-				planned++
-				if planned > MaxStatements {
-					return errPreflightStop
-				}
-				if err := s.store.leases["main"].Validate(ctx); err != nil {
-					return err
-				}
-				if parseErr != nil {
-					return errPreflightStop
-				}
-				return nil
-			},
-			func(text string, toks []string) error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
-					return nil
-				}
-				planned++
-				if planned > MaxStatements {
-					return errPreflightStop
-				}
-				if err := s.store.leases["main"].Validate(ctx); err != nil {
-					return err
-				}
-				d, err := s.classifyStatement(toks)
-				if err != nil {
-					return errPreflightStop
-				}
-				switch d.class {
-				case stmtEmpty, stmtMetadata:
-					return nil
-				case stmtAttach:
-					// A valid ATTACH/DETACH alters attached schemas and cannot
-					// be modeled without peer opens or effects; defer dependent
-					// demand to runtime.
-					return errPreflightStop
-				}
-				var p *admit.Plan
-				compileErr := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(context.Context) error {
-					before := s.module.Declarations()
-					var err error
-					p, err = s.store.policy.Compile(s.store.c, text, toks)
-					if err == nil && before != s.module.Declarations() {
-						p, err = s.store.policy.Compile(s.store.c, text, toks)
-					}
-					return err
-				})
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if compileErr != nil {
-					return errPreflightStop
-				}
-				s.collectRecordsAsk(p, &order, groups)
-				return nil
-			},
-		)
-		if errors.Is(err, errPreflightStop) {
-			stopped = true
-			continue
-		}
-		if err != nil {
-			if ctx.Err() != nil || Kind(err) == BudgetExceeded || Kind(err) == Stale {
-				return err
-			}
-			stopped = true
-		}
-	}
-	for _, reach := range order {
-		g := groups[reach]
-		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// checkRecordsAsk enforces ask approval rules once per statement across every
-// record relation the planned statement reads, before any backing reader runs.
-func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
-	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
-		return nil
-	}
-	var order []*recordrelations.Reach
-	groups := map[*recordrelations.Reach]*recordsAskGroup{}
-	s.collectRecordsAsk(p, &order, groups)
-	for _, reach := range order {
-		g := groups[reach]
-		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -703,7 +556,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if s.store.tx.dirty {
 		return s.hold(ctx, deps, b, mappings)
 	}
-	if err := s.mergeCoverageReads(deps); err != nil {
+	if err := deps.addCoverage(s.records.StatementCoverageReads()); err != nil {
 		return err
 	}
 	var admitted []byte

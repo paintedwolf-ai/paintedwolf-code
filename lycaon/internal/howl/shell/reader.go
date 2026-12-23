@@ -446,7 +446,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return rows.Err()
 	}
 	c.Columns = cols
-	if err := c.owner.s.mergeCoverageReads(deps); err != nil {
+	if err := deps.addCoverage(c.owner.s.records.StatementCoverageReads()); err != nil {
 		return err
 	}
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)

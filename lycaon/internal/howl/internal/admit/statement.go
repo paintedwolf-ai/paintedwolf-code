@@ -142,16 +142,17 @@ func Identifier(token string) string {
 // as SQLite does.
 func (a Policy) Object(db, name string) schema.Object {
 	root, record := a.Objects[name], a.Objects[schema.RecordsSchema+"."+name]
-	if record.Kind != 0 && (root.Kind == 0 || a.Sourceless[db] || db == "" && a.Sourceless["main"]) {
+	if record.Kind != 0 && (a.Sourceless[db] || db == "" && (root.Kind == 0 || a.Sourceless["main"])) {
 		return record
 	}
 	return root
 }
 
+// Reserved reports a name saved and TEMP objects may not take. The records
+// database holds no saved work, so its own relation names stay free elsewhere.
 func (a Policy) Reserved(name string) bool {
 	name = schema.Fold(name)
-	o := a.Object("", name)
-	return o.Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
+	return a.Objects[name].Kind != 0 || strings.HasPrefix(name, "howl_") || strings.HasPrefix(name, "sqlite_") || strings.HasPrefix(name, "pragma_")
 }
 
 // CompileMetadata allows a standalone SELECT over one private projection.
@@ -554,7 +555,7 @@ func (a Policy) reachRefusal(v Action) *recordrelations.NotAvailableError {
 		}
 		isRootDB := !a.Sourceless[alias]
 		obj := a.Object(alias, target)
-		if obj.Kind == schema.Record && obj.Records == isRootDB {
+		if a.Object("", target).Kind == schema.Record && (obj.Kind != schema.Record || obj.Records == isRootDB) {
 			continue
 		}
 		if !isRootDB && obj.Kind != schema.Record {

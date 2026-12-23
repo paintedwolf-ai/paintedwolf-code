@@ -413,7 +413,7 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 		return string(denied.Relation), true
 	}
 	switch reason {
-	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, DatabaseHostOwned, PlanInvalid:
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly, RecordsNotAvailable, RecordsCopyRefused, RecordsCoded, DatabaseHostOwned, PlanInvalid:
 		return "", true
 	default:
 		return "", false

@@ -253,7 +253,7 @@ func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error)
 
 func (r *Reader) executeManyRow(ctx context.Context, p *admit.Plan) error {
 	return r.s.step(ctx, p, func(ctx context.Context) error {
-		deps, err := r.s.dependencies(ctx, p)
+		deps, _, err := r.s.sources(ctx, p)
 		if err != nil {
 			return err
 		}

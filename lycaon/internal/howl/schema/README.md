@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 e97f713a37bdbc2631090e7fa4366df2f12c26981b1c4794994aa77078b0b58e
+DDL SHA-256 1957a7f2d92e8b42296679f1cbb676d0062ced4788601cd14ae34bc043d0b62d
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -312,7 +312,7 @@ CREATE TABLE git_worktree(branch TEXT NOT NULL, base_branch TEXT NOT NULL, ahead
 ## scan_passes
 
 ```sql
-CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_passes(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_runs
@@ -360,13 +360,13 @@ CREATE TABLE scan_comparison(root_id TEXT NOT NULL, change_kind TEXT NOT NULL, f
 ## scan_current_assessment
 
 ```sql
-CREATE TABLE scan_current_assessment(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_current_assessment(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_latest_attempt
 
 ```sql
-CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running','settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
+CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at TEXT NOT NULL, required_roots TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('running', 'settled')), complete INTEGER NOT NULL CHECK(complete IN (0,1)));
 ```
 
 ## scan_accounting
@@ -522,7 +522,7 @@ CREATE TABLE review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TE
 ## records.scan_status
 
 ```sql
-CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER NOT NULL, PRIMARY KEY(pass_id,severity));
+CREATE TABLE scan_status(pass_id TEXT NOT NULL, started_at TEXT NOT NULL, state TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), current_assessment INTEGER NOT NULL CHECK(current_assessment IN (0,1)), latest_attempt INTEGER NOT NULL CHECK(latest_attempt IN (0,1)), severity TEXT NOT NULL, open_count INTEGER, PRIMARY KEY(pass_id,severity));
 ```
 
 ## records.host_resources

@@ -162,6 +162,7 @@ func TestOwnerScopingDeterministicPassSelectionOrder(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-order", RootID: "root-order", RootIncarnation: "inc-1", CanonicalPath: "/repo/order",
 	}, "sess-order")
 
@@ -204,6 +205,7 @@ func TestStatementScopeIsolationOnReusedContext(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-ctx", RootID: "root-ctx", RootIncarnation: "inc-1", CanonicalPath: "/repo/ctx",
 	}, "sess-ctx")
 
@@ -216,11 +218,13 @@ func TestStatementScopeIsolationOnReusedContext(t *testing.T) {
 
 	// Commit scan2 and pass-ctx-2 after Statement 1 while reusing the exact same ctx.
 	scan2 := seedCompletedScan(t, ctx, sqlStore, "/repo/ctx", "opengrep", "fp-ctx-2", "rule.ctx.2")
-	// First check negative direct lookup before binding scan2 to an authorized pass.
-	negBefore, err := runSQL(ctx, readers, false, fmt.Sprintf("SELECT scan_id FROM scan_runs WHERE scan_id = '%s'", scan2))
-	testutil.FailErr(t, "stmt2 negative direct", err)
-	if negBefore != "" {
-		t.Fatalf("unbound scan2 unexpectedly visible: %q", negBefore)
+	// Until a pass binds scan2 it belongs to the folder alone, in both lookups.
+	for _, where := range []string{" WHERE scan_id = '" + scan2 + "'", " WHERE pass_id IS NULL"} {
+		outside, err := runSQL(ctx, readers, false, "SELECT scan_id || '|' || ifnull(pass_id, 'none') FROM scan_runs"+where)
+		testutil.FailErr(t, "stmt2 scan outside every pass", err)
+		if outside != scan2+"|none" {
+			t.Fatalf("scan outside every pass%s = %q, want %s with no pass", where, outside, scan2)
+		}
 	}
 
 	testutil.FailErr(t, "insert pass-2", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
@@ -317,6 +321,7 @@ func TestOwnerBoundedWorkWithUnrelatedHistory(t *testing.T) {
 	}
 	readers := &recordrelations.Readers{}
 	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-auth", RootID: "root-auth", RootIncarnation: "inc-1", CanonicalPath: "/repo/shared",
 	}, "sess-auth")
 
@@ -369,6 +374,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	readersTrunc := &recordrelations.Readers{}
 	provTrunc.BindRoot(readersTrunc, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 
@@ -390,6 +396,7 @@ func TestScopedScanTruncationReportsIncompleteEvidence(t *testing.T) {
 	}
 	readersFull := &recordrelations.Readers{}
 	provFull.BindRoot(readersFull, scanrecords.RootScope{
+		Readable:  allPaths,
 		ProjectID: "proj-trunc", RootID: "root-trunc", RootIncarnation: "inc-1", CanonicalPath: "/repo/trunc",
 	}, "sess-trunc")
 

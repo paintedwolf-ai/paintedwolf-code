@@ -83,6 +83,7 @@ func seededRecordReaders() *recordrelations.Readers {
 
 func TestRecordCreditDirectReadsAndFormattingModes(t *testing.T) {
 	h := creditRecordsHost{testHost: graphHost(t), readers: seededRecordReaders()}
+	h.records = seededRecordReaders()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -110,12 +111,12 @@ func TestRecordCreditDirectReadsAndFormattingModes(t *testing.T) {
 		},
 		{
 			name: "source_lines provenance identity with slash path",
-			args: []string{"-readonly", recordsPath, "SELECT root_id, path, start_line, actor FROM source_lines"},
+			args: []string{"-readonly", mainPath, "SELECT root_id, path, start_line, actor FROM source_lines"},
 			want: []string{"record:source_lines/root-1/src%2Fa.go/1"},
 		},
 		{
 			name: "scan_findings scan identity",
-			args: []string{"-readonly", recordsPath, "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"},
+			args: []string{"-readonly", mainPath, "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"},
 			want: []string{"record:scan_findings/scan-1/fp-1"},
 		},
 	} {

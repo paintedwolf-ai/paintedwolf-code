@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 )
 
 type databaseRelease func() error
@@ -344,8 +345,8 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			return nil, err
 		}
 	}
-	reach, err := tc.RecordsReach(parent, boundary)
-	if errors.Is(err, tools.ErrRecordsUnavailable) {
+	reach, err := recordaccess.Reach(parent, tc, boundary)
+	if errors.Is(err, recordaccess.ErrUnavailable) {
 		return nil, workspace.ErrUnavailable
 	}
 	if err != nil {
