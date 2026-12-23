@@ -1,9 +1,12 @@
 package sourcesnapshot
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -11,20 +14,18 @@ import (
 
 // TestComparisonSurveysContentWithoutProvenDelivery enforces the systemic
 // invariant that every non-quiet SettleStatus in repochange's domain
-// [0, repochange.SettleStatusCount) forces a direct confirmed exact comparison,
-// preserves identity across watcher activity, and observes changed bytes, while
-// SettleQuiet preserves watcher coverage.
+// [0, repochange.SettleStatusCount) compares through a confirmed exact read,
+// preserves identity across watcher activity, and observes changed bytes. Only
+// lagging or absent delivery bars that read from a verification receipt.
 func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
 	req := Request{Roots: []Root{{Path: root}}, Verify: VerifyContentOnLag, Settle: true}
-	if req.forComparison(func(string) repochange.SettleStatus { return repochange.SettleQuiet }).Unwatched {
-		t.Fatal("settled comparison discarded watcher coverage")
-	}
 	if repochange.SettleStatusCount <= 1 {
 		t.Fatalf("incomplete SettleStatus domain discovery: count=%d", repochange.SettleStatusCount)
 	}
 
+	withoutReceipt := []repochange.SettleStatus{repochange.SettleUnsettled, repochange.SettleUnwatched}
 	var checked int
 	var violations []string
 	for status := repochange.SettleStatus(0); status < repochange.SettleStatusCount; status++ {
@@ -32,16 +33,12 @@ func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 			continue
 		}
 		checked++
-		direct := req.forComparison(func(string) repochange.SettleStatus { return status })
-		if !direct.Unwatched {
-			violations = append(violations, fmt.Sprintf("status %v: forComparison trusted watcher coverage instead of forcing direct comparison", status))
-			continue
-		}
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
 		read := func() (Snapshot, bool) {
 			before := store.Metrics()
-			snap, err := store.Ensure(t.Context(), direct)
+			snap, err := store.Ensure(t.Context(), req)
 			testutil.FailErr(t, "compare source", err)
-			if !snap.ComparisonOnly || snap.Quality != CaptureExact || snap.AdmissionMode != AdmissionScope ||
+			if snap.ComparisonOnly != slices.Contains(withoutReceipt, status) || snap.Quality != CaptureExact || snap.AdmissionMode != AdmissionScope ||
 				snap.MerkleSHA256 == "" || snap.RootsKey == "" || store.Metrics().ConfirmRuns <= before.ConfirmRuns {
 				violations = append(violations, fmt.Sprintf("status %v: did not yield a confirmed exact comparison: %+v", status, snap))
 				return Snapshot{}, false

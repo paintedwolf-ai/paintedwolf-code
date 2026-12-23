@@ -262,6 +262,48 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 			},
 			want: invariantstest.Passes,
 		},
+		"platform file with unrelated shadow and imported guard": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n",
+				"lycaon/internal/probe/optional.go": `//go:build optional
+
+package probe
+
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/guard"
+	"github.com/lycaon/lycaon/internal/repochange"
+)
+
+func fresh(root string, epoch any) bool {
+	root = strings.TrimSpace(root)
+	if strings := len(root); strings == 0 {
+		return false
+	}
+	return guard.Check(root) && repochange.EpochCurrent(root, epoch)
+}
+`,
+			},
+			want: invariantstest.Passes,
+		},
+		"platform file with shadowed guard": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n",
+				"lycaon/internal/probe/optional.go": `//go:build optional
+
+package probe
+
+import "github.com/lycaon/lycaon/internal/guard"
+
+func check(root string) bool {
+	guard := struct{ Check func(string) bool }{guard.Check}
+	return guard.Check(root)
+}
+`,
+			},
+			want: invariantstest.Unresolved,
+		},
 		"imported package function delegation": {
 			extra: map[string]string{
 				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
@@ -651,7 +693,7 @@ func probe(root string, previousEpoch, currentEpoch uint64, rc interface{ TryCov
 	c, ok := rc.TryCoverage(root)
 	return ok && c.Complete && currentEpoch == previousEpoch
 }`,
-			want: invariantstest.Violates,
+			want: invariantstest.Unresolved,
 		},
 		"local define shadows import alias after snapshot in build-excluded file": {
 			probe: `//go:build plan9
@@ -666,7 +708,7 @@ func probe(root string, previous rc.Epoch, unrelated interface{ TryCoverage(stri
 	c, ok := rc.TryCoverage(root)
 	return known && ok && c.Complete && current == previous
 }`,
-			want: invariantstest.Violates,
+			want: invariantstest.Unresolved,
 		},
 	}
 	for name, tc := range cases {

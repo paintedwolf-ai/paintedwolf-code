@@ -54,12 +54,8 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 
 	started := time.Now()
 	if req.Verify == VerifyContentOnLag {
-		settle := s.settleRoot
-		if settle == nil {
-			settle = repochange.SettleRootStatus
-		}
 		req = req.forComparison(func(path string) repochange.SettleStatus {
-			return settle(ctx, path, QuietWait)
+			return s.settle(ctx, path)
 		})
 	}
 	unsettledWait := false
