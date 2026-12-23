@@ -753,6 +753,14 @@ func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID st
 	ledger.bind(h)
 }
 
+func hostWorkloadContext(t *testing.T) (context.Context, context.CancelFunc) {
+	t.Helper()
+	if deadline, ok := t.Deadline(); ok {
+		return context.WithDeadline(t.Context(), deadline)
+	}
+	return context.WithCancel(t.Context())
+}
+
 func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
 	t.Helper()
 	workload := script.ID
@@ -972,7 +980,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		sess, err := h.CreateHarnessSession(t, createReq, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
-		ctx, cancel := context.WithCancel(h.OwnerCtx(t, t.Context()))
+		ctx, cancel := hostWorkloadContext(t)
+		ctx = h.OwnerCtx(t, ctx)
 		defer cancel()
 		if isImpl {
 			// Seed pending progress so CheckReachedMutationProgress admits the
@@ -1097,19 +1106,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
 		parkedOnWait := make(chan struct{})
-		var parkedOnce sync.Once
-		releaseHandlers := make(chan struct{})
-		var releaseOnce sync.Once
 		var harnessRef *wiring.Harness
 		var parentSessID string
 		ackHandlesCount := 0
 		var missingWireAckHandles []string
-		workloadCtx, workloadCancel := context.WithCancel(t.Context())
-		defer func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
-			workloadCancel()
-		}()
+		workloadCtx, workloadCancel := hostWorkloadContext(t)
+		defer workloadCancel()
 
 		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -1155,9 +1157,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 						return
 					case <-workloadCtx.Done():
 						http.Error(w, "overlap barrier aborted: workload canceled", http.StatusGatewayTimeout)
-						return
-					case <-releaseHandlers:
-						http.Error(w, "overlap barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
 						return
 					}
 				}
@@ -1306,9 +1305,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 					case <-workloadCtx.Done():
 						http.Error(w, "worker completion barrier aborted: workload canceled", http.StatusGatewayTimeout)
 						return
-					case <-releaseHandlers:
-						http.Error(w, "worker completion barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
-						return
 					}
 					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
@@ -1325,11 +1321,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			}
 		}))
 		t.Cleanup(srv.Close)
-		t.Cleanup(func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
-			workloadCancel()
-		})
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
@@ -1371,20 +1362,16 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
 
 		var drainWG sync.WaitGroup
-		drainErrs := make([]error, 3)
-		for i := 0; i < 3; i++ {
-			drainWG.Add(1)
-			go func(idx int) {
-				defer drainWG.Done()
-				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
-			}(i)
+		drained := make(chan error, script.WorkerCount)
+		for range script.WorkerCount {
+			drainWG.Go(func() {
+				drained <- wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
+			})
 		}
-		t.Cleanup(func() {
-			parkedOnce.Do(func() { close(parkedOnWait) })
-			releaseOnce.Do(func() { close(releaseHandlers) })
+		defer func() {
 			workloadCancel()
 			drainWG.Wait()
-		})
+		}()
 
 		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
 		// worker completion, while workers remain in flight. Under host-owned sleep
@@ -1463,11 +1450,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		if coordBeforeRelease != 3 {
 			t.Fatalf("%s expected exactly 3 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
 		}
-		parkedOnce.Do(func() { close(parkedOnWait) })
+		close(parkedOnWait)
 
-		drainWG.Wait()
-		for i, dErr := range drainErrs {
-			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
+		for range script.WorkerCount {
+			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
+			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
 		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
@@ -1730,7 +1717,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
 			testutil.FailErr(t, "create session", err)
 			sessID = sess.ID
-			ctx, cancel := context.WithCancel(h1.OwnerCtx(t, t.Context()))
+			ctx, cancel := hostWorkloadContext(t)
+			ctx = h1.OwnerCtx(t, ctx)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
@@ -1749,7 +1737,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 		)
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
 		pairedRec.BeginBoot2()
-		ctx, cancel := context.WithCancel(h2.OwnerCtx(t, t.Context()))
+		ctx, cancel := hostWorkloadContext(t)
+		ctx = h2.OwnerCtx(t, ctx)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
