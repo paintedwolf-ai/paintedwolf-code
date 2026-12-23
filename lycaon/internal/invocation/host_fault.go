@@ -11,8 +11,8 @@ import (
 const EvidenceKindHostFault = "host_fault"
 
 // SettlementRefusedError reports a settlement the ledger refused. Receipt is
-// the host-fault settlement recorded in its place, nil when that could not be
-// written either.
+// the host fault to record in its place, nil when the receipt was no longer
+// open.
 type SettlementRefusedError struct {
 	ReceiptID string
 	Receipt   *api.InvocationReceipt

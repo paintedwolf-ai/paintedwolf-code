@@ -96,12 +96,13 @@ func (l *toolBatch) commitToolOutcome(ctx context.Context, sessionID string, ses
 	if err != nil {
 		return err
 	}
+	// Refusing the text below does not undo the run it reports.
+	if out.observed {
+		l.Tools.recordSourceRunEvidence(ctx, sessionID, sess, out.toolName, out.run)
+	}
 	limit, err := l.fitToolRow(ctx, sessionID, sess, out, &row, st)
 	if err != nil {
 		return err
-	}
-	if out.observed {
-		l.Tools.recordSourceRunEvidence(ctx, sessionID, sess, out.toolName, out.run)
 	}
 	if err := l.storeToolRow(ctx, sessionID, sess, out, &row); err != nil {
 		return err

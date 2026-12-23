@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,35 +28,14 @@ const rowSpillBytes = 64 << 10
 
 // rowLedger keeps the receipts a commit recorded.
 type rowLedger struct {
+	invocation.Recorder
 	recorded []api.InvocationReceipt
-	refuse   error
-}
-
-func (r *rowLedger) Begin(_ context.Context, in invocation.Start) (*api.InvocationReceipt, error) {
-	return &api.InvocationReceipt{ID: uuid.NewString(), Tool: in.ToolName, ToolCallID: in.ToolCallID, Status: api.InvocationStatusRunning}, nil
-}
-
-func (r *rowLedger) Settle(context.Context, string, invocation.Settlement) (*api.InvocationReceipt, error) {
-	return nil, r.refuse
 }
 
 func (r *rowLedger) Record(_ context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
-	if r.refuse != nil {
-		return r.refuse
-	}
 	r.recorded = append(r.recorded, receipt)
 	return nil
 }
-
-func (r *rowLedger) ListSession(context.Context, string) ([]api.InvocationReceipt, error) {
-	return nil, nil
-}
-
-func (r *rowLedger) ListSessionPage(context.Context, string, string, int) (api.InvocationReceiptList, error) {
-	return api.InvocationReceiptList{}, nil
-}
-
-func (r *rowLedger) InterruptRunning(context.Context) (int64, error) { return 0, nil }
 
 // rowHarness commits results through the pipeline a turn uses and keeps what
 // every reader of them was given.
@@ -68,6 +48,8 @@ type rowHarness struct {
 	last     time.Time
 	observed []string
 	rows     []api.Message
+	// sourceRuns counts the verification runs put on record.
+	sourceRuns int
 }
 
 func newRowHarness(t *testing.T, maxBytes int, adjust ...func(*PromptLoopDeps)) *rowHarness {
@@ -95,6 +77,7 @@ func newRowHarness(t *testing.T, maxBytes int, adjust ...func(*PromptLoopDeps)) 
 				h.observed = append(h.observed, content)
 				return tool + "#1", nil
 			},
+			RecordSourceRunEvidence: func(context.Context, string, *api.Session, string, tools.SourceRunCapture) { h.sourceRuns++ },
 			ResolveEvidenceHandleFull: func(_ context.Context, _, _, _ string, size int64) bool {
 				return len(h.observed) > 0 && int64(len(h.observed[len(h.observed)-1])) == size
 			},
@@ -157,12 +140,8 @@ func (h *rowHarness) commit(t *testing.T, out *toolCallOutcome, parallel bool) (
 	return history[len(history)-1], nil
 }
 
-func (h *rowHarness) mustCommit(t *testing.T, tool, content string) api.Message {
-	t.Helper()
-	out := h.outcome(t, tool, content, api.MessageOriginTool, toolCaptures{})
-	shown, err := h.commit(t, &out, false)
-	testutil.FailErr(t, "commit the result", err)
-	return shown
+func (h *rowHarness) reset() {
+	h.observed, h.rows, h.ledger.recorded, h.sourceRuns = nil, nil, nil, 0
 }
 
 // resultText is count bytes of line-addressable text.
@@ -176,6 +155,21 @@ func resultJSON(t *testing.T, count int) string {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"program_id": "program-1", "state": "completed", "status": 0, "stdout": resultText(count), "stderr": ""})
 	testutil.FailErr(t, "encode the result", err)
+	return string(data)
+}
+
+// resultPage is a survey page of entries holding about count bytes.
+func resultPage(t *testing.T, count int) string {
+	t.Helper()
+	entries := []map[string]any{}
+	for i := range max(1, count/80) {
+		entries = append(entries, map[string]any{"path": resultText(40)[:40] + "/" + strconv.Itoa(i), "type": "file"})
+	}
+	data, err := json.Marshal(map[string]any{
+		"results": entries, "offset": 0,
+		"receipt": map[string]any{"tool": "find", "paths_touched": len(entries), "bytes_returned": count, "truncated": false},
+	})
+	testutil.FailErr(t, "encode the page", err)
 	return string(data)
 }
 

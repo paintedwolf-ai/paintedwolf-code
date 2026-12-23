@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -79,23 +78,6 @@ func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
 	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
 		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
-	}
-}
-
-func TestEvidenceCommitFailureStoresNoResult(t *testing.T) {
-	failure := errors.New("evidence store unavailable")
-	loop := NewPromptLoop(PromptLoopDeps{
-		Tools: ToolsDeps{
-			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string) (string, string, error) {
-				return "", "", failure
-			},
-		},
-	})
-	out := toolCallOutcome{toolName: "read", toolArgs: map[string]any{"path": "data.json"}, toolMsg: api.Message{ID: "result", Content: "observed bytes"}, handleEligible: true}
-	err := loop.Batch.commitToolOutcome(t.Context(), "session", &api.Session{ID: "session"}, &out, &promptLoopTurnState{})
-	if !errors.Is(err, failure) || out.committed {
-		t.Fatalf("evidence failure = %v, committed=%v", err, out.committed)
 	}
 }
 

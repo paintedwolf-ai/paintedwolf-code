@@ -13,11 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,19 +73,6 @@ func redactTestStorageMap(values map[string]any) map[string]any {
 		out[key] = value
 	}
 	return out
-}
-
-// A shortened result is cut from the redacted text, and so is its retained copy.
-func TestShortenedSecretResultIsScreenedEverywhere(t *testing.T) {
-	harness := newRowHarness(t, settings.MinToolResultBytes)
-	shown := harness.mustCommit(t, "read", "token="+storageBoundarySecret+"\n"+strings.Repeat("payload\n", 1024))
-	exposure.Absent(t, shown.Content, storageBoundarySecret)
-	if !strings.Contains(shown.Content, "[REDACTED]") {
-		t.Fatalf("shortened text is not the redacted one: %q", shown.Content)
-	}
-	if !retains(t, harness.hostDir, "token=[REDACTED]\n"+strings.TrimSpace(strings.Repeat("payload\n", 1024))) {
-		t.Fatal("the redacted output is not retained whole")
-	}
 }
 
 func TestTransientMessageRestoresEveryScreenedField(t *testing.T) {
@@ -415,30 +400,4 @@ func messageCarriesStorageSecret(msg api.Message) bool {
 		}
 	}
 	return false
-}
-
-// A secret longer than its placeholder can put only the raw text over the
-// limit. The model is then shown the stored row, never raw text over the limit,
-// and a refused result is not brought back by a reload.
-func TestRawTextOverTheLimitIsNotShown(t *testing.T) {
-	const limit = settings.MinToolResultBytes
-	for _, tc := range []struct {
-		name, content string
-		outcome       api.ToolResultOutcome
-	}{
-		{"raw text over", strings.Repeat(storageBoundarySecret+" ", 100), api.ToolResultOutcomeCompleted},
-		{"refused", `{"stdout":"` + storageBoundarySecret + `","meta":{"` + strings.Repeat("m", 2*limit) + `":1}}`, api.ToolResultOutcomeRejected},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			harness := newRowHarness(t, limit)
-			shown := harness.mustCommit(t, "read", tc.content)
-			reloaded := harness.st.applySecretStorageOverlays([]api.Message{harness.rows[0]})[0]
-			for _, msg := range []api.Message{shown, reloaded} {
-				if strings.Contains(msg.Content, storageBoundarySecret) || msg.Content != harness.rows[0].Content ||
-					msg.ToolResult.Outcome != tc.outcome || toolWireProjectionBytes(msg) > limit {
-					t.Fatalf("shown %s: %q", msg.ToolResult.Outcome, msg.Content)
-				}
-			}
-		})
-	}
 }

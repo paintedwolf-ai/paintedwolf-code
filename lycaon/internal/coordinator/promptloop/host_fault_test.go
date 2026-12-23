@@ -20,8 +20,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// refusingRecorder refuses every settlement, as the ledger does for an
-// outcome it cannot record, and answers with the host-fault receipt.
+// refusingRecorder refuses every settlement, as the ledger does for a
+// receipt that is no longer open.
 type refusingRecorder struct {
 	mu    sync.Mutex
 	begun []string
@@ -37,16 +37,8 @@ func (r *refusingRecorder) Begin(_ context.Context, in invocation.Start) (*api.I
 	}, nil
 }
 
-func (r *refusingRecorder) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
-	return nil, &invocation.SettlementRefusedError{
-		ReceiptID: id,
-		Receipt: &api.InvocationReceipt{
-			ID: id, Status: api.InvocationStatusError, Invoked: in.Invoked,
-			Evidence: api.InvocationEvidence{Kind: invocation.EvidenceKindHostFault},
-			Failure:  &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
-		},
-		Violation: errors.New("fixture violation"),
-	}
+func (r *refusingRecorder) Settle(_ context.Context, id string, _ invocation.Settlement) (*api.InvocationReceipt, error) {
+	return nil, &invocation.SettlementRefusedError{ReceiptID: id, Violation: errors.New("fixture violation")}
 }
 
 func (r *refusingRecorder) Record(_ context.Context, _ *sql.Tx, receipt api.InvocationReceipt) error {
@@ -64,8 +56,8 @@ func (r *refusingRecorder) ListSessionPage(context.Context, string, string, int)
 func (r *refusingRecorder) InterruptRunning(context.Context) (int64, error) { return 0, nil }
 
 // A refused settlement ends the turn as a host fault with the transcript whole:
-// the call's result is durable and bound to its host-fault receipt, and the
-// batch's remaining calls settle as not run.
+// the call is answered without its output or a receipt that was never stored,
+// and the batch's remaining calls settle as not run.
 func TestRefusedSettlementEndsTurnAsHostFault(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	var ran []string
@@ -132,8 +124,7 @@ func TestRefusedSettlementEndsTurnAsHostFault(t *testing.T) {
 	if first == nil || first.Outcome != api.ToolResultOutcomeError ||
 		!strings.Contains(first.Content, policycode.InvocationSettlementRefused.String()) ||
 		strings.Contains(first.Content, "Wrote 3 bytes") ||
-		first.Invocation == nil || first.Invocation.Failure == nil ||
-		first.Invocation.Failure.Class != api.FailureClassHostFault {
+		first.Invocation != nil {
 		t.Fatalf("host-fault result = %+v", first)
 	}
 	second := results["second"]

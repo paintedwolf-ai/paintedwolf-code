@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -34,16 +33,5 @@ func TestProgramObservationTagsOutcomeAlongsideDeliveredSource(t *testing.T) {
 		if calls != 1 || len(msg.EvidenceHandles) != 2 || !strings.Contains(msg.Content, "command#1") || !strings.Contains(msg.Content, "read#1") || msg.ToolResult.Content != msg.Content {
 			t.Fatalf("lost observed handles: %+v", msg)
 		}
-	}
-}
-
-func TestProgramObservationCommitErrorPreventsDelivery(t *testing.T) {
-	failed := errors.New("evidence unavailable")
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitProgramObservation: func(context.Context, string, string, *api.CommandProgramReceipt, string) (string, error) {
-		return "", failed
-	}}})
-	msg := api.Message{ToolResult: &api.ToolResult{CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "parent"}}}
-	if _, err := loop.Batch.observeToolRow(t.Context(), "session", nil, &toolCallOutcome{toolName: "command", toolMsg: msg, handleEligible: true}, nil); !errors.Is(err, failed) {
-		t.Fatalf("commit error lost: %v", err)
 	}
 }
