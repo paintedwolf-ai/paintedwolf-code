@@ -7,5 +7,3 @@ const mappedWritersVisible = true
 
 // Both measured file systems, whatever the temporary directory is on.
 var changeFloorTestDirs = []string{"", "/dev/shm"}
-
-const unmeasuredFile = "/proc/self/status"

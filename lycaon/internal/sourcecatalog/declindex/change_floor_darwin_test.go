@@ -6,5 +6,3 @@ package declindex
 const mappedWritersVisible = false
 
 var changeFloorTestDirs = []string{""}
-
-const unmeasuredFile = "/dev/null"

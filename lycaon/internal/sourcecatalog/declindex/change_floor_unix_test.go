@@ -71,11 +71,31 @@ func TestStoredRowsFollowEveryWayOfChangingAFile(t *testing.T) {
 	}
 }
 
+// Only the table of measured file systems may allow a floor: files that have one
+// lose it when the table is empty.
 func TestChangeFloorNeedsAMeasuredFileSystem(t *testing.T) {
-	file, err := os.Open(unmeasuredFile)
-	testutil.FailErr(t, "open", err)
-	defer func() { _ = file.Close() }()
-	if floor, known := defaultChangeFloor(file); known {
-		t.Fatalf("change floor %d on a file system that was not measured", floor)
+	floors := func() []bool {
+		known := make([]bool, len(changeFloorTestDirs))
+		for i, parent := range changeFloorTestDirs {
+			file, err := os.CreateTemp(parent, "change-floor")
+			testutil.FailErr(t, "create file", err)
+			path := file.Name()
+			t.Cleanup(func() { _ = os.Remove(path) })
+			testutil.FailErr(t, "close writer", file.Close())
+			reader, err := os.Open(path)
+			testutil.FailErr(t, "open", err)
+			_, known[i] = defaultChangeFloor(reader)
+			testutil.FailErr(t, "close reader", reader.Close())
+		}
+		return known
+	}
+	if !slices.Contains(floors(), true) {
+		t.Fatal("no change floor on any measured file system")
+	}
+	measured := measuredFileSystems
+	t.Cleanup(func() { measuredFileSystems = measured })
+	measuredFileSystems = nil
+	if slices.Contains(floors(), true) {
+		t.Fatal("change floor on a file system that was not measured")
 	}
 }
