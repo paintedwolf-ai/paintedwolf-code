@@ -62,6 +62,12 @@ Declarations are a federated result kind, `kind:symbol`, found live by a third l
 
 There is no durable symbol index. Content search nominates files, and outline analysis confirms declarations, the same discovery Go to definition uses. Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
 
+## Search utilities in programs
+
+`rg`, `find`, `fzf` and `readtags` in a [command program](tools.md) run in-process over the root-bound source catalog and need no host binary on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` keeps filenames that hold a newline; add `--print0` when the matches go on to `xargs -0`. `readtags --project-tags -p -ne - Name` queries the project's generated declarations; `-t` reads a tags file, or stdin with `-t -`.
+
+`fzf` options that act on the host (listening, clipboard, popup, preview, callbacks, history writes) go through host-owned ports and refuse without a grant. `--listen` on TCP works on macOS, Linux and Windows under the ordinary listen authorization. On a Unix socket it needs Linux's held directory descriptors, and refuses elsewhere with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`.
+
 ## Federation and the store projection
 
 The host federates built-in sources because it is authoritative for roots, sessions, evidence, findings and authorization. Sources return typed candidates with stable identities and local scores; federation merges, ranks, caps and projects them as one generation, and a generation id keeps late pages of an older query out of a newer one. Partial failure is reported beside the results. Den may add client-only destinations but never rewrites host scores.
