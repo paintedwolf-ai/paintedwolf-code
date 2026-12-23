@@ -9,8 +9,9 @@ import (
 
 const (
 	EvidenceHandlePattern = `(?:[a-zA-Z0-9_-]+:)*[a-z_]+#[1-9][0-9]*`
-	// EvidenceCoveragePattern is the path and lines a source-delivery tag states.
-	EvidenceCoveragePattern = `(?:"[^"\n\]]*"|[^\s\],"]+):[0-9]+(?:-[0-9]+)?`
+	// EvidenceCoveragePattern is what a delivery tag states: a path and its lines,
+	// or a record's relation and identity.
+	EvidenceCoveragePattern = `(?:(?:"[^"\n\]]*"|[^\s\],"]+):[0-9]+(?:-[0-9]+)?|[a-z_]+/[^\s\],"]+)`
 
 	OverlayPromoteEventPrefix = "[host:overlay-promote-event]"
 	OverlayRejectEventPrefix  = "[host:overlay-reject-event]"
@@ -87,6 +88,15 @@ func FormatEvidenceCoverage(path string, start, end int) string {
 		return fmt.Sprintf("%s:%d", path, start)
 	}
 	return fmt.Sprintf("%s:%d-%d", path, start, end)
+}
+
+// FormatRecordCoverage states a delivered record's relation and identity. An
+// identity the grammar cannot carry states nothing.
+func FormatRecordCoverage(relation, identity string) string {
+	if relation == "" || identity == "" || strings.ContainsAny(identity, "],\" \t\r\n") {
+		return ""
+	}
+	return relation + "/" + identity
 }
 
 // SplitEvidenceHandleTag preserves the optional leading handle tag.

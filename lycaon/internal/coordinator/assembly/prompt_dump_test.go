@@ -52,7 +52,7 @@ func TestRenderPromptDumpInvestigateFixture(t *testing.T) {
 	if strings.TrimSpace(requestableGuidance) == "" {
 		t.Fatal("requestable tools guidance is empty")
 	}
-	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders:", "  • $fixture — Fixture (session folder)", strings.TrimSpace(requestableGuidance), strings.TrimSpace(summaryGuidance), "excludes device/project skills"} {
+	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders\n", "  • $fixture — Fixture (session folder)", strings.TrimSpace(requestableGuidance), strings.TrimSpace(summaryGuidance), "excludes device/project skills"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in dump:\n%s", want, out)
 		}

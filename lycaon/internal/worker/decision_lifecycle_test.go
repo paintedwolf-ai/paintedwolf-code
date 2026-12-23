@@ -41,7 +41,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			}))
 			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: status, Summary: "Waiting for a decision"})
 			testutil.FailErr(t, "settle worker", err)
-			job, ok := NewSQLServices(database, 1).Queue.Get(jobID)
+			job, ok := NewSQLServices(database, 1).Queue.reads.Get(jobID)
 			if !won || !ok || job.Status != api.WorkerStatusHeld || job.Result == nil || job.Result.Status != "needs_decision" || job.MergeStatus != "" || job.WorkspaceRoot != branch {
 				t.Fatalf("decision lifecycle after reopen: won=%v job=%+v", won, job)
 			}
@@ -61,7 +61,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisions.Store, resolver *SQLDecisionResolver, decision api.WorkerDecisionRequest, held *api.WorkerTask) {
 	t.Helper()
 	ctx := t.Context()
-	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
+	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: queue.reads, Decisions: decisions, Digests: workeroutcomes.NewDigests()})
 	sink := &invariantMockSessions{}
 	bridge := SessionOutcomeBridge{Workers: sink, State: sink, Closure: sink, Results: results}
 	deliver := func(status api.WorkerSummaryStatus, claim *api.WorkerTask) {
@@ -80,7 +80,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	reads := 0
 	results.SetResultNotices(func(ctx context.Context, id string) (map[string]any, int, error) {
 		reads++
-		task, ok := queue.Get(id)
+		task, ok := queue.reads.Get(id)
 		if !ok {
 			t.Fatal("missing worker during observation")
 		}
@@ -94,7 +94,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if reads != 2 || obs.Facts.DecisionPending {
 		t.Fatalf("reads=%d observation=%+v", reads, obs)
 	}
-	resumed, ok := queue.Get(held.ID)
+	resumed, ok := queue.reads.Get(held.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.Result != nil || resumed.WorkspaceRoot != held.WorkspaceRoot {
 		t.Fatalf("answered worker did not resume: %+v", resumed)
 	}
@@ -103,11 +103,11 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	if pending {
 		t.Fatal("answered decision remains pending")
 	}
-	before, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	before, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read pending generation", err)
 	claim, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "reclaim worker", err)
-	after, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
+	after, err := queue.reads.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read claim generation", err)
 	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
 		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)
