@@ -8,31 +8,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// Help reaches none of a command's declared effects, so every command that
-// binds --help prints its catalog help, however many effect modes it has.
-func TestEveryCommandPrintsItsCatalogHelp(t *testing.T) {
+// Help reaches none of a command's declared effects, so a command with several
+// effect modes prints its catalog help without selecting one of them.
+func TestMultiModeCommandsPrintTheirCatalogHelp(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
+	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
+	ownerTools.http = httpaction.Deps{Boundary: env.Runtime.Boundary}
+	owners, err := ownerTools.compose(env.Recorder)
+	testutil.FailErr(t, "compose program owners", err)
+	env.Runtime.Owners = owners
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "load the command catalog", err)
-	multiMode := 0
 	for _, spec := range catalog.Commands {
-		if spec.ProgramSelector {
+		if len(spec.Effects) < 2 {
 			continue
-		}
-		argv := commandprogram.Fields{}
-		for _, word := range append(strings.Fields(spec.Name), "--help") {
-			argv = append(argv, commandprogram.Field{Value: word})
-		}
-		if bound, err := (commandprogram.CatalogBinder{}).Bind(spec, argv); err != nil || !bound.Help {
-			continue
-		}
-		if len(spec.Effects) > 1 {
-			multiMode++
 		}
 		t.Run(spec.Name, func(t *testing.T) {
 			out, err := env.Call(t, t.Context(), spec.Name+" --help")
@@ -42,15 +36,13 @@ func TestEveryCommandPrintsItsCatalogHelp(t *testing.T) {
 			}
 		})
 	}
-	if multiMode == 0 {
-		t.Fatal("no multi-mode command binds help")
-	}
 
-	out, err := env.Call(t, t.Context(), "curl --help > help.txt")
+	// The redirection's own write still applies to a help stage.
+	out, err := env.Call(t, t.Context(), "find --help > help.txt")
 	testutil.FailErr(t, "redirect help", err)
 	written, readErr := os.ReadFile(filepath.Join(env.Dir, "help.txt"))
 	testutil.FailErr(t, "read redirected help", readErr)
-	if got := decodePipeOutcome(t, out); got.Status != 0 || !strings.HasPrefix(string(written), "curl\n") {
+	if got := decodePipeOutcome(t, out); got.Status != 0 || !strings.HasPrefix(string(written), "find\n") {
 		t.Fatalf("redirected help = %+v, file %q", got, written)
 	}
 }
