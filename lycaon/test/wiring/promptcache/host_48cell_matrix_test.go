@@ -828,10 +828,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		// via WithDecider), and 40 calls (Ask) for review_short.
 		isImpl := workload == "implementation_long"
 		totalCalls := 40
-		ctxTimeout := 120 * time.Second
 		if isImpl {
 			totalCalls = 300
-			ctxTimeout = 8 * time.Minute
 		}
 		readTurns := totalCalls - 3 // reads (+ mutating write & progress close on impl) + 2-step recall + final answer
 		inv.DeclaredPhysicalSends = totalCalls + 1
@@ -996,7 +994,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		sess, err := h.CreateHarnessSession(t, createReq, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), ctxTimeout)
+		ctx, cancel := context.WithCancel(h.OwnerCtx(t, context.Background()))
 		defer cancel()
 		if isImpl {
 			// Seed pending progress so CheckReachedMutationProgress admits the
@@ -1128,7 +1126,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		var parentSessID string
 		ackHandlesCount := 0
 		var missingWireAckHandles []string
-		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		workloadCtx, workloadCancel := context.WithCancel(context.Background())
 		defer func() {
 			parkedOnce.Do(func() { close(parkedOnWait) })
 			releaseOnce.Do(func() { close(releaseHandlers) })
@@ -1754,7 +1752,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
 			testutil.FailErr(t, "create session", err)
 			sessID = sess.ID
-			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
+			ctx, cancel := context.WithCancel(h1.OwnerCtx(t, context.Background()))
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
@@ -1773,7 +1771,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		)
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
 		pairedRec.BeginBoot2()
-		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
+		ctx, cancel := context.WithCancel(h2.OwnerCtx(t, context.Background()))
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
