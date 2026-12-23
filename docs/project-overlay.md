@@ -72,6 +72,8 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
 
+A tool rule on `write` covers every call that changes files, whichever tool or command makes the change: an in-place edit, a redirection, a saved result, a commit. The call's declared targets decide, so a call that only reads never matches. A remembered answer for a call that writes one file is kept for that file.
+
 The host reads the file at every decision. A part that tries to grant or loosen (`grants`, an `allow` rule, `never_ask: true`) is refused as `project_fields_forbidden`, and a malformed rule or posture as `invalid_entry`; the rules beside it still apply. Because the file can only tighten, what the host cannot apply fails closed: an unknown posture applies Strict, and an unreadable file (`project_unreadable`) applies Strict with approvals on and none of its rules. The host will not save project approvals over refused parts, so a write never erases what a person wrote.
 
 ### `limits.yaml` — spend tightening only
