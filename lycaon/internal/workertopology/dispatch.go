@@ -86,6 +86,9 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		JobID:           jobID,
 		ExecutionTarget: string(api.ExecutionTargetLocal),
 	}); err != nil {
+		if workerrecords.AdmissionRefused(err) {
+			err = errors.Join(err, r.Queue.WithdrawUnadmitted(context.WithoutCancel(ctx), jobID))
+		}
 		return nil, err
 	}
 	if err := r.Queue.ReleaseAdmitted(ctx, jobID); err != nil {

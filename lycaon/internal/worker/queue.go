@@ -59,6 +59,9 @@ type WorkerQueue interface {
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
+	// WithdrawUnadmitted ends a job whose worker round was refused, without an
+	// outcome of its own.
+	WithdrawUnadmitted(ctx context.Context, id string) error
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
