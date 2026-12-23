@@ -381,7 +381,7 @@ func TestLatestSettledWorkerRounds(t *testing.T) {
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"},
 			},
 		},
-		// Worker w-refused: round 1 partial (next_round=2), round 2 partial (next_refused=results_waiting) -> appears once for round 2.
+		// Worker w-refused: round 1 led to round 2, whose next round was refused, so it appears once.
 		{
 			WorkerRecordID: "w-refused",
 			WorkerHandle:   "impl-3",
