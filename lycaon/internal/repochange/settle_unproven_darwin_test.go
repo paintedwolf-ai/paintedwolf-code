@@ -3,6 +3,7 @@
 package repochange
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/fsnotify/fsevents"
