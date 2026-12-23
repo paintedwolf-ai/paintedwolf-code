@@ -87,6 +87,10 @@ func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification
 	if spec.Name != "sqlite3" || len(fields) == 0 || missingDatabaseNamespace(fields[1:]) {
 		return false
 	}
+	// Help names no database, so the command's own catalog answers it.
+	if bound, err := d.binder.Bind(spec, fields); err == nil && bound.Help {
+		return false
+	}
 	_, device := projectpaths.DeviceDatabaseOperand(d.paths, fields.Values()[1:])
 	return device
 }

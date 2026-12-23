@@ -186,6 +186,20 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 		return res, nil
 	}
+	// Without a clean catalog only a tree walk can list the files, and a
+	// warm-only caller asked for what the store already proves.
+	if req.WarmOnly && !catalogClean {
+		reason := "warm_only_unproven"
+		if proof.valid() {
+			reason = "warm_only_uncovered"
+		}
+		return DeclarationResult{
+			Rows:              []DeclarationRow{},
+			Incomplete:        true,
+			IncompleteReasons: []string{reason},
+			ParserVersion:     parserVersion,
+		}, nil
+	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
 	// so narrower query scopes (e.g. AgentAudience or IncludeHidden=false) never
@@ -224,7 +238,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	} else {
 		treeWalks = 1
 		declTreeWalks.Add(store.rootID, 1)
-		skipRegularLstat := meta.totalFiles == 0 && !req.WarmOnly
+		skipRegularLstat := meta.totalFiles == 0
 		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
 			ctx, osRoot, req.Boundary, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
 		)

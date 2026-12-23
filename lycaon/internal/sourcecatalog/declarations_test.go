@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type stubDeclExtractor struct {
@@ -335,11 +336,32 @@ func TestDeclarationsParserVersionUpgradeDiscardsStaleRows(t *testing.T) {
 	}
 }
 
-func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
+// A warm-only caller has its own live search to fall back on, so it must never
+// wait for a walk of a folder the catalog cannot vouch for.
+func TestDeclarationsWarmOnlyNeverWalksAnUnprovenFolder(t *testing.T) {
 	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r1", Path: rootDir}
-	writeDeclFile(t, rootDir, "bg.go", "DECL function BackgroundSym\n")
+	root := Root{ID: "r-unproven", Path: t.TempDir()}
+	writeDeclFile(t, root.Path, "a.go", "DECL function Held\n")
+	q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: &stubDeclExtractor{version: "test-v1"}}
+	walked, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "fill the inventory", err)
+	if walked.TreeWalks != 1 || len(walked.Rows) != 1 {
+		t.Fatalf("filling = %+v, want one walk and one row", walked)
+	}
+	q.WarmOnly = true
+	walks := workcount.For("catalog_declaration_tree_walks")
+	before := walks.Count(root.ID)
+	held, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+	testutil.FailErr(t, "warm only", err)
+	if !held.Incomplete || len(held.Rows) != 0 || walks.Count(root.ID) != before {
+		t.Fatalf("warm only = %+v, want no answer and no walk", held)
+	}
+}
+
+func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r1")
+	writeDeclFile(t, root.Path, "bg.go", "DECL function BackgroundSym\n")
+	startWatch()
 
 	ctx := t.Context()
 	started := make(chan (<-chan struct{}), 1)
