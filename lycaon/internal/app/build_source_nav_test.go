@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -399,6 +400,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if !ok || coldManifest.Enumerated {
 		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
 	}
+	svc.BeginTurn(writeIn.SessionID, writeIn.TurnID)
 	coldPending, coldOK := svc.Prepare(ctx, writeIn)
 	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
 		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
@@ -445,6 +447,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
 	writeIn.TurnID = "turn-3"
 	writeIn.Observation.InvocationID = "inv-write-3"
+	readySvc.BeginTurn(writeIn.SessionID, writeIn.TurnID)
 	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
 	if !warmOK || !warmPending.HasNote() {
 		t.Fatalf("warm 63-file write must emit complete note, got ok=%v note=%+v",
@@ -466,6 +469,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	captures.InvalidateRoot(rootDir, invalPaths...)
 	writeIn.TurnID = "turn-4"
 	writeIn.Observation.InvocationID = "inv-write-4"
+	readySvc.BeginTurn(writeIn.SessionID, writeIn.TurnID)
 	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
 	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
 		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v",
@@ -522,6 +526,7 @@ func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContex
 	t.Helper()
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
+	readySvc.BeginTurn(writeIn.SessionID, writeIn.TurnID)
 	readyColdPending, readyColdOK := readySvc.Prepare(ctx, writeIn)
 	if !readyColdOK || !readyColdPending.HasNote() || readyColdPending.Note.CoverageComplete {
 		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v",
@@ -537,6 +542,7 @@ func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContex
 	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
 	area := writeIn
 	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: rootID, ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
+	readySvc.BeginTurn(area.SessionID, area.TurnID)
 	other, ok := readySvc.Prepare(ctx, area)
 	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("independent area selection: %+v", other.Note)
@@ -600,6 +606,7 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
 	advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+	pfSvc.BeginSourceNavTurn(sess.ID, "turn-e2e-1")
 	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
 	if !afterFacts.HasCode(policycode.SourceAreaContext) {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
@@ -915,6 +922,7 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			defer release()
 			service := functionalNavigation(t, captures, gated, publisher)
 			defer service.ClearSession(input.SessionID)
+			service.BeginTurn(input.SessionID, input.TurnID)
 			pending, ok := service.Prepare(ctx, input)
 			if !ok || pending.Note.Pointer == "" || pending.Note.CoverageComplete {
 				t.Fatalf("missing cold partial on %s: %+v", reason, pending.Note)
@@ -963,6 +971,7 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
 			service := functionalNavigation(t, captures, provider, publisher)
 			defer service.ClearSession(request.SessionID)
+			service.BeginTurn(request.SessionID, request.TurnID)
 			candidate, ok := service.Prepare(callCtx, request)
 			stats := captures.Stats()
 			switch kind {
@@ -1039,6 +1048,7 @@ func TestEditorCommittedWriteDeliveryAndReach(t *testing.T) {
 		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-write", CallerID: sess.ID, OccurrenceKey: "write", SessionOutputDir: f.OutputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
 	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+	pfSvc.BeginSourceNavTurn(sess.ID, "turn-write")
 	delivered, facts := pfSvc.AfterTool(ctx, sess, "command", map[string]any{"command": cmd}, raw, 1, out.Facts)
 	ptr := reachPointerPattern.FindString(delivered)
 	if !facts.HasCode(policycode.SourceWriteCalls) || ptr == "" {
@@ -1096,10 +1106,12 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 		for _, tc := range cases {
 			t.Run(mode.name+"/"+tc, func(t *testing.T) {
 				var screenHook func(ctx context.Context, sessionID, text string) (string, error)
+				var screened atomic.Bool
 				opts := endToEndSourceNavOptions{
 					disableOutputViews: tc == "output_views_unavailable",
 					useRealDeadline:    true,
 					screenText: func(ctx context.Context, sessionID, text string) (string, error) {
+						screened.Store(true)
 						if screenHook != nil {
 							return screenHook(ctx, sessionID, text)
 						}
@@ -1155,6 +1167,7 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 						Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 					})
 					advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+					pfSvc.BeginSourceNavTurn(sess.ID, "turn-e2e-"+tc)
 					delivered, afterFacts = pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
 					if tc == "eval_expired_during_screen" {
 						time.Sleep(sourcenav.DefaultForegroundBudget + 2*time.Millisecond)
@@ -1162,6 +1175,9 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 					synctest.Wait()
 				})
 
+				if screened.Load() == (tc == "output_views_unavailable") {
+					t.Fatalf("%s/%s: publication reached screening = %v", mode.name, tc, screened.Load())
+				}
 				if reachPointerPattern.FindString(delivered) != "" || strings.Contains(delivered, "@output/reach/") {
 					t.Fatalf("%s/%s leaked false @output/reach/ pointer in delivered note: %q", mode.name, tc, delivered)
 				}
