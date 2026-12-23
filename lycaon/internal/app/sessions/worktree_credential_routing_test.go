@@ -95,6 +95,8 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		ProjectID: testdbseed.DefaultProjectID,
 		Roots:     []sourceledger.RootSpec{{ID: "r1", Path: primary}},
 	}))
+	// Admission does not wait for the watcher, so the watch may still be opening.
+	repochangetest.Watch(t, primary)
 	wantSettle := repochange.SettleUnproven
 	if repochange.PlatformBarrierOrdered {
 		wantSettle = repochange.SettleQuiet
