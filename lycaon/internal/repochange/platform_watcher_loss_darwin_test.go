@@ -23,10 +23,13 @@ func TestFSEventsLossQueuesOneRepair(t *testing.T) {
 	for name, flag := range map[string]fsevents.EventFlags{
 		"must-scan": fsevents.MustScanSubDirs, "kernel-dropped": fsevents.KernelDropped,
 		"user-dropped": fsevents.UserDropped, "wrapped": fsevents.EventIDsWrapped, "root-changed": fsevents.RootChanged,
+		"mount": fsevents.Mount, "unmount": fsevents.Unmount,
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, path := range []string{"/private/elsewhere", "/workspace", "/workspace/file"} {
+			unchanged, opening := unchangedSinceOpening(t)
+			for _, path := range []string{"/private/elsewhere", "/workspace", "/workspace/file", unchanged} {
 				w := newBatchWatcher()
+				w.opening = opening
 				w.enqueueBatch([]fsevents.Event{{Path: path, Flags: flag | fsevents.ItemModified}})
 				requireSingleRepair(t, w)
 			}

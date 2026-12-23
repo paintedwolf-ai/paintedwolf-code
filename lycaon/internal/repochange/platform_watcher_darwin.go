@@ -4,7 +4,6 @@ package repochange
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 const (
@@ -41,15 +41,16 @@ type fseventsStreamPump struct {
 
 // Native streams cover roots recursively and add external metadata trees.
 type fseventsPlatformWatcher struct {
-	root   string
-	events chan fsnotify.Event
-	resync chan struct{}
-	errors chan error
-	done   chan struct{}
-	wake   chan struct{}
-	wg     sync.WaitGroup
-	once   sync.Once
-	addMu  sync.Mutex
+	root    string
+	opening watchOpening
+	events  chan fsnotify.Event
+	resync  chan struct{}
+	errors  chan error
+	done    chan struct{}
+	wake    chan struct{}
+	wg      sync.WaitGroup
+	once    sync.Once
+	addMu   sync.Mutex
 
 	mu           sync.Mutex
 	streamLeases []*descriptors.Lease
@@ -70,6 +71,7 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 	}
 	w := &fseventsPlatformWatcher{
 		root:    root,
+		opening: openingAt(resolved),
 		events:  make(chan fsnotify.Event),
 		resync:  make(chan struct{}),
 		errors:  make(chan error, 1),
