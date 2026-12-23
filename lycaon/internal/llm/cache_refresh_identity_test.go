@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -36,8 +37,10 @@ func newParkedIdentityFixture(t *testing.T) *parkedIdentityFixture {
 	server, mu, bodies := newHostComposedAnthropicSimServer(promptcachesim.NewSimulator(clock), profile, counter)
 	t.Cleanup(server.Close)
 
-	catalog := mustCatalogCloneShipToLocal(t, "providers:\n  - id: parked\n    kind: anthropic\n    base_url: "+server.URL+
-		"\n    api_key_env: \"\"\n    models:\n      - id: "+parkedIdentityModel+"\n"+MinimalShipHTTPRetryYAML)
+	// Each kind keeps its shipped cache policy; without one nothing is parked.
+	catalog := mustTestProviderCatalog(t, CatalogEntry{
+		ID: "parked", Kind: "anthropic", BaseURL: server.URL, Models: []modelinfo.Entry{{ID: parkedIdentityModel}},
+	})
 	credentials := credentialstest.Open(t, filepath.Join(t.TempDir(), "credential-vault.age"))
 	testutil.FailErr(t, "store key", credentials.Set("parked", "fixture-key"))
 	registry, err := fixtureRegistry(t, catalog, credentials, nil)
