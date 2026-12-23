@@ -75,7 +75,7 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		}
 		if err := b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason); err != nil {
 			workerPollerLog.Warn("raise blocked prerequisite", "worker_job_id", p.ConsumerJobID, "error", err)
-			b.forget(p.ConsumerJobID)
+			b.forget(key)
 		}
 	}
 }
@@ -104,8 +104,8 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 	return true
 }
 
-func (b *BlockedPrerequisites) forget(jobID string) {
+func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.raised, jobID)
+	delete(b.raised, key)
 }
