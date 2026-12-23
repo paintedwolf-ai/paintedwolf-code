@@ -2664,20 +2664,22 @@ const recordWorkerStopRequested = `-- name: RecordWorkerStopRequested :execrows
 UPDATE workers
 SET stop_requested_at = COALESCE(stop_requested_at, ?1),
     stop_requested_seq = next_message_seq - 1,
-    stopped_by_coordinator = 1,
+    stopped_by_coordinator = MAX(stopped_by_coordinator, CAST(?2 AS INTEGER)),
     updated_at = ?1
-WHERE id = ?2 AND closed_at IS NULL
+WHERE id = ?3 AND closed_at IS NULL
 `
 
 type RecordWorkerStopRequestedParams struct {
-	RequestedAt string `json:"requested_at"`
-	ID          string `json:"id"`
+	RequestedAt   string `json:"requested_at"`
+	ByCoordinator int64  `json:"by_coordinator"`
+	ID            string `json:"id"`
 }
 
-// A coordinator stop always advances stop_requested_seq to the current message
+// A stop of the worker always advances stop_requested_seq to the current message
 // sequence so an instruction sent before this stop does not restart the worker.
+// A person's stop leaves a stop the coordinator already asked for as its own.
 func (q *Queries) RecordWorkerStopRequested(ctx context.Context, arg RecordWorkerStopRequestedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.ID)
+	result, err := q.db.ExecContext(ctx, recordWorkerStopRequested, arg.RequestedAt, arg.ByCoordinator, arg.ID)
 	if err != nil {
 		return 0, err
 	}
