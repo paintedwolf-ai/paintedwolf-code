@@ -64,6 +64,20 @@ type packReadObserverWorkers struct {
 
 	mu              sync.Mutex
 	onGetBatchEnter func(batchID string)
+	dispatched      chan string
+}
+
+func (w *packReadObserverWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	unit, err := w.TopologyWorkers.DispatchUnit(ctx, batchID, unitID)
+	if err == nil {
+		w.dispatched <- batchID
+	}
+	return unit, err
+}
+
+type packOutcome struct {
+	res *orchestration.RunResult
+	err error
 }
 
 func (w *packReadObserverWorkers) GetBatch(ctx context.Context, batchID string) (*orchestration.TopologyBatch, error) {
@@ -85,7 +99,7 @@ func newStoragePackFixture(t *testing.T, name, sessionID string) (*db.Store, *wo
 	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
 	iq := &packInterceptQueue{WorkerQueue: sqlQueue}
 	rt := workertopology.New(records, iq)
-	obs := &packReadObserverWorkers{TopologyWorkers: rt}
+	obs := &packReadObserverWorkers{TopologyWorkers: rt, dispatched: make(chan string, 2)}
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
 		Workers: obs,
 		Agents:  orchestrationtest.Registry(t),
@@ -95,8 +109,9 @@ func newStoragePackFixture(t *testing.T, name, sessionID string) (*db.Store, *wo
 
 func storagePackSpec(count int, strategy orchestration.MergeStrategy) orchestration.TopologySpec {
 	return orchestration.TopologySpec{
-		Pattern: orchestration.TopologyPack,
-		Task:    "storage-backed pack abort verification",
+		Pattern:       orchestration.TopologyPack,
+		Task:          "storage-backed pack abort verification",
+		WorkspaceMode: orchestration.WorkspaceShared,
 		Pack: &orchestration.PackSpec{
 			Count:         count,
 			MergeStrategy: strategy,
@@ -104,32 +119,21 @@ func storagePackSpec(count int, strategy orchestration.MergeStrategy) orchestrat
 	}
 }
 
-func waitForBatchAndDispatchedUnits(t *testing.T, ctx context.Context, rt *workertopology.Runtime, sessionID string, wantUnits int) (string, []orchestration.TopologyUnit) {
+// awaitDispatchedPack returns once both probes are admitted, or fails with the
+// run's own outcome if it ends first.
+func awaitDispatchedPack(t *testing.T, rt *workertopology.Runtime, obs *packReadObserverWorkers, runDone <-chan packOutcome) (string, []orchestration.TopologyUnit) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		batchID, ok, err := rt.BatchBySession(ctx, sessionID)
-		testutil.FailErr(t, "BatchBySession", err)
-		if ok {
-			units, lErr := rt.ListUnits(ctx, batchID)
-			testutil.FailErr(t, "ListUnits", lErr)
-			if len(units) == wantUnits {
-				allDispatched := true
-				for _, u := range units {
-					if u.JobID == "" {
-						allDispatched = false
-						break
-					}
-				}
-				if allDispatched {
-					return batchID, units
-				}
-			}
+	var batchID string
+	for range cap(obs.dispatched) {
+		select {
+		case batchID = <-obs.dispatched:
+		case outcome := <-runDone:
+			t.Fatalf("pack ended before both probes were dispatched: %+v, %v", outcome.res, outcome.err)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %d dispatched pack units", wantUnits)
-	return "", nil
+	units, err := rt.ListUnits(t.Context(), batchID)
+	testutil.FailErr(t, "ListUnits", err)
+	return batchID, units
 }
 
 func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
@@ -137,10 +141,6 @@ func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
 	const sessionID = "coord-pack-mid-abort-race"
 	_, sqlQueue, iq, obs, rt, orch, projectDir := newStoragePackFixture(t, "pack-mid-abort-race", sessionID)
 
-	type packOutcome struct {
-		res *orchestration.RunResult
-		err error
-	}
 	runDone := make(chan packOutcome, 1)
 	go func() {
 		res, err := orch.Run(ctx, orchestration.RunRequest{
@@ -151,7 +151,7 @@ func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
 		runDone <- packOutcome{res: res, err: err}
 	}()
 
-	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+	batchID, units := awaitDispatchedPack(t, rt, obs, runDone)
 
 	// Settle probe-0 legitimately with a usable answer; leave probe-1 open.
 	claimed, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
@@ -208,8 +208,8 @@ func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
 		cancelHookFired.Do(func() {
 			select {
 			case <-packEnteredGetBatch:
-			case <-time.After(5 * time.Second):
-				t.Errorf("timed out waiting for runPack to enter GetBatch during CancelTransition")
+			case <-ctx.Done():
+				t.Error("test ended before the pack read its batch during CancelTransition")
 			}
 		})
 	}
@@ -242,12 +242,8 @@ func TestPackAbortStorageExcludesMergeWhenPackReadsMidAbort(t *testing.T) {
 func TestPackAbortStorageWithMixedCompletedAndNeedsDecisionExcludesMerge(t *testing.T) {
 	ctx := t.Context()
 	const sessionID = "coord-pack-mixed-needs-decision"
-	sqlDB, sqlQueue, _, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-mixed-needs-decision", sessionID)
+	sqlDB, sqlQueue, _, obs, rt, orch, projectDir := newStoragePackFixture(t, "pack-mixed-needs-decision", sessionID)
 
-	type packOutcome struct {
-		res *orchestration.RunResult
-		err error
-	}
 	runDone := make(chan packOutcome, 1)
 	go func() {
 		res, err := orch.Run(ctx, orchestration.RunRequest{
@@ -258,7 +254,7 @@ func TestPackAbortStorageWithMixedCompletedAndNeedsDecisionExcludesMerge(t *test
 		runDone <- packOutcome{res: res, err: err}
 	}()
 
-	batchID, _ := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+	batchID, _ := awaitDispatchedPack(t, rt, obs, runDone)
 
 	// Settle first claimed job as complete ("usable leg"), second atomically as
 	// stored complete+needs_decision so settleUnits never observes a transient
@@ -309,12 +305,8 @@ func TestPackAbortStorageWithMixedCompletedAndNeedsDecisionExcludesMerge(t *test
 func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T) {
 	ctx := t.Context()
 	const sessionID = "coord-pack-legit-complete-wins"
-	_, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-legit-complete-wins", sessionID)
+	_, sqlQueue, iq, obs, rt, orch, projectDir := newStoragePackFixture(t, "pack-legit-complete-wins", sessionID)
 
-	type packOutcome struct {
-		res *orchestration.RunResult
-		err error
-	}
 	runDone := make(chan packOutcome, 1)
 	go func() {
 		res, err := orch.Run(ctx, orchestration.RunRequest{
@@ -325,7 +317,7 @@ func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T)
 		runDone <- packOutcome{res: res, err: err}
 	}()
 
-	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+	batchID, units := awaitDispatchedPack(t, rt, obs, runDone)
 
 	// Complete probe-0 before cancel starts.
 	c1, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
@@ -387,12 +379,8 @@ func TestPackAbortStoragePreservesLegitimateCompletionThatWonFirst(t *testing.T)
 func TestPackAbortStorageRecoversAfterLostCancelAckAndExcludesMerge(t *testing.T) {
 	ctx := t.Context()
 	const sessionID = "coord-pack-lost-cancel-ack"
-	sqlDB, sqlQueue, iq, _, rt, orch, projectDir := newStoragePackFixture(t, "pack-lost-cancel-ack", sessionID)
+	sqlDB, sqlQueue, iq, obs, rt, orch, projectDir := newStoragePackFixture(t, "pack-lost-cancel-ack", sessionID)
 
-	type packOutcome struct {
-		res *orchestration.RunResult
-		err error
-	}
 	runDone := make(chan packOutcome, 1)
 	go func() {
 		res, err := orch.Run(ctx, orchestration.RunRequest{
@@ -403,7 +391,7 @@ func TestPackAbortStorageRecoversAfterLostCancelAckAndExcludesMerge(t *testing.T
 		runDone <- packOutcome{res: res, err: err}
 	}()
 
-	batchID, units := waitForBatchAndDispatchedUnits(t, ctx, rt, sessionID, 2)
+	batchID, units := awaitDispatchedPack(t, rt, obs, runDone)
 
 	// Settle probe-0 legitimately; leave probe-1 open.
 	c1, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
