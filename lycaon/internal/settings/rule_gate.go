@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -64,7 +65,8 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 	verdict, decision := gate.Evaluate(facts, cfg.Posture)
 	res := &hitl.ApprovalResult{DetectionCitation: citation}
 	matches := approvalRuleMatches(matchedRules, commandTextForAction(action))
-	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, citation, matches) {
+	reviewed := hitl.CurrentActionReviewCovers(action, decision, citation, matches) && !pathRuleAsksAboutChange(layers, action)
+	if verdict != gate.Ask || reviewed {
 		return res, nil
 	}
 	res.Decision = decision
@@ -101,6 +103,18 @@ func approvalRuleMatches(rules []ApprovalRule, command string) []hitl.ApprovalRu
 		out = append(out, match)
 	}
 	return out
+}
+
+// pathRuleAsksAboutChange reports a path ask rule matching a prepared file
+// change. Approval of the call that prepared it did not name this file.
+func pathRuleAsksAboutChange(layers ApprovalRuleLayers, action hitl.ProposedAction) bool {
+	if len(action.Mutations.FileChanges) == 0 {
+		return false
+	}
+	asks := func(rule ApprovalRule) bool {
+		return rule.Category == ApprovalCategoryPath && rule.Effect == ApprovalEffectAsk && ruleMatches(rule, action)
+	}
+	return slices.ContainsFunc(layers.Device, asks) || slices.ContainsFunc(layers.Project, asks)
 }
 
 // hostResourceAskPending reports an uncovered host-resource ask.
@@ -343,7 +357,8 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
 		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry) ||
+			operationInClass(action, strings.TrimSpace(r.Pattern))
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -380,22 +395,7 @@ func matchToolPattern(pattern, tool string) bool {
 	if pattern == tool {
 		return true
 	}
-	if matchGlob(pattern, tool) {
-		return true
-	}
-	return matchToolClass(pattern, tool)
-}
-
-// ToolClassWrite is the approval-rule pattern naming every tool that writes a
-// declared path. Membership is the catalog's mutates_path axis.
-const ToolClassWrite = "write"
-
-// matchToolClass resolves catalog-defined tool classes.
-func matchToolClass(pattern, tool string) bool {
-	if pattern == ToolClassWrite {
-		return IsPathMutatingTool(tool)
-	}
-	return false
+	return matchGlob(pattern, tool)
 }
 
 // matchGlob supports recursive path patterns.
@@ -406,23 +406,13 @@ func matchGlob(pattern, value string) bool {
 	return pathglob.Match(pattern, value)
 }
 
-// Tools omitted from pathMutatingSet are treated as read-only.
-var pathMutatingSet = tierSet(pathMutatingTools)
-
-// IsPathMutatingTool reports whether a tool writes a path its own arguments
-// declare.
-func IsPathMutatingTool(tool string) bool {
-	_, ok := pathMutatingSet[strings.TrimSpace(tool)]
-	return ok
-}
-
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
 func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
 	if IsCommandToolName(action.Invocation.RegistryTool()) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
-	write := IsPathMutatingTool(action.Invocation.Tool)
+	write := action.Invocation.Writes()
 	for i, f := range action.Invocation.Files {
 		pathWrite := write
 		if action.Invocation.NativePathTargets != nil && i < len(action.Invocation.NativePathTargets) {

@@ -568,7 +568,7 @@ func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session
 	return toolName == "write" && s.writeVisible
 }
 
-func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
+func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _, _ string) bool {
 	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
 }
 

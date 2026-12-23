@@ -148,26 +148,4 @@ var (
 		"view_image",
 		"view_video",
 	}
-
-	// Declared write targets undergo protected-sink checks.
-	pathMutatingTools = []string{
-		"capture_page",
-		"chmod",
-		"chown",
-		"content_apply",
-		"copy",
-		"delete",
-		"extract_archive",
-		"git_checkout",
-		"git_commit",
-		"git_merge",
-		"git_restore",
-		"git_stash",
-		"http_request",
-		"mkdir",
-		"move",
-		"render_view",
-		"restore_version",
-		"write",
-	}
 )

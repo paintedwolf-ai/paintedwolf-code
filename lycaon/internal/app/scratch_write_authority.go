@@ -61,7 +61,7 @@ func (a scratchWriteAuthority) authorize(ctx context.Context, sessionID string, 
 		}
 		profileID = resolved
 	}
-	if !toolpolicy.IsScratchWriteAllowed(ctx, a.policy, sess, profileID) {
+	if !toolpolicy.IsScratchWriteAllowed(ctx, a.policy, sess, profileID, dest.DisplayPath) {
 		return scratchexport.ErrWriteNotAuthorized
 	}
 	if sess.IsWorkerChild() {

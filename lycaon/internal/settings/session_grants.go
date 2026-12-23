@@ -258,7 +258,9 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		return pathGrantCoversAction(grant, action)
 	}
 	if rule.Category == ApprovalCategoryTool {
-		return rule.Pattern != "" && rule.Pattern == strings.TrimSpace(action.Invocation.Tool)
+		// A tool grant names no file, so a call that names the file it writes is
+		// asked about by that path.
+		return rule.Pattern != "" && rule.Pattern == strings.TrimSpace(action.Invocation.Tool) && !action.Invocation.DeclaresWriteTarget()
 	}
 	if rule.Category == ApprovalCategoryCommand {
 		return rule.Pattern == CommandTextFromActionArgs(action.Invocation.Args)
@@ -314,9 +316,15 @@ func pathGrantCoversAction(grant hitl.ApprovalGrant, action hitl.ProposedAction)
 		}
 		files, root = action.Invocation.ResolvedFiles, ""
 	}
-	for _, file := range files {
+	targets := action.Invocation.NativePathTargets
+	for i, file := range files {
 		if action.Invocation.ResolvedFiles != nil && !filepath.IsAbs(file) {
 			return false
+		}
+		// The folder a call named answers for the files it creates there.
+		if i < len(targets) && targets[i].Folder != "" &&
+			pathgrant.CoversCanonicalTarget(pGrant, resolveGrantPath(targets[i].Folder, action.Scope.ProjectDir), reqAccess) {
+			continue
 		}
 		target := resolveGrantPath(file, root)
 		if !pathgrant.CoversCanonicalTarget(pGrant, target, reqAccess) {

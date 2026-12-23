@@ -161,6 +161,11 @@ func TestSaveAsDestinationIsAWriteTargetForEveryProducer(t *testing.T) {
 			if !slices.Contains(targets, want) {
 				t.Errorf("%s %v: targets = %+v, want %+v", name, args, targets, want)
 			}
+			// The location review reads the targets alone, so no other file may hide
+			// behind them; a command's streams are reviewed at the stages it runs.
+			if len(files) > len(targets) && !toolcontract.IsClass(name, toolcontract.ClassCommandSurface) {
+				t.Errorf("%s %v: files %v are missing from targets %+v", name, args, files, targets)
+			}
 			if len(files) < len(targets) {
 				t.Fatalf("%s %v: files %v omit targets %+v", name, args, files, targets)
 			}

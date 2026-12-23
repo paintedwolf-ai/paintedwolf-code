@@ -40,7 +40,7 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		return ApprovalRule{Category: ApprovalCategoryHost, Pattern: hostscope.Pattern(host)}
 	case IsCommandToolName(tool):
 		return ApprovalRule{Category: ApprovalCategoryCommand, Pattern: CommandTextFromActionArgs(action.Invocation.Args)}
-	case isPathScopedTool(tool):
+	case isPathScopedTool(tool) || action.Invocation.DeclaresWriteTarget():
 		files := action.Invocation.Files
 		if action.Invocation.ResolvedFiles != nil {
 			if len(action.Invocation.ResolvedFiles) != len(files) {
@@ -113,9 +113,11 @@ func exactPathScope(files []string) string {
 	if len(files) == 0 {
 		return ""
 	}
-	if len(files) == 1 {
-		return filepath.ToSlash(strings.TrimSpace(files[0]))
+	for _, file := range files[1:] {
+		if strings.TrimSpace(file) != strings.TrimSpace(files[0]) {
+			// Multi-file actions remain exact-action approvals.
+			return ""
+		}
 	}
-	// Multi-file actions remain exact-action approvals.
-	return ""
+	return filepath.ToSlash(strings.TrimSpace(files[0]))
 }

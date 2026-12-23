@@ -47,19 +47,20 @@ func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, tool
 // surface admit scratch writes under both profile/surface policy and session
 // rules.
 type ScratchWriteAuthority interface {
-	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool
+	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID, destination string) bool
 }
 
 // IsScratchWriteAllowed resolves whether sess and profileID (with any
 // coordinator surface carried on ctx) are authorized to write session scratch
-// exports. Fails closed (returns false) when eng is nil or does not implement
-// ScratchWriteAuthority.
-func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
+// exports. destination is the file a save names, for the project's rules; it is
+// empty while only the offer is decided. Fails closed (returns false) when eng
+// is nil or does not implement ScratchWriteAuthority.
+func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID, destination string) bool {
 	auth, ok := eng.(ScratchWriteAuthority)
 	if !ok || auth == nil {
 		return false
 	}
-	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
+	return auth.IsScratchWriteAllowed(ctx, sess, profileID, destination)
 }
 
 // NativeOperationRuleEvaluator evaluates project rules for a reached native effect operation.
@@ -234,7 +235,11 @@ func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, tool
 	if e == nil || sess == nil {
 		return false
 	}
-	_, outcome, err := e.checkInvocation(ctx, sess, toolName, nil, func() (policyFacts, error) {
+	return e.admitsOperation(ctx, sess, toolName, nil)
+}
+
+func (e *engine) admitsOperation(ctx context.Context, sess *api.Session, toolName string, args map[string]any) bool {
+	_, outcome, err := e.checkInvocation(ctx, sess, toolName, args, func() (policyFacts, error) {
 		return capturePolicyFacts(ctx, e.deps, sess)
 	})
 	return err == nil && (outcome == nil || outcome.Allowed)
@@ -243,7 +248,7 @@ func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, tool
 // IsScratchWriteAllowed checks both profile/surface scratch write authority
 // (command mutation effect AND no explicit write denial) and session-level
 // operation visibility. Fails closed on missing lister or unresolved policy.
-func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID, destination string) bool {
 	if e == nil || sess == nil || sess.Mode != api.SessionModeAgent || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
 		return false
 	}
@@ -263,7 +268,11 @@ func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, p
 	if !source.ProfileScratchWriteAllowed(ctx, filter) {
 		return false
 	}
-	return e.IsOperationVisible(ctx, sess, "write")
+	var args map[string]any
+	if destination != "" {
+		args = map[string]any{"path": destination}
+	}
+	return e.admitsOperation(ctx, sess, "write", args)
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

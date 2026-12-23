@@ -1,8 +1,12 @@
 package composition
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +38,19 @@ type PersistRequest struct {
 	Trigger        string
 	SessionPosture api.SessionPosture
 	CreatedBy      workflowdrafts.Actor
+	// Review decides on the prepared file before anything is created. A person
+	// who persists directly has already decided.
+	Review func(ctx context.Context, file PersistFile) error
+}
+
+// PersistFile is the exact replacement a persist is about to publish.
+type PersistFile struct {
+	// Rel is relative to the project folder.
+	Rel    string
+	Before []byte
+	// Exists tells an empty file from an absent one.
+	Exists bool
+	After  []byte
 }
 
 // PersistResult is a successful persist outcome.
@@ -157,6 +174,16 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 		return nil, &ComposeValidationFailed{Errors: issues}
 	}
 	overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
+	location := fseffect.Location{Root: projectDir, Rel: path}
+	before, exists, err := readPublished(location)
+	if err != nil {
+		return nil, err
+	}
+	if req.Review != nil {
+		if err := req.Review(ctx, PersistFile{Rel: path, Before: before, Exists: exists, After: []byte(yamlOut)}); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(overlayDir, 0o750); err != nil {
 		return nil, err
 	}
@@ -165,6 +192,16 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 		Source:   strings.NewReader(yamlOut),
 		Mode:     0o600,
 		DirMode:  0o750,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			current, stillExists, err := readPublished(location)
+			if err != nil {
+				return err
+			}
+			if stillExists != exists || !bytes.Equal(current, before) {
+				return fmt.Errorf("%s changed while the workflow was being reviewed", path)
+			}
+			return nil
+		},
 	}); err != nil {
 		return nil, err
 	}
@@ -177,6 +214,19 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 		Path:    path,
 		Summary: summary,
 	}, nil
+}
+
+func readPublished(location fseffect.Location) ([]byte, bool, error) {
+	file, err := fseffect.OpenRead(location)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(file)
+	return raw, true, err
 }
 
 func (p *Persister) checkApproval(req PersistRequest) error {

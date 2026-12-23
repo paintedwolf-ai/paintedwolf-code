@@ -47,6 +47,9 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			return nil
 		}
 		confReq := e.actionConfineRequest(ctx, tc)
+		// The person reviewed the call before its approval granted this file access.
+		reviewed := tc
+		reviewed.Files.ApprovedFileAccess = nil
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				NativeInputs: tc.Invocation.NativeInputs,
@@ -55,9 +58,12 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				Tool:               tool,
 				EntryTool:          tc.Invocation.EntryTool,
 				CatalogOperation:   hitl.CatalogOperationFor(tc.Invocation.NativeOperation),
+				OperationWrites:    hitl.OperationWritesFor(tc.Invocation.NativeOperation),
 				Args:               args,
 				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
+				// A reason already answered for this call is not asked again for its files.
+				CurrentActionReview: reviewed.CurrentActionReview(args, e.actionConfineRequest(ctx, reviewed)),
 			},
 			Scope: hitl.ActionScope{
 				ProjectID:          tc.Identity.ProjectID,
@@ -79,7 +85,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				if path != "" && !files[path] {
 					files[path] = true
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true, Folder: change.Folder})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
 				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
