@@ -71,6 +71,9 @@ type PublishRequest struct {
 // occurrence in one session always has the same path, so a caller can record
 // what is known about the file before it exists.
 func (r PublishRequest) ResultPath() (string, error) {
+	if strings.TrimSpace(r.SessionID) == "" || strings.TrimSpace(r.OccurrenceKey) == "" {
+		return "", fmt.Errorf("%w: a result path needs a session and an occurrence", ErrOutputViewUnavailable)
+	}
 	ext, err := extensionForRepresentation(r.Representation, r.Complete)
 	if err != nil {
 		return "", err
