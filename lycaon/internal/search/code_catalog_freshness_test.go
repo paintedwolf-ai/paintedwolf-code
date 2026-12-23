@@ -226,7 +226,7 @@ func TestResolveSearchCodeGenerationFailsClosedAcrossAllNonQuietSettleStatuses(t
 		)
 		if err != nil {
 			// Awaiting the invalidated refresh is valid; open once ready.
-			if err != errCodeCatalogWarming {
+			if !errors.Is(err, errCodeCatalogWarming) {
 				t.Fatalf("status %d resolveSearchCodeGenerationWith: %v", status, err)
 			}
 			testutil.FailErr(t, "await invalidated refresh", catalogtest.AwaitIndex(ctx, catalog, root.ProjectID,
