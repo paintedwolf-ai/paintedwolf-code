@@ -188,7 +188,6 @@ func bodyDecidesLoopback(body *ast.BlockStmt) bool {
 var confinementProducers = []invariants.Exemption{
 	{Key: "internal/tools/native/command/command_exec.go", Reason: "commandConfineRoots(tctx, extraWriteRoots): host-selected root, attached roots and the approved chat write-root overlay"},
 	{Key: "internal/tools/native/terminal/session_open.go", Reason: "tools.ConfineRootsForAction(tctx): host provenance only"},
-	{Key: "internal/tools/safecmd/safecmd.go", Reason: "Confine(roots) wrapper; callers supply session roots"},
 	{Key: "internal/mcp/connector.go", Reason: "stdioConfinement(roots): server spawn roots from the session, never from tool arguments"},
 	{Key: "internal/scan/bundled_confinement.go", Reason: "bundled OpenGrep: project read-only plus the exact host output root, network denied, mandatory application"},
 	{Key: "internal/confine/confine.go", Reason: "DefaultConfinement and the profile builders themselves"},
@@ -237,7 +236,6 @@ var confinement = []invariants.Invariant{{
 		confinementTargets := []invariants.Identity{
 			{Pkg: "github.com/lycaon/lycaon/internal/confine", Name: "DefaultConfinement"},
 			{Pkg: "github.com/lycaon/lycaon/internal/mcp", Name: "stdioConfinement"},
-			{Pkg: "github.com/lycaon/lycaon/internal/tools/safecmd", Name: "Confine"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			produces := false

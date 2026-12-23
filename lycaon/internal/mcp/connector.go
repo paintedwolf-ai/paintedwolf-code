@@ -14,7 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/version"
 )
 
@@ -226,7 +226,7 @@ func stdioConfinement(roots []string) (*confine.Confinement, bool) {
 		return nil, false
 	}
 	// Preserve the configured network posture.
-	if c, ok := safecmd.Confine(clean); ok && c != nil {
+	if c, ok := confine.DefaultConfinement(hitl.ActionConfineRequest(hitl.ActionConfineInputs{Roots: clean})); ok && c != nil {
 		return c, true
 	}
 	c := &confine.Confinement{Roots: clean, Network: confine.NetworkDeny}

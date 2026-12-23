@@ -96,10 +96,3 @@ func TestShapePatchesCoverage(t *testing.T) {
 		t.Fatalf("coverage = %#v", got)
 	}
 }
-
-func TestConfineDelegates(t *testing.T) {
-	c, ok := Confine(nil)
-	if ok || c != nil {
-		t.Fatalf("empty roots: got (%v, %v), want (nil, false)", c, ok)
-	}
-}
