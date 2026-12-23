@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestRunReportsUnreachableFunctionsKeysAndTables(t *testing.T) {
+func TestRunReportsUnreachableDeclarationsKeysAndTables(t *testing.T) {
 	dir, err := filepath.Abs("testdata/fixture")
 	testutil.FailErr(t, "filepath.Abs failed", err)
 	got, err := reach.Run(reach.Config{
@@ -30,10 +30,14 @@ func TestRunReportsUnreachableFunctionsKeysAndTables(t *testing.T) {
 	}
 	want := []string{
 		"dead-func example.com/fixture/store.WithTenant",
+		"dead-func example.com/fixture/store.liveRepo.Stats",
 		"dead-func example.com/fixture/store.memoryRepo.Extra",
 		"dead-func example.com/fixture/store.unusedLinux@platform_darwin.go",
 		"dead-func example.com/fixture/store.unusedLinux@platform_linux.go",
 		"dead-func example.com/fixture/orphan.Unused",
+		"unused-declaration example.com/fixture/orphan.Limit",
+		"unused-declaration example.com/fixture/store.memoryRepo",
+		"unused-declaration example.com/fixture/store.tenantLimit",
 		"unset-context-key example.com/fixture/store.tenantKey",
 		"write-only-table audit",
 		"write-only-table events",

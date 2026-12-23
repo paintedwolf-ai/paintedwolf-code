@@ -1,5 +1,5 @@
-// Package reach finds production code no shipped program reaches: functions,
-// context keys read but never set, and tables nothing reads.
+// Package reach finds production code no shipped program reaches: functions and
+// other declarations, context keys read but never set, and tables nothing reads.
 //
 // A program is loaded once per target GOOS without tests. A function is dead
 // only when every GOOS that compiles it leaves it unreachable from the roots.
@@ -20,7 +20,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/archlint"
 
-	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
@@ -67,6 +66,8 @@ type pass struct {
 	keysSet   map[string]bool
 	keysRead  map[string]archlint.Finding
 	embedded  map[types.Object]string // //go:embed variables → their file's text
+	declared  map[string]archlint.Finding
+	used      map[string]bool
 	product   productFlow
 	config    configFlow
 }
@@ -91,6 +92,7 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 	}
 	out := deadFuncs(passes)
 	out = append(out, unsetKeys(passes)...)
+	out = append(out, unusedDeclarations(passes)...)
 	if (cfg.Emitters != nil || cfg.ConfigFields) && len(cfg.Product) == 0 {
 		return nil, fmt.Errorf("reach: product checks need product roots")
 	}
@@ -209,7 +211,7 @@ func load(cfg Config, root archlint.Root, goos string) (*pass, error) {
 		}
 	})
 	prog.Build()
-	res := rta.Analyze(roots, false)
+	res := reachedFrom(prog, roots)
 
 	p := &pass{
 		compiled:  map[string]archlint.Finding{},
@@ -218,13 +220,15 @@ func load(cfg Config, root archlint.Root, goos string) (*pass, error) {
 		keysSet:   map[string]bool{},
 		keysRead:  map[string]archlint.Finding{},
 		embedded:  embeddedStrings(initial),
+		declared:  map[string]archlint.Finding{},
+		used:      map[string]bool{},
 	}
 	if len(cfg.Product) > 0 {
 		productRoots, err := productMains(lc, pkgs, cfg.Product)
 		if err != nil {
 			return nil, err
 		}
-		productRes := rta.Analyze(productRoots, false)
+		productRes := reachedFrom(prog, productRoots)
 		p.product = scanProduct(prog, productRes, cfg, root)
 		if cfg.ConfigFields {
 			p.config = scanConfig(prog, productRes, cfg, root)
@@ -237,6 +241,7 @@ func load(cfg Config, root archlint.Root, goos string) (*pass, error) {
 		}
 		scanFunction(prog.Fset, fn, cfg, root, p)
 	}
+	scanDeclarations(prog, initial, cfg, root, reachablePos, p)
 	liveIfaceMethods := reachableInterfaceMethods(prog.Fset, repoInterfaces, &res.RuntimeTypes, reachablePos)
 	for _, s := range sources {
 		if isMarkerMethod(s.fn, interfaces[s.fn.Pkg.Pkg]) {
