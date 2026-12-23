@@ -54,6 +54,8 @@ func (v prefixView) Files(ctx context.Context, reads graph.Reads) ([]graph.File,
 	return all, nil
 }
 
+func (v prefixView) Lists(string) bool { return true }
+
 func (v prefixView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
 	all, err := v.workspace.Files(ctx, reads)
 	if err != nil {

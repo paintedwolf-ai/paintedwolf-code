@@ -31,7 +31,7 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 		if state.RootID != v.Root.ID || state.ID == "" || !fs.ValidPath(state.Path) || strings.Contains(state.Path, "\\") {
 			return graph.ErrRevoked
 		}
-		if !v.acceptsSource(state.Path) {
+		if !v.mayHoldSource(state.Path) {
 			return nil
 		}
 		if _, seen := drafts[state.Path]; seen {
@@ -46,27 +46,14 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 	return drafts, err
 }
 
-func (v *DatabaseView) admitsPath(name string) bool {
-	if !fs.ValidPath(name) || name == "." || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") || strings.Contains(name, "\\") {
-		return false
-	}
-	for i, r := range name {
-		if r == '/' && v.Scope.Filter != nil && !v.Scope.Filter(name[:i], true) {
-			return false
-		}
-	}
-	if v.Scope.Filter != nil && !v.Scope.Filter(name, false) || !v.ignored.AdmitPath(name, false) {
-		return false
-	}
-	return true
-}
-func (v *DatabaseView) acceptsSource(name string) bool {
-	return v.admitsPath(name) && v.reads(name)
+// mayHoldSource keeps unsaved text whose language only the text can tell.
+func (v *DatabaseView) mayHoldSource(name string) bool {
+	return v.readable(name, false) && (v.reads(name) || filekind.GrammarForPath(name) == nil)
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {
 	abs := filepath.Join(v.Root.Path, filepath.FromSlash(name))
-	source := databaseCapture{file: graph.File{Path: name, Lang: filekind.LanguageForPath(name)}}
+	var source databaseCapture
 	if draft.ID == "" {
 		if v.Capture == nil {
 			return databaseCapture{}, graph.ErrRevoked
@@ -85,13 +72,13 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 			source.header = captured.Header
 			source.file = graph.File{
 				Path:   name,
-				Lang:   filekind.LanguageForPath(name),
+				Lang:   databaseLanguage(ctx, name, captured.Header),
 				Digest: captured.Digest,
 				Size:   captured.Size,
 			}
 			return source, nil
 		}
-		source.file = databaseFile(name, captured.Text)
+		source.file = databaseFile(ctx, name, captured.Text)
 		source.text = captured.Text
 	} else {
 		if draft.DraftBytes < 0 || v.Memory == nil {
@@ -117,7 +104,7 @@ func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.Edi
 		source.close = release
 		// Editor SHA256 covers save encoding and line endings. Parsing uses the
 		// original in-memory document, so its digest covers those UTF-8 bytes.
-		source.file = databaseFile(name, doc.Text)
+		source.file = databaseFile(ctx, name, doc.Text)
 	}
 	source.file.Size = int64(len(source.text))
 	if source.file.Size > graph.MaxFileBytes {
@@ -138,7 +125,7 @@ func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, d
 		if err != nil {
 			return databaseCapture{}, err
 		}
-		return databaseCapture{file: databaseFile(name, doc.Text), text: doc.Text, close: release}, nil
+		return databaseCapture{file: databaseFile(ctx, name, doc.Text), text: doc.Text, close: release}, nil
 	}
 	headerLen := min(len(doc.Text), graph.MaxHeaderBytes)
 	release, err := v.Memory.ReserveProgramState(ctx, int64(headerLen))
@@ -146,13 +133,23 @@ func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, d
 		return databaseCapture{}, err
 	}
 	return databaseCapture{
-		file:      databaseFile(name, doc.Text),
+		file:      databaseFile(ctx, name, doc.Text),
 		header:    []byte(doc.Text[:headerLen]),
 		oversized: true,
 		close:     release,
 	}, nil
 }
 
-func databaseFile(name, text string) graph.File {
-	return graph.File{Path: name, Lang: filekind.LanguageForPath(name), Digest: textfile.StringSHA256(text), Size: int64(len(text))}
+// databaseLanguage recognizes a file's language as an outline does.
+func databaseLanguage(ctx context.Context, name string, head []byte) string {
+	if graph.ReadsPath(name) {
+		// A manifest without a grammar has no language to look for in its text.
+		return filekind.LanguageForPath(name)
+	}
+	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
+}
+
+func databaseFile(ctx context.Context, name, text string) graph.File {
+	head := []byte(text[:min(len(text), filekind.HeadBytes)])
+	return graph.File{Path: name, Lang: databaseLanguage(ctx, name, head), Digest: textfile.StringSHA256(text), Size: int64(len(text))}
 }

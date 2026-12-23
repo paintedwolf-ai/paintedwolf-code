@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +32,8 @@ type DatabaseView struct {
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
 	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
+	// Head reads the start of a file whose name states no language.
+	Head func(ctx context.Context, path string, limit int) ([]byte, error)
 	// MaxFiles overrides graph.MaxFiles when positive.
 	MaxFiles int
 	files    map[string]*databaseCapture
@@ -58,72 +59,9 @@ type DatabaseView struct {
 }
 
 type prefixListing struct {
+	sel   scanSelection
 	files []graph.File
 	err   error
-}
-
-type scanSelection struct {
-	exact  map[string]bool // true for a selected path, false for a directory above one
-	prefix string
-}
-
-func selectPaths(names []string) scanSelection {
-	exact := make(map[string]bool, len(names))
-	for _, name := range names {
-		exact[name] = true
-		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			if _, seen := exact[dir]; seen {
-				break
-			}
-			exact[dir] = false
-		}
-	}
-	return scanSelection{exact: exact}
-}
-
-func (s scanSelection) full() bool { return len(s.exact) == 0 && s.prefix == "" }
-
-func (s scanSelection) acceptsEntry(e sourcecatalog.Entry) bool {
-	if len(s.exact) != 0 {
-		named, onPath := s.exact[e.Path]
-		return onPath && (named || e.IsDir)
-	}
-	if s.prefix != "" {
-		if e.IsDir {
-			return dirMatchesPrefix(e.Path, s.prefix)
-		}
-		return relation.MatchesPrefix(e.Path, s.prefix)
-	}
-	return true
-}
-
-func (s scanSelection) drafts(all map[string]tools.EditorDocumentState) map[string]tools.EditorDocumentState {
-	if s.full() {
-		return maps.Clone(all)
-	}
-	out := map[string]tools.EditorDocumentState{}
-	if len(s.exact) != 0 {
-		for name, selected := range s.exact {
-			if state, ok := all[name]; ok && selected {
-				out[name] = state
-			}
-		}
-		return out
-	}
-	for name, state := range all {
-		if relation.MatchesPrefix(name, s.prefix) {
-			out[name] = state
-		}
-	}
-	return out
-}
-
-func dirMatchesPrefix(dir, prefix string) bool {
-	dirSlash := dir + "/"
-	if len(prefix) <= len(dirSlash) {
-		return relation.MatchesPrefix(dirSlash, prefix)
-	}
-	return relation.MatchesPrefix(prefix, dirSlash)
 }
 
 func asciiLower(s string) string {
@@ -189,7 +127,9 @@ func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.Fi
 }
 
 // FilesAt receives planner-proven paths, never a glob. Prune siblings before
-// capture and retain the same draft revisions for later statements.
+// capture and retain the same draft revisions for later statements. A file it
+// names is returned even if a listing leaves it out, and without a language
+// when it has none. One that cannot be read makes the answer partial.
 func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...string) ([]graph.File, error) {
 	v.reads = reads
 	if err := ctx.Err(); err != nil {
@@ -202,7 +142,7 @@ func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...
 		}
 		_, looked := v.narrow[name]
 		_, pinned := v.files[name]
-		if !looked && !pinned && (!v.loaded || v.indexErr != nil) {
+		if !looked && !pinned {
 			unseen = append(unseen, name)
 		}
 	}
@@ -224,8 +164,16 @@ func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...
 	return files, partial
 }
 
-// FilesUnder lists admitted files matching an ASCII case-insensitive path
-// prefix, pruning directories that cannot hold a match, up to the file cap.
+// Lists reports whether the ordinary listing has a file at the path, if it
+// exists.
+func (v *DatabaseView) Lists(name string) bool {
+	v.ensureScope()
+	return v.admitsPath(scanSelection{}, name)
+}
+
+// FilesUnder lists files matching an ASCII case-insensitive path prefix,
+// pruning directories that cannot hold a match, up to the file cap. It treats
+// what the prefix spells out as FilesAt does.
 func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
 	v.reads = reads
 	if err := ctx.Err(); err != nil {
@@ -234,7 +182,9 @@ func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix
 	if prefix == "" {
 		return v.Files(ctx, reads)
 	}
-	key := asciiLower(prefix)
+	v.ensureScope()
+	sel := v.resolve(scanSelection{prefix: prefix})
+	key := sel.key()
 	if cached, ok := v.prefixes[key]; ok {
 		return slices.Clone(cached.files), cached.err
 	}
@@ -245,9 +195,11 @@ func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix
 				matched = append(matched, f)
 			}
 		}
-		return matched, nil
+		if v.answeredByIndex(sel, matched) {
+			return matched, nil
+		}
 	}
-	return v.scan(ctx, scanSelection{prefix: prefix})
+	return v.scan(ctx, sel)
 }
 
 func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.File, error) {
@@ -319,7 +271,8 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, allowDel
 	} else if err := v.prepareContinuation(ctx); err != nil {
 		return nil, false, err
 	}
-	drafts := sel.drafts(v.draftsAtPin)
+	sel = v.resolve(sel)
+	drafts := v.selectDrafts(sel)
 	res := v.collectScan(ctx, sel, drafts)
 	if res.revoked {
 		res.closeAdded(v.heldText())
@@ -361,7 +314,7 @@ func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files 
 		return files, listErr
 	}
 	if sel.prefix != "" {
-		v.prefixes[asciiLower(sel.prefix)] = prefixListing{files: files, err: listErr}
+		v.prefixes[sel.key()] = prefixListing{sel: sel, files: files, err: listErr}
 		return slices.Clone(files), listErr
 	}
 	return v.remember(ctx, files, partial)
@@ -377,42 +330,28 @@ type scanCollection struct {
 
 func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
 
-// admitEntry decides whether a walked entry is a file this view can
-// list, and otherwise how the walk continues. The walk visits parents before
-// children and prunes the whole subtree on WalkSkip, so each component is
-// checked once. Drafts bypass the walk and check their full chain.
-func (v *DatabaseView) admitEntry(e sourcecatalog.Entry) (bool, sourcecatalog.WalkStep) {
-	if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) {
-		return false, sourcecatalog.WalkSkip
-	}
-	if e.IsDir {
-		if _, prune := v.ignored.PruneDir(e.Path, ""); prune {
-			return false, sourcecatalog.WalkSkip
-		}
-		return false, sourcecatalog.WalkContinue
-	}
-	if !v.ignored.AdmitFile(e.Path, "") || !fs.FileMode(e.Mode).IsRegular() {
-		return false, sourcecatalog.WalkSkip
-	}
-	return v.reads(e.Path), sourcecatalog.WalkContinue
-}
-
 func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {
-	res := scanCollection{added: map[string]*databaseCapture{}}
+	res := scanCollection{added: map[string]*databaseCapture{}, partial: sel.refused}
 	capFiles := v.fileCap()
-	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	res.walkErr = v.walkSources(ctx, sel.unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if !sel.acceptsEntry(e) {
 			return sourcecatalog.WalkSkip
 		}
-		source, step := v.admitEntry(e)
-		if !source {
+		if step := v.admitEntry(sel, e); step != sourcecatalog.WalkContinue || e.IsDir {
+			res.partial = res.partial || step != sourcecatalog.WalkContinue && sel.spells(e.Path)
 			return step
+		}
+		delete(drafts, e.Path)
+		if taken := v.collectTaken(ctx, sel, e.Path, &res); !taken {
+			if res.revoked {
+				return sourcecatalog.WalkStop
+			}
+			return sourcecatalog.WalkContinue
 		}
 		if len(res.files) >= capFiles {
 			res.partial = true
 			return sourcecatalog.WalkStop
 		}
-		delete(drafts, e.Path)
 		item, isNew, err := v.pin(ctx, e.Path)
 		if err != nil {
 			if errors.Is(err, graph.ErrRevoked) {
@@ -432,6 +371,12 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		return res
 	}
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
+		if !v.collectTaken(ctx, sel, name, &res) {
+			if res.revoked {
+				break
+			}
+			continue
+		}
 		state := drafts[name]
 		if !state.Absent || len(res.files) >= capFiles {
 			res.partial = true
@@ -452,6 +397,13 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		res.files = append(res.files, source.file)
 	}
 	return res
+}
+
+func (v *DatabaseView) collectTaken(ctx context.Context, sel scanSelection, name string, res *scanCollection) bool {
+	taken, err := v.takes(ctx, sel, name)
+	res.revoked = res.revoked || errors.Is(err, graph.ErrRevoked)
+	res.partial = res.partial || err != nil
+	return taken && err == nil
 }
 
 func (v *DatabaseView) pin(ctx context.Context, name string) (*databaseCapture, bool, error) {

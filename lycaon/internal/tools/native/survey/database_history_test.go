@@ -69,7 +69,7 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		}
 		files, err := base.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "history inventory", err)
-		if len(files) != 1 || files[0] != databaseFile("tracked.py", "def base(): return 1\n") {
+		if len(files) != 1 || files[0] != databaseFile(t.Context(), "tracked.py", "def base(): return 1\n") {
 			t.Fatalf("historical inventory: %v", files)
 		}
 		hv, ok := base.(graph.HeaderView)
@@ -135,9 +135,9 @@ func scopedSourceWithin(t *testing.T, root string, tc tools.ToolContext, limits 
 	m, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "budget", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
-	t.Cleanup(closeReads)
-	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: capture}
+	reads := revisions.InventorySources(tc, tc.Source.Roots[0].ID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+	t.Cleanup(reads.Close)
+	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: reads.Capture, Head: reads.Head}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: m})
 	t.Cleanup(func() {

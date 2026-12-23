@@ -24,7 +24,8 @@ with vulnerable and safe examples for every rule in the
 
 `Grammar` is the `lang` value for `grep` and `code_rewrite`; `—` means no
 security rules are selected. JSP is also scanned as an embedded format.
-`filekind.LanguageForPath` decides which file gets which grammar.
+`filekind.Detect` decides which file gets which grammar: by its name, else by
+its first line, and for a single file also by its text.
 
 | Language | Grammar | OpenGrep scan path |
 |----------|---------|---------------|
@@ -142,6 +143,18 @@ imports that it decides stay open.
 `capabilities` in the database names the import forms that bind no names, per
 language. `packages` and `exports` have rows for the first three lines of the
 table.
+
+## Which files the workspace database reads
+
+A listing takes the files that are neither hidden nor ignored and whose name or
+first line states a supported language, so a script such as `bin/deploy` belongs
+to it. Its history takes the same files.
+
+A query that spells out a path reaches further. It reads a hidden or ignored
+file, and it recognizes a language from the text as an outline does. Spelling
+out a hidden or ignored directory reads the files in it. When a spelled path has
+no supported language, is a symbolic link or may not be read, the answer is
+marked incomplete.
 
 ## Scripts inside HTML and Vue files
 

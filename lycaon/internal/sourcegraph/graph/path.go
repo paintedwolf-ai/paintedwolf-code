@@ -15,6 +15,9 @@ import (
 type PathInventory interface {
 	View
 	FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error)
+	// Lists reports whether Files would return a file at the path. FilesAt can
+	// return more, because it answers for whatever a query spells out.
+	Lists(path string) bool
 }
 
 // SelectFiles returns the listed files at the given paths.
@@ -203,7 +206,7 @@ func (s *Source) loadPrefixSubset(ctx context.Context, view PrefixInventory, tab
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, bind)
+	return s.loadSubset(ctx, key, tables, sources(files), partial || !known, naming, bind)
 }
 
 // namingFiles lists files together with the markers and manifests outside them
@@ -225,7 +228,7 @@ func (s *Source) namingFiles(ctx context.Context, files []File, bindings bool) (
 	var above []string
 	for _, f := range files {
 		for _, marker := range markersAbove(f, bindings) {
-			if !listed[marker] {
+			if !listed[marker] && view.Lists(marker) {
 				listed[marker] = true
 				above = append(above, marker)
 			}

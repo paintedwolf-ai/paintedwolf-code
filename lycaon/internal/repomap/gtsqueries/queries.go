@@ -328,7 +328,7 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 (list_lit
   .
-  (sym_lit) @name) @reference.call
+  (sym_lit name: (sym_name) @name)) @reference.call
 `,
 	"commonlisp": `
 (defun (defun_header (sym_lit) @name)) @definition.function

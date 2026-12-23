@@ -33,8 +33,8 @@ func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
 		return nil, graph.ErrLimit
 	}
-	entry := filekind.GrammarForPath(f.Path)
-	if entry == nil || entry.Name != f.Lang || filekind.LanguageForPath(f.Path) != f.Lang {
+	entry := filekind.SupportedGrammar(f.Lang)
+	if entry == nil {
 		return nil, errors.New("unavailable grammar")
 	}
 	return entry, nil

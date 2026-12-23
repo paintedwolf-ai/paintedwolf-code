@@ -3,8 +3,8 @@ package survey
 import (
 	"context"
 	"errors"
-	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -153,7 +153,7 @@ func (b *historyView) capture(ctx context.Context, name, blob string, raw []byte
 	if err != nil || len(text) > graph.MaxFileBytes {
 		return nil, graph.ErrLimit
 	}
-	item := &databaseCapture{file: databaseFile(name, text), text: text, blob: blob, work: 5*int64(len(raw)) + 64<<10}
+	item := &databaseCapture{file: databaseFile(ctx, name, text), text: text, blob: blob, work: 5*int64(len(raw)) + 64<<10}
 	return item, b.live.heldText().room(func() (err error) {
 		item.close, err = b.live.Memory.ReserveProgramState(ctx, int64(len(text)))
 		return err
@@ -197,19 +197,33 @@ func (b *historyView) list(ctx context.Context) {
 	var files []graph.File
 	partial := false
 	allow := func(name string, dir bool) bool {
-		if dir {
-			return !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") && (v.Scope.Filter == nil || v.Scope.Filter(name, true)) && v.ignored.AdmitPath(name, true)
-		}
-		if !v.acceptsSource(name) {
+		if !v.admits(scanSelection{}, name, dir) {
 			return false
 		}
+		states := v.reads(name)
+		if dir || !states && filekind.GrammarForPath(name) != nil {
+			return dir
+		}
 		if v.Boundary.AssertReadScope(ctx, v.Root.Path, name, v.Tools.ProfileID()) != nil {
-			partial = true
+			partial = partial || states
 			return false
 		}
 		return true
 	}
-	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name, blob string, raw []byte) error {
+	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name, blob string) error {
+		stated := v.reads(name)
+		if !stated {
+			if size, err := b.tree.BlobSize(blob); err != nil || size > graph.MaxFileBytes {
+				return err
+			}
+		}
+		raw, err := b.tree.Blob(blob)
+		if err != nil {
+			return err
+		}
+		if !stated && filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: raw}) == "" {
+			return nil
+		}
 		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
 		}
@@ -224,6 +238,9 @@ func (b *historyView) list(ctx context.Context) {
 	})
 	_, _ = b.base.remember(ctx, files, partial || err != nil)
 }
+
+// Lists is true for every path, since FilesAt answers from the listing.
+func (b *historyView) Lists(string) bool { return true }
 
 // Path lookup must use the historical inventory, including for new files.
 func (b *historyView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {

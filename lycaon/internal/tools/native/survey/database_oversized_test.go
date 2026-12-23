@@ -410,9 +410,9 @@ func TestOversizedDecodedExpansionListsOversized(t *testing.T) {
 	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})
 	testutil.FailErr(t, "budget", err)
 	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-	capture, closeReads := revisions.InventorySources(tc, "r1", 64, 16)
-	defer closeReads()
-	got, err := capture(t.Context(), full)
+	reads := revisions.InventorySources(tc, "r1", 64, 16)
+	defer reads.Close()
+	got, err := reads.Capture(t.Context(), full)
 	testutil.FailErr(t, "capture", err)
 	wantText := strings.Repeat("中", 25)
 	if !got.Oversized || got.Text != "" || got.Size != int64(len(wantText)) || len(got.Header) != 16 || got.Digest != sha256Hex([]byte(wantText)) {
@@ -422,18 +422,18 @@ func TestOversizedDecodedExpansionListsOversized(t *testing.T) {
 	// Directory capture fails cleanly with READ_IS_DIRECTORY without leaking memory.
 	subDir := filepath.Join(root, "sub")
 	testutil.FailErr(t, "mkdir", os.MkdirAll(subDir, 0o700))
-	if _, err := capture(t.Context(), subDir); err == nil {
+	if _, err := reads.Capture(t.Context(), subDir); err == nil {
 		t.Fatal("expected error capturing directory")
 	}
 	// Tight memory budget rejects oversized header reservation without leaking.
 	tight, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8})
 	testutil.FailErr(t, "tight budget", err)
 	tightRev := native.ExecutionRevisions{Boundary: boundary, Memory: tight}
-	tightCap, closeTight := tightRev.InventorySources(tc, "r1", 64, 16)
-	defer closeTight()
+	tightReads := tightRev.InventorySources(tc, "r1", 64, 16)
+	defer tightReads.Close()
 	bigPath := filepath.Join(root, "big.py")
 	testutil.FailErr(t, "write big", os.WriteFile(bigPath, makeOversizedPayload("x=1\n", 128, 'z'), 0o600))
-	if _, err := tightCap(t.Context(), bigPath); err == nil {
+	if _, err := tightReads.Capture(t.Context(), bigPath); err == nil {
 		t.Fatal("expected memory limit error on tight header reservation")
 	}
 	if usage := tight.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {

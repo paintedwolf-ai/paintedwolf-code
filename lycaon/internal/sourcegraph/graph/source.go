@@ -390,6 +390,12 @@ func (s *Source) fileCap() int {
 	return MaxFiles
 }
 
+// sources leaves out the manifests that are in no supported language. Only a
+// query that names one gets an answer about it.
+func sources(files []File) []File {
+	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && isManifest(f.Path) })
+}
+
 func (s *Source) list(ctx context.Context) error {
 	if s.loaded {
 		return nil
@@ -419,16 +425,16 @@ func (s *Source) list(ctx context.Context) error {
 			s.dropInventory()
 		}
 	}()
-	// A path without a language is here only if it is a manifest.
-	s.listed = slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && !isManifest(f.Path) })
+	s.listed = slices.Clone(files)
 	slices.SortFunc(s.listed, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
 	for i, f := range s.listed {
 		if i > 0 && f.Path == s.listed[i-1].Path {
 			return ErrRevoked
 		}
-		if f.Lang != "" {
-			s.inventory = append(s.inventory, f)
-		}
+	}
+	s.inventory = s.listed
+	if s.named == nil {
+		s.inventory = sources(s.listed)
 	}
 	digest, err := s.digest(ctx)
 	if err != nil {

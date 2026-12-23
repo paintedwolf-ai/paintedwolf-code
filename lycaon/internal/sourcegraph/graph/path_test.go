@@ -36,6 +36,8 @@ func (l *cappedPathLease) Files(ctx context.Context, reads Reads) ([]File, error
 	return all, err
 }
 
+func (l *cappedPathLease) Lists(string) bool { return true }
+
 func (l *cappedPathLease) FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error) {
 	l.atCalls = append(l.atCalls, paths...)
 	all, err := l.lease.Files(ctx, reads)

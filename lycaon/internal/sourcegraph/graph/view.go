@@ -40,9 +40,9 @@ type File struct {
 	Generated          bool
 }
 
-// Reads reports whether the graph uses the file at a path. The graph gives it
-// to every listing. A view that digests what it lists skips the other files,
-// and one that lists more is not wrong: the graph drops the rest.
+// Reads reports whether the graph uses the file at a path, as far as the path
+// tells. The graph gives it to every listing. A view can also list files whose
+// text states a supported language.
 type Reads func(path string) bool
 
 // ReadsPath accepts the source files that have a grammar, and the manifests

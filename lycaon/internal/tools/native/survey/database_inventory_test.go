@@ -145,7 +145,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			v.ensureScope()
 			v.catalogProven = repochange.Coverage(root).Complete
 			indexed, found := false, false
-			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+			err := v.walkSources(ctx, false, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 				if e.Path == "pkg/current.py" {
 					found = true
 					indexed = e.RootID == v.Root.ID
@@ -166,14 +166,13 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				excludedDisk = append(excludedDisk, filepath.Base(path))
 				return baseCapture(ctx, path)
 			}
-			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/.secret.py", "pkg/off.py"} {
+			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "pkg/off.py"} {
 				probe, _, _ := scopedSource(t, root, tc)
 				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, excludedCapture
 				selected, err := probe.FilesAt(ctx, graph.ReadsPath, denied)
 				probe.Close()
-				testutil.FailErr(t, "check excluded selection", err)
-				if len(selected) != 0 || len(excludedDisk) != 0 || len(docs.opened) != 0 {
-					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, excludedDisk, docs.opened)
+				if !errors.Is(err, graph.ErrInventoryPartial) || len(selected) != 0 || len(excludedDisk) != 0 || len(docs.opened) != 0 {
+					t.Fatalf("excluded selection %s reached a source owner: files=%v err=%v disk=%v editor=%v", denied, selected, err, excludedDisk, docs.opened)
 				}
 			}
 			tr := attachScanTracker(v, docs, nil)
@@ -758,16 +757,15 @@ func TestAbsentPathsNeverProbeLinkTargets(t *testing.T) {
 
 			v := continuationView(t, root)
 
-			for _, neg := range []string{
-				"missing/dir/a.go",
-				"base.go/child.go",
-				"linkdir/secret.go",
-				"linkfile.go",
+			for neg, want := range map[string]error{
+				"missing/dir/a.go":  nil,
+				"base.go/child.go":  nil,
+				"linkdir/secret.go": graph.ErrInventoryPartial,
+				"linkfile.go":       graph.ErrInventoryPartial,
 			} {
 				got, err := v.FilesAt(ctx, graph.ReadsPath, neg)
-				testutil.FailErr(t, "FilesAt("+neg+")", err)
-				if len(got) != 0 {
-					t.Fatalf("FilesAt(%s) = %+v, want empty", neg, got)
+				if len(got) != 0 || !errors.Is(err, want) {
+					t.Fatalf("FilesAt(%s) = %+v, %v; want no file and %v", neg, got, err, want)
 				}
 			}
 
@@ -940,7 +938,7 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 	v.ensureScope()
 	v.catalogProven = true
 	indexed := false
-	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	err = v.walkSources(ctx, false, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if e.Path == "a.go" {
 			indexed = e.RootID == v.Root.ID
 		}

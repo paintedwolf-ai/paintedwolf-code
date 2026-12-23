@@ -21,7 +21,7 @@ type Tree interface {
 // special names, per grammar, the forms that parse as a call and are syntax.
 var special = map[string]string{
 	"clojure":    ". .. -> ->> and as-> binding case catch comment cond cond-> cond->> condp declare def definterface defmacro defmethod defmulti defn defn- defonce defprotocol defrecord deftype delay do doseq dosync dotimes doto extend-protocol extend-type finally fn for future if if-let if-not if-some import lazy-seq let letfn locking loop new ns or proxy quote recur reify set! some-> some->> throw try var when when-first when-let when-not when-some while with-open with-redefs",
-	"commonlisp": "and block case ccase cond ctypecase declare defconstant defmacro defpackage defparameter defun defvar destructuring-bind do do* dolist dotimes ecase etypecase eval-when flet function if in-package labels lambda let let* locally macrolet multiple-value-bind or prog1 progn quote return return-from setf setq symbol-macrolet tagbody the typecase unless unwind-protect when",
+	"commonlisp": "and block case ccase cond ctypecase declare defclass defconstant defgeneric define-compiler-macro define-condition define-method-combination define-modify-macro define-setf-expander define-symbol-macro defmacro defmethod defpackage defparameter defsetf defstruct deftype defun defvar destructuring-bind do do* dolist dotimes ecase etypecase eval-when flet function if in-package labels lambda let let* locally macrolet multiple-value-bind or prog1 progn quote return return-from setf setq symbol-macrolet tagbody the typecase unless unwind-protect when",
 	"cpp":        "static_cast dynamic_cast const_cast reinterpret_cast",
 	"elixir":     "alias case cond def defdelegate defexception defguard defguardp defimpl defmacro defmacrop defmodule defoverridable defp defprotocol defstruct for if import quote receive require try unless unquote unquote_splicing use with",
 	"r":          "quote substitute expression",
@@ -254,6 +254,11 @@ var commonLispOperands = map[string][]operandSpan{
 	"etypecase":           {{first: 2, last: 0, headSyntax: true}},
 	"declare":             {{first: 1, last: 0, allDescendant: true}},
 	"defpackage":          {{first: 1, last: 0, allDescendant: true}},
+	"defclass":            {{first: 2, last: 2}, {first: 3, last: 3, elements: true}, {first: 4, last: 0}},
+	"define-condition":    {{first: 2, last: 2}, {first: 3, last: 3, elements: true}, {first: 4, last: 0}},
+	"defstruct":           {{first: 1, last: 1, allDescendant: true}, {first: 2, last: 0}},
+	"deftype":             {{first: 2, last: 2, elements: true}},
+	"define-modify-macro": {{first: 2, last: 2, elements: true}},
 }
 
 var schemeOperands = map[string][]operandSpan{

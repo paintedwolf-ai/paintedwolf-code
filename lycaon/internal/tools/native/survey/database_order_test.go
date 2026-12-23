@@ -33,6 +33,14 @@ func orderProject(t *testing.T) string {
 	for i := range 20 {
 		write(fmt.Sprintf("m%02d.py", i), fmt.Sprintf("def shared(): pass\ndef removed_%d(): pass\n%s", i, padding))
 	}
+	for _, dir := range []string{"bin", ".ci", "gen"} {
+		testutil.FailErr(t, "fixture", os.Mkdir(filepath.Join(root, dir), 0700))
+	}
+	write(".gitignore", "gen/\n")
+	write("bin/deploy", "#!/bin/bash\ndeploy() { :; }\n")
+	write("bin/notes", "nothing to see\n")
+	write(".ci/release.py", "def release(): pass\n")
+	write("gen/api.py", "def api(): pass\n")
 	gittest.InitCommit(t, root, "base")
 	for i := range 20 {
 		write(fmt.Sprintf("m%02d.py", i), fmt.Sprintf("import m00\ndef added_%d(): m00.shared()\ndef shared(): pass\n%s", i, padding))
@@ -62,8 +70,18 @@ func TestDatabaseAnswersIgnoreEarlierQueries(t *testing.T) {
 		"files": whole("files"), "definitions": whole("definitions"), "calls": whole("calls"),
 		"changes": whole("changes"), "imports": whole("imports"),
 		"first path": at("m00.py"), "last path": at("m19.py"),
+		"first line": at("bin/deploy"), "no language": at("bin/notes"), "hidden path": at(".ci/release.py"), "ignored path": at("gen/api.py"),
 		"prefix": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
 			return s.LoadPrefix(ctx, []string{"definitions"}, "m1")
+		},
+		"hidden prefix": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
+			return s.LoadPrefix(ctx, []string{"definitions"}, ".ci/")
+		},
+		"ignored prefix": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
+			return s.LoadPrefix(ctx, []string{"definitions"}, "gen/")
+		},
+		"named prefix": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
+			return s.LoadPrefix(ctx, []string{"calls"}, "bin/notes")
 		},
 		"callee": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
 			return s.LoadCallee(ctx, []string{"calls"}, "m00.shared")
