@@ -370,7 +370,7 @@ func (r *Runtime) cancelAbortUnit(
 	if u.Status.IsTerminal() {
 		return nil
 	}
-	if u.JobID != "" && r.Queue != nil {
+	if u.JobID != "" && r.Tasks != nil {
 		cancelCtx := withBatchAbortCancelOwnership(ctx, sessionID, batchID, u.JobID)
 		won, err := r.Queue.CancelTransition(cancelCtx, u.JobID, nil)
 		if err != nil {

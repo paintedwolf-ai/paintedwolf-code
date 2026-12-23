@@ -54,7 +54,13 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), jobID)
 	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
+	// A copied workspace's view still flushes to its storage when it is released,
+	// so that storage goes last.
+	storageAfterRelease, storageNow := "", journal.BackingDir
+	if isMaterializedBranch(branchRoot) {
+		storageAfterRelease, storageNow = journal.BackingDir, ""
+	}
+	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, storageNow); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -62,6 +68,11 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	}
 	if err := m.settleEvictedMaterializedView(ctx, branchRoot); err != nil {
 		return err
+	}
+	if storageAfterRelease != "" {
+		if err := os.RemoveAll(storageAfterRelease); err != nil {
+			return err
+		}
 	}
 	m.advanceIncarnation(branchRoot)
 	return nil
