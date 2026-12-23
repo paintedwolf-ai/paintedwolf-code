@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type deferredKind uint8
@@ -138,26 +140,26 @@ func narrowCPPLiteral(options []decl, args argShape) []decl {
 
 // bindDeferred resolves a deferred reference against any origins store using
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
-func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule string, ref deferredRef) ([]decl, string) {
+func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule string, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	switch ref.kind {
 	case deferNone:
-		return nil, "unresolved_target"
+		return nil, relation.ReasonUnresolvedTarget
 	case deferGoPackage:
 		fns, cert, set := o.goPackageFunctions(ref.dir, ref.pkg, ref.name)
 		if cert == uncertainLeftOut {
 			noteLeftOut("go", set)
-			return nil, "origin_left_out"
+			return nil, relation.ReasonOriginLeftOut
 		}
 		if cert == uncertainOutsideScope {
-			return nil, "outside_scope"
+			return nil, relation.ReasonOutsideScope
 		}
 		if cert != certain {
-			return nil, "incomplete_package"
+			return nil, relation.ReasonIncompletePackage
 		}
 		if len(fns) == 0 {
-			return nil, "unresolved_target"
+			return nil, relation.ReasonUnresolvedTarget
 		}
-		return fns, "lexical_binding"
+		return fns, relation.ReasonLexicalBinding
 
 	case deferPythonChild:
 		var leftOut, outsideScope bool
@@ -177,29 +179,29 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		if !childEligible(callerModule, ref.module, ref.relative, find) {
 			if leftOut {
 				noteLeftOut("python", leftOutSet)
-				return nil, "origin_left_out"
+				return nil, relation.ReasonOriginLeftOut
 			}
 			if outsideScope {
-				return nil, "outside_scope"
+				return nil, relation.ReasonOutsideScope
 			}
-			return nil, "unproven_submodule"
+			return nil, relation.ReasonUnprovenSubmodule
 		}
 		mods, cert, set := o.moduleOrigins("python", ref.module)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
-			return nil, "origin_left_out"
+			return nil, relation.ReasonOriginLeftOut
 		}
 		if cert == uncertainOutsideScope {
-			return nil, "outside_scope"
+			return nil, relation.ReasonOutsideScope
 		}
 		if cert != certain || len(mods) != 1 {
-			return nil, "unproven_submodule"
+			return nil, relation.ReasonUnprovenSubmodule
 		}
 		opts := o.originDecls(mods[0], ref.name)
 		if len(opts) != 1 || !opts[0].exported || !opts[0].direct {
-			return nil, "unproven_submodule"
+			return nil, relation.ReasonUnprovenSubmodule
 		}
-		return opts, "import_binding"
+		return opts, relation.ReasonImportBinding
 
 	case deferModulePath:
 		matched, cert, set := o.moduleOrigins(ref.lang, ref.module)
@@ -214,28 +216,28 @@ func bindDeferred(o origins, noteLeftOut func(lang, set string), callerModule st
 		found, basis := importedMember(o, noteLeftOut, ref.lang, matched, cert, set, ref.name)
 		return narrowDecls(ref.lang, found, ref.args), basis
 	}
-	return nil, "unresolved_target"
+	return nil, relation.ReasonUnresolvedTarget
 }
 
 // importedMember selects the exported declarations an import's origins give
 // name. Full analysis and file summaries both decide through it.
-func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, string) {
+func importedMember(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
 	if has("javascript typescript", lang) {
 		return resolveWebOrigin(o, noteLeftOut, lang, matched, cert, leftOutSet, name)
 	}
 	switch cert {
 	case uncertainLeftOut:
 		noteLeftOut(lang, leftOutSet)
-		return nil, "origin_left_out"
+		return nil, relation.ReasonOriginLeftOut
 	case uncertainOutsideScope:
-		return nil, "outside_scope"
+		return nil, relation.ReasonOutsideScope
 	case uncertainAmbiguous:
-		return nil, "ambiguous_import"
+		return nil, relation.ReasonAmbiguousImport
 	default:
 	}
 	// A package spread over more files than can be compared proves nothing.
 	if len(matched) > MaxCandidates {
-		return nil, "import_binding"
+		return nil, relation.ReasonImportBinding
 	}
 	var found []decl
 	for _, origin := range matched {
@@ -245,7 +247,7 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang string, 
 			}
 			found = append(found, dec)
 			if len(found) > MaxCandidates {
-				return found, "candidate_overflow"
+				return found, relation.ReasonCandidateOverflow
 			}
 		}
 	}
@@ -254,7 +256,7 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang string, 
 	if fn := slices.IndexFunc(found, func(dec decl) bool { return dec.kind == "function" }); lang == "rust" && fn >= 0 {
 		found = slices.DeleteFunc(found, func(dec decl) bool { return dec.kind != "function" })
 	}
-	return found, "import_binding"
+	return found, relation.ReasonImportBinding
 }
 
 var _ origins = (*summaryView)(nil)

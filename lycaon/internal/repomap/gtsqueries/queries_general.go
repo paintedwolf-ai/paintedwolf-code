@@ -10,6 +10,8 @@ var generalTagsQueries = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.type
 (constructor_declaration name: (identifier) @name) @definition.constructor
 (method_invocation name: (identifier) @name) @reference.call
+(object_creation_expression type: (type_identifier) @name) @reference.call
+(object_creation_expression type: (generic_type (type_identifier) @name)) @reference.call
 `,
 	"c": `
 (function_definition
@@ -39,6 +41,16 @@ var generalTagsQueries = map[string]string{
 (invocation_expression
   function: (member_access_expression
     name: (identifier) @name)) @reference.call
+(object_creation_expression
+  type: (identifier) @name) @reference.call
+(object_creation_expression
+  type: (generic_name (identifier) @name)) @reference.call
+(object_creation_expression
+  type: (qualified_name name: (identifier) @name)) @reference.call
+(invocation_expression function: (generic_name (identifier) @name)) @reference.call
+(invocation_expression
+  function: (member_access_expression
+    name: (generic_name (identifier) @name))) @reference.call
 `,
 	"cpp": `
 (function_definition
@@ -62,6 +74,13 @@ var generalTagsQueries = map[string]string{
 (call_expression
   function: (qualified_identifier
     name: (identifier) @name)) @reference.call
+(call_expression function: (template_function name: (identifier) @name)) @reference.call
+(call_expression
+  function: (qualified_identifier
+    name: (template_function name: (identifier) @name))) @reference.call
+(call_expression
+  function: (field_expression
+    field: (template_method name: (field_identifier) @name))) @reference.call
 `,
 	"dart": `
 (class_definition name: (identifier) @name) @definition.class
@@ -108,6 +127,9 @@ var generalTagsQueries = map[string]string{
 (enum_declaration name: (identifier) @name) @definition.type
 (constructor_declaration name: (identifier) @name) @definition.constructor
 (method_invocation name: (identifier) @name) @reference.call
+(object_creation_expression type: (type_identifier) @name) @reference.call
+(object_creation_expression type: (generic_type (type_identifier) @name)) @reference.call
+(object_creation_expression type: (scoped_type_identifier (type_identifier) @name .)) @reference.call
 `,
 	"javascript": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -118,6 +140,10 @@ var generalTagsQueries = map[string]string{
   function: (identifier) @name) @reference.call
 (call_expression
   function: (member_expression
+    property: (property_identifier) @name)) @reference.call
+(new_expression constructor: (identifier) @name) @reference.call
+(new_expression
+  constructor: (member_expression
     property: (property_identifier) @name)) @reference.call
 `,
 	"kotlin": `
@@ -156,6 +182,9 @@ var generalTagsQueries = map[string]string{
 (call_expression function: (identifier) @name) @reference.call
 (call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
 (call_expression function: (scoped_identifier name: (identifier) @name)) @reference.call
+(call_expression function: (generic_function function: (identifier) @name)) @reference.call
+(call_expression function: (generic_function function: (field_expression field: (field_identifier) @name))) @reference.call
+(call_expression function: (generic_function function: (scoped_identifier name: (identifier) @name))) @reference.call
 `,
 	"scala": `
 (trait_definition name: (identifier) @name) @definition.interface
@@ -196,6 +225,10 @@ var generalTagsQueries = map[string]string{
 (call_expression
   function: (member_expression
     property: (property_identifier) @name)) @reference.call
+(new_expression constructor: (identifier) @name) @reference.call
+(new_expression
+  constructor: (member_expression
+    property: (property_identifier) @name)) @reference.call
 `,
 	"tsx": `
 (function_declaration name: (identifier) @name) @definition.function
@@ -212,6 +245,10 @@ var generalTagsQueries = map[string]string{
   function: (identifier) @name) @reference.call
 (call_expression
   function: (member_expression
+    property: (property_identifier) @name)) @reference.call
+(new_expression constructor: (identifier) @name) @reference.call
+(new_expression
+  constructor: (member_expression
     property: (property_identifier) @name)) @reference.call
 `,
 	"swift": `
@@ -247,17 +284,16 @@ var generalTagsQueries = map[string]string{
   (arguments (identifier) @name)
   (#match? @_def "^(def|defp|defmacro|defmacrop|defguard|defguardp)$")) @definition.function
 (call
-  target: (identifier) @name
-  (#not-match? @name "^(def|defp|defmacro|defmacrop|defguard|defguardp|defmodule|defprotocol|defimpl)$")) @reference.call
+  target: (identifier) @name) @reference.call
 (call
   target: (dot right: (identifier) @name)) @reference.call
 `,
 	"julia": `
 (function_definition (signature (call_expression (identifier) @name))) @definition.function
-(assignment (call_expression (identifier) @name)) @definition.function
+(assignment . (call_expression . (identifier) @name)) @definition.function
 (struct_definition (type_head (identifier) @name)) @definition.type
-(call_expression (identifier) @name) @reference.call
-(call_expression (field_expression (identifier) . (identifier) @name)) @reference.call
+(call_expression . (identifier) @name) @reference.call
+(call_expression . (field_expression (_) . (identifier) @name .)) @reference.call
 `,
 	"cairo": `
 (function_item (function name: (identifier) @name)) @definition.function

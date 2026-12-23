@@ -46,11 +46,15 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 		return graph.Syntax{}, err
 	}
 	ctx = p.Scope(ctx)
-	r, err := p.project(ctx, *entry, src, 0)
-	if err == nil && f.Lang == "vue" {
-		return p.regions(ctx, src, r, nil)
+	if f.Lang != "vue" {
+		return p.project(ctx, *entry, src, 0, nil)
 	}
-	return r, err
+	var listed []repomap.EmbeddedRegion
+	r, err := p.project(ctx, *entry, src, 0, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(f.Lang, tree) })
+	if err != nil {
+		return graph.Syntax{}, err
+	}
+	return p.regions(ctx, src, r, listed, nil)
 }
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
@@ -72,9 +76,12 @@ func (p *Parser) FreshScope(ctx context.Context) context.Context {
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
-func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int) (graph.Syntax, error) {
+func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int, inspect func(*ts.Tree)) (graph.Syntax, error) {
 	var out graph.Syntax
 	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+		if inspect != nil {
+			inspect(tree)
+		}
 		return projectTree(ctx, &out, entry.Name, tree, facts, base)
 	})
 	if err != nil {

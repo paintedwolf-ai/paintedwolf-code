@@ -1,22 +1,21 @@
-package schema
+package main
 
 import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation/relationtest"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-// Markdown describes logical relations, including the catalog namespace.
-// It requires no provider, project roots or initialized workspace.
-func Markdown() (string, error) {
-	objects, err := Objects()
+// reference describes the logical relations, including the catalog namespace.
+func reference(reasons vocabulary) (string, error) {
+	objects, err := schema.Objects()
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %s\n\n", Version, Digest())
-	b.WriteString("Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.\n\n")
+	fmt.Fprintf(&b, "# Workspace SQLite schema v%d\n\nDDL SHA-256 %s\n\n", schema.Version, schema.Digest())
+	b.WriteString("Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.\n\n")
 	b.WriteString("Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.\n\n")
 	b.WriteString("A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.\n\n")
 	b.WriteString("Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.\n")
@@ -26,9 +25,9 @@ func Markdown() (string, error) {
 			b.WriteString("\nPackage rows describe declarations in one authorized snapshot. A static named ES module import with an exact scoped npm dependency and a direct named function export at the declared entry point supply independent source and manifest witnesses. Match only across authorized roots with a unique package identity. An absent row, an ambiguous package or incomplete coverage cannot disprove a dependency. A Go require row pairs a static module-root import and a direct exact go.mod requirement. It has an empty member and supplies no local exporter version. Omitted or inaccessible manifests provide no proof. This does not inspect installed artifacts or establish runtime dispatch.\n\n```sql\nSELECT i.path, i.line, e.path, e.line, i.package_name, i.version, i.member\nFROM main.package_evidence i JOIN peer.package_evidence e\n  USING (ecosystem, package_name, version, member)\nWHERE i.role='import' AND e.role='export';\n```\n")
 		}
 		if o.Qualified() == "unresolved_calls" {
-			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n| reason | meaning |\n|---|---|\n")
-			for _, r := range relationtest.UnresolvedReasons() {
-				fmt.Fprintf(&b, "| `%s` | %s |\n", r.Name, r.Meaning)
+			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n")
+			for _, r := range reasons.Values {
+				fmt.Fprintf(&b, "- `%s` %s\n", r.ID, strings.TrimSpace(r.Comment))
 			}
 		}
 		if o.Qualified() == "diagnostics" {

@@ -26,15 +26,16 @@ const (
 	EmbedMalformed   EmbedGapReason = "malformed_embedded_source"
 )
 
-// EmbedElement is the kind of element that holds embedded source.
+// EmbedElement is what holds embedded source.
 type EmbedElement string
 
 const (
-	EmbedScript EmbedElement = "script"
-	EmbedStyle  EmbedElement = "style"
+	EmbedScript  EmbedElement = "script"
+	EmbedStyle   EmbedElement = "style"
+	EmbedHandler EmbedElement = "event_handler"
 )
 
-// EmbeddedGap is a script or style region whose facts are absent or partial.
+// EmbeddedGap is an embedded region whose facts are absent or partial.
 // The facts of its host and siblings are complete without it.
 type EmbeddedGap struct {
 	Element   EmbedElement   `json:"element"`

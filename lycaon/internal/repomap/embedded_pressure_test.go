@@ -92,7 +92,7 @@ func TestScopedGrammarHonorsDistinctProjectionBudgets(t *testing.T) {
 		limit, parses        int
 	}{
 		{"markdown", "# Group\n", "Group", maxStructuralUnits, 0},
-		{"html", "<h2>Group</h2><script>render()</script>\n", "h2", maxEmbeddedElements, 1},
+		{"html", "<h2>Group</h2><script>render()</script>\n", "h2", MaxEmbeddedRegions, 1},
 	} {
 		t.Run(tc.language, func(t *testing.T) {
 			entry := grammars.DetectLanguageByName(tc.language)

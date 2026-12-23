@@ -420,11 +420,12 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		a.omit(m.exports.file, "resource_limit")
 	}
 	a.counts[scope{m.exports.file.Path, "calls"}] = tally{count: int64(m.sites.nodes)}
+	a.unread(m.exports.file, m.exports.gaps)
 	prefix := filePrefix(v.root, m.exports.file)
 	if m.exports.hasText {
 		a.recordScopeFor(m.exports.file, "calls", m.exports.root, nodeID(prefix, 0, m.exports.root), m.exports.directProof)
 	}
-	var unresolvedByReason map[string]int
+	var unresolvedByReason map[relation.UnresolvedCallReason]int
 	for _, left := range m.sites.unresolved {
 		if err := v.charge(ctx, chargeDst, int64(256*left.count)); err != nil {
 			if errors.Is(err, ErrLimit) {
@@ -434,7 +435,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 			return err
 		}
 		if unresolvedByReason == nil {
-			unresolvedByReason = map[string]int{}
+			unresolvedByReason = map[relation.UnresolvedCallReason]int{}
 		}
 		unresolvedByReason[left.reason] += left.count
 	}
@@ -446,7 +447,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 		var target decl
 		var options []decl
 		var resolved bool
-		var basis string
+		var basis relation.UnresolvedCallReason
 		if site.target >= 0 {
 			d := m.exports.decls[site.target]
 			target = v.declFrom(m.exports.file, d)
@@ -469,7 +470,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 				return err
 			}
 			if unresolvedByReason == nil {
-				unresolvedByReason = map[string]int{}
+				unresolvedByReason = map[relation.UnresolvedCallReason]int{}
 			}
 			unresolvedByReason[classifyUnresolved(len(options), basis)]++
 			continue
@@ -516,7 +517,7 @@ func (v *summaryView) projectFile(ctx context.Context, a *analysis, requested de
 	// without retaining sites.
 	for _, reason := range slices.Sorted(maps.Keys(unresolvedByReason)) {
 		for range unresolvedByReason[reason] {
-			a.gap(m.exports.file, "calls", reason, "resolution", nil, nil, nil)
+			a.gap(m.exports.file, "calls", string(reason), "resolution", nil, nil, nil)
 		}
 	}
 	return nil

@@ -213,17 +213,17 @@ func (d *document) mask(i int, name string) {
 // Follow only explicit one-to-one value reexports. Never choose an origin
 // through a cycle, an unresolved module, an omitted file that could define
 // the same module, or a competing local declaration.
-func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, string) {
+func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string, matched []decl, cert certainty, leftOutSet, name string) ([]decl, relation.UnresolvedCallReason) {
 	for range MaxCandidates {
 		if cert == uncertainLeftOut {
 			noteLeftOut(lang, leftOutSet)
-			return nil, "origin_left_out"
+			return nil, relation.ReasonOriginLeftOut
 		}
 		if cert == uncertainOutsideScope {
-			return nil, "outside_scope"
+			return nil, relation.ReasonOutsideScope
 		}
 		if cert != certain || len(matched) != 1 {
-			return nil, "ambiguous_module"
+			return nil, relation.ReasonAmbiguousModule
 		}
 		origin := matched[0]
 		direct := o.originDecls(origin, name)
@@ -238,18 +238,18 @@ func resolveWebOrigin(o origins, noteLeftOut func(lang, set string), lang string
 					}
 				}
 			}
-			return visible, "import_binding"
+			return visible, relation.ReasonImportBinding
 		}
 		if len(direct) > 0 {
-			return nil, "conflicting_export"
+			return nil, relation.ReasonConflictingExport
 		}
 		if forwarding.invalid {
-			return nil, "ambiguous_module"
+			return nil, relation.ReasonAmbiguousModule
 		}
 		matched, cert, leftOutSet = o.moduleOrigins(lang, forwarding.module)
 		name = forwarding.name
 	}
-	return nil, "reexport_limit"
+	return nil, relation.ReasonReexportLimit
 }
 
 func bindRustCairoUse(d *document, i int) {

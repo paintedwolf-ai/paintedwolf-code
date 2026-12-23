@@ -38,6 +38,7 @@ type pass1DefCapture struct {
 	file        File
 	nodes       int
 	recovered   bool
+	gaps        []SyntaxGap
 	hasText     bool
 	directProof bool
 	root        Node
@@ -356,6 +357,7 @@ func (c *pass1DefCollector) captureFile(ctx context.Context, v *summaryView, m *
 		file:        f,
 		nodes:       m.sites.nodes,
 		recovered:   m.exports.recovered,
+		gaps:        m.exports.gaps,
 		hasText:     m.exports.hasText,
 		directProof: m.exports.directProof,
 		root:        m.exports.root,
@@ -407,6 +409,7 @@ func (c *pass1DefCollector) flush(v *summaryView, a *analysis) {
 			a.gap(cap.file, "definitions", "parse_recovery", "parse", nil, nil, nil)
 			continue
 		}
+		a.unread(cap.file, cap.gaps)
 		if cap.hasText {
 			prefix := filePrefix(v.root, cap.file)
 			a.recordScopeFor(cap.file, "definitions", cap.root, nodeID(prefix, 0, cap.root), cap.directProof)

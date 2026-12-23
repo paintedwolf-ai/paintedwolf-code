@@ -3,6 +3,8 @@ package graph
 import (
 	"testing"
 	"unsafe"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 func TestSummaryStructSizeBounds(t *testing.T) {
@@ -148,22 +150,22 @@ func TestSummaryOriginsAndDeferredBinding(t *testing.T) {
 	noted := 0
 	note := func(string, string) { noted++ }
 
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferNone}); len(got) != 0 || reason != "unresolved_target" {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferNone}); len(got) != 0 || reason != relation.ReasonUnresolvedTarget {
 		t.Fatalf("deferNone got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 1 || got[0].name != "Helper" || reason != "lexical_binding" {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 1 || got[0].name != "Helper" || reason != relation.ReasonLexicalBinding {
 		t.Fatalf("deferGoPackage got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "java", module: "pkg.B", name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != "import_binding" {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "java", module: "pkg.B", name: "f"}); len(got) != 1 || got[0].qualified != "pkg.B.f" || reason != relation.ReasonImportBinding {
 		t.Fatalf("java deferImport got (%+v, %q)", got, reason)
 	}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "javascript", module: "index", name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != "import_binding" {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferImport, lang: "javascript", module: "index", name: "run"}); len(got) != 1 || got[0].qualified != "real.run" || reason != relation.ReasonImportBinding {
 		t.Fatalf("js reexport deferImport got (%+v, %q)", got, reason)
 	}
 
 	// 3. Left-out uncertainty propagates through summaryView origins.
 	v.leftOut.byGoDir["pkg"] = []omission{{file: File{Path: "pkg/other.go", Lang: "go"}, reason: "oversized"}}
-	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 0 || reason != "origin_left_out" || noted == 0 {
+	if got, reason := bindDeferred(v, note, "", deferredRef{kind: deferGoPackage, lang: "go", dir: "pkg", pkg: "pkg", name: "Helper"}); len(got) != 0 || reason != relation.ReasonOriginLeftOut || noted == 0 {
 		t.Fatalf("left-out go dir got (%+v, %q, noted=%d)", got, reason, noted)
 	}
 }

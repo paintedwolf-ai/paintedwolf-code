@@ -107,6 +107,15 @@ a supported grammar stay writable without a verdict. Timeouts live in
 An explicit `syntax_override_reason` skips final validation for one invocation
 and records why; prompts and recovery advice never suggest it.
 
+## Scripts inside HTML and Vue files
+
+One reader lists the scripts, styles and Vue event handlers of a file, and
+outlines, call notes and the workspace database all use that list. The database
+has the functions and calls of every Vue script and handler. It has none for
+HTML, whose relations describe the document itself; notes still show the calls
+in an HTML script. A script that is malformed or in an unsupported language is
+reported as a gap and leaves the rest of the file readable.
+
 ## Highlighting
 
 Den uses CodeMirror grammars where they exist and keyword stream modes

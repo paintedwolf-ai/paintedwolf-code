@@ -88,7 +88,30 @@ func (u *unit) target(i int) string {
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
+	if has("apex c_sharp cpp java rust", u.file.Lang) {
+		target = withoutTypeArguments(target)
+	}
 	return strings.ReplaceAll(target, "::", ".")
+}
+
+// withoutTypeArguments drops the type arguments written after a callee, as in
+// parse::<u64>.
+func withoutTypeArguments(target string) string {
+	if !strings.HasSuffix(target, ">") {
+		return target
+	}
+	depth := 0
+	for i := len(target) - 1; i >= 0; i-- {
+		switch target[i] {
+		case '>':
+			depth++
+		case '<':
+			if depth--; depth == 0 {
+				return strings.TrimSpace(strings.TrimSuffix(target[:i], "::"))
+			}
+		}
+	}
+	return target
 }
 
 // callee is the node naming what a call invokes, or -1. A Dart argument
@@ -106,23 +129,23 @@ func (u *unit) callee(i int) int {
 
 // lookup binds target within its own file. A target other files decide is left
 // in deferred for bindDeferred.
-func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
-				return nil, "template_scope"
+				return nil, relation.ReasonTemplateScope
 			}
 		}
 	}
 	if target == "" || d.unit.invokesReceiver(i) || d.unit.computed(d.unit.callee(i)) {
-		return nil, "dynamic_dispatch"
+		return nil, relation.ReasonDynamicDispatch
 	}
 	target, valid := d.formLookup(i, target)
 	if !valid {
-		return nil, "dynamic_receiver"
+		return nil, relation.ReasonDynamicReceiver
 	}
 	if d.unit.file.Lang == "commonlisp" && d.unit.lispLocalFunction(i, target) {
-		return nil, "shadowed_binding"
+		return nil, relation.ReasonShadowedBinding
 	}
 	head, suffix, qualified := strings.Cut(target, ".")
 	if d.unit.file.Lang == "move" && qualified {
@@ -139,18 +162,18 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				continue
 			}
 			if _, wildcard := d.imports[symbol{owner, "*"}]; wildcard {
-				return nil, "wildcard_import"
+				return nil, relation.ReasonWildcardImport
 			}
 		}
 		k := symbol{owner, head}
 		if d.pyWrites[k] || d.shadowed(k, i) {
-			return nil, "shadowed_binding"
+			return nil, relation.ReasonShadowedBinding
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
 			if imp, ok := d.imports[k]; ok {
 				if len(local) > 0 {
-					return nil, "conflicting_binding"
+					return nil, relation.ReasonConflictingBinding
 				}
 				return d.lookupImport(imp, i, "", false, deferred)
 			}
@@ -161,11 +184,11 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 				pkg:  d.packageName,
 				name: head,
 			}
-			return nil, "lexical_binding"
+			return nil, relation.ReasonLexicalBinding
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
-			return nil, "conflicting_binding"
+			return nil, relation.ReasonConflictingBinding
 		}
 		if ok {
 			return d.lookupImport(imp, i, suffix, qualified, deferred)
@@ -173,21 +196,21 @@ func (d *document) lookup(i int, target string, deferred *deferredRef) ([]decl, 
 		if len(local) > 0 {
 			if qualified {
 				if len(local) != 1 || local[0].kind != "class" {
-					return nil, "dynamic_receiver"
+					return nil, relation.ReasonDynamicReceiver
 				}
 				matches := d.symbols[symbol{local[0].index, suffix}]
 				if len(matches) == 1 && !d.decls[matches[0].index].static {
-					return nil, "dynamic_receiver"
+					return nil, relation.ReasonDynamicReceiver
 				}
-				return declsFor(d, matches), "static_member"
+				return declsFor(d, matches), relation.ReasonStaticMember
 			}
-			return declsFor(d, local), "lexical_binding"
+			return declsFor(d, local), relation.ReasonLexicalBinding
 		}
 		if owner == 0 {
 			break
 		}
 	}
-	return nil, "unresolved_target"
+	return nil, relation.ReasonUnresolvedTarget
 }
 
 func declsFor(d *document, list []binding) []decl {
@@ -198,7 +221,7 @@ func declsFor(d *document, list []binding) []decl {
 	return out
 }
 
-func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookupImport(imp imported, i int, suffix string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if imp.invalid {
 		return importedMember(d.analysis.origins, d.analysis.noteLeftOut, d.unit.file.Lang, nil, certain, "", imp.name)
 	}
@@ -213,7 +236,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		return d.lookupPath(imp, name, qualified, deferred)
 	}
 	*deferred = deferredRef{kind: deferImport, lang: d.unit.file.Lang, module: imp.module, name: name}
-	return nil, "import_binding"
+	return nil, relation.ReasonImportBinding
 }
 
 // usesModulePaths reports a language whose import names one path that can be
@@ -222,7 +245,7 @@ func (d *document) usesModulePaths() bool { return has("rust cairo", d.unit.file
 
 // lookupPath takes the meaning of an imported path from its use: alias::name
 // needs the path to be a module, and alias() needs it to be a member.
-func (d *document) lookupPath(imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, string) {
+func (d *document) lookupPath(imp imported, name string, qualified bool, deferred *deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	full := imp.module
 	if imp.name != "" {
 		full += "." + imp.name
@@ -231,14 +254,14 @@ func (d *document) lookupPath(imp imported, name string, qualified bool, deferre
 	if !qualified {
 		cut := strings.LastIndexByte(full, '.')
 		if cut < 0 {
-			return nil, "import_binding"
+			return nil, relation.ReasonImportBinding
 		}
 		ref.kind, ref.module, ref.name = deferImport, full[:cut], full[cut+1:]
 	}
 	matched := d.localModule(ref.module)
 	if matched == nil {
 		*deferred = ref
-		return nil, "import_binding"
+		return nil, relation.ReasonImportBinding
 	}
 	return importedMember(d.analysis.origins, d.analysis.noteLeftOut, ref.lang, matched, certain, "", ref.name)
 }
@@ -249,7 +272,7 @@ type callReference struct {
 	target   string
 	args     []int
 	options  []decl
-	basis    string
+	basis    relation.UnresolvedCallReason
 	deferred deferredRef
 }
 
@@ -260,7 +283,7 @@ func (d *document) callReference(i int) callReference {
 		c.target = d.unit.name(recv) + "." + d.unit.name(member)
 	}
 	if recv >= 0 && d.dynamicReceiver(i, recv) {
-		c.basis = "dynamic_receiver"
+		c.basis = relation.ReasonDynamicReceiver
 		return c
 	}
 	c.options, c.basis = d.lookup(i, c.target, &c.deferred)
@@ -310,42 +333,40 @@ func (d *document) invoke(i int) {
 // classifyUnresolved maps an unresolved call site's candidate option count and
 // basis to its canonical resolution reason. Both full-document resolution and
 // file-summary projection share this single owner.
-func classifyUnresolved(optionCount int, basis string) string {
+func classifyUnresolved(optionCount int, basis relation.UnresolvedCallReason) relation.UnresolvedCallReason {
 	switch {
 	case optionCount > MaxCandidates:
-		return "candidate_overflow"
+		return relation.ReasonCandidateOverflow
 	case optionCount > 1:
-		return "ambiguous_target"
+		return relation.ReasonAmbiguousTarget
 	case optionCount == 1:
-		return "unknown_callable"
-	case basis != "":
-		return basis
+		return relation.ReasonUnknownCallable
 	default:
-		return "unbounded_dispatch"
+		return basis
 	}
 }
 
-func (d *document) unresolved(i int, name string, options []decl, basis string) {
+func (d *document) unresolved(i int, name string, options []decl, basis relation.UnresolvedCallReason) {
 	r := d.analysis
 	n := d.unit.nodes[i]
 	limit := min(len(options), MaxCandidates, d.candidateRemaining)
 	d.candidateRemaining -= limit
-	bounded := len(options) > 1 && limit == len(options) && basis == "lexical_binding" && d.unit.file.Lang == "ql" && len(r.omissions) == 0
+	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && d.unit.file.Lang == "ql" && len(r.omissions) == 0
 	reason := classifyUnresolved(len(options), basis)
 	if len(options) > limit && limit < MaxCandidates {
-		reason = "candidate_budget"
-		d.gap(i, "call_candidates", reason)
-	} else if reason == "candidate_overflow" {
-		d.gap(i, "call_candidates", reason)
+		reason = relation.ReasonCandidateBudget
+		d.gap(i, "call_candidates", string(reason))
+	} else if reason == relation.ReasonCandidateOverflow {
+		d.gap(i, "call_candidates", string(reason))
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason), bit(bounded))
+	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), string(reason))
 	for _, dec := range options[:limit] {
 		d.observe(i, dec.id, true)
-		r.emit("call_candidates", d.ids[i], dec.id, basis)
+		r.emit("call_candidates", d.ids[i], dec.id, string(basis))
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
-		d.gap(i, rel, reason)
+		d.gap(i, rel, string(reason))
 	}
 }
 

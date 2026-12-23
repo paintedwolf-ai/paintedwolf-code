@@ -4,11 +4,13 @@ package graph
 import (
 	"context"
 	"errors"
+
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 const (
 	MaxFiles       = 50000
-	MaxFileBytes   = 4 << 20
+	MaxFileBytes   = tsparse.MaxSourceBytes
 	MaxHeaderBytes = 64 << 10
 	MaxNodes       = 200000
 	MaxCandidates  = 64
@@ -98,6 +100,13 @@ type Syntax struct {
 	Nodes        []Node
 	Declarations []Declaration
 	Malformed    bool
+	Gaps         []SyntaxGap
+}
+
+// SyntaxGap is an embedded region without nodes. The rest of the file is read.
+type SyntaxGap struct {
+	Reason       string
+	Line, Column int
 }
 
 // Node uses a half-open byte range, one-based line and UTF-8 byte column.

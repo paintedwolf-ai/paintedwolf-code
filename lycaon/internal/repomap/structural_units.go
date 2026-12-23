@@ -11,9 +11,6 @@ import (
 
 const maxStructuralUnits = 4096
 
-// A single host document must not start an unbounded number of parsers.
-const maxEmbeddedElements = 64
-
 // genericFileRoots are top-level parser roots that wrap an entire file rather
 // than a specific syntactic construct.
 var genericFileRoots = map[string]bool{
@@ -92,7 +89,6 @@ func extractStructuralUnits(
 
 	var units []StructuralUnit
 	var embedded embeddedAnalysis
-	remaining := maxEmbeddedElements
 	root := tree.RootNode()
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
@@ -109,19 +105,6 @@ func extractStructuralUnits(
 		startPt := node.StartPoint()
 		endPt := node.EndPoint()
 		firstLine, lastLine := InclusiveLineSpan(startByte, endByte, int(startPt.Row), int(endPt.Row), int(endPt.Column))
-
-		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
-		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining, region)
-			if emb.failure != nil {
-				embedded.failure = emb.failure
-				return
-			}
-			embedded.units = append(embedded.units, emb.units...)
-			embedded.calls = append(embedded.calls, emb.calls...)
-			embedded.callables = append(embedded.callables, emb.callables...)
-			embedded.gaps = append(embedded.gaps, emb.gaps...)
-		}
 
 		nextPrefix := keyPrefix
 		def, hasDef := defBySpan[byteSpan{start: startByte, end: endByte}]
@@ -180,6 +163,9 @@ func extractStructuralUnits(
 	}
 
 	walk(root, "")
+	if embedded.failure == nil {
+		embedded = analyzeEmbedded(ctx, langName, tree, src, region)
+	}
 	if embedded.failure != nil {
 		return nil, embedded
 	}

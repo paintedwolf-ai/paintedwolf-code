@@ -319,15 +319,13 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns)$")) @definition.function
 (list_lit
   .
-  (sym_lit) @name
-  (#not-match? @name "^(def|defn|defn-|defmacro|defmulti|defprotocol|defrecord|deftype|ns|fn|let|if|do|when|loop|quote|var)$")) @reference.call
+  (sym_lit) @name) @reference.call
 `,
 	"commonlisp": `
 (defun (defun_header (sym_lit) @name)) @definition.function
 (list_lit
   .
-  (sym_lit) @name
-  (#not-match? @name "^(defun|defmacro|defvar|defparameter|defconstant|let|let\\*|if|cond|progn|lambda|quote|setq)$")) @reference.call
+  (sym_lit) @name) @reference.call
 `,
 	"elisp": `
 (function_definition (symbol) @name) @definition.function
@@ -464,6 +462,7 @@ var tagsQueries = map[string]string{
 `,
 	"promql": `
 (metric_name) @name @definition.field
+(function_call (function_name) @name) @reference.call
 `,
 	"rego": `
 (rule (rule_head (var) @name)) @definition.function
@@ -657,8 +656,7 @@ var tagsQueries = map[string]string{
   (#match? @_def "^(define|define-syntax)$")) @definition.variable
 (list
   .
-  (symbol) @name
-  (#not-match? @name "^(define|define-syntax|lambda|let|let\\*|letrec|if|cond|begin|quote|set!)$")) @reference.call
+  (symbol) @name) @reference.call
 `,
 	"requirements": `
 (requirement (package) @name) @definition.field
