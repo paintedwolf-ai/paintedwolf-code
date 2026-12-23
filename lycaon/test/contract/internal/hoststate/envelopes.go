@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -323,10 +324,11 @@ func sampleObjectForVar(name string, index int) map[string]any {
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
 	case "worker_result":
 		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
+		legOutcomes := api.WorkerLegOutcomes()
 		obj := map[string]any{
 			"id":            "worker_result-" + suffix,
 			"worker":        "impl-" + suffix,
-			"leg_status":    "complete",
+			"leg_status":    legOutcomes[index%len(legOutcomes)],
 			"result_handle": "res-" + suffix,
 			"disposition":   pair.disposition,
 			"acknowledged":  pair.acknowledged,

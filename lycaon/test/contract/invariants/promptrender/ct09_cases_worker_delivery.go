@@ -7,10 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
-	"github.com/lycaon/lycaon/test/contract/internal/interactions"
 )
 
-// The host renders the words around a message page and a round without a
+// The host renders a worker's round and both sides' message pages without a
 // reader, so their guards are unscoped. Their claims are checked against the
 // agent each one reaches.
 
@@ -195,7 +194,7 @@ func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		indexKnob("carried_subscriptions", []string{"carried_subscriptions"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
-		unit: "guidance/worker-round", recipient: interactions.RecipientWorker, knobs: knobs,
+		unit: "guidance/worker-round", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
 			r := rounds[knobValue[int](knobs, set, "round")]
