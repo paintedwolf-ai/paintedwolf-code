@@ -1,8 +1,10 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -10,6 +12,23 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// claimAdmissionError wraps a transient error during continuation claim
+// admission so Retry applies the queue's retry_not_before_ms backoff.
+type claimAdmissionError struct{ err error }
+
+func (e *claimAdmissionError) Error() string { return e.err.Error() }
+func (e *claimAdmissionError) Unwrap() error { return e.err }
+
+func retryNotBeforeMs(now time.Time, task *api.WorkerTask, err error) int64 {
+	// At least ten seconds separates attempts even on a fast failure.
+	base := 10 * time.Second << min(max(task.Attempt-1, 0), 2)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(task.ClaimToken))
+	jitter := time.Duration(h.Sum32()%2001) * time.Millisecond
+	wait := max(base+jitter, failure.DeclaredRetryAfter(err))
+	return now.Add(wait).UnixMilli()
+}
 
 // executionFailure keeps upstream HTML and local network paths out of worker receipts.
 func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool) (string, *api.WorkerFailure) {
@@ -20,6 +39,24 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool)
 	if q.failureCatalog != nil {
 		v := q.failureCatalog.RenderExecuteFailure(err)
 		rendered = &v
+	}
+	var claimRefusal *ClaimRefusalError
+	if errors.As(err, &claimRefusal) && claimRefusal.Refusal != "" {
+		if rendered == nil {
+			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
+		}
+		rendered.NextRefused = claimRefusal.Refusal
+		return strings.TrimSpace(rendered.Message), rendered
+	}
+	var claimRetry *claimAdmissionError
+	if errors.As(err, &claimRetry) {
+		if rendered == nil {
+			rendered = &api.WorkerFailure{Code: ExecuteFailureCode(err)}
+		}
+		if retry {
+			rendered.RetryNotBeforeMs = retryNotBeforeMs(q.store.now(), task, err)
+		}
+		return err.Error(), rendered
 	}
 	var route, msg string
 	var status int
@@ -50,13 +87,7 @@ func (q *SQLQueue) executionFailure(task *api.WorkerTask, err error, retry bool)
 	rendered.ProviderRoute = route
 	rendered.UpstreamStatus = status
 	if retry && window {
-		// At least ten seconds separates attempts even on a fast gateway failure.
-		base := 10 * time.Second << min(max(task.Attempt-1, 0), 2)
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(task.ClaimToken))
-		jitter := time.Duration(h.Sum32()%2001) * time.Millisecond
-		wait := max(base+jitter, failure.DeclaredRetryAfter(err))
-		rendered.RetryNotBeforeMs = q.store.now().Add(wait).UnixMilli()
+		rendered.RetryNotBeforeMs = retryNotBeforeMs(q.store.now(), task, err)
 	}
 	return msg, rendered
 }

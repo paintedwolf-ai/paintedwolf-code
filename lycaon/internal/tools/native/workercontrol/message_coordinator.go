@@ -63,6 +63,10 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		}
 		receipt, err := deps.Records.AppendMessage(ctx, actor, workerrecords.Op{ID: "message_coordinator:" + child + ":" + callID}, worker.ID,
 			workerrecords.MessageSpec{Body: text, ReplyToSeq: replyTo, NeedsReply: needsReply})
+		var tooLarge *workerrecords.MessageTooLargeError
+		if errors.As(err, &tooLarge) {
+			return "", toolrejection.WorkerMessageTooLarge(MessageCoordinatorTool, "text", tooLarge.Bytes, tooLarge.Cap)
+		}
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {
 			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_REPLY_UNKNOWN", Data: map[string]any{"reply_to": replyTo}}
 		}

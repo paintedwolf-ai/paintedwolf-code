@@ -57,7 +57,27 @@ const (
 type WorkerInstructionStatus string
 
 const (
-	WorkerInstructionStatusApplied    WorkerInstructionStatus = "applied"
-	WorkerInstructionStatusQueued     WorkerInstructionStatus = "queued"
-	WorkerInstructionStatusNotApplied WorkerInstructionStatus = "not_applied"
+	WorkerInstructionStatusApplied WorkerInstructionStatus = "applied"
+	WorkerInstructionStatusQueued  WorkerInstructionStatus = "queued"
+)
+
+// WorkerRoundStartedBy names what caused a worker round to start.
+type WorkerRoundStartedBy string
+
+const (
+	WorkerRoundStartedByDispatch     WorkerRoundStartedBy = "dispatch"
+	WorkerRoundStartedByInstruction  WorkerRoundStartedBy = "instruction"
+	WorkerRoundStartedByContinuation WorkerRoundStartedBy = "continuation"
+)
+
+// WorkerResultProvenance names the host-recorded origin of a worker result.
+type WorkerResultProvenance string
+
+const (
+	WorkerResultProvenanceCompleteLeg       WorkerResultProvenance = "complete_leg"
+	WorkerResultProvenanceCancelCompleteLeg WorkerResultProvenance = "cancel_complete_leg"
+	WorkerResultProvenanceDecisionPending   WorkerResultProvenance = "decision_pending"
+	WorkerResultProvenanceStopped           WorkerResultProvenance = "stopped"
+	WorkerResultProvenanceReportMissing     WorkerResultProvenance = "report_missing"
+	WorkerResultProvenanceSpendLimit        WorkerResultProvenance = "spend_limit"
 )

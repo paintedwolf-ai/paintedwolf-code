@@ -25,11 +25,11 @@ func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
 		task.ID = uuid.NewString()
 	}
 	return s.mutateInTx(ctx, task.ID, func(q *db.Queries) error {
-		return insertTask(ctx, q, task)
+		return insertTask(ctx, q, task, false)
 	})
 }
 
-func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) error {
+func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask, allowEmptyPrompt bool) error {
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
@@ -42,7 +42,7 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 			return err
 		}
 	}
-	if err := normalizeWorkerInstructions(&task); err != nil {
+	if err := normalizeWorkerInstructions(&task, allowEmptyPrompt); err != nil {
 		return err
 	}
 	if task.CreatedAt.IsZero() {

@@ -84,12 +84,13 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "mark job-1 delivered", q.MarkOutcomeDelivered(t.Context(), "job-1"))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
 
 	enqueue("job-2")
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
 	second := claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
@@ -293,9 +294,10 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	}
 
 	// Round 2 on the same lane: ClaimWorkerBranch must clear cp1's mark BEFORE the worker writes.
+	testutil.FailErr(t, "mark r1 delivered", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	r2 := enqueueAndClaim("job-r2", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
-			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-r2", StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start r2", err)
 	})

@@ -8501,7 +8501,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_continuation" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -9120,7 +9120,7 @@ export interface components {
             egress?: "proxy_only" | "direct" | "local_only";
             /** @description worker: the worker's role. */
             role?: string;
-            /** @description worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
+            /** @description worker: the worker's state (started, applied, queued, complete, partial, failed, canceled, held, open, needs_decision). process: the process state. */
             state?: string;
             /**
              * Format: int64
@@ -10852,6 +10852,8 @@ export interface components {
             response?: string;
             status?: string;
             hint_code?: string;
+            /** @description Host-recorded origin of the result. */
+            provenance?: components["schemas"]["WorkerResultProvenance"];
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
         };
         /** @enum {string} */
@@ -11133,7 +11135,7 @@ export interface components {
         /** @enum {string} */
         WorkerMessageSenderRole: "coordinator" | "worker" | "person" | "host";
         /** @enum {string} */
-        WorkerInstructionStatus: "applied" | "queued" | "not_applied";
+        WorkerInstructionStatus: "applied" | "queued";
         WorkerHistoryRound: {
             ordinal: number;
             /**
@@ -11153,6 +11155,11 @@ export interface components {
             review_of?: string;
             /** @description The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded. */
             brief?: string;
+            started_by?: components["schemas"]["WorkerRoundStartedBy"];
+            /** @description The round ordinal admitted in this round's settlement. Absent when none was admitted. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -13278,6 +13285,13 @@ export interface components {
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];
         };
+        /** @enum {string} */
+        WorkerResultProvenance: "complete_leg" | "cancel_complete_leg" | "decision_pending" | "stopped" | "report_missing" | "spend_limit";
+        /**
+         * @description Why a next round called for at settlement was not admitted.
+         * @enum {string}
+         */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap";
         /** @description Structured worker execute failure for Den (SSE worker topic and GET /v1/workers). Copy templates live in config/packs/painted-wolf/platform/host/user-notices. */
         WorkerFailure: {
             code?: string;
@@ -13300,6 +13314,8 @@ export interface components {
             scope?: components["schemas"]["NoticeScope"];
             /** @description Which declared resolution produced `tier`/`scope`. */
             resolution?: string;
+            /** @description Policy refusal that prevented a settlement-admitted round from claiming. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
         };
         /** @enum {string} */
         ApprovalPathAccess: "read" | "write";
@@ -16981,6 +16997,8 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /** @enum {string} */
+        WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -34673,6 +34691,8 @@ export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
 export type TaskScope = components["schemas"]["TaskScope"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
+export type WorkerResultProvenance = components["schemas"]["WorkerResultProvenance"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
@@ -34971,6 +34991,7 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

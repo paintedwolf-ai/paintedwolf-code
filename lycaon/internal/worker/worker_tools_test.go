@@ -96,6 +96,7 @@ func (f *workerToolsFixture) deliverWith(t *testing.T, jobID, checkpoint string)
 	testutil.FailErr(t, "complete job", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
+	testutil.FailErr(t, "mark outcome delivered", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	if checkpoint != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
 		testutil.FailErr(t, "pending changes", err)
@@ -186,6 +187,17 @@ func TestWorkerToolRejections(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Data["worker"] != "surveyor" || reject.Data["job_id"] != nil {
 		t.Fatalf("refusal data = %v, want the worker and no job", reject.Data)
+	}
+	// Oversized instruction to a working worker is refused with WORKER_MESSAGE_TOO_LARGE and stores nothing.
+	testutil.FailErr(t, "clear decision", f.decisions.Clear(t.Context(), "child"))
+	_, err = f.run(t, InstructWorkerTool, "call-7", map[string]any{
+		"worker":       "surveyor",
+		"instructions": strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
+	})
+	wantReject(t, err, "WORKER_MESSAGE_TOO_LARGE")
+	var overReject *toolrejection.ToolReject
+	if !errors.As(err, &overReject) || overReject.Data["rejection_field"] != "instructions" || overReject.Data["cap"] != workerrecords.MaxMessageBodyBytes {
+		t.Fatalf("oversized refusal data = %+v", overReject)
 	}
 }
 
@@ -555,6 +567,7 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 	testutil.FailErr(t, "complete job", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result", err)
+	testutil.FailErr(t, "mark outcome delivered", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), JobID: jobID})
 	if err == nil && n != 1 {
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
@@ -715,7 +728,7 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		t.Fatal("expected rejection on non-positive before_round")
 	}
 
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
+	unread, err := f.records.ListOutstanding(t.Context(), f.coord, f.workerID, workerrecords.OutstandingOptions{Limit: 5, MaxBytes: workerrecords.MaxHistoryPageBytes})
 	testutil.FailErr(t, "unread page", err)
 	if len(unread.Messages) != 5 {
 		t.Fatalf("worker_history cleared unread messages: got %d", len(unread.Messages))

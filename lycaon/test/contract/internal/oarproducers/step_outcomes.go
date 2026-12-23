@@ -80,14 +80,15 @@ const (
 // DeliveredRefusalObservation captures the delivered refusal block and
 // structured OAR contribution metadata at the refusal boundary.
 type DeliveredRefusalObservation struct {
-	Kind         RefusalDeliveryKind
-	Code         string
-	PolicyRule   string
-	PolicyAnchor string
-	Body         string
-	Historical   string
-	HostActions  string
-	NextCalls    []toolreach.Call
+	Kind           RefusalDeliveryKind
+	Code           string
+	PolicyRule     string
+	PolicyAnchor   string
+	RejectionField string
+	Body           string
+	Historical     string
+	HostActions    string
+	NextCalls      []toolreach.Call
 }
 
 // ObserveDeliveredRefusal inspects a delivered guidance.Refusal and extracts its
@@ -100,30 +101,33 @@ func ObserveDeliveredRefusal(ref *guidance.Refusal) DeliveredRefusalObservation 
 	body := strings.TrimSpace(ref.Body)
 	hist, actions := SplitDeliveredRefusalBody(body)
 	fb := ref.Facts.FeedbackFor(code)
-	var policyRule, policyAnchor string
+	var policyRule, policyAnchor, rejectionField string
 	var nextCalls []toolreach.Call
 	if fb.Details != nil {
 		policyRule, _ = fb.Details[oar.PolicyRuleDetailKey].(string)
 		policyAnchor, _ = fb.Details[oar.PolicyAnchorDetailKey].(string)
+		rejectionField, _ = fb.Details["rejection_field"].(string)
 		if calls, ok := fb.Details[api.ToolFeedbackNextCalls].([]toolreach.Call); ok {
 			nextCalls = slices.Clone(calls)
 		}
 	}
 	policyRule = strings.TrimSpace(policyRule)
 	policyAnchor = strings.TrimSpace(policyAnchor)
+	rejectionField = strings.TrimSpace(rejectionField)
 	kind := RefusalDeliveryPolicyRule
 	if ref.Copy == nil || policyRule == "" {
 		kind = RefusalDeliveryFallback
 	}
 	return DeliveredRefusalObservation{
-		Kind:         kind,
-		Code:         code,
-		PolicyRule:   policyRule,
-		PolicyAnchor: policyAnchor,
-		Body:         body,
-		Historical:   hist,
-		HostActions:  actions,
-		NextCalls:    nextCalls,
+		Kind:           kind,
+		Code:           code,
+		PolicyRule:     policyRule,
+		PolicyAnchor:   policyAnchor,
+		RejectionField: rejectionField,
+		Body:           body,
+		Historical:     hist,
+		HostActions:    actions,
+		NextCalls:      nextCalls,
 	}
 }
 

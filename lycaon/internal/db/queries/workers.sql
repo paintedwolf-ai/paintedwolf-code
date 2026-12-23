@@ -3,42 +3,47 @@ INSERT INTO workers (
     id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
     delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
     blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-    operation_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    results_ahead, operation_id, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorker :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE id = ?;
 
 -- name: GetWorkerByName :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? AND name = ?;
 
 -- name: ListSessionWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? ORDER BY created_at, id;
 
 -- name: ListWorkflowRunWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE workflow_run_id = ? ORDER BY created_at, id;
 
 -- name: ListSessionBlueprintWorkers :many
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE session_id = ? AND blueprint_path = ? ORDER BY created_at, id;
 
 -- name: UpdatePlannedWorker :execrows
@@ -77,33 +82,41 @@ RETURNING next_message_seq - 1 AS seq;
 -- name: InsertWorkerRound :exec
 INSERT INTO worker_rounds (
     worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-    execution_target, review_subject_json, operation_id, created_at, brief
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    execution_target, review_subject_json, operation_id, created_at, brief, started_by
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief,
+       started_by, next_round, next_refused
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal;
 
 -- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc.arg(checkpoint_id)
+UPDATE worker_rounds
+SET settled_at = sqlc.arg(settled_at),
+    checkpoint_id = sqlc.arg(checkpoint_id),
+    next_round = sqlc.narg(next_round),
+    next_refused = sqlc.arg(next_refused)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
@@ -112,26 +125,63 @@ INSERT INTO worker_messages (
     body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
--- name: ListWorkerMessagesAfter :many
+-- name: GetWorkerMessageBySeq :one
 SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
        body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
 FROM worker_messages
-WHERE worker_id = sqlc.arg(worker_id) AND seq > sqlc.arg(after_seq) AND recipient_role = sqlc.arg(recipient_role)
-  AND (sqlc.narg(round_ordinal) IS NULL OR round_ordinal = sqlc.narg(round_ordinal))
-ORDER BY seq LIMIT sqlc.arg(page_limit);
+WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 
--- name: ListRoundInstructionsAfter :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
-       body, artifact_ref, reply_to_seq, needs_reply, operation_id, created_at
-FROM worker_messages
-WHERE worker_id = sqlc.arg(worker_id) AND round_ordinal = sqlc.arg(round_ordinal)
-  AND recipient_role = 'worker' AND seq > sqlc.arg(after_seq)
+-- name: ListOutstandingWorkerMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_messages m
+LEFT JOIN worker_round_openings o
+  ON o.worker_id = m.worker_id AND o.round = sqlc.narg(round_ordinal) AND o.seq = m.seq
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
+WHERE m.worker_id = sqlc.arg(worker_id)
+  AND m.recipient_role = sqlc.arg(recipient_role)
+  AND m.seq > sqlc.arg(after_seq)
+  AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
+ORDER BY m.seq LIMIT sqlc.arg(page_limit);
+
+-- name: InsertWorkerMessageRead :execrows
+INSERT OR IGNORE INTO worker_message_reads (
+    worker_id, seq, reader_session_id, read_at, source, ref
+) VALUES (
+    sqlc.arg(worker_id), sqlc.arg(seq), sqlc.arg(reader_session_id),
+    sqlc.arg(read_at), sqlc.arg(source), sqlc.arg(ref)
+);
+
+-- name: ListWorkerMessageReadsByReader :many
+SELECT worker_id, seq, reader_session_id, read_at, source, ref
+FROM worker_message_reads
+WHERE worker_id = sqlc.arg(worker_id) AND reader_session_id = sqlc.arg(reader_session_id)
 ORDER BY seq;
 
--- name: GetWorkerDeliveredThrough :one
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries
-WHERE worker_id = sqlc.arg(worker_id) AND recipient_session_id = sqlc.arg(recipient_session_id);
+-- name: InsertWorkerMessageBlock :execrows
+INSERT OR IGNORE INTO worker_message_blocks (
+    worker_id, seq, reader_session_id, reason, at
+) VALUES (
+    sqlc.arg(worker_id), sqlc.arg(seq), sqlc.arg(reader_session_id),
+    sqlc.arg(reason), sqlc.arg(at)
+);
+
+-- name: InsertWorkerRoundOpening :exec
+INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
+VALUES (sqlc.arg(worker_id), sqlc.arg(round), sqlc.arg(seq));
+
+-- name: ListWorkerRoundOpeningMessages :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.reply_to_seq, m.needs_reply, m.operation_id, m.created_at
+FROM worker_round_openings o
+JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
+WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
+ORDER BY m.seq;
 
 -- name: UpdateWorkerProfile :execrows
 UPDATE workers SET agent_type = sqlc.arg(agent_type), scope_mode = sqlc.arg(scope_mode), charter_json = sqlc.arg(charter_json),
@@ -149,43 +199,12 @@ FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
 
--- name: GetWorkerMessageDelivery :one
-SELECT worker_id, recipient_session_id, generation, delivered_through_seq,
-       page_id, page_first_seq, page_last_seq, updated_at
-FROM worker_message_deliveries
-WHERE worker_id = ? AND recipient_session_id = ? AND generation = ?;
-
 -- name: DeleteRoundlessWorker :execrows
 DELETE FROM workers WHERE id = ?
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
 
 -- name: DeleteWorkerOperation :exec
 DELETE FROM worker_operations WHERE operation_id = ?;
-
--- name: GetWorkerMessageDeliveredThrough :one
--- How far any earlier generation delivered a worker's messages to a session.
-SELECT CAST(COALESCE(MAX(delivered_through_seq), 0) AS INTEGER) AS delivered_through_seq
-FROM worker_message_deliveries WHERE worker_id = ? AND recipient_session_id = ?;
-
--- name: OpenWorkerMessagePage :execrows
-INSERT INTO worker_message_deliveries (
-    worker_id, recipient_session_id, generation, delivered_through_seq,
-    page_id, page_first_seq, page_last_seq, updated_at
-) VALUES (
-    sqlc.arg(worker_id), sqlc.arg(recipient_session_id), sqlc.arg(generation), 0,
-    sqlc.arg(page_id), sqlc.arg(page_first_seq), sqlc.arg(page_last_seq), sqlc.arg(updated_at)
-)
-ON CONFLICT (worker_id, recipient_session_id, generation) DO UPDATE SET
-    page_id = excluded.page_id, page_first_seq = excluded.page_first_seq,
-    page_last_seq = excluded.page_last_seq, updated_at = excluded.updated_at
-WHERE worker_message_deliveries.page_id = '';
-
--- name: CommitWorkerMessagePage :execrows
-UPDATE worker_message_deliveries
-SET delivered_through_seq = page_last_seq, page_id = '', page_first_seq = NULL, page_last_seq = NULL,
-    updated_at = sqlc.arg(updated_at)
-WHERE worker_id = sqlc.arg(worker_id) AND recipient_session_id = sqlc.arg(recipient_session_id)
-  AND generation = sqlc.arg(generation) AND page_id = sqlc.arg(page_id);
 
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,
@@ -288,7 +307,8 @@ SELECT worker_job_id FROM landed_changes WHERE id = ?;
 SELECT id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
        blueprint_path, blueprint_revision, base_sha, files_json, criteria_json,
-       closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
+       closed_at, closed_reason, next_round_ordinal, next_message_seq,
+       operation_id, created_at, updated_at, results_ahead, stop_requested_at, stop_requested_seq
 FROM workers WHERE child_session_id = ?;
 
 -- name: ListWorkerAncestorPendingJobs :many
@@ -415,6 +435,7 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 -- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
@@ -423,6 +444,7 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 -- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
        r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.started_by, r.next_round, r.next_refused,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at
@@ -430,6 +452,15 @@ FROM worker_rounds r
 JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.settled_at IS NOT NULL
+ORDER BY r.ordinal DESC LIMIT 1;
+
+-- name: GetLatestSettledWorkerResultBefore :one
+SELECT res.id AS result_id,
+       CAST(COALESCE(res.result_json, '') AS TEXT) AS result_json
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
+  AND r.settled_at IS NOT NULL
 ORDER BY r.ordinal DESC LIMIT 1;
 
 -- name: GetLatestSettledChangedWorkerRoundBefore :one
@@ -493,13 +524,14 @@ WHERE r.job_id = ?;
 SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
 FROM workers w
 JOIN worker_messages m ON m.worker_id = w.id
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE w.session_id = sqlc.arg(session_id)
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = w.id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
-  ), 0)
+  AND r.seq IS NULL
+  AND b.seq IS NULL
 GROUP BY w.id, w.name, w.created_at
 ORDER BY oldest_unread_at, w.created_at, w.id;
 
@@ -526,10 +558,64 @@ ORDER BY created_at DESC, id DESC LIMIT 1;
 -- name: CountUnreadCoordinatorWorkerMessages :one
 SELECT COUNT(*)
 FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = 'coordinator'
-  AND m.seq > COALESCE((
-      SELECT MAX(md.delivered_through_seq)
-      FROM worker_message_deliveries md
-      WHERE md.worker_id = m.worker_id AND md.recipient_session_id = sqlc.arg(recipient_session_id)
-  ), 0);
+  AND r.seq IS NULL
+  AND b.seq IS NULL;
+
+-- name: SetWorkerResultsAhead :execrows
+UPDATE workers
+SET results_ahead = sqlc.arg(results_ahead),
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: SetWorkerStopRequested :execrows
+-- Host fencing records a stop only if none is recorded yet, preserving any
+-- earlier stop_requested_seq across fencing retries.
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
+    stop_requested_seq = COALESCE(stop_requested_seq, next_message_seq - 1),
+    updated_at = sqlc.arg(requested_at)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: RecordWorkerStopRequested :execrows
+-- A coordinator stop always advances stop_requested_seq to the current message
+-- sequence so an instruction sent before this stop does not restart the worker.
+UPDATE workers
+SET stop_requested_at = COALESCE(stop_requested_at, sqlc.arg(requested_at)),
+    stop_requested_seq = next_message_seq - 1,
+    updated_at = sqlc.arg(requested_at)
+WHERE id = sqlc.arg(id) AND closed_at IS NULL;
+
+-- name: ClearWorkerStopRequested :execrows
+UPDATE workers
+SET stop_requested_at = NULL,
+    stop_requested_seq = NULL,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND stop_requested_at IS NOT NULL;
+
+-- name: CountWorkerUnhandledResults :one
+-- Results the worker itself delivered that are neither accounted for nor
+-- landed, rejected, or shelved. Counts worker_results rows whose provenance
+-- is complete_leg (excluding host-written results for failed, canceled, or
+-- host-ended rounds) rather than disposition rows so untouched results are
+-- included.
+SELECT COUNT(*)
+FROM worker_rounds r
+JOIN worker_results res ON res.worker_job_id = r.job_id
+LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
+WHERE r.worker_id = sqlc.arg(worker_id)
+  AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.provenance') = 'complete_leg'
+  AND (d.result_id IS NULL OR (d.accounted_at IS NULL AND d.change_state = ''));
+
+-- name: IsSettlementAdmittedRoundJob :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM worker_rounds cur
+    JOIN worker_rounds prev ON prev.worker_id = cur.worker_id AND prev.next_round = cur.ordinal
+    WHERE cur.job_id = ?
+) AS INTEGER);

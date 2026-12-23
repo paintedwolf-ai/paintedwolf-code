@@ -88,6 +88,10 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		var started api.WorkerTask
 		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
 		if err != nil {
+			var tooLarge *workerrecords.MessageTooLargeError
+			if errors.As(err, &tooLarge) {
+				return "", toolrejection.WorkerMessageTooLarge(InstructWorkerTool, "instructions", tooLarge.Bytes, tooLarge.Cap)
+			}
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
@@ -146,19 +150,25 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
 		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
+			priorScope := prior.EffectiveScope()
+			taskScope.Paths = append([]string(nil), priorScope.Paths...)
+			taskScope.BaseOverlayID = priorScope.BaseOverlayID
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
-		if err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
+		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
 			Actor:      coordinatorActor(tctx),
 			Tool:       InstructWorkerTool,
 			ProjectID:  scope.ProjectID,
 			Worker:     w,
 			ScopeMode:  string(taskScope.Mode),
 			WritePaths: taskScope.Paths,
-		}); err != nil {
+		})
+		if err != nil {
 			return "", "", err
+		}
+		if !outcome.Admitted() {
+			return "", "", outcome.ToolError()
 		}
 		task := api.WorkerTask{
 			ID:               uuid.NewString(),

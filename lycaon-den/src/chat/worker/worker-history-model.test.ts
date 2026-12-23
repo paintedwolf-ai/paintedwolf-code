@@ -17,7 +17,6 @@ describe("worker-history-model", () => {
     expect(workerHistorySenderLabel("host")).toBe("Host");
     expect(workerInstructionStatusLabel("applied")).toBe("Applied");
     expect(workerInstructionStatusLabel("queued")).toBe("Queued");
-    expect(workerInstructionStatusLabel("not_applied")).toBe("Not applied");
 
     expect(
       workerRoundDisposition(

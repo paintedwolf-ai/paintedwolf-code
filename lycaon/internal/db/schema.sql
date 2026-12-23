@@ -4891,6 +4891,9 @@ CREATE TABLE workers (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
+    stop_requested_at TEXT,
+    stop_requested_seq INTEGER CHECK (stop_requested_seq IS NULL OR stop_requested_seq >= 0),
     UNIQUE (session_id, name),
     CHECK ((closed_at IS NULL) = (closed_reason = '')),
     CHECK ((leg_id IS NULL) OR (delegation_id IS NOT NULL)),
@@ -4948,6 +4951,12 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT NOT NULL DEFAULT '',
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
+    -- What caused this round to start: dispatch, instruction, or continuation.
+    started_by TEXT NOT NULL DEFAULT 'dispatch' CHECK (started_by IN ('dispatch', 'instruction', 'continuation')),
+    -- The round ordinal admitted in this round's settlement; NULL when none was admitted.
+    next_round INTEGER,
+    -- Why a next round called for at settlement was not admitted; '' when none was refused.
+    next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('', 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap')),
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
@@ -4992,28 +5001,54 @@ CREATE TABLE worker_messages (
     FOREIGN KEY (worker_id, reply_to_seq) REFERENCES worker_messages(worker_id, seq)
 ) STRICT;
 
+CREATE INDEX idx_worker_messages_recipient_seq ON worker_messages(worker_id, recipient_role, seq);
+CREATE INDEX idx_worker_messages_recipient_created ON worker_messages(worker_id, recipient_role, created_at, seq);
+
 CREATE TRIGGER worker_messages_immutable BEFORE UPDATE ON worker_messages
 BEGIN SELECT RAISE(ABORT, 'worker messages are immutable'); END;
 
--- What each recipient session has been shown, per session generation. A page
--- is outstanding until a successful response commits it.
-CREATE TABLE worker_message_deliveries (
+-- When a message's complete body reached its recipient's model in an answered
+-- request. Written once: the first read stands and repeats are no-ops.
+CREATE TABLE worker_message_reads (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
-    recipient_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    generation INTEGER NOT NULL CHECK (generation >= 0),
-    delivered_through_seq INTEGER NOT NULL DEFAULT 0 CHECK (delivered_through_seq >= 0),
-    page_id TEXT NOT NULL DEFAULT '',
-    page_first_seq INTEGER,
-    page_last_seq INTEGER,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (worker_id, recipient_session_id, generation),
-    CHECK (
-        (page_id = '' AND page_first_seq IS NULL AND page_last_seq IS NULL)
-        OR (page_id != '' AND page_first_seq > delivered_through_seq AND page_last_seq >= page_first_seq)
-    )
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    read_at TEXT NOT NULL CHECK (read_at != ''),
+    source TEXT NOT NULL CHECK (source IN ('presented', 'query')),
+    ref TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX idx_worker_message_deliveries_recipient ON worker_message_deliveries(recipient_session_id);
+CREATE INDEX idx_worker_message_reads_reader ON worker_message_reads(reader_session_id, worker_id, seq);
+
+CREATE TRIGGER worker_message_reads_immutable BEFORE UPDATE ON worker_message_reads
+BEGIN SELECT RAISE(ABORT, 'worker message reads are immutable'); END;
+
+-- The exact instructions a round opens with, by message identity.
+CREATE TABLE worker_round_openings (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL CHECK (round > 0),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    PRIMARY KEY (worker_id, round, seq),
+    FOREIGN KEY (worker_id, round) REFERENCES worker_rounds(worker_id, ordinal) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_round_openings_message ON worker_round_openings(worker_id, seq, round);
+
+-- A message that could not be shown whole to its recipient session.
+CREATE TABLE worker_message_blocks (
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    reader_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('screened')),
+    at TEXT NOT NULL CHECK (at != ''),
+    PRIMARY KEY (worker_id, seq, reader_session_id),
+    FOREIGN KEY (worker_id, seq) REFERENCES worker_messages(worker_id, seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_worker_message_blocks_reader ON worker_message_blocks(reader_session_id, worker_id, seq);
 
 -- How each result was handled. Accounting and the fate of its changes are
 -- separate: accounting lands nothing, and shelved changes may still land or

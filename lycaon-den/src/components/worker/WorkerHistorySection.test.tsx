@@ -97,7 +97,7 @@ describe("WorkerHistorySection", () => {
             round_ordinal: 1,
             body: "Queued note before start.",
             delivered: false,
-            instruction_status: "not_applied",
+            instruction_status: "queued",
             created_at: "2026-11-15T01:00:00Z",
           },
         ],

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -91,6 +92,17 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 	defer q.mu.Unlock()
 	q.criteriaEvaluator = eval
 	q.onRoundSettled = onSettled
+}
+
+// SetSettlementContinuation wires worker records and policy checks used when
+// settlement admits a worker's next round and when a continuation job is
+// claimed.
+func SetSettlementContinuation(q *SQLQueue, records *workerrecords.Store, check SettlementAdmissionCheck) {
+	if q == nil || q.store == nil {
+		return
+	}
+	q.store.records = records
+	q.store.settlementCheck = check
 }
 
 // SQLServices binds queue transitions and promotion persistence to one installation.
