@@ -11,12 +11,7 @@ import { MoveToProjectDialog } from "../home/MoveToProjectDialog.tsx";
 import { OpenFolderConfirm } from "../home/OpenFolderConfirm.tsx";
 import { WorkspaceFoldersPanel } from "../WorkspaceFoldersPanel.tsx";
 import { createProjectOpening } from "./project-opening.ts";
-
-function projectPromotionPending(
-  project: Pick<Project, "promotion"> | null | undefined,
-): boolean {
-  return project?.promotion != null && project.promotion.phase !== "committed";
-}
+import { promotionPending } from "../nav/project-promotion.ts";
 
 type Props = Pick<ShellScope, "projects" | "activeProject"> & {
   review: ReturnType<typeof createProjectRemovalReview>;
@@ -78,7 +73,7 @@ export function ProjectDialogs(props: Props) {
       <ProjectRemovalDialog review={props.review} />
       <MoveToProjectDialog
         open={moveTarget() != null}
-        busy={moveBusy() || projectPromotionPending(activeProject())}
+        busy={moveBusy() || promotionPending(activeProject())}
         error={moveError()}
         onPickFolder={async () => {
           setMoveError(null);

@@ -58,8 +58,9 @@ func dirIsEmpty(dir string) (bool, error) {
 
 // leftoverDraft returns the project's old draft path while it holds files that
 // saving the project to a folder did not move. The folder itself is the record.
+// Until cleanup ends or stops, the draft there is only waiting to be removed.
 func leftoverDraft(p *Project) string {
-	if p.IsDraft || p.Promotion != nil {
+	if p.IsDraft || (p.Promotion != nil && p.Promotion.RecoveryCode == PromotionRecoveryNone) {
 		return ""
 	}
 	base, err := configdir.UserConfigDir()
