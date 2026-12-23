@@ -1192,6 +1192,52 @@ func TestRuntimePreAdmitHeldJobAbortLostAckRecoversAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestRuntimeAbortCancelsNothingUntilItsIntentIsRecorded(t *testing.T) {
+	const sessionID = "coord-unrecorded-abort"
+	sqlDB := testdbfixture.Open(t, "unrecorded-abort.db")
+	records, _, iq, rt := newProductionTopologyFixtureOn(t, sqlDB, sessionID, "")
+	ctx := t.Context()
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), Pattern: orchestration.TopologyPack,
+	}, []orchestration.TopologyUnit{{ID: "u", WorkID: "probe", AgentType: "path-explorer", Prompt: "Probe"}})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	enqueued, release := make(chan string, 1), make(chan struct{})
+	iq.mu.Lock()
+	iq.onAfterEnqueue = func(_ context.Context, _ api.WorkerTask, jobID string) {
+		enqueued <- jobID
+		<-release
+	}
+	iq.mu.Unlock()
+	dispatched := make(chan error, 1)
+	go func() {
+		_, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+		dispatched <- err
+	}()
+	heldJobID := <-enqueued
+
+	_, err = sqlDB.ExecContext(ctx, `CREATE TRIGGER refuse_abort_intent BEFORE INSERT ON worker_operations
+		WHEN NEW.kind = '`+db.WorkerOperationBatchAbortIntent+`' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	testutil.FailErr(t, "refuse abort intents", err)
+	abortErr := rt.AbortBatch(ctx, batch.ID, "human_abort")
+	close(release)
+	testutil.FailErr(t, "dispatch beside an unrecorded abort", <-dispatched)
+	if abortErr == nil {
+		t.Fatal("AbortBatch succeeded without recording its intent")
+	}
+	if task, ok := iq.Get(heldJobID); !ok || task.Status == api.WorkerStatusCanceled {
+		t.Fatalf("job after an unrecorded abort = %+v, want still queued", task)
+	}
+
+	_, err = sqlDB.ExecContext(ctx, `DROP TRIGGER refuse_abort_intent`)
+	testutil.FailErr(t, "accept abort intents", err)
+	testutil.FailErr(t, "retry AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	if got, found, err := records.AbortedBatchOfWorker(ctx, actor, units[0].WorkerID); err != nil || !found || got != batch.ID {
+		t.Fatalf("recorded abort of the worker = (%q, %v, %v), want %q", got, found, err, batch.ID)
+	}
+}
+
 func TestRuntimePreAdmitHeldJobIndependentCancelDoesNotClaimAbortWin(t *testing.T) {
 	const sessionID = "coord-preadmit-indep"
 	const wfRunID = "wf-preadmit-indep"

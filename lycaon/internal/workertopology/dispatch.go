@@ -245,6 +245,8 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	if err != nil {
 		return err
 	}
+	// Recorded before any dispatch can see the abort: a cancellation it wins would
+	// otherwise belong to an abort that a restarted host cannot find.
 	intent, err := r.recordBatchAbortIntent(ctx, actor, batchID, reason, preUnits)
 	if err != nil {
 		return err
