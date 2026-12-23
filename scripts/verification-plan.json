@@ -790,6 +790,15 @@
         "go"
       ]
     },
+    "thinmint": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "quarter"
+    },
     "build": {
       "locks": [],
       "workers": "shared"
@@ -838,6 +847,7 @@
         "go"
       ],
       "workers": "shared",
+      "floor": 2,
       "continuable": true
     },
     "den:test": {
