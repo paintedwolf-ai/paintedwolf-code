@@ -102,11 +102,10 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 // it ended.
 func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
-	if proc.kind == processKindPTY || !proc.hasExit || proc.endRecorded {
+	if proc.kind == processKindPTY || !proc.hasExit || proc.ended {
 		r.jobs.mu.Unlock()
 		return
 	}
-	proc.endRecorded = true
 	end := processruns.Exited(proc.exitCode == 0 && proc.failure == nil)
 	failure := ""
 	if proc.reason != TerminationExited {
@@ -125,6 +124,9 @@ func (r *Output) recordSettled(ctx context.Context, proc *Process) {
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
+	r.jobs.mu.Lock()
+	proc.ended = true
+	r.jobs.mu.Unlock()
 	r.recordEnd(ctx, proc, end)
 }
 
