@@ -74,8 +74,13 @@ func (req Request) deliveryOf(ctx context.Context, s *Store, root Root) repochan
 		return repochange.SettleUnproven
 	case req.Verify == VerifyContentOnLag:
 		return repochange.SettleQuiet
-	case s.settleRoot != nil:
-		return s.settleRoot(ctx, root.Path, QuietWait)
 	}
-	return repochange.SettleRootStatus(ctx, root.Path, QuietWait)
+	return s.settle(ctx, root.Path, QuietWait)
+}
+
+func (s *Store) settle(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus {
+	if s.settleRoot != nil {
+		return s.settleRoot(ctx, root, maxWait)
+	}
+	return repochange.SettleRootStatus(ctx, root, maxWait)
 }

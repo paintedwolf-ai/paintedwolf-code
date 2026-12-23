@@ -1,7 +1,9 @@
 package sourcesnapshot
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,11 +17,11 @@ func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 		t.Fatal("settled comparison discarded watcher coverage")
 	}
 	for _, status := range []repochange.SettleStatus{repochange.SettleUnsettled, repochange.SettleUnproven, repochange.SettleUnwatched} {
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
 		read := func() Snapshot {
 			t.Helper()
-			direct := req.forComparison(func(string) repochange.SettleStatus { return status })
 			before := store.Metrics()
-			snap, err := store.Ensure(t.Context(), direct)
+			snap, err := store.Ensure(t.Context(), req)
 			testutil.FailErr(t, "compare source", err)
 			// Only lagging delivery bars the read from a verification receipt.
 			lagging := status != repochange.SettleUnproven
