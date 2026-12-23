@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -36,6 +38,7 @@ type movedDocuments struct {
 	editors   *editordoc.Service
 	mutations *projectsource.SourceMutationService
 	ledger    *sourceledger.Store
+	database  *db.Store
 	project   *project.Project
 }
 
@@ -44,7 +47,7 @@ func newMovedDocuments(t *testing.T) *movedDocuments {
 	repochangetest.Acquire(t)
 	f := &movedDocuments{}
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
-	f.ledger = ledger
+	f.ledger, f.database = ledger, database
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
 		f.editors = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 		f.mutations = d.Source.SourceMutations
@@ -103,12 +106,18 @@ func (f *movedDocuments) post(t *testing.T, path string, body, out any) {
 	testutil.FailErr(t, "decode "+path, json.Unmarshal(w.Body.Bytes(), out))
 }
 
+func (f *movedDocuments) tryPersonRename(t *testing.T, from, to string) int {
+	t.Helper()
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename", wire.RenameProjectSourceRequest{
+		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
+	}).Code
+}
+
 func (f *movedDocuments) personRenames(t *testing.T, from, to string) {
 	t.Helper()
-	var renamed wire.ProjectSourceLifecycleResponse
-	f.post(t, "/source/rename", wire.RenameProjectSourceRequest{
-		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
-	}, &renamed)
+	if status := f.tryPersonRename(t, from, to); status != http.StatusOK {
+		t.Fatalf("rename status=%d", status)
+	}
 }
 
 func (f *movedDocuments) personTravels(t *testing.T, direction string) {
@@ -150,7 +159,7 @@ func (f *movedDocuments) agentMoves(t *testing.T, fromRoot int, from string, toR
 
 // programMoves renames underneath the host and returns once the watcher has
 // published both paths.
-func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, toRoot int, to string) {
+func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, toRoot int, to string, move func(from, to string) error) {
 	t.Helper()
 	f.srv.Sources.Watch.EnsureSourceWatch(t.Context(), f.project.ID)
 	t.Cleanup(func() {
@@ -166,7 +175,7 @@ func (f *movedDocuments) programMoves(t *testing.T, fromRoot int, from string, t
 		}
 	})()
 	testutil.FailErr(t, "create destination folder", os.MkdirAll(filepath.Dir(f.abs(toRoot, to)), 0o755))
-	testutil.FailErr(t, "rename underneath", os.Rename(f.abs(fromRoot, from), f.abs(toRoot, to)))
+	testutil.FailErr(t, "rename underneath", move(f.abs(fromRoot, from), f.abs(toRoot, to)))
 	waiting := map[sourcefeed.Address]bool{
 		{RootID: f.project.Roots[fromRoot].ID, Path: from}: true,
 		{RootID: f.project.Roots[toRoot].ID, Path: to}:     true,
@@ -205,9 +214,18 @@ func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
 		"agent to the other folder": {otherRoot: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
 			testutil.FailErr(t, "agent move", f.agentMoves(t, 0, from, 1, to))
 		}},
-		"program": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.programMoves(t, 0, from, 0, to) }},
+		"program": {move: func(t *testing.T, f *movedDocuments, from, to string) { f.programMoves(t, 0, from, 0, to, os.Rename) }},
+		"git mv": {move: func(t *testing.T, f *movedDocuments, from, to string) {
+			repo := f.project.Roots[0].Path
+			gittest.Run(t, repo, "init")
+			gittest.CommitAll(t, repo, "files")
+			f.programMoves(t, 0, from, 0, to, func(from, to string) error {
+				gittest.Run(t, repo, "mv", from, to)
+				return nil
+			})
+		}},
 		"program to the other folder": {otherRoot: true, move: func(t *testing.T, f *movedDocuments, from, to string) {
-			f.programMoves(t, 0, from, 1, to)
+			f.programMoves(t, 0, from, 1, to, os.Rename)
 		}},
 	}
 	entries := map[string]struct{ file, from, to, moved string }{
@@ -253,5 +271,79 @@ func TestOpenDocumentFollowsItsFileWhoeverMovesIt(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A path whose file is gone can still hold unsaved text. No move may take that
+// text away, nor the text that moves.
+func TestMoveOntoUnsavedTextLosesNeitherText(t *testing.T) {
+	movers := map[string]func(*testing.T, *movedDocuments) (moved bool){
+		"person": func(t *testing.T, f *movedDocuments) bool {
+			return f.tryPersonRename(t, "a.txt", "b.txt") == http.StatusOK
+		},
+		"agent": func(t *testing.T, f *movedDocuments) bool { return f.agentMoves(t, 0, "a.txt", 0, "b.txt") == nil },
+		"program": func(t *testing.T, f *movedDocuments) bool {
+			f.programMoves(t, 0, "a.txt", 0, "b.txt", os.Rename)
+			return true
+		},
+	}
+	for mover, move := range movers {
+		t.Run(mover, func(t *testing.T) {
+			f := newMovedDocuments(t)
+			f.seed(t, 0, "a.txt", "saved a\n")
+			f.seed(t, 0, "b.txt", "saved b\n")
+			moving := f.typed(t, 0, "a.txt", "unsaved a\n")
+			waiting := f.typed(t, 0, "b.txt", "unsaved b\n")
+			testutil.FailErr(t, "remove the target file", os.Remove(f.abs(0, "b.txt")))
+
+			if move(t, f) != (mover == "program") {
+				t.Fatal("only a program outside the host may move a file onto unsaved text")
+			}
+			if got := f.current(t, moving.ID); got.Draft != "unsaved a\n" || got.Path != "a.txt" {
+				t.Fatalf("the moving document is at %s with %q", got.Path, got.Draft)
+			}
+			if got := f.current(t, waiting.ID); got.Draft != "unsaved b\n" || got.Path != "b.txt" {
+				t.Fatalf("the waiting document is at %s with %q", got.Path, got.Draft)
+			}
+		})
+	}
+}
+
+// When the record of a move fails after the file moved, the document waits
+// with it: no save writes the old path, and recovery moves both.
+func TestInterruptedMoveKeepsDocumentAndFileTogether(t *testing.T) {
+	movers := map[string]func(*testing.T, *movedDocuments){
+		"person": func(t *testing.T, f *movedDocuments) { f.tryPersonRename(t, "a.txt", "b.txt") },
+		"agent":  func(t *testing.T, f *movedDocuments) { _ = f.agentMoves(t, 0, "a.txt", 0, "b.txt") },
+	}
+	for mover, move := range movers {
+		t.Run(mover, func(t *testing.T) {
+			f := newMovedDocuments(t)
+			f.seed(t, 0, "a.txt", "saved\n")
+			document := f.typed(t, 0, "a.txt", "unsaved\n")
+			_, err := f.database.ExecContext(t.Context(), `CREATE TRIGGER interrupt_move BEFORE UPDATE OF path ON editor_documents BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+			testutil.FailErr(t, "interrupt the record", err)
+			move(t, f)
+			if _, err := os.Lstat(f.abs(0, "b.txt")); err != nil {
+				t.Fatalf("the interruption came before the file moved: %v", err)
+			}
+			got := f.current(t, document.ID)
+			if _, err := f.editors.Save(t.Context(), f.project, got.ID, "window", uuid.NewString(), "", 0, got.Revision); err == nil {
+				t.Fatal("a save landed during an unsettled move")
+			}
+			if _, err := os.Lstat(f.abs(0, "a.txt")); !os.IsNotExist(err) {
+				t.Fatalf("the old path was written: %v", err)
+			}
+
+			_, err = f.database.ExecContext(t.Context(), `DROP TRIGGER interrupt_move`)
+			testutil.FailErr(t, "end the interruption", err)
+			testutil.FailErr(t, "recover", f.mutations.Recover(t.Context()))
+			got = f.current(t, document.ID)
+			if got.Path != "b.txt" || got.Draft != "unsaved\n" {
+				t.Fatalf("after recovery the document is at %s with %q", got.Path, got.Draft)
+			}
+			_, err = f.editors.Save(t.Context(), f.project, got.ID, "window", uuid.NewString(), "", 0, got.Revision)
+			testutil.FailErr(t, "save after recovery", err)
+		})
 	}
 }
