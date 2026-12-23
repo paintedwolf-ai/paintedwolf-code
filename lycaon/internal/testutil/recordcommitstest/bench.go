@@ -186,7 +186,7 @@ func (b *Bench) Mint(context.Context, string, string) (any, error) {
 func (b *Bench) Readers() *recordrelations.Readers {
 	return &recordrelations.Readers{
 		SharedFindings: func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.SharedFindingsRow, error) {
-			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, coalesce(body,''), ref FROM bench_findings ORDER BY rowid`)
+			rows, err := b.plain.QueryContext(ctx, `SELECT finding_id, summary, body, ref FROM bench_findings ORDER BY rowid`)
 			if err != nil {
 				return nil, err
 			}
@@ -216,9 +216,9 @@ func Specs() map[string]recordrelations.WriteSpec {
 		string(recordrelations.SharedFindings): {
 			Relation:      recordrelations.SharedFindings,
 			Forms:         []recordrelations.WriteForm{recordrelations.WriteFormInsert, recordrelations.WriteFormInsertSelect},
-			HostColumns:   []string{"finding_id", "seq", "worker_id", "agent", "created_at"},
+			HostColumns:   []string{"finding_id", "seq", "agent", "created_at"},
 			PermanentRows: true, IDColumn: "finding_id",
-			Defaults: map[string]any{"seq": int64(0), "created_at": ""},
+			Defaults: map[string]any{"seq": int64(0), "ref": "", "created_at": ""},
 			Settles:  recordrelations.SettleCommit, Effect: recordrelations.EffectHostState, Service: Findings,
 		},
 		string(recordrelations.HostResources): {

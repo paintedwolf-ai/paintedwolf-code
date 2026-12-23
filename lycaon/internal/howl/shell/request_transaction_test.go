@@ -186,7 +186,7 @@ func TestRecordsTransactionSharedRefusals(t *testing.T) {
 	}{
 		{"insert_host_col", base, "INSERT INTO shared_findings(finding_id, summary, body) VALUES (NULL, 's', 'b')", "finding_id"},
 		{"insert_host_seq", base, "INSERT INTO shared_findings(seq, summary, body) VALUES (1, 's', 'b')", "seq"},
-		{"insert_positional", base, "INSERT INTO shared_findings VALUES ('x', 1, NULL, NULL, 's', 'b', NULL, 'now')", "finding_id"},
+		{"insert_positional", base, "INSERT INTO shared_findings VALUES ('x', 1, NULL, 's', 'b', 'r', 'now')", "finding_id"},
 		{"insert_rowid", base, "INSERT INTO shared_findings(rowid, summary, body) VALUES (1, 's', 'b')", "rowid"},
 		{"insert_oid", base, "INSERT INTO shared_findings(oid, summary, body) VALUES (1, 's', 'b')", "oid"},
 		{"insert__rowid_", base, "INSERT INTO shared_findings(_rowid_, summary, body) VALUES (1, 's', 'b')", "_rowid_"},
@@ -325,14 +325,14 @@ func TestRecordsTransactionUpdateDeleteStagedOnlyAndApprovalDecline(t *testing.T
 	_, _, err := h.run("insert", specs, recordsPath, "INSERT INTO shared_findings(summary, body, ref) VALUES ('v1', 'b1', 'r1')")
 	testutil.FailErr(t, "insert", err)
 	// An explicit NULL is a value, on update as on insert.
-	_, out, err := h.run("update", specs, recordsPath, "BEGIN; UPDATE shared_findings SET summary='v2', ref=NULL WHERE finding_id='id-1'; SELECT summary, ref IS NULL FROM shared_findings; COMMIT")
+	_, out, err := h.run("update", specs, recordsPath, "BEGIN; UPDATE shared_findings SET summary='v2', body=NULL WHERE finding_id='id-1'; SELECT summary, body IS NULL FROM shared_findings; COMMIT")
 	testutil.FailErr(t, "update", err)
 	if out != "v2|1" {
 		t.Fatalf("staged update reads back %q", out)
 	}
-	_, out, err = h.run("read", specs, recordsPath, "SELECT summary, body, ref IS NULL FROM shared_findings")
+	_, out, err = h.run("read", specs, recordsPath, "SELECT summary, ref, body IS NULL FROM shared_findings")
 	testutil.FailErr(t, "read", err)
-	if out != "v2|b1|1" {
+	if out != "v2|r1|1" {
 		t.Fatalf("saved update reads back %q", out)
 	}
 	_, _, err = h.run("delete", specs, recordsPath, "DELETE FROM shared_findings WHERE finding_id='id-1'")
@@ -407,18 +407,18 @@ func TestRecordsTransactionReusedOperationIsRefused(t *testing.T) {
 func TestRecordsTransactionExplicitNullIsNotTheDefault(t *testing.T) {
 	h := newRecordsHost(t)
 	specs := recordcommitstest.Specs()
-	specs["shared_findings"].Defaults["ref"] = "default"
-	refs := map[any]any{}
+	specs["shared_findings"].Defaults["body"] = "default"
+	bodies := map[any]any{}
 	h.bench.Refuse = func(_ string, requests []recordrelations.WriteRequest) error {
 		for _, r := range requests {
-			refs[r.Values["summary"]] = r.Values["ref"]
+			bodies[r.Values["summary"]] = r.Values["body"]
 		}
 		return nil
 	}
-	_, _, err := h.run("null", specs, recordsPath, "INSERT INTO shared_findings(summary, body) VALUES ('omitted', 'b'); INSERT INTO shared_findings(summary, body, ref) VALUES ('null', 'b', NULL)")
+	_, _, err := h.run("null", specs, recordsPath, "INSERT INTO shared_findings(summary) VALUES ('omitted'); INSERT INTO shared_findings(summary, body) VALUES ('null', NULL)")
 	testutil.FailErr(t, "insert", err)
-	if len(refs) != 2 || refs["omitted"] != "default" || refs["null"] != nil {
-		t.Fatalf("refs %v", refs)
+	if len(bodies) != 2 || bodies["omitted"] != "default" || bodies["null"] != nil {
+		t.Fatalf("bodies %v", bodies)
 	}
 	if _, _, err := h.run("required", specs, recordsPath, "INSERT INTO host_resources(name, kind) VALUES ('no kind', NULL)"); err == nil || h.bench.Records("required") != 0 {
 		t.Fatalf("NULL in a required column: %v with %d records", err, h.bench.Records("required"))
