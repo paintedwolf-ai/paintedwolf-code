@@ -42,11 +42,6 @@ func (s LiteralSet) site(key string) snib.InputSite {
 	return snib.InputSite{File: s.File, Line: s.Line, Key: key}
 }
 
-// useKey identifies the collection's lexical use.
-func (s LiteralSet) useKey() string {
-	return participant(s.File, s.Location, s.Shape)
-}
-
 // setIssue is one located problem found while proving a relationship.
 type setIssue struct {
 	site snib.InputSite
