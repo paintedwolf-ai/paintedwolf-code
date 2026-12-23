@@ -381,7 +381,7 @@ func TestLowerBoundsReachTheReader(t *testing.T) {
 						t.Fatalf("%s: %d rows, want %d", where, got, want)
 					}
 					for name, above := range asked.Above {
-						kept := count("temp.plain", where+fmt.Sprintf(` AND "%s" <= %d`, name, above))
+						kept := count("temp.plain", where+fmt.Sprintf(" AND %q <= %d", name, above))
 						if kept != 0 {
 							t.Fatalf("%s: told %s above %d, which excludes %d kept rows", where, name, above, kept)
 						}
