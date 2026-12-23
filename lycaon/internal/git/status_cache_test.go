@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -131,7 +132,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 		Paths:      []string{"a.txt"},
 		Source:     repochange.SourceMutation,
 	})
-	if cache.LastChangeSignal(dir) != repochange.SourceMutation {
+	if !slices.Equal(cache.LastChangeSignal(dir), []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("LastChangeSignal=%q", cache.LastChangeSignal(dir))
 	}
 	miss, err := cache.GetOrLoad(context.Background(), dir, false)
@@ -142,7 +143,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	if miss.CacheHit {
 		t.Fatal("expected miss after WorktreeChanged")
 	}
-	if miss.ChangeSignal != repochange.SourceMutation {
+	if !slices.Equal(miss.ChangeSignal, []repochange.Source{repochange.SourceMutation}) {
 		t.Fatalf("ChangeSignal=%q", miss.ChangeSignal)
 	}
 }
@@ -570,11 +571,11 @@ func (l *lateWatcherEventLoader) Log(ctx context.Context, projectDir string, opt
 }
 
 func isRootWatcherResync(ev repochange.Event) bool {
-	if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+	if ev.Kind != repochange.WorktreeChanged {
 		return false
 	}
 	for _, ch := range ev.Changes {
-		if ch.Path == "." && ch.Kind == repochange.WorktreeChangeResync {
+		if ch.Source == repochange.SourceWatcher && ch.Path == "." && ch.Kind == repochange.WorktreeChangeResync {
 			return true
 		}
 	}
@@ -629,14 +630,10 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 		if !matchesRepo(ev.ProjectDir) {
 			return
 		}
-		if ev.Source == repochange.SourceWatcher && !isRootWatcherResync(ev) {
+		if slices.Equal(ev.Sources(), []repochange.Source{repochange.SourceWatcher}) && !isRootWatcherResync(ev) {
 			return
 		}
-		src := ev.Source
-		if src == "" {
-			src = repochange.SourceGitHost
-		}
-		cache.InvalidateWithSource(ev.ProjectDir, src)
+		cache.InvalidateWithSource(ev.ProjectDir, ev.Sources()...)
 	}))
 
 	_, err = cache.GetOrLoad(t.Context(), linkDir, false)

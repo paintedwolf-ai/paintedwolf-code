@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -44,7 +45,7 @@ func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
 		if ev.ProjectDir != root {
 			return
 		}
-		if ev.Kind == repochange.HeadMoved && ev.Source == repochange.SourceWatcher {
+		if ev.Kind == repochange.HeadMoved && slices.Contains(ev.Sources(), repochange.SourceWatcher) {
 			headMoved.Add(1)
 		}
 		if ev.Kind == repochange.WorktreeChanged {

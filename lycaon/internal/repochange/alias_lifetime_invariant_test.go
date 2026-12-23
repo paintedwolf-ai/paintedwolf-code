@@ -141,7 +141,7 @@ func TestAliasRetargetReEnsureClosesOldWatcherAndPreventsCrossDelivery(t *testin
 	var mu sync.Mutex
 	var misattributed []Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher {
+		if ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceWatcher) {
 			return
 		}
 		if ev.ProjectDir == wantLink || ev.ProjectDir == wantB {
@@ -449,7 +449,7 @@ func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T)
 			var aEvents []Event
 			var bEvents []Event
 			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-				if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher || !slices.Contains(ev.Paths, "from-a.go") {
+				if ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceWatcher) || !slices.Contains(ev.Paths, "from-a.go") {
 					return
 				}
 				mu.Lock()

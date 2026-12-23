@@ -34,7 +34,7 @@ func RecordDeliveries(t testing.TB, root string) *Deliveries {
 	t.Helper()
 	d := &Deliveries{root: filepath.Clean(root), changed: make(chan struct{}), last: map[string]uint64{}}
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if filepath.Clean(ev.ProjectDir) != d.root || ev.Source != repochange.SourceWatcher || ev.Kind != repochange.WorktreeChanged {
+		if filepath.Clean(ev.ProjectDir) != d.root || !slices.Contains(ev.Sources(), repochange.SourceWatcher) || ev.Kind != repochange.WorktreeChanged {
 			return
 		}
 		d.mu.Lock()
@@ -42,6 +42,9 @@ func RecordDeliveries(t testing.TB, root string) *Deliveries {
 		_, opening := ev.PureOpening()
 		d.seq++
 		for _, change := range ev.Changes {
+			if change.Source != repochange.SourceWatcher {
+				continue
+			}
 			// A watch opening reports its own coverage; only a later resync
 			// stands in for events the platform dropped.
 			if change.Kind == repochange.WorktreeChangeResync && !opening {

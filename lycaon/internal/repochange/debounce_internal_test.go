@@ -193,8 +193,7 @@ func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
 		root:       key,
 		projectDir: wantDir,
 		done:       done,
-		changes:    map[string]WorktreeChangeKind{"a.txt": WorktreeChangeContent},
-		source:     SourceMutation,
+		changes:    map[reportedPath]WorktreeChangeKind{{path: "a.txt", source: SourceMutation}: WorktreeChangeContent},
 		firstEpoch: first,
 		epoch:      first,
 	}

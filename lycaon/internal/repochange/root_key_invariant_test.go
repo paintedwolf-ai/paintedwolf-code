@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -119,7 +120,7 @@ func TestRootKeyPreservesSignificantWhitespaceAndDeduplicatesSymlinks(t *testing
 	var mu sync.Mutex
 	seen := map[string]int{}
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.Kind != WorktreeChanged || ev.Source != SourceMutation {
+		if ev.Kind != WorktreeChanged || !slices.Contains(ev.Sources(), SourceMutation) {
 			return
 		}
 		if ev.ProjectDir == wantRepo || ev.ProjectDir == wantRepoSpace {

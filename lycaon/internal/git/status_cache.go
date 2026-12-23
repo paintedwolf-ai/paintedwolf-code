@@ -47,9 +47,9 @@ type CachedStatus struct {
 	CacheHit     bool
 	BuiltAt      time.Time
 	Revision     uint64
-	// ChangeSignal is why the last Invalidate happened for this dir
-	// (mutation|watcher|ttl|git_host), or empty on first load.
-	ChangeSignal repochange.Source
+	// ChangeSignal is who reported the change behind the last Invalidate for
+	// this dir (mutation|watcher|ttl|git_host), or empty on first load.
+	ChangeSignal []repochange.Source
 }
 
 // StatusCache amortizes Manager.Status / porcelain cost per absolute project dir.
@@ -61,9 +61,9 @@ type StatusCache struct {
 	mu       sync.Mutex
 	entries  map[string]*statusCacheEntry
 	subjects map[string]*subjectCacheEntry
-	// lastSignal records the Source of the most recent Invalidate for dir.
+	// lastSignal records the sources of the most recent Invalidate for dir.
 	// A TTL miss without Invalidate is recorded as SourceTTL on the miss path.
-	lastSignal map[string]repochange.Source
+	lastSignal map[string][]repochange.Source
 	// refreshing holds the dirs a background GetOrRevalidate reload is running for.
 	refreshing map[string]struct{}
 	// generations prevents invalidated loads from publishing.
@@ -85,7 +85,7 @@ func NewStatusCache(loader statusLoader, opts ...StatusCacheOption) *StatusCache
 		now:         time.Now,
 		entries:     make(map[string]*statusCacheEntry),
 		subjects:    make(map[string]*subjectCacheEntry),
-		lastSignal:  make(map[string]repochange.Source),
+		lastSignal:  make(map[string][]repochange.Source),
 		refreshing:  make(map[string]struct{}),
 		generations: make(map[string]uint64),
 	}
@@ -105,16 +105,12 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
 			return
 		}
-		src := ev.Source
-		if src == "" {
-			src = repochange.SourceGitHost
-		}
-		c.InvalidateWithSource(ev.ProjectDir, src)
+		c.InvalidateWithSource(ev.ProjectDir, ev.Sources()...)
 	})
 }
 
-// InvalidateWithSource marks status stale, clears subjects, and records the change source.
-func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source) {
+// InvalidateWithSource marks status stale, clears subjects, and records who reported the change.
+func (c *StatusCache) InvalidateWithSource(dir string, sources ...repochange.Source) {
 	if c == nil {
 		return
 	}
@@ -122,8 +118,8 @@ func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source)
 	if key == "" {
 		return
 	}
-	if source == "" {
-		source = repochange.SourceGitHost
+	if len(sources) == 0 {
+		sources = []repochange.Source{repochange.SourceGitHost}
 	}
 	c.mu.Lock()
 	// Revalidation leaves the last snapshot available.
@@ -132,14 +128,14 @@ func (c *StatusCache) InvalidateWithSource(dir string, source repochange.Source)
 	}
 	c.generations[key]++
 	delete(c.subjects, key)
-	c.lastSignal[key] = source
+	c.lastSignal[key] = sources
 	c.mu.Unlock()
 }
 
-// LastChangeSignal returns the Source of the last Invalidate (or TTL miss marker).
-func (c *StatusCache) LastChangeSignal(dir string) repochange.Source {
+// LastChangeSignal returns the sources of the last Invalidate (or TTL miss marker).
+func (c *StatusCache) LastChangeSignal(dir string) []repochange.Source {
 	if c == nil {
-		return ""
+		return nil
 	}
 	key := cacheKey(dir)
 	c.mu.Lock()
@@ -168,10 +164,10 @@ func (c *StatusCache) GetOrLoad(ctx context.Context, dir string, force bool) (Ca
 		// Expired entries report TTL; other misses retain the invalidation source.
 		c.mu.Lock()
 		if ent := c.entries[key]; ent != nil && c.now().Sub(ent.built) >= c.ttl {
-			c.lastSignal[key] = repochange.SourceTTL
+			c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
 			ent.stale = true
 		} else if _, had := c.lastSignal[key]; !had {
-			c.lastSignal[key] = repochange.SourceTTL
+			c.lastSignal[key] = []repochange.Source{repochange.SourceTTL}
 		}
 		c.mu.Unlock()
 	}
