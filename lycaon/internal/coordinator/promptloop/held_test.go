@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,7 +49,7 @@ func runHeldTestCall(loop *PromptLoop, call heldToolCall) toolInvocation {
 func heldTestRegistry(t *testing.T) (*heldcall.Registry, <-chan string) {
 	t.Helper()
 	settled := make(chan string, 1)
-	held := heldcall.New(nil, func(_, handle string) { settled <- handle }, processruns.Discard)
+	held := heldcall.New(nil, func(_, handle string) { settled <- handle })
 	t.Cleanup(func() { testutil.FailErr(t, "close held calls", held.Close(context.WithoutCancel(t.Context()))) })
 	return held, settled
 }
@@ -112,7 +111,7 @@ func TestDetachableCallOutlivingItsBudgetReturnsAHandleAndKeepsRunning(t *testin
 }
 
 func TestDetachableCallInsideItsBudgetReturnsItsOwnResult(t *testing.T) {
-	held := heldcall.New(nil, nil, processruns.Discard)
+	held := heldcall.New(nil, nil)
 	call := heldTestCall(func(context.Context) toolInvocation {
 		return toolInvocation{content: "listing", invoked: true}
 	})

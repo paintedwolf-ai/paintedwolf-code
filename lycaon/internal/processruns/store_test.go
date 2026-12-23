@@ -3,9 +3,7 @@ package processruns_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -68,7 +66,7 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 			number++
 			handle, label := fmt.Sprintf("run-%d", number), string(phase)
 			run, err := first.Start(t.Context(), processruns.Start{
-				Handle: handle, SessionID: "session", Kind: processruns.KindProcess, Mode: "background", Command: "make", StartedAt: at,
+				Handle: handle, SessionID: "session", Mode: "background", Command: "make", StartedAt: at,
 			})
 			testutil.FailErr(t, "record start", err)
 			if phase == processruns.PhaseRunning {
@@ -103,42 +101,4 @@ func TestFirstTerminalRecordWinsInEveryReportOrder(t *testing.T) {
 		}
 	}
 	walk(nil)
-}
-
-// However a held call ends, also when its host is gone, its record names the
-// tool, and it lists exactly the codes the call was refused with.
-func TestHeldCallRecordsNameTheirToolAndRefusals(t *testing.T) {
-	database := testdbfixture.Open(t, "held-call-runs.db")
-	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
-	store := processruns.New(database, "boot-1", plainCommand)
-	for i, codes := range [][]string{nil, {"HELD_CALL_NOT_FOUND"}, {"SECOND_CODE", "FIRST_CODE"}} {
-		for _, lost := range []bool{false, true} {
-			handle := fmt.Sprintf("held-%d-%v", i, lost)
-			run, err := store.Start(t.Context(), processruns.Start{
-				Handle: handle, SessionID: "session", Kind: processruns.KindHeldCall, Tool: "fetch_url", Command: "Fetch", StartedAt: time.Now(), Running: true,
-			})
-			testutil.FailErr(t, "record start", err)
-			want := codes
-			if lost {
-				want = nil
-				testutil.FailErr(t, "recover", processruns.New(database, "boot-2", plainCommand).RecoverLost(t.Context()))
-			} else {
-				end := processruns.Exited(len(codes) == 0)
-				end.At, end.RejectionCodes = time.Now(), codes
-				_, err = store.End(t.Context(), run, end)
-				testutil.FailErr(t, "record end", err)
-			}
-			var tool string
-			var stored sql.NullString
-			testutil.FailErr(t, "read run", database.QueryRowContext(t.Context(),
-				"SELECT tool, rejection_codes FROM process_runs WHERE handle = ?", handle).Scan(&tool, &stored))
-			var got []string
-			if stored.Valid {
-				testutil.FailErr(t, "decode codes", json.Unmarshal([]byte(stored.String), &got))
-			}
-			if tool != "fetch_url" || !slices.Equal(got, want) || stored.Valid != (len(want) > 0) {
-				t.Fatalf("%s: tool = %q, codes = %+v, want %v", handle, tool, stored, want)
-			}
-		}
-	}
 }

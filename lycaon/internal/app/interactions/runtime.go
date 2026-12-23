@@ -52,7 +52,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 		defer cancel()
 		return processes.Lifecycle.Close(closeCtx)
 	})
-	r.Calls = heldcall.New(r.publisher.PublishProcess, settled, runs)
+	r.Calls = heldcall.New(r.publisher.PublishProcess, settled)
 	calls := r.Calls
 	r.resources.Track("held-calls", 49, func(ctx context.Context) error {
 		closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
