@@ -471,8 +471,8 @@ class GoTestDigestWrapperTests(unittest.TestCase):
         )
         (scripts_dst / "process-group-watchdog.py").write_text(
             "import os, signal, sys\n"
-            "if len(sys.argv) >= 2 and sys.argv[1] == '--validate':\n"
-            "    raise SystemExit(0)\n"
+            "if sys.argv[1].startswith('--'):\n"
+            "    os.execv(sys.executable, [sys.executable, os.environ['STUB_WATCHDOG_QUERIES'], *sys.argv[1:]])\n"
             "with open(os.environ['STUB_WATCHDOG_READY'], 'w') as fifo:\n"
             "    fifo.write(f'{os.getpid()}\\n')\n"
             "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
@@ -536,6 +536,8 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             "STUB_GO_EVENTS_FILE": str(stage_events),
             "STUB_GOROOT": str(root),
             "STUB_WATCHDOG_READY": str(ready_fifo),
+            # Only the watch itself is replaced: the wrapper's questions reach the real program.
+            "STUB_WATCHDOG_QUERIES": str(scripts_src / "process-group-watchdog.py"),
         }
         env.pop("PW_TEST_REPLAY_MANIFEST", None)
         proc = subprocess.run(
